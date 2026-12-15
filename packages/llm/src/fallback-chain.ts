@@ -284,6 +284,9 @@ export interface FallbackChainOptions {
   readonly preAttempt?: PreAttemptHook;
   /** Synchronous host observer of the selected chat request at provider dispatch. */
   readonly admitRequest?: (request: LlmRequest) => boolean;
+  /** After asynchronous accounting gates, before each credential lookup or refresh.
+   * A local refusal must never invoke credential refresh or fall back. */
+  readonly admitCredentials?: (operation: 'lookup' | 'refresh') => boolean;
   readonly onProviderInvoked?: (info: PreAttemptInfo, request: LlmRequest) => undefined;
   readonly beginUsageInvocation?: (info: PreAttemptInfo) => Promise<UsageInvocation>;
   readonly scopedSpendOwner?: ScopedSpendOwner;
@@ -643,6 +646,12 @@ export class FallbackChain {
   }
 
   static readonly #localToolRefusal = Symbol();
+  static readonly #localBindingRefusal = Symbol();
+
+  /** Only a local refusal establishes that the reviewed account changed before dispatch. */
+  static isLocalBindingRefusal(error: LlmError): boolean {
+    return error.cause === FallbackChain.#localBindingRefusal;
+  }
 
   /** Upstream error codes alone cannot establish a pre-send refusal. */
   static isLocalToolRefusal(error: LlmError): boolean {
@@ -833,7 +842,8 @@ export class FallbackChain {
         return outcome.result;
       }
       run.lastError = outcome.error;
-      const verdict = await this.#afterFailure(run, entry, outcome.error);
+      const verdict = await this.#afterFailure(run, entry, outcome.error, req);
+      if (typeof verdict !== 'string') throw new LlmProviderError(verdict);
       if (verdict === 'fatal') {
         throw new LlmProviderError(outcome.error);
       }
@@ -950,7 +960,11 @@ export class FallbackChain {
         return 'done'; // a clean, content-free completion (e.g. a bare `stop`) — success emitted
       }
       run.lastError = failure;
-      const verdict = await this.#afterFailure(run, entry, failure);
+      const verdict = await this.#afterFailure(run, entry, failure, req);
+      if (typeof verdict !== 'string') {
+        yield { type: 'error', error: verdict };
+        return 'done';
+      }
       if (verdict === 'fatal') {
         yield { type: 'error', error: failure };
         return 'done';
@@ -1034,7 +1048,7 @@ export class FallbackChain {
       await this.#options.preAttempt?.(info, entryReq);
       const coverage = await this.#options.beginUsageInvocation?.(info);
       if (coverage !== undefined) record = { ...record, invocation: coverage };
-      const key = await this.#resolveKey(entry.provider.id);
+      const key = await this.#resolveKey(entry.provider.id, entryReq);
       // **Re-check the caller AFTER credential resolution, BEFORE the seam call.** `#resolveKey` is I/O — a
       // keychain read, and in Phase 2 a network one — so a cancel landing inside it used to be invisible
       // here: the provider was invoked, the deadline opened afterwards latched an already-aborted caller,
@@ -1436,7 +1450,7 @@ export class FallbackChain {
       await this.#options.preAttempt?.(info, entryReq);
       const coverage = await this.#options.beginUsageInvocation?.(info);
       if (coverage !== undefined) record = { ...record, invocation: coverage };
-      const key = await this.#resolveKey(entry.provider.id);
+      const key = await this.#resolveKey(entry.provider.id, entryReq);
       // **Re-check the caller AFTER credential resolution, BEFORE the seam call.** `#resolveKey` is I/O — a
       // keychain read, and in Phase 2 a network one — so a cancel landing inside it used to be invisible
       // here: the provider was invoked, the deadline opened afterwards latched an already-aborted caller,
@@ -1761,7 +1775,12 @@ export class FallbackChain {
    * Check commitment and delivery before retry classification. Apply the binding-specific
    * credential refresh limit and cooldown only to eligible refusals.
    */
-  async #afterFailure(run: ChainRun, entry: FallbackPlanEntry, error: LlmError): Promise<Verdict> {
+  async #afterFailure(
+    run: ChainRun,
+    entry: FallbackPlanEntry,
+    error: LlmError,
+    req: OwnedLlmRequest,
+  ): Promise<Verdict | LlmError> {
     if (
       error.contentCommitted === true ||
       error.code === 'outcome_unknown' ||
@@ -1785,6 +1804,12 @@ export class FallbackChain {
       )
         return 'fatal';
       if (hook !== undefined && !this.#authRefreshed.has(scope)) {
+        // Attempt observers may have invalidated the destination since the failure.
+        const refusal = this.#credentialRefusal(entry.provider.id, req, 'refresh');
+        // A real 401 already crossed the provider boundary. Block the refresh
+        // without reclassifying that response as an unsent local request.
+        if (refusal)
+          return error.status === 401 && refusal.kind !== 'cancelled' ? 'fatal' : refusal;
         this.#authRefreshed.add(scope);
         if (await this.#refreshCredential(hook, entry.provider.id)) {
           return 'auth-refreshed';
@@ -2097,6 +2122,7 @@ export class FallbackChain {
         provider: provider.id,
         kind: 'bad_request',
         code: 'binding_changed',
+        cause: FallbackChain.#localBindingRefusal,
         message: 'The provider connection changed. Review the selected model before sending again.',
       }),
     );
@@ -2309,10 +2335,39 @@ export class FallbackChain {
     await this.#sleep(delay, ownedRequestSignal(req));
   }
 
-  async #resolveKey(provider: ProviderId): Promise<string> {
+  #credentialRefusal(
+    provider: ProviderId,
+    req: LlmRequest | OwnedLlmRequest,
+    operation: 'lookup' | 'refresh' = 'lookup',
+  ): LlmError | undefined {
+    if (this.#aborted(req)) return this.#cancelledError(provider);
+    const admit = this.#options.admitCredentials;
+    if (!admit) return undefined;
+    let allowed = false;
+    try {
+      allowed = admit(operation) === true;
+    } catch {
+      // The local plan could not be verified. Keep host details private.
+    }
+    if (this.#aborted(req)) return this.#cancelledError(provider);
+    return allowed
+      ? undefined
+      : makeLlmError({
+          provider,
+          kind: 'bad_request',
+          code: 'credential_admission_refused',
+          message: 'The request is no longer authorized for this destination.',
+        });
+  }
+
+  async #resolveKey(provider: ProviderId, req: LlmRequest | OwnedLlmRequest): Promise<string> {
+    const refusal = this.#credentialRefusal(provider, req);
+    if (refusal) throw new LlmProviderError(refusal);
     try {
       return await this.#options.keyFor(provider);
     } catch {
+      const changed = this.#credentialRefusal(provider, req);
+      if (changed) throw new LlmProviderError(changed);
       // A host credential-resolution failure must NEVER surface its (possibly secret-bearing) message
       // as a downstream error (rule 6). Replace it with a fixed, secret-free `auth` failure; the
       // original is dropped — not carried as `cause`, which a sink could serialize.

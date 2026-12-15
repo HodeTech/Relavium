@@ -479,6 +479,17 @@ export interface SessionDeps {
   readonly promptCache?: { readonly enabled: boolean };
   /** The workflow-wide tool policy threaded into dispatch (default `{}` ⇒ deny-all for gated tools). */
   readonly toolPolicy?: ToolPolicy;
+  /** Revalidate the reviewed recipient set, including tool-less follow-ups. */
+  readonly networkRecipientsCurrent?: () => boolean;
+  /** Runtime-only tool identities and turn lifetime. A policy change may
+   * invalidate pending work, but cannot broaden this turn's captured policy. */
+  readonly networkTools?: {
+    readonly includes: (id: string) => boolean;
+    readonly isGuidedSearch?: (id: string) => boolean;
+    readonly policyChanged: (policy: SessionTurnPolicy | undefined) => void;
+    readonly begin: (policy: SessionTurnPolicy | undefined) => void;
+    readonly end: () => void;
+  };
   /** Capture host-managed tool visibility before constructing a provider request. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
@@ -1063,6 +1074,7 @@ export class AgentSession {
    */
   setTurnPolicy(policy: SessionTurnPolicy | undefined): void {
     this.#turnPolicy = policy;
+    this.#deps.networkTools?.policyChanged(policy);
   }
 
   /**
@@ -1197,6 +1209,7 @@ export class AgentSession {
     let completedRequestContext: RequestContextCapture | undefined;
     try {
       this.#reserveEffectTurnKey();
+      this.#deps.networkTools?.begin(turnPolicy);
       const result = await this.#runTurn(abort.signal, turnPolicy);
       // A cancel landed mid-turn — the cancel path owns the terminal session:cancelled; stay quiet, but
       // roll the user message back so a cancelled turn leaves no dangling user turn in the transcript
@@ -1330,6 +1343,7 @@ export class AgentSession {
       }
       this.#settleTurnError(err, lifecycleObserverFailure);
     } finally {
+      this.#deps.networkTools?.end();
       this.#failedTurnAccounting = undefined;
       this.#pendingUser = undefined;
       this.#textPerspectiveTurn = undefined;
@@ -2741,6 +2755,17 @@ export class AgentSession {
       system: this.#systemPrompt(),
       messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
+      ...(this.#deps.networkTools === undefined
+        ? {}
+        : {
+            networkTool: this.#deps.networkTools.includes,
+            ...(this.#deps.networkTools.isGuidedSearch
+              ? { isGuidedSearch: this.#deps.networkTools.isGuidedSearch }
+              : {}),
+          }),
+      ...(this.#deps.networkRecipientsCurrent === undefined
+        ? {}
+        : { networkRecipientsCurrent: this.#deps.networkRecipientsCurrent }),
       ...(this.#deps.captureToolAdvertisement === undefined
         ? {}
         : {

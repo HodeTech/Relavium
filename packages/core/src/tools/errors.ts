@@ -88,6 +88,12 @@ export class ToolDeniedByUserError extends ToolDispatchError {
   readonly denialClass: ToolDenialClass;
   /** The explanation the host supplied (the user's typed words, or the mode's fixed label). Untrusted display text. */
   readonly explanation: string | undefined;
+  readonly networkStop:
+    | 'search_limit'
+    | 'search_stopped'
+    | 'page_limit'
+    | 'page_access'
+    | undefined;
   readonly steer: 'file_ops_use_typed_tools' | undefined;
   /** `true` when no person could answer and the host named the action it refused: the model's text then carries {@link explanation} (ADR-0174 §3.5). */
   readonly unattendedStop: boolean;
@@ -101,6 +107,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
     detail?: {
       readonly denialClass?: ToolDenialClass;
       readonly explanation?: string;
+      readonly networkStop?: 'search_limit' | 'search_stopped' | 'page_limit' | 'page_access';
       readonly steer?: 'file_ops_use_typed_tools';
       readonly unattendedStop?: boolean;
       readonly repeated?: boolean;
@@ -118,6 +125,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
     this.reason = reason;
     this.denialClass = detail?.denialClass ?? 'user';
     this.explanation = detail?.explanation;
+    this.networkStop = detail?.networkStop;
     this.steer = detail?.steer;
     this.unattendedStop = detail?.unattendedStop === true;
     this.repeated = detail?.repeated === true;
@@ -219,6 +227,24 @@ export class ToolEffectNeedsAttentionError extends ToolDispatchError {
       false,
     );
     this.name = 'ToolEffectNeedsAttentionError';
+    markEffectAttentionError(this);
+  }
+}
+
+/** A reviewed write started. Its receipt cannot establish whether the remote action took effect. */
+export class ToolNetworkOutcomeUnknownError extends ToolDispatchError {
+  readonly code = 'effect_uncertain';
+  readonly runErrorCode: ErrorCode = 'effect_needs_attention';
+  readonly retryable = false;
+
+  constructor(toolId: ToolId) {
+    super(
+      'The network request may have taken effect. Check the target before repeating it.',
+      toolId,
+      undefined,
+      false,
+    );
+    this.name = 'ToolNetworkOutcomeUnknownError';
     markEffectAttentionError(this);
   }
 }

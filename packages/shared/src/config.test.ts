@@ -5,6 +5,14 @@ import { GlobalConfigSchema, McpServerRegistrationSchema, ProjectConfigSchema } 
 import { MCP_CONNECT_TIMEOUT_CEILING_MS } from './constants.js';
 
 describe('config schemas', () => {
+  it('points at the invalid domain without disclosing its value', () => {
+    const result = GlobalConfigSchema.safeParse({
+      chat_http: { allowed_domains: ['a.example', 'bad.internal'] },
+    });
+    if (result.success) throw new Error('expected invalid domain');
+    expect(result.error.issues[0]?.path).toEqual(['chat_http', 'allowed_domains', 1]);
+    expect(result.error.message).not.toContain('bad.internal');
+  });
   it('keeps Skills operator-owned and bounds the catalog token override', () => {
     for (const catalog_tokens of [0, 200, 8_000]) {
       expect(

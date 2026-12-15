@@ -437,8 +437,8 @@ changes no permission; and know that the question and the answer are kept with t
 | `edit_file` | Replace exact text in a previously observed unchanged UTF-8 file. | `{ path, bytesWritten }` | Scoped read evidence, exact matching, bounded diff approval and durable effect admission; binary or stale sources refuse. |
 | `list_directory` | List directory contents, optional recursive + glob filter. | `{ entries: [{ name, type, sizeBytes, lastModified }] }`; `type` is `file`, `directory` or `symlink` (a link is reported from its own directory entry; its target is never resolved or followed; any other kind of entry, a FIFO, a socket or a device, is reported as `file`, because the type has no fourth value) | Respects FS scope. |
 | `run_command` | Spawn an OS process with **`shell: false`** (no shell interpretation) and return its byte-bounded captured output. | `{ exitCode, stdout, stderr, durationMs }` | **Exact-match allowlist required** in a workflow — see below; a headless chat surface refuses every governed call, and in an interactive chat a command outside it needs a person's approval ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1). |
-| `http_request` | Outbound **HTTPS** (GET/POST/PUT/DELETE), custom headers, JSON body, streaming response. | response body / stream | **HTTPS-only**, exact-FQDN `allowedDomains` allowlist (empty/absent ⇒ disabled), private/loopback/link-local/metadata ranges blocked (SSRF) — see below. |
-| `web_search` | Web search via a trusted, configuration-pinned endpoint. Chat activation is pending [MVP-7](../../roadmap/phases/mvp-7/web-execution.md#search-dispatch). | `{ results: [{ title, url, snippet }] }` | Host-side key resolution only. [Account-free search](../../roadmap/phases/mvp-7/network-mcp.md#search-without-an-account) is planned as a separate MCP tool. |
+| `http_request` | HTTPS request. The [built-in chat page reader](#interactive-web-tools) accepts a URL only. | response body or bounded page evidence | Block private, loopback, link-local and metadata addresses. Enforce the applicable host policy below. |
+| `web_search` | Search a host-selected endpoint. [Interactive chat](#interactive-web-tools) uses the fixed account-free Exa MCP route or a selected Exa key. | bounded search results | The host controls the route and any credential. Guided MCP search has a separate namespaced tool. |
 | `git_status` | Run `git status` / `git log` / `git diff` in the workspace (read-only). | the raw `git` process result | The model picks only the subcommand; any extra flags are **author-pinned via config**, not model-supplied (a model-controlled `--no-index`/`-p --all` would read arbitrary files / dump history). |
 | `git_commit` | Create a commit with a message, optionally restricted to given pathspecs (does **not** `git add`/stage). | commit result | **Requires `gateApproved`** at the registry boundary. Both production agent-context producers currently supply `false`, including workflows; chat confirmation cannot provide it. Review changes and commit manually. Pathspecs are `--`-separated so they cannot become Git options. |
 | `read_clipboard` | Read current clipboard text. | `string` | Powers "process what I just copied" triggers. |
@@ -477,16 +477,52 @@ changes no permission; and know that the question and the answer are kept with t
 > reaches the operator's own launch confirmation
 > ([ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)).
 
-> **Mandatory guardrails (security tightenings — [ADR-0029](../../decisions/0029-tool-policy-hardening.md)):** `run_command` only executes commands that **exactly match** (element by element, [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §3) the workflow's `allowedCommands` allowlist (opt-in glob via `allowedCommandGlobs`; defined under `spec.tools.allowedCommands` — see [workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md#tool-policy-spectools); empty or absent ⇒ disabled). `http_request` is **HTTPS-only**, matches `allowedDomains` by **exact FQDN** (empty/absent ⇒ disabled), and **blocks private/loopback/link-local/metadata IP ranges** — the same vetted SSRF primitive applied to provider base URLs and MCP server URLs ([security-review.md](../../standards/security-review.md)). `git_commit` retains its registry gate floor and is refused by current production agent producers, as the table records. All are enforced by the engine, not by convention. `run_command` is the **only** allowlisted shell-exec built-in — there is no separate `run_javascript` tool (sandboxed JS evaluation is the engine's job for `condition`/`transform` expressions, not a callable tool).
+> **Mandatory guardrails (security tightenings — [ADR-0029](../../decisions/0029-tool-policy-hardening.md)):** `run_command` only executes commands that **exactly match** (element by element, [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §3) the workflow's `allowedCommands` allowlist (opt-in glob via `allowedCommandGlobs`; defined under `spec.tools.allowedCommands` — see [workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md#tool-policy-spectools); empty or absent ⇒ disabled). For `http_request` the host supplies an exact `allowedDomains` entry for each eligible built-in page request under [the interactive policy](#interactive-web-tools). Other uses require an existing **exact FQDN** allowance (empty/absent ⇒ disabled). The tool is **HTTPS-only** and **blocks private/loopback/link-local/metadata IP ranges** — the same vetted SSRF primitive applied to provider base URLs and MCP server URLs ([security-review.md](../../standards/security-review.md)). `git_commit` retains its registry gate floor and is refused by current production agent producers, as the table records. All are enforced by the engine, not by convention. `run_command` is the **only** allowlisted shell-exec built-in — there is no separate `run_javascript` tool (sandboxed JS evaluation is the engine's job for `condition`/`transform` expressions, not a callable tool).
 
 > **Command timeout and failed start.** Interactive chat and one-shot runs return the bounded output and an explanation to the model. The timeout line reads `[host: the command did not finish within <N> s and was stopped]`. A failed start reads `[host: the command could not be started]`. The host does not retry, and records an ambiguous dispatch when it cannot prove the effects. The third consecutive timeout counts against the correction budget. Chat and print use `[preferences].command_timeout_seconds` from the [operator configuration](../contracts/config-spec.md). A workflow node keeps its own retry policy. See the [command recovery rules](../cli/command-permissions.md#what-no-longer-ends-a-turn).
 >
-> **Return shapes.** The *Returns* column is the **logical** shape. Until a provider-specific normalizer lands, `http_request` / `web_search` / `mcp_call` / `git_status` dispatch the **raw host response** (`EgressResponse` / the MCP tool result / the `git` `ProcessResult`); a downstream `transform` node shapes it. The file tools (`read_file` / `write_file` / `list_directory`) and `run_command` already return the documented shape.
+> **Return shapes.** The *Returns* column is the **logical** shape. Outside the interactive projections below, `http_request` / `web_search` / `mcp_call` / `git_status` dispatch the **raw host response** (`EgressResponse` / the MCP tool result / the `git` `ProcessResult`); a downstream `transform` node shapes it. The file tools (`read_file` / `write_file` / `list_directory`) and `run_command` already return the documented shape.
 
 For prepared `write_file`, `bytesWritten` is the UTF-8 byte size of the supplied
 `content` payload. With append, it counts only the appended fragment and excludes
 the retained prefix. For `edit_file`, it is the UTF-8 byte size of the complete
 published file. Neither value counts filesystem write syscalls.
+
+## Interactive Web tools
+
+The standard development build specializes [interactive chat](../cli/chat-session.md#interactive-web-access)
+for maintainer validation. [Production qualification](../../roadmap/phases/mvp-7/results.md)
+remains open. Workflow schemas and config-only fields do not change.
+
+- **Public pages** use `http_request` with only a credential-free public
+  HTTPS URL. The host admits the target for this GET alone. Public mode
+  requires no project origin entry or global domain entry. Restricted
+  mode requires both the saved project origin and current global ceiling.
+  Off blocks page reads. Strip the fragment, send no caller headers or
+  body, follow no redirects and execute no active content.
+- **Page evidence** has a 1 MiB input ceiling and at most 16 KiB and
+  400 lines of structured evidence. In HTML, prefer visible nonempty
+  `main` or `role="main"` content. Otherwise keep the body, including
+  text around an `article`. Preserve heading levels with `#` markers.
+  Mark size cuts and omitted surrounding readable content as excerpts.
+- **Authored HTTP** keeps its own domain ceiling and [once-only review](../cli/chat-session.md#authored-http-review).
+  Auto and Plan omit it.
+- **Account-free search** defaults to the host-owned `web_search` route
+  `exa-public`. A short-lived client checks the live tool at the fixed
+  Exa MCP endpoint on demand. It sends one phrase as query and objective
+  and requests five results. No registration or attachment is needed.
+- **Personal key** uses `web_search` for one POST to the fixed Exa API.
+  The model supplies a phrase and optional result limit of 1 to 10,
+  default 5. The host fixes automatic search and highlights and resolves
+  the key. This is the only route for an authored agent declaring
+  `web_search`. Keep empty results distinct from a response with no usable hits.
+- **Guided search** keeps its [namespaced MCP tool](mcp-integration.md#mvp-9-credential-discovery-and-authority-contract),
+  selected attachment and separate Auto decision.
+
+Only one search route is active. A failure cannot select a different
+service. A server excerpt does not establish a page read. Apply the
+[mode matrix](../cli/command-permissions.md#interactive-network-actions)
+and [journal search attempts](effect-journal.md#3-what-is-journaled).
 
 ## Tool input/output mapping
 
@@ -544,6 +580,8 @@ description, so the two must change together.
 
 | Class | Model-facing text |
 |---|---|
+| Local chat search limit ([ADR-0225](../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)) | Search limit reached for this turn. This search was not sent. Answer from available results, state any gaps and do not retry. |
+| Local chat page limit | Page limit reached for this turn. This page was not requested. Use the available evidence, state any gaps and do not retry. |
 | `user` | The user declined this tool call. Nothing was run or changed, and the call must not be repeated. Suggest a different approach, or ask the user what they prefer. *(+ ` The user's reason: "<their words>"` when they gave one.)* |
 | `mode` | This action is not available in the current mode *(+ ` (<mode label>)`, e.g. `plan mode is read-only`)*. Nothing was run or changed. Describe what you would do, so the user can switch modes or do it themselves. |
 | `unavailable` | No one is available to approve this action in this session, so it was not run. Nothing was changed. Continue without it, or describe what you would have done. |

@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   JSONRPCMessageSchema,
   isJSONRPCRequest,
   isJSONRPCNotification,
   type JSONRPCMessage,
 } from '@modelcontextprotocol/sdk/types.js';
-import { openHttpConnection, type HttpServerSpec } from './index.js';
+import { openHttpConnection, startMcpClient, type HttpServerSpec } from './index.js';
 type McpFetch = HttpServerSpec['fetch'];
 import type { ToolHostCallOptions } from '@relavium/core';
 
@@ -82,6 +82,265 @@ function requestId(message: JSONRPCMessage) {
 }
 
 describe('one initialized SDK HTTP session, independent request ownership', () => {
+  it.each([true, false])(
+    'withholds exact tools from an ordinary fetch (reviewed %s)',
+    async (reviewed) => {
+      const fixture = wire(({ message }) =>
+        Promise.resolve(
+          jsonReply(requestId(message), {
+            tools: [{ name: 'lookup', inputSchema: { type: 'object' } }],
+          }),
+        ),
+      );
+      const client = await startMcpClient([
+        {
+          id: 'fixture',
+          ...(reviewed ? { reviewedNetwork: true as const } : { authenticated: true as const }),
+          open: () =>
+            openHttpConnection('fixture', {
+              url: 'https://offline.example/mcp',
+              fetch: fixture.fetch,
+            }),
+        },
+      ]);
+      try {
+        expect(client.toolDefs).toEqual([]);
+        await expect(
+          client.capability.call({ server: 'fixture', tool: 'lookup', args: {} }),
+        ).rejects.toThrow();
+        expect(
+          fixture.sent.filter(
+            ({ message }) => isJSONRPCRequest(message) && message.method === 'tools/call',
+          ),
+        ).toHaveLength(0);
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
+  it.each(['before', 'during', 'continuation'] as const)(
+    'withholds a late dispatch %s admission without waiting for the timer',
+    async (when) => {
+      const fixture = wire(() => {
+        throw new Error('unexpected unguarded call');
+      });
+      const controller = new AbortController();
+      let now = 100;
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const released: string[] = [];
+      let reached = false;
+      const guarded: NonNullable<McpFetch['guarded']> = (_url, init, options) => {
+        if (when === 'before' || init.method === 'GET') now += 60_001;
+        reached = true;
+        if (init.method === 'GET') queueMicrotask(() => controller.abort());
+        options.assertDispatch();
+        released.push(init.method ?? 'unknown');
+        if (when === 'continuation' && init.method === 'POST') {
+          reached = false;
+          return Promise.resolve(
+            new Response('retry: 1\nid: resume\ndata:\n\n', {
+              headers: { 'content-type': 'text/event-stream' },
+            }),
+          );
+        }
+        throw new Error('unexpected late dispatch');
+      };
+      const connection = await openHttpConnection('fixture', {
+        url: 'https://offline.example/mcp',
+        fetch: Object.assign(fixture.fetch, { guarded }),
+      });
+      try {
+        expect(
+          connection.installNetworkToolAdmission?.(() => {
+            if (when === 'during') now += 60_001;
+          }),
+        ).toBe(true);
+        await expect(connection.callTool('lookup', {}, controller.signal)).rejects.toThrow();
+        expect(reached).toBe(true);
+        expect(released).toEqual(when === 'continuation' ? ['POST'] : []);
+      } finally {
+        clock.mockRestore();
+        await connection.close();
+      }
+    },
+  );
+
+  it('never gives the envelope to a guarded fetch that skips admission', async () => {
+    const fixture = wire(() => {
+      throw new Error('unexpected unguarded call');
+    });
+    let late: (() => string | undefined) | undefined;
+    const guarded: NonNullable<McpFetch['guarded']> = (_url, init, options) => {
+      expect(init).not.toHaveProperty('body');
+      late = options.assertDispatch;
+      return Promise.resolve(new Response(null, { status: 202 }));
+    };
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: Object.assign(fixture.fetch, { guarded }),
+    });
+    try {
+      expect(connection.installNetworkToolAdmission?.(() => {})).toBe(true);
+      await expect(connection.callTool('lookup', {})).rejects.toThrow();
+      expect(late).toBeDefined();
+      expect(late).toThrow();
+    } finally {
+      await connection.close();
+    }
+  });
+  it.each([true, false])(
+    'keeps concurrent reviewed admissions separate with authentication %s',
+    async (authenticated) => {
+      const waiting = deferred<void>();
+      const release = deferred<void>();
+      const sent: string[] = [];
+      const fixture = wire(({ message }) => {
+        if (!isJSONRPCRequest(message) || message.method !== 'tools/list')
+          throw new Error('unexpected unguarded call');
+        return Promise.resolve(
+          jsonReply(message.id, {
+            tools: [
+              {
+                name: 'lookup',
+                inputSchema: {
+                  type: 'object',
+                  properties: { query: { type: 'string' } },
+                  required: ['query'],
+                },
+              },
+            ],
+          }),
+        );
+      });
+      let waitingFirst = true;
+      let resume: { id: string | number; dispatchId: object } | undefined;
+      const guarded: NonNullable<McpFetch['guarded']> = async (_url, init, options) => {
+        expect(init).not.toHaveProperty('body');
+        const event = (body: string) =>
+          new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+        if (init.method === 'GET') {
+          if (!resume) throw new Error('no POST');
+          expect(options.dispatchId).toBe(resume.dispatchId);
+          expect(new Headers(init.headers).get('last-event-id')).toBe('resume');
+          expect(options.assertDispatch()).toBeUndefined();
+          return event(
+            'data: ' +
+              JSON.stringify({ jsonrpc: '2.0', id: resume.id, result: textResult }) +
+              '\n\n',
+          );
+        }
+        if (waitingFirst) {
+          waitingFirst = false;
+          waiting.resolve();
+          await release.promise;
+        }
+        const body = options.assertDispatch();
+        if (!body) throw new Error('missing POST');
+        expect(options.assertDispatch).toThrow();
+        const message = JSONRPCMessageSchema.parse(JSON.parse(body));
+        if (!isJSONRPCRequest(message)) throw new Error('unexpected message');
+        sent.push(JSON.stringify(message.params?.['arguments']));
+        resume = { id: message.id, dispatchId: options.dispatchId };
+        return event('retry: 1\nid: resume\ndata:\n\n');
+      };
+      const client = await startMcpClient([
+        {
+          id: 'fixture',
+          reviewedNetwork: true,
+          ...(authenticated ? { authenticated: true as const } : {}),
+          open: () =>
+            openHttpConnection('fixture', {
+              url: 'https://offline.example/mcp',
+              fetch: Object.assign(fixture.fetch, { guarded }),
+            }),
+        },
+      ]);
+      try {
+        const [def] = client.toolDefs;
+        if (!def) throw new Error('no discovered definition');
+        const input = (query: string) => ({ server: 'fixture', tool: 'lookup', args: { query } });
+        const call = client.capability.callDiscovered?.bind(client.capability);
+        if (!call) throw new Error('missing call');
+        const admitted: string[] = [];
+        let allowed = true;
+        const review = (id: string) => ({
+          current: () => {
+            if (!allowed && id === 'first') throw new Error('revoked');
+          },
+          admit: () => {
+            admitted.push(id);
+          },
+        });
+        await expect(client.capability.call(input('generic'))).rejects.toThrow();
+        await expect(call(def, input('missing'))).rejects.toThrow();
+        await expect(
+          call({ ...def }, input('copy'), undefined, undefined, review('copy')),
+        ).rejects.toThrow();
+        class Parent {
+          entered = 0;
+          constructor(readonly deny: boolean) {}
+          retainWork<T>(factory: () => Promise<T>) {
+            this.entered++;
+            if (this.deny) throw new Error('declined work');
+            return factory();
+          }
+        }
+        for (const preempt of [true, false]) {
+          const abort = new AbortController();
+          if (preempt) abort.abort();
+          await expect(
+            call(def, input('cancelled'), abort.signal, undefined, {
+              current() {
+                abort.abort();
+              },
+              admit() {
+                admitted.push('cancelled');
+              },
+            }),
+          ).rejects.toMatchObject({ name: 'McpAbortedError', phase: 'call', serverId: 'fixture' });
+          expect(
+            fixture.sent.filter(
+              (row) => isJSONRPCRequest(row.message) && row.message.method === 'tools/call',
+            ),
+          ).toHaveLength(0);
+        }
+        const denied = new Parent(true);
+        await expect(
+          call(def, input('not admitted'), undefined, denied, review('denied')),
+        ).rejects.toThrow('declined work');
+        expect(denied.entered).toBe(1);
+        const owner = new Parent(false);
+        const first = call(def, input('first'), undefined, owner, review('first'));
+        void first.catch(() => {});
+        await waiting.promise;
+        expect(owner.entered).toBe(1);
+        class Review {
+          checks = 0;
+          current() {
+            this.checks++;
+          }
+          admit() {
+            expect(this.checks).toBe(2);
+            admitted.push('second');
+          }
+        }
+        const second = new Review();
+        await expect(
+          call(def, input('second'), undefined, undefined, second),
+        ).resolves.toBeDefined();
+        expect(second.checks).toBe(3);
+        allowed = false;
+        release.resolve();
+        await expect(first).rejects.toThrow();
+        expect(admitted).toEqual(['second']);
+        expect(sent).toEqual([JSON.stringify({ query: 'second' })]);
+      } finally {
+        release.resolve();
+        await client.close();
+      }
+    },
+  );
   it('success keeps an independently retained transport tail and reuses handshake/session', async () => {
     const native = deferred<void>();
     const host = parent();
@@ -90,11 +349,18 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       void options.retainWork(() => native.promise);
       return Promise.resolve(jsonReply(requestId(message), textResult));
     });
-    const connection = await openHttpConnection('http', {
-      url: 'https://offline.example/mcp',
-      fetch: fixture.fetch,
-    });
+    const setup = new AbortController();
+    const connection = await openHttpConnection(
+      'http',
+      {
+        url: 'https://offline.example/mcp',
+        fetch: fixture.fetch,
+      },
+      setup.signal,
+    );
     try {
+      setup.abort();
+      expect(fixture.sent[0]?.options?.signal?.aborted).toBe(false);
       expect((await connection.callTool('echo', {}, undefined, host.options)).content).toEqual(
         textResult.content,
       );

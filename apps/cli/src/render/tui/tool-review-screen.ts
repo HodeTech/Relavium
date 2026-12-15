@@ -21,6 +21,8 @@ import {
 } from './tool-review-card.js';
 import {
   escapeReviewText,
+  networkReviewProgress,
+  type SourceRange,
   ROW_TOKENS_PER_COLUMN,
   type ReviewDocument,
   type ReviewPage,
@@ -131,9 +133,11 @@ export function fullWarnings(input: FullWarningInput): readonly string[] {
         targetField !== undefined &&
         (input.document?.masks.some((mask) => mask.field === targetField) ?? false);
       warnings.push(
-        masked
-          ? `${glyph('warning')} Allow is locked until the whole target has been on screen — press ${keyToken('Home')}, reveal its masked value with ${keyToken('r')}, and page through it (${keyToken('PgDn')}).`
-          : `${glyph('warning')} Allow is locked until the whole target has been on screen — press ${keyToken('Home')} and page through it (${keyToken('PgDn')}).`,
+        input.document?.network === true
+          ? `${glyph('warning')} Read the whole request to allow it once. Press ${keyToken('Home')} then ${keyToken('PgDn')} to see each page.`
+          : masked
+            ? `${glyph('warning')} Allow is locked until the whole target has been on screen — press ${keyToken('Home')}, reveal its masked value with ${keyToken('r')}, and page through it (${keyToken('PgDn')}).`
+            : `${glyph('warning')} Allow is locked until the whole target has been on screen — press ${keyToken('Home')} and page through it (${keyToken('PgDn')}).`,
       );
     }
     if (input.pending.masks > 0) {
@@ -152,6 +156,7 @@ export function fullWarnings(input: FullWarningInput): readonly string[] {
 }
 
 export interface FullStatusInput {
+  readonly inspected?: readonly SourceRange[];
   readonly page: ReviewPage | undefined;
   readonly document: ReviewDocument | undefined;
   readonly revealed: boolean;
@@ -180,7 +185,14 @@ function changesPhrase(
 export function fullStatusRow(input: FullStatusInput): string {
   const width = usableColumns(input.columns);
   const page = input.page;
-  const percent = page === undefined ? undefined : `${positionPercent(page.position)}%`;
+  const progress =
+    page && input.document && networkReviewProgress(input.document, page, input.inspected ?? []);
+  const percent =
+    page === undefined
+      ? undefined
+      : progress && displayWidth(progress) + 4 <= width
+        ? progress
+        : `${positionPercent(page.position)}%`;
   const off =
     page === undefined || (input.document?.changedLines ?? 0) === 0
       ? undefined
@@ -526,9 +538,9 @@ export function inspectionGeometry(
 }
 
 /** The inspection popup's name on its top edge: what the card's `[v]` called it, or the command that opened the call list. */
-export function inspectionTitle(kind: ScreenKind, command: boolean): string {
+export function inspectionTitle(kind: ScreenKind, fullView: boolean): string {
   if (kind !== 'approval') return '/details';
-  return command ? 'Full view' : 'Full diff';
+  return fullView ? 'Full view' : 'Full diff';
 }
 
 /** Where the inspection popup came from, on its top edge's right. */

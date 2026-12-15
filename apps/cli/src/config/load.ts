@@ -10,7 +10,7 @@ import {
   type BigIntStats,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import {
   COMMAND_LINE_ENTRY_ISSUE,
@@ -20,7 +20,7 @@ import {
 } from '@relavium/shared';
 import type { GlobalConfig, ProjectConfig } from '@relavium/shared';
 import { parse as parseToml } from 'smol-toml';
-import type { ZodError, ZodIssue, ZodType } from 'zod';
+import { z, ZodError, type ZodIssue, type ZodType } from 'zod';
 
 import { ConfigError, OperatorConfigError } from './errors.js';
 import { findProjectConfigDir, globalConfigDir } from './paths.js';
@@ -30,13 +30,27 @@ import { assertProjectArtifactPath } from './project-directory.js';
 /** Pre-parse source cap (ADR-0048 hardened loader) — a committed config file is small. */
 export const MAX_CONFIG_BYTES = 256 * 1024;
 
+const TOO_LARGE = `exceeds the ${MAX_CONFIG_BYTES}-byte config size limit` as const;
+class ConfigFileCondition extends ConfigError {
+  readonly reason: typeof TOO_LARGE | 'is not a regular file';
+
+  constructor(file: string, reason: ConfigFileCondition['reason']) {
+    super(file, `${reason}.`);
+    this.reason = reason;
+  }
+}
+
 /**
  * How one layer is read. A PROJECT layer is admitted against the operator home (it must not read global state through a child alias),
  * so that arm carries the home as a REQUIRED field: the type refuses a project-layer read that names no home, rather than a default
  * to the process's real home that a test or an embedding host would silently inherit. An operator-owned file needs no home.
  */
 export type LoadConfigFileOptions =
-  | { readonly selfHealMode?: boolean; readonly projectLayer?: false }
+  | {
+      readonly selfHealMode?: boolean;
+      readonly projectLayer?: false;
+      readonly standardChatConfig?: boolean;
+    }
   | { readonly selfHealMode?: boolean; readonly projectLayer: true; readonly home: string };
 
 /**
@@ -78,7 +92,20 @@ export function parseConfigRevision<T>(
   const result = schema.safeParse(data);
   if (!result.success) {
     const setting = operatorIssue(result.error);
-    if (setting !== undefined) throw new OperatorConfigError(setting, false);
+    if (setting !== undefined) {
+      const index =
+        setting === 'chat_http'
+          ? result.error.issues.find(
+              (issue) => issue.path[0] === 'chat_http' && issue.path[1] === 'allowed_domains',
+            )?.path[2]
+          : undefined;
+      throw new OperatorConfigError(
+        setting,
+        false,
+        opts?.projectLayer !== true && opts?.standardChatConfig === true,
+        typeof index === 'number' ? index : undefined,
+      );
+    }
     throw new ConfigError(filePath, `is invalid — ${formatZodError(result.error)}.`, {
       cause: result.error,
     });
@@ -124,7 +151,7 @@ export function readConfigRevision(
     throw new ConfigError(filePath, 'could not be read.', { cause: err });
   }
   if (!admitted.isFile()) {
-    throw new ConfigError(filePath, 'is not a regular file.');
+    throw new ConfigFileCondition(filePath, 'is not a regular file');
   }
   let fd: number;
   try {
@@ -157,7 +184,7 @@ export function readConfigRevision(
     // file is rejected without ever being loaded. The read below is bounded too: a file that grew after the `fstat` is refused as
     // one that was over the cap.
     if (stats.size > BigInt(MAX_CONFIG_BYTES)) {
-      throw new ConfigError(filePath, `exceeds the ${MAX_CONFIG_BYTES}-byte config size limit.`);
+      throw new ConfigFileCondition(filePath, TOO_LARGE);
     }
     const bytes = readWithinCap(fd, filePath);
     if (forWrite) {
@@ -191,7 +218,7 @@ function readWithinCap(fd: number, filePath: string): Buffer {
       if (count === 0) break;
       total += count;
       if (total > MAX_CONFIG_BYTES) {
-        throw new ConfigError(filePath, `exceeds the ${MAX_CONFIG_BYTES}-byte config size limit.`);
+        throw new ConfigFileCondition(filePath, TOO_LARGE);
       }
       chunks.push(buffer.subarray(0, count));
     }
@@ -247,17 +274,172 @@ export function resolveHomeDir(options: Pick<LoadConfigOptions, 'home'>): string
  * by walking up from cwd. Returns the resolved config and the discovered project dir.
  */
 export function loadResolvedConfig(options: LoadConfigOptions): LoadedConfig {
+  return resolveLayers(options);
+}
+
+/** Chat must observe the global layer even if a later project read refuses the build. */
+export type ChatGlobalObserver = {
+  accept(config: GlobalConfig | undefined): void;
+} & ({ readonly phase: 'initial' } | { readonly phase: 'live'; suspend(): void });
+
+export function loadChatConfig(
+  options: LoadConfigOptions,
+  observer?: ChatGlobalObserver,
+): LoadedConfig {
+  return resolveLayers(options, observer ?? 'initial');
+}
+
+export function unreadableChatPolicy(): ConfigError {
+  return new ConfigError(
+    '',
+    'Cannot verify chat HTTP permissions. Check the selected global config and its links, then try again.',
+    { pathFree: true },
+  );
+}
+
+// stat follows intentional links. On ENOENT walk back to an existing entry so a
+// dangling link anywhere in the selection cannot look like a new operator home.
+function confirmAbsent(path: string): void {
+  let cursor = path;
+  for (;;) {
+    const entry = lstatSync(cursor, { throwIfNoEntry: false });
+    if (entry !== undefined) {
+      if (cursor === path || !statSync(cursor).isDirectory()) throw unreadableChatPolicy();
+      return;
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) throw unreadableChatPolicy();
+    cursor = parent;
+  }
+}
+
+// Follow only schema-owned keys and array positions. A record's keys, e.g.
+// an MCP environment variable name, are arbitrary operator text.
+function knownGlobalField(path: ZodIssue['path']): boolean {
+  let schema: unknown = GlobalConfigSchema;
+  for (const part of path) {
+    while (schema instanceof z.ZodOptional || schema instanceof z.ZodEffects)
+      schema = schema instanceof z.ZodOptional ? schema.unwrap() : schema.innerType();
+    if (typeof part === 'number') {
+      if (!(schema instanceof z.ZodArray) || !Number.isSafeInteger(part) || part < 0) return false;
+      schema = schema.element;
+    } else {
+      if (!(schema instanceof z.ZodObject)) return false;
+      const shape: unknown = schema.shape;
+      if (shape === null || typeof shape !== 'object' || !Object.hasOwn(shape, part)) return false;
+      schema = Reflect.get(shape, part);
+    }
+  }
+  return path.length !== 0;
+}
+
+// Never retain the original path or cause.
+function chatConfigFailure(
+  error: ConfigError,
+  canonical: boolean,
+  suspended: boolean,
+): ConfigError {
+  const file = canonical ? join(globalConfigDir('~'), 'config.toml') : 'selected global config';
+  const suffix = suspended ? ' Chat HTTP access is suspended.' : '';
+  let reason: string | undefined;
+  if (error instanceof ConfigFileCondition) {
+    reason = `file ${error.reason}`;
+  } else if (error.cause instanceof ZodError) {
+    const issue = error.cause.issues[0];
+    if (issue && issue.code !== 'unrecognized_keys' && knownGlobalField(issue.path))
+      reason = formatZodError(error.cause);
+    reason ??= 'check the setting names and values';
+  } else {
+    const position = tomlPosition(error.cause);
+    // RUNCORE-3 identifies the standard file by a fixed label, even if the
+    // operator selected it explicitly. Never substitute an authored path.
+    if (position && canonical)
+      return new ConfigError('', `${file}: is not valid TOML${position}.${suffix}`, {
+        pathFree: true,
+      });
+    if (position) reason = `invalid TOML${position}`;
+  }
+  return reason === undefined
+    ? unreadableChatPolicy()
+    : new ConfigError('', `Invalid ${file} — ${reason}.${suffix}`, { pathFree: true });
+}
+
+/** A retry after waiting for another operator must use the current
+ * validated global list. A broken repository must not hide a removal. */
+export function currentChatDomains(home: string, previouslyPresent: boolean) {
+  const config = readChatGlobal(
+    resolve(globalConfigDir(home), 'config.toml'),
+    false,
+    'initial',
+    true,
+  );
+  if (previouslyPresent && config === undefined) throw unreadableChatPolicy();
+  return config?.chat_http?.allowed_domains ?? [];
+}
+
+function readChatGlobal(
+  file: string,
+  heal: boolean,
+  observer: ChatGlobalObserver | 'initial',
+  canonical: boolean,
+) {
+  try {
+    const revision = readConfigRevision(file, heal);
+    let global: GlobalConfig | undefined;
+    if (revision === undefined) {
+      confirmAbsent(file);
+    } else {
+      global = parseConfigRevision(file, GlobalConfigSchema, revision, {
+        standardChatConfig: canonical,
+      });
+      const current = statSync(file, { bigint: true });
+      const before = revision.stat;
+      if (
+        current.dev !== before.dev ||
+        current.ino !== before.ino ||
+        current.mtimeNs !== before.mtimeNs ||
+        current.size !== before.size ||
+        current.size !== BigInt(revision.bytes.length) ||
+        (!heal && current.ctimeNs !== before.ctimeNs)
+      )
+        throw unreadableChatPolicy();
+    }
+    if (observer !== 'initial') observer.accept(global);
+    return global;
+  } catch (error) {
+    const live = observer !== 'initial' && observer.phase === 'live';
+    if (live) observer.suspend();
+    if (error instanceof OperatorConfigError) {
+      if (!live) throw error;
+      throw new ConfigError('', error.message + ' Chat HTTP access is suspended.', {
+        pathFree: true,
+      });
+    }
+    if (error instanceof ConfigError) throw chatConfigFailure(error, canonical, live);
+    if (errnoCode(error) !== undefined) throw unreadableChatPolicy();
+    throw error;
+  }
+}
+
+function resolveLayers(
+  options: LoadConfigOptions,
+  chat?: ChatGlobalObserver | 'initial',
+): LoadedConfig {
   const home = resolveHomeDir(options);
-  const globalFile = resolve(options.configPath ?? join(globalConfigDir(home), 'config.toml'));
+  const standard = resolve(globalConfigDir(home), 'config.toml');
+  const globalFile = resolve(options.configPath ?? standard);
   // #33's `0600` self-heal applies to the CANONICAL global config and nothing else (#W15-13). It used to run
   // on every layer, including `workspace.toml` / `project.toml` — which `config-spec.md` describes as
   // committed and shared, so merely READING a project's config rewrote a file's mode in the user's repo and
   // showed up as an unexplained `git diff`. `--config` is excluded for the same reason: it names an arbitrary
   // path the user chose, and mutating permissions on it is a surprise, not a guarantee. Skipping the heal is
   // never a regression — the file's mode is simply left as it was.
-  const global = loadConfigFile<GlobalConfig>(globalFile, GlobalConfigSchema, {
-    selfHealMode: options.configPath === undefined,
-  });
+  const global =
+    chat === undefined
+      ? loadConfigFile<GlobalConfig>(globalFile, GlobalConfigSchema, {
+          selfHealMode: options.configPath === undefined,
+        })
+      : readChatGlobal(globalFile, options.configPath === undefined, chat, globalFile === standard);
 
   const { projectConfigDir, workspace, project } = loadRepositoryConfig(options.cwd, home);
 
@@ -293,12 +475,15 @@ export function loadRepositoryConfig(cwd: string, home: string) {
 }
 
 type OperatorSetting =
+  | 'chat_http'
   | 'standard_env_key_consent'
   | 'keychain_unavailable_acknowledged'
   | 'auto_risks_accepted';
 
 function projectOperatorPreference(data: unknown): OperatorSetting | undefined {
-  if (typeof data !== 'object' || data === null || !('preferences' in data)) return undefined;
+  if (typeof data !== 'object' || data === null) return undefined;
+  if (Object.hasOwn(data, 'chat_http')) return 'chat_http';
+  if (!('preferences' in data)) return undefined;
   const preferences: unknown = data.preferences;
   if (typeof preferences !== 'object' || preferences === null) return undefined;
   if (Object.hasOwn(preferences, 'standard_env_key_consent')) return 'standard_env_key_consent';
@@ -311,6 +496,7 @@ function projectOperatorPreference(data: unknown): OperatorSetting | undefined {
 /** Inspect only schema-owned path segments; authored unknown keys are never promoted to diagnostics. */
 function operatorIssue(error: ZodError): OperatorSetting | undefined {
   for (const issue of error.issues) {
+    if (issue.path[0] === 'chat_http') return 'chat_http';
     if (issue.path[0] !== 'preferences') continue;
     if (issue.path[1] === 'standard_env_key_consent') return 'standard_env_key_consent';
     if (issue.path[1] === 'keychain_unavailable_acknowledged')

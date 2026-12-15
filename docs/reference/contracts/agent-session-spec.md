@@ -1250,10 +1250,19 @@ reproducible; snapshots satisfying current authored validation round-trip):
   Structural tool preambles/results do not create nodes. An interrupted exchange is omitted from the chain
   and remains in the full metadata. Each `agent` node carries `agent_ref` = the session's `agentSlug`;
   `prompt_template` = the user text, with interpolation openers neutralised (omitted if empty);
-  `tools` = the deduplicated union of resolved names in its structural calls, including admitted MCP ids, **except `ask_user`**
-  ([ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md) §1): a workflow node cannot ask a question
-  (its counterpart is `human_gate`), so naming it would be an inert grant claiming a capability the workflow lacks. The agent
-  snapshot the export carries is left faithful, and a node that only asked questions has no `tools`.
+  `tools` contains the distinct exportable names in the structural calls.
+  Exclude private context and interactive capabilities, including
+  [`ask_user`](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md),
+  delegated tasks, interactive authoring and the [chat Web tools](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md).
+  Calling `http_request` or `web_search` in chat cannot establish a workflow
+  grant. Apply the same rule to `mcp_` attachments in a recorded built-in
+  chat, including guided search. These bindings belong to the invocation.
+  Authored MCP tools retain their normal workflow mapping.
+  Keep only structural Web and built-in attachment receipts, with zero input and result byte
+  counts. An interactive-only turn emits an explicit empty tool list.
+  A prose turn also emits an empty list if omission would inherit Web tools
+  from the saved agent.
+  Preserve the saved agent definition in `workflow.agents`.
   The fixed unresolved `unknown_tool` marker never becomes a grant. No
   `model`/`temperature`/`max_tokens`/`retry`/`output_schema` are emitted — those are authoring concerns the
   user adds on the canvas, not replay fields.

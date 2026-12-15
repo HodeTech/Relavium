@@ -11,10 +11,11 @@ const subjectFor = (name: string) => mcpDigest(['mcp-operator-registration-v1', 
 export function operatorMcpRegistrationVersion(
   home: string,
   registration: McpServerRegistration,
+  readMarker = (subject: string) => readMcpAttachmentAnchor(home, subject),
 ): string {
   return mcpDigest([
     canonicalJson(registration),
-    readMcpAttachmentAnchor(home, subjectFor(registration.name)) ?? null,
+    readMarker(subjectFor(registration.name)) ?? null,
   ]);
 }
 

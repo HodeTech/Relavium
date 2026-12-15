@@ -63,7 +63,7 @@ async function fixture(splitting = true, source = scratch) {
     minify: true,
     metafile: true,
     write: false,
-    external: ['commander', '@modelcontextprotocol/sdk', '@modelcontextprotocol/sdk/*'],
+    external: ['commander', 'ink', '@modelcontextprotocol/sdk', '@modelcontextprotocol/sdk/*'],
   });
   const files = {};
   for (const output of built.outputFiles) {
@@ -124,16 +124,30 @@ const stagedOriginal = await stagedFixture();
 const adapterSource = mkdtempSync(join(scratch, 'adapter-source-'));
 cpSync(join(scratch, 'src'), join(adapterSource, 'src'), { recursive: true });
 mkdirSync(join(adapterSource, 'src/commands'));
+mkdirSync(join(adapterSource, 'src/home'));
+const home = join(adapterSource, 'src/home/drive-home.tsx');
+const dispatch = join(adapterSource, 'src/commands/dispatch.ts');
+writeFileSync(dispatch, 'export const dispatch = () => 0;\n');
+writeFileSync(join(adapterSource, 'src/commands/chat.ts'), 'export const chat = () => 1;\n');
+writeFileSync(home, 'export const loadChat = () => import("../commands/chat.js");\n');
 for (const command of ['provider-definition', 'provider-definition-files']) {
   writeFileSync(join(adapterSource, `src/commands/${command}.ts`), 'export const run = () => 0;\n');
 }
 writeFileSync(
   join(adapterSource, 'src/index.ts'),
   '\nexport const define = () => import("./commands/provider-definition.js");\n' +
-    'export const defineFiles = () => import("./commands/provider-definition-files.js");\n',
+    'export const defineFiles = () => import("./commands/provider-definition-files.js");\n' +
+    'export const dispatch = () => import("./commands/dispatch.js");\n' +
+    'export const home = () => import("./home/drive-home.js");\n',
   { flag: 'a' },
 );
 const adapterFixture = await fixture(true, adapterSource);
+writeFileSync(dispatch, 'export { render } from "ink";\n');
+const eagerInkFixture = await fixture(true, adapterSource);
+eagerInkFixture.manifest.dependencies.ink = '1';
+writeFileSync(dispatch, 'export const dispatch = () => 0;\n');
+writeFileSync(home, 'export { chat } from "../commands/chat.js";\n');
+const eagerChatFixture = await fixture(true, adapterSource);
 const staged = () => JSON.parse(JSON.stringify(stagedOriginal));
 function candidate() {
   return JSON.parse(JSON.stringify(original));
@@ -483,6 +497,16 @@ test('a product source whose name only resembles a harness is not refused', () =
   assert.doesNotThrow(() => checkBundleClosure(value));
 });
 
+test('ordinary builds reject a runtime graph too large for the candidate map inventory', () => {
+  const value = candidate();
+  const outputs = value.metafile.outputs;
+  const chunk = outputs[lazyFile(value)];
+  for (let n = Object.keys(outputs).length; n < 257; n += 1) {
+    outputs['dist/extra-' + n + '.js'] = chunk;
+  }
+  refuses(value, 'OUTPUT_INVENTORY');
+});
+
 test('entry inventory requires exactly the configured entry', () => {
   const value = candidate();
   value.metafile.outputs['dist/index.js'].entryPoint = 'src/runtime.ts';
@@ -577,11 +601,13 @@ test('thin CLI inventories actual files from its package root and refuses missin
     mkdirSync(dirname(join(root, 'tools', path)), { recursive: true });
     copyFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), join(root, 'tools', path));
   }
-  writeFileSync(join(pkg, 'package.json'), JSON.stringify(adapterFixture.manifest));
-  writeFileSync(join(pkg, 'dist/metafile-esm.json'), JSON.stringify(adapterFixture.metafile));
-  for (const [path, file] of Object.entries(adapterFixture.files)) {
-    writeFileSync(join(pkg, path), file.contents);
-    chmodSync(join(pkg, path), file.mode);
+  function stage(bundle) {
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify(bundle.manifest));
+    writeFileSync(join(pkg, 'dist/metafile-esm.json'), JSON.stringify(bundle.metafile));
+    for (const [path, file] of Object.entries(bundle.files)) {
+      writeFileSync(join(pkg, path), file.contents);
+      chmodSync(join(pkg, path), file.mode);
+    }
   }
   function run() {
     const result = spawnSync(process.execPath, [join(tooling, 'check.mjs')], {
@@ -592,6 +618,17 @@ test('thin CLI inventories actual files from its package root and refuses missin
     assert.equal(result.error, undefined);
     return result;
   }
+  stage(eagerInkFixture);
+  const ink = run();
+  assert.notEqual(ink.status, 0);
+  assert.match(ink.stderr, /DISPATCH_IMPORT.*ink/u);
+  for (const path of Object.keys(eagerInkFixture.files)) rmSync(join(pkg, path));
+  stage(eagerChatFixture);
+  const eager = run();
+  assert.notEqual(eager.status, 0);
+  assert.match(eager.stderr, /HOME_IMPORT.*commands\/chat\.ts/u);
+  for (const path of Object.keys(eagerChatFixture.files)) rmSync(join(pkg, path));
+  stage(adapterFixture);
   const initial = run();
   assert.equal(initial.status, 0, initial.stderr);
   // An ordinary build is map-free: a planted map or unreviewed file in dist refuses.

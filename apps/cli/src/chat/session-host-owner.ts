@@ -37,7 +37,15 @@ export class SessionHostOwner {
         }
       }
       this.work.assertAdmitting();
-      return { ...built, workOwner: this.work, hostOwner: this };
+      // Object spread snapshots accessors. Keep the active tool view live after a later refresh.
+      return {
+        ...built,
+        workOwner: this.work,
+        hostOwner: this,
+        get wiredTools() {
+          return built.wiredTools;
+        },
+      };
     });
   }
 

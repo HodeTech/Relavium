@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -69,7 +70,8 @@ import { globalConfigDir } from '../config/paths.js';
 import { prepareOperatorSetting } from '../config/write.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
-import { ChatApp, selectChatDriver } from '../render/tui/chat-ink.js';
+import { ChatApp } from '../render/tui/chat-ink.js';
+import { selectChatDriver } from './chat-driver.js';
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { toolReviewPage } from '../render/tui/tool-review-model.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
@@ -1718,11 +1720,10 @@ describe('chatCommand', () => {
     expect(out).toMatch(/Provider\s+anthropic/u);
     // The zero-config model is the starter table's Anthropic entry since MVP-11 unit 6 (ADR-0146 §6, ruled: Haiku 5.5).
     expect(out).toMatch(new RegExp(`Model\\s+${DEFAULT_CHAT_MODEL}`, 'u'));
-    // A headless chat has no question card, so the grant's `ask_user` is not offered and the notice says so (the count leads).
-    expect(out).toMatch(/Tools\s+10 of 25 offered:/u);
-    expect(out).toContain(`ask_user ${NOT_WIRED_MARK}`);
-    expect(out).toContain(`propose_note ${NOT_WIRED_MARK}`);
-    expect(out).toContain(`recall_note ${NOT_WIRED_MARK}`);
+    // The first mode-hidden tools fill the bounded notice. Check later marks with a shorter grant below.
+    expect(out).toMatch(/Tools\s+7 of 25 offered:/u);
+    expect(out).toContain(`write_file ${NOT_WIRED_MARK}`);
+    expect(out).toContain(`edit_file ${NOT_WIRED_MARK}`);
     expect(out, 'a definition the host owns has no file to name').not.toMatch(/\bFile\s/u);
     expect(out).toMatch(/System prompt\s+You are Relavium's built-in chat assistant/u);
     expect(
@@ -1751,6 +1752,16 @@ describe('chatCommand', () => {
     );
     return file;
   };
+
+  it('keeps the headless question and note marks on a grant that fits the notice', async () => {
+    const file = writeCatalogAgent(['ask_user', 'propose_note', 'recall_note']);
+    const { d, err } = deps(['/agent', '/exit'], [textTurn('unused')]);
+    await chatCommand({ agent: file }, d);
+    const out = err();
+    expect(out).toContain(`ask_user ${NOT_WIRED_MARK}`);
+    expect(out).toContain(`propose_note ${NOT_WIRED_MARK}`);
+    expect(out).toContain(`recall_note ${NOT_WIRED_MARK}`);
+  });
 
   it('/agent on a chat bound to a catalog file names the file, and marks the declared tool this host does not wire (register: MVP-8 step 5)', async () => {
     const file = writeCatalogAgent(['read_file', 'ask_user']);
@@ -3728,6 +3739,159 @@ describe('chatCommand', () => {
     },
   );
 
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ] as const)(
+    'opens local chat in the current mode after tool refresh fails (queued %s, changed default %s)',
+    async (queued, changedDefault) => {
+      const { AUTO_RISKS_VERSION } = await import('@relavium/shared');
+      const configPath = join(home, 'chosen.toml');
+      const accepted =
+        '[preferences]\ndefault_mode="auto"\nauto_risks_accepted=' + String(AUTO_RISKS_VERSION);
+      writeFileSync(configPath, changedDefault ? '[preferences]\ndefault_mode="ask"' : accepted);
+      const { d, store, sessionId } = deps([], [textTurn('hello')]);
+      let rounds = 0,
+        builds = 0;
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        if (rounds++ === 0) {
+          expect(ctx.store.getSnapshot().mode).toBe(changedDefault ? 'ask' : 'auto');
+          if (!changedDefault) ctx.onModeChange?.('ask');
+          await ctx.processLine('first');
+          if (changedDefault) writeFileSync(configPath, accepted);
+          if (queued) expect(queueDraft(ctx.store, 'paused', [], true)).toBe(true);
+          ctx.onReseat?.({
+            modelId: 'claude-haiku-5-5',
+            provider: 'anthropic',
+            refreshTools: 'ask',
+          });
+          return { kind: ctx.stopReason() };
+        }
+        expect(ctx.store.getSnapshot().mode).toBe('ask');
+        expect(ctx.store.getSnapshot().queue.items).toHaveLength(queued ? 1 : 0);
+        if (queued) expect(ctx.store.getSnapshot().queue.paused).toBe(true);
+        expect(ctx.intro).toContain('Tool refresh failed');
+        return { kind: 'exit' };
+      };
+      const code = await chatCommand(
+        { agent: undefined },
+        {
+          ...d,
+          ...INERT_HOIST,
+          global: { ...d.global, configPath },
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          drive,
+          buildResumedSession: async (options) => {
+            expect(options.startingMode?.mode).toBe('ask');
+            if (!builds++) throw new Error('cannot build');
+            expect(options.pauseAttachments).toBe(true);
+            return buildResumedChatSession(options);
+          },
+        },
+      );
+      expect(code).toBe(EXIT_CODES.chatEnded);
+      expect(rounds).toBe(2);
+      expect(builds).toBe(2);
+      const saved = store.loadMessages(sessionId);
+      expect(saved.filter((entry) => entry.role === 'user')).toHaveLength(1);
+      expect(saved.filter((entry) => entry.role === 'assistant')).toHaveLength(1);
+    },
+  );
+
+  it.each(['invalid', 'missing'])(
+    'keeps the chat open when a %s configuration prevents tool refresh',
+    async (state) => {
+      const configPath = join(home, 'chosen.toml');
+      writeFileSync(configPath, '[preferences]');
+      const { d } = deps([], [textTurn('first reply')]);
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        await ctx.processLine('first');
+        expect(queueDraft(ctx.store, 'later', [], true)).toBe(true);
+        if (state === 'missing') renameSync(configPath, configPath + '.moved');
+        else writeFileSync(configPath, '[preferences');
+        ctx.onReseat?.({ modelId: 'claude-haiku-5-5', provider: 'anthropic', refreshTools: 'ask' });
+        expect(ctx.shouldStop()).toBe(false);
+        expect(ctx.store.getSnapshot().queue).toMatchObject({
+          paused: true,
+          items: [{ text: 'later' }],
+        });
+        expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain(
+          'Cannot refresh tools',
+        );
+        return { kind: 'exit' };
+      };
+      expect(
+        await chatCommand(
+          { agent: undefined },
+          {
+            ...d,
+            ...INERT_HOIST,
+            global: { ...d.global, configPath },
+            io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+            drive,
+          },
+        ),
+      ).toBe(EXIT_CODES.chatEnded);
+    },
+  );
+  it.each([false, true])(
+    'keeps paused drafts and the send guard after tool refresh loses a key (recovery %s)',
+    async (recover) => {
+      const { d, store, sessionId } = deps([], [textTurn('first reply')]);
+      let hasKey = true,
+        rounds = 0,
+        builds = 0;
+      const drive: ChatDriver = async (ctx) => {
+        ctx.startSession();
+        void ctx.onActivated?.(() => !ctx.shouldStop());
+        if (!rounds++) {
+          await ctx.processLine('first');
+          expect(queueDraft(ctx.store, 'later', [], true)).toBe(true);
+          hasKey = false;
+          ctx.onReseat?.({
+            modelId: 'claude-haiku-5-5',
+            provider: 'anthropic',
+            refreshTools: 'ask',
+          });
+          return { kind: ctx.stopReason() };
+        }
+        await ctx.processLine('cannot send');
+        expect(ctx.store.getSnapshot().queue).toMatchObject({
+          paused: true,
+          items: [{ text: 'later' }],
+        });
+        expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).toContain('/models');
+        return { kind: 'exit' };
+      };
+      const code = await chatCommand(
+        { agent: undefined },
+        {
+          ...d,
+          ...INERT_HOIST,
+          providers: { ...scriptedResolver([textTurn('first reply')]), hasKey: () => hasKey },
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          drive,
+          buildResumedSession: async (options) => {
+            builds++;
+            expect(options.deferMissingKey).toBe(true);
+            if (recover && builds === 1) throw new Error('unavailable');
+            return buildResumedChatSession(options);
+          },
+        },
+      );
+      expect(code).toBe(EXIT_CODES.chatEnded);
+      expect(rounds).toBe(2);
+      expect(builds).toBe(recover ? 2 : 1);
+      expect(store.loadMessages(sessionId).filter((entry) => entry.role === 'user')).toHaveLength(
+        1,
+      );
+    },
+  );
   it('/models reseat whose rebuild fails surfaces the resumable prior session and ends cleanly (ADR-0059)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
     const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
@@ -4106,6 +4270,107 @@ describe('chatCommand', () => {
     ).toBe(EXIT_CODES.chatEnded);
     expect(existsSync(marker)).toBe(true);
   }, 10000);
+
+  it('does not acquire a new Auto default during resume selection', async () => {
+    const configPath = join(home, 'chosen.toml');
+    const { AUTO_RISKS_VERSION } = await import('@relavium/shared');
+    const save = (mode: string) =>
+      writeFileSync(
+        configPath,
+        '[preferences]\ndefault_mode="' +
+          mode +
+          '"\nauto_risks_accepted=' +
+          String(AUTO_RISKS_VERSION),
+      );
+    save('ask');
+    const { d, store } = deps(['/exit'], []);
+    const global = { ...d.global, configPath };
+    await chatCommand({ agent: undefined }, { ...d, global });
+    const sessionId = store.listSessions()[0]?.id;
+    if (!sessionId) throw new Error('Missing saved session');
+    const buildResumedSession = vi.fn(buildResumedChatSession);
+    await expect(
+      chatResumeCommand(
+        { sessionId },
+        {
+          ...d,
+          ...INERT_HOIST,
+          global,
+          buildResumedSession,
+          invocation: createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() }),
+          io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+          openSessionStore: () => {
+            save('auto');
+            return { store, db: client.db, close: () => undefined };
+          },
+        },
+      ),
+    ).rejects.toThrow('Starting auto mode is no longer admitted');
+    expect(buildResumedSession).not.toHaveBeenCalled();
+  });
+
+  it.each(['fresh', 'resumed'] as const)(
+    'shares the pinned HTTP ceiling through %s, clear and reseat',
+    async (entry) => {
+      const configPath = join(home, 'chosen.toml');
+      const save = (...domains: string[]) =>
+        writeFileSync(configPath, '[chat_http]\nallowed_domains = ' + JSON.stringify(domains));
+      save('a.example', 'b.example');
+      const { d, store } = deps([], []);
+      const global = { ...d.global, configPath };
+      let sessionId = '';
+      if (entry === 'resumed') {
+        await chatCommand({ agent: undefined }, { ...d, global, drive: linesDriver(['/exit']) });
+        sessionId = store.listSessions()[0]?.id ?? '';
+        expect(sessionId).not.toBe('');
+      }
+      const starts: NonNullable<Parameters<typeof buildChatSession>[0]['startingMode']>[] = [];
+      const capture = (options: Pick<Parameters<typeof buildChatSession>[0], 'startingMode'>) => {
+        if (!options.startingMode?.http) throw new Error('Missing HTTP owner');
+        starts.push(options.startingMode);
+        expect(options.startingMode.http.domains()).toEqual(
+          starts.length === 1 ? ['a.example', 'b.example'] : ['b.example'],
+        );
+      };
+      const invocation = createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() });
+      const run: ChatCommandDeps & ChatResumeCommandDeps = {
+        ...d,
+        ...INERT_HOIST,
+        global,
+        invocation,
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+        buildSession: (options) => {
+          capture(options);
+          return buildChatSession(options);
+        },
+        buildResumedSession: (options) => {
+          capture(options);
+          return buildResumedChatSession(options);
+        },
+        drive: async (ctx) => {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          if (starts.length === 1) {
+            save('b.example');
+            return { kind: 'clear' };
+          }
+          if (starts.length === 2) {
+            save('a.example', 'b.example', 'c.example');
+            ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+            return { kind: ctx.stopReason() };
+          }
+          await ctx.processLine('/exit');
+          return { kind: ctx.stopReason() };
+        },
+      };
+      if (entry === 'resumed') await chatResumeCommand({ sessionId }, run);
+      else await chatCommand({ agent: undefined }, run);
+      expect(starts).toHaveLength(3);
+      expect(starts[0]?.http).toBe(starts[2]?.http);
+      expect(starts[0]?.http?.permits('https://a.example')).toBe(false);
+      expect(starts.map((item) => item.ignoredAddition)).toEqual([false, false, true]);
+    },
+  );
 
   it.each([
     ['fresh', 'clear'],

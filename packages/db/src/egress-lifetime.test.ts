@@ -241,13 +241,47 @@ it('real native connection failure is settled only after its actual close', asyn
   };
   await expect(
     nodeEgressDeps.openConnection(hop, new AbortController().signal, t.work),
-  ).rejects.toMatchObject({ code: 'network' });
+  ).rejects.toMatchObject({ code: 'network', failedBeforeConnect: true });
   expect(t.raw).toHaveLength(1);
   await Promise.all(t.raw);
   order.push('lifetime');
   expect(order).toEqual(['error', 'close', 'lifetime']);
   expect(t.pending.size).toBe(0);
 });
+
+it.each(['http', 'https'] as const)(
+  'distinguishes a failed TLS handshake from a dropped response over %s',
+  async (scheme) => {
+    const server = createServer((request) => request.socket.destroy());
+    server.on('clientError', (_error, socket) => socket.destroy());
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing fixture port');
+    const t = tracking();
+    try {
+      await expect(
+        nodeEgressDeps.openConnection(
+          {
+            url: scheme + '://127.0.0.1:' + String(address.port) + '/x',
+            hostname: '127.0.0.1',
+            scheme,
+            port: address.port,
+            pinnedIp: '127.0.0.1',
+            method: 'POST',
+            body: 'fixture',
+          },
+          new AbortController().signal,
+          t.work,
+        ),
+      ).rejects.toMatchObject({ code: 'network', failedBeforeConnect: scheme === 'https' });
+      await Promise.all(t.raw);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+);
 
 it('a real finite response joins body and request closure after bounded reading', async () => {
   const server = createServer((_request, response) => {

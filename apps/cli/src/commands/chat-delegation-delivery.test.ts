@@ -19,6 +19,9 @@ import {
 import type { LlmRequest, StreamChunk } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
+import { createAutoAcceptance } from '../chat/auto-acceptance.js';
+import { StartingModeAuthority, networkSelection } from '../chat/starting-mode.js';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
@@ -68,7 +71,7 @@ function latch() {
 }
 
 describe('delegated result delivery into the parent chat', () => {
-  it.each(['delivered', 'uncertain', 'paused', 'consumed'] as const)(
+  it.each(['delivered', 'uncertain', 'paused', 'consumed', 'withdrawn'] as const)(
     'delivers a worker result at most once (%s)',
     async (scenario) => {
       const uncertain = scenario === 'uncertain';
@@ -94,7 +97,15 @@ describe('delegated result delivery into the parent chat', () => {
         (request) => requests.push(request),
       );
       const delegation = createDelegationPort();
+      let accepted: number | undefined = AUTO_RISKS_VERSION;
+      const acceptance = createAutoAcceptance({ initial: accepted, read: () => accepted });
+      const authority = new StartingModeAuthority(
+        true,
+        { mode: 'auto', source: 'global', globalMode: 'auto', hintShown: true },
+        acceptance,
+      );
       const built = await buildChatSession({
+        ...(scenario === 'withdrawn' ? { startingMode: authority.explicit('auto') } : {}),
         ...(racing ? { operatorHomeDir: home, undoConfig: resolveConfig({}).undo } : {}),
         requestContext: 'none',
         instructions: noInstructions,
@@ -131,9 +142,11 @@ describe('delegated result delivery into the parent chat', () => {
         uuid: () => `row-delivery-${String((row += 1))}`,
       });
       const { io } = captureIo();
+      const policies = vi.spyOn(built.session, 'setTurnPolicy');
       const handler = createChatLineHandler(
         {
           built,
+          ...(scenario === 'withdrawn' ? { autoAcceptance: acceptance } : {}),
           opened: { store, db: client.db, close: () => undefined },
           store: chat,
           persister,
@@ -168,7 +181,23 @@ describe('delegated result delivery into the parent chat', () => {
         persister.start();
         built.session.start();
         await handler.processLine('/effort off');
+        const original = built.session.sendMessage.bind(built.session);
         const send = vi.spyOn(built.session, 'sendMessage');
+        let guarded = false;
+        if (scenario === 'withdrawn') {
+          expect(chat.getSnapshot().mode).toBe('auto');
+          const begin = persister.beginUserTurn.bind(persister);
+          vi.spyOn(persister, 'beginUserTurn').mockImplementation((...args) => {
+            accepted = undefined;
+            return begin(...args);
+          });
+          send.mockImplementationOnce((...args) => {
+            const policy = policies.mock.calls.at(-1)?.[0];
+            guarded =
+              policy?.hostLabel === 'ask' && !!policy.confirm && !networkSelection(policy.confirm);
+            return original(...args);
+          });
+        }
         if (uncertain)
           send.mockImplementation(() => {
             built.emitSessionEvent({
@@ -258,6 +287,11 @@ describe('delegated result delivery into the parent chat', () => {
         // The host must deliver the one settled result exactly once: the 80 ms delivery timer has fired by now.
         await new Promise((resolve) => setTimeout(resolve, 200));
         expect(requests).toHaveLength(5);
+        if (scenario === 'withdrawn') {
+          expect(guarded).toBe(true);
+          expect(chat.getSnapshot().mode).toBe('ask');
+          expect(networkSelection(policies.mock.calls.at(-1)?.[0]?.confirm)?.mode).toBe('ask');
+        }
         expect(requests.map((request) => request.reasoningEffort)).toEqual([
           'off',
           'off',

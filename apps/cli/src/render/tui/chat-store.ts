@@ -13,7 +13,12 @@ import {
 } from '@relavium/core';
 
 import { createPickEnterLock } from './attachments.js';
-import { createReviewDocument, reviewBytes, type ReviewPage } from './tool-review-projection.js';
+import {
+  createReviewDocument,
+  networkReviewDocument,
+  reviewBytes,
+  type ReviewPage,
+} from './tool-review-projection.js';
 import {
   approvalKeyRefusal,
   APPROVAL_CONFIRM_MAX_MS,
@@ -250,6 +255,7 @@ export interface ChatStoreController extends ChatStore {
   ) => () => void;
   invalidateQueueFrame: () => void;
   approvalConfirmationUntil: () => number | undefined;
+  bindSources?: (sources: import('../../web/live-sources.js').LiveSources) => void;
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
   applyToolLiveEvent: (event: ToolLiveEvent) => void;
@@ -358,7 +364,7 @@ export interface ChatStoreController extends ChatStore {
    * A paste reached the chat: it is typing, so it is a foreign key for the guards (a `Ctrl+Y` or `Ctrl+G` within the next second and a half is
    * not an answer), exactly as a typed key is when no card owns it. The paste itself goes wherever the host sends it.
    */
-  noteForeignInput: () => void;
+  noteForeignInput: (input?: string, key?: ChordKey) => void;
   /** An Enter spent on the composer or picker cannot repeat into a question that opens next. */
   noteClaimedEnter: () => void;
   /** Bind whether the question card's exact frame has been acknowledged visible (the host component owns the measurement). */
@@ -601,6 +607,8 @@ export function createChatStore(
   // The frame last flushed still asks the confirmation of a wider grant, which lapses with time: the tick repaints until it is gone.
   const confirmationShown = (): boolean => snapshot.alwaysConfirm;
   let toolDisplays = new Map<string, ToolDisplay>();
+  let sources: import('../../web/live-sources.js').LiveSources | undefined;
+  let unbindSources: (() => void) | undefined;
   let sealed = false;
   let reviewVisible: (() => boolean) | undefined;
   let reviewClipboard: ((text: string) => Promise<boolean>) | undefined;
@@ -612,6 +620,47 @@ export function createChatStore(
     acknowledgedReview = undefined;
     reviewPage = undefined;
     return true;
+  };
+  // In Auto the next read can finish while an earlier call is being
+  // inspected. Rebuild only read-only details. Keep the same line when
+  // its field is unchanged, and require a new paint before copying.
+  const refreshDetails = (completed?: string) => {
+    if (review?.kind !== 'details' || review.screen !== 'full' || !review.callId) return;
+    const selected = toolDisplays.get(review.callId);
+    if (!selected) {
+      dismissDetails();
+      return;
+    }
+    const document = detailsDocument(selected, sources);
+    const expired = selected.hadSources && !sources?.display(review.callId);
+    const before = review.document;
+    // Newly inserted evidence precedes the in-flight preview. Start a
+    // pending forward search above it, even if the old line survives.
+    const anchor =
+      review.searching || completed === review.callId
+        ? undefined
+        : before?.lines[review.cursor.line];
+    const line = anchor
+      ? document.lines.findIndex(
+          (item) =>
+            item.label === anchor.label &&
+            item.start === anchor.start &&
+            item.end === anchor.end &&
+            document.fields[item.field]?.text === before?.fields[anchor.field]?.text,
+        )
+      : -1;
+    review = {
+      ...initialToolReview('details', selected.callId, document),
+      ...(line < 0 ? {} : { cursor: { line, offset: review.cursor.offset } }),
+      // Text already being typed must never turn into navigation or copy
+      // shortcuts on refresh. Enter searches the new document.
+      searching: review.searching,
+      query: expired ? (review.searching ? '' : undefined) : review.query,
+      selected: review.selected,
+      detailsOrigin: review.detailsOrigin,
+    };
+    acknowledgedReview = undefined;
+    reviewPage = undefined;
   };
   let tickCount = 0;
   let dirty = false;
@@ -783,7 +832,10 @@ export function createChatStore(
         const summary = { ...value };
         delete summary.document;
         toolDisplays.set(id, summary);
-      } else toolDisplays.delete(id);
+      } else {
+        toolDisplays.delete(id);
+        if (value?.hadSources) sources?.discard(id);
+      }
     }
     const reviewedKept = [...toolDisplays].filter(
       ([id, value]) => value.reviewed === true && id !== pinnedCallId,
@@ -857,11 +909,34 @@ export function createChatStore(
     flush();
   };
 
+  // Every input owner, including a popup, can precede an HTTP card.
+  // Keep the stamp on the shared history across host replacements.
+  const observeAllowChord = (
+    now: number,
+    input?: string,
+    key?: ChordKey,
+    reviewing = false,
+  ): void => {
+    if (input !== 'y' || key?.ctrl !== true || key.meta === true) return;
+    const previous = keyHistory.lastAllowChordAt;
+    keyHistory.lastAllowChordAt = now;
+    if (review?.document?.network !== true || approvalGuard.lockoutMs === 0) return;
+    // Only the owner of an actual grant decision can compare against the
+    // previous press. Every other consumer starts the wait immediately,
+    // including search, denial text, popup input and reported repeats.
+    const stamp = reviewing && isAffirmativeReviewKey(review, input, key) ? previous : now;
+    if (stamp !== undefined && stamp > keyHistory.lastResolvedAt) {
+      keyHistory.lastResolvedAt = stamp;
+      answerLock.sync();
+    }
+  };
   const consumeHeldQueueInput = (
     input: string,
     key: ChordKey,
     now = performance.now(),
+    reviewing = false,
   ): boolean => {
+    observeAllowChord(now, input, key, reviewing);
     if (key.escape !== true || key.eventType === 'press') claimedQueueEscape.typed();
     if (key.escape === true && key.eventType === 'press') reportedQueueEscapeClaimed = false;
     const heldEscape =
@@ -1035,7 +1110,8 @@ export function createChatStore(
     },
     applyToolLiveEvent: (event) => {
       if (sealed) return;
-      state = reduceToolLiveEvent(state, event);
+      const observation = event.phase === 'completed' ? sources?.display(event.callId) : undefined;
+      state = reduceToolLiveEvent(state, event, observation);
       if (event.phase === 'started') {
         markdown.reset();
         terminal.reset();
@@ -1044,12 +1120,36 @@ export function createChatStore(
       toolDisplays = new Map(toolDisplays).set(
         event.callId,
         // A read-only turn refuses a governed call, so no card ever shows its preview: do not project it.
-        updateToolDisplay(toolDisplays.get(event.callId), event, mode !== 'plan'),
+        updateToolDisplay(toolDisplays.get(event.callId), event, mode !== 'plan', observation),
       );
       retainToolDisplays();
+      if (
+        event.phase === 'completed' &&
+        review?.kind === 'details' &&
+        review.screen === 'full' &&
+        review.callId &&
+        (event.callId === review.callId || sources?.related(review.callId, event.callId))
+      )
+        refreshDetails(event.callId);
       flush();
     },
+    bindSources(next) {
+      if (sealed || sources === next) return;
+      sources?.clear();
+      unbindSources?.();
+      sources = next;
+      unbindSources = next.onExpiry((expired) => {
+        if (review?.kind === 'details' && review.callId && expired.has(review.callId)) {
+          refreshDetails();
+          flush();
+        }
+      });
+    },
     sealToolPreviews: () => {
+      unbindSources?.();
+      unbindSources = undefined;
+      sources?.clear();
+      sources = undefined;
       if (sealed) return;
       sealed = true;
       queue = EMPTY_QUEUE;
@@ -1092,7 +1192,7 @@ export function createChatStore(
           const selected = toolDisplays.get(callId);
           if (selected !== undefined) {
             review = {
-              ...initialToolReview('details', selected.callId, detailsDocument(selected)),
+              ...initialToolReview('details', selected.callId, detailsDocument(selected, sources)),
               detailsOrigin: 'transcript',
               selected: Math.max(0, [...toolDisplays.keys()].indexOf(selected.callId)),
             };
@@ -1167,7 +1267,7 @@ export function createChatStore(
       observeQueuedTurn?.();
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
-      if (consumeHeldQueueInput(input, key, now)) return 'handled';
+      if (consumeHeldQueueInput(input, key, now, true)) return 'handled';
       const heldEnter = key.return === true && claimedEnter.holds(now);
       if (key.return !== true) claimedEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;
@@ -1388,13 +1488,32 @@ export function createChatStore(
       // RELEASED for the whole window before the next card can be answered (PR #99 security sitting H2: a slow auto-repeat
       // used to slip past the window that counted from the resolving key only). Not only a refused answer: a repeat that lands
       // on a frame not yet acknowledged is no answer either, and it must not let the window run out.
-      if (
-        isAffirmativeReviewKey(review, input, key) &&
-        approvalGuard.lockoutMs > 0 &&
-        now - keyHistory.lastResolvedAt < approvalGuard.lockoutMs
-      )
+      const affirmative = isAffirmativeReviewKey(review, input, key);
+      // Untagged CSI-u repeats can arrive as 'press'. Treat every refused
+      // network grant as the start of a hold, even before a frame is painted.
+      const networkGrant = review.document?.network === true && affirmative;
+      const restartLock = (): void => {
         keyHistory.lastResolvedAt = now;
+        answerLock.sync();
+      };
+      if (
+        affirmative &&
+        approvalGuard.lockoutMs > 0 &&
+        ((networkGrant && action.kind !== 'approve') ||
+          now - keyHistory.lastResolvedAt < approvalGuard.lockoutMs)
+      )
+        restartLock();
       // The question ends at the next key that is not its confirming Enter — typing, a held `Ctrl+G`, an early Enter, anything.
+      // A repeated wider-grant chord cancels its own question. Require a
+      // full release interval before a slow third press can open it again.
+      if (
+        approvalGuard.lockoutMs > 0 &&
+        input === 'g' &&
+        key.ctrl &&
+        !key.meta &&
+        (key.eventType === 'repeat' || (alwaysAsk !== undefined && affirmative))
+      )
+        restartLock();
       if (!confirmed && alwaysAsk !== undefined) {
         alwaysAsk = undefined;
         // An Enter outside its window is the likeliest silent failure (it follows the chord by a moment): say nothing was granted.
@@ -1416,7 +1535,12 @@ export function createChatStore(
         refusalNoted = true;
         review = {
           ...review,
-          message: refusal === 'lockout' ? CARD_LOCKOUT_NOTE : CARD_TYPEAHEAD_NOTE,
+          message:
+            refusal === 'lockout'
+              ? networkGrant
+                ? 'Release the keys and wait for (wait) to clear before approving.'
+                : CARD_LOCKOUT_NOTE
+              : CARD_TYPEAHEAD_NOTE,
         };
         reviewPage = undefined;
         flush();
@@ -1468,6 +1592,7 @@ export function createChatStore(
             lastResolvedAt: keyHistory.lastResolvedAt,
           });
           if (refusal !== undefined) {
+            if (networkGrant && approvalGuard.lockoutMs > 0) restartLock();
             refuse(refusal);
             break;
           }
@@ -1493,7 +1618,11 @@ export function createChatStore(
           const selected =
             review.callId === undefined ? undefined : toolDisplays.get(review.callId);
           if (selected !== undefined) {
-            review = initialToolReview('details', selected.callId, detailsDocument(selected));
+            review = initialToolReview(
+              'details',
+              selected.callId,
+              detailsDocument(selected, sources),
+            );
             flush();
           }
           break;
@@ -1719,6 +1848,30 @@ export function createChatStore(
         // A command card is built from the command's own preview. Without one, or with one that holds nothing (no target, no row, no
         // diff), there is nothing to show, and a card that shows nothing must not offer an answer: the person would approve an argv
         // they cannot see (the built-in `run_command` always publishes rows; a hand-built tool might not). Refused in fixed words.
+        if (
+          (request.toolId === 'http_request' || request.toolId === 'web_search') &&
+          live?.privateReview === undefined
+        ) {
+          resolve({
+            outcome: 'reject',
+            denialClass: 'mode',
+            reason: 'The full network request is unavailable for review.',
+          });
+          return;
+        }
+        const disclosure =
+          live?.privateReview === undefined ? undefined : networkReviewDocument(live.privateReview);
+        if (
+          disclosure !== undefined &&
+          (!disclosure.valid || disclosure.masks.length !== 0 || !disclosure.preview.target)
+        ) {
+          resolve({
+            outcome: 'reject',
+            denialClass: 'mode',
+            reason: 'The network request cannot be reviewed safely.',
+          });
+          return;
+        }
         if (facts !== undefined && previewHoldsNothing(live?.preview)) {
           resolve({ outcome: 'reject', denialClass: 'mode', reason: EMPTY_COMMAND_REASON });
           return;
@@ -1738,6 +1891,9 @@ export function createChatStore(
           signal?.removeEventListener('abort', onAbort);
         };
         const onAbort = (): void => {
+          // Invalidation can be followed immediately by another review. Legacy
+          // terminals do not distinguish a held key from a second press.
+          if (disclosure !== undefined) keyHistory.lastResolvedAt = performance.now();
           // An abort while the prompt is pending is a CANCEL, not a denial — reject with an AbortError; the
           // registry's confirmDispatch re-throws an abort (cancel precedence: ctx.signal.aborted OR an
           // `AbortError`-named cause) rather than denying.
@@ -1752,12 +1908,18 @@ export function createChatStore(
         cancelPendingApproval = onAbort;
         approval = {
           request,
-          cacheable,
-          ...(live === undefined ? {} : { live }),
+          cacheable: disclosure === undefined && cacheable,
+          ...(live === undefined ? {} : { live: { callId: live.callId, preview: live.preview } }),
           ...(facts === undefined ? {} : { facts }),
           ...(presentation === undefined ? {} : { why: presentation.why }),
         };
         alwaysAsk = undefined;
+        // A first repeat can arrive after the ordinary typing window.
+        if (disclosure && keyHistory.lastAllowChordAt !== undefined)
+          keyHistory.lastResolvedAt = Math.max(
+            keyHistory.lastResolvedAt,
+            keyHistory.lastAllowChordAt,
+          );
         refusalNoted = false; // a card of its own gets its own note
         state = approvalOpened(state, Date.now());
         const fallback = {
@@ -1767,7 +1929,10 @@ export function createChatStore(
         review = initialToolReview(
           'approval',
           live?.callId,
-          createReviewDocument(live?.preview ?? fallback, { requireAllMasks: facts !== undefined }),
+          disclosure ??
+            createReviewDocument(live?.preview ?? fallback, {
+              requireAllMasks: facts !== undefined,
+            }),
           facts,
         );
         signal?.addEventListener('abort', onAbort);
@@ -1833,8 +1998,9 @@ export function createChatStore(
         state = approvalOpened(state, Date.now());
         flush();
       }),
-    noteForeignInput: () => {
+    noteForeignInput: (input, key) => {
       const now = performance.now();
+      observeAllowChord(now, input, key);
       claimedQueueEscape.typed();
       claimedQueueLetter = undefined;
       claimedQueueInput.typed();
@@ -2064,6 +2230,7 @@ function updateToolDisplay(
   previous: ToolDisplay | undefined,
   event: ToolLiveEvent,
   withDocument: boolean,
+  observation: Pick<ToolDisplay, 'hadSources' | 'target'> | undefined,
 ): ToolDisplay {
   let next: ToolDisplay = previous ?? {
     callId: event.callId,
@@ -2096,16 +2263,39 @@ function updateToolDisplay(
     return {
       ...next,
       outcome: event.outcome,
+      ...(event.networkNotSent ? { networkNotSent: true as const } : {}),
+      ...(observation?.hadSources ? { hadSources: true as const } : {}),
+      ...(observation?.target ? { target: observation.target } : {}),
       ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
   return next;
 }
-function detailsDocument(selected: ToolDisplay) {
+function detailsDocument(
+  selected: ToolDisplay,
+  sources?: import('../../web/live-sources.js').LiveSources,
+) {
+  const retained = sources?.details(selected.callId) ?? [];
+  const unavailable = selected.networkNotSent
+    ? 'Request not sent.'
+    : selected.hadSources
+      ? 'Live details expired or unavailable. No request repeated.'
+      : selected.outcome !== 'running' &&
+          (selected.toolId === 'web_search' || selected.toolId === 'http_request')
+        ? selected.outcome === 'denied'
+          ? 'Request denied. No sources retained.'
+          : 'No live sources retained. No request repeated.'
+        : undefined;
+  const evidence = retained.length
+    ? retained
+    : unavailable
+      ? [{ name: 'Sources', value: unavailable }]
+      : [];
   const preview = selected.document?.valid === true ? selected.document.preview : undefined;
   // Nothing to add to what the call already retained: it is the same document, not a second projection of it.
   // (An invalid one retains no preview, and its details are rebuilt from the empty one it carries.)
-  if (selected.document?.valid === true && selected.summary === undefined) return selected.document;
+  if (!evidence.length && selected.document?.valid === true && selected.summary === undefined)
+    return selected.document;
   const combined = createReviewDocument(
     {
       ...(preview ?? { kind: 'operation', fields: [] }),
@@ -2113,13 +2303,26 @@ function detailsDocument(selected: ToolDisplay) {
         ...(selected.summary === undefined
           ? []
           : [{ name: 'Result summary', value: selected.summary }]),
+        ...evidence,
         ...(preview?.fields ?? []),
         ...(preview === undefined
           ? [{ name: 'Preview unavailable', value: 'Not retained for this call.' }]
           : []),
       ],
     },
-    { command: selected.toolId === 'run_command' },
+    { command: selected.toolId === 'run_command', evidence: retained },
   );
+  if (!combined.valid && evidence.length)
+    return createReviewDocument({
+      kind: 'operation',
+      fields: [
+        {
+          name: 'Sources',
+          value: retained.length
+            ? 'Live details unavailable. No request repeated.'
+            : (unavailable ?? 'No live sources retained.'),
+        },
+      ],
+    });
   return !combined.valid && selected.document?.valid === true ? selected.document : combined;
 }

@@ -226,6 +226,10 @@ function basicWhy(
 ): ApprovalWhy {
   if (deps.isProtectedTarget?.(request) === true) return 'protected_path';
   if (live?.preview.kind === 'saved-result') return 'saved_result';
+  if (live?.privateReview && reviewedWeb(request.toolId)) {
+    if (trace.mode === 'plan') return 'plan_web';
+    if (trace.mode === 'auto' && needsWebReview(live.privateReview)) return 'auto_web';
+  }
   return modeWhy(trace.mode);
 }
 
@@ -385,11 +389,26 @@ export function isGovernedTool(def: ToolDef): boolean {
   return def.policy.spawnsProcess === true && def.policyTarget !== undefined;
 }
 
+import {
+  isPageDefinition,
+  isPagePreview,
+  isSearchPreview,
+  isResearchDefinition,
+  needsWebReview,
+} from '../web/page-identity.js';
+const researchPolicies = new WeakMap<ReadonlySet<string>, Set<string>>();
+const pagePolicies = new WeakSet<ReadonlySet<string>>();
+
 /** The set of governed tool ids across a def list — the advertise-filter's `plan` hide set. */
 export function governedToolIds(defs: readonly ToolDef[]): ReadonlySet<string> {
   const out = new Set<string>();
   for (const def of defs) {
     if (isGovernedTool(def)) out.add(def.id);
+    if (isPageDefinition(def)) pagePolicies.add(out);
+    if (isResearchDefinition(def)) {
+      const ids = researchPolicies.get(out) ?? new Set<string>();
+      researchPolicies.set(out, ids.add(def.id));
+    }
   }
   return out;
 }
@@ -415,9 +434,10 @@ export interface TurnPolicyDeps {
    * works; a deliberate session grant must come from the person's own turn. Absent ⇒ ordinary behaviour.
    */
   readonly ignoreStandingGrants?: boolean;
+  readonly automaticDelivery?: boolean;
   /**
    * A one-shot run started with `--mode auto` (ADR-0174 §3.5): no person can answer ({@link TurnPolicyDeps.canAsk} is `false`), yet the mode is
-   * `auto` by the run's own argument and the acceptance. `auto` then acts on its own and advertises every granted tool, and each action that would
+   * `auto` by the run's own argument and the acceptance. `auto` then acts on its own and advertises eligible granted tools, and each action that would
    * have reached a card (a hard stop, a protected path, an instruction file) is refused as `unavailable` with its fixed words, never asked.
    */
   readonly unattendedAuto?: boolean;
@@ -486,7 +506,7 @@ export interface TurnPolicyDeps {
  * Setting ANY policy activates the fail-closed approval regime (the dispatch context's `approval` is present),
  * so a governed dispatch always requires a `confirm` decision — the reason a wiring bug can never let `plan`
  * write. `plan` also hides governed tools from the model (best-effort); `ask`/`accept-edits`/`auto` advertise
- * every granted tool and rely on `confirm`.
+ * eligible granted tools with the additional Web restrictions below.
  */
 export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): SessionTurnPolicy {
   const canAsk = deps.canAsk !== false;
@@ -501,15 +521,40 @@ export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): Sess
     (requested === 'auto' && !deps.autoAccepted())
       ? 'ask'
       : requested;
-  const advertise = advertiseFor(mode, deps.governed, canAsk || (unattended && mode === 'auto'));
+  const advertise = modeAdvertisement(
+    mode,
+    deps.governed,
+    canAsk,
+    unattended,
+    deps.automaticDelivery,
+  );
   const confirm = confirmFor(mode, deps);
   const live = deps.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: deps.onToolLiveEvent };
   return advertise === undefined ? { confirm, ...live } : { advertise, confirm, ...live };
 }
 
+/** Share the effective mode's advertisement with /agent. Dispatch still requires the live policy. */
+export function modeAdvertisement(
+  mode: ChatMode,
+  governed: ReadonlySet<string>,
+  canAsk: boolean,
+  unattended = false,
+  automaticDelivery = false,
+): ((id: string) => boolean) | undefined {
+  const base = advertiseFor(mode, governed, canAsk || (unattended && mode === 'auto'));
+  return mode === 'auto' || automaticDelivery === true
+    ? (id: string) =>
+        (!reviewedWeb(id) ||
+          ((id === 'web_search' || (id === 'http_request' && pagePolicies.has(governed))) &&
+            canAsk &&
+            automaticDelivery !== true)) &&
+        (base?.(id) ?? true)
+    : base;
+}
+
 /**
  * The advertise-filter for a mode: `plan` — and any mode with no one to ask — offers only non-governed tools;
- * the others offer all.
+ * the remaining modes apply their Web and host filters separately.
  */
 function advertiseFor(
   mode: ChatMode,
@@ -517,9 +562,11 @@ function advertiseFor(
   canAsk: boolean,
 ): ((toolId: string) => boolean) | undefined {
   if (mode === 'plan' || !canAsk) {
-    return (toolId) => !governed.has(toolId);
+    return (toolId) =>
+      !governed.has(toolId) ||
+      (canAsk && mode === 'plan' && researchPolicies.get(governed)?.has(toolId) === true);
   }
-  return undefined; // ask / accept-edits / auto advertise every granted tool — the confirm floor gates them
+  return undefined; // No further restriction at this layer.
 }
 
 /**
@@ -572,6 +619,10 @@ function isInformative(value: string | undefined): boolean {
  * prompt-injection-after-one-grant hazard, ADR-0057 review). For those the grant is once-only (cacheable=false
  * ⇒ the REPL greys out `Ctrl+G` and toDecision never caches).
  */
+function reviewedWeb(id: string): boolean {
+  return id === 'http_request' || id === 'web_search';
+}
+
 async function askPerson(
   request: ToolApprovalRequest,
   deps: TurnPolicyDeps,
@@ -581,12 +632,16 @@ async function askPerson(
 ): Promise<ToolApprovalDecision> {
   const why = basicWhy(trace, deps, request, live);
   const cacheable =
+    !reviewedWeb(request.toolId) &&
+    live?.privateReview === undefined &&
     deps.ignoreStandingGrants !== true &&
     request.action !== 'process' &&
     why !== 'saved_result' &&
     why !== 'protected_path' &&
     !isBlankPreview(request.preview);
   if (
+    !reviewedWeb(request.toolId) &&
+    live?.privateReview === undefined &&
     deps.ignoreStandingGrants !== true &&
     request.action !== 'process' &&
     why !== 'saved_result' &&
@@ -1071,6 +1126,23 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
       reviewer: undefined,
     };
+    const denyNetwork = (reason: string): ToolApprovalDecision => {
+      const denied: ToolApprovalDecision = { outcome: 'reject', denialClass: 'mode', reason };
+      recordDecision(deps, request, trace, denied);
+      return denied;
+    };
+    if (deps.automaticDelivery === true && (live?.privateReview || reviewedWeb(request.toolId)))
+      return denyNetwork('This network tool is unavailable during automatic delivery.');
+    if (
+      reviewedWeb(request.toolId) &&
+      builtMode === 'auto' &&
+      (!live?.privateReview ||
+        deps.canAsk === false ||
+        (request.toolId !== 'web_search' &&
+          (!pagePolicies.has(deps.governed) || !isPagePreview(live.privateReview))))
+    )
+      return denyNetwork('This Web tool is unavailable in Auto.');
+    if (live?.privateReview && lost) return denyNetwork('Network approval is no longer current.');
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
     // Deciding a call can take a while (a command's confinement and its availability are looked up first). An approval `auto` gave
     // without showing a card (a pass, or a session-approved command) is therefore confirmed against the record once more: withdrawn meanwhile, the
@@ -1084,6 +1156,7 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       trace.settleReviewer?.(false);
       delete trace.settleReviewer;
       deps.onAutoLost?.();
+      if (live?.privateReview) return denyNetwork('Network approval is no longer current.');
       trace = {
         ...trace,
         scope: 'once',
@@ -1182,6 +1255,21 @@ function modeDecision(
   signal: AbortSignalLike | undefined,
   live: ToolApprovalLiveContext | undefined,
 ): Promise<ToolApprovalDecision> | ToolApprovalDecision {
+  const webReview =
+    request.action === 'egress' &&
+    deps.canAsk !== false &&
+    deps.automaticDelivery !== true &&
+    (trace.mode === 'auto' || researchPolicies.get(deps.governed)?.has(request.toolId)) &&
+    live?.privateReview &&
+    (request.toolId === 'http_request'
+      ? isPagePreview(live.privateReview)
+      : request.toolId === 'web_search' && isSearchPreview(live.privateReview));
+  if (
+    webReview &&
+    (trace.mode === 'plan' ||
+      (trace.mode === 'auto' && live?.privateReview && needsWebReview(live.privateReview)))
+  )
+    return askPerson(request, deps, trace, signal, live);
   if (trace.mode === 'plan')
     return { outcome: 'reject', denialClass: 'mode', reason: PLAN_REFUSAL };
   if (argv !== undefined) return askAboutCommand(request, argv, deps, trace, signal, live);

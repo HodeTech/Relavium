@@ -1188,10 +1188,11 @@ const httpRequestTool = defineBuiltin({
     .object({
       method: z.enum(['GET', 'POST', 'PUT', 'DELETE']).optional(),
       url: z.string().min(1),
-      headers: z.record(z.string()).optional(),
+      headers: z.record(z.string()).readonly().optional(),
       body: utf8String(HTTP_BODY_MAX_BYTES).optional(),
     })
-    .strict(),
+    .strict()
+    .readonly(),
   llmVisibleParams: {
     type: 'object',
     properties: {

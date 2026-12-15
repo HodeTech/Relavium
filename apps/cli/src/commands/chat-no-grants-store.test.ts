@@ -9,6 +9,7 @@
  * older version would have left it), so a chat that read it would call the command remembered, or fail on the key. The test runs the production path
  * end to end (`chatCommand` → `createChatLineHandler`, the real mode control and tool host).
  */
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import {
   existsSync,
   mkdirSync,
@@ -116,7 +117,7 @@ function plantOperatorHome(kind: 'files' | 'directories', startIn: 'auto' | 'ask
   mkdirSync(operatorDir(), { recursive: true });
   writeFileSync(
     join(operatorDir(), 'config.toml'),
-    `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${startIn}"\n`,
+    `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "${startIn}"\n`,
   );
   if (kind === 'files') {
     writeFileSync(join(operatorDir(), GRANTS), plantedGrants());

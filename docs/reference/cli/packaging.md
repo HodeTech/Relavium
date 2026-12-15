@@ -348,7 +348,9 @@ describes the implemented mechanism; independent acceptance is recorded in the
   absolute, canonical, empty directory outside the candidate (both compared by the real
   paths and letter case the filesystem stores), owner-only where POSIX modes are
   observable, and then runs the finalizer in place of the ordinary guard. That guard
-  refuses any map a build outside prepack leaves in `dist`.
+  refuses any map a build outside prepack leaves in `dist`. The ordinary
+  closure check also applies the finalizer's 256 runtime module limit.
+  Each runtime module needs exactly one private map in a candidate.
 - **Finalizer.** Before any write it accounts for every emitted file (each runtime JS
   output paired with exactly one map, plus the metafile, nothing else). It validates every
   consumed upstream tsc map: exact terminal map link, version 3, matching `file`, empty
@@ -424,6 +426,12 @@ refuses every artifact (the [Interim release guard ruling](../../roadmap/phases/
 > (or adopts npm trusted publishing), the token is a repository secret, GitHub creates an unprotected `release`
 > environment on the first run that names it, and only the guard, the `v*` tag ruleset and branch protection stand
 > before a publish.
+
+[ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables the Web and network MCP profiles for development validation.
+The [publication guard](../../../tools/cli-package/README.md) independently
+refuses `NETWORK_PROFILES_UNQUALIFIED` if the custody check returns successfully.
+Changing D59 alone cannot qualify those profiles for release.
 
 ### Private manifest and symbolication implementation boundary — Step 9a.2a
 

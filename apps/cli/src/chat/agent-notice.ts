@@ -25,7 +25,7 @@ import type { BoundAgentView } from './bound-agent-view.js';
 
 /** The fields that always take one row: the name, the provider, the model and the temperature with the reasoning effort. */
 const FIELD_ROWS = 4;
-/** What a declared tool is marked with when the chat's host does not wire it: the model is never offered it. */
+/** Mark a declared tool the host or current mode keeps off the ordinary turn offer. */
 export const NOT_WIRED_MARK = '(not available in this chat)';
 /** The most lines the tool grant and the system prompt's head take, and the fewest the head keeps. */
 const TOOL_LINES_MAX = 3;
@@ -128,7 +128,7 @@ export interface ToolsParts {
 
 export function toolsParts(view: BoundAgentView): ToolsParts {
   const { detail } = view;
-  if (detail.tools.length === 0 && detail.toolsMore === 0)
+  if (detail.tools.length === 0 && detail.toolsMore === 0 && !view.runtimeNetwork)
     return { lead: undefined, items: [{ text: NO_TOOLS_DECLARED, marked: false }] };
   const offer = view.toolOffer;
   // A grant the host wires whole, or a view made without the host's word, is the plain grant of the `/agents` detail.
@@ -147,6 +147,23 @@ export function toolsParts(view: BoundAgentView): ToolsParts {
   );
   if (view.textPerspectivesAvailable === true && !detail.tools.includes('text_perspectives'))
     names.push({ text: 'text_perspectives (runtime; Auto, supplied text only)', marked: false });
+  if (view.runtimeNetwork) {
+    for (const id of view.runtimeNetwork.tools)
+      names.push({
+        text:
+          id === 'web_search'
+            ? 'web_search (Exa · manage in /permissions)'
+            : id === 'http_request'
+              ? 'http_request (read a page · HTTPS GET)'
+              : id + ' (network MCP · this chat)',
+        marked: false,
+      });
+    if (view.runtimeNetwork.more)
+      names.push({
+        text: '… and ' + String(view.runtimeNetwork.more) + ' more network tools',
+        marked: false,
+      });
+  }
   return {
     lead:
       marks === undefined

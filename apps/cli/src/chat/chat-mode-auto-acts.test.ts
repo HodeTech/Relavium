@@ -84,10 +84,21 @@ describe.skipIf(!posix)('auto runs what it is not stopped at, and says why when 
   });
 
   const egress: ToolApprovalRequest = {
-    toolId: 'http_request',
+    toolId: 'mcp_call',
     action: 'egress',
     preview: { host: 'api.example.com' },
   };
+  it('never prompts or sends authored HTTP in Auto including one-shot and delivery turns', async () => {
+    for (const options of [{ canAsk: true }, { canAsk: false, unattendedAuto: true }]) {
+      const { confirm, prompt } = rig('auto', options);
+      expect(await confirm({ ...egress, toolId: 'http_request' })).toMatchObject({
+        outcome: 'reject',
+        denialClass: 'mode',
+      });
+      expect(prompt).not.toHaveBeenCalled();
+    }
+  });
+
   const osAction: ToolApprovalRequest = { toolId: 'notify', action: 'os', preview: {} };
 
   it('passes an egress or an OS action with no card, recording the pass, where a person is there to ask and in a one-shot run where none is', async () => {

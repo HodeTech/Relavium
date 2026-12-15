@@ -221,7 +221,9 @@ termination of remote work.
 At actual agent execution, the runner supplies transient `hostCallOptions` from its local
 receipt-lifetime registration. The prepared dispatch context cannot supply this authority; actual dispatch explicitly
 clears any runtime field when execution supplied no retainer.
-`http_request` and `web_search` forward it as the separate third `fetch` parameter; it never
+The ordinary `http_request` and `web_search` implementations forward
+it as the separate third `fetch` parameter. The controlled chat profiles
+also pass the work owner to their bounded transports. It never
 enters `EgressRequest`, tool arguments, provider request data or a durable event. The hook
 owns raw work and does not authorize a new effect, money operation or fresh I/O after a
 refusal. Standalone hosts may omit it.
@@ -291,10 +293,12 @@ member names of one object project alike and would leave one member for two argu
 is refused with a loop-correctable `ToolArgsInvalidError` before anything is prepared or dispatched. It
 names the affected arguments through the same masker, since an open schema lets the model choose an
 argument's name. Immediately before step 5, after any asynchronous approval and preparation,
-the registry invokes the optional trusted `ctx.beforeDispatch(toolId)` synchronously for **every actual
+the registry invokes the optional trusted `ctx.beforeDispatch(toolId, target)` synchronously for **every actual
 dispatch**, including unjournaled tools. No asynchronous work may occur in that hook. It uses the resolved
-registry id and does not run for a retained-result replay. A refusal proves no dispatch started: a prepared
-claim is discarded, with a failed discard conservatively retaining the unresolved claim. This admission
+registry id and the [frozen target](#proposed-wave-3-http-authority-and-secret-provenance).
+Existing callbacks can ignore the second argument. A retained-result replay skips this hook.
+A refusal proves no dispatch started. The registry discards a prepared claim.
+If discard fails, the claim remains unresolved. This admission
 check does not guard settlement of an effect that already started. Session hosts use it to enforce their
 live durability latch independently of journal tier or cached effect identity.
 
@@ -328,7 +332,13 @@ interface ToolDispatchContext {
   readonly askUser?: AskUserDelegate;      // engine delegate (ask_user, ADR-0132): the host's question card; absent ⇒ the tool is never offered
   readonly askUserTurn?: AskUserTurnState; // the per-turn skip state (no card count), built once per session turn and shared by reference; travels WITH askUser
   readonly limits?: ToolResultLimits;      // the result-bounding ceilings; absent ⇒ DEFAULT_TOOL_RESULT_LIMITS
-  readonly beforeDispatch?: (toolId: ToolId) => void; // synchronous trusted admission immediately before actual dispatch
+  readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void; // synchronous admission immediately before dispatch
+  readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview; // trusted local inspection only
+  readonly networkReceipt?: () => {
+    readonly summary: string;
+    readonly failed: boolean;
+    readonly sent?: boolean;
+  };
   readonly signal?: AbortSignalLike;
 }
 ```
@@ -482,6 +492,41 @@ Built-in effective-argument bounds are canonical in
 effect preparation and host dispatch. Registry IDs and field-only refusal lists use shared UTF-16
 code-unit ordering, independent of ambient locale.
 
+### Interactive Web projections
+
+[ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+requires a recognized definition and a current recipient plan. Build
+the runtime offer independently from the saved grants. Recheck the same
+request through approval, effect preparation, credential resolution
+and native admission. The host owns the complete private review.
+A public tool preview or a remembered approval cannot stand in for it.
+
+The [chat projections](built-in-tools.md#interactive-web-tools) use
+bounded evidence and untrusted-data marking. They bypass the generic
+full-result spill. Keep arguments, response bodies and source text
+out of structural events. Recheck recipients before key resolution and
+at model handoff even when no tools remain on offer. A stale recipient
+plan withheld before provider entry has the local usage disposition
+`not_invoked` with reason `admission_refused`. A completed remote error
+still counts as a request for the warning against repetition. A local
+denial cannot establish that fact.
+
+For a journaled call that entered dispatch, discard a prepared claim
+only on typed proof that the effect never left the process. The registry
+recognizes `ToolUnavailableError` or a `tool_denied` dispatch error with
+`refusedBeforeSend: true`. The guarded MCP host can establish this for
+the initial POST when a fresh socket fails before connection. Losing a
+reply or a later continuation cannot establish it. Preserve ambiguous
+effects and unresolved claims when settlement fails.
+
+The `networkReceipt` send flag is display evidence only. A live completion
+can carry `networkNotSent: true` for a cancellation before dispatch,
+a typed pre-send refusal or a trusted unsent observation. An unknown
+network outcome takes precedence over a conflicting display flag.
+A confirmed unsent cancellation appears as an unsuccessful call and
+a denial remains a denial. Live labels do not change the streamed event
+schema or reappear on resume.
+
 ## Result bounding and spill-to-file
 
 The result a tool hands **back to the model** (which re-enters the next `LlmRequest`) is bounded —
@@ -591,6 +636,17 @@ while everything else ends the turn. Two disjoint sources set it:
   `maxToolCorrections` rounds is a secret-free workspace-boundary probe, accepted — the reason interpolates no path
   and the same round-bounded feedback already existed for an idempotent not-found read.)
 
+**Interactive Web turn limits.** [ADR-0225](../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)
+uses a recoverable mode denial only for local search or page exhaustion.
+The host checks that the authority is current and the search route has
+not stopped. The chat loop requires the live recipient check, the matching
+tool and the host's typed reason. It pairs the [fixed feedback](built-in-tools.md#refusals-that-return-to-the-model)
+with an empty argument object for that call. Sibling results and
+continuation tokens stay in order. No extra send, permission card, route
+change or counter reset follows. An unproductive round still counts
+against the correction budget. Other network stops keep their existing
+handling, including a changed recipient before the next model request.
+
 ## Instantiation
 
 ```ts
@@ -611,9 +667,10 @@ tool to the catalog never widens what a given node may call. An MCP or media too
 
 ## Proposed Wave 3 HTTP authority and secret provenance
 
-**HTTP authority: approved design, unshipped — 2026-10-16.**
+**HTTP authority — G30 rows 13a through 13c on development, 2026-12-13.**
 [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
-was approved by the maintainer; its HTTP implementation remains staged in the Wave 3 plan.
+defines the [staged chat integration](../../roadmap/phases/mvp-7/implementation-log.md).
+The target and callback contract is implemented. Activation remains separate.
 The separate [secret argument provenance](#secret-argument-provenance) section describes the
 current boundary under ADR-0113. This combined heading remains for existing inbound links.
 
@@ -625,17 +682,50 @@ connection, redirect/time/size floors still apply. Chat's global policy is defin
 only in [config-spec.md](../contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences);
 workflow policy and independent command/MCP/provider egress are not expanded here.
 
-Chat HTTP authority uses one invocation-owned live narrowing view. Extend the
-existing beforeDispatch callback additively to receive tool ID and the existing
-PolicyTarget. Immediately after admitArgs, copy/freeze its known command/url/path
-fields once, before any await, and use that same target for approval/policy and
-post-prepare dispatch. The CLI session-host wrapper checks HTTP against current
-non-suspended authority at this post-approval/post-effect-prepare cut, then invokes
+The synchronous `beforeDispatch(toolId, target)` receives the same owned
+`PolicyTarget` used in policy and approval, including on command release.
+During argument admission the registry copies and freezes the known fields
+and a separate copy of the argument vector before any await. One-argument
+callbacks remain compatible. The CLI wrapper forwards both arguments.
+
+In the [controlled G30 path](../cli/chat-session.md#authored-http-review),
+the CLI checks HTTP against current non-suspended authority after approval
+and effect preparation, then invokes
 the existing journal callback. Refusal discards any prepared effect under the
-existing protocol. A static host allowlist remains an earlier ceiling, never a
-replacement for this current check. Do not decorate shared fetch/search/MCP or
-invent a policyTarget function in model arguments. Existing callbacks ignoring
-new parameters remain compatible; migrate every invocation/forwarding site.
+existing protocol. A static host allowlist remains an earlier ceiling. The
+check applies only to chat HTTP, independently of search and MCP.
+
+The trusted host can supply a per-call `reviewNetwork` function. It sees
+validated inputs and the owned policy target before the approval hook.
+Its return travels only in `ToolApprovalLiveContext.privateReview`.
+Keep the ordinary preview, observer and events separate. Require a
+confirmer and decline unreviewable requests. The registry suppresses
+generic spill, uses a content-free summary and empty public input, and
+settles a committed network effect with a content-free receipt. It can
+deliver bounded untrusted content to the reviewed model plan only.
+The session's optional `networkRecipientsCurrent` check runs before
+key resolution and at provider admission when the request contains a
+Web call, including a refusal or a continuation that offers no tools.
+Recheck before every retry and fallback credential lookup. A changed
+recipient plan prevents the next handoff. An earlier model
+attempt can already have the result. Use the current attempt's invocation
+and uncertainty evidence, since the final native binding check can still
+prevent delivery. A provider failure after dispatch keeps its own
+classification even if the binding subsequently changes.
+
+An explicit refusal by the person can continue the conversation.
+A confidentiality refusal, invalid arguments, withdrawal or suspension
+ends the affected turn without another model request. This includes
+malformed inputs that never reached the local review. Retire an open review immediately.
+Recovery requires a new review.
+
+Cancellation while waiting for preparation discards the new claim
+before dispatch. A failed reviewed write after dispatch with no
+confirmed outcome is `effect_uncertain` in the registry. The turn
+reports `effect_needs_attention` and directs the person to check the
+target before repeating the action. This includes a transport `AbortError`
+while the caller's signal remains live. A confirmed missing capability
+discards the prepared claim.
 
 Live authority changes only at explicit rebuild/refresh, not file watching. Old
 and pending hosts share it, so failed replacement cannot restore a grant. A
@@ -778,6 +868,7 @@ interface ToolPreview {
   readonly diff?: ToolFileDiff;
 }
 interface ToolApprovalLiveContext {
+  readonly privateReview?: ToolPreview;
   readonly callId: string;
   readonly preview: ToolPreview;
 }
@@ -786,7 +877,11 @@ type ToolLiveEvent =
   | { readonly phase: 'preview'; readonly callId: string; readonly toolId: string;
       readonly preview: ToolPreview }
   | { readonly phase: 'completed'; readonly callId: string; readonly toolId: string;
-      readonly outcome: 'success' | 'failure' | 'denied' | 'unknown'; readonly summary?: string };
+      readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      readonly networkNotSent?: true;
+      readonly networkLimit?: 'search' | 'page'; // Display only, confirmed unsent at the local limit.
+      readonly summary?: string;
+      readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'] };
 type ToolLiveObserver = (event: ToolLiveEvent) => void;
 ```
 
@@ -815,8 +910,10 @@ clips the diff.
 The synchronous `onToolLiveEvent` observer receives `started` and `completed`
 for every registry dispatch attempt, including validation failure, denial,
 read-only calls and auto/always writes. `preview` is optional declared display
-state; completion has only its outcome and optional bounded summary, not raw
-arguments or result bodies. Session call ids are engine-owned; a registry may
+state. Completion carries the outcome and may include a bounded summary,
+the [confirmed absence of a network send](#interactive-web-projections)
+or an undo limitation. Omit raw arguments and result bodies.
+The engine owns session call IDs. A registry may
 issue private ids for other in-process callers. Provider/model ids never become
 this authority. Consumers correlate by these ids, not tool names or durable
 event order: the current turn emits sanitized durable tool-call/result events

@@ -18,7 +18,7 @@ import {
   createInMemoryEffectJournalStore,
 } from '../engine/execution-host.js';
 import { BUILTIN_TOOLS } from './builtins.js';
-import { ToolExecutionError } from './errors.js';
+import { ToolCancelledError, ToolExecutionError } from './errors.js';
 import { createToolRegistry } from './registry.js';
 import { z } from 'zod';
 
@@ -82,6 +82,61 @@ const POST = {
 };
 
 describe('the effect journal brackets a dispatch (ADR-0080 §7)', () => {
+  it.each([false, true])(
+    'discards a fresh claim if the turn stops during asynchronous preparation (reviewed network=%s)',
+    async (reviewed) => {
+      const journal = recordingJournal();
+      const completions: unknown[] = [];
+      const signal = {
+        aborted: false,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      };
+      const registry = createToolRegistry({
+        tools: TOOLS,
+        host: hostWith(() => {
+          journal.order.push('send');
+          return Promise.resolve({ status: 200, headers: {}, body: 'ok' });
+        }),
+      });
+      await expect(
+        registry.dispatch(POST, {
+          ...ctxWith(journal),
+          ...(reviewed
+            ? {
+                reviewNetwork: () => ({
+                  kind: 'operation' as const,
+                  target: POST.args.url,
+                  fields: [],
+                }),
+                approval: { confirm: () => Promise.resolve({ outcome: 'approve' as const }) },
+              }
+            : {}),
+          onToolLiveEvent(event) {
+            if (event.phase === 'completed') completions.push(event);
+          },
+          signal,
+          effects: {
+            ...journal.port,
+            prepare: async (...args) => {
+              const verdict = await journal.port.prepare(...args);
+              signal.aborted = true;
+              return verdict;
+            },
+          },
+          beforeDispatch: () => {
+            journal.order.push('admit');
+          },
+        }),
+      ).rejects.toBeInstanceOf(ToolCancelledError);
+      expect(journal.order).toEqual(['prepare', 'discard']);
+      expect(journal.rows()).toHaveLength(0);
+      expect(completions).toMatchObject([
+        reviewed ? { outcome: 'failure', networkNotSent: true } : { outcome: 'unknown' },
+      ]);
+    },
+  );
+
   it.each(['approval', 'prepare'] as const)(
     'rechecks dispatch admission after asynchronous %s and releases a proven non-dispatch',
     async (failurePoint) => {
@@ -116,7 +171,9 @@ describe('the effect journal brackets a dispatch (ADR-0080 §7)', () => {
             return verdict;
           },
         },
-        beforeDispatch: (toolId) => {
+        beforeDispatch: (toolId, target) => {
+          expect(Object.isFrozen(target)).toBe(true);
+          expect(target).toEqual({ url: POST.args.url });
           expect(toolId).toBe('http_request');
           if (failed) throw refusal;
         },
@@ -348,6 +405,32 @@ describe('the effect journal brackets a dispatch (ADR-0080 §7)', () => {
     expect(journal.rows()).toEqual([]); // …and nothing is left behind to block a resume
   });
 
+  it.each([false, true])(
+    'distinguishes missing HTTP support from a failed send (wired=%s)',
+    async (wired) => {
+      const journal = recordingJournal();
+      const registry = createToolRegistry({
+        tools: TOOLS,
+        host: hostWith(wired ? () => Promise.reject(new Error('transport failed')) : undefined),
+      });
+      const outcomes: string[] = [];
+      await expect(
+        registry.dispatch(POST, {
+          ...ctxWith(journal),
+          onToolLiveEvent(event) {
+            if (event.phase === 'completed') outcomes.push(event.outcome);
+          },
+          reviewNetwork: () => ({ kind: 'operation', target: POST.args.url, fields: [] }),
+          approval: { confirm: () => Promise.resolve({ outcome: 'approve' }) },
+        }),
+      ).rejects.toMatchObject({
+        code: wired ? 'effect_uncertain' : 'capability_unavailable',
+        retryable: false,
+      });
+      expect(journal.order).toEqual(['prepare', wired ? 'settle:ambiguous' : 'discard']);
+      expect(outcomes).toEqual([wired ? 'unknown' : 'failure']);
+    },
+  );
   it('genuine post-dispatch uncertainty STILL settles ambiguous and still blocks', async () => {
     // The other side of the same line, so the release above cannot quietly widen into "any dispatch throw
     // clears the row". A network failure is exactly the case the journal exists for: the target may have

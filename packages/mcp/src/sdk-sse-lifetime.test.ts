@@ -104,6 +104,220 @@ function wire(onCall: (send: Send) => Promise<Response>, getNative = Promise.res
 }
 
 describe('actual installed legacy SSE session lifetime', () => {
+  it.each([
+    [503, 'text/event-stream'],
+    [200, 'text/plain'],
+  ] as const)(
+    'stops a rejected GET even after EventSource closed itself (%i %s)',
+    async (status, type) => {
+      const host = parent();
+      const released = deferred<void>();
+      let stops = 0;
+      try {
+        const opening = openSseConnection(
+          'sse',
+          {
+            url: 'https://legacy.example/events',
+            fetch(_url, init, options) {
+              if (!init?.signal || !options?.retainWork) throw new Error('missing GET lifetime');
+              void options.retainWork(() => released.promise);
+              init.signal.addEventListener(
+                'abort',
+                () => {
+                  stops++;
+                  released.resolve();
+                },
+                { once: true },
+              );
+              return Promise.resolve(
+                new Response(new ReadableStream<Uint8Array>(), {
+                  status,
+                  headers: { 'content-type': type },
+                }),
+              );
+            },
+          },
+          undefined,
+          host.options,
+        );
+        await expect(opening).rejects.toMatchObject({ name: 'McpConnectError' });
+        await tick();
+        expect(stops).toBe(1);
+        await Promise.all(host.admitted);
+      } finally {
+        released.resolve();
+      }
+    },
+  );
+  it.each([
+    'pending fetch',
+    'waiting for endpoint',
+    'stream abort',
+    'connection deadline',
+  ] as const)(
+    'settles SDK startup after early close with %s and joins independent work',
+    async (scenario) => {
+      const host = parent();
+      const stop = new AbortController();
+      const native = deferred<void>();
+      const started = deferred<void>();
+      let gets = 0;
+      let releases = 0;
+      const open = openSseConnection(
+        'sse',
+        {
+          url: 'https://legacy.example/events',
+          connectTimeoutMs: scenario === 'connection deadline' ? 120 : 2000,
+          fetch(_url, init, options) {
+            gets++;
+            if (!init?.signal || !options?.retainWork) throw new Error('missing GET lifetime');
+            void options.retainWork(() => native.promise);
+            const signal = init.signal;
+            started.resolve();
+            if (scenario === 'pending fetch')
+              return new Promise<Response>((_resolve, reject) => {
+                signal.addEventListener(
+                  'abort',
+                  () => {
+                    releases++;
+                    reject(new DOMException('Stopped', 'AbortError'));
+                  },
+                  { once: true },
+                );
+              });
+            const body = new ReadableStream<Uint8Array>({
+              start(controller) {
+                signal.addEventListener(
+                  'abort',
+                  () => {
+                    releases++;
+                    controller.error(
+                      scenario === 'stream abort'
+                        ? new DOMException('Stopped', 'AbortError')
+                        : new Error('GET closed'),
+                    );
+                  },
+                  { once: true },
+                );
+              },
+            });
+            return Promise.resolve(
+              new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+            );
+          },
+        },
+        stop.signal,
+        host.options,
+      );
+      const result = expect(open).rejects.toMatchObject({
+        name: scenario === 'connection deadline' ? 'McpDeadlineError' : 'McpAbortedError',
+        phase: 'connect',
+      });
+      try {
+        await started.promise;
+        await tick();
+        if (scenario !== 'connection deadline') stop.abort();
+        await result;
+        let joined = false;
+        void Promise.all(host.admitted).then(() => {
+          joined = true;
+        });
+        await tick();
+        expect(releases).toBe(1);
+        expect(joined).toBe(false);
+        native.resolve();
+        await vi.waitFor(() => expect(joined).toBe(true), { timeout: 500, interval: 10 });
+        expect(gets).toBe(1);
+      } finally {
+        stop.abort();
+        native.resolve();
+      }
+    },
+  );
+
+  it('declines network admission for a legacy transport without a guarded fetch', async () => {
+    const fixture = wire(() => {
+      throw new Error('unexpected call');
+    });
+    const connection = await openSseConnection('sse', {
+      url: 'https://legacy.example/events',
+      fetch: fixture.fetch,
+    });
+    try {
+      expect(connection.installNetworkToolAdmission?.(() => {})).toBe(false);
+    } finally {
+      await connection.close();
+    }
+  });
+  it('rechecks the exact reviewed request at the legacy POST boundary', async () => {
+    const calls: string[] = [];
+    const fixture = wire(({ message, reply }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('unexpected control');
+      calls.push(message.method);
+      reply(textResult);
+      return Promise.resolve(new Response(null, { status: 202 }));
+    });
+    const setup = new AbortController();
+    let streamSignal: AbortSignal | undefined;
+    const fetch: McpFetch = (url, init, options) => {
+      if (init?.method !== 'POST') streamSignal = options?.signal;
+      return fixture.fetch(url, init, options);
+    };
+    const guarded: NonNullable<McpFetch['guarded']> = (url, init, options) => {
+      expect(init).not.toHaveProperty('body');
+      const body = options.assertDispatch();
+      if (!body) throw new Error('missing body');
+      return fixture.fetch(url, { ...init, body }, options);
+    };
+    const connection = await openSseConnection(
+      'sse',
+      {
+        url: 'https://legacy.example/events',
+        fetch: Object.assign(fetch, { guarded }),
+      },
+      setup.signal,
+    );
+    try {
+      setup.abort();
+      expect(streamSignal?.aborted).toBe(false);
+      expect(
+        connection.installNetworkToolAdmission?.((name, args, check) => {
+          if (!check) throw new Error('no approval');
+          check(name, args, false);
+        }),
+      ).toBe(true);
+      const checkRequest = vi.fn();
+      await connection.callTool('lookup', { query: 'one' }, undefined, { checkRequest });
+      expect(checkRequest).toHaveBeenCalledWith(
+        'lookup',
+        { query: 'one' },
+        false,
+        expect.any(Function),
+      );
+      checkRequest.mockImplementationOnce(() => {
+        throw new Error('withdrawn');
+      });
+      await expect(
+        connection.callTool('lookup', { query: 'two' }, undefined, { checkRequest }),
+      ).rejects.toThrow();
+      let elapsed = 0;
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+      try {
+        checkRequest.mockImplementationOnce(() => {
+          elapsed = 60_001;
+        });
+        await expect(
+          connection.callTool('lookup', { query: 'late' }, undefined, { checkRequest }),
+        ).rejects.toThrow();
+        expect(checkRequest).toHaveBeenCalledTimes(3);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(calls).toEqual(['tools/call']);
+    } finally {
+      await connection.close();
+    }
+  });
   it('binds root SDK POST identities and retains a tail without capturing a sibling', async () => {
     const native = deferred<void>();
     const host = parent();

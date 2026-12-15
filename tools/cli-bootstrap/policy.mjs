@@ -14,6 +14,7 @@ export const servicePackages = Object.freeze([
   'smol-toml',
   'string-width',
   'zod',
+  'parse5-sax-parser',
   'quickjs-emscripten-core',
   '@jitl/quickjs-singlefile-mjs-release-sync',
 ]);

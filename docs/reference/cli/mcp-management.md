@@ -55,6 +55,11 @@ tool arguments and results, secret values and unvalidated URLs. The
 [canonical permissions view](command-permissions.md) owns the management
 popup framework.
 
+A saved Auto approval for guided Search shows as paused when the project
+has turned Search off or selected another route. Stop Auto remains available.
+If the model recipients or transport policy cannot be verified, the saved
+approval needs review. The management view never grants access.
+
 Select a registration to inspect its connection, credential and discovery
 status, run a bounded test, or review its attachments. The list keeps the
 last complete local discovery through a failed or partial test. Manage
@@ -77,6 +82,41 @@ opening, use the [shell repair commands](commands.md#mvp-9-mcp-commands).
 For an explicitly selected alternate config, edit its conflicting declarations
 in that file.
 
+## Network attachments in chat
+
+The [standard development build](../../roadmap/phases/mvp-7/results.md)
+supports network attachments for the built-in chat agent on an interactive
+terminal. Production qualification remains open. Supplying `--config`
+disables these attachments, built-in page reads and anonymous, keyed
+and guided search. [Authored HTTP](chat-session.md#authored-http-review)
+has a separate review path. The supported public HTTPS transports
+include Streamable HTTP and SSE with an optional
+operator-managed Bearer credential. Local HTTP, SSE and WebSocket use
+no Bearer credential. Existing registration management,
+local stdio and independently authored servers retain their own rules.
+
+For an eligible registration, review the destination, scope and live
+tool list. Approve only the tools needed. The attachment is distinct
+from an operator registration, a successful connection check and the
+separate **Auto** subset. That subset can include tools that change
+remote data. A new tool or a changed input schema needs fresh review.
+An explicit project withdrawal prevents fallback to wider operator
+access. A saved local approval cannot authorize a transport change.
+
+A [shell attachment](commands.md#mvp-9-mcp-commands) uses the installed
+interactive profile for discovery and review. A local list alone cannot
+verify live model recipients. Treat `unverified` as a saved decision
+that needs a current check. Review Auto separately in the interactive
+management surface.
+
+A previously selected [guided search](chat-session.md#interactive-web-access) uses a dedicated
+attachment and project choice. It exposes a single phrase input and
+uses the reviewed server tool. A server excerpt is not a page read.
+Detach the attachment or revoke only its Auto permission from
+`/permissions`. Neither action deletes a separately stored credential.
+The default account-free search has its own short-lived client and never
+borrows a registration. Turn it off in **Web access** for the project.
+
 ## Acceptance through the normal entry points
 
 - In the Home, add and test stdio and HTTPS fixtures, select and attach one
@@ -92,8 +132,8 @@ in that file.
 - Exercise first headless add against an absent target and an existing
   config, wrong revision, concurrent writer, guarded removal and the
   distinction between pre-publication cancellation and a committed write.
-- Before the network policy gate, verify the built-in chat agent cannot
-  attach or use a network tool. After activation, separately exercise no
+- On a closed profile, verify the built-in chat agent cannot attach or
+  use a network tool. On an eligible profile, separately exercise no
   attachment, missing unattended permission, global Auto acceptance alone,
   stale registry, alias and `mcp_call` paths. Withdraw unattended permission
   mid-session and show the next applicable boundary. An already dispatched

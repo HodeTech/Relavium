@@ -243,12 +243,33 @@ export function mcpRegistrationCommand(
                 .map(
                   (row) =>
                     `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}` +
+                    (row.transport === 'stdio'
+                      ? ''
+                      : ' · ' +
+                        (row.attachmentScope ?? 'this project') +
+                        ' · Auto ' +
+                        (row.unattended === 'none' ? 'off' : row.unattended.replaceAll('_', ' '))) +
                     (row.namespace.startsWith('legacy/') ? ` · ${row.namespace}` : '') +
                     (row.credential === 'none' ? '' : ` · ${row.credential.replaceAll('_', ' ')}`) +
                     (row.lastCheck === 'never' ? '' : ` · discovery ${row.lastCheck}`) +
                     (row.attachment === 'detached'
                       ? ''
                       : ` · ${row.attachment.replaceAll('_', ' ')}`) +
+                    row.attachments
+                      .map(
+                        (att) =>
+                          '\n  ' +
+                          att.scope +
+                          ' attachment revision ' +
+                          att.revision +
+                          (att.auto
+                            ? '\n  Auto ' +
+                              att.auto.state.replaceAll('_', ' ') +
+                              ' · revision ' +
+                              att.auto.version
+                            : ''),
+                      )
+                      .join('') +
                     (row.needsCredentialRepair ? ' · repair connection' : '') +
                     (row.credentialRevision === undefined
                       ? ''
@@ -314,6 +335,15 @@ export function mcpRegistrationCommand(
           'Pass --force with the current revision to remove this registration.',
         );
       const snapshot = inspectMcpConfigRevision(home);
+      // Reject a stale config before interpreting a changed or removed row.
+      // A network preview also carries an action-specific decision proof,
+      // compared in full below before publishing.
+      if (typeof supplied === 'string' && supplied.split('.', 1)[0] !== snapshot)
+        return refuse(
+          'revision_conflict',
+          'The registration changed. Refresh the preview.',
+          'conflict',
+        );
       const restrictive = action === 'disable' || action === 'remove';
       const selected = restrictive
         ? readMcpRegistrationInventory(options).entries.find(
@@ -348,10 +378,13 @@ export function mcpRegistrationCommand(
               ),
             }
           : { action, name };
-      const draft = prepareMcpRegistration(
-        { ...options, ifRevision: typeof supplied === 'string' ? supplied : snapshot },
-        change,
-      );
+      const draft = prepareMcpRegistration({ ...options, ifRevision: snapshot }, change);
+      if (typeof supplied === 'string' && supplied !== draft.revision)
+        return refuse(
+          'revision_conflict',
+          'The registration or a related approval changed. Refresh the preview.',
+          'conflict',
+        );
       const impact = describeMcpRegistrationImpact(options, draft, action).map(scrubPopupText);
       const preview = registrationPreview(draft, impact);
       const row = draft.candidate ?? draft.previous;
@@ -383,14 +416,17 @@ export function mcpRegistrationCommand(
             outcome: 'failed',
             reason: 'mcp_authority_restricted',
             attachmentDisposition: error.attachmentDisposition,
+            ...(error.autoWithdrawn ? { autoWithdrawn: true } : {}),
           },
-          `Registration save failed after MCP authority was ${error.attachmentDisposition}. Reload to review it.`,
+          `Registration save failed after MCP authority was ${error.attachmentDisposition}.` +
+            (error.autoWithdrawn ? ' Dependent Auto permissions were withdrawn.' : '') +
+            ' Reload to review it.',
           EXIT_CODES.workflowFailed,
         );
       if (error instanceof ConfigRevisionChangedError)
         return refuse(
           'revision_conflict',
-          'The operator config changed. Refresh the preview.',
+          'The registration or a related approval changed. Refresh the preview.',
           'conflict',
         );
       if (error instanceof ConfigWriteRefusedError)

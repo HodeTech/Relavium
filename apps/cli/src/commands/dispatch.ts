@@ -39,7 +39,8 @@ import { autoRisksCanonicalText } from '../chat/auto-risks-text.js';
 import { entryProvider } from './chat-entry-model.js';
 import { EMPTY_PRINT_PROMPT } from './chat-print.js';
 import type { CliIo } from '../process/io.js';
-import { selectChatDriver } from '../render/tui/chat-ink.js';
+import { selectChatDriver } from './chat-driver.js';
+import { installedNetworkProfiles } from '../web/installed-profiles.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { createMcpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
@@ -588,6 +589,7 @@ const dispatchChat = (
     resolveKeys: (db, loaded, interactive) => chatKeyResolvers(ctx, db, loaded, interactive),
     openSessionStore,
     drive: selectChatDriver,
+    ...installedNetworkProfiles(ctx.io, ctx.global),
   };
   return boolFlag(input.options['continue'])
     ? chatResumeCommand(
@@ -680,6 +682,7 @@ const executeChatResume: CommandExecutor = (input, ctx) =>
       resolveKeys: (db, loaded) => chatKeyResolvers(ctx, db, loaded),
       openSessionStore,
       drive: selectChatDriver,
+      ...installedNetworkProfiles(ctx.io, ctx.global),
     },
   );
 

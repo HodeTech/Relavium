@@ -1,0 +1,5 @@
+relavium.ai {
+	root * /srv/relavium-website/current
+	header Strict-Transport-Security "max-age=31536000"
+	import relavium-website-files
+}

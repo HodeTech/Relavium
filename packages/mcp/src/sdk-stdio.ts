@@ -11,6 +11,8 @@ import type {
   McpConnection,
   McpDiscoveryIdentity,
   McpStdioToolAdmission,
+  McpNetworkToolAdmission,
+  McpNetworkCallOptions,
   McpToolListing,
   McpToolResult,
 } from './connection.js';
@@ -175,9 +177,8 @@ export async function collectAllTools(
     //
     // It did not, and the gap was the whole point of the bound. The budget lived one layer up in
     // `buildServerToolDefs`, so a server was paged to exhaustion FIRST and bounded afterwards: 100 pages at up
-    // to 4 MiB each is ~400 MiB held on a remote transport before admission began, and `stdio` has no
-    // transport byte bound at all, so there is no ceiling on that side. Bounding what is admitted while
-    // fetching everything is a bound on the wrong thing.
+    // to 4 MiB each is ~400 MiB held on a remote transport before admission began. The SDK's stdio
+    // receive buffer cap applies to pending bytes and cannot limit the sum of parsed pages.
     //
     // Measured on the RAW definitions rather than the shaped ones, deliberately: the shaping is what we are
     // trying not to have to do 50 000 times. The admission budget in `buildServerToolDefs` is unchanged and
@@ -387,6 +388,7 @@ export function liveMcpChildPids(): readonly number[] {
  * jitter.
  */
 const SDK_TIMER_MARGIN_MS = 250;
+const requestNow = () => performance.now();
 
 /** How a connect is bounded — a deadline in ms plus the caller's optional cancel. */
 export interface ConnectBound {
@@ -437,6 +439,7 @@ export async function connectSdkTransport(
   const window = openWindow(bound.timeoutMs);
   const bridged = toAbortSignal(bound.signal);
   const client = new OwnedSdkClient(clientInfo(), owner);
+  owner.handshakeSignal = bridged.signal;
   try {
     await raceDeadline(
       serverId,
@@ -469,6 +472,7 @@ export async function connectSdkTransport(
     if (err instanceof McpDeadlineError || err instanceof McpAbortedError) throw err;
     throw new McpConnectError(serverId, { cause: err });
   } finally {
+    owner.handshakeSignal = undefined;
     bridged.dispose();
   }
   return new SdkConnection(
@@ -530,7 +534,7 @@ class SdkConnection implements McpConnection {
     return this.#stdio && this.#owner.installStdioToolAdmission(admission);
   }
 
-  installNetworkToolAdmission(assertCurrent: (name: string) => void): boolean {
+  installNetworkToolAdmission(assertCurrent: McpNetworkToolAdmission): boolean {
     return !this.#stdio && this.#owner.installNetworkToolAdmission(assertCurrent);
   }
 
@@ -545,7 +549,7 @@ class SdkConnection implements McpConnection {
   }
 
   async discoverTools(signal?: AbortSignalLike): Promise<McpToolListing> {
-    const window = openWindow(MCP_DEADLINES.discoveryMs);
+    const window = openWindow(MCP_DEADLINES.discoveryMs, requestNow);
     return collectAllTools((cursor) =>
       this.#request('discovery', window, signal, (options) =>
         this.#client.listTools(cursor === undefined ? undefined : { cursor }, options),
@@ -557,9 +561,9 @@ class SdkConnection implements McpConnection {
     name: string,
     args: unknown,
     signal?: AbortSignalLike,
-    callOptions?: ToolHostCallOptions,
+    callOptions?: McpNetworkCallOptions,
   ): Promise<McpToolResult> {
-    const window = openWindow(MCP_DEADLINES.callMs);
+    const window = openWindow(MCP_DEADLINES.callMs, requestNow);
     const result = await this.#request(
       'call',
       window,
@@ -595,9 +599,8 @@ class SdkConnection implements McpConnection {
    * still raced so a transport that never answers cannot outlive the window through a path the SDK does not
    * time.
    *
-   * **Nothing is torn down when a request fails**, unlike the connect: the caller may have other work on this
-   * server, and tearing the shared connection down for one failed call is precisely the blunt fallback §1.2
-   * replaces. The only cleanup here is the bridged signal's listener, freed in the `finally` — a bridge is
+   * A request failure alone does not trigger teardown here. Other callers may share the server.
+   * The SDK can independently close the transport, including on stdio receive buffer overflow. The only cleanup here is the bridged signal's listener, freed in the `finally` — a bridge is
    * built per request, and a discovery walk builds one per page.
    */
   async #request<T>(
@@ -605,9 +608,14 @@ class SdkConnection implements McpConnection {
     window: DeadlineWindow,
     signal: AbortSignalLike | undefined,
     send: (options: RequestOptions) => Promise<T>,
-    callOptions?: ToolHostCallOptions,
+    callOptions?: McpNetworkCallOptions,
   ): Promise<T> {
     let invocation: SdkRequestInvocation<T> | undefined;
+    const assertTimely = () => {
+      if (signal?.aborted) throw new McpAbortedError(this.#serverId, phase);
+      if (requestNow() >= window.startedAt + window.timeoutMs)
+        throw new McpDeadlineError(this.#serverId, phase, window.timeoutMs);
+    };
     // Retire the ordinary lane before the SDK observes cancellation and sends independent cleanup.
     // Waiting for the bounded public outcome's finally leaves an SDK header continuation admissible.
     const onAbort = (): void => invocation?.retire();
@@ -619,18 +627,24 @@ class SdkConnection implements McpConnection {
         phase,
         window,
         () => {
-          invocation = this.#owner.invoke(callOptions, () => {
-            // The trusted aggregate transfer can synchronously cancel before SDK entry.
-            if (signal?.aborted === true) throw new McpAbortedError(this.#serverId, phase);
-            return send({
-              timeout: remainingMs(window) + SDK_TIMER_MARGIN_MS,
-              ...(bridged.signal === undefined ? {} : { signal: bridged.signal }),
-            });
-          });
+          invocation = this.#owner.invoke(
+            callOptions,
+            () => {
+              // The trusted aggregate transfer can synchronously cancel before SDK entry.
+              assertTimely();
+              return send({
+                timeout: remainingMs(window, requestNow) + SDK_TIMER_MARGIN_MS,
+                ...(bridged.signal === undefined ? {} : { signal: bridged.signal }),
+              });
+            },
+            signal,
+            assertTimely,
+          );
           if (signal?.aborted === true) invocation.retire();
           return invocation.raw;
         },
         signal,
+        requestNow,
       );
     } catch (error) {
       const entry = mcpWorkEntryFailure(error);

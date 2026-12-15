@@ -15,6 +15,12 @@ import type { ToolDenialClass } from '../tools/types.js';
  * is their canonical home; keep the two in step.
  */
 
+/** ADR-0225. The host refused these calls before review or send. */
+export const SEARCH_LIMIT_TEXT =
+  'Search limit reached for this turn. This search was not sent. Answer from available results, state any gaps and do not retry.';
+export const PAGE_LIMIT_TEXT =
+  'Page limit reached for this turn. This page was not requested. Use the available evidence, state any gaps and do not retry.';
+
 /** The longest explanation that is echoed back to the model (code points). */
 export const DENIAL_EXPLANATION_MAX = 300;
 

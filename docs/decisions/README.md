@@ -127,7 +127,7 @@ flowchart TD
 | 0081 | [The compaction summary is untrusted content, and the system prompt becomes a branded type (supersedes ADR-0062 §1)](0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md) | Accepted | 2026-08-18 |
 | 0082 | [The stream grammar is a seam obligation the chain verifies, and every chain attempt has a hard deadline](0082-the-stream-grammar-is-a-seam-obligation-and-every-attempt-has-a-deadline.md) | Accepted | 2026-08-18 |
 | 0083 | [One input-admission gate in the engine, and a resume that verifies its own identity](0083-input-admission-and-a-resume-that-verifies-its-own-identity.md) | Accepted | 2026-08-19 |
-| 0084 | [Consent before a local MCP spawn](0084-consent-before-a-local-mcp-spawn.md) | Accepted | 2026-08-20 |
+| 0084 | [Consent before a local MCP spawn](0084-consent-before-a-local-mcp-spawn.md) | Accepted, amended by 0105 and 0223 | 2026-08-20 |
 | 0085 | [The node executor owes liveness, the engine enforces it, and a late dispatch is fenced](0085-the-node-executor-owes-liveness-and-the-engine-enforces-it.md) | Accepted | 2026-08-25 |
 | 0086 | [Authored values get absolute admission ceilings, and an omitted concurrency cap is finite](0086-absolute-admission-ceilings-on-authored-values.md) | Accepted | 2026-08-28 |
 | 0087 | [A stream is bounded by whether anyone reads it; outputs and events are bounded by size; finished runs are bounded by count](0087-consumed-streams-size-bounds-and-run-retention.md) | Accepted | 2026-09-04 |
@@ -155,11 +155,11 @@ flowchart TD
 | 0109 | [Native media close ownership is explicit iterator provenance](0109-native-media-close-ownership-is-explicit-iterator-provenance.md) | Accepted | 2026-10-13 |
 | 0110 | [CLI diagnostics and discovery have explicit compatibility](0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md) | Accepted | 2026-10-15 |
 | 0111 | [CLI meta-operations use a lazy packaged runtime](0111-cli-meta-operations-use-a-lazy-packaged-runtime.md) | Accepted | 2026-10-15 |
-| 0112 | [Chat network grants and onboarding state are operator-owned](0112-chat-network-grants-and-onboarding-state-are-operator-owned.md) | Accepted | 2026-10-15 |
+| 0112 | [Chat network grants and onboarding state are operator-owned](0112-chat-network-grants-and-onboarding-state-are-operator-owned.md) | Accepted, amended by 0116 and 0217 | 2026-10-15 |
 | 0113 | [Secret-derived context keeps provenance at public sinks](0113-secret-derived-context-keeps-provenance-at-public-sinks.md) | Accepted | 2026-10-15 |
 | 0114 | [In-house markdown rendering for the chat transcript](0114-in-house-markdown-rendering-for-the-chat-transcript.md) | Accepted | 2026-11-05 |
-| 0115 | [One interrupt keymap for the interactive CLI](0115-one-interrupt-keymap-for-the-interactive-cli.md) | Accepted | 2026-11-05 |
-| 0116 | [The built-in chat agent can edit, and the starting mode is configurable](0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md) | Accepted | 2026-11-05 |
+| 0115 | [One interrupt keymap for the interactive CLI](0115-one-interrupt-keymap-for-the-interactive-cli.md) | Accepted, amended by 0137 and 0221 | 2026-11-05 |
+| 0116 | [The built-in chat agent can edit, and the starting mode is configurable](0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md) | Accepted, amended by 0118, 0130, 0174 and 0217 | 2026-11-05 |
 | 0117 | [A denied tool call returns to the model](0117-a-denied-tool-call-returns-to-the-model.md) | Accepted | 2026-11-05 |
 | 0118 | [A command outside the allowlist asks instead of failing](0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) | Accepted | 2026-11-05 |
 | 0119 | [An interrupted turn stays in the session as a content-free marker](0119-an-interrupted-turn-stays-as-a-content-free-marker.md) | Accepted | 2026-11-05 |
@@ -172,8 +172,8 @@ flowchart TD
 | 0126 | [Native write admission and recovery keep explicit lifetime proof](0126-native-write-admission-and-recovery-keep-explicit-lifetime-proof.md) | Accepted | 2026-11-13 |
 | 0127 | [macOS write metadata has distinct parent and file profiles](0127-macos-write-metadata-has-distinct-parent-and-file-profiles.md) | Accepted (locally implemented/reviewed; final-head CI/merge gates remain) | 2026-11-14 |
 | 0128 | [Content-free tool receipts ground later chat turns](0128-content-free-tool-receipts-ground-later-chat-turns.md) | Accepted | 2026-11-15 |
-| 0129 | [The approval card is docked, bounded and says only what matters](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md) | Accepted | 2026-11-16 |
-| 0130 | [Chat modes say what they do — `ask` asks, `plan` reads, `accept-edits` accepts](0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md) | Accepted | 2026-11-16 |
+| 0129 | [The approval card is docked, bounded and says only what matters](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md) | Accepted, amended by 0221 | 2026-11-16 |
+| 0130 | [Chat modes say what they do — `ask` asks, `plan` reads, `accept-edits` accepts](0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md) | Accepted, amended by 0132, 0138, 0151, 0154, 0155, 0174, 0222 and 0224 | 2026-11-16 |
 | 0131 | [A round that made progress resets the correction budget, and a line range past the end of a file is clipped](0131-a-round-that-made-progress-resets-the-correction-budget.md) | Accepted | 2026-11-16 |
 | 0132 | [The model can ask the user a structured question mid-turn, and an answer is never consent](0132-the-model-can-ask-the-user-a-structured-question.md) | Accepted; §3 superseded in part by [0115](0115-one-interrupt-keymap-for-the-interactive-cli.md) (2026-11-19) | 2026-11-16 |
 | 0133 | [An `ask_user` question and its answer are kept with the session](0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md) | Accepted | 2026-11-16 |
@@ -188,16 +188,16 @@ flowchart TD
 | 0142 | [A literal search is linear in the text it reads, and its work budget charges what it reads](0142-a-literal-search-is-linear-and-its-work-budget-charges-what-it-reads.md) | Accepted | 2026-11-23 |
 | 0143 | [A wide table keeps its grid, with each cell wrapped inside its column; records are the last resort](0143-a-wide-table-keeps-its-grid-and-records-are-the-last-resort.md) | Accepted | 2026-11-23 |
 | 0144 | [Fenced code is highlighted by an in-house lexical scanner](0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md) | Accepted | 2026-11-23 |
-| 0145 | [The CLI has one surface language: who started it decides the surface, one `Esc` grammar, one glyph table, and a registry that orders the palette](0145-the-cli-has-one-surface-language.md) | Accepted | 2026-11-24 |
-| 0146 | [The Home and the chat share one calm layout, and the first run has no dead end](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) | Accepted, first-run check superseded at cutover by [0212](0212-preserve-operator-intent-across-provider-refreshes.md) | 2026-11-24 |
-| 0147 | [A system-started question is a sheet with one frame and a wait clock that no guard reads](0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md) | Accepted | 2026-11-24 |
-| 0148 | [A report, setting or flow the user starts is a centred popup, closed by `Esc` and leaving nothing behind](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) | Accepted | 2026-11-24 |
+| 0145 | [The CLI has one surface language: who started it decides the surface, one `Esc` grammar, one glyph table, and a registry that orders the palette](0145-the-cli-has-one-surface-language.md) | Accepted, amended by 0151 and 0220 | 2026-11-24 |
+| 0146 | [The Home and the chat share one calm layout, and the first run has no dead end](0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) | Accepted, amended by 0220, first-run check superseded at cutover by [0212](0212-preserve-operator-intent-across-provider-refreshes.md) | 2026-11-24 |
+| 0147 | [A system-started question is a sheet with one frame and a wait clock that no guard reads](0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md) | Accepted, amended by 0151 and 0220 | 2026-11-24 |
+| 0148 | [A report, setting or flow the user starts is a centred popup, closed by `Esc` and leaving nothing behind](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) | Accepted, amended by 0172, 0174 and 0220 | 2026-11-24 |
 | 0149 | [The model request has a labelled context region, projected by the engine once a turn and never stored](0149-the-model-request-has-a-labelled-context-region.md) | Accepted | 2026-11-29 |
 | 0150 | [Prompt caching is a seam hint with measured accounting](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md) | Accepted | 2026-11-29 |
 | 0151 | [Repository instruction files are consented by content and labelled as data](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) | Accepted | 2026-11-29 |
 | 0152 | [Skills are a catalog the model and the user can open](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | Accepted | 2026-11-29 |
 | 0153 | [Relavium keeps project notes and global notes, as files the operator owns, with the model's text tied to a quote of the user's own words](0153-relavium-keeps-project-and-global-notes.md) | Accepted | 2026-11-29 |
-| 0154 | [The policy of asking in `auto` — command classes, a session grant for a kind, typed git inspection and a decision record](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Accepted | 2026-11-29 |
+| 0154 | [The policy of asking in `auto` — command classes, a session grant for a kind, typed git inspection and a decision record](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Accepted, amended by 0155, 0160, 0174 and 0222 | 2026-11-29 |
 | 0155 | [File changes made by the agent's file tools are snapshotted and can be undone](0155-file-changes-are-snapshotted-and-can-be-undone.md) | Accepted | 2026-12-01 |
 | 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Accepted for implementation, amended by 0163 | 2026-12-01 |
 | 0157 | [Input typed ahead is queued, and it never answers a card](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Accepted | 2026-12-02 |
@@ -217,7 +217,7 @@ flowchart TD
 | 0171 | [Agent turn limits are opt-in](0171-agent-turn-limits-are-opt-in.md) | Accepted | 2026-12-02 |
 | 0172 | [Settings edits operator preferences one row at a time](0172-settings-edits-operator-preferences-one-row-at-a-time.md) | Accepted | 2026-12-02 |
 | 0173 | [Settings maintenance handles preferences and history separately](0173-settings-maintenance-keeps-preferences-and-history-separate.md) | Accepted | 2026-12-03 |
-| 0174 | [`auto` acts on its own once the person has accepted its risks](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) | Accepted, amended by 0185 | 2026-12-03 |
+| 0174 | [`auto` acts on its own once the person has accepted its risks](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) | Accepted, amended by 0185, 0193, 0217 and 0222 | 2026-12-03 |
 | 0175 | [Automatic confinement is qualified by macOS profile](0175-automatic-confinement-is-qualified-by-macos-profile.md) | Accepted | 2026-12-03 |
 | 0176 | [macOS confinement requires a verified workspace view](0176-macos-confinement-requires-a-verified-workspace-view.md) | Accepted | 2026-12-03 |
 | 0177 | [macOS confinement can qualify an isolated project volume](0177-macos-confinement-can-qualify-an-isolated-project-volume.md) | Accepted, amended by 0185 | 2026-12-03 |
@@ -236,16 +236,16 @@ flowchart TD
 | 0190 | [Skills use the slash picker and reviewed imports](0190-skills-use-the-slash-picker-and-reviewed-imports.md) | Accepted | 2026-12-04 |
 | 0191 | [Settings controls automatic context compaction](0191-settings-controls-automatic-context-compaction.md) | Accepted | 2026-12-04 |
 | 0192 | [Skill imports can complete existing folders](0192-skill-imports-can-complete-existing-folders.md) | Accepted | 2026-12-04 |
-| 0193 | [MCP registration and default-agent authority are separate](0193-mcp-registration-and-default-agent-authority-are-separate.md) | Accepted | 2026-12-05 |
+| 0193 | [MCP registration and default-agent authority are separate](0193-mcp-registration-and-default-agent-authority-are-separate.md) | Accepted, amended by 0223 | 2026-12-05 |
 | 0194 | [Chat authoring prepares private run artifacts and an explicit library](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) | Accepted, amended by 0196, 0197 | 2026-12-05 |
 | 0195 | [Workflow resume retains the admitted execution contract](0195-workflow-resume-retains-the-admitted-catalog-contract.md) | Accepted, amended by 0196 | 2026-12-05 |
 | 0196 | [Qualify marked workflow admission by run profile](0196-qualify-marked-workflow-admission-by-run-profile.md) | Accepted | 2026-12-05 |
 | 0197 | [Explicit chat drafting does not need a choice popup](0197-explicit-chat-drafting-does-not-need-a-choice-popup.md) | Accepted, amended by 0198 and 0209 | 2026-12-05 |
 | 0198 | [Reviewed text drafts can be tested with supplied samples](0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md) | Accepted | 2026-12-05 |
 | 0199 | [Chat can request bounded independent text perspectives](0199-chat-can-request-bounded-independent-text-perspectives.md) | Accepted | 2026-12-05 |
-| 0200 | [Chat delegation runs on independent read-only child sessions](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) | Accepted; amends the single-activity clause of 0194 | 2026-12-05 |
+| 0200 | [Chat delegation runs on independent read-only child sessions](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) | Accepted, amended by 0202, 0203, 0214 and 0222; amends the single-activity clause of 0194 | 2026-12-05 |
 | 0201 | [An ephemeral specialist is a reviewed, clamped definition](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) | Accepted | 2026-12-05 |
-| 0202 | [Delegation limits and budgets are operator controls](0202-delegation-limits-and-budgets-are-operator-controls.md) | Accepted; amends 0200 | 2026-12-06 |
+| 0202 | [Delegation limits and budgets are operator controls](0202-delegation-limits-and-budgets-are-operator-controls.md) | Accepted, amended by 0214; amends 0200 | 2026-12-06 |
 | 0203 | [A delegated worker can ask and delegate within the same boundary](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md) | Accepted; amends 0200 | 2026-12-06 |
 | 0204 | [A model-authored workflow runs inline read-only, or as a saved run the person confirms](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md) | Accepted | 2026-12-06 |
 | 0205 | [Relavium ships a product-owned built-in skill library](0205-relavium-ships-a-product-owned-built-in-skill-library.md) | Accepted; amends 0152 | 2026-12-06 |
@@ -258,8 +258,18 @@ flowchart TD
 | 0212 | [Preserve operator intent across provider refreshes](0212-preserve-operator-intent-across-provider-refreshes.md) | Accepted | 2026-12-12 |
 | 0213 | [Validate native model pages before publication](0213-validate-native-model-pages-before-publication.md) | Accepted, amends 0064 | 2026-12-12 |
 | 0214 | [Delegated attempts use the root chat ledger](0214-delegated-attempts-use-the-root-chat-ledger.md) | Accepted, amends 0200 and 0202 | 2026-12-12 |
-| 0215 | [Offer account-free search through one selected route](0215-offer-account-free-search-through-one-selected-route.md) | Accepted | 2026-12-13 |
-| 0216 | [Run enabled Web and MCP tools without Auto prompts](0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md) | Accepted | 2026-12-13 |
+| 0215 | [Offer account-free search through one selected route](0215-offer-account-free-search-through-one-selected-route.md) | Accepted, amended by 0224 | 2026-12-13 |
+| 0216 | [Run enabled Web and MCP tools without Auto prompts](0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md) | Accepted, amended by 0224 | 2026-12-13 |
+| 0217 | [Bind chat network access to the reviewed request](0217-bind-chat-network-access-to-the-reviewed-request.md) | Accepted, amended by 0224 | 2026-12-13 |
+| 0218 | [Isolate search credentials and journal account tests](0218-isolate-search-credentials-and-journal-account-tests.md) | Accepted, amended by 0224 | 2026-12-13 |
+| 0219 | [Read static pages as bounded live evidence](0219-read-static-pages-as-bounded-live-evidence.md) | Accepted, amended by 0224 | 2026-12-13 |
+| 0220 | [Use shared terminal roles and a readable content grid](0220-use-shared-terminal-roles-and-a-readable-content-grid.md) | Accepted | 2026-12-14 |
+| 0221 | [Protect unsent work and keep decisions in context](0221-protect-unsent-work-and-keep-decisions-in-context.md) | Accepted | 2026-12-14 |
+| 0222 | [Inspect delegated work and recover without replay](0222-inspect-delegated-work-and-recover-without-replay.md) | Accepted | 2026-12-14 |
+| 0223 | [Separate configuration from effective access in the CLI](0223-separate-configuration-from-effective-access-in-the-cli.md) | Accepted | 2026-12-14 |
+| 0224 | [Review built-in Web requests at use](0224-review-built-in-web-requests-at-use.md) | Accepted, amended by 0226 | 2026-12-14 |
+| 0225 | [Keep Web evidence at the turn limit](0225-keep-web-evidence-at-the-turn-limit.md) | Accepted, amended by 0226 | 2026-12-15 |
+| 0226 | [Make Web turn limits optional](0226-make-web-turn-limits-optional.md) | Accepted | 2026-12-15 |
 
 ## Creating a new ADR
 

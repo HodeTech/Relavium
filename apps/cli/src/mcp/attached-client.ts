@@ -19,7 +19,7 @@ import { inspectMcpAttachment } from './attachment-authority.js';
 import {
   currentMcpAttachmentTarget,
   prepareMcpAttachmentTarget,
-  type McpAttachmentTarget,
+  type AttachmentTarget,
 } from './attachment-target.js';
 import { withLocalMcpAuthority } from './authority-store.js';
 import { mcpToolRetirements, reconcileMcpToolRetirements } from './tool-retirement.js';
@@ -30,8 +30,14 @@ import {
   type McpRegistrationContext,
 } from './registrations.js';
 
-interface AttachedServer {
-  readonly target: McpAttachmentTarget;
+import type { NetworkSession } from './network-session.js';
+import { openNetworkAttachment } from './network-attachment-client.js';
+
+export interface AttachedServer {
+  readonly target: AttachmentTarget;
+  readonly incompatible?: number;
+  readonly retire?: () => void;
+  readonly wrap?: (tool: McpClient['toolDefs'][number]) => McpClient['toolDefs'][number];
   readonly client: McpClient;
   readonly available: () => ReadonlySet<string>;
   readonly observedTools: () => ReadonlySet<string> | undefined;
@@ -40,10 +46,14 @@ interface AttachedServer {
 
 export interface McpAttachmentObservation {
   readonly server: string;
+  readonly failed?: true;
+  readonly collision?: true;
+  readonly incompatible?: number;
   readonly tools?: number;
 }
 
 export interface AttachedMcpClient extends McpClient {
+  readonly networkSession?: NetworkSession;
   /** The live checked tool subset that may be offered for a new turn. */
   availableToolIds(): ReadonlySet<string>;
   /** Diagnostics only. Never checks persistent authority or starts a discovery request. */
@@ -64,11 +74,26 @@ async function openAttachedServer(
   context: McpRegistrationContext,
   row: LocalMcpRegistration,
   connect: ConnectAgentMcpOptions,
+  network: NetworkSession | undefined,
 ): Promise<AttachedServer | undefined> {
   const { registration } = row;
-  if (registration.transport !== 'stdio' || registration.disabled === true) return undefined;
+  if (registration.disabled === true || (registration.transport !== 'stdio' && !network))
+    return undefined;
   const decision = attachmentDecision(context, row);
   if (decision?.row.state !== 'approved' || !decision.row.current) return undefined;
+  if (registration.transport !== 'stdio') {
+    const purpose = decision.row.payload.networkPurpose;
+    if (!network || !purpose) return undefined;
+    return openNetworkAttachment(
+      context,
+      row,
+      decision.scope,
+      purpose,
+      decision.row.token,
+      connect,
+      network,
+    );
+  }
   const target = await prepareMcpAttachmentTarget(context, row, decision.scope);
   if (
     target === undefined ||
@@ -228,12 +253,14 @@ async function openAttachedServer(
   }
 }
 
-/** Compose separately approved stdio servers. This host path never opens a network registration. */
+/** Compose independent clients. Only qualified interactive hosts can supply network access. */
 export async function connectAttachedMcp(
   context: McpRegistrationContext,
   options: ConnectAgentMcpOptions,
+  network?: NetworkSession,
 ): Promise<AttachedMcpClient | undefined> {
-  if (options.consentGate === undefined || context.configPath !== undefined) return undefined;
+  if ((!network && options.consentGate === undefined) || context.configPath !== undefined)
+    return undefined;
   const home = resolveHomeDir(context);
   let rows: readonly LocalMcpRegistration[];
   try {
@@ -247,7 +274,7 @@ export async function connectAttachedMcp(
   for (const row of rows) {
     if (options.connectSignal?.aborted === true) break;
     try {
-      const server = await openAttachedServer(context, row, options);
+      const server = await openAttachedServer(context, row, options, network);
       if (server !== undefined) clients.set(server.target.id, server);
     } catch {
       // The operator can inspect or test this registration separately in MCP management.
@@ -270,22 +297,52 @@ export async function connectAttachedMcp(
     await close(options.onCloseError);
     throw error;
   }
-  if (clients.size === 0) return undefined;
-  const connected = [...clients.values()];
-  const capabilities = new Map(
-    connected.map(({ client, target }) => [target.id, client.capability]),
+  const failures: McpAttachmentObservation[] = [...(network?.failed ?? [])].map(
+    ([server, reason]) => ({
+      server,
+      ...reason,
+      failed: true as const,
+    }),
   );
+  if (clients.size === 0 && !failures.length) return undefined;
+  const candidates = [...clients.values()];
   const unique = new Set<string>();
   const collisions = new Set<string>();
-  for (const { client } of connected)
+  for (const { client } of candidates)
     for (const { id } of client.toolDefs) {
       if (unique.has(id)) collisions.add(id);
       unique.add(id);
     }
+  // No network client may outlive its turn policy. If every definition
+  // collided there will be no wrapper to carry the policy into the session.
+  // Retire synchronously and keep its close owned by the aggregate.
+  const overlapping = new Set<string>();
+  const connected = candidates.filter(({ client, retire, target }) => {
+    if (client.toolDefs.some(({ id }) => collisions.has(id))) overlapping.add(target.id);
+    if (!retire || client.toolDefs.some(({ id }) => !collisions.has(id))) return true;
+    retire();
+    failures.push({ server: target.id, failed: true, collision: true });
+    return false;
+  });
+  const capabilities = new Map(
+    connected.map(({ client, target }) => [target.id, client.capability]),
+  );
+  let toolDefs: McpClient['toolDefs'];
+  try {
+    toolDefs = connected.flatMap(({ client, wrap }) =>
+      client.toolDefs
+        .filter(({ id }) => !collisions.has(id))
+        .map((tool) => (wrap ? wrap(tool) : tool)),
+    );
+  } catch (error) {
+    await close(options.onCloseError);
+    throw error;
+  }
   return {
-    toolDefs: connected.flatMap(({ client }) =>
-      client.toolDefs.filter(({ id }) => !collisions.has(id)),
-    ),
+    ...(network && toolDefs.some(({ id }) => network.includes(id))
+      ? { networkSession: network }
+      : {}),
+    toolDefs,
     toolIdsByServer: new Map(
       connected.flatMap(({ client }) =>
         [...client.toolIdsByServer].map(
@@ -310,13 +367,20 @@ export async function connectAttachedMcp(
       new Set(
         connected.flatMap(({ available }) => [...available()].filter((id) => !collisions.has(id))),
       ),
-    attachmentObservations: () =>
-      connected.map(({ target, observedTools }) => {
+    attachmentObservations: () => [
+      ...failures,
+      ...connected.map(({ target, observedTools, incompatible }) => {
         const ids = observedTools();
-        return ids === undefined
-          ? { server: target.id }
-          : { server: target.id, tools: [...ids].filter((id) => !collisions.has(id)).length };
+        return {
+          server: target.id,
+          ...(incompatible ? { incompatible } : {}),
+          ...(overlapping.has(target.id) ? { collision: true as const } : {}),
+          ...(ids === undefined
+            ? {}
+            : { tools: [...ids].filter((id) => !collisions.has(id)).length }),
+        };
       }),
+    ],
     async refreshToolDiscovery(signal) {
       await Promise.all(
         connected.map(async ({ refresh }) => {

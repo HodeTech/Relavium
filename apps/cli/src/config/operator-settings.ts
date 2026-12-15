@@ -1,5 +1,7 @@
 import {
   CHAT_LIMITS,
+  WEB_TURN_LIMITS,
+  type WebTurnLimitKey,
   COMMAND_TIMEOUT_SECONDS,
   DEFAULT_COMPACT_THRESHOLD,
   NOTE_DEFAULTS,
@@ -82,6 +84,7 @@ export type SettingsTiming = 'chat' | 'restart' | 'model-list';
 type EditableFields = {
   preferences:
     | ChatLimitKey
+    | WebTurnLimitKey
     | 'command_timeout_seconds'
     | 'alt_screen'
     | 'mouse'
@@ -134,6 +137,7 @@ export type OperatorSetting = SettingLocation &
           readonly suggested?: number;
         };
         readonly chatLimit?: ChatLimitKey;
+        readonly webLimit?: WebTurnLimitKey;
         readonly unit?: 'percent';
         /** What `0` reads as when it is a meaningful "off" rather than a number (`Off`, `Unlimited`). */
         readonly zeroLabel?: string;
@@ -167,6 +171,21 @@ function limit(key: ChatLimitKey, label: string, detail: string): OperatorSettin
     bounds: CHAT_LIMITS[key],
     default: CHAT_LIMITS[key].default,
     chatLimit: key,
+    timing: 'chat',
+  };
+}
+
+function webLimit(key: WebTurnLimitKey, label: string, detail: string): OperatorSetting {
+  return {
+    section: 'limits',
+    table: 'preferences',
+    name: key,
+    label,
+    detail,
+    kind: 'count',
+    bounds: WEB_TURN_LIMITS[key],
+    default: WEB_TURN_LIMITS[key].default,
+    webLimit: key,
     timing: 'chat',
   };
 }
@@ -207,6 +226,16 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     },
     timing: 'chat',
   },
+  webLimit(
+    'web_searches_per_turn',
+    'Web searches per turn',
+    'Limit Exa searches per turn. Off means no cap. A selected key can spend credits outside the model budget.',
+  ),
+  webLimit(
+    'web_page_reads_per_turn',
+    'Web page reads per turn',
+    'Limit built-in page fetches per turn. Off means no cap. Manage access in /permissions.',
+  ),
   {
     section: 'delegation',
     table: 'preferences',
@@ -535,6 +564,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
 ];
 
 export const OTHER_OPERATOR_SETTINGS = {
+  'chat_http.allowed_domains': 'Permissions → Web access',
   'preferences.default_model': 'Models popup',
   'preferences.default_provider': 'Models popup',
   'preferences.default_model_deployment': 'Models popup',
@@ -613,6 +643,13 @@ export function settingEffect(
 ): string | undefined {
   if (before === after) return undefined;
   switch (id) {
+    case 'preferences.web_searches_per_turn':
+    case 'preferences.web_page_reads_per_turn':
+      if (typeof before !== 'number' || (typeof after === 'number' && after <= before))
+        return undefined;
+      return id === 'preferences.web_searches_per_turn'
+        ? 'Auto may send more searches across projects, including queued turns. A selected Exa key can spend credits outside your model budget.'
+        : 'Auto may read more public pages without asking, including on queued turns across projects.';
     case 'notes.capture':
       return after === 'mode'
         ? 'In auto, Relavium can save eligible project notes without an Inbox review.'

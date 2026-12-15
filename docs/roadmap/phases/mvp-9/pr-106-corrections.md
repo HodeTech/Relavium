@@ -1,11 +1,11 @@
 # Provider and model review corrections
 
-> Review date 2026-12-12 · Local verification on `development`
+> Reviewed 2026-12-12 · Merged 2026-12-13 · [Final checks and outstanding work](implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 
 [PR #106](https://github.com/HodeTech/Relavium/pull/106) · [Original implementation log](implementation-log.md) · [Rollout conditions](implementation-log.md#rollout-register)
 
-The four reviews cover `ee5514136..a14124625`. The corrections are on
-`development`, starting after `a14124625`. Read the [command reference](../../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands)
+The four reviews cover `ee5514136..a14124625`. The corrections followed
+`a14124625` and landed on `main` in `7d0c44f0e`. Read the [command reference](../../../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands)
 for the public interface and [provider and model management](../../../reference/cli/provider-and-model-management.md)
 for operator procedures. This record explains the changes and their verification.
 It does not authorize deployment, a catalog trust change or an automatic retry.
@@ -177,6 +177,11 @@ tests and the 46 affected CLI tests passed on the updated fixtures.
 Two new reviewers checked the combined changes.
 
 ### Merge conditions
+
+The [final PR head](implementation-log.md#verification-at-the-merge)
+passed hosted CI and the SonarCloud quality gate. The conditions below
+record what the earlier revisions required. The macOS 26 observation
+and broader platform qualification remain separate.
 
 The earlier run on `a14124625` reported failures for packaging, source maps,
 the three secrets shards, workspace checks and the quality gate. The

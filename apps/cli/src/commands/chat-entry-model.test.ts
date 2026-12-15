@@ -1,3 +1,4 @@
+import { homeWebRecipients } from '../home/network-recipients.js';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -119,6 +120,15 @@ describe('chat entry model selection', () => {
         'unavailable',
       );
       expect(() => legacyDefaultModel('Ünique-Live', home, environment)).toThrow('unavailable');
+      const availability = vi.fn(environment.availability);
+      const resolver = { ...environment, availability, keyFor: vi.fn(environment.keyFor) };
+      for (const defaultModel of [undefined, 'Ünique-Live']) {
+        expect(
+          homeWebRecipients({ defaultModel, defaultProvider: undefined }, home, resolver),
+        ).toBeUndefined();
+      }
+      expect(availability).not.toHaveBeenCalled();
+      expect(resolver.keyFor).not.toHaveBeenCalled();
       const manual = entryModelCandidates(
         { model: 'Ünique-Live', provider: 'openai' },
         home,

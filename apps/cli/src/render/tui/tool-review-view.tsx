@@ -355,7 +355,10 @@ export function ToolReviewHost(
       title={
         review.detailsOrigin === 'transcript'
           ? 'Tool details'
-          : inspectionTitle(review.kind, review.facts !== undefined)
+          : inspectionTitle(
+              review.kind,
+              review.facts !== undefined || review.document?.network === true,
+            )
       }
       origin={inspectionOrigin(review.kind)}
       color={props.color === true}
@@ -571,7 +574,12 @@ function buildFullChrome(
   const document = review.document;
   const approval = review.kind === 'approval';
   const cacheable = reviewOffersAlways(review, page, snapshot.approval?.cacheable === true);
-  return fullChrome({
+  // Keep the full destination, port, effect and model count above every
+  // later page. Project them through the same escaping as the body.
+  const networkTitle =
+    document?.network === true && (review.cursor.line > 0 || review.cursor.offset > 0);
+  const targetRows = networkTitle ? (toolReviewTarget(review, columns, undefined)?.rows ?? []) : [];
+  const chrome = fullChrome({
     kind: review.kind,
     title: reviewTitle(review),
     transcriptDetails: review.detailsOrigin === 'transcript',
@@ -581,7 +589,7 @@ function buildFullChrome(
     // A row is kept for the target whatever the cursor does, so the body's height never depends on where it is: the target is
     // drawn there while the body is scrolled away from it, and the row is blank at the top, where the body's own first row IS the
     // target (and, when it was shortened, the only place to read all of it).
-    hasTarget: document?.preview.target !== undefined,
+    hasTarget: !networkTitle && document?.preview.target !== undefined,
     pending,
     nav: {
       hasChanges: (document?.changeStarts.length ?? 0) > 0,
@@ -596,6 +604,7 @@ function buildFullChrome(
           cacheable,
           scope: escaped(cardScopePhrase(snapshot.approval?.request.toolId ?? '')),
           confirmAlways: snapshot.alwaysConfirm && cacheable,
+          network: review.document?.network === true,
           ...commandKeys(review),
           locked,
           columns: Math.max(1, columns - 2),
@@ -605,6 +614,13 @@ function buildFullChrome(
     commandFacts: approval ? review.facts : undefined,
     approvalNotes: approval ? approvalNoteRows(snapshot, columns).shown : undefined,
   });
+  return targetRows.length === 0
+    ? chrome
+    : {
+        ...chrome,
+        header: [...chrome.header, ...targetRows],
+        rows: chrome.rows + targetRows.length,
+      };
 }
 
 /** `Ctrl+N` denies without ending the turn: the one answer a review that cannot be shown still takes. */
@@ -945,6 +961,7 @@ function ReviewCardBody({
     confirmAlways:
       snapshot.alwaysConfirm &&
       reviewOffersAlways(review, page, snapshot.approval?.cacheable === true),
+    network: review.document?.network === true,
     ...commandKeys(review),
     locked,
     columns: Math.max(1, columns - 2),
@@ -1225,6 +1242,7 @@ function ReviewScreen({
         {withGlyphForm(plain, () =>
           fullStatusRow({
             page,
+            inspected: review.inspected,
             document,
             revealed: review.reveal,
             numeric: review.numeric,

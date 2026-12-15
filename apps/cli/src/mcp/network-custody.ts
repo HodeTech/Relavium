@@ -30,6 +30,7 @@ import {
   mcpResponseCredentialCheck,
   type McpResponseCredentialCheck,
 } from './protected-response.js';
+import { bindingSubject, destinationSchema, credentialSchema } from './network-records.js';
 import { operatorMcpRegistrationVersion } from './registration-version.js';
 import { mcpDigest, withLocalMcpAuthority } from './authority-store.js';
 import { reviewableMcpBearerEndpoint } from './endpoint.js';
@@ -40,23 +41,6 @@ import {
 } from './registrations.js';
 
 const accountId = z.string().uuid();
-const destinationSchema = z
-  .object({
-    decisionId: accountId,
-    fingerprint: z.string().length(64),
-    endpoint: z.string().url(),
-    secretName: z.string().min(1).max(64),
-    continuationPath: z.string().min(1).max(1024).optional(),
-  })
-  .strict();
-const credentialSchema = z
-  .object({
-    destinationRevision: z.number().int().positive(),
-    fingerprint: z.string().length(64),
-    currentId: accountId,
-  })
-  .strict();
-
 const cleanupSchema = z
   .object({
     decisionId: accountId.optional(),
@@ -141,10 +125,6 @@ function cleanupSubject(target: Pick<McpNetworkTarget, 'subject'>) {
     subject: mcpDigest([target.subject, 'cleanup']),
     schema: cleanupSchema,
   };
-}
-
-function bindingSubject(source: string, project: string | undefined, name: string) {
-  return mcpDigest(['mcp-bearer-v1', source, project ?? null, name]);
 }
 
 export function approvedMcpSsePath(value: string, endpoint: string): string | undefined {
@@ -388,7 +368,12 @@ export function readMcpNetworkManagement(
   const authenticated = rows.filter(({ registration }) => registration.auth !== undefined);
   const decisions = new Map<
     LocalMcpRegistration,
-    { phase: string; revision?: string; cleanupPending?: true }
+    {
+      phase: string;
+      revision?: string;
+      cleanupPending?: true;
+      credential?: McpNetworkCredentialState;
+    }
   >();
   if (authenticated.length === 0) return decisions;
   const project = projectModelKey(context.cwd, home);
@@ -407,6 +392,7 @@ export function readMcpNetworkManagement(
             : withdrawalTarget(store, registration.name, secret, source, project));
         const binding = prior === undefined ? undefined : bindingStatus(home, store, prior);
         decisions.set(row, {
+          ...(target && binding?.ready ? { credential: binding } : {}),
           phase:
             target === undefined || binding?.destinationApproved !== true
               ? 'binding_required'
@@ -740,6 +726,7 @@ export interface McpBearerHopAuthorization {
     request: HopRequest,
     signal: AbortSignal,
     send: (request: HopRequest, containsCredential: McpResponseCredentialCheck) => Promise<T>,
+    assertCurrent?: () => void,
   ): Promise<T>;
 }
 
@@ -756,7 +743,7 @@ export function mcpNetworkAuthorization(
   let dispatchedCredential: string | undefined;
   return {
     bindingVersion: credentialVersion,
-    start(request, signal, send) {
+    start(request, signal, send, assertCurrent) {
       signal.throwIfAborted();
       const url = new URL(request.url);
       if (request.scheme !== 'https' || url.origin !== new URL(target.endpoint).origin)
@@ -786,14 +773,16 @@ export function mcpNetworkAuthorization(
                   throw refused();
                 const continuation = destination.payload.continuationPath;
                 if (
-                  url.href !== target.endpoint &&
-                  (target.transport !== 'sse' ||
-                    request.method !== 'POST' ||
-                    continuation === undefined ||
-                    approvedMcpSsePath(continuation, target.endpoint) !== url.pathname)
+                  target.transport === 'sse' &&
+                  request.method === 'POST' &&
+                  continuation !== undefined
+                    ? approvedMcpSsePath(continuation, target.endpoint) !== url.pathname
+                    : url.href !== target.endpoint
                 )
                   throw refused();
                 assertTarget(context, target);
+                assertCurrent?.();
+                signal.throwIfAborted();
                 const keys = custodyKeychain(identity, factory);
                 if (keys.get(activeAccount(target)) !== credential.payload.currentId)
                   throw refused();

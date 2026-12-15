@@ -49,15 +49,7 @@ import {
   createTranscriptAcknowledgement,
   type TranscriptAcknowledgement,
 } from './transcript-acknowledgement.js';
-import {
-  driveJson,
-  drivePlain,
-  chatIsInteractive,
-  type ChatDriveContext,
-  type ChatDriveOutcome,
-  type ChatDriver,
-  type ReseatTarget,
-} from '../../commands/chat.js';
+import type { ChatDriveContext, ChatDriveOutcome, ReseatTarget } from '../../commands/chat.js';
 import { unavailableNotice } from '../../commands/repl-commands.js';
 import { isSlashCommandLine } from '../../commands/slash-line.js';
 import { EXIT_CODES } from '../../process/exit-codes.js';
@@ -829,7 +821,7 @@ function entryBefore(
  * The inline renderer's scrollback: ink `<Static>` prints each item once into the terminal's own history. The header, when asked for, is its
  * FIRST item, so it is written once with the first frame of the chat and never again (Static tracks what it printed by the array's length).
  */
-function InlineScrollback(
+export function InlineScrollback(
   props: Readonly<{
     entries: readonly TranscriptEntry[];
     introduction: boolean;
@@ -840,9 +832,21 @@ function InlineScrollback(
     acknowledgement: TranscriptAcknowledgement | undefined;
   }>,
 ): ReactElement {
+  // Static advances its cursor even when a child paints no rows. Retain its
+  // admitted prefix during width suspension, then deliver pending entries once
+  // geometry is valid. Passing [] would reset Ink's cursor and reprint history.
+  const inlineWidthReady =
+    props.columns === undefined || (Number.isFinite(props.columns) && props.columns >= 1);
+  const admittedInlineCount = useRef(0);
+  useLayoutEffect(() => {
+    if (inlineWidthReady) admittedInlineCount.current = props.entries.length;
+  }, [inlineWidthReady, props.entries]);
+  const inlineTranscript = inlineWidthReady
+    ? props.entries
+    : props.entries.slice(0, admittedInlineCount.current);
   const items: readonly ScrollbackItem[] = props.introduction
-    ? [{ role: 'introduction' }, ...props.entries]
-    : props.entries;
+    ? [{ role: 'introduction' }, ...inlineTranscript]
+    : inlineTranscript;
   const grid = chatGrid(props.columns ?? 80);
   const draws = (entry: TranscriptEntry): boolean =>
     entryDrawsRows(entry, grid, props.color, props.displays);
@@ -1462,19 +1466,6 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     // `grid` is rebuilt every render; its content width is what the rows depend on.
     [fullScreen, grid.content, presentedTranscript, color, props.toolDisplays],
   );
-  // Static advances its cursor even when a child paints no rows. Retain its
-  // admitted prefix during width suspension, then deliver pending entries once
-  // geometry is valid. Passing [] would reset Ink's cursor and reprint history.
-  const inlineWidthReady =
-    props.columns === undefined || (Number.isFinite(props.columns) && props.columns >= 1);
-  const admittedInlineCount = useRef(0);
-  useLayoutEffect(() => {
-    if (viewport === undefined && inlineWidthReady)
-      admittedInlineCount.current = state.transcript.length;
-  }, [viewport, inlineWidthReady, state.transcript]);
-  const inlineTranscript = inlineWidthReady
-    ? state.transcript
-    : state.transcript.slice(0, admittedInlineCount.current);
   // The header's title: the first user line, derived again only when that line changes (a pasted log dump is not scanned on every frame).
   const firstLine = firstUserLine(state.transcript);
   const title = useMemo(() => chatSessionTitle(firstLine), [firstLine]);
@@ -1534,15 +1525,17 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           {@link TranscriptViewport} flex-grows to the leftover height and renders only the visible window (tail-
           following at Step 4b-1), since the alt buffer has no scrollback for `<Static>` to use. */}
       {viewport === undefined || wrappedTranscript === undefined ? (
-        <InlineScrollback
-          entries={inlineTranscript}
-          introduction={props.introduction === true}
-          printedAbove={props.printedAbove === true}
-          displays={props.toolDisplays}
-          color={color}
-          columns={props.columns}
-          acknowledgement={props.acknowledgement}
-        />
+        host === 'standalone-chat' && (
+          <InlineScrollback
+            entries={state.transcript}
+            introduction={props.introduction === true}
+            printedAbove={props.printedAbove === true}
+            displays={props.toolDisplays}
+            color={color}
+            columns={props.columns}
+            acknowledgement={props.acknowledgement}
+          />
+        )
       ) : (
         <TranscriptViewport
           lines={wrappedTranscript}
@@ -2534,8 +2527,26 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       ? undefined
       : (target: ReseatTarget): void => {
           if (!acceptsInput()) return;
+          if (target.refreshTools !== undefined) {
+            const snap = props.store.getSnapshot();
+            if (
+              snap.state.status === 'running' ||
+              isQueueReleasing(snap.queue) ||
+              shellBusyRef.current ||
+              submitBusyRef.current ||
+              editorRef.current.text !== '' ||
+              attachmentsRef.current.length
+            ) {
+              notifications?.notify(
+                (editorRef.current.text || attachmentsRef.current.length ? 'Draft kept. ' : '') +
+                  'Refresh tools when idle with an empty prompt.',
+              );
+              return;
+            }
+          }
           props.onReseat?.(target);
-          props.onExit(); // the reseat set the stop state; end the loop so runReplLoop swaps in the new-model session
+          // A refused refresh leaves the current writer and paused queue mounted.
+          if (target.refreshTools === undefined || props.shouldStop()) props.onExit();
         };
   const settingsPort = bindModelSwitch(props.settings, reseatHere);
 
@@ -3038,7 +3049,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!acceptsInput()) {
       cancelSelectionDrag();
       if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
-        props.store.noteForeignInput();
+        props.store.noteForeignInput(char, key);
       return;
     }
     // Raw Ink input represents Ctrl-Z as Ctrl+`z` (and a few test streams retain the literal SUB byte). It must win
@@ -3054,7 +3065,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // Before activation only the interrupt is live, and it ends the session: nothing is on screen yet that could be lost.
     if (!activationReady.current) {
       if (interrupt) cancelOnce();
-      else props.store.noteForeignInput();
+      else props.store.noteForeignInput(char, key);
       return;
     }
     // Mouse reports (Step 5): the alt screen enables mouse reporting, so a wheel/click arrives in EVERY state —
@@ -4305,12 +4316,3 @@ export function driveInk(ctx: ChatDriveContext): Promise<ChatDriveOutcome> {
     throw err;
   }
 }
-
-/**
- * Select the chat driver by surface (2.Q): `--json` ⇒ the headless NDJSON `SessionEvent` stream (machine
- * output wins over the TTY); else a real TTY outside CI ⇒ the ink REPL; else the plain line loop.
- */
-export const selectChatDriver: ChatDriver = (ctx) => {
-  if (ctx.global.json) return driveJson(ctx); // machine output wins over the TTY
-  return chatIsInteractive(ctx.io, ctx.global) ? driveInk(ctx) : drivePlain(ctx);
-};

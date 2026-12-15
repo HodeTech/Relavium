@@ -19,7 +19,9 @@ const lanes = [
     'CR-71',
     'packages/core/src/export/serializer.ts',
     'packages/core/src/export/serializer.test.ts',
-    'const tools = [...new Set(turn.messages.flatMap((message) => toolsUsedIn(message.content)))];',
+    `const tools = [
+      ...new Set(turn.messages.flatMap((message) => toolsUsedIn(message.content, sessionOnly))),
+    ];`,
     'const tools: string[] = [];',
   ],
   [
@@ -88,6 +90,10 @@ writeFileSync(
         '@relavium/shared/relavium-error': join(
           repository,
           'packages/shared/src/relavium-error.ts',
+        ),
+        '@relavium/shared/provider-definition': join(
+          repository,
+          'packages/shared/src/provider-definition.ts',
         ),
         '@relavium/shared/terminal-safe': join(repository, 'packages/shared/src/terminal-safe.ts'),
         '@relavium/shared': join(repository, 'packages/shared/src/index.ts'),

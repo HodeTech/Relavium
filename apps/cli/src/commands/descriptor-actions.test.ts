@@ -110,9 +110,9 @@ const cases: readonly Case[] = [
   },
   {
     id: 'chat',
-    argv: ['chat', '-p', 'task', '--mode', 'auto', '--accept-auto-risks', '1'],
+    argv: ['chat', '-p', 'task', '--mode', 'auto', '--accept-auto-risks', '6'],
     positionals: [],
-    options: { print: 'task', mode: 'auto', acceptAutoRisks: '1' },
+    options: { print: 'task', mode: 'auto', acceptAutoRisks: '6' },
   },
   { id: 'chat-resume', argv: ['chat-resume', 's1'], positionals: ['s1'], options: {} },
   {
@@ -467,6 +467,22 @@ const cases: readonly Case[] = [
     argv: ['mcp', 'detach', 'fixture', '--scope', 'project', '--if-revision', 'opaque', '--force'],
     positionals: ['fixture'],
     options: { scope: 'project', ifRevision: 'opaque', force: true },
+  },
+  {
+    id: 'mcp.detach',
+    argv: [
+      'mcp',
+      'detach',
+      'fixture',
+      '--scope',
+      'operator',
+      '--auto-only',
+      '--if-revision',
+      'auto-revision',
+      '--force',
+    ],
+    positionals: ['fixture'],
+    options: { scope: 'operator', autoOnly: true, ifRevision: 'auto-revision', force: true },
   },
   { id: 'catalog.status', argv: ['catalog', 'status'], positionals: [], options: {} },
   { id: 'catalog.verify', argv: ['catalog', 'verify'], positionals: [], options: {} },
@@ -1007,9 +1023,9 @@ describe('descriptor-derived real Commander actions (compatibility grammar only)
 
   it.each([
     ['list', '--mode', 'auto'],
-    ['list', '--accept-auto-risks', '1'],
+    ['list', '--accept-auto-risks', '6'],
     ['export', 'x', '--mode', 'auto'],
-    ['resume', 'x', '--accept-auto-risks', '1'],
+    ['resume', 'x', '--accept-auto-risks', '6'],
     ['list', '--model', 'm'],
   ])(
     'refuses a chat start option beside the chat subcommand (chat %s %s) before the subcommand runs',

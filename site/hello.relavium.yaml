@@ -1,0 +1,18 @@
+schema_version: '1.0'
+workflow:
+  id: hello-pipeline
+  name: Hello pipeline
+  inputs:
+    - { name: who, type: string }
+    - { name: times, type: number }
+  nodes:
+    - { id: start, type: input }
+    - {
+        id: greet,
+        type: transform,
+        transform: "({ greeting: 'Hello, ' + inputs.who + '!', count: inputs.times * 2 })",
+      }
+    - { id: out, type: output }
+  edges:
+    - { from: start, to: greet }
+    - { from: greet, to: out }

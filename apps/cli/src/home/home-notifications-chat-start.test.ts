@@ -3,7 +3,7 @@
  * `Type a message to chat · [/] commands`, the default `/models` saved for new chats, what a provider run did not say itself) is withdrawn when a
  * chat comes in front, or the chat's hint row reads the Home's words for about three seconds in place of its own (`[/] commands · [Ctrl+C] back
  * to Home (twice)`), the way back included. `driveHome` itself is run, because the wiring is its own: the Home's announcements carry the Home
- * as their source on the channel, and the controller withdraws that source as the chat starts. The run is scripted, nothing sleeps.
+ * as their source on the channel, and the controller withdraws that source as the chat starts. The run is scripted and waits for the controller's actual state.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
 import { createClient, createSessionStore, runMigrations, type DbClient } from '@relavium/db';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import type { OpenedSessionStore } from '../history/session-open.js';
@@ -21,8 +21,6 @@ import type { RootAppProps } from '../render/tui/home-app.js';
 import { EMPTY_PROMPT_ENTER_NOTICE } from '../render/tui/home-controller.js';
 import { driveHome, type HomeDeps } from './drive-home.js';
 
-/** The bound of every wait, in turns of the event loop. */
-const WAIT_TURNS = 500;
 const CTRL_C = { ctrl: true } as const;
 const ENTER = { return: true } as const;
 const TAB = { tab: true } as const;
@@ -48,13 +46,10 @@ afterEach(() => {
   rmSync(operatorHome, { recursive: true, force: true });
 });
 
-const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+// Starting chat awaits real asynchronous filesystem work. Counting event-loop
+// spins can exhaust the wait before the worker gets a turn under load.
 async function until(predicate: () => boolean, what: string): Promise<void> {
-  for (let n = 0; n < WAIT_TURNS; n += 1) {
-    if (predicate()) return;
-    await turn();
-  }
-  throw new Error(`${what} was not reached within ${String(WAIT_TURNS)} turns`);
+  await vi.waitFor(() => expect(predicate(), what).toBe(true));
 }
 
 async function mountHome() {
@@ -134,12 +129,19 @@ describe('the Home’s notifications are withdrawn when a chat comes in front', 
     expect(props.controller.getSnapshot().keyless, 'a Home with a key').toBe(false);
     props.controller.handleKey('', ENTER);
     expect(current()).toBe(EMPTY_PROMPT_ENTER_NOTICE);
+    // Observe the transition itself, before a fast reply can post a chat tip.
+    const atChatStart = new Promise<string | undefined>((resolve) => {
+      const unsubscribe = props.controller.subscribe(() => {
+        if (props.controller.getSnapshot().mode !== 'chat') return;
+        unsubscribe();
+        resolve(current());
+      });
+    });
     props.controller.handleKey('', TAB); // the example, filled in
     props.controller.handleKey('', ENTER);
     expect(props.controller.getSnapshot().mode, 'the chat is starting').not.toBe('home');
     expect(current(), 'the Home’s word is withdrawn with the chat’s start').toBeUndefined();
-    await until(() => props.controller.getSnapshot().mode === 'chat', 'the chat in front');
-    expect(current()).toBeUndefined();
+    expect(await atChatStart).toBeUndefined();
 
     // Back at the Home, a word of the Home's is said there again as ever.
     props.controller.handleKey('c', CTRL_C);

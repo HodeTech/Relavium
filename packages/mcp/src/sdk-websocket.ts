@@ -5,7 +5,7 @@ import { WebSocketClientTransport } from '@modelcontextprotocol/sdk/client/webso
 import type { AbortSignalLike } from '@relavium/shared';
 
 import type { McpConnection } from './connection.js';
-import { MCP_DEADLINES } from './deadlines.js';
+import { MCP_DEADLINES, McpAbortedError } from './deadlines.js';
 import { McpConnectError, McpError } from './errors.js';
 import { connectSdkTransport } from './sdk-stdio.js';
 import { SdkTransportOwner } from './sdk-work.js';
@@ -37,6 +37,8 @@ import { SdkTransportOwner } from './sdk-work.js';
 
 /** The explicit spec for a WebSocket MCP server — a host-validated absolute `ws(s)` url. */
 export interface WebSocketServerSpec {
+  /** Synchronous host admission for the SDK's local native open and each frame. */
+  readonly guardNative?: <T>(start: () => T) => T;
   readonly url: string;
   /** The authored `connect_timeout_ms` (ADR-0088 §1.4). Absent ⇒ {@link MCP_DEADLINES.networkConnectMs}. */
   readonly connectTimeoutMs?: number;
@@ -65,7 +67,23 @@ export async function openWebSocketConnection(
   const work = new McpWorkScope(options);
   try {
     const transport = new WebSocketClientTransport(endpoint);
-    const owner = new SdkTransportOwner(transport, work, undefined, {});
+    const guard = spec.guardNative?.bind(spec);
+    let connecting = signal;
+    // Host admission can synchronously cancel the handshake. Later requests
+    // have their own signals and must not inherit the old connect lifetime.
+    const guarded = guard
+      ? <T>(start: () => T) =>
+          guard(() => {
+            if (connecting?.aborted) throw new McpAbortedError(serverId, 'connect');
+            return start();
+          })
+      : undefined;
+    const owner = new SdkTransportOwner(
+      transport,
+      work,
+      undefined,
+      guarded ? { guardStart: guarded, guardSend: guarded } : {},
+    );
     return connectSdkTransport(
       serverId,
       transport,
@@ -74,7 +92,10 @@ export async function openWebSocketConnection(
         ...(signal === undefined ? {} : { signal }),
       },
       owner,
-    );
+    ).then((connection) => {
+      connecting = undefined;
+      return connection;
+    });
   } catch (error) {
     work.seal();
     throw error;

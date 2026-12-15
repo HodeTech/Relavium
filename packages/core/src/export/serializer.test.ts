@@ -244,6 +244,102 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
     expect(JSON.stringify(def.workflow.nodes[1])).not.toMatch(/delegate_task|run_workflow/u);
   });
 
+  it.each(['mcp_exa-search_web_search_exa', 'mcp_acme_lookup'])(
+    'never exports invocation-local attachment %s as a grant',
+    (name) => {
+      const agentSnapshot = { ...AGENT, tools: [name] };
+      const { workflow } = sessionToWorkflow(
+        session({ agentSnapshot, context: { ...CTX, builtInChat: true } }),
+        [
+          msg(0, 'user', [{ type: 'text', text: 'lookup' }]),
+          msg(1, 'assistant', [
+            { type: 'tool_call', id: 'session-tool:1:0', name, argsBytes: 123 },
+          ]),
+          msg(2, 'tool', [
+            {
+              type: 'tool_result',
+              toolCallId: 'session-tool:1:0',
+              resultBytes: 456,
+              outcome: 'ok',
+            },
+          ]),
+          msg(3, 'assistant', [{ type: 'text', text: 'done' }]),
+          msg(4, 'user', [{ type: 'text', text: 'recap' }]),
+          msg(5, 'assistant', [{ type: 'text', text: 'done' }]),
+        ],
+      );
+      expect(workflow.nodes[1]).toMatchObject({ tools: [] });
+      expect(workflow.nodes[2]).toMatchObject({ tools: [] });
+      expect(workflow.metadata).toMatchObject({
+        relaviumExport: {
+          messages: [
+            {},
+            { content: [{ name, argsBytes: 0 }] },
+            { content: [{ resultBytes: 0 }] },
+            {},
+            {},
+            {},
+          ],
+        },
+      });
+      expect(workflow.agents).toEqual([agentSnapshot]);
+    },
+  );
+  it.each(['http_request', 'web_search'])(
+    'keeps a prose step from inheriting the saved %s grant',
+    (name) => {
+      const agentSnapshot = { ...AGENT, tools: [name, 'read_file'] };
+      const { workflow } = sessionToWorkflow(session({ agentSnapshot }), [
+        msg(0, 'user', [{ type: 'text', text: 'explain' }]),
+        msg(1, 'assistant', [{ type: 'text', text: 'done' }]),
+      ]);
+      expect(workflow.nodes[1]).toMatchObject({ tools: [] });
+      expect(workflow.agents).toEqual([agentSnapshot]);
+    },
+  );
+
+  it.each(['http_request', 'web_search'])(
+    'does not turn a chat %s call into a workflow grant',
+    (name) => {
+      const def = sessionToWorkflow(session(), [
+        msg(0, 'user', [{ type: 'text', text: 'lookup' }]),
+        msg(1, 'assistant', [{ type: 'tool_call', id: 'session-tool:1:0', name, argsBytes: 45 }]),
+        msg(2, 'tool', [
+          { type: 'tool_result', toolCallId: 'session-tool:1:0', resultBytes: 12, outcome: 'ok' },
+        ]),
+        msg(3, 'assistant', [{ type: 'text', text: 'done' }]),
+        msg(4, 'user', [{ type: 'text', text: 'unfinished' }]),
+        msg(5, 'assistant', [
+          { type: 'tool_call', id: 'session-tool:2:0', name, argsBytes: 30 },
+          { type: 'tool_call', id: 'session-tool:2:1', name: 'read_file', argsBytes: 22 },
+        ]),
+        msg(6, 'tool', [
+          {
+            type: 'tool_result',
+            toolCallId: 'session-tool:2:0',
+            resultBytes: 42,
+            outcome: 'error',
+          },
+          { type: 'tool_result', toolCallId: 'session-tool:2:1', resultBytes: 15, outcome: 'ok' },
+        ]),
+      ]);
+      expect(def.workflow.nodes[1]).toMatchObject({ tools: [] });
+      expect(def.workflow.metadata).toMatchObject({
+        relaviumExport: {
+          messages: [
+            {},
+            { content: [{ argsBytes: 0 }] },
+            { content: [{ resultBytes: 0 }] },
+            {},
+            {},
+            { content: [{ argsBytes: 0 }, { argsBytes: 22 }] },
+            { content: [{ resultBytes: 0 }, { resultBytes: 15 }] },
+          ],
+        },
+      });
+    },
+  );
+
   it('omits ask_user from a node’s tools: a workflow node cannot ask a question (ADR-0132 §1)', () => {
     const def = sessionToWorkflow(session(), [
       msg(0, 'user', [{ type: 'text', text: 'which one' }]),

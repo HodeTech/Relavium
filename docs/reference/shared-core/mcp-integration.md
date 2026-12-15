@@ -284,14 +284,21 @@ its whitespace as one let a padded JSON response past the bound entirely.
 The `tools/list` walk **stops paging** once the aggregate is spent, rather than fetching every page and
 bounding afterwards: a server cannot make the host hold a catalogue it has already decided to refuse.
 
-**The two levels are different promises, and the distinction is deliberate.** An *application* bound runs on
-an already-parsed value, so it bounds what is **admitted** — what reaches the prompt, the workflow state and
-the tool registry — and **not** what was allocated to get there. A *transport* bound runs on raw bytes before
-anything parses them, so it bounds **peak memory**; it exists only where the byte path is ours, which is the
-host-injected `fetch` of `http`/`sse`. `stdio` and a local `websocket` therefore have the application bounds
-only, and their memory story is the consent gate's and the author's own opt-in — see the Security section.
+**Application bounds** operate on parsed values. They limit what reaches
+the prompt, workflow state and registry. Transport checks can run earlier.
+Neither level gives a ceiling on total process memory.
 
-The transport bound is **per message, not per body**: a Streamable HTTP session's server-to-client stream
+The installed TypeScript SDK 1.32.2 limits the unparsed `stdio`
+receive buffer to 10 MiB. Treat an oversized reply as a transport
+failure. No application behavior depends on a specific SDK diagnostic.
+Even a small text result can lose its connection if it includes a large
+encoded resource. The [real child test](../../../packages/mcp/src/sdk-stdio.test.ts)
+checks that a small resource becomes a non-text marker and an oversized
+reply fails before projection. Keep local spawn consent and the application
+bounds. Local WebSocket frames arrive already parsed.
+
+The host-injected `fetch` for `http` and `sse` counts raw bytes **per
+message**. A Streamable HTTP session's server-to-client stream
 stays open for the whole session, so a body cap would fire on a healthy one. The counter resets at each SSE
 event boundary — a blank line, terminated by `\n`, `\r\n` or a lone `\r`.
 
@@ -471,7 +478,7 @@ it. See [../cli/commands.md](../cli/commands.md).
 - **A redirect is refused, not followed** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §3). A `3xx` on an MCP endpoint is a typed connect failure naming the redirect; the remedy is to declare the final `url`. An MCP server is identified by the exact url its author wrote, and no range-block expresses "and it is still the server the user chose" — so a redirect to a perfectly public host is refused too.
 - **No opt-in may name a cloud metadata endpoint** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §4). Several providers put their instance-metadata service *inside* the private ranges — the IPv4 link-local `169.254.169.254`, AWS's IPv6 `fd00:ec2::254`, Alibaba's `100.100.100.200` — and "private" is precisely what `allow_local_endpoint` lifts. Those addresses are refused whether they are authored directly, reached through an IPv4-mapped or 6to4 tunnel form, or returned by the resolver for an innocuous-looking name.
 - **The local-endpoint opt-in is scoped to the authored `host:port`, and it narrows only** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §4). The private-range block and the plaintext permission lift **together, and only** for a target that matches that `host:port` exactly *and* actually resolves to a private address. So an opt-in for `localhost:4000` cannot reach `localhost:6379`, `:5432`, `:22` or a container socket (`SEC-EGRESS-3`), and a server declared local that resolves to a **public** address is refused rather than silently downgraded to plaintext.
-- **A remote `websocket` server is refused at admission** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §2.3). The SDK's WebSocket transport accepts a `URL` and nothing else — no `fetch`, no dialer — and parses each frame before any Relavium code sees a byte, so it can carry neither the pin above nor a byte bound. Declaring one is an authored error (exit `2`) naming `http` (Streamable HTTP) as the transport that carries the same server safely. A `websocket` server **with `allow_local_endpoint`** still connects: an unbounded transport must be local and explicitly admitted, which is the same line `stdio` sits on.
+- **A remote `websocket` server is refused at admission** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §2.3). The SDK's WebSocket transport accepts a `URL` and nothing else — no `fetch`, no dialer — and parses each frame before any Relavium code sees a byte, so it can carry neither the pin above nor a byte bound. Declaring one is an authored error (exit `2`) naming `http` (Streamable HTTP) as the transport that carries the same server safely. A `websocket` server **with `allow_local_endpoint`** still connects: it requires explicit local admission. The SDK’s separate stdio receive limit does not cover WebSocket frames.
 - MCP server credentials are injected from the secret store via a **stdio** server's `env` (e.g. `{{secrets.github_token}}`, resolved from the isolated `mcp-secret:*` namespace) and are **never** written into the workflow file or any event payload. See [../desktop/keychain-and-secrets.md](../desktop/keychain-and-secrets.md). `env` applies to the spawned stdio child only — a network (`http`, its deprecated `sse` alias, or `websocket`) transport has no process to inject into, so `env` is **rejected at parse** there (the separate Bearer contract is [specified below](#network-authentication) for MVP-9).
 - **A server's tool DEFINITIONS are untrusted content** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §7). The engine's `Untrusted<T>` brand covers tool *results*; a `description` and an `inputSchema` are equally attacker-controlled and reach the model in the tool spec itself, which is the channel real "MCP tool poisoning" uses. They are **not** routed through that brand — its guarantee is that a value cannot reach prompt assembly without an explicit unwrap, and a tool definition's whole purpose is to reach the model, so a brand there would imply a property that does not exist. What holds instead: **presentation text is sanitized at discovery** (terminal-control and Trojan-Source bidi bytes are stripped from a `description` before it can reach a render, an approval prompt, a log or the provider), and a **semantic field is never rewritten** — a property name, a `const`/`enum` value or a `required` entry is simultaneously the model-visible schema, the compiled validator's expectation and the wire contract, so one carrying such a byte **drops the tool**, fail-closed. The line is drawn by key: a `description` or `title` — including one nested inside the schema — is cleaned into the copy the provider receives, while any other string, and every property NAME, is semantic. A semantic field is refused on **any** C0/C1 control (a TAB or a NEWLINE included, which a display sanitizer deliberately preserves and which therefore used to slip through) or bidi character. **The model is also told where the text came from**: a discovered tool's description is presented with a line naming it as external-server text (§7.2). The mitigation is advisory where the model itself is what is being steered; that limit is stated rather than papered over.
 - **A local stdio spawn requires the user's consent on that machine** ([ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md)) — an artifact chooses the program, so the decision cannot belong to the artifact. The fingerprint, the grant store and the shared environment denylist are specified above as a cross-surface contract; a host that spawns without consulting it is the bypass. No credential enters the digest or the grant line.
@@ -580,17 +587,40 @@ reopen or concurrent edits. Validate revision and authority at the same
 dispatch admission boundary. Give operators an explicit refresh or
 reattach path for stale selections.
 
-Before the [MVP-7/D90 gate](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
-closes, network attachments to the built-in chat agent stay inactive in
-every mode. Management can show a gated preview, and cannot commit a network attachment for the built-in chat agent. After the gate closes, a
-separate interactive TTY decision supplies unattended permission. In
-interactive `auto` without that decision, omit the tools from new requests.
-If a stale invocation still names the tool, return a fixed unavailable
-outcome before dispatch. Apply the existing per-call rules in Ask and Accept
-Edits to admitted tools, including their usual approval cards. Plan and
-one-shot policy retain their existing limits. The global Auto risk
-acceptance and reviewer supply no server-specific authority. Apply the final
-MVP-7/D90 policy if it adds a stronger rule.
+[ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables [development validation](../../roadmap/phases/mvp-7/results.md)
+in the standard interactive build. Eligible operators can review and
+save exact [network attachments](../cli/mcp-management.md#network-attachments-in-chat).
+Production qualification remains open. Supplying `--config` disables
+these built-in network profiles. In Ask and Accept Edits, require
+once-only review of each call. In interactive Auto, expose only tools
+with a separate current unattended decision for the attachment and
+recipients. Global Auto acceptance and the command reviewer supply
+no server-specific authority. Plan and one-shot runs omit attachments.
+Refuse a stale call before dispatch.
+
+Compare live tool identity, schema and selected set at connection and
+admission. A listing-only refresh may show new and changed tools,
+including on a Bearer connection. Discovery gives no permission to call
+them. Reject a noncanonical schema at tool admission and retain eligible
+siblings. An earlier guided search exposes one namespaced tool. It sends
+the phrase as query and objective with a requested count of five.
+The [account-free default](built-in-tools.md#interactive-web-tools)
+uses its own short-lived client and the same guarded send boundary.
+
+For an authenticated or individually reviewed Streamable HTTP or SSE
+tool call, require the host's `fetch.guarded` transport. It receives the
+request without its POST body. Only a successful, single-use
+`assertDispatch()` at native entry releases the serialized call.
+Each continuation GET requires its own check with the same dispatch
+identity and response allowance, and receives no body. Local WebSocket
+uses a native send guard. Refuse a missing guard, stale approval,
+expired lifetime or cancelled call before release. The dispatch guard
+checks elapsed time on a monotonic clock around host admission. A delayed
+timer cannot extend the 60-second tool call or the shorter 15-second
+guided search. Once a call may
+have left, keep [uncertain outcomes](tool-registry.md#interactive-web-projections)
+distinct from a proven failure before send.
 
 Record each local stdio attachment decision with an independent marker
 bound to its subject, revision, state and exact approval payload. The host

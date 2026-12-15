@@ -237,3 +237,5 @@ The same `presentation: 'bottom'` is used by `/agents` and `/workflows`, not onl
 management browsers, and the person can keep the Home visible while reading them. Their lists, details and action
 letters are unchanged. Only the presentation differs; every form, chord, secret, approval and write/consent flow
 still uses the centred or in-flow placement the earlier sections define.
+
+> Amended 2026-12-14 by [ADR-0220](0220-use-shared-terminal-roles-and-a-readable-content-grid.md). MVP-12 bounds the large inspection popup at 132 columns including the frame. Below the cap keep the two-column outer allowance. Preserve measured evidence, page ownership, guarded answers and the standard popup dimensions. This refinement awaits implementation.

@@ -1,9 +1,25 @@
+import { nodeEgressDeps } from '@relavium/db';
+import { composeNetworkProfiles } from '../web/installed-profiles.js';
+import { installed } from '../web/network-targets.js';
+import { currentWebRecipients } from '../web/recipient-plan.js';
+import { projectSearch, selectedSearchCurrent } from '../web/project-search.js';
 import { resolveHomeDir } from '../config/load.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { readMcpAttachmentDecisions } from './attachment-authority.js';
-import { prepareMcpAttachmentTarget } from './attachment-target.js';
+import { autoSubject } from './attachment-records.js';
+import { inspectPermission } from './anchored-permission.js';
+import { compatibleNetworkId, type networkAutoForSubject } from './network-permission.js';
+import type { NetworkReviewAccess } from './network-review.js';
+import {
+  guidedServiceConflict,
+  networkAttachmentProfile,
+  networkProofReader,
+  type NetworkAttachmentTarget,
+  prepareNetworkAttachmentTarget,
+  prepareMcpAttachmentTarget,
+} from './attachment-target.js';
 import { readMcpDiscoverySummaries } from './discovery-cache.js';
-import { mcpToolRetirements } from './tool-retirement.js';
+import { inspectMcpToolRetirements } from './tool-retirement.js';
 import { readMcpNetworkManagement } from './network-custody.js';
 import { reviewableMcpBearerEndpoint } from './endpoint.js';
 import { hasUnsafeMcpRegistrationFields } from './registration-field-safety.js';
@@ -12,6 +28,7 @@ import {
   projectMcpRegistration,
   readMcpRegistrationInventory,
   stdioCredentialNames,
+  type LocalMcpRegistration,
   type McpRegistrationContext,
 } from './registrations.js';
 import type { McpRegistrationSelection } from './registration-review.js';
@@ -23,10 +40,84 @@ export interface McpManagementPageRequest {
   readonly selection?: McpRegistrationSelection;
 }
 
+// Local comparisons need only the installed transport rules. This profile
+// never goes to an interactive review, a connection or a chat session.
+export function mcpInspectionProfiles() {
+  return composeNetworkProfiles(
+    {
+      connections: installed.connections ?? [],
+      ...(installed.guidedSchema ? { guidedSchema: installed.guidedSchema } : {}),
+    },
+    nodeEgressDeps,
+    () => true,
+  );
+}
+
+function networkAvailable(row: LocalMcpRegistration, access: NetworkReviewAccess): boolean {
+  try {
+    return networkAttachmentProfile(row, access.profiles) !== undefined;
+  } catch {
+    // Unavailable host policy must not hide the local withdrawal actions.
+    return false;
+  }
+}
+
+/** Read the withdrawal token independently of eligibility. Only positive
+ * evidence can promote a saved decision to an effective permission. */
+function autoView(
+  saved: ReturnType<typeof networkAutoForSubject> | undefined,
+  subject: string,
+  attachment: string,
+  activeIds: readonly string[],
+  target?: NetworkAttachmentTarget,
+  access?: NetworkReviewAccess,
+) {
+  if (!saved) return undefined;
+  const ids = saved.value?.ids.filter((id) => !containsCredentialText(id)) ?? [];
+  const status = (state: 'off' | 'review_required' | 'approved' | 'paused' | 'unverified') => ({
+    version: saved.version,
+    state,
+    ids,
+  });
+  if (saved.state === 'off') return status('off');
+  if (
+    !saved.value ||
+    saved.value.attachment !== attachment ||
+    !ids.some((id) => activeIds.includes(id))
+  )
+    return status('review_required');
+  try {
+    // Shell and authored-chat management have no built-in recipient plan.
+    if (!access) return status('unverified');
+    const plan = access.recipients();
+    if (!currentWebRecipients(plan) || saved.value.recipients !== plan.proof)
+      return status('review_required');
+    if (target) {
+      const choice = projectSearch(target.context);
+      if (choice.state === 'review_required') return status('review_required');
+      if (choice.value?.route !== 'exa-mcp' || choice.value.subject !== subject)
+        return status('paused');
+      if (
+        !selectedSearchCurrent(
+          target.context,
+          choice.version,
+          { route: 'exa-mcp', target, attachment },
+          plan,
+        )
+      )
+        return status('review_required');
+    }
+    return status('approved');
+  } catch {
+    return status('review_required');
+  }
+}
+
 /** Safe local projection. No process spawn, connection or keychain read occurs here. */
 export async function readMcpManagementView(
   context: McpRegistrationContext,
   request: McpManagementPageRequest = {},
+  access?: NetworkReviewAccess,
 ) {
   const home = resolveHomeDir(context);
   const { entries: all, conflicted } = readMcpRegistrationInventory(context);
@@ -44,17 +135,41 @@ export async function readMcpManagementView(
   const rows = all.slice(offset, offset + pageSize);
   const lastComplete = conflicted ? undefined : readMcpDiscoverySummaries(home);
   const credentials = conflicted ? undefined : readMcpNetworkManagement(context, rows);
+  const retirements = new Map<string, readonly string[]>();
+  const permissions = new Map<string, ReturnType<typeof networkAutoForSubject>>();
   const decisions = (() => {
     if (conflicted) return undefined;
     try {
       return readMcpAttachmentDecisions(
         context,
         rows.map(({ registration }) => registration.name),
+        (decision, store, readMarker, project) => {
+          try {
+            retirements.set(
+              decision.subject,
+              inspectMcpToolRetirements(home, decision, project, store, readMarker),
+            );
+          } catch {
+            // An unverified retirement set cannot establish active tools.
+          }
+          if (!decision.payload.networkPurpose) return;
+          try {
+            permissions.set(
+              decision.subject,
+              inspectPermission(home, autoSubject(decision.subject), store, readMarker),
+            );
+          } catch {
+            // The attachment remains independently withdrawable.
+          }
+        },
       );
     } catch {
       return undefined;
     }
   })();
+  const profiles =
+    access?.profiles ?? (context.configPath === undefined ? mcpInspectionProfiles() : undefined);
+  const readProof = decisions && profiles ? networkProofReader(context, profiles) : undefined;
   const registrations = await Promise.all(
     rows.map(async (row) => {
       const safe = projectMcpRegistration(row);
@@ -72,11 +187,23 @@ export async function readMcpManagementView(
           const decision = decisions?.get(row.registration.name)?.[scope];
           if (decision?.state !== 'approved') return undefined;
           let matchesProof = false;
-          let retired: readonly string[] | undefined;
+          const purpose = decision.payload.networkPurpose;
+          let network: NetworkAttachmentTarget | undefined;
+          const retired = retirements.get(decision.subject);
           try {
-            retired = mcpToolRetirements(context, decision).read();
-            if (decision.current) {
-              const target = await prepareMcpAttachmentTarget(context, row, scope);
+            if (decision.current && retired) {
+              if (
+                purpose === 'guided-search' &&
+                profiles &&
+                !guidedServiceConflict(all, row.registration.name)
+              )
+                network = prepareNetworkAttachmentTarget(context, row, scope, profiles, purpose);
+              const target =
+                purpose === 'tools'
+                  ? readProof?.(row, scope, state?.credential)
+                  : purpose === 'guided-search'
+                    ? network
+                    : await prepareMcpAttachmentTarget(context, row, scope);
               matchesProof =
                 target?.proof === decision.payload.proof &&
                 target.registrationRevision === decision.payload.registrationRevision;
@@ -84,9 +211,33 @@ export async function readMcpManagementView(
           } catch {
             // An unprovable attachment still has a saved decision the operator can withdraw.
           }
+          const activeToolIds =
+            purpose && matchesProof && retired && !repairOnly
+              ? decision.payload.tools
+                  .map((tool) => tool.id)
+                  .filter(
+                    (id) =>
+                      compatibleNetworkId(id) &&
+                      !retired.includes(id) &&
+                      !containsCredentialText(id),
+                  )
+              : [];
+          const auto =
+            purpose && !repairOnly
+              ? autoView(
+                  permissions.get(decision.subject),
+                  decision.subject,
+                  decision.token,
+                  activeToolIds,
+                  network,
+                  access,
+                )
+              : undefined;
           return {
             scope,
             revision: decision.token,
+            ...(purpose ? { networkPurpose: purpose, activeToolIds } : {}),
+            ...(auto ? { auto } : {}),
             tools: decision.payload.tools.length,
             toolIds: repairOnly
               ? []
@@ -96,17 +247,39 @@ export async function readMcpManagementView(
             retiredToolIds: repairOnly
               ? []
               : (retired ?? []).filter((id) => !containsCredentialText(id)),
-            state: matchesProof && retired?.length === 0 ? 'approved' : 'review_required',
+            state:
+              matchesProof &&
+              retired?.length === 0 &&
+              (!purpose || activeToolIds.length === decision.payload.tools.length)
+                ? 'approved'
+                : 'review_required',
           };
         }),
       );
       const attached = attachments.filter((item) => item !== undefined);
       const scoped = decisions?.get(row.registration.name);
-      const effectiveScope = scoped?.project !== undefined ? 'project' : 'operator';
+      const effectiveScope: 'project' | 'operator' =
+        scoped?.project !== undefined ? 'project' : 'operator';
       const effective = attached.find(({ scope }) => scope === effectiveScope);
       return {
         ...safe,
         namespace: row.namespace,
+        ...(effective ? { attachmentScope: effectiveScope } : {}),
+        // The row summary follows project precedence. A saved decision in
+        // another scope remains separately inspectable and revocable.
+        unattended:
+          decisions === undefined || scoped?.[effectiveScope]?.state === 'repair_required'
+            ? 'review_required'
+            : !effective?.networkPurpose || effective.auto?.state === 'off'
+              ? 'none'
+              : (effective.auto?.state ?? 'review_required'),
+        ...(access &&
+        context.configPath === undefined &&
+        !conflicted &&
+        (!row.registration.auth || state?.phase === 'provisioned') &&
+        networkAvailable(row, access)
+          ? { networkAvailable: true as const }
+          : {}),
         ...(conflicted
           ? { registrationCollision: row.ambiguous ? ('ambiguous' as const) : ('blocked' as const) }
           : {}),

@@ -16,7 +16,7 @@ import {
   createSessionStore,
   runMigrations,
 } from '@relavium/db';
-import { GlobalConfigSchema } from '@relavium/shared';
+import { AUTO_RISKS_VERSION, GlobalConfigSchema } from '@relavium/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -63,6 +63,7 @@ describe('operator Settings', () => {
       surface?: SettingsPort['surface'];
       openDoctor?: () => Promise<void>;
       history?: HistoryMaintenancePort;
+      activeLimits?: OperatorSettingsPort['activeLimits'];
       catalog?: NonNullable<OperatorSettingsPort['catalog']>;
       permissions?: SettingsPort['permissions'];
     } = {},
@@ -75,6 +76,7 @@ describe('operator Settings', () => {
     const port = {
       ...createOperatorSettingsPort(runtime, cwd, { configPath: options.configPath }, () => {}),
       ...(options.history === undefined ? {} : { history: options.history }),
+      ...(options.activeLimits ? { activeLimits: options.activeLimits } : {}),
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
     };
     const opened = openOperatorSettings(
@@ -122,6 +124,7 @@ describe('operator Settings', () => {
   it('covers every supported operator config field with an editor or an explicit disposition', () => {
     const { shape } = GlobalConfigSchema;
     const tables = [
+      'chat_http',
       'preferences',
       'instructions',
       'notes',
@@ -457,6 +460,51 @@ describe('operator Settings', () => {
     expect(test.stored()?.preferences?.max_turns).toBeUndefined();
   });
 
+  it.each([
+    ['web_searches_per_turn', 'Web searches per turn', 3],
+    ['web_page_reads_per_turn', 'Web page reads per turn', 5],
+  ] as const)(
+    'manages %s independently and confirms widening or removing the cap',
+    (name, label, suggestion) => {
+      const test = rig('limits', {
+        surface: 'standalone-chat',
+        activeLimits: () => ({
+          max_tool_corrections: 3,
+          max_tool_turns: undefined,
+          checkpoint_tool_turns: undefined,
+          max_turns: undefined,
+          [name]: 8,
+        }),
+      });
+      const id = 'preferences.' + name;
+      for (let i = 0; i < 8 && test.rows().highlighted !== id; i++) test.key('', DOWN);
+      expect(test.rows().highlighted).toBe(id);
+      expect(test.rows().all).toContain(label + ' Off');
+      const state = test.step().state;
+      expect(visibleRows(state)[state.selected]?.effectDetails).toContain('This chat: 8');
+      expect(visibleRows(state)[state.selected]?.effect).toContain('model switch or Refresh tools');
+      test.key('', ENTER);
+      expect(test.step().state.filter).toBe(String(suggestion));
+      test.settle();
+      test.host.paste('2');
+      test.key('', ENTER);
+      expect(test.stored()?.preferences?.[name]).toBe(2);
+      test.key('', ENTER);
+      test.settle();
+      test.host.paste('4');
+      test.key('', ENTER);
+      expect(test.lines().join(' ')).toContain('Auto may');
+      expect(test.stored()?.preferences?.[name]).toBe(2);
+      test.answer();
+      expect(test.stored()?.preferences?.[name]).toBe(4);
+      test.key('d');
+      expect(test.lines().join(' ')).toContain('as Off');
+      expect(test.stored()?.preferences?.[name]).toBe(4);
+      test.answer();
+      expect(test.stored()?.preferences?.[name]).toBeUndefined();
+    },
+  );
+
   it('edits the delegation ceiling and a USD/token budget from one section', () => {
     const test = rig('delegation');
     expect(test.rows().all[0]).toBe('Live workers 20');
@@ -539,7 +587,7 @@ describe('operator Settings', () => {
     mkdirSync(join(home, '.relavium'), { recursive: true });
     writeFileSync(
       globalConfigPath(home),
-      '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "auto"\n`,
     );
     const test = rig('limits');
     const select = (label: string) => {
@@ -793,12 +841,19 @@ describe('operator Settings', () => {
       const configPath = join(home, 'operator[a]✓.toml');
       const original =
         '# My defaults\n[preferences]\nmouse = false\nmax_turns = 50\n' +
+        'web_searches_per_turn = 2\nweb_page_reads_per_turn = 8\n' +
         '[notes]\ncapture = "off"\n[undo]\nenabled = false\n';
       writeFileSync(configPath, original);
       const test = rig('maintenance', { configPath });
       test.host.bindPageRows(() => 4);
       test.key('', ENTER);
       expect(test.lines()).toContain('Session turns: 50 → Off (Default)');
+      expect(test.lines()).toContain('Web searches per turn: 2 → Off (Default)');
+      expect(test.lines()).toContain('Web page reads per turn: 8 → Off (Default)');
+      expect(test.lines().join(' ')).toContain(
+        'A selected Exa key can spend credits outside your model budget.',
+      );
+      expect(test.stored()?.preferences?.web_searches_per_turn).toBe(2);
       expect(test.lines()).toContain('Operator config');
       expect(test.lines().join('')).toContain('operator<U+005B>a<U+005D><U+2713>.toml');
       expect(test.lines().join(' ')).toContain(
@@ -820,7 +875,9 @@ describe('operator Settings', () => {
       expect(copies).toHaveLength(1);
       expect(readFileSync(join(directory, copies[0] ?? ''), 'utf8')).toBe(original);
       expect(test.stored()?.preferences?.max_turns).toBeUndefined();
-      expect(test.lines()).toContain('Restored 4 editable preferences.');
+      expect(test.stored()?.preferences?.web_searches_per_turn).toBeUndefined();
+      expect(test.stored()?.preferences?.web_page_reads_per_turn).toBeUndefined();
+      expect(test.lines()).toContain('Restored 6 editable preferences.');
       expect(test.lines()).toContain('Original file · recovery copy');
       test.key('', ESC);
       test.key('', ENTER);

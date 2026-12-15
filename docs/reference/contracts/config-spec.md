@@ -225,6 +225,8 @@ max_turns = 50                     # optional example: maximum user turns in a c
 max_tool_turns = 16                # optional example: cumulative tool rounds per task. 1–256.
 checkpoint_tool_turns = 32         # optional example: prompts at this tool-round interval in an interactive chat. 1–256.
 max_tool_corrections = 3           # consecutive no-progress rounds a turn tolerates (ADR-0131). 0–10.
+# web_searches_per_turn = 3        # Optional Exa cap per turn, off when omitted.
+# web_page_reads_per_turn = 5      # Independent optional page cap, off when omitted.
 # Delegation and budgets (ADR-0202). These are operator defaults/ceilings; a project or workspace
 # [chat] value may only lower them, and a repository 0 never erases a positive cap here.
 chat_max_cost_microcents = 0        # 0 = off; >0 = whole-chat pre-egress cost cap (project/workspace override: max_cost_microcents)
@@ -663,9 +665,13 @@ deletes it for compatibility.
 
 ## Proposed Wave 3 chat policy and preferences
 
-**Approved design, unshipped — 2026-10-16.** [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
-was approved by the maintainer. These additions do not change current schema until
-implementation landing.
+**G30 rows 13a through 13c on development — 2026-12-13.** [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md)
+defines the invocation rules below. The global field is parsed and validated.
+Home and standalone chat each validate the pinned file and share one live
+policy across fresh start, resume, clear and model changes. One-shot agent runs
+verify the file and receive no Web authority. The controlled transport
+checks do not enable production HTTP. The remaining integration is tracked
+in the [MVP-7 record](../../roadmap/phases/mvp-7/implementation-log.md).
 
 - Global-only `[chat_http].allowed_domains: string[]`, optional, absent/empty deny-all.
   At most 128 entries, each at most 253 characters after an optional terminal
@@ -673,7 +679,7 @@ implementation landing.
   ends and internal hyphens, at least two labels. Check ASCII **before** any case
   folding; then normalize case/root-dot and deduplicate. Reject numeric final
   labels/WHATWG IPv4 forms (including 127.1 and 0x7f.1), not only dotted quads. IDNs require explicit punycode. Reject URLs, ports, paths, credentials,
-  wildcards, suffix grants, IP literals, single-label names, and names equal to or ending in .localhost or .local. Existing
+  wildcards, suffix grants, IP literals, single-label names, and names equal to or ending in `.localhost`, `.local` or `.internal`. Existing
   shared URL/authority extraction supplies request hostname normalization; one pure
   DNS validator/comparator rejects alternate IP interpretation and agrees with
   actual connection authority. Do not introduce another ad-hoc URL parser. Workflow
@@ -724,9 +730,19 @@ completion disposes its host and cannot restore policy/selection. This contract
 works with Home's existing build-first lifecycle rather than pretending it stops
 its old host before build.
 
-This permits only built-in `http_request` to exact allowed hostnames at existing
-HTTPS ports; it does not enable the tool grant, a missing confirmer, search, MCP,
-provider traffic or shell egress. See the
+Opening [Web access](../cli/chat-session.md#global-http-allowance) explicitly
+refreshes the same authority. The domain editor uses the selected operator
+file and the preference writer's target, schema and revision checks. Serialize
+the final edit under the operator claim shared with MCP. A confirmed removal
+narrows this invocation immediately, including when the directory sync cannot
+be confirmed. Reread after a conflict. A missing file after a previously
+successful read suspends access, so restoring the file needs a fresh review.
+Never save a pasted URL, request or project choice in this table.
+
+The domain list limits authored `http_request` and previously restricted
+project page choices. On-demand [public page reads](../cli/chat-session.md#interactive-web-access)
+use a separate per-request HTTPS policy. The list grants no tool, search,
+MCP, provider or shell authority. See the
 [tool comparison contract](../shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance).
 
 Expose the typed, value-free current
@@ -761,9 +777,18 @@ picker and wizard render the known refusal/action, not a generic swallowed error
 unexpected infrastructure faults follow ADR-0110. CLI error codes share its one
 closed authority.
 
-**Rollback to an older strict binary:** back up the non-secret TOML; remove the
-entire `[chat_http]` table and the `keychain_unavailable_acknowledged` entry from
-`[preferences]`, leaving other preferences intact. Then run the older binary.
+**Rollback to an older strict binary.** Back up the non-secret TOML and
+check which settings the target version understands. For versions
+before [ADR-0226](../../decisions/0226-make-web-turn-limits-optional.md),
+remove `web_searches_per_turn` and `web_page_reads_per_turn` from
+`[preferences]` if present. Preserve a copy of those values for the
+upgrade. The older CLI cannot enforce those choices. Review paid
+search access before continuing. For the PR #106 baseline also remove
+the entire `[chat_http]` table. Keep the rest of `[preferences]`,
+including `keychain_unavailable_acknowledged`, which that build supports.
+For an earlier build that also lacks that preference, remove just the
+unsupported entry from `[preferences]`. Leave unrelated settings intact.
+Then run the older binary.
 Without removal, an older strict binary can reject unknown keys with config
 error/exit 2 on **any** command, including help/version when it loads config.
 ADR-0111’s new meta behavior cannot be promised for older binaries. Provider keys stay in OS
@@ -842,6 +867,8 @@ The one exception is a **lower-only** token budget, below.
 | `node_test_confinement` | boolean | `false` | `true`, `false` | `true` selects the qualified in-process Node test scope on the next eligible macOS chat. The ordinary project route also requires its own profile and project grant under [ADR-0185](../../decisions/0185-confine-eligible-commands-from-the-current-project.md). Requires OS confinement to be permitted by `confinement`. The Settings row checks profile availability before saving an opt-in. The runtime checks again on each new chat. [ADR-0183](../../decisions/0183-macos-command-qualification-requires-complete-workload-custody.md) defines the supported switches. | U8 |
 | `verify_scripts` | array of strings | `["test", "lint", "typecheck", "type-check", "check", "build"]` | at most 32† entries; each matches `^[A-Za-z0-9][A-Za-z0-9:_.-]{0,63}$`†; a duplicate is rejected; `[]` is valid (`proposed — OD-CFG2`) | The script names the command classifier treats as verification (class C1) in `pnpm run <name>`, `npm run <name>`, `yarn run <name>` and `bun run <name>`. An exact match: no prefix, no glob, no case folding. A name outside the list is class C2 (it asks). | U2 |
 | `auto_risks_accepted` | integer | absent | an integer ≥ 1; absent, malformed or lower than the current version means not accepted | The version of `auto`'s risk disclosure that the operator accepted ([ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), Accepted 2026-12-03; D103). Without the current version no route enters `auto`. Written only by the `/mode` acceptance and removed only by the `/settings` withdrawal, through the global writer with its rewrite disclosure; never by a flag, an environment variable, a repository file, a tool or a model; a print run never writes it. The rules and the text are [command-permissions.md](../cli/command-permissions.md#the-acceptance)'s | U9 |
+| `web_searches_per_turn` | integer | absent | 1 to 1,000 | Maximum sent Exa searches through the selected route per turn. Operator only. Absent means no count cap. | [ADR-0226](../../decisions/0226-make-web-turn-limits-optional.md) |
+| `web_page_reads_per_turn` | integer | absent | 1 to 1,000 | Maximum sent built-in research GETs per turn. Independent of search. Absent means no count cap. | [Web limits](../cli/settings.md#web-limits) |
 | `command_timeout_seconds` | integer | `120` | 10 to 600† | The time limit of a chat's `run_command` and `!` (ADR-0174 §7, Accepted 2026-12-03). A command that reaches it is stopped and its result, with `[host: the command did not finish within <N> s and was stopped]`, returns to the model; it is never retried. It covers the whole chat session, including `chat --agent`, because the process capability belongs to the session; `agent run`, workflows and other surfaces keep 30 s and 120 s | U9 |
 | `auto_compact` | boolean | `true` | `true`, `false` | Operator fallback for `[chat].auto_compact`. Project and then workspace values take precedence. The authored agent's memory policy can govern permission. | [ADR-0191](../../decisions/0191-settings-controls-automatic-context-compaction.md) |
 | `compact_threshold` | number | `0.8` | Fraction in `(0, 1]` | Operator fallback for `[chat].compact_threshold`. `/settings context` displays it as a percentage. A known window is measured against the projected request. | [ADR-0191](../../decisions/0191-settings-controls-automatic-context-compaction.md) |

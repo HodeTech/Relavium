@@ -43,6 +43,7 @@ import { BudgetExceededError, BudgetPauseError } from './budget-governor.js';
 import {
   AgentTurnError,
   DEFAULT_AGENT_TURN_LIMITS,
+  NETWORK_RESULT_WITHHELD,
   runAgentTurn,
   captureAgentTurnOutcome,
   type AgentTurnParams,
@@ -286,6 +287,177 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
       },
     };
   }
+
+  it.each([
+    [new ToolCancelledError('web_search'), 'cancelled', 'Network request cancelled.'],
+    [
+      new ToolUnavailableError('web_search', 'private'),
+      'tool_unavailable',
+      'This network tool is unavailable.',
+    ],
+    [
+      new ToolDeniedByUserError('web_search', 'no_approval_hook', 'private'),
+      'tool_denied',
+      'Approval is unavailable. Use an interactive chat to review the request.',
+    ],
+  ] as const)(
+    'keeps the network failure specific and private for %s',
+    async (error, code, message) => {
+      const provider = recordingProvider('anthropic', [
+        [
+          { type: 'tool_call_start', id: 'a', name: 'web_search' },
+          { type: 'tool_call_end', id: 'a' },
+          STOP('tool_use'),
+        ],
+      ]);
+      const params = baseParams(provider, {
+        networkRecipientsCurrent: () => true,
+        registry: stubRegistry(() => {
+          throw error;
+        }),
+      });
+      await expect(runAgentTurn(params)).rejects.toMatchObject({
+        code,
+        message,
+      });
+    },
+  );
+
+  it('keeps the no-repeat warning when a later limit coincides with recipient drift', async () => {
+    const provider = recordingProvider('anthropic', [
+      [
+        { type: 'tool_call_start', name: 'web_search', id: 'first' },
+        { type: 'tool_call_end', id: 'first' },
+        { type: 'tool_call_start', name: 'web_search', id: 'second' },
+        { type: 'tool_call_end', id: 'second' },
+        STOP('tool_use'),
+      ],
+    ]);
+    const original = stubRegistry();
+    let current = true;
+    const params = baseParams(provider, {
+      limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
+      networkRecipientsCurrent: () => current,
+      registry: {
+        ...original,
+        dispatch(call, ctx) {
+          if (call.id === 'first') return original.dispatch(call, ctx);
+          current = false;
+          throw new ToolDeniedByUserError(call.name, 'user_rejected', 'limit', {
+            denialClass: 'mode',
+            networkStop: 'search_limit',
+          });
+        },
+      },
+    });
+    await expect(runAgentTurn(params)).rejects.toMatchObject({
+      code: 'validation',
+      message: NETWORK_RESULT_WITHHELD,
+    });
+    expect(provider.calls).toHaveLength(1);
+  });
+
+  it('redacts only the over-limit Web arguments while retaining the same-provider token and earlier reused ID', async () => {
+    const search = (query: string): StreamChunk[] => [
+      { type: 'tool_call_start', id: 'same', name: 'web_search' },
+      { type: 'tool_call_delta', id: 'same', argsJsonDelta: JSON.stringify({ query }) },
+      { type: 'tool_call_end', id: 'same', signature: 'search-sig' },
+      STOP('tool_use'),
+    ];
+    const provider = recordingProvider('gemini', [
+      search('reviewed'),
+      search('private excess'),
+      [{ type: 'text_delta', text: 'done' }, STOP()],
+    ]);
+    const original = stubRegistry();
+    let sent = false;
+    const params = baseParams(provider, {
+      limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
+      networkRecipientsCurrent: () => true,
+      registry: {
+        ...original,
+        dispatch(call, ctx) {
+          if (sent)
+            throw new ToolDeniedByUserError(call.name, 'user_rejected', 'private reason', {
+              denialClass: 'mode',
+              networkStop: 'search_limit',
+              explanation: 'private explanation',
+            });
+          sent = true;
+          return original.dispatch(call, ctx);
+        },
+      },
+    });
+    await expect(runAgentTurn(params)).resolves.toMatchObject({ text: 'done' });
+    const final = provider.calls[2]?.messages.flatMap((m) => m.content);
+    expect(final?.filter((part) => part.type === 'tool_call')).toMatchObject([
+      { id: 'same', signature: 'search-sig', args: { query: 'reviewed' } },
+      { id: 'same', signature: 'search-sig', args: {} },
+    ]);
+    expect(JSON.stringify([final, eventsOf(params)])).not.toContain('private');
+  });
+
+  it.each([
+    'fatal',
+    'wrong capability',
+    'search cap on page',
+    'search cap on general MCP',
+    'no network plan',
+    'workflow',
+    'changed recipient',
+    'unreadable recipient',
+    'no corrections',
+  ] as const)('keeps Web limits within the existing boundaries for %s', async (scenario) => {
+    const name =
+      scenario === 'search cap on page'
+        ? 'http_request'
+        : scenario === 'search cap on general MCP'
+          ? 'mcp_team_lookup'
+          : 'web_search';
+    const provider = recordingProvider('anthropic', [
+      [
+        { type: 'tool_call_start', id: 'a', name },
+        { type: 'tool_call_end', id: 'a' },
+        STOP('tool_use'),
+      ],
+      [{ type: 'text_delta', text: 'unexpected' }, STOP()],
+    ]);
+    const params = baseParams(provider, {
+      limits: {
+        ...DEFAULT_AGENT_TURN_LIMITS,
+        recoverToolFailures: scenario !== 'workflow',
+        ...(scenario === 'no corrections' ? { maxToolCorrections: 0 } : {}),
+      },
+      networkTool: () => true,
+      ...(scenario === 'no network plan'
+        ? {}
+        : {
+            networkRecipientsCurrent: () => {
+              if (scenario === 'unreadable recipient') throw new Error('private context');
+              return scenario !== 'changed recipient';
+            },
+          }),
+      registry: stubRegistry((call) => {
+        throw new ToolDeniedByUserError(call.name, 'user_rejected', 'private reason', {
+          denialClass: 'mode',
+          networkStop: scenario === 'wrong capability' ? 'page_limit' : 'search_limit',
+          fatal: scenario === 'fatal',
+        });
+      }),
+    });
+    await expect(runAgentTurn(params)).rejects.toMatchObject({
+      code: scenario === 'no corrections' ? 'tool_failed' : 'tool_denied',
+      ...(scenario === 'changed recipient' || scenario === 'unreadable recipient'
+        ? {
+            message:
+              'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.',
+          }
+        : {}),
+    });
+    expect(provider.calls).toHaveLength(1);
+    if (scenario.endsWith('recipient'))
+      expect(JSON.stringify(eventsOf(params))).not.toContain('Search limit reached');
+  });
 
   it('carries tool_call_end.signature onto the tool_call ContentPart', async () => {
     // The join between the adapter and the turn core. The adapter puts the token on the terminating chunk

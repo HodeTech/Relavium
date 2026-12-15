@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { globalConfigDir } from '../config/paths.js';
 
 import {
   McpAuthorityDatabaseError,
@@ -16,6 +18,12 @@ import {
 import { hasSupportedKeyStorage } from '../providers/draft-registry.js';
 
 const FILE = 'mcp-authority.db';
+
+/** For non-granting operations. A missing journal has no approvals to
+ * retire. Any existing object must still go through verified storage. */
+export function mcpAuthorityExists(home: string): boolean {
+  return lstatSync(join(globalConfigDir(home), FILE), { throwIfNoEntry: false }) !== undefined;
+}
 
 export function mcpDigest(values: readonly unknown[]): string {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex');

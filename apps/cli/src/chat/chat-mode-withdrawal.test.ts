@@ -4,6 +4,7 @@
  * withdrawn is decided again as `ask` (a command that runs confined included, an answer the person gave at a card never), the host is told when a
  * decision finds `auto` gone, and a policy built without the acceptance never becomes `auto` by itself.
  */
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -116,7 +117,7 @@ describe('a policy built while the acceptance stood', () => {
       'the write raised a card instead of being approved on its own',
     ).toHaveBeenCalledTimes(1);
 
-    stub.set(1);
+    stub.set(AUTO_RISKS_VERSION);
     expect(await confirm(write())).toEqual({ outcome: 'approve' });
     expect(prompt).toHaveBeenCalledTimes(1);
   });

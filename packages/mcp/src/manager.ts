@@ -1,12 +1,14 @@
 import type { McpCallInput, McpCapability, ToolDef, ToolHostCallOptions } from '@relavium/core';
 import { canonicalJson, type AbortSignalLike } from '@relavium/shared';
 
+import { McpAbortedError } from './deadlines.js';
 import { McpWorkScope } from './work-scope.js';
 import type {
   DiscoveredTool,
   McpConnection,
   McpDiscoveryIdentity,
   McpStdioToolAdmission,
+  McpNetworkCallOptions,
 } from './connection.js';
 import {
   McpConnectError,
@@ -14,7 +16,7 @@ import {
   McpError,
   McpNoConnectionError,
 } from './errors.js';
-import { buildServerToolDefs } from './tool-mapping.js';
+import { buildServerToolDefs, namespacedId } from './tool-mapping.js';
 
 /**
  * The host-facing entry point for the inbound MCP layer
@@ -37,6 +39,10 @@ export interface McpServerConfig {
   readonly captureDiscovery?: boolean;
   /** Require a live, exact discovered definition for tool dispatch. */
   readonly authenticated?: true;
+  /** Built-in chat requires an individual local decision, even without a credential. */
+  readonly reviewedNetwork?: true;
+  /** Retain listing evidence for review without granting either call route. */
+  readonly discoveryOnly?: true;
   /**
    * Open the live connection (production: a stdio/network adapter; tests: a fake).
    *
@@ -61,11 +67,31 @@ export interface McpDiscovery {
   readonly tools: readonly DiscoveredTool[];
   /** Enumeration completed, but one or more descriptors could not be admitted. */
   readonly hasUnadmittedTools?: true;
+  /** Additional evidence for host management. Never retain rejected schemas. */
+  readonly omittedCount?: number;
+  readonly ambiguousIds?: readonly string[];
+}
+
+interface LiveMcpCapability extends McpCapability {
+  callDiscovered?(
+    definition: ToolDef,
+    input: McpCallInput,
+    signal?: AbortSignalLike,
+    options?: ToolHostCallOptions,
+    review?: { readonly current: () => void; readonly admit: () => void },
+  ): Promise<unknown>;
+}
+
+function exactDiscovery(server: McpServerConfig) {
+  // A listing never grants calls, even when discovery used a credential.
+  return (
+    !server.discoveryOnly && (server.authenticated === true || server.reviewedNetwork === true)
+  );
 }
 
 export interface McpClient {
   /** The host `McpCapability` — wire onto `ToolHost.mcp`; routes `{ server, tool, args }` to the connection. */
-  readonly capability: McpCapability;
+  readonly capability: LiveMcpCapability;
   /** The aggregate namespaced `ToolDef`s across all servers — compose into `createToolRegistry({ tools })`. */
   readonly toolDefs: readonly ToolDef[];
   /**
@@ -122,7 +148,7 @@ async function readToolListing(
   signal?: AbortSignalLike,
 ) {
   const before =
-    server.captureDiscovery === true || server.authenticated === true
+    server.captureDiscovery === true || server.discoveryOnly || exactDiscovery(server)
       ? connection.discoveryIdentity?.()
       : undefined;
   if (connection.hasToolsCapability?.() === false) return { server, tools: [], identity: before };
@@ -137,16 +163,30 @@ async function readToolListing(
 }
 
 function completeDiscovery(
+  serverId: string,
   tools: readonly DiscoveredTool[],
   identity: McpDiscoveryIdentity | undefined,
   shaped: ReturnType<typeof buildServerToolDefs>,
 ): McpDiscovery | undefined {
   if (identity === undefined) return undefined;
-  const completeAdmission = shaped.admitted.size === tools.length;
+  if (shaped.admitted.size === tools.length) return { identity, tools };
+  // Bound memory by the admitted definitions. A rejected sibling may
+  // share a model-visible ID, including through punctuation normalization.
+  const counts = new Map<string, number>();
+  for (const def of shaped.admitted.keys()) counts.set(def.id, 0);
+  for (const tool of tools) {
+    const id = namespacedId(serverId, tool.name);
+    if (id === undefined) continue;
+    const n = counts.get(id);
+    if (n !== undefined) counts.set(id, n + 1);
+  }
+  const ambiguousIds = [...counts].flatMap(([id, n]) => (n > 1 ? [id] : []));
   return {
     identity,
-    tools: completeAdmission ? tools : [...shaped.admitted.values()],
-    ...(completeAdmission ? {} : { hasUnadmittedTools: true }),
+    tools: [...shaped.admitted.values()],
+    hasUnadmittedTools: true,
+    omittedCount: tools.length - shaped.admitted.size,
+    ...(ambiguousIds.length ? { ambiguousIds } : {}),
   };
 }
 
@@ -170,9 +210,9 @@ export async function startMcpClient(
   const toolIdsByServer = new Map<string, readonly string[]>();
   const skipped: ManagerSkippedTool[] = [];
   const discoveries = new Map<string, McpDiscovery>();
-  const authenticated = new Set(
-    servers.filter((server) => server.authenticated).map(({ id }) => id),
-  );
+  const listings = new Set(servers.filter((server) => server.discoveryOnly).map(({ id }) => id));
+  const restricted = new Set(servers.filter(exactDiscovery).map(({ id }) => id));
+  const reviewed = new Set(servers.filter((server) => server.reviewedNetwork).map(({ id }) => id));
   const verified = new Map<string, ReadonlyMap<ToolDef, DiscoveredTool>>();
   const verifiedNames = new Map<string, Map<string, string>>();
   // Shared ACROSS servers so a namespaced id colliding across two servers (e.g. server `a`+tool `b_x` and
@@ -286,44 +326,43 @@ export async function startMcpClient(
       }
     }),
   ).finally(() => startup.seal());
-  const failure = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-  if (failure !== undefined) {
-    // Fail-loud: tear down everything opened, then surface the (already typed + secret-free) first failure.
-    startupFailure = { cause: failure.reason };
+  // Discovery has not finished startup until every definition, proof and
+  // native hook is installed. Keep the existing cleanup owner open until then.
+  const failStartup = async (cause: unknown): Promise<never> => {
+    startupFailure = { cause };
     failedStartup = true;
     try {
       await Promise.race([close(), observerFailure]);
     } finally {
       failedCleanup.seal();
     }
-    throw failure.reason;
-  }
-  failedCleanup.seal();
-  // Assemble the tool defs in DECLARATION order (not connect-completion order) so the cross-server namespacing +
-  // collision resolution (shared `seenToolIds`, first-wins) stays deterministic regardless of who connected first.
-  for (const result of settled) {
-    if (result.status !== 'fulfilled') continue; // unreachable — a rejection already threw above
-    const { server, tools, identity } = result.value;
+    throw cause;
+  };
+  const failure = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failure) return failStartup(failure.reason);
+
+  const assemble = ({ server, tools, identity }: Awaited<ReturnType<typeof readToolListing>>) => {
     const shaped = buildServerToolDefs(server.id, tools, server.toolsAllowlist, seenToolIds);
-    const discovery = completeDiscovery(tools, identity, shaped);
+    const discovery = completeDiscovery(server.id, tools, identity, shaped);
     if (
-      (server.captureDiscovery === true || server.authenticated === true) &&
+      (server.captureDiscovery === true || server.discoveryOnly || exactDiscovery(server)) &&
       discovery !== undefined
     )
       discoveries.set(server.id, discovery);
     const connection = connections.get(server.id);
     let admitted = shaped.defs;
-    if (server.authenticated === true) {
+    const ambiguous = new Set(reviewed.has(server.id) ? discovery?.ambiguousIds : []);
+    if (ambiguous.size) admitted = admitted.filter((tool) => !ambiguous.has(tool.id));
+    if (exactDiscovery(server)) {
       const approvedNames = new Map(
-        [...shaped.admitted.values()].map(({ name, inputSchema }) => [
-          name,
-          canonicalJson(inputSchema),
-        ]),
+        [...shaped.admitted.entries()]
+          .filter(([def]) => !ambiguous.has(def.id))
+          .map(([, { name, inputSchema }]) => [name, canonicalJson(inputSchema)]),
       );
       verifiedNames.set(server.id, approvedNames);
       const accepts =
         identity !== undefined &&
-        connection?.installNetworkToolAdmission?.((name) => {
+        connection?.installNetworkToolAdmission?.((name, args, check, continuation) => {
           const current = connection.discoveryIdentity?.();
           const proof = discoveries.get(server.id)?.identity;
           if (
@@ -335,10 +374,15 @@ export async function startMcpClient(
             current.peerVersion !== identity.peerVersion
           )
             throw new McpNoConnectionError(server.id);
+          if (reviewed.has(server.id)) {
+            if (!check) throw new McpNoConnectionError(server.id);
+            check(name, args, continuation === true);
+          }
         }) === true;
       if (accepts) verified.set(server.id, shaped.admitted);
       else admitted = [];
     }
+    if (listings.has(server.id)) admitted = [];
     toolDefs.push(...admitted);
     toolIdsByServer.set(
       server.id,
@@ -347,9 +391,22 @@ export async function startMcpClient(
     for (const s of shaped.skipped) {
       skipped.push({ server: server.id, name: s.name, reason: s.reason });
     }
+  };
+  // Declaration order keeps cross-server namespacing deterministic.
+  for (const result of settled) {
+    if (result.status !== 'fulfilled') continue;
+    try {
+      assemble(result.value);
+    } catch (cause) {
+      // The hook can throw an opaque value. Classify our own error without
+      // reading a property that could throw again before teardown starts.
+      const fault = new Error('MCP tool assembly failed.', { cause });
+      return failStartup(new McpConnectError(result.value.server.id, { cause: fault }));
+    }
   }
+  failedCleanup.seal();
 
-  const call = (input: McpCallInput, signal?: AbortSignalLike, options?: ToolHostCallOptions) => {
+  const call = (input: McpCallInput, signal?: AbortSignalLike, options?: McpNetworkCallOptions) => {
     if (closing !== undefined) return Promise.reject(new McpNoConnectionError(input.server));
     const connection = connections.get(input.server);
     if (connection === undefined || connection.hasToolsCapability?.() === false) {
@@ -360,7 +417,7 @@ export async function startMcpClient(
       : connection.callTool(input.tool, input.args, signal, options);
   };
 
-  const capability: McpCapability = {
+  const capability: LiveMcpCapability = {
     /**
      * The engine's `signal` reaches the in-flight `tools/call`
      * ([ADR-0088](../../../docs/decisions/0088-the-mcp-boundary-is-hostile.md) §1.2).
@@ -372,22 +429,94 @@ export async function startMcpClient(
      * platform-free signal to the SDK's `AbortSignal` at the fence.
      */
     call(input, signal, options) {
-      return authenticated.has(input.server)
+      return listings.has(input.server) || restricted.has(input.server)
         ? Promise.reject(new McpNoConnectionError(input.server))
         : call(input, signal, options);
     },
-    callDiscovered(definition, input, signal, options) {
-      if (!authenticated.has(input.server)) return call(input, signal, options);
+    async callDiscovered(definition, input, signal, options, review) {
+      const { server, tool } = input;
+      if (listings.has(server) || !!review !== reviewed.has(server))
+        return Promise.reject(new McpNoConnectionError(server));
+      if (!restricted.has(server)) return call(input, signal, options);
+      if (review && signal?.aborted) return Promise.reject(new McpAbortedError(server, 'call'));
+      const snapshot = readDiscovery(server);
       if (
         verified.get(input.server)?.get(definition)?.name !== input.tool ||
         !verifiedNames.get(input.server)?.has(input.tool) ||
-        readDiscovery(input.server) === undefined
+        snapshot === undefined
       )
         return Promise.reject(new McpNoConnectionError(input.server));
+      const refusal = () =>
+        review && signal?.aborted
+          ? new McpAbortedError(server, 'call')
+          : new McpNoConnectionError(server);
+      let args: unknown;
+      let expected: string;
       try {
-        return call({ ...input, args: definition.parseArgs(input.args) }, signal, options);
+        args = definition.parseArgs(input.args);
+        if (!review) return call({ server, tool, args }, signal, options);
+        expected = canonicalJson(args);
+        if (signal?.aborted || expected !== canonicalJson(input.args)) throw refusal();
       } catch {
-        return Promise.reject(new McpNoConnectionError(input.server));
+        // Do not expose invalid arguments or validator diagnostics.
+        throw refusal();
+      }
+      let settled = false;
+      let sent = false;
+      const current = review.current.bind(review);
+      const admit = review.admit.bind(review);
+      const assertLive = () => {
+        if (settled || signal?.aborted || snapshot !== readDiscovery(server)) throw refusal();
+      };
+      current();
+      assertLive();
+      // A transport can replace a thrown denial with a generic I/O failure.
+      // Preserve only the local callback's own fault, never a peer-supplied cause.
+      let denied: { error: unknown } | undefined;
+      try {
+        const result = await call({ server, tool, args }, signal, {
+          // Keep the trusted parent's own receiver and getter semantics when
+          // McpWorkScope transfers the request before SDK entry.
+          retainWork<T>(factory: () => Promise<T>): Promise<T> {
+            const retain = options?.retainWork?.bind(options);
+            return retain ? retain(factory) : factory();
+          },
+          ...(options?.onCheckedMutation
+            ? { onCheckedMutation: options.onCheckedMutation.bind(options) }
+            : {}),
+          checkRequest(name, actual, continuation, assertTimely) {
+            if (
+              denied ||
+              settled ||
+              signal?.aborted ||
+              name !== tool ||
+              snapshot !== readDiscovery(server) ||
+              expected !== canonicalJson(actual) ||
+              continuation !== sent
+            )
+              throw refusal();
+            try {
+              current();
+              assertLive();
+              assertTimely?.();
+              if (!continuation) {
+                admit();
+                assertLive();
+                sent = true;
+              }
+            } catch (error) {
+              denied = { error };
+              throw error;
+            }
+          },
+        });
+        if (!sent || denied) throw refusal();
+        return result;
+      } catch (error) {
+        if (denied) throw denied.error;
+        throw error;
+      } finally {
+        settled = true;
       }
     },
   };
@@ -431,7 +560,7 @@ export async function startMcpClient(
       const attempted = attemptedRefresh.get(serverId);
       if (
         server === undefined ||
-        (server.captureDiscovery !== true && server.authenticated !== true) ||
+        (server.captureDiscovery !== true && !server.discoveryOnly && !exactDiscovery(server)) ||
         connection === undefined ||
         revision === undefined ||
         closing !== undefined ||
@@ -445,6 +574,7 @@ export async function startMcpClient(
         .then(({ tools, identity }) => {
           if (closing !== undefined || refreshSignal?.aborted === true) return undefined;
           const discovery = completeDiscovery(
+            server.id,
             tools,
             identity,
             buildServerToolDefs(server.id, tools, server.toolsAllowlist),
@@ -461,12 +591,21 @@ export async function startMcpClient(
               previous.protocolVersion !== discovery.identity.protocolVersion
             )
               return undefined;
+            const ambiguous = new Set(reviewed.has(serverId) ? discovery.ambiguousIds : []);
             const retained = discovery.tools.filter(
-              ({ name, inputSchema }) => approved.get(name) === canonicalJson(inputSchema),
+              ({ name, inputSchema }) =>
+                !ambiguous.has(namespacedId(serverId, name) ?? '') &&
+                approved.get(name) === canonicalJson(inputSchema),
             );
             const names = new Set(retained.map(({ name }) => name));
             for (const name of approved.keys()) if (!names.has(name)) approved.delete(name);
-            discoveries.set(serverId, { ...discovery, tools: retained });
+            const omittedCount =
+              (discovery.omittedCount ?? 0) + discovery.tools.length - retained.length;
+            discoveries.set(serverId, {
+              ...discovery,
+              tools: retained,
+              ...(omittedCount ? { omittedCount, hasUnadmittedTools: true } : {}),
+            });
           }
           return readDiscovery(serverId);
         })

@@ -4,7 +4,7 @@
  * that approve without a card are the ones announced, and both `auto` confirmations state the `auto` sentence from here rather than a
  * second, drifting copy.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -27,6 +27,7 @@ import {
 } from './chat-mode.js';
 import {
   announcesEffect,
+  AUTO_RISK_ROWS,
   MODE_AUTHORITY_RANK,
   MODE_EFFECT,
   MODE_NOT_RECORDED_NOTICE,
@@ -39,18 +40,37 @@ import { createStartingModeRuntime } from './starting-mode.js';
 import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 
 describe('the effects', () => {
-  it('say what the policy does: plan cannot write, run a command or use the network; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto acts on its own and asks only at a hard stop', () => {
+  it('keeps the Auto effect and risk rows in the chat reference in sync with /mode', () => {
+    const reference = readFileSync(
+      new URL('../../../../docs/reference/cli/chat-session.md', import.meta.url),
+      'utf8',
+    );
+    const section = reference.split('**Current Auto text.**')[1]?.split('\n##')[0] ?? '';
+    const rows = section.split(/\r?\n/u);
+    expect(
+      rows
+        .filter((row) => row.startsWith('| The effect under the list,'))
+        .map((row) => row.split('|')[2]?.trim()),
+    ).toEqual(['`' + MODE_EFFECT.auto.full + '`']);
+    expect(
+      rows
+        .filter((row) => row.includes('| `Risk:') && row.endsWith('| always |'))
+        .map((row) => row.split('|')[2]?.trim()),
+    ).toEqual(AUTO_RISK_ROWS.map((text) => '`' + text + '`'));
+  });
+
+  it('say what the policy does: plan asks before built-in Web reads and refuses commands and writes; accept-edits edits files but still asks for commands, network and OS actions and refuses protected paths; auto acts on its own and asks only at a hard stop', () => {
     expect(MODE_EFFECT.ask.full).toBe(
       'Writes, commands, network calls and OS actions ask first. Session approvals and a live verify grant still apply.',
     );
     expect(MODE_EFFECT.plan.full).toBe(
-      'Read-only: nothing is changed; the agent cannot write, run commands or use the network.',
+      'Read-only. No writes or commands. Built-in Web research asks before each request.',
     );
     expect(MODE_EFFECT['accept-edits'].full).toBe(
       'Edits apply without asking. Moves, deletes and new folders ask unless undo covers them. Commands, network and OS ask unless approved here or by live verify. Protected paths refused.',
     );
     expect(MODE_EFFECT.auto.full).toBe(
-      'Acts on its own: edits, commands, network and MCP run unasked. It asks only before admin rights, secret files, instruction files, remote publishing or force-pushes, changes outside the project and discarding uncommitted work.',
+      'Edits, commands, routine Web and approved MCP run unasked. Authored HTTP is off. It asks only before admin rights, sensitive Web calls, secret or instruction files, publishing, force-pushes, changes outside the project or discarding uncommitted work.',
     );
   });
 
@@ -168,7 +188,7 @@ describe('the sentences follow the policy: each class of action, through the rea
       'auto',
       {
         'file edit': 'no card',
-        'network call': 'no card',
+        'network call': 'refused',
         'OS action': 'no card',
         command: 'no card',
       },
@@ -186,13 +206,13 @@ describe('the sentences follow the policy: each class of action, through the rea
     for (const word of ['Writes', 'command', 'network call', 'OS action'])
       expect(MODE_EFFECT.ask.full, word).toContain(word);
     // plan: refuses all four, and says what the agent cannot do rather than what it will do.
-    for (const word of ['cannot write', 'run commands', 'use the network'])
+    for (const word of ['No writes or commands', 'Web research asks'])
       expect(MODE_EFFECT.plan.full, word).toContain(word);
     // accept-edits: the file edit is the one class without a card, and the other three still ask.
     expect(MODE_EFFECT['accept-edits'].full).toContain('Edits apply without asking');
     expect(MODE_EFFECT['accept-edits'].full).toContain('Commands, network and OS ask');
-    // auto: a file edit, a command, a network call and an OS action are all unasked; only a hard stop asks.
-    expect(MODE_EFFECT.auto.full).toContain('edits, commands, network and MCP run unasked');
+    // auto: a file edit, a command, and an OS action are unasked. Authored HTTP is unavailable.
+    expect(MODE_EFFECT.auto.full).toContain('Authored HTTP is off');
     expect(MODE_EFFECT.auto.full).toContain('It asks only before');
   });
 

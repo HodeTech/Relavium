@@ -47,6 +47,7 @@ export interface ReviewSourceLine extends SourceRange {
   readonly showEnding?: boolean;
 }
 export interface ReviewDocument {
+  readonly network?: boolean;
   readonly valid: boolean;
   readonly preview: ToolPreview;
   readonly fields: readonly ReviewField[];
@@ -217,10 +218,17 @@ function documentCache(strict: boolean, command: boolean): WeakMap<ToolPreview, 
  */
 export function createReviewDocument(
   preview: ToolPreview,
-  options?: { readonly requireAllMasks?: boolean; readonly command?: boolean },
+  options?: {
+    readonly requireAllMasks?: boolean;
+    readonly command?: boolean;
+    /** Only the live evidence fields added by the read-only details host. */
+    readonly evidence?: ToolPreview['fields'];
+  },
 ): ReviewDocument {
   const strict = options?.requireAllMasks === true;
   const command = strict || options?.command === true;
+  if (!command && options?.evidence?.length)
+    return buildReviewDocument(preview, false, false, new Set(options.evidence));
   const cache = documentCache(strict, command);
   const known = cache.get(preview);
   if (known !== undefined) return known;
@@ -293,10 +301,34 @@ function analyseTitle(title: string, args: readonly TextAnalysis[]): TextAnalysi
     : { ...analysis, spans: [{ start: 0, end: title.length }] };
 }
 
+/** Disclosure labels are short host vocabulary. Values retain their own source coordinates. */
+export function networkReviewDocument(preview: ToolPreview): ReviewDocument {
+  const document = createReviewDocument({
+    kind: 'operation',
+    ...(preview.target === undefined ? {} : { target: preview.target }),
+    fields: preview.fields.map(({ value }) => ({ name: '', value })),
+  });
+  const valid =
+    document.valid &&
+    document.masks.length === 0 &&
+    Boolean(preview.target) &&
+    preview.fields.length > 0 &&
+    preview.fields.every(({ name, value }) => /^[A-Za-z]{1,12}$/u.test(name) && value.length > 0);
+  return {
+    ...document,
+    valid,
+    network: true,
+    lines: document.lines.map((line, i) =>
+      i === 0 ? line : { ...line, label: preview.fields[i - 1]?.name ?? 'Data' },
+    ),
+  };
+}
+
 function buildReviewDocument(
   preview: ToolPreview,
   requireAllMasks: boolean,
   command: boolean,
+  evidence?: ReadonlySet<ToolPreview['fields'][number]>,
 ): ReviewDocument {
   const invalid = (): ReviewDocument => ({
     valid: false,
@@ -317,7 +349,7 @@ function buildReviewDocument(
     fullRemainingBytes: [0],
     changeStarts: [],
   });
-  if (!validPreviewBounds(preview) || !validPreviewDiff(preview)) return invalid();
+  if (!validPreviewBounds(preview, evidence) || !validPreviewDiff(preview)) return invalid();
   const fields: ReviewField[] = [],
     lines: ReviewSourceLine[] = [],
     masks: ReviewMask[] = [];
@@ -335,9 +367,20 @@ function buildReviewDocument(
     masks.push(...value.masks);
     return field;
   };
-  const fieldLines = (field: number, label: string): void => {
+  // Mask the entire value before splitting. Preserve source offsets
+  // and cap additional rows even for a reply made entirely of newlines.
+  let breaks = 512;
+  const fieldLines = (field: number, label: string, multiline = false): void => {
     const text = fields[field]?.text ?? '';
-    lines.push({ field, start: 0, end: text.length, label, ending: 'field', changed: false });
+    let start = 0;
+    while (multiline && breaks > 0) {
+      const end = text.indexOf('\n', start);
+      if (end < 0) break;
+      lines.push({ field, start, end, label, ending: 'lf', showEnding: false, changed: false });
+      start = end + 1;
+      breaks--;
+    }
+    lines.push({ field, start, end: text.length, label, ending: 'field', changed: false });
   };
   if (preview.target !== undefined) {
     // Only the unnamed fields are a command's arguments: a named one (a result summary) is not in the quoted line.
@@ -352,7 +395,11 @@ function buildReviewDocument(
   preview.fields.forEach((item, index) => {
     // A field with no name is a bare value (a command's arguments): one line, not a blank name line above it.
     if (item.name !== '') fieldLines(add(item.name), 'field name');
-    fieldLines(add(item.value, undefined, values[index]), 'field value');
+    const live = evidence?.has(item) === true;
+    // A page may include examples of command arguments. Apply the same
+    // masks to their values even when the surrounding tool is a read.
+    const analysis = live ? analyseText(item.value, true) : values[index];
+    fieldLines(add(item.value, undefined, analysis), 'field value', live);
   });
   let changedBytes = 0,
     changedLines = 0;
@@ -719,15 +766,8 @@ function emitReviewRow(
       if (page.reveal) page.visibleSource.push({ field: line.field, start: position, end: stop });
       position = stop;
     } else {
-      const char = String.fromCodePoint(field.text.codePointAt(position) ?? 0);
-      masked += escapeReviewCharacter(
-        char,
-        isTrailingCharacter(line, field, position),
-        page.numeric,
-        codePointBefore(field.text, position),
-        codePointAt(field.text, position + char.length),
-      );
-      const stop = position + char.length;
+      const { token, next: stop } = tokenAt(page, line, field, position, position === start);
+      masked += token;
       appendVisibleRange(page.visibleSource, line.field, position, stop);
       position = stop;
     }
@@ -751,14 +791,30 @@ function tokenAt(
   line: ReviewSourceLine,
   field: ReviewField,
   position: number,
+  rowStart = false,
 ): { readonly token: string; readonly next: number } {
+  // A run at a soft wrap must make progress without losing any spaces to
+  // terminal trimming. A literal '<' is always escaped, so data cannot
+  // impersonate this count. Masked fields never use this representation.
+  if (
+    page.document.network === true &&
+    field.masks.length === 0 &&
+    field.text[position] === ' ' &&
+    position + 1 < line.end &&
+    field.text[position + 1] === ' '
+  ) {
+    let next = position + 2;
+    while (next < line.end && field.text[next] === ' ') next++;
+    return { token: '<SP:' + String(next - position) + '>', next };
+  }
   const mask = page.reveal ? undefined : maskAt(field.masks, position);
   const char = String.fromCodePoint(field.text.codePointAt(position) ?? 0);
   return mask === undefined
     ? {
         token: escapeReviewCharacter(
           char,
-          isTrailingCharacter(line, field, position),
+          (page.document.network === true && rowStart) ||
+            isTrailingCharacter(line, field, position),
           page.numeric,
           codePointBefore(field.text, position),
           codePointAt(field.text, position + char.length),
@@ -785,7 +841,7 @@ function projectReviewRow(
       page.valid = false;
       break;
     }
-    const { token, next } = tokenAt(page, line, field, position);
+    const { token, next } = tokenAt(page, line, field, position, position === start);
     const tokenWidth = displayWidth(token);
     if (sum + tokenWidth > page.columns) {
       if (parts.length === 0) page.valid = false;
@@ -833,6 +889,18 @@ function projectReviewRow(
         width = shorterWidth;
       }
     }
+  }
+  // Ink trims trailing blanks. Keep a network field's wrap-boundary spaces
+  // for the next row, where a leading space is drawn explicitly as <SP>.
+  if (page.document.network === true && parts.at(-1) === ' ') {
+    while (parts.at(-1) === ' ') {
+      parts.pop();
+      ends.pop();
+    }
+    position = ends.at(-1) ?? start;
+    text = label + parts.join('');
+    width = displayWidth(text);
+    if (width > page.columns) page.valid = false;
   }
   if (page.valid && parts.length === 0 && start < line.end) page.valid = false;
   return { start, position, text, width };
@@ -961,6 +1029,49 @@ function fieldRangeBytes(field: ReviewField | undefined, start: number, end: num
   return field === undefined ? 0 : fieldByteOffset(field, end) - fieldByteOffset(field, start);
 }
 
+/** Coordinates in the reviewed text, including the target, in document order.
+ * The same bytes as the inspection lock count, regardless of soft wrapping,
+ * searches or how many pages were shown out of order. */
+export function networkReviewProgress(
+  document: ReviewDocument,
+  page: ReviewPage,
+  inspected: readonly SourceRange[],
+): string | undefined {
+  if (!document.network || !page.valid || page.visibleSource.length === 0) return undefined;
+  let total = 0;
+  const base = document.fields.map((field) => {
+    const offset = total;
+    total += fieldByteOffset(field, field.text.length);
+    return offset;
+  });
+  const span = ({ field, start, end }: SourceRange) => {
+    const source = document.fields[field];
+    const offset = base[field] ?? 0;
+    return {
+      start: offset + fieldRangeBytes(source, 0, start),
+      end: offset + fieldRangeBytes(source, 0, end),
+    };
+  };
+  const visible = page.visibleSource.map(span);
+  const ranges = inspected
+    .map(span)
+    .concat(visible)
+    .sort((a, b) => a.start - b.start);
+  let firstUnread = 0;
+  let until = total;
+  for (const range of ranges) {
+    if (range.start > firstUnread) {
+      until = range.start;
+      break;
+    }
+    firstUnread = Math.max(firstUnread, range.end);
+  }
+  const first = Math.min(...visible.map(({ start }) => start)) + 1;
+  const last = Math.max(...visible.map(({ end }) => end));
+  const remaining = firstUnread < total ? `Next unread ${firstUnread + 1}-${until}` : 'All shown';
+  return `Review bytes ${first}-${last}/${total} · ${remaining}`;
+}
+
 type PreviewDiff = NonNullable<ToolPreview['diff']>;
 type PreviewDiffLine = PreviewDiff['lines'][number];
 function codePointBytes(cp: number): number {
@@ -980,11 +1091,23 @@ function diffLineMark(kind: PreviewDiffLine['kind']): string {
   if (kind === 'removed') return '-';
   return kind === 'added' ? '+' : '=';
 }
-function validPreviewBounds(preview: ToolPreview): boolean {
+function validPreviewBounds(
+  preview: ToolPreview,
+  evidence?: ReadonlySet<ToolPreview['fields'][number]>,
+): boolean {
+  // Only read-only, host-added evidence can occupy one complete page
+  // field. Keep the ordinary preview and approval limits unchanged.
+  if (preview.fields.length > 64) return false;
+  let remaining = 32 * 1024;
+  for (const field of preview.fields) {
+    if (field.name.length > 256) return false;
+    if (evidence?.has(field)) {
+      remaining -= field.value.length;
+      if (remaining < 0 || field.value.length > 16 * 1024) return false;
+    } else if (field.value.length > 4096) return false;
+  }
   return (
     (preview.target?.length ?? 0) <= 4096 &&
-    preview.fields.length <= 64 &&
-    !preview.fields.some((field) => field.name.length > 256 || field.value.length > 4096) &&
     (preview.diff?.before?.length ?? 0) <= 8 * 1024 * 1024 &&
     (preview.diff?.after.length ?? 0) <= 8 * 1024 * 1024 &&
     (preview.diff?.lines.length ?? 0) <= 200_000

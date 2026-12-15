@@ -10,7 +10,15 @@ import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.j
 import { connectAttachedMcp } from '../mcp/attached-client.js';
 import { approveMcpAttachment, inspectMcpAttachment } from '../mcp/attachment-authority.js';
 import { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
-import { prepareMcpAttachmentTarget } from '../mcp/attachment-target.js';
+import {
+  networkAutoPermission,
+  permittedNetworkTools,
+  prepareNetworkAuto,
+} from '../mcp/network-permission.js';
+import {
+  prepareNetworkAttachmentTarget,
+  prepareMcpAttachmentTarget,
+} from '../mcp/attachment-target.js';
 import { readMcpRegistrations } from '../mcp/registrations.js';
 import { inspectStdioSecret } from '../mcp/stdio-custody.js';
 import { mcpSecretAccount } from '../secrets/mcp-secret.js';
@@ -18,6 +26,10 @@ import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { readSecretFromStdin } from '../secrets/read-secret.js';
 import { captureIo, parseNdjson } from '../test-support.js';
 import type { CommandInput } from './input.js';
+import { installedNetworkProfiles } from '../web/installed-profiles.js';
+import * as terminal from '../mcp/terminal-review.js';
+import { offlineMcpEndpoint } from '../mcp/network-fixture.test-support.js';
+import { createCliInvocation } from '../process/invocation.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
 
 vi.mock('../secrets/os-keychain.js', () => ({ createOsKeychainStore: vi.fn() }));
@@ -83,6 +95,15 @@ it('validates MCP test, attachment and credential inputs before requesting local
   expect(createOsKeychainStore).not.toHaveBeenCalled();
 });
 
+it('never borrows a process TTY for an invocation without native input', () => {
+  const io = { ...captureIo().io, stdinIsTty: true, stdoutIsTty: true };
+  const profiles = installedNetworkProfiles(io, {
+    json: false,
+    configPath: undefined,
+  }).networkProfiles;
+  expect(profiles?.tty?.isTTY).toBe(false);
+});
+
 async function approveLocal() {
   const [entry] = readMcpRegistrations(context);
   if (!entry) throw new Error('Missing local registration.');
@@ -107,6 +128,148 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     prepareMcpRegistration(context, { action: 'add', registration: local }).publish();
   });
 
+  it('reviews network discovery and the exact selection before interactive shell attachment', async () => {
+    prepareMcpRegistration(context, {
+      action: 'edit',
+      registration: { name: local.name, transport: 'http', url: 'https://docs.example/mcp' },
+    }).publish();
+    const endpoint = offlineMcpEndpoint({
+      identity: { protocolVersion: '2025-11-25', peerVersion: 'offline', toolListRevision: 0 },
+      tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
+    });
+    const { io, out } = captureIo();
+    vi.spyOn(terminal, 'mcpInteractiveTerminal').mockImplementation(({ commandLifetime }) =>
+      commandLifetime
+        ? { lifetime: commandLifetime, input: process.stdin, output: process.stdout }
+        : undefined,
+    );
+    const review = vi.spyOn(terminal, 'reviewMcpDecision').mockResolvedValue('approved');
+    const code = await executeLazyCommand(
+      'mcp.attach',
+      { positionals: [local.name], options: { scope: 'project', tool: tools } },
+      {
+        io: { ...io, stdinIsTty: true, stdoutIsTty: true },
+        invocation: createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() }),
+        global: {
+          cwd: context.cwd,
+          configPath: undefined,
+          color: false,
+          json: false,
+          verbosity: 'normal',
+        },
+      },
+    );
+    expect(code).toBe(0);
+    expect(out()).toContain('MCP attachment saved');
+    expect(review.mock.calls.map(([, , action]) => action.title)).toEqual([
+      'Network MCP discovery',
+      'Network MCP attachment',
+    ]);
+    expect(endpoint.methods.filter((m) => m === 'tools/list')).toHaveLength(2);
+    expect(endpoint.methods).not.toContain('tools/call');
+    expect(networkAutoPermission(context, local.name, 'project').state).toBe('off');
+    expect(createOsKeychainStore).not.toHaveBeenCalled();
+  });
+  it.each([false, true])(
+    'withdraws Auto with an independent revision (missing attachment marker=%s)',
+    async (stale) => {
+      const connect = vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue(undefined);
+      const scope = 'operator';
+      prepareMcpRegistration(context, {
+        action: 'edit',
+        registration: { name: local.name, transport: 'http', url: 'https://docs.example/mcp' },
+      }).publish();
+      const [entry] = readMcpRegistrations(context);
+      if (!entry) throw new Error('missing registration');
+      const target = prepareNetworkAttachmentTarget(
+        context,
+        entry,
+        scope,
+        { current: () => true, enabled: () => true },
+        'tools',
+      );
+      if (!target) throw new Error('missing target');
+      const attachment = approveMcpAttachment(
+        target,
+        {
+          identity: { protocolVersion: '2025-11-25', peerVersion: 'test', toolListRevision: 0 },
+          tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
+        },
+        tools,
+        undefined,
+        () => {},
+      );
+      const auto = prepareNetworkAuto(
+        target,
+        attachment,
+        { current: () => true, proof: 'e'.repeat(64) },
+        { isTTY: true },
+      )
+        .review(tools)
+        .publish(() => {});
+      if (stale)
+        rmSync(join(context.home, '.relavium', 'mcp-attachment-anchors-v1', target.subject));
+      expect(await run('list')).toMatchObject({
+        code: 0,
+        record: {
+          registrations: [
+            {
+              attachment: stale ? 'review_required' : 'approved',
+              unattended: stale ? 'review_required' : 'unverified',
+              attachments: [
+                {
+                  ...(stale ? {} : { revision: attachment }),
+                  activeToolIds: stale ? [] : tools,
+                  auto: {
+                    version: auto,
+                    ids: tools,
+                    state: stale ? 'review_required' : 'unverified',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const draft = prepareMcpRegistration(context, { action: 'disable', name: local.name });
+      expect(await run('disable', { dryRun: true })).toMatchObject({
+        record: { revision: draft.revision },
+      });
+      const withdraw = (ifRevision: string, force: boolean) =>
+        run('detach', { scope, autoOnly: true, ifRevision, force });
+      expect(await withdraw(attachment, true)).toMatchObject({
+        code: 2,
+        record: { reason: 'revision_changed' },
+      });
+      expect(await withdraw(auto, false)).toMatchObject({
+        code: 2,
+        record: { reason: 'confirmation_required' },
+      });
+      expect(networkAutoPermission(context, local.name, scope).state).toBe('approved');
+      expect(await withdraw(auto, true)).toMatchObject({ code: 0, record: { autoOnly: true } });
+      expect(await run('disable', { ifRevision: draft.revision })).toMatchObject({
+        code: 2,
+        record: { reason: 'revision_conflict' },
+      });
+      expect(networkAutoPermission(context, local.name, scope).state).toBe('off');
+      expect(permittedNetworkTools(target, attachment)).toEqual(stale ? [] : tools);
+      expect(await run('list')).toMatchObject({
+        code: 0,
+        record: { registrations: [{ unattended: 'none' }] },
+      });
+      expect(await run('attach', { scope, tool: tools })).toMatchObject({
+        code: stale ? 2 : 0,
+        record: stale
+          ? { reason: 'interactive_approval_required' }
+          : { revision: attachment, outcome: 'committed' },
+      });
+      expect(await run('attach', { scope, tool: ['mcp_fixture_extra'] })).toMatchObject({
+        code: 2,
+        record: { reason: 'interactive_approval_required' },
+      });
+      expect(connect).not.toHaveBeenCalled();
+    },
+  );
   it.each([true, false])(
     'reports incomplete discovery separately from no tool capability (tools=%s)',
     async (hasTools) => {
@@ -221,8 +384,32 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     expect(connect).not.toHaveBeenCalled();
   });
 
+  it('permits a fresh reviewed network selection to replace a suspended stdio selection', async () => {
+    const previous = await approveLocal();
+    prepareMcpRegistration(context, {
+      action: 'edit',
+      registration: { name: local.name, transport: 'http', url: 'https://docs.example/mcp' },
+    }).publish();
+    const [entry] = readMcpRegistrations(context);
+    if (!entry) throw new Error('missing registration');
+    const profile = { current: () => true, enabled: () => true };
+    const target = prepareNetworkAttachmentTarget(context, entry, 'operator', profile, 'tools');
+    if (!target) throw new Error('missing target');
+    const version = approveMcpAttachment(
+      target,
+      {
+        identity: { protocolVersion: '2025-11-25', peerVersion: 'test', toolListRevision: 0 },
+        tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
+      },
+      tools,
+      previous,
+      () => {},
+    );
+    expect(permittedNetworkTools(target, version)).toEqual(tools);
+    expect(permittedNetworkTools(target, previous)).toEqual([]);
+  });
   it.each(['http', 'sse', 'websocket'] as const)(
-    'keeps D90 closed in the shell, Home and built-in chat when stdio changes to %s',
+    'requires interactive review after stdio changes to %s',
     async (transport) => {
       const revision = await approveLocal();
       const endpoint =
@@ -240,7 +427,7 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
       for (const scope of ['operator', 'project'] as const) {
         expect(await run('attach', { scope, tool: tools })).toMatchObject({
           code: 2,
-          record: { status: 'refused', reason: 'network_activation_gated' },
+          record: { status: 'refused', reason: 'interactive_approval_required' },
         });
         await expect(
           prepareMcpAttachmentReview(

@@ -1,6 +1,6 @@
 /**
  * What a person accepts before `auto` acts on its own ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
- * §3; the canonical home of the words is [command-permissions.md](../../../../docs/reference/cli/command-permissions.md#the-acceptance), version 1).
+ * §3; the canonical home of the words is [command-permissions.md](../../../../docs/reference/cli/command-permissions.md#the-acceptance), version 6).
  *
  * The risks come first, because they are what is accepted. The text is CLOSED: no repository file, tool, model or flag supplies a word of it, and a
  * test pins its hash beside {@link AUTO_RISKS_VERSION}: a change that widens what `auto` does without asking needs a new version, so everyone is asked
@@ -22,7 +22,7 @@ export interface AutoRisksText {
   readonly closing: string;
 }
 
-/** Version 1 of the text. */
+/** Version 6 of the text. */
 export const AUTO_RISKS_TEXT: AutoRisksText = Object.freeze({
   title: 'Before you use auto',
   intro:
@@ -32,13 +32,16 @@ export const AUTO_RISKS_TEXT: AutoRisksText = Object.freeze({
     "Text the agent reads (a web page, a file, a tool's output) can steer it into running something you did not ask for.",
     "Commands run this project's own code: scripts, tests, builds, install scripts and git hooks.",
     "A command can read your files, send them over the network, install packages, push commits, delete or overwrite files here and rewrite local git history. Undo covers only the agent's own file edits, and only while undo is on.",
-    'Tools you connected (MCP) run without asking, and notes the agent saves are read by later chats.',
+    'Local MCP tools and servers declared by an authored agent can run without asking. Later chats can read notes that the agent saves.',
+    'In interactive chat, the built-in agent can read public HTTPS pages and search Exa without asking, including queued turns. Sites receive paths and query values. Exa receives search terms. Searches and page reads have no per-turn cap by default. Set caps in /settings limits. This applies to previously selected Exa keys too. Each search with a key can spend credits beyond your model budget. Authored agents with that tool can search without asking.',
+    'For the built-in agent, network MCP tools also need separate Auto approval. They can send arguments and change remote data. Results can reach the selected models and their fallbacks. Review access in /permissions.',
     'The checks below read the command as typed and know a fixed list of programs and actions. A command run through a shell, a script or a package script, or one not on the list, is not stopped. On Windows file commands usually run through a shell, so these checks rarely apply there.',
     'Nothing limits time or spend unless you set a limit.',
     'This applies in every project, and to one-shot runs started with --mode auto. Use auto where you trust the code and the tools you connected.',
   ]),
   stopsLead: 'The hard stops. It still asks first before it:',
   stops: Object.freeze([
+    'sends a flagged built-in page or search request, such as a link with query parameters',
     'uses administrator rights (sudo and similar)',
     'names a secret file, such as .env or a private key',
     'edits the files that instruct the agent',

@@ -477,6 +477,39 @@ test('Windows cohorts retain twenty-four serial filesystem files and media cases
   ]);
   const cohorts = [
     {
+      name: 'Shared chat HTTP policy on Windows',
+      serial: true,
+      workspace: '@relavium/shared',
+      directory: 'packages/shared',
+      files: ['src/chat-http.test.ts'],
+    },
+    {
+      name: 'MCP transport admission and cancellation on Windows',
+      serial: true,
+      workspace: '@relavium/mcp',
+      directory: 'packages/mcp',
+      files: [
+        'src/sdk-http-lifetime.test.ts',
+        'src/sdk-sse-lifetime.test.ts',
+        'src/network-adapters.test.ts',
+      ],
+    },
+    {
+      name: 'Portable Web and MCP checks on Windows',
+      serial: true,
+      workspace: 'relavium',
+      directory: 'apps/cli',
+      files: [
+        'src/engine/mcp-fetch.test.ts',
+        'src/mcp/network-disclosure.test.ts',
+        'src/web/installed-profiles.test.ts',
+        'src/web/public-search.test.ts',
+        'src/web/search.test.ts',
+        'src/web/page-evidence.test.ts',
+        'src/web/live-sources.test.ts',
+      ],
+    },
+    {
       name: 'Shared media byte verification and publication (ADR-0106)',
       serial: false,
       workspace: '@relavium/shared',
@@ -659,6 +692,7 @@ const WORKSPACE_COMMANDS = [
   'pnpm ci:workspaces',
   'pnpm typecheck:tools',
   'pnpm turbo run build',
+  'pnpm check:catalog-contract',
   'pnpm test:reviewer-eval',
   'pnpm lint:bundle-closure',
   'pnpm smoke:cli-bootstrap',
@@ -711,6 +745,22 @@ function checkWorkspaceSteps(workflow) {
     assert.equal(step.shell, bash ? 'bash' : undefined, name);
   }
 }
+
+test('the local gate runs the hosted publisher check before local packaging', () => {
+  const step = 'pnpm check:catalog-contract';
+  assert.equal(
+    packageJson.scripts['check:catalog-contract'],
+    'node tools/model-catalog/check-export.mjs',
+  );
+  const chain = packageJson.scripts.ci.split(' && ');
+  assert.equal(chain.filter((s) => s === step).length, 1);
+  const build = chain.indexOf('turbo run build format:check');
+  assert.ok(build >= 0 && build < chain.indexOf(step));
+  assert.ok(chain.indexOf(step) < chain.indexOf('pnpm smoke:cli-package'));
+  const hosted = readCiWorkflow().jobs['ci-work'].steps.map((s) => s.run);
+  const hostedBuild = hosted.indexOf('pnpm turbo run build');
+  assert.ok(hostedBuild >= 0 && hostedBuild < hosted.indexOf(step));
+});
 
 test('every check of the workspace job is a real, unconditional step', () => {
   checkWorkspaceSteps(readCiWorkflow());

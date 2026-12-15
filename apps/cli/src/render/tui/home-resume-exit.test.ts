@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import { ConfigError, OperatorConfigError } from '../../config/errors.js';
 import type { HomeChatSession } from './home-controller.js';
 import { createHomeController, RESUME_CANCELLED } from './home-controller.js';
 import { createChatStore } from './chat-store.js';
@@ -85,6 +86,41 @@ function rig(options: {
 }
 
 describe('a resume answered after the Home began to close does nothing', () => {
+  it.each([
+    [
+      new OperatorConfigError('chat_http', false),
+      'Resume failed. Check /permissions → Web access.',
+    ],
+    [
+      new ConfigError('/private/.relavium/project.toml', 'Invalid private field'),
+      'Resume failed. Check project and workspace settings.',
+    ],
+    [
+      new ConfigError('/private/.relavium/workspace.toml', 'Invalid private field'),
+      'Resume failed. Check project and workspace settings.',
+    ],
+  ] as const)('reports a rejected refresh after its resume frame (%#)', async (error, expected) => {
+    const landing = rig({ pick: Promise.resolve('another') });
+    landing.resumeChat.mockRejectedValueOnce(error);
+    await landing.typeResume();
+    expect(landing.announced).toEqual([expected]);
+    const open = chatSession(
+      'prior',
+      vi.fn(() => Promise.resolve()),
+    );
+    const r = rig({ pick: Promise.resolve('another'), open });
+    await r.toChat();
+    r.resumeChat.mockRejectedValueOnce(error);
+    await r.typeResume();
+    expect(r.frames).toEqual(['chat']);
+    expect(r.controller.getSnapshot().session).toBe(open);
+    expect(r.controller.getSnapshot().notice).toBeUndefined();
+    expect(r.announced).toEqual([expected]);
+    expect(JSON.stringify(open.store.getSnapshot().state.transcript)).not.toMatch(
+      /chat_http|private/,
+    );
+  });
+
   it('Z21: a picker that answers after teardownActive restores nothing and says nothing', async () => {
     const pick = deferred<string | undefined>();
     const r = rig({ pick: pick.promise });

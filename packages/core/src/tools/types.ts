@@ -351,6 +351,8 @@ export interface ToolPreparedCall<Result = unknown> {
   release(): void | Promise<void>;
 }
 export interface ToolApprovalLiveContext {
+  /** Local, single-call disclosure. Never forwarded to observers or durable events. */
+  readonly privateReview?: ToolPreview;
   readonly callId: string;
   readonly preview: ToolPreview;
 }
@@ -367,6 +369,10 @@ export type ToolLiveEvent =
       readonly callId: string;
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      /** The registry or host confirmed that this reviewed request was not sent. */
+      readonly networkNotSent?: true;
+      /** Display only. Local exhaustion stopped the request before review. */
+      readonly networkLimit?: 'search' | 'page';
       readonly summary?: string;
       readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];
     };
@@ -927,7 +933,17 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
    * prepared claim is discarded, while settlement of effects already started remains available.
    * Replayed results do not dispatch and do not invoke this hook. Must not perform asynchronous work.
    */
-  readonly beforeDispatch?: (toolId: ToolId) => void;
+  readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void;
+  /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
+  readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview;
+  /** Revalidate the model plan before reporting a local Web limit. */
+  readonly networkRecipientsCurrent?: () => boolean;
+  /** Content-free host receipt. Only explicit sent=false rules out a send. Display only, never journal authority. */
+  readonly networkReceipt?: () => {
+    readonly summary: string;
+    readonly failed: boolean;
+    readonly sent?: boolean;
+  };
   readonly signal?: AbortSignalLike;
 }
 
@@ -1144,6 +1160,8 @@ export interface ToolResultEventData {
 }
 
 export interface ToolDispatchOutcome {
+  /** An existing effect was delivered without a new dispatch. */
+  readonly replayed?: true;
   /**
    * The value the engine binds to workflow state — the FULL result projected through `output_mapping`
    * (or the full result when no mapping). Never the bounded model-facing preview, so a downstream node

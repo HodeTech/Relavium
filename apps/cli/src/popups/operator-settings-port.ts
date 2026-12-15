@@ -1,8 +1,9 @@
-import type { ChatLimitKey, ChatMode } from '@relavium/shared';
+import type { ChatLimitKey, ChatMode, WebTurnLimits } from '@relavium/shared';
 import type { EgressWorkOptions, HistoryArchiveStore } from '@relavium/db';
 
 import { withdrawAutoRisks } from '../chat/auto-risks-store.js';
 import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
+import { ConfigError } from '../config/errors.js';
 import type { LoadedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import type { CatalogOperationAccess, runCatalogOperation } from '../commands/signed-catalog.js';
@@ -20,10 +21,18 @@ import type { NativeProcessController } from '../process/native-process-owner.js
 import type { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
 import type { prepareMcpConnectionReview } from '../mcp/connection-review.js';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import type {
+  NetworkReviewAccess,
+  ScopedMcpReview,
+  prepareMcpAutoReview,
+} from '../mcp/network-review.js';
 import type { McpAttachmentScope } from '../mcp/attachment-target.js';
 import type { PopupOrigin } from './frame-model.js';
 import type { GlobalOptions } from '../process/options.js';
 import {
+  ConfigRevisionChangedError,
+  prepareChatHttpDomains,
+  withMcpOperatorClaim,
   prepareOperatorSetting,
   preparePreferenceRestore,
   type PreparedOperatorSetting,
@@ -39,7 +48,62 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
   changed(): void;
 }
 
+import {
+  hasPageChoices,
+  pageSettings,
+  preparePageRetirement,
+  type PageSettings,
+} from '../web/page-permissions.js';
+import { globalConfigPath } from '../config/write.js';
+
+function checkPageRefresh(http: import('../chat/chat-http.js').ChatHttpAccess) {
+  if (http.pages?.pending())
+    throw new ConfigError(
+      '',
+      'Could not update page permissions. Keep removed domains off and refresh again.',
+      { pathFree: true },
+    );
+}
+export class PagesRetiredError extends Error {
+  constructor(uncertain = false) {
+    super(
+      uncertain
+        ? 'Save failed. Review page choices in all projects.'
+        : 'Site off across projects. Check global domain save.',
+    );
+  }
+}
+
+export interface WebPermissionsPort {
+  readonly chatSave?: () => 'saved' | 'empty' | 'failed';
+  readonly standardFile?: boolean;
+  readonly recent?: () => readonly string[];
+  readonly pages?: () => PageSettings;
+  readonly publicWeb?: true;
+  readonly pagesVisible?: () => boolean;
+  readonly runtimeTools?: boolean;
+  readonly configuredAuto?: () => boolean;
+  search?(this: void, signal: AbortSignal): Promise<import('../web/guided-setup.js').GuidedSetup>;
+  readonly explicit: boolean;
+  ready(): Promise<void>;
+  suspended(): boolean;
+  /** The global policy can change even when a later project read throws. */
+  refresh(onIgnored?: () => void): {
+    readonly saved: readonly string[];
+    readonly effective: readonly string[];
+  };
+  prepare(
+    action: 'add' | 'remove',
+    domains: readonly string[],
+  ): {
+    readonly rewrite: boolean;
+    readonly ignoredAddition: boolean;
+    publish(): 'confirmed' | 'unconfirmed';
+  };
+}
+
 export interface OperatorSettingsPort {
+  readonly web?: WebPermissionsPort;
   readonly cwd: string;
   readonly target: string;
   readonly home: string;
@@ -68,6 +132,15 @@ export interface OperatorSettingsPort {
     scope: McpAttachmentScope,
     signal: AbortSignal,
   ) => ReturnType<typeof prepareMcpAttachmentReview>;
+  readonly mcpAuto?: (
+    selected: ScopedMcpReview,
+    signal: AbortSignal,
+  ) => Promise<ReturnType<typeof prepareMcpAutoReview>>;
+  readonly mcpStopAuto?: (
+    selected: ScopedMcpReview,
+    version: string,
+    signal: AbortSignal,
+  ) => Promise<void>;
   readonly mcpCredential?: (
     selection: McpRegistrationSelection,
     name: string,
@@ -91,11 +164,13 @@ export interface OperatorSettingsPort {
   ) => Promise<void>;
   readonly assertAdmitting: () => void;
   readonly assertMaintenanceAdmitting?: () => void;
-  readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>>;
+  readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>> & WebTurnLimits;
   readonly activeMode?: () => ChatMode;
   /** The acceptance of `auto`'s risks: its row's read and its closed withdrawal (ADR-0174 §3). */
   readonly autoRisks?: OperatorAutoRisksPort;
 }
+
+const loadMcpManagement = () => import('../mcp/management-runtime.js');
 
 export function createOperatorSettingsPort(
   runtime: StartingModeRuntime,
@@ -108,10 +183,15 @@ export function createOperatorSettingsPort(
     readonly work?: EgressWorkOptions;
     readonly nativeProcesses?: NativeProcessController;
     readonly mcpPrompts?: NativePromptFlow;
+    readonly chatSave?: WebPermissionsPort['chatSave'];
+    readonly network?: NetworkReviewAccess;
+    readonly configuredAuto?: () => boolean;
   },
 ): OperatorSettingsPort {
   const observer = startingModeConfigObserver(runtime.authority);
+  const mcpAccess = catalogOptions?.network?.keyedOnly ? undefined : catalogOptions?.network;
   const explicit = global.configPath !== undefined;
+  const standardFile = runtime.configPath === globalConfigPath(runtime.homeDir);
   const writeOptions = (): OperatorSettingWriteOptions => ({
     cwd,
     targetDirectories: runtime.configWriteDirectories(cwd),
@@ -129,10 +209,127 @@ export function createOperatorSettingsPort(
     load: () => runtime.read(cwd),
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
+    web: {
+      ...(catalogOptions?.chatSave ? { chatSave: catalogOptions.chatSave } : {}),
+      standardFile,
+      ...(mcpAccess && catalogOptions && !explicit
+        ? {
+            runtimeTools: true,
+            ...(catalogOptions.configuredAuto
+              ? { configuredAuto: catalogOptions.configuredAuto }
+              : {}),
+          }
+        : {}),
+      ...(!explicit
+        ? {
+            ...(mcpAccess?.profiles.publicWeb ? { publicWeb: true as const } : {}),
+            pagesVisible: () =>
+              !!mcpAccess?.profiles.pages || hasPageChoices({ home: runtime.homeDir, cwd }),
+            ...(mcpAccess?.profiles.pages
+              ? { recent: () => mcpAccess.sources?.hosts() ?? [] }
+              : {}),
+            pages: () => {
+              assertAdmitting();
+              const { loaded, http } = runtime.refreshHttp(cwd);
+              if (!mcpAccess?.profiles.publicWeb) checkPageRefresh(http);
+              return pageSettings(
+                { home: runtime.homeDir, cwd },
+                http,
+                loaded.globalConfig?.chat_http?.allowed_domains ?? [],
+                mcpAccess,
+                assertAdmitting,
+              );
+            },
+          }
+        : {}),
+      explicit,
+      suspended: () => runtime.httpSuspended(),
+      ...(!explicit
+        ? {
+            async search(signal: AbortSignal) {
+              const { readGuidedSetup } = await import('../web/guided-setup.js');
+              signal.throwIfAborted();
+              return readGuidedSetup(
+                { home: runtime.homeDir, cwd },
+                {
+                  assertAdmitting,
+                  ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
+                },
+                catalogOptions?.network,
+                catalogOptions?.mcpPrompts,
+              );
+            },
+          }
+        : {}),
+      async ready() {
+        const { preparePermissionState } =
+          await import('../engine/tool-host/fs-native-metadata.js');
+        await preparePermissionState();
+      },
+      refresh(onIgnored) {
+        assertAdmitting();
+        const { loaded, http } = runtime.refreshHttp(cwd, onIgnored);
+        checkPageRefresh(http);
+        return {
+          saved: loaded.globalConfig?.chat_http?.allowed_domains ?? [],
+          effective: http.domains(),
+        };
+      },
+      prepare(action, domains) {
+        assertAdmitting();
+        const observed = runtime.refreshHttp(cwd);
+        checkPageRefresh(observed.http);
+        const edit = prepareChatHttpDomains(action, domains, writeOptions());
+        const retire =
+          action === 'remove' && standardFile
+            ? preparePageRetirement(runtime.homeDir, edit.domains)
+            : undefined;
+        return {
+          rewrite: edit.rewriteNeeded,
+          ignoredAddition: observed.ignoredAddition,
+          publish() {
+            const check = () => {
+              assertAdmitting();
+              if (!observed.current()) throw new ConfigRevisionChangedError(runtime.configPath);
+            };
+            check();
+            return withMcpOperatorClaim(
+              runtime.homeDir,
+              (verify) => {
+                const validate = () => {
+                  check();
+                  verify();
+                };
+                if (retire) edit.assertCurrent();
+                let retired;
+                try {
+                  retired = retire?.(validate);
+                } catch (error) {
+                  if (error instanceof ConfigRevisionChangedError) throw error;
+                  // An interrupted journal publication can invalidate the
+                  // complete generation index before the config is saved.
+                  throw new PagesRetiredError(true);
+                }
+                let result;
+                try {
+                  result = edit.publish(validate);
+                } catch (error) {
+                  if (retired) throw new PagesRetiredError();
+                  throw error;
+                }
+                if (action === 'remove') runtime.withdrawHttp(edit.domains);
+                return result.durability;
+              },
+              true,
+            );
+          },
+        };
+      },
+    },
     assertAdmitting,
     mcp: async (signal, page) => {
       const [{ readMcpManagementView }, { preparePermissionState }] = await Promise.all([
-        import('../mcp/management-view.js'),
+        loadMcpManagement(),
         import('../engine/tool-host/fs-native-metadata.js'),
       ]);
       await preparePermissionState();
@@ -145,13 +342,14 @@ export function createOperatorSettingsPort(
           ...(explicit ? { configPath: runtime.configPath } : {}),
         },
         page,
+        explicit ? undefined : mcpAccess,
       );
     },
     ...(explicit
       ? {}
       : {
           mcpTest: async (selection, signal) => {
-            const { prepareMcpConnectionReview } = await import('../mcp/connection-review.js');
+            const { prepareMcpConnectionReview } = await loadMcpManagement();
             signal.throwIfAborted();
             return prepareMcpConnectionReview({ home: runtime.homeDir, cwd }, selection, {
               assertAdmitting,
@@ -162,14 +360,57 @@ export function createOperatorSettingsPort(
             });
           },
           mcpAttach: async (selection, scope, signal) => {
-            const { prepareMcpAttachmentReview } = await import('../mcp/attachment-review.js');
+            const { prepareMcpAttachmentReview } = await loadMcpManagement();
             signal.throwIfAborted();
-            return prepareMcpAttachmentReview({ home: runtime.homeDir, cwd }, selection, scope, {
-              assertAdmitting,
-              ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
-              ...(catalogOptions?.nativeProcesses === undefined
-                ? {}
-                : { native: catalogOptions.nativeProcesses }),
+            return prepareMcpAttachmentReview(
+              { home: runtime.homeDir, cwd },
+              selection,
+              scope,
+              {
+                assertAdmitting,
+                ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
+                ...(catalogOptions?.nativeProcesses === undefined
+                  ? {}
+                  : { native: catalogOptions.nativeProcesses }),
+              },
+              mcpAccess?.profiles,
+            );
+          },
+          ...(mcpAccess?.tty.isTTY === true
+            ? {
+                mcpAuto: async (selected: ScopedMcpReview, signal: AbortSignal) => {
+                  const { prepareMcpAutoReview } = await loadMcpManagement();
+                  signal.throwIfAborted();
+                  assertAdmitting();
+                  const prepared = prepareMcpAutoReview(
+                    { home: runtime.homeDir, cwd },
+                    selected,
+                    mcpAccess,
+                  );
+                  return {
+                    ...prepared,
+                    review(ids: readonly string[]) {
+                      const checked = prepared.review(ids);
+                      return {
+                        ...checked,
+                        publish(current: () => void) {
+                          return checked.publish(() => {
+                            signal.throwIfAborted();
+                            assertAdmitting();
+                            current();
+                          });
+                        },
+                      };
+                    },
+                  };
+                },
+              }
+            : {}),
+          mcpStopAuto: async (selected, version, signal) => {
+            const { stopMcpAuto } = await loadMcpManagement();
+            stopMcpAuto({ home: runtime.homeDir, cwd }, selected, version, () => {
+              signal.throwIfAborted();
+              assertAdmitting();
             });
           },
           ...(catalogOptions?.mcpPrompts === undefined
@@ -185,8 +426,7 @@ export function createOperatorSettingsPort(
                 ) => {
                   const flow = catalogOptions.mcpPrompts;
                   if (flow === undefined) throw new Error('Masked input unavailable.');
-                  const { prepareMcpCredentialReview } =
-                    await import('../mcp/credential-review.js');
+                  const { prepareMcpCredentialReview } = await loadMcpManagement();
                   signal.throwIfAborted();
                   return prepareMcpCredentialReview(
                     { home: runtime.homeDir, cwd },
@@ -201,7 +441,7 @@ export function createOperatorSettingsPort(
                 },
               }),
           mcpPrepare: async (request, signal) => {
-            const { prepareMcpRegistrationReview } = await import('../mcp/registration-review.js');
+            const { prepareMcpRegistrationReview } = await loadMcpManagement();
             signal.throwIfAborted();
             assertAdmitting();
             const prepared = prepareMcpRegistrationReview({ home: runtime.homeDir, cwd }, request);
@@ -215,10 +455,7 @@ export function createOperatorSettingsPort(
             };
           },
           mcpDetach: async (selection, signal) => {
-            const [{ findMcpSelection }, { withdrawMcpAttachment }] = await Promise.all([
-              import('../mcp/registration-review.js'),
-              import('../mcp/attachment-authority.js'),
-            ]);
+            const { findMcpSelection, withdrawMcpAttachment } = await loadMcpManagement();
             const admitted = () => {
               signal.throwIfAborted();
               assertAdmitting();

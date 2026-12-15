@@ -85,6 +85,8 @@ export interface ChordHistory {
   previousKeyAt: number;
   lastForeignKeyAt: number;
   lastResolvedAt: number;
+  /** A Ctrl+Y can still be held when the next network review appears. */
+  lastAllowChordAt?: number;
   /**
    * The plain key that opened the native flow now beginning (the History detail's `r`), left by the surface that took it and taken by the
    * channel when the flow begins, so that the flow's first text field does not type the key's auto-repeats (`held-opener.ts`). No time of the

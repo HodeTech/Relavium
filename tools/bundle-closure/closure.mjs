@@ -22,6 +22,9 @@ function byCodeUnit(left, right) {
   return left > right ? 1 : 0;
 }
 
+/** One private source map per emitted runtime module. Also checked at finalization and custody. */
+export const MAX_RUNTIME_OUTPUTS = 256;
+
 export class BundleClosureError extends Error {
   constructor(code, detail) {
     super(`${code}: ${detail}`);
@@ -380,6 +383,11 @@ export function checkBundleClosure({
   }
   if (!Object.hasOwn(inputs, entryPoint)) refuse('ENTRY_POINT', 'entry input is absent');
   const outputNames = Object.keys(outputs);
+  if (outputNames.length > MAX_RUNTIME_OUTPUTS)
+    refuse(
+      'OUTPUT_INVENTORY',
+      `emitted ${outputNames.length} runtime modules, package limit ${MAX_RUNTIME_OUTPUTS}`,
+    );
   if (!outputNames.includes(`${outputDirectory}/index.js`)) {
     refuse('ENTRY_POINT', 'index.js output is absent');
   }

@@ -65,6 +65,12 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
   },
 
   {
+    file: 'popups/page-session.ts',
+    contains: 'Select new domains with Space, then review the selection.',
+    reason:
+      'a transient validation message after selecting an unmarked result, outside the shortcut legend',
+  },
+  {
     file: 'chat/auto-risks-text.ts',
     contains: 'Esc stops a turn at any time',
     reason:

@@ -1,3 +1,4 @@
+import { NETWORK_RESULT_WITHHELD, NETWORK_TOOL_UNAVAILABLE } from '@relavium/core';
 import type { ToolDisplay } from './tool-display.js';
 import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
@@ -164,6 +165,11 @@ export function formatTurnSummary(summary: TurnSummary): string {
   } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
     // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
     head = `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
+  } else if (
+    summary.errorCode === 'validation' &&
+    summary.errorMessage === NETWORK_RESULT_WITHHELD
+  ) {
+    head = NETWORK_RESULT_WITHHELD;
   } else if (refusal !== undefined) {
     head = refusal;
   } else if (unconfirmed) {
@@ -179,6 +185,8 @@ export function formatTurnSummary(summary: TurnSummary): string {
   ) {
     // Explain only vetted families. A denial's fixed framing does not make its optional user text trusted.
     head = `error: ${summary.errorCode} — ${reason}`;
+  } else if (summary.errorCode === 'tool_failed' && summary.exhaustedWeb) {
+    head = `error: tool_failed — ${webLimitLabel(summary.exhaustedWeb)}. No tool corrections remain.`;
   } else if (summary.errorCode === 'tool_failed') {
     // A tool call ended the turn (a repeated failure spent the correction budget, or a non-recoverable tool
     // error). On the chat surface a file-not-found is usually fed back to the model (ADR-0057 recoverToolFailures)
@@ -263,13 +271,24 @@ export function errorRecoveryHint(
   message?: string,
   context?: Pick<
     TurnSummary,
-    'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap'
+    'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap' | 'exhaustedWeb'
   >,
 ): string | undefined {
   if (scopedRefusalNotice(message) !== undefined)
     return 'Review open receipts with /cost --receipts.';
   if (hasUnconfirmedProviderOutcome(code, message))
     return 'The provider may have processed the request. Check its request history if available before sending again.';
+  if (code === 'tool_failed' && context?.exhaustedWeb)
+    return 'Review completed calls in /details before continuing. Repeating the request could repeat an action.';
+  if (context?.toolsRan) {
+    const check =
+      'Check the target before continuing. Repeating the request could repeat an action.';
+    if (code === 'provider_auth')
+      return 'Check the provider key in /providers on the Home or unlock the OS keychain. ' + check;
+    if (code === 'content_filter') return 'The provider blocked the content. ' + check;
+    if (code === 'tool_failed' || code === 'internal')
+      return 'The turn stopped after a tool call. ' + check;
+  }
   switch (code) {
     case 'provider_rate_limit':
       if (message === 'The provider reported a credit or account usage limit.')
@@ -284,6 +303,8 @@ export function errorRecoveryHint(
     case 'context_overflow':
       return undefined; // The visible engine fact and the same policy-aware remedy are in the summary.
     case 'validation':
+      if (message === NETWORK_RESULT_WITHHELD)
+        return 'Review /models. The network request already completed. Do not repeat it.';
       if (
         message === 'OpenAI Chat Completions rejected the combination of tools and reasoning.' ||
         message === 'This model requires the Responses API for tool calls.'
@@ -299,11 +320,18 @@ export function errorRecoveryHint(
       // side-effecting failure is fail-fast BECAUSE a re-run is unsafe); guide to fixing the cause.
       return 'A tool call failed. The session is still active; fix the path or target (or check the MCP server) and resend.';
     case 'tool_unavailable':
+      // A network tool can be configured but unable to send. Do not suggest replacing the session.
+      if (message === NETWORK_TOOL_UNAVAILABLE)
+        return 'Check your connection. Review /details and /permissions before continuing. The session is still active.';
       // A host/config gap — the capability arm (`fs`/`process`/`egress`/…) is not wired for the SESSION, so a plain
       // resend re-fails identically (it is not a `/mode`-style runtime toggle). Do NOT promise the model can just
       // proceed without it; guide to rephrasing / re-wiring — mirrors the tool_failed no-blind-retry correction.
       return "That tool isn't wired for this session (a host/config gap). The session is still active; rephrase to avoid needing it, or wire the capability and start a fresh session.";
     case 'tool_denied':
+      if (
+        message === 'Search stopped for this turn. Check the previous search before trying again.'
+      )
+        return 'Inspect the last search in /details before trying again. The session is still active.';
       return "The tool was denied. Check the reported reason and the session's permissions or safety requirements. Help: https://github.com/HodeTech/Relavium/blob/main/docs/runbooks/troubleshoot-tool-denials.md. The session is still active.";
     case 'budget_exceeded':
       return 'The turn hit the session cost cap — raise `[chat].max_cost_microcents`, or `/clear` to reset the running total. The session is still active.';
@@ -431,6 +459,32 @@ function contentOfLine(line: DisplayLine): string {
   return line.text.startsWith(' ') ? line.text.slice(1) : line.text;
 }
 
+/** Closed labels only. Neither a tool summary nor a search result belongs in the transcript header. */
+function searchLabel(state: Exclude<ToolCallView['keyedSearch'], undefined | 'not-sent'>): string {
+  switch (state) {
+    case 'results':
+      return 'Results returned';
+    case 'empty':
+      return 'No matches';
+    case 'unusable':
+      return 'No readable sources';
+    case 'budget':
+      return 'Credits unavailable';
+    case 'throttle':
+      return 'Rate limited';
+    case 'timeout':
+    case 'cancelled':
+    case 'unavailable':
+      return 'Outcome unknown';
+    default:
+      return 'Search failed';
+  }
+}
+
+function webLimitLabel(kind: NonNullable<ToolCallView['webLimit']>): string {
+  return (kind === 'search' ? 'Search' : 'Page') + ' limit reached for this turn';
+}
+
 /** The rows of one call per row, `▸` in the margin and the call's words in the content; the omitted tail is a row of its own, unmarked. */
 function toolCallRows(
   entry: Extract<TranscriptEntry, { role: 'tools' }>,
@@ -444,15 +498,53 @@ function toolCallRows(
       (call) =>
         call.outcome === 'failure' || (call.outcome === undefined && call.success === false),
     ).length;
-    const denied = entry.calls.filter((call) => call.outcome === 'denied').length;
+    const skipped = entry.calls.filter((call) => call.outcome === 'denied' && call.webLimit).length;
+    const denied = entry.calls.filter((call) => call.outcome === 'denied').length - skipped;
     const unknown = entry.calls.filter(
       (call) =>
         call.outcome === 'unknown' ||
         (call.outcome === undefined && (!call.resolved || call.success === undefined)),
     ).length;
     const count = entry.calls.length + (entry.omitted ?? 0);
+    const searches = new Set<string>();
+    let unsent = 0;
+    const limits = new Set<string>();
+    let unsentRequests = 0;
+    let sent = 0;
+    let excerpts = 0;
+    const guided = new Set<string>();
+    for (const call of entry.calls) {
+      if (call.webLimit) limits.add(webLimitLabel(call.webLimit));
+      if (group.expanded || (call.outcome === 'denied' && call.webLimit)) continue;
+      if (call.guidedSearch) guided.add(call.guidedSearch);
+      if (call.pageExcerpt) excerpts++;
+      if (call.networkNotSent) unsentRequests++;
+      const state = call.keyedSearch;
+      if (state === 'not-sent') unsent++;
+      else if (state) {
+        sent++;
+        searches.add(searchLabel(state));
+      }
+    }
     const status = [
+      ...(sent
+        ? [
+            sent === 1 ? 'Search sent' : String(sent) + ' searches sent',
+            ...searches,
+            'May use credits',
+          ]
+        : []),
+      unsent ? (unsent === 1 ? 'Search not sent' : String(unsent) + ' searches not sent') : '',
+      unsentRequests
+        ? unsentRequests === 1
+          ? 'Request not sent'
+          : String(unsentRequests) + ' requests not sent'
+        : '',
+      excerpts ? String(excerpts) + (excerpts === 1 ? ' page excerpt' : ' page excerpts') : '',
+      ...guided,
+      ...limits,
       failed > 0 ? `${failed} failed` : '',
+      skipped > 0 ? `${skipped} skipped at limit` : '',
       denied > 0 ? `${denied} denied` : '',
       unknown > 0 ? `${unknown} unresolved` : '',
       (entry.omitted ?? 0) > 0 ? `${entry.omitted} omitted` : '',
@@ -1214,10 +1306,18 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // id and its target are not the host's (a model names the id, a path names the target), so a glyph of the speaker marker's set in either is blanked
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
-  const target =
-    display?.target === undefined
-      ? ''
-      : ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
+  const name = blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)));
+  if (call.webLimit && outcome === 'denied')
+    return (
+      name +
+      ' ' +
+      marks[outcome] +
+      ' · ' +
+      (call.webLimit === 'search' ? 'Search limit' : 'Page limit') +
+      ' · skipped this turn · not sent'
+    );
+  const target = toolTarget(call, display, outcome);
+  const limit = call.webLimit ? ' · ' + webLimitLabel(call.webLimit) : '';
   const stats =
     display?.stats === undefined
       ? ''
@@ -1228,7 +1328,28 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
       : ` · not undoable · ${UNDO_REASON[display.undoUncovered]}`;
   // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
   const reviewed = display?.reviewed === true ? ' · reviewed' : '';
-  return `${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)))} ${marks[outcome]}${target}${stats}${undo}${reviewed}`;
+  return `${name} ${marks[outcome]}${target}${limit}${stats}${undo}${reviewed}`;
+}
+
+function toolTarget(
+  call: ToolCallView,
+  display: ToolDisplay | undefined,
+  outcome: ReturnType<typeof legacyToolOutcome>,
+): string {
+  if (outcome === 'running' && display?.toolId === 'web_search' && display.target !== undefined) {
+    return display.target === 'Exa MCP'
+      ? ' → Exa MCP · No account'
+      : ' → Exa API · May use credits';
+  }
+  if (call.guidedSearch) return ' → Exa MCP · ' + call.guidedSearch;
+  if (call.networkNotSent) return ' → Request not sent';
+  if (call.keyedSearch === 'not-sent') return ' → Search not sent';
+  if (call.keyedSearch) {
+    if (outcome === 'unknown') return ' → Sent · May use credits';
+    return ' → Sent · ' + searchLabel(call.keyedSearch) + ' · May use credits';
+  }
+  if (display?.target === undefined) return call.pageExcerpt ? ' → Page excerpt' : '';
+  return ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
 }
 
 function legacyToolOutcome(call: ToolCallView): NonNullable<ToolCallView['outcome']> | 'running' {

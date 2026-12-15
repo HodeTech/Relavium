@@ -18,33 +18,53 @@ const retirementSchema = z
   })
   .strict();
 
-/** A live schema observation can restrict its exact approval only in the workspace that observed it. */
-export function mcpToolRetirements(
-  context: McpRegistrationContext,
-  approval: { readonly subject: string; readonly token: string },
-) {
-  const home = resolveHomeDir(context);
+type Approval = { readonly subject: string; readonly token: string };
+function retirement(home: string, approval: Approval, project: string | null) {
   const subject = {
     kind: 'attachment' as const,
-    subject: mcpDigest([
-      'mcp-tool-retirement-v1',
-      approval.subject,
-      approval.token,
-      mcpAttachmentProjectIdentity(context),
-    ]),
+    subject: mcpDigest(['mcp-tool-retirement-v1', approval.subject, approval.token, project]),
     schema: retirementSchema,
   };
   const digest = (revision: number, ids: readonly string[]) =>
     mcpDigest([subject.subject, revision, ids]);
-  const checked = (store: McpAuthorityDatabase | undefined) => {
+  const checked = (
+    store: McpAuthorityDatabase | undefined,
+    readMarker = (key: string) => readMcpAttachmentAnchor(home, key),
+  ) => {
     const current = store?.read(subject);
-    const marker = readMcpAttachmentAnchor(home, subject.subject);
+    const marker = readMarker(subject.subject);
     if (
       marker !== (current === undefined ? undefined : digest(current.revision, current.payload.ids))
     )
       throw new McpAuthorityDatabaseError('unavailable');
     return current;
   };
+  return { subject, digest, checked };
+}
+
+/** Read-only inspection in one bounded panel projection. */
+export function inspectMcpToolRetirements(
+  home: string,
+  approval: Approval,
+  project: string | null,
+  store: McpAuthorityDatabase | undefined,
+  readMarker: (key: string) => string | undefined,
+): readonly string[] {
+  return retirement(home, approval, project).checked(store, readMarker)?.payload.ids ?? [];
+}
+
+/** A live schema observation can restrict its exact approval only in the workspace that observed it. */
+export function mcpToolRetirements(
+  context: McpRegistrationContext,
+  approval: { readonly subject: string; readonly token: string },
+  heldClaim?: () => void,
+) {
+  const home = resolveHomeDir(context);
+  const { subject, digest, checked } = retirement(
+    home,
+    approval,
+    mcpAttachmentProjectIdentity(context),
+  );
   return {
     read(): readonly string[] {
       const result = withLocalMcpAuthority(home, false, (store) => ({ current: checked(store) }));
@@ -52,7 +72,8 @@ export function mcpToolRetirements(
     },
     record(affected: readonly string[], assertCurrent: () => void): void {
       if (affected.length === 0) return;
-      withMcpOperatorClaim(home, (verify) => {
+      const write = (verify: () => void) => {
+        verify();
         assertCurrent();
         const result = withLocalMcpAuthority(
           home,
@@ -74,7 +95,9 @@ export function mcpToolRetirements(
           true,
         );
         if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
-      });
+      };
+      if (heldClaim) write(heldClaim);
+      else withMcpOperatorClaim(home, write);
     },
   };
 }
@@ -88,11 +111,12 @@ export function reconcileMcpToolRetirements(
   assertCurrent: () => void,
 ): Set<string> {
   assertCurrent();
-  const observed = new Map(
-    discovery.identity.protocolVersion === approval.protocolVersion
-      ? mcpLiveToolProofs(server, discovery).map((tool) => [tool.id, tool])
-      : [],
-  );
+  const observed = new Map<string, McpAttachedTool | undefined>();
+  if (discovery.identity.protocolVersion === approval.protocolVersion) {
+    for (const tool of mcpLiveToolProofs(server, discovery)) {
+      observed.set(tool.id, observed.has(tool.id) ? undefined : tool);
+    }
+  }
   const affected = approval.tools.filter(({ id, name, schema }) => {
     const tool = observed.get(id);
     return tool?.name !== name || tool.schema !== schema;

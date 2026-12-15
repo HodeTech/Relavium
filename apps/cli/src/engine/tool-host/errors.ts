@@ -44,7 +44,11 @@ export class HostDeniedError extends ToolDispatchError {
 export class EgressCapabilityError extends HostCapabilityError {}
 
 /** The `egress` arm's deterministic denial — an SSRF range-block or a non-HTTPS / credentialed url (→ fatal `tool_denied`). */
-export class EgressDeniedError extends HostDeniedError {}
+export class EgressDeniedError extends HostDeniedError {
+  // The single-hop host never follows a redirect. Its URL and address
+  // checks run before the first connection.
+  override readonly refusedBeforeSend = true;
+}
 
 /** The `os` arm's transient failure — the platform clipboard/notify command was unavailable or errored. */
 export class OsCapabilityError extends HostCapabilityError {}

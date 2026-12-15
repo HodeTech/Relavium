@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { BUILTIN_TOOLS } from '@relavium/core';
 import type { Agent } from '@relavium/shared';
 
 import { AGENT_TOOLS_MAX } from '../history/agents-model.js';
+import { buildDefaultChatAgent } from './default-agent.js';
+import { governedToolIds, modeAdvertisement } from './chat-mode.js';
+import { pageDefinition, researchDefinition } from '../web/page-identity.js';
 import { boundAgentView } from './bound-agent-view.js';
 
 /**
@@ -23,6 +27,49 @@ const definition = (over: Partial<Agent> = {}): Agent => ({
 });
 
 describe('the tools the chat does not offer', () => {
+  it.each(['ask', 'auto', 'plan', 'accept-edits'] as const)(
+    'applies the same %s filter to declared grants and runtime network tools',
+    (mode) => {
+      const wiredTools = [
+        'http_request',
+        'web_search',
+        'write_file',
+        'run_command',
+        'read_file',
+        'mcp_call',
+      ];
+      const research = BUILTIN_TOOLS.map((tool) =>
+        tool.id === 'http_request'
+          ? pageDefinition({ ...tool }, true)
+          : tool.id === 'web_search'
+            ? researchDefinition({ ...tool })
+            : tool,
+      );
+      const builtIn = boundAgentView(buildDefaultChatAgent('claude-sonnet-4-6'), undefined, {
+        wiredTools,
+        advertise: modeAdvertisement(mode, governedToolIds(research), true),
+        networkTool: (id) => ['http_request', 'web_search', 'mcp_call'].includes(id),
+      });
+      expect(builtIn.runtimeNetwork?.tools).toEqual(
+        mode === 'plan'
+          ? ['http_request', 'web_search']
+          : ['http_request', 'web_search', 'mcp_call'],
+      );
+      const authored = boundAgentView(definition({ tools: wiredTools }), undefined, {
+        wiredTools,
+        advertise: modeAdvertisement(mode, governedToolIds(BUILTIN_TOOLS), true),
+      });
+      const plan = mode === 'plan';
+      expect(authored.toolOffer?.unwired).toEqual([
+        mode === 'auto' || plan,
+        plan,
+        plan,
+        plan,
+        false,
+        plan,
+      ]);
+    },
+  );
   it('says nothing when the host did not say: no marks, no counts', () => {
     expect(boundAgentView(definition(), undefined).toolOffer).toBeUndefined();
     expect(boundAgentView(definition(), undefined, {}).toolOffer).toBeUndefined();

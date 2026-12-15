@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Steps 1–5 passed local acceptance on `development`. Step 6 passed the integrated local checks and separate security reviews. For the subsequent provider and model redesign on `development`, see the [four implementation steps](mvp-9/implementation-log.md) and [rollout register](mvp-9/implementation-log.md#rollout-register). Production and performance qualifications remain in V7.
+- **Status**: Steps 1–6 and the four provider and model implementation steps merged into `main` in [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) on 2026-12-13 (`7d0c44f0e`). MVP-9 remains open for qualification and handover.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
@@ -9,7 +9,10 @@ of 2026-12-12 covers the remaining routing and catalog work across V1–V7.
 Revision 2 records the [disposition of all 16 review findings](mvp-9/provider-model-redesign.md#review-disposition).
 The [review checkpoint](#provider-and-model-design-review-2026-12-12)
 separates the original evidence from implementation and release gates.
-The [PR #106 correction record](mvp-9/pr-106-corrections.md) follows the original handoff.
+The [review corrections](mvp-9/pr-106-corrections.md) and [rollout register](mvp-9/implementation-log.md#rollout-register)
+distinguish merged behavior from test-only paths. Track the [six publication holds](mvp-9/qualification-2026-12-13.md#publisher-comparison),
+[remaining evidence](mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect)
+and [network MCP dependency](mvp-7/network-mcp.md) before closing V7.
 
 ## Outcome
 
@@ -114,6 +117,10 @@ needed for the new registry and durable history. The
 owns the approval and credential behavior.
 
 ### Readiness to start
+
+The following was the pre-implementation sequence. It was completed
+through [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+for the merged paths. For further activation use the [release gates](#decisions-and-release-gates).
 
 The [current roadmap](../current.md#next-work--the-cli-mvp) governs milestone
 order. MVP-5 closed through PR #104 and MVP-6 merged through PR #105. The MVP-6
@@ -342,7 +349,7 @@ and the separate platform evidence above.
 
 Step 2 continues with the authoring, history and session identity migration.
 The MCP architecture was accepted independently in `dda07d065`. MVP-7/D90
-still gates built-in network activation.
+still gated built-in network activation at that checkpoint. See the later [development validation decision](../../decisions/0224-review-built-in-web-requests-at-use.md).
 
 #### Provider identity readers checkpoint — 2026-12-07
 
@@ -1174,11 +1181,11 @@ qualification and open restrictions before marking the milestone complete.
 
 ## Decisions and release gates
 
-The [MVP-7 network MCP proposal](mvp-7/network-mcp.md) takes up the remaining
-MVP-A21 attachment, execution and unattended permission work. Include
-[Auto execution without prompts](mvp-7/qualification.md#auto-interruption-test)
-for the approved tools. The D90 review remains open. The integrated
-evidence returns to V6 and V7 here.
+The [MVP-7 network work](mvp-7/network-mcp.md) covers MVP-A21
+attachment, execution, withdrawal and [Auto execution without prompts](mvp-7/qualification.md#auto-interruption-test).
+The [controlled results](mvp-7/results.md#activation-and-handover)
+return to V6 and V7. The [D90 decision](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+still requires production qualification. [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md) permits maintainer validation in the ordinary interactive development build.
 
 The agreed scope is the maintainer's direction. The following technical
 policies govern the staged implementation. The current runtime retains its
@@ -1189,7 +1196,7 @@ existing behavior until the corresponding cutover is qualified.
 | Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accepted 2026-12-06. Qualify the provider registry, route authorization and migration before runtime cutover. Header custody remains subject to ADR-0108. |
 | Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accepted 2026-12-06. The ADR records refresh, the offline floor, operator authority and partial supersession. Verify trust, install and egress requirements before V4 changes catalog authority. Production origin, custody and live publisher qualification are V7 gates. |
 | Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accepted 2026-12-06. Prove unknown-price and credit-cap behavior, safe repricing, and historical provenance before the money cutover. |
-| MCP management and built-in network access | [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) was accepted on 2026-12-07 and owns the management and typed config writer for [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home). The scoped attachment and separate unattended decision are the conditional floor. The [MVP-7/D90 review](../current.md#wave-gating-decisions) must close before the built-in chat agent gains network MCP authority. |
+| MCP management and built-in network access | [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) was accepted on 2026-12-07 and owns the management and typed config writer for [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home). The scoped attachment and separate unattended decision are the conditional floor. The [MVP-7/D90 checks](../current.md#wave-gating-decisions) govern production. [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md) permits scoped network MCP validation in the standard interactive development build. |
 | Evidence of current price defects | Exercise the custom-route estimate locally, including a collision, and verify the DeepSeek multiplier against eligible original evidence. Close both within V1/V5 with fixtures and compare the first catalog seed against an explicit list of approved corrections. |
 | Public operations | HodeTech selects a stable domain and publisher owners, confirms host access and retention, proves signer compatibility and chooses the licensed source policy before stable publication. The staging trial can use offline test roots and fixture data while those dependencies are resolved. |
 | Vendor-specific launch gates | Verify Evren's live account model list, terms, native credit policy and outcome-unknown behavior. Record an actual listing review before enabling it in the public catalog. Prove the general credit and recovery flow in MVP-9 with controlled fixtures even if any particular provider remains unqualified. |

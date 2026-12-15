@@ -2,6 +2,67 @@
 
 [MVP-9](../mvp-9.md) · [Plan and acceptance gates](provider-model-redesign.md#implementation-and-review-plan) · [Reproduction inputs](provider-model-evidence.md)
 
+## PR #106 merge checkpoint (2026-12-13)
+
+[PR #106](https://github.com/HodeTech/Relavium/pull/106) merged `development`
+into `main` at 01:43:58 UTC on 2026-12-13. The [merge commit](https://github.com/HodeTech/Relavium/commit/7d0c44f0e227be43b30897087de27df1222cf83f)
+`7d0c44f0e` has parents `ee5514136` (PR #105) and `b9cd41a5f` (final PR head).
+The head and merge have the same Git tree, `a0e4b2128`. The 368 commits
+changed 875 files. This closes the implementation and review of the
+submitted changes. MVP-9 production qualification remains open.
+
+### Completed in the merge
+
+- [x] Land the [provider and model lifecycle](../../../reference/cli/provider-and-model-management.md)
+  in Home, chat and the shell. Connect an account, select and explain an
+  exact deployment, preserve the choice through resume and review checks.
+- [x] Merge the [four redesign steps](#document-review--2026-12-12),
+  [review corrections](pr-106-corrections.md) and [qualification follow-up](qualification-2026-12-13.md#follow-up-verification).
+  These include account-aware discovery, ordered route selection, spending
+  and recovery, qualified draft preparation and delegated attempt accounting.
+- [x] Include the public directory, bundled setup choices, signed catalog
+  verification and offline recovery exercises. The [publisher check](catalog-delivery.md#first-joint-change--reproducible-comparison)
+  belongs to a separate repository and revision.
+- [x] Merge [MCP management](../mvp-9.md#step-6-mcp-implementation-and-review--2026-12-07),
+  including credential binding, discovery, selected local stdio tools,
+  consent, cancellation and withdrawal. Network use by the built-in agent
+  still depends on [MVP-7](../mvp-7/network-mcp.md).
+- [x] Record the [MVP-7 plan](../mvp-7.md), ADR-0215 and ADR-0216.
+  The final commit changed documentation only. Search, page reading and
+  built-in network MCP remain inactive.
+
+### Verification at the merge
+
+| Revision | Verified result |
+|---|---|
+| Final PR head `b9cd41a5f` | [CI run 49046595153](https://github.com/HodeTech/Relavium/actions/runs/49046595153) passed all 30 jobs, including all six filesystem and secrets shards, workspace checks, targeted Node 22 compatibility, the engine coverage job and four installed CLI environments. |
+| PR checks | 31 successful checks including [SonarCloud](https://github.com/HodeTech/Relavium/runs/150867001383). CodeRabbit and Sourcery skipped their reviews. The earlier failures in the PR description and [correction log](pr-106-corrections.md#merge-conditions) refer to older commits. |
+| Merge `7d0c44f0e` | [CI run 49052661724](https://github.com/HodeTech/Relavium/actions/runs/49052661724) started separately on `main`. It was still running when this checkpoint was recorded. |
+
+The SonarCloud quality gate passed with 511 new issues, zero accepted
+issues, zero security hotspots, 1.3% duplication and 0.0% reported coverage
+on new code. The [engine coverage job](https://github.com/HodeTech/Relavium/actions/runs/49046595153/job/150866396646)
+enforces line and branch coverage for LLM and MCP and measures core.
+Its scope differs from SonarCloud's new-code metric. Review the findings
+and coverage reporting separately. The green checks do not certify the
+full Node matrix or interactive platform behavior.
+
+### Work after the merge
+
+1. Start [MVP-7 unit 0](../mvp-7.md#delivery-order) against this baseline.
+   Check the network policy and review the integrated Web and MCP path
+   before enabling it.
+2. In parallel, address the [six catalog holds](qualification-2026-12-13.md#publisher-comparison)
+   and [remaining qualification evidence](qualification-2026-12-13.md#remaining-evidence-to-collect).
+   Keep official Responses in the offline pilot, retain compatible writers
+   and follow the [rollout register](#rollout-register) for each consumer.
+   Finish the [release evidence](provider-model-journeys.md#release-evidence)
+   and V7 handover before closing MVP-9.
+3. [MVP-10](../../current.md#next-work--the-cli-mvp) owns the release
+   decision and npm publication. The merge did not publish v0.2.0.
+
+## Implementation record before merge
+
 The original handoff ends at `a14124625`. The [PR #106 correction record](pr-106-corrections.md)
 tracks subsequent changes, their verification and the remaining external checks.
 The [2026-12-13 qualification record](qualification-2026-12-13.md) follows
@@ -479,7 +540,7 @@ closed both of its findings. These are local acceptance results.
 ## Rollout register
 
 Read this table alongside the [nine increments](provider-model-redesign.md#implementation-and-review-plan).
-An active entry describes behavior on `development`. A gate names the
+An active entry describes behavior merged in PR #106. A gate names the
 evidence required to widen it. No comparison performs a second live send.
 
 | Family or consumer | Active behavior and local evidence | Boundary for the next activation |
@@ -694,3 +755,16 @@ Distinguish recorded fixtures from operator or production evidence.
 Report material discrepancies with their impact, source location and a
 reproducible check. Identify which claims the available evidence supports.
 ```
+
+## MVP-7 return to V6 and V7 · 2026-12-14
+
+The [controlled results](../mvp-7/results.md#activation-and-handover)
+exercise the built-in agent with an explicit network tool set, its
+separate Auto subset and a selected guided route. The [combined task](../mvp-7/results.md#combined-auto-exercise)
+covers Home and standalone chat in both renderers with an installed
+SDK and controlled connections. Registration alone still conveys no
+permission.
+
+V6 retains the operator and real-terminal trial, the installed transport
+matrix and two-process withdrawal. V7 retains service and native platform
+qualification, recovery, catalog and release evidence. The [standard development build](../mvp-7/results.md#activation-and-handover) now enables supported profiles for maintainer validation. Production requires the independent gates. Local stdio is unchanged.

@@ -6,7 +6,7 @@ import {
   type ToolPolicyClass,
 } from '@relavium/core';
 
-import { stripTerminalControls } from '@relavium/shared';
+import { canonicalJson, stripTerminalControls } from '@relavium/shared';
 
 import type { DiscoveredTool } from './connection.js';
 import { McpHostUnavailableError } from './errors.js';
@@ -316,6 +316,7 @@ const MAX_SCHEMA_WALK_DEPTH = 128;
  * valid LLM tool id (e.g. an unsafe `serverId`, or an over-length id) so the caller drops the tool.
  */
 export function namespacedId(serverId: string, toolName: string): string | undefined {
+  if (toolName.length > MAX_TOOL_NAME_LENGTH) return undefined;
   const id = `mcp_${serverId}_${toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
   if (id.length > MAX_TOOL_NAME_LENGTH || !LLM_TOOL_NAME.test(id)) {
     return undefined;
@@ -412,6 +413,13 @@ function admitTool(
   const safeSchema = scanned.schema;
   if (!isPlainRecord(safeSchema)) {
     return skipWith('inputSchema must be a JSON object');
+  }
+  // Discovery proofs use the original schema, including annotations. Apply
+  // their canonical form here, before this tool can claim a namespaced id.
+  try {
+    canonicalJson(tool.inputSchema);
+  } catch {
+    return skipWith('inputSchema has no canonical representation');
   }
   const compiled = compileJsonSchemaToZod(safeSchema);
   if (!compiled.ok) {

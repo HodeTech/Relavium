@@ -7,6 +7,7 @@ import stringWidth from 'string-width';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolApprovalRequest, ToolPreview } from '@relavium/core';
 import { OwnedTtyInput, OwnedTtyOutput, PlainTtyOutput } from '../../test-support.js';
+import { httpDisclosure } from '../../chat/http-review.js';
 import { createChatStore } from './chat-store.js';
 import { ChatApp } from './chat-ink.js';
 import { RootApp } from './home-app.js';
@@ -828,6 +829,170 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       const narrow = cardFrames(f, mark).filter((frame) => frame.includes('Target shortened'));
       expect(narrow[0]).toContain('Allow is locked until you inspect the change');
       for (const frame of narrow) expect(frame).not.toContain('[Ctrl+Y] Allow');
+    });
+
+    it.each([
+      { alternate: true, color: false, columns: 80, rows: 24 },
+      { alternate: false, color: true, columns: 100, rows: 30 },
+    ])(
+      'keeps an HTTP approval locked until the request has been displayed and never offers a session grant ($columns×$rows)',
+      async ({ alternate, color, columns, rows }) => {
+        const f = fixture(host, alternate, color);
+        await f.ready();
+        f.resize(79, 23);
+        const url = 'https://docs.example:9443/guide?q=%C4%B0zmir';
+        const privateReview = httpDisclosure(
+          { url, method: 'POST', body: 'check body' + 'x'.repeat(columns === 80 ? 840 : 2100) },
+          { url },
+          'primary anthropic/model',
+        );
+        const answer = f.store.requestApproval(
+          { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+          false,
+          undefined,
+          {
+            callId: 'http1',
+            preview: { kind: 'operation', target: 'docs.example', fields: [] },
+            privateReview,
+          },
+        );
+        await vi.waitFor(() => expect(f.lastFrameWith('Terminal too small')).toContain('Ctrl+N'));
+        f.input.push(CTRL_Y);
+        await settle();
+        expect(f.store.getSnapshot().approval?.request.toolId).toBe('http_request');
+        expect(f.store.getSnapshot().review?.inspected).toEqual([]);
+        f.resize(columns, rows);
+        await vi.waitFor(() =>
+          expect(f.lastFrameWith('Esc stops the turn')).toContain('full view'),
+        );
+        const card = f.lastFrameWith('Esc stops the turn');
+        expect(card).toContain('POST docs.example:9443');
+        expect(card).toContain('primary anthropic/model');
+        expect(card).not.toContain('Ctrl+G');
+        f.input.push(CTRL_Y);
+        await settle();
+        expect(f.store.getSnapshot().approval?.request.toolId).toBe('http_request');
+        f.input.push('v');
+        await vi.waitFor(() =>
+          expect(f.rawFrameWith('Full view')).toContain('Read the whole request'),
+        );
+        await settle();
+        for (let i = 0; i < (columns === 80 ? 1 : 4) && !f.lastFrameWith('[Ctrl+Y] Allow'); i++) {
+          f.input.push('\x1b[6~');
+          await settle();
+        }
+        await vi.waitFor(() =>
+          expect(f.lastFrameWith('[Ctrl+Y] Allow')).toContain('No saved credentials'),
+        );
+        expect(f.lastFrameWith('[Ctrl+Y] Allow')).not.toContain('Ctrl+G');
+        f.input.push(CTRL_Y);
+        expect(await answer).toMatchObject({ outcome: 'approve' });
+        expect(f.store.getSnapshot().review).toBeUndefined();
+      },
+    );
+
+    it('keeps the port, recipient count and remote effect visible on later HTTP pages', async () => {
+      const f = fixture(host, true, false);
+      await f.ready();
+      const url =
+        'https://longsubdomain-name-with-a-lot-of-words-in-its-long-label.docs.example:8443/path';
+      const privateReview = httpDisclosure(
+        { url, method: 'POST', body: 'abc de'.repeat(160) },
+        { url },
+        'primary anthropic/model, fallback 1 openai/model',
+        2,
+      );
+      const answer = f.store.requestApproval(
+        { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+        false,
+        undefined,
+        {
+          callId: 'long-url',
+          preview: { kind: 'operation', target: 'docs.example', fields: [] },
+          privateReview,
+        },
+      );
+      await vi.waitFor(() => expect(f.lastFrameWith('Esc stops the turn')).toContain('2 models'));
+      f.input.push('v');
+      await vi.waitFor(() => expect(f.store.getSnapshot().review?.screen).toBe('full'));
+      await settle();
+      for (let i = 0; i < 5 && !f.rawFrameWith('[Ctrl+Y] Allow'); i++) {
+        f.input.push('\x1b[6~');
+        await settle();
+      }
+      const frame = f.rawFrameWith('[Ctrl+Y] Allow') ?? '';
+      expect(frame).toContain('2 models');
+      expect(frame).toContain('8443');
+      expect(frame).toContain('May change remote data');
+      expect(frame).toContain('Allow once');
+      const snap = f.store.getSnapshot();
+      const review = snap.review;
+      if (!review) throw new Error('Missing HTTP review');
+      const searchHit = reviewScreen(
+        { ...snap, review: { ...review, cursor: { line: 0, offset: 29 } } },
+        { cols: 80, rows: 24 },
+        false,
+      );
+      expect(searchHit.chrome?.header.join(' ')).toContain('POST');
+      f.input.push(CTRL_N);
+      await answer;
+    });
+
+    it('preserves soft-wrap spaces in otherwise identical HTTP approvals', async () => {
+      const f = fixture(host, true, false);
+      await f.ready();
+      const url = 'https://docs.example/guide';
+      const frames: string[] = [];
+      for (const space of ['', ' ']) {
+        const body =
+          'abc de'.repeat(121) +
+          'XX' +
+          space +
+          '界' +
+          'abc de'.repeat(11) +
+          'abcd' +
+          (space ? '' : ' ') +
+          '界END';
+        const privateReview = httpDisclosure(
+          { url, method: 'POST', body },
+          { url },
+          'primary anthropic/"model"',
+        );
+        const answer = f.store.requestApproval(
+          { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+          false,
+          undefined,
+          {
+            callId: 'http' + String(space.length),
+            preview: { kind: 'operation', target: 'docs.example', fields: [] },
+            privateReview,
+          },
+          undefined,
+          { why: 'mode_ask', onShown: () => undefined },
+        );
+        await settle();
+        f.input.push('v');
+        await vi.waitFor(() => expect(f.store.getSnapshot().review?.screen).toBe('full'));
+        await settle();
+        f.input.push('\x1b[6~');
+        await vi.waitFor(() => {
+          const review = f.store.getSnapshot().review;
+          expect(review && reviewInspected(review)).toBe(true);
+        });
+        await settle();
+        const lines =
+          f
+            .rawFrameWith('[Ctrl+Y] Allow')
+            ?.split('\n')
+            .filter((line) => line.includes('Body'))
+            .join('\n') ?? '';
+        expect(lines).toContain('END');
+        frames.push(lines);
+        f.input.push(CTRL_N);
+        await answer;
+        await settle();
+      }
+      expect(frames[0]).not.toBe(frames[1]);
     });
 
     it('offers Allow again once the whole target has been read in the full view', async () => {
@@ -1981,6 +2146,78 @@ describe.each(['chat', 'home'] as const)('approval guard on the real host %s (E1
     await pause(60); // the frame is flushed and acknowledged
     return { answered: () => answered };
   };
+
+  it.each(
+    [CTRL_Y, '\x1b[121;5u'].flatMap((key) =>
+      (['before', 'dwell', 'denial', 'search'] as const).map((when) => ({ key, when })),
+    ),
+  )(
+    'keeps a refused network chord visibly locked through repeats ($key, $when)',
+    async ({ key, when }) => {
+      fakeClock();
+      try {
+        const f = fixture(host, true, false, undefined, {}, DEFAULT_APPROVAL_GUARD);
+        await f.ready();
+        let start = performance.now();
+        if (when === 'before') {
+          await press(f, key);
+          vi.advanceTimersByTime(250);
+        }
+        const url = 'https://docs.example/read';
+        const pending = f.store.requestApproval(
+          { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+          false,
+          undefined,
+          {
+            callId: 'repeat',
+            preview: { kind: 'operation', target: 'docs.example', fields: [] },
+            privateReview: httpDisclosure(
+              { url, method: 'POST', body: 'save' },
+              { url },
+              'primary anthropic/model',
+            ),
+          },
+        );
+        await vi.waitFor(() => expect(f.text()).toContain('Allow once'));
+        await pause(60);
+        if (when === 'denial' || when === 'search') {
+          if (when === 'search') {
+            await press(f, 'v');
+            await pause(65);
+          }
+          await press(f, when === 'search' ? '/' : CTRL_R);
+          await pause(65);
+          const active = f.store.getSnapshot().review;
+          expect(when === 'search' ? active?.searching : active?.denial !== undefined).toBe(true);
+          start = performance.now();
+          await press(f, key);
+          vi.advanceTimersByTime(80);
+          await press(f, '\x1b');
+          await pause(100);
+          expect(f.store.getSnapshot().review?.denial).toBeUndefined();
+          expect(f.store.getSnapshot().review?.searching).toBe(false);
+        } else if (when === 'dwell') await press(f, key);
+        const held = f.store.answerLock.read();
+        vi.advanceTimersByTime(when === 'dwell' ? 650 : 1700 - (performance.now() - start));
+        await press(f, key);
+        await pause(60);
+        expect(f.store.getSnapshot().approval).toBeDefined();
+        expect(held).toBe(true);
+        expect(f.text()).toContain('(wait)');
+        expect(f.text()).toContain('Release the keys');
+        vi.advanceTimersByTime(1500);
+        f.store.answerLock.sync();
+        expect(f.store.answerLock.read()).toBe(true);
+        vi.advanceTimersByTime(600);
+        f.store.answerLock.sync();
+        expect(f.store.answerLock.read()).toBe(false);
+        await press(f, key);
+        expect(await pending).toMatchObject({ outcome: 'approve', scope: 'once' });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('refuses Ctrl+Y and Ctrl+G pressed while the card appears and under a key repeat; answers a deliberate Ctrl+Y', async () => {
     fakeClock();

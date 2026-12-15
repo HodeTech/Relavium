@@ -297,9 +297,14 @@ test('secrets workload corrections retain independent complete-count and reader-
     // Seventeen interruption-disclosure and five denial-printer cases extend 143; MVP-4's chat `/permissions` cases and the chat-mode wiring take it to 171; MVP-8 step 3's /workflows case takes it to 172; MVP-8 step 5 and its follow-ups (the /agent, /agents, /import and /pricing entries and the typed-word rule) take it to 185; MVP-6's delegation, activity and authoring cases take it to 201.
     // PR #106 adds five provider-selection and restored-chat cases.
     // MVP-9 adds account changes during both teardown and construction of the replacement chat.
-    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 212],
-    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 212],
-    ['startup-live-config-observation', 'apps/cli/src/commands/chat-starting-mode.test.ts', 23],
+    // MVP-7 adds ten chat cases and two standalone starting-mode cases.
+    // PR #107 adds the mode-filtered agent view and two session-only MCP export cases.
+    ['export-title-ascii-normalization', 'packages/core/src/export/serializer.test.ts', 38],
+    ['export-session-identity-fallback', 'packages/core/src/export/serializer.test.ts', 38],
+    ['export-odd-session-id-bound', 'packages/core/src/export/serializer.test.ts', 38],
+    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 223],
+    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 223],
+    ['startup-live-config-observation', 'apps/cli/src/commands/chat-starting-mode.test.ts', 25],
   ]) {
     const control = secretsControls.find((entry) => entry.id === id);
     assert.ok(control, `${id}: missing control`);
@@ -313,7 +318,7 @@ test('secrets workload corrections retain independent complete-count and reader-
         'apps/cli/src/commands/chat-starting-mode.test.ts',
         'apps/cli/src/home/starting-mode.test.ts',
       ],
-      37,
+      39,
     ],
     [
       'diagnostic-residual-scrub',
@@ -375,7 +380,7 @@ test('secrets workload corrections retain independent complete-count and reader-
       'core-summary-escape-view',
       'core-summary-pem-markers',
     ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 234]),
-    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 132],
+    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 136],
     ...[
       'diagnostic-joined-before-masking',
       'diagnostic-joined-original-boundary',

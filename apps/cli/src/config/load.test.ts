@@ -291,6 +291,52 @@ describe('loadResolvedConfig', () => {
     }
   });
 
+  it('reads chat HTTP policy only from the selected global layer', () => {
+    const configPath = join(home, 'explicit.toml');
+    writeFileSync(configPath, '[chat_http]\nallowed_domains = ["Docs.Example.", "docs.example"]\n');
+    const { globalConfig, config } = loadResolvedConfig({ cwd: project, home, configPath });
+    expect(globalConfig?.chat_http?.allowed_domains).toEqual(['docs.example']);
+    expect(config).not.toHaveProperty('chat_http');
+  });
+  it.each(['project.toml', 'workspace.toml'])(
+    'explains how to remove even an empty HTTP table from %s',
+    (file) => {
+      const dir = join(project, '.relavium');
+      mkdirSync(dir);
+      const path = join(dir, file);
+      writeFileSync(path, '[chat_http]\n');
+      expect(() => loadResolvedConfig({ cwd: project, home })).toThrow(
+        'Remove the entire [chat_http] table',
+      );
+      writeFileSync(path, '');
+      expect(loadResolvedConfig({ cwd: project, home }).globalConfig).toBeUndefined();
+    },
+  );
+  it.each(['config.toml', 'project.toml', 'workspace.toml'])(
+    'keeps HTTP diagnostics fixed and path free for %s',
+    (file) => {
+      const dir = join(file === 'config.toml' ? home : project, '.relavium');
+      mkdirSync(dir);
+      writeFileSync(
+        join(dir, file),
+        file === 'config.toml'
+          ? '[chat_http]\nprivate_marker = ["bad"]'
+          : '[chat_http]\nallowed_domains = ["private-marker.example"]',
+      );
+      try {
+        loadResolvedConfig({ cwd: project, home });
+        expect.fail('must refuse the invalid operator setting');
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+        expect(error.code).toBe('config_error');
+        expect(error.filePath).toBe('');
+        expect(error.message).toContain('[chat_http].allowed_domains');
+        expect(error.message).not.toContain(dir);
+        expect(error.message).not.toContain('private');
+      }
+    },
+  );
+
   it('honors --config as the global layer override', () => {
     const explicit = join(home, 'custom.toml');
     writeFileSync(explicit, '[preferences]\ndefault_model = "explicit-model"\n');

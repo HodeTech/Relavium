@@ -21,7 +21,7 @@ import { discoverInstructions } from '../instructions/discover.js';
 import { InstructionLedger } from '../instructions/ledger.js';
 import { ChatNotes } from '../notes/port.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
-import { selectChatDriver } from '../render/tui/chat-ink.js';
+import { selectChatDriver } from './chat-driver.js';
 import { projectInstructionCard } from '../render/tui/instruction-consent-card.js';
 import { APPROVAL_SETTLE_MS } from '../render/tui/tool-review-model.js';
 import { captureIo } from '../test-support.js';

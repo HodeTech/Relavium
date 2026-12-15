@@ -231,6 +231,7 @@ export function makeChatModeEnv(opts: MakeChatModeEnvOptions): ChatModeEnv {
 export interface ChatModePolicyOptions {
   /** See {@link TurnPolicyDeps.ignoreStandingGrants}: one host-owned delivery turn ignores standing grants. */
   readonly ignoreStandingGrants?: boolean;
+  readonly automaticDelivery?: boolean;
 }
 
 export function applyChatMode(
@@ -290,9 +291,10 @@ export function applyChatMode(
     ...(env.onAutoLost === undefined ? {} : { onAutoLost: env.onAutoLost }),
     canAsk: interactive, // no TTY / no approver ⇒ the governed tools are hidden, as in plan
     ...(unattended ? { unattendedAuto: true } : {}),
+    ...(options?.automaticDelivery === true ? { automaticDelivery: true } : {}),
     ...(options?.ignoreStandingGrants === true ? { ignoreStandingGrants: true } : {}),
   });
   if (selection !== undefined && policy.confirm !== undefined)
-    bindStartingModePolicy(policy.confirm, selection);
+    bindStartingModePolicy(policy.confirm, selection, options?.automaticDelivery);
   env.session.setTurnPolicy({ ...policy, hostLabel: mode, canAnswer: interactive });
 }

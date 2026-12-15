@@ -373,3 +373,12 @@ exception and the reviewer's new domain.
 ## MCP management amendment — 2026-12-07
 
 [ADR-0193](0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate) defines the conditional floor for newly attached network MCP tools on the built-in chat agent. The existing risk acceptance still governs current grants and cannot provide the future server-specific unattended decision. Before enabling the new capability, apply the accepted MVP-7/D90 policy and update the versioned risk disclosure. The one-shot MCP restriction remains in force.
+
+## MVP-7 amendment — 2026-12-13
+
+[ADR-0217](0217-bind-chat-network-access-to-the-reviewed-request.md) excludes newly usable authored HTTP from Auto and new Web and built-in network MCP grants from one-shot operation. Profile qualification remains separate.
+
+> MVP-12 scope note · 2026-12-15. [ADR-0222](0222-inspect-delegated-work-and-recover-without-replay.md)
+> narrows the planned [reuse of a live worker result](../roadmap/phases/mvp-12/recovery.md#4d--reuse-a-result-deliberately)
+> to at most Ask for the turn initiated by that message. Plan remains Plan.
+> Standing grants cannot replace the fresh decision. This does not change the current build.

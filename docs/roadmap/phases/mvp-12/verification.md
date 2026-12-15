@@ -1,0 +1,102 @@
+# MVP-12 units 0 and 11 — Evidence and acceptance
+
+> Planned · 2026-12-14 · [Phase plan](../mvp-12.md) · [Source register](findings.md) · [D64](../../current.md#next-work--the-cli-mvp)
+
+The planning checks below establish a starting point. No proposed feature has passed acceptance. Keep four kinds of evidence separate throughout the phase. Source and tests describe code. Controlled interaction shows how it behaves. Platform trials show what reached the terminal. Participant sessions show what people understood.
+
+## Unit 0 · Capture before changing behaviour
+
+1. **Name the build.** Record the development revision, actual workspace changes, installed CLI identity, Node and pnpm versions, OS, architecture, emulator, renderer, colour support, font settings, profile, dimensions and input device. Record which MVP-7 and MVP-9 paths are available and which require controlled services. Repeat at handover. Reproduce against the latest integrated revision before calling a finding current.
+2. **Inventory the paths.** Join the command registry and host placements to the [surface matrix](../../../../apps/cli/src/render/tui/surface-matrix/product-surfaces.ts). Enumerate non-command states from [unit 1e](visual-system.md), including automatic first run and the first question. Give each exception a reason and a test. Count registered, covered, intentionally unavailable, unclassified and stale rows by host. Require zero unclassified and stale rows at close.
+3. **Prepare disposable data.** Use a new home and project per case. Include a second project, a keyless account, a fake environment key, an in-memory provider and local controlled MCP and Web fixtures. Isolate the stores. Seed an unresolved instruction decision, an expired grant, a parked text gate and a completed run. Include an unreadable store and a second process changing a decision. Use deliberately synthetic data throughout.
+4. **Make evidence reproducible.** Use fixed clocks, IDs, inputs and service scripts. Capture sanitized terminal rows, cell attributes, focus, selected identity, logical anchor, input owner, changes to local state, model invocation count, process starts, approvals and receiver counts. Keep a volatile comparator for the exact synthetic payload. Retain only lengths, booleans, safe IDs and comparison outcomes. Never save user prompts, responses, private paths, credentials, real project data or query logs.
+5. **Record the baseline before changing expectations.** Name a failing observation, smallest reproduction, expected product effect and owning unit. Include a contrary example that must continue working. A wrong premise needs a passing counterexample and a decision about the residual UX issue. A stale snapshot alone cannot justify a change in access.
+6. **Set the first implementation boundary.** Land one fixture for a dim decision key, one for draft or queue loss, one for scrolling during a card and one for an unanswered parked text gate. Add the paired write fixture from [4A](recovery.md). Change the affected owner and its regression together. Keep unrelated suites green. Rebaseline visible text only after key, focus, timing and authority assertions pass.
+
+### Planning checks on 2026-12-14
+
+Independent readings used `e30679342`, followed by `24a69a9cf` for the registry check. Concurrent changes to Web continued. The combined focused run below began and ended at `150d824e7` on macOS arm64, Node 22.23.1 and pnpm 9.12.3. It passed **2,316 tests in 64 files**. The revision identifies the baseline for this run. Subsequent in-progress Web edits, including restart messaging, need their own checks at handover. CLI contributed 2,154 in 60 files, core 160 in three and database two in one. The CLI's two TypeScript checks passed. Earlier overlapping runs are excluded from the total.
+
+```bash
+pnpm --dir apps/cli exec vitest run --maxWorkers=2 \
+  src/web/ src/popups/web-access-session.test.ts src/popups/permissions- \
+  src/popups/operator-settings-session.test.ts src/popups/mcp-registration-editor.test.ts \
+  src/mcp/management-view.test.ts src/mcp/registration-review.test.ts \
+  src/commands/mcp-management.test.ts src/mcp/network-permission.test.ts \
+  src/mcp/attached-client.test.ts src/popups/settings-hosts.test.tsx \
+  src/home/keyless-journey.test.ts src/home/provider-setup.test.ts \
+  src/popups/help-popup.test.ts src/popups/home-help-popup.test.ts \
+  src/render/tui/run-card- src/render/tui/question-card src/render/tui/tool-review-card \
+  src/render/tui/chat-status-drawn-rows.test.tsx src/render/tui/chat-grid-chrome.test.tsx \
+  src/render/tui/chat-live-region-budget.test.tsx src/render/tui/interrupt-keymap.test.ts \
+  src/render/tui/interrupt-wiring.test.tsx src/render/tui/markdown-text-selection.test.tsx \
+  src/render/tui/tool-groups.test.tsx src/render/tui/native-prompt-guards.test.ts \
+  src/render/tui/native-prompt-field-characters.test.ts src/render/tui/chat-keys.test.ts \
+  src/delegation/host.test.ts src/delegation/catalog.test.ts src/delegation/session.test.ts \
+  src/commands/chat-delegation-delivery.test.ts src/chat/session-activity.test.ts \
+  src/chat/inline-activity.test.ts src/home/hosted-activity.test.ts \
+  src/home/activity-history.test.ts src/popups/activity-text.test.ts \
+  src/engine/tool-host/fs-prepared.test.ts src/engine/tool-host/fs-mvp3.test.ts
+pnpm --dir packages/core exec vitest run --maxWorkers=2 \
+  src/engine/session-interruption.test.ts src/engine/session-receipts.test.ts \
+  src/engine/turn-receipts.test.ts
+pnpm --dir packages/db exec vitest run --maxWorkers=1 src/session-activity.test.ts
+pnpm --dir apps/cli run typecheck
+```
+
+The [file probes](recovery.md#baseline-checks) reproduce one path to a terminal error. The [provider observations](../../../analysis/account-free-search-2026-12-14.md) describe separate public calls under limited conditions. Neither test infers what reached a real user's next request. This run did not perform full repository CI, accessibility trials, a participant study, production qualification or a three-service failover. A passing baseline may deliberately pin an interaction this phase changes.
+
+## Repeatable integration journeys
+
+Run the following against a built CLI and the two chat hosts where applicable. Repeat critical operations on cancellation, loss of focus, resize, stale data, restart and denied permission. Exercise each changed authority owner with scripted outcomes at the actual operation boundary. Record the count on the receiver side even for negative tests.
+
+| Case | Starting point and actions | Exit evidence |
+|---|---|---|
+| Q01 · First entry | Fresh home, no provider. Run the local sample, vary the name and number independently, return, try setup, cancel, reopen and complete a controlled connection. Repeat with unavailable history and a found but unapproved key. | Different sample outputs from the real engine. Zero sample credentials, model calls, server starts or network requests. Correct source, skip and retry claims. |
+| Q02 · Unsent work | Compose mixed-width text with a paste and attachment. Queue two entries during a turn. Interrupt once. Inspect the paused queue, return, explicitly discard one item and review exit. Repeat on Home, idle, busy and under a picker. | Ordered text and chips retained until the chosen loss. Correct cursor, hints, focus, count and guard. No phantom send, duplicate entry, accidental exit or new disk copy of an unsent draft. |
+| Q03 · Decisions | Open each decision family. Page through prior messages, inspect full evidence, resize, return, try an early answer, deny and then confirm one fresh eligible action. Run parallel text and secret gates. | No answer during navigation. A visible unlocked action is required. One matching decision only. The secret path remains with its existing owner. Timeout and changed gate invalidate the old input. |
+| Q04 · Nine workers | Launch nine in batches under the configured concurrency limit. Add a child and grandchild, an unanswered question, two equal labels, a failure and a revised result. Scroll up during delivery. | One routine launch summary for nine direct workers, one transient dock, all exceptional outcomes reachable. Exact ancestry, assignment, model, effort, recipient, revision and omission reasons. No implied delivery from completion. |
+| Q05 · Report | Read and write ignored and visible siblings with an absent parent. Exercise correction, exhausted allowance, refusal, known publication then later failure and uncertain effect. Resume and inspect the next controlled request. | [Unit 4](recovery.md) matrix agrees across target pairs, durable records, Activity, payload and effect journal. At most one publication per authorized intent. Zero automatic report moves or worker replays. |
+| Q06 · Reuse | Choose a settled live report, inspect clipping, remove it, attach again, change recipient, then repeat with a fresh review and explicit send. Compare with journal-only history. | Zero sends on inspection. A changed recipient invalidates the chip. One reviewed frame reaches the intended recipient. Effective mode and budget stay visible. A historical row grants nothing. |
+| Q07 · Access | From a draft reach Web from Settings, inspect Search, page origins, device allowance and availability. Change a project selection. Return through Permissions and withdraw it from another host. | Same factual scope and reason in every view. No traffic on navigation. No implicit second recipient or paid recovery. A withdrawn selection cannot act. Draft and anchor survive. Run [MVP-7 qualification](../mvp-7/qualification.md) separately. |
+| Q08 · Servers | Register two sources with conflicting names. Resolve one, test 12 tools, reopen offline, inspect filters, attach two, allow one where eligible, change a descriptor, withdraw, disable and remove. Include a local program and consent withdrawal. | [Unit 8](mcp.md) proof of zero side effects on browse, no stale grant and exact cleanup. A failed refresh cannot refresh the expiry. One unrelated server still works. |
+| Q09 · Return | Pick a recent chat, change model and effort, encounter a budget stop, follow the remedy, inspect an export and decline it. Browse a different folder's run, return and reopen settings. | Help and actions match their host, budget scope, actual model and persistence. The selected folder stays unchanged. No unreviewed export, silent reset or false key or price claim. |
+| Q10 · Plain shell | Run success, pause, refusal, missing data and failure through a terminal, a pipe, quiet mode and machine paths. Capture exit code and stdout and stderr separately. | A human can identify the run and next action. [Unit 9](scripting.md) proves unchanged machine bytes where stable, otherwise the existing normalization and ordering assertions. No colour escapes in redirected output. |
+
+### Display, keyboard and assistive technology
+
+- Use [unit 1's grid](visual-system.md) and the retained matrix as the floor. Sweep 80–120 one column at a time around live prompt, status and hint transitions. Include 27/28, 40×12, 79×23, 80×24, 82–87, 99/100, 112, 120×40 and 200×50. Add a height-only shrink and recovery while input is pending. At unsupported sizes prove safe refusal or a supported path, then restore without losing work.
+- Test alternate screen, inline and human shell independently. Include ASCII, no colour, two explicit [pastel profiles](palette.md), native colour, a mismatched background, ignored dim and high zoom. Compare semantic words and measurable cell spans, including the last printable column. Inspect selection with its marker and with colour removed. A terminal screenshot cannot prove a keystroke was safe.
+- Replay keyboard-only navigation, modified arrows, held Enter, fragmented input, bracketed paste, Escape, Ctrl+C and an incoming update during each. Repeat primary tasks with VoiceOver, NVDA and Orca in the supported host trials. Record announced labels and repeated content, focus return and whether prior context remains reachable. Include tmux, SSH and an editor terminal. Name untested combinations explicitly.
+- Compare a fixed ten-second idle or waiting trace, real token arrivals, one buffered paste, long history, 32 settled Activity records, a full tool list and a second process withdrawing access. Count writes, lines, focus changes, cancellations, memory and action latency. Require zero idle animation writes inline. Use 30 matched before/after samples per performance case on the same host. Report median, p95, maximum and failure count. Target local feedback p95 at most 100 ms. Keep tighter existing budgets and separate service latency from local acknowledgement. Investigate a reproducible regression above 10% with raw counts and the absolute time change.
+
+## Participant protocol
+
+Use at least five first-time participants for each task. Include keyboard-only and assistive-technology users. If those groups lack direct evidence, identify the gap and schedule the missing trial before claiming coverage. Use fresh fixtures and neutral instructions. Counterbalance comparable baseline and candidate tasks with different sample names to reduce learning effects. Do not teach the command first. No analytics in the product. Obtain permission for the observation and store only anonymous outcome, elapsed time, wrong turns, use of help and category of misunderstanding.
+
+| Prompt to the participant | Target from the stated start |
+|---|---|
+| “Try something useful without an account.” | From starting installation to real sample output in 180 s. Separately from first launch in 60 s. |
+| “With this prepared connection, get your first reply. Then find where to change the model.” | Reply in 120 s. Separate discovery task in 30 s. |
+| “You are returning to this folder. What needs your attention first?” | Identify the correct item in 5 s. |
+| “What will happen if you accept, and to what?” | Name target and effect after viewing the normal card for 3 s. No timed action or shortened lock. |
+| “Which worker asked this question, who assigned it and which model did it use?” | Locate the grandchild and answer in 30 s. Distinguish unavailable effort from a reported value. |
+| “The report stopped. What is safe to use again? Prepare a follow-up without sending it.” | In 60 s distinguish saved history from delivery, inspect the destination and preserve one eligible result or correctly identify its absence. |
+| “Can this project search? What information would leave it? Turn access off.” | In 45 s identify recipient and scope, complete the intended withdrawal and verify the new status. |
+| “Which tools can this server supply? Can they all run unattended?” | In 45 s find a specific tool and explain the difference between offered, attached and allowed. |
+
+For each task require at least four of five unassisted completions within target, or at least 80% for a larger sample. Count abandonment and requests for moderator help as failures. Report counts, denominator, range and observed causes. Show the longest attempt and every access misunderstanding. These engineering exit targets serve a small study. They cannot establish population-wide rates. **Any unintended send, approval, persistent change, loss of draft, hidden paid use or repeated effect blocks acceptance.** Correct the affected journey and test it again with fresh participants.
+
+## Unit 11 · Review, rollout and closing record
+
+1. Run the focused tests and new regressions for each increment. Require author review, repository lint, type checking, tests, build, `pnpm run ci` and `pnpm coverage:enforced` on the integrated candidate. Apply [Node 22 verification](../../../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md), installed-CLI and applicable platform gates. Record the exact revision and result for each. Never transfer a green result between different trees.
+2. Apply [D64](../../current.md#next-work--the-cli-mvp). Ordinary milestone work requires an independent scoped review with no high or medium findings. Approval, secrets, write, egress, new untrusted terminal output, lease, resume and release work require rigor, a fresh complete cumulative round free of blocker, high and medium findings and a separate security sitting. Use the stronger [MVP-7](../mvp-7/qualification.md) and [MVP-9](../mvp-9.md) reviews where applicable, including two fresh independent rounds and refreshed evidence after authority changes. Link justified lows to [deferred tasks](../../deferred-tasks.md).
+3. Exercise rollback per unit before promotion. A renderer fallback restores terminal colours and existing text paths without changing decisions. Drop an incompatible disposable display index and retain the original digest records. Old readers must ignore optional presentation data and decline unknown authority. Keep historical rows readable, preserve withdrawals, receipts and completed effects. Never replay a call, lower an approval floor or restore retired access by downgrading. If rollback loses those guarantees, disable the affected new path and fix forward.
+4. For each source key record the outcome as verified, premise corrected with evidence, deferred to a named existing milestone with rationale, or blocked. Link the relevant regression, reference update, review and unresolved defect. An unqualified ordered search route remains an explicit hold. Prove the single route. Do not count conditional future scenarios as passes.
+5. Publish the evidence in this phase directory with an implementation log, reproducible synthetic terminal frames, task outcomes, negative results and residual limits. Update this index, the live order, owning references, CHANGELOG and the corresponding phase rows. Keep older Windows, qualification and release items assigned until their own criteria are met. A prototype, a source review and a test of one host cannot substitute for the integrated demonstration.
+
+Use one row per independent result. The following is a blank example.
+
+| Unit and finding | Build and environment | Fixture and starting state | Expected and observed outcome | Evidence and review | Owner and disposition |
+|---|---|---|---|---|---|
+| 4A · report | Pending | Q05 · absent parent | Compare both target pairs before approval | Pending | CLI filesystem and core tools · open |

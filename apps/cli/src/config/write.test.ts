@@ -53,6 +53,20 @@ describe('writeGlobalDefaultModel', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
+  it('preserves the validated HTTP ceiling when rewriting an unrelated preference', () => {
+    mkdirSync(join(home, '.relavium'), { mode: 0o700 });
+    writeFileSync(
+      globalConfigPath(home),
+      '[chat_http]\nallowed_domains = ["API.Example.", "api.example", "docs.example"]\n',
+      { mode: 0o600 },
+    );
+    writeGlobalDefaultModel('updated', home);
+    expect(readBack(home)).toMatchObject({
+      chat_http: { allowed_domains: ['api.example', 'docs.example'] },
+      preferences: { default_model: 'updated' },
+    });
+  });
+
   it('refuses a prepared write after another writer changes the existing config', () => {
     writeGlobalDefaultModel('before', home);
     const pending = prepareGlobalPreferences({ reasoningEffort: 'high' }, home);

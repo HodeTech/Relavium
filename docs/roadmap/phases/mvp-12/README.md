@@ -1,0 +1,22 @@
+# MVP-12 · Implementation guide
+
+> Planned · 2026-12-14 · [Phase and decisions](../mvp-12.md) · [Current order](../../current.md#next-work--the-cli-mvp) · [Phase 2.6](../phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04)
+
+Start with the [finding register](findings.md) for the reason behind a change. Follow the [delivery order](../mvp-12.md#delivery-order) for dependencies. For each slice reproduce the issue, change the owning behaviour, test it in context and attach a result to the [evidence record](verification.md). The files below are implementation plans. The [CLI reference](../../../reference/cli/README.md) describes what can be used today.
+
+| Unit | Start here | First proof |
+|---|---|---|
+| 0 | [Baseline and test fixtures](verification.md) | Reproduce the current problem and a working counterexample. |
+| 1 | [Terminal system](visual-system.md) · [Pastel profiles](palette.md) | Read the same decision and find the same key in every profile. |
+| 2 | [Chat](transcript.md) | Keep a draft after an accidental interrupt and distinguish an error from a success. |
+| 3 | [Delegation and Activity](delegation.md) | Open one compact group and find the actual assignment of a grandchild. |
+| 4 | [File failure and continuity](recovery.md) | Check the intended destination, retained work and actual recipient before continuing. |
+| 5 | [Home and discovery](entry-and-discovery.md) | Run a local workflow before setup and find a saved run. |
+| 6 | [Decisions, input gates and consent](reviews-and-questions.md) | Read context while a card is open and answer the correct waiting run. |
+| 7 | [Permissions, Settings and Web](access.md) · [Search continuity](search-continuity.md) | Explain current access, change the intended scope and verify withdrawal. [Provider qualification](../../../analysis/account-free-search-2026-12-14.md) remains independent. |
+| 8 | [MCP lifecycle and tools](mcp.md) | Browse checked names without a new connection. Separate attachment, consent and unattended use. |
+| 9 | [Shell and scripting](scripting.md) | Read the run outcome and preserve machine output. |
+| 10 | [Settings inventory and terminology](management.md) | Match an editor's promise to the effective model, mode and charge. |
+| 11 | [Integrated acceptance](verification.md) | Replay both journeys, record failures and verify rollback. |
+
+The first implementation pass protects decisions and unsent work. The second brings the worker, recovery and first-use journeys together. The third finishes access, management and shell parity after the corresponding service and model handovers. Each pass uses the same fixtures and keeps the [existing review rules](../../current.md#next-work--the-cli-mvp).

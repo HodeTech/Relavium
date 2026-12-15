@@ -8,6 +8,7 @@ import {
   DEFAULT_CHAT_AGENT_ID,
   DEFAULT_CHAT_MODEL,
   DEFAULT_CHAT_TOOLS,
+  builtInNetworkPrompt,
   RECOGNISED_BUILT_IN_DEFINITIONS,
   buildDefaultChatAgent,
   inferProviderFromModel,
@@ -92,7 +93,8 @@ describe('buildDefaultChatAgent', () => {
     expect(agent.system_prompt).toContain('needs their approval');
     expect(agent.system_prompt).toContain('Plan mode cannot run commands');
     expect(agent.system_prompt).not.toContain('no command execution');
-    expect(agent.system_prompt).toContain('You have no network or ambient OS tools');
+    expect(agent.system_prompt).toContain('Only use network tools in the current tool list.');
+    expect(agent.system_prompt).not.toContain('You have no network');
     // ADR-0118: a command is granted (every one is the person's decision); no commit / egress / ambient OS grant.
     for (const dangerous of [
       'git_commit',
@@ -220,6 +222,7 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 it('recognises all frozen prompts and grants alongside the current definition', () => {
   const [
     latest,
+    beforeNetwork,
     beforeSaveGate,
     beforeWorkflow,
     beforeDelegation,
@@ -233,6 +236,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   ] = RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforeNetwork === undefined ||
     beforeSaveGate === undefined ||
     beforeWorkflow === undefined ||
     beforeDelegation === undefined ||
@@ -244,12 +248,19 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     foundation === undefined ||
     legacy === undefined
   )
-    throw new Error('Expected eleven built-in definitions');
+    throw new Error('Expected twelve built-in definitions');
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );
   const current = buildDefaultChatAgent(DEFAULT_CHAT_MODEL);
   expect(current.system_prompt).toBe(latest.systemPrompt);
+  expect(beforeNetwork.systemPrompt).toContain('You have no network');
+  expect(isBuiltInChatAgent({ ...current, system_prompt: beforeNetwork.systemPrompt })).toBe(true);
+  for (const definition of RECOGNISED_BUILT_IN_DEFINITIONS) {
+    const prompt = builtInNetworkPrompt(definition.systemPrompt);
+    expect(prompt).not.toContain('You have no network');
+    expect(prompt).toContain('Only use network tools in the current tool list.');
+  }
   expect(current.tools).toEqual(latest.tools);
   expect(isBuiltInChatAgent({ ...current, system_prompt: beforeSaveGate.systemPrompt })).toBe(true);
   expect(current.system_prompt).toContain('Chat does not supply the required save gate');

@@ -3,6 +3,7 @@
  * §3): the live value moves only after the write is published, a file that changed under the writer is refused with its own words, a `--config`
  * file is written where it is, a repository layer is never a target, and the `/mode` popup's member shows the file's truth.
  */
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import {
   chmodSync,
   existsSync,
@@ -39,7 +40,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const KEY = 'auto_risks_accepted = 1';
+const KEY = `auto_risks_accepted = ${String(AUTO_RISKS_VERSION)}`;
 
 /** A real home and workspace whose global config holds `config`. */
 function layout(config: string) {
@@ -148,7 +149,7 @@ describe('publishing the acceptance', () => {
     '$name that finds the file changed between its read and its publication is refused as changed, leaves the other writer’s file and the live value alone',
     ({ write, held, other, acceptedAfter }) => {
       const f = layout(held);
-      const stored = held.includes(KEY) ? 1 : undefined;
+      const stored = held.includes(KEY) ? 6 : undefined;
       let recorded = 0;
       const real = acceptanceOver(stored, () => stored);
       const acceptance: AutoAcceptance = {
@@ -369,7 +370,7 @@ describe("the `/mode` popup's view of the acceptance", () => {
       () => 'file',
     );
     expect(member.accepted()).toBe(true);
-    expect(member.stored()).toBe(1);
+    expect(member.stored()).toBe(6);
 
     writeFileSync(f.configPath, '[preferences]\ntheme = "withdrawn in another process"\n');
     expect(member.accepted()).toBe(false);

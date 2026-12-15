@@ -15,19 +15,19 @@ multi-model **workflow** authored as git-committable YAML. Both entry points (`A
 and `WorkflowEngine`) sit on one pure-TypeScript engine shared by a Tauri desktop app, a VS
 Code extension, and a CLI ([ADR-0024](docs/decisions/0024-agent-first-entry-point-agentsession.md),
 [ADR-0026](docs/decisions/0026-session-export-to-workflow.md)). It is a
-Turborepo + pnpm monorepo (`packages/shared`, `packages/llm`, `packages/core`,
+Turborepo + pnpm monorepo (`packages/shared`, `packages/llm`, `packages/core`, `packages/mcp`, `packages/authoring`,
 `packages/db`, `packages/ui`; `apps/desktop`, `apps/cli`, `apps/vscode-extension`;
 `apps/api` + the control-plane `apps/portal` are Phase 2). A run executes in one of three
 **execution modes** behind the one `LLMProvider` seam — **local** (BYOK, Phase-1 default),
 **cloud** (BYOK-central, Phase 2), and **managed** (Relavium's own keys via a metered egress
 gateway; engine stays local, Phase 2) — split across build phase 5 (managed inference) and
 phase 6 (cloud execution + portal); the engine is identical across all three (ADR-0012..0015).
-**Status (2026-11-28): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
+**Status (2026-12-15): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
 published); Phase 2.6.5 is complete with approved deferrals (49/51, PR #92). Phase 2.5.5's Waves 0–2 and Wave 3
 Steps 1–8 are merged (PR #94, PR #95), and Steps 9a.1–9b.2 and NI are accepted and on `main` since the
 `development`→`main` checkpoint (PR #96, 2026-11-04). On 2026-10-26
 the maintainer paused Wave 3 (Steps 9c–19 pending, not declined) and put the CLI MVP first: `relavium` v0.2.0
-(milestone M3.5), ordered as MVP-1…MVP-10 under decisions D58–D72 (plus MVP-11, D79–D82, 2026-11-24) in
+(milestone M3.5), originally ordered as MVP-1…MVP-10 under decisions D58–D72 (plus MVP-11, D79–D82, 2026-11-24) in
 [current.md](docs/roadmap/current.md#next-work--the-cli-mvp). Phase 2.6 is in progress (2.6.C and 2.6.F done,
 2.6.Q P1–P5 landed). MVP-1 is accepted and on `main` (PR #97, 2026-11-07).
 MVP-2 is complete and on `main` through PR #98 (`0db4c940`, 2026-11-11), including all four steps,
@@ -56,11 +56,19 @@ and the remaining qualification items stay open. The same merge landed the bound
 history after `chat resume` and [ADR-0206](docs/decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md)'s
 two-tier Node 22 verification (a targeted per-commit slice plus a nightly/on-demand full suite).
 
-[PR #106](https://github.com/HodeTech/Relavium/pull/106) is under review on `development`
-against the PR #105 baseline. It implements the MVP-9 provider, model and catalog
-foundation and local MCP management. Read the [implementation log](docs/roadmap/phases/mvp-9/implementation-log.md)
+[PR #106](https://github.com/HodeTech/Relavium/pull/106) merged the MVP-9 provider,
+model and catalog foundation and local MCP management into `main` on 2026-12-13
+(`7d0c44f0e`). Read the [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 and [review corrections](docs/roadmap/phases/mvp-9/pr-106-corrections.md) before changing these paths.
-Production catalog trust, D90 network MCP activation and release remain separate decisions.
+[MVP-7](docs/roadmap/phases/mvp-7.md) is enabled for maintainer validation
+in the standard interactive development build under
+[ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md).
+Read the [integration results](docs/roadmap/phases/mvp-7/results.md)
+before changing Web or built-in network MCP. Production qualification,
+MVP-9 qualification, [MVP-12](docs/roadmap/phases/mvp-12.md) and the MVP-10 release remain open.
+[PR #107](https://github.com/HodeTech/Relavium/pull/107) covers development validation.
+D106 puts MVP-12 after Web and the MVP-9 handover, before release. Auto requires
+[version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md) for unattended research.
 
 The interim release guard blocks npm publication until the pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
 a separate security sitting. CLAUDE.md carries the full summary.

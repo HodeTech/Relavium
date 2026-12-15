@@ -1,6 +1,13 @@
 # MVP-7 operator journeys and terminal design
 
-> Status: Proposed · 2026-12-13 · [scope and mode decisions](../mvp-7.md#proposed-mode-matrix)
+> **2026-12-15 · [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)**
+> amends the original design below. In built-in chat on the
+> [standard build](qualification.md#try-the-standard-build), public page
+> reads and account-free search are available on demand. Earlier project
+> restrictions and registered connections retain their scope. See the
+> [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
+
+> Original design with development amendments · [Production checks still open](results.md) · 2026-12-15 · [scope and mode decisions](../mvp-7.md#proposed-mode-matrix)
 
 ## What a person should know at a glance
 
@@ -45,6 +52,11 @@ the detail lists only on request. If a count is unavailable, show **Check
 access** in place of a guessed zero.
 
 ## 1. Set up only what is needed
+
+On the standard development build, a new built-in chat can ask for a public
+page or an anonymous search immediately. The setup examples below cover an
+explicit Off choice, a restricted list, a guided attachment or a paid account.
+No setup step is required before the first on-demand request.
 
 A developer already has a model and wants to check a migration guide.
 Open the palette **before composing**. The [palette trigger](../../../../apps/cli/src/render/tui/palette-reducer.ts)
@@ -152,7 +164,7 @@ Confirm **Search ready · Exa · No account** only when this chat can
 offer the tool. In Home say **Selected for Project A · Check at chat start**.
 A pending rebuild offers **Refresh tools** without submitting a message.
 If a model, mode or permission blocks use, show that reason in the same
-place. In Plan offer **Switch to Ask**. For a skipped Auto choice show
+place. For registered tools excluded from Plan offer **Switch to Ask**. For a skipped Auto choice show
 **Attached · Off in Auto** with a link to the saved tool in management.
 Show **Ready in Auto** only when the global acceptance also applies.
 
@@ -193,7 +205,8 @@ directly to **Read pages**. Never submit the last question on return.
 
 ### Read a known URL
 
-Choose **Read pages**. Show an exact hostname per row with two separate
+Public on-demand GET does not require adding a domain. For a restricted list,
+choose **Read pages**. Show an exact hostname per row with two separate
 facts, the operator's global HTTP allowance and this project's built-in
 selection. Say that the global allowance also affects explicitly authored
 HTTP agents, including their wider request types. An authored agent still
@@ -253,9 +266,11 @@ In a Home-hosted chat, the saved change points back to Home's resume list.
 
 ## 2. Review a request in the conversation
 
-These approval sheets apply to **Ask** and **Accept Edits**. In Auto,
-skip the whole review UI and follow [the activity flow](#4-auto-without-interruptions).
-Plan offers none of the new network tools.
+These approval sheets apply to **Ask** and **Accept Edits**. **Plan** also
+reviews host-owned research once, including a selected billable search.
+Authored HTTP, authored search and registered network tools stay hidden in Plan.
+For routine eligible Auto calls follow [the activity flow](#4-auto-without-interruptions).
+Riskier research requires a private once-only decision.
 
 For “Find the migration guide for Atlas 4 and check the timeout default”,
 show one sheet per call. The transcript stays visible above it. The
@@ -422,14 +437,18 @@ project use visible even when only one site is selected.
 
 ## 4. Auto without interruptions
 
-At the existing versioned Auto acceptance, include a brief, plain-language
-warning for each qualified capability. Keep the existing disclosures and
+The following journey assumes routine requests. Sensitive phrases,
+query-bearing URLs and action-like paths can still need a once-only review.
+At version 6 acceptance, include a brief, plain-language warning for each
+available capability. Keep the existing disclosures and
 one acceptance. With all three capabilities enabled, the added text for
 interactive chat could read as follows.
 
 ```text
  Auto can send searches and page URLs without asking.
- Search may use your credits. Selected server tools can
+ Search may use your credits, including on queued turns.
+ No default search cap. Set one in /settings limits.
+ Selected server tools can
  send project data or change remote records.
  Review access in /permissions. Press Esc to stop a turn.
 ```
@@ -503,7 +522,8 @@ prepared under the old policy into a new approval prompt.
 | Account budget or credits exhausted | **Search account limit reached** | Distinguish from a rate limit. Leave model settings alone. Offer a URL or return to setup. No automatic payment or retry. |
 | No matches, all results unusable | **No results** or **No readable sources returned** | Refine the query or provide a URL. Keep the two outcomes distinct. |
 | Host missing, newly saved or removed | **Site not allowed**, **Available next launch**, or **Access removed** | Review domains between turns. No automatic permission dialogue or redirect follow. |
-| Timeout, 429 or exhausted allowance | **Timed out**, **Provider rate limit**, or **Search limit reached** | State whether a request left. Show a safe retry time if known. Require a deliberate new attempt. |
+| Timeout or 429 | **Timed out** or **Provider rate limit** | State whether a request left. Show a safe retry time if known. Require a deliberate new attempt. |
+| Local turn allowance | **Search limit reached for this turn** or **Page limit reached for this turn** | Mark the last attempt. Skip excess requests without a card and [keep the evidence](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md) for the current answer. |
 | Redirect, unsupported file, client-rendered page, cut text | **Redirect not followed**, **Unsupported format**, **No readable text**, or **Excerpt** | Explain the missing evidence. Offer a different URL or pasted text. |
 | Config conflict, write refused, authority unavailable | **Settings changed**, **Edit the selected file manually**, or **Local permissions unavailable** | Reopen the changed row, give the specific repair or continue without that capability. |
 | Cancellation before or after send | **Cancelled before send**, **Stopped waiting · request sent** or **Send uncertain** | Preserve charges or unknown remote outcome. Inspect before repeating. |

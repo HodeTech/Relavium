@@ -1,6 +1,8 @@
 import { parseWorkflow, type WorkflowDefinition } from '@relavium/core';
 import {
   McpError,
+  startMcpClient,
+  buildServerToolDefs,
   McpDeadlineError,
   type McpClient,
   type McpConnection,
@@ -13,7 +15,7 @@ import type { Agent, McpServerRef, McpServerRegistration } from '@relavium/share
 import { describe, expect, it } from 'vitest';
 
 import { CliError, isCliError } from '../process/errors.js';
-import type { McpFetch, McpFetchConfig } from './mcp-fetch.js';
+import { createMcpFetch, type McpFetch, type McpFetchConfig } from './mcp-fetch.js';
 import { captureIo } from '../test-support.js';
 import type { ResolvedStdioSpawn } from './mcp-consent.js';
 import {
@@ -57,6 +59,253 @@ const PASS_CONSENT = (): Promise<ReadonlyMap<string, ResolvedStdioSpawn>> =>
   Promise.resolve(new Map());
 
 describe('resolveServerConfigs', () => {
+  it.each(['http', 'sse'] as const)(
+    'does not resolve %s when the session check cancels setup before DNS',
+    async (transport) => {
+      const endpoint = 'https://lookup.example/mcp';
+      const registration = { name: 'lookup', transport, url: endpoint };
+      const ref = resolveMcpServerRef({ ref: 'lookup' }, [registration]);
+      if (!ref.id) throw new Error('missing server');
+      const stop = new AbortController();
+      const operations: string[] = [];
+      let checks = 0;
+      const [config] = resolveServerConfigs(
+        [ref],
+        '/unused',
+        undefined,
+        {
+          makeFetch: (options) =>
+            createMcpFetch({
+              ...options,
+              deps: {
+                resolveHost() {
+                  operations.push('resolve');
+                  return Promise.resolve(['93.184.216.34']);
+                },
+                openConnection() {
+                  operations.push('connect');
+                  return Promise.reject(new Error('offline'));
+                },
+              },
+            }),
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          home: '/unused',
+          server: ref.id,
+          registrationName: registration.name,
+          endpoint,
+          transport,
+          allowLocal: false,
+          purpose: 'session',
+          assertCurrent() {
+            if (++checks === 2) stop.abort();
+          },
+        },
+      );
+      if (!config) throw new Error('no config');
+      const work: Promise<unknown>[] = [];
+      const opening = config.open(stop.signal, {
+        retainWork(factory) {
+          const raw = factory();
+          work.push(raw);
+          return raw;
+        },
+      });
+      await expect(opening).rejects.toMatchObject({
+        name: 'McpAbortedError',
+        phase: 'connect',
+      });
+      expect(work.length).toBeGreaterThan(0);
+      await Promise.all(work);
+      expect(stop.signal.aborted).toBe(true);
+      expect(operations).toEqual([]);
+    },
+  );
+  it.each(['http', 'sse'] as const)(
+    'cancels %s setup inside the final admission check before native entry',
+    async (transport) => {
+      const endpoint = 'https://lookup.example/mcp';
+      const registration = {
+        name: 'lookup',
+        transport,
+        url: endpoint,
+        auth: { mode: 'bearer' as const, secret: 'fixture' },
+      };
+      const ref = resolveMcpServerRef({ ref: 'lookup' }, [registration]);
+      if (!ref.id) throw new Error('missing server');
+      const stop = new AbortController();
+      let checkingSend = false;
+      let attempts = 0;
+      let starts = 0;
+      const [config] = resolveServerConfigs(
+        [ref],
+        '/unused',
+        undefined,
+        {
+          makeFetch: (options) =>
+            createMcpFetch({
+              ...options,
+              deps: {
+                resolveHost: () => Promise.resolve(['93.184.216.34']),
+                openConnection: () => {
+                  starts++;
+                  return Promise.reject(new Error('offline'));
+                },
+              },
+            }),
+        },
+        undefined,
+        undefined,
+        () => ({
+          bindingVersion: 'offline',
+          start(request, signal, send, precheck) {
+            precheck?.();
+            signal.throwIfAborted();
+            checkingSend = true;
+            return send(request, () => false);
+          },
+        }),
+        undefined,
+        {
+          home: '/unused',
+          server: ref.id,
+          registrationName: registration.name,
+          endpoint,
+          transport,
+          allowLocal: false,
+          purpose: 'listing',
+          bindingVersion: 'offline',
+          assertCurrent() {
+            stop.signal.throwIfAborted();
+            if (checkingSend) {
+              attempts++;
+              stop.abort();
+            }
+          },
+        },
+      );
+      if (!config) throw new Error('no config');
+      await expect(config.open(stop.signal)).rejects.toMatchObject({
+        name: 'McpAbortedError',
+        phase: 'connect',
+      });
+      expect(attempts).toBe(1);
+      expect(starts).toBe(0);
+    },
+  );
+  it('keeps attachment listing usable without granting either form of invocation', async () => {
+    const endpoint = 'https://lookup.example/mcp';
+    const registration = { name: 'lookup', transport: 'http' as const, url: endpoint };
+    const ref = resolveMcpServerRef({ ref: 'lookup' }, [registration]);
+    if (!ref.id) throw new Error('missing server');
+    const id = ref.id;
+    let sends = 0;
+    const [config] = resolveServerConfigs(
+      [ref],
+      '/unused',
+      undefined,
+      {
+        http: () =>
+          Promise.resolve({
+            listTools: () => Promise.resolve([{ name: 'lookup', inputSchema: { type: 'object' } }]),
+            discoveryIdentity: () => ({
+              protocolVersion: '2025-11-25',
+              peerVersion: 'fixture',
+              toolListRevision: 0,
+            }),
+            callTool: () => {
+              sends++;
+              return Promise.resolve({ content: [], isError: false });
+            },
+            close: () => Promise.resolve(),
+          }),
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        server: id,
+        registrationName: registration.name,
+        transport: registration.transport,
+        endpoint,
+        home: '/unused',
+        purpose: 'listing',
+        allowLocal: false,
+        assertCurrent: () => {},
+      },
+    );
+    if (!config) throw new Error('no config');
+    const client = await startMcpClient([{ ...config, captureDiscovery: true }]);
+    try {
+      const tools = client.readDiscovery?.(id)?.tools;
+      if (!tools) throw new Error('listing unavailable');
+      expect(tools).toHaveLength(1);
+      const [def] = buildServerToolDefs(id, tools).defs;
+      if (!def) throw new Error('no fixture');
+      const input = { server: id, tool: 'lookup', args: {} };
+      await expect(client.capability.call(input)).rejects.toThrow();
+      await expect(client.capability.callDiscovered?.(def, input)).rejects.toThrow();
+      expect(sends).toBe(0);
+      expect(client.toolDefs).toEqual([]);
+    } finally {
+      await client.close();
+    }
+  });
+  it('binds a single reviewed network server without admitting an inline or changed registration', async () => {
+    const endpoint = 'https://lookup.example/mcp';
+    const registration = { name: 'lookup', transport: 'http' as const, url: endpoint };
+    const ref = resolveMcpServerRef({ ref: 'lookup' }, [registration]);
+    if (!ref.id) throw new Error('missing server');
+    const admission = {
+      server: ref.id,
+      registrationName: registration.name,
+      transport: registration.transport,
+      endpoint,
+      home: '/unused',
+      purpose: 'session' as const,
+      allowLocal: false,
+      assertCurrent: () => {},
+    };
+    const configs: McpServerConfig[] = [];
+    const client = await connectAgentMcp([{ ref: 'lookup' }], {
+      cwd: '/unused',
+      registrations: [registration],
+      networkAdmission: admission,
+      startMcpClient: (servers) => {
+        configs.push(...servers);
+        return Promise.resolve(fakeClient());
+      },
+    });
+    expect(configs).toMatchObject([{ id: ref.id, reviewedNetwork: true }]);
+    await client?.close();
+    const build = (refs: Parameters<typeof resolveServerConfigs>[0]) =>
+      resolveServerConfigs(
+        refs,
+        '/unused',
+        undefined,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        admission,
+      );
+    for (const refs of [
+      [ref, ref],
+      [stdioRef()],
+      [{ id: ref.id, transport: 'http' as const, url: endpoint }],
+      [{ ...ref, transport: 'sse' as const }],
+      [{ ...ref, url: endpoint + '/changed' }],
+      [{ ...ref, allow_local_endpoint: true }],
+      [{ ...ref, id: 'other' }],
+    ])
+      expect(() => build(refs)).toThrow(CliError);
+  });
   it('maps a stdio ref to a config carrying its id + allowlist (open is a deferred spawn closure)', () => {
     const configs = resolveServerConfigs(
       [stdioRef({ tools_allowlist: ['read', 'write'] })],

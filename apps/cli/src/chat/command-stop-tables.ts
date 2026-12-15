@@ -286,7 +286,9 @@ export const AUTO_UNASKED_ACTIONS: readonly string[] = Object.freeze([
   'fs_write: a delivered saved result',
   'process: a command with no hard stop and no protected path, of any class',
   'process: a delivered saved-result command with no hard stop',
-  'egress: every granted network tool',
+  'egress: built-in interactive GET for routine public page reads including queued turns, no default count limit',
+  'egress: interactive public Exa MCP or selected project search, including paid searches with a selected key and queued turns, no default count limit',
   'os: every granted OS action',
-  'mcp: a discovered MCP tool',
+  'mcp: disclosed stdio or authored MCP tools',
+  'mcp: a built-in network tool in its approved Auto subset and recipient plan, including guided search',
 ]);

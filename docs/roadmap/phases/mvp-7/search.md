@@ -1,6 +1,13 @@
 # MVP-7 search design for implementers
 
-> Selected in [ADR-0215](../../../decisions/0215-offer-account-free-search-through-one-selected-route.md) · 2026-12-13 · Pre-implementation
+> **2026-12-15 · [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)**
+> amends the original design below. In built-in chat on the
+> [standard build](qualification.md#try-the-standard-build), public page
+> reads and account-free search are available on demand. Earlier project
+> restrictions and registered connections retain their scope. See the
+> [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
+
+> Selected in [ADR-0215](../../../decisions/0215-offer-account-free-search-through-one-selected-route.md) · [Results and remaining gates](results.md) · 2026-12-15
 
 Build the first vertical slice with a keyboard, a fresh test home, a
 scripted chat model and a controlled MCP server. A person can choose
@@ -8,13 +15,13 @@ scripted chat model and a controlled MCP server. A person can choose
 from, then turn search off. They never have to type a server URL, edit
 TOML, obtain a key, change models or learn the name of an MCP operation.
 Repeat with the optional account and the same question. In [Auto](experience.md#4-auto-without-interruptions)
-repeat both journeys with their setup complete. Require the searches to
+repeat both journeys with their setup complete. Require routine searches to
 run without a manual step, including on a new chat.
 
 Use the [interaction design](experience.md#search-setup) for the screens.
 This page describes how to keep them consistent with execution. The
 [mode matrix](../mvp-7.md#proposed-mode-matrix) and [qualification gates](qualification.md)
-apply to both routes. Network activation still awaits the D90 review.
+apply to both routes. The [D90 decision](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) requires separate qualification for each route.
 
 For the separate design question of sending a phrase to a second
 service after a confirmed limit, see [Optional search backups](search-routing.md).
@@ -24,11 +31,12 @@ Keep that proposal outside the baseline implementation and tests.
 
 | User intent | Model offer for built-in chat | Authority and result |
 |---|---|---|
-| Search without an account | One namespaced discovered tool for the selected `web_search_exa` | [Project attachment](network-mcp.md#search-without-an-account) with all normal MCP checks. Bounded untrusted text from the server. |
+| Search without a prior decision | Host-owned `web_search` | Anonymous Exa MCP discovery only after admission. A saved Off or restricted choice blocks a return to this default. |
+| Search with an existing guided attachment | One namespaced discovered tool for the selected `web_search_exa` | [Project attachment](network-mcp.md#search-without-an-account) with all normal MCP checks. Bounded untrusted text from the server. |
 | Search with my key | The existing `web_search` | [Reviewed API profile](web-execution.md#search-dispatch) with an operator key binding. Structured hits from the JSON response. |
 | Read a known URL | The restricted `http_request`, independently available | [Exact permitted destination](web-execution.md#reading-a-page). Only a successful direct read supplies page evidence. |
 
-The first two rows are mutually exclusive for the guided feature. Neither
+The first three rows are mutually exclusive for the guided feature. Neither
 adds a generic `mcp_call`, a synthetic alias or a server-selected fetch.
 Preserve the original tool definition and its effect identity. A separate
 team server may also offer lookup tools under its own name and permission.
@@ -118,9 +126,16 @@ final escaped representation. Keep work linear in the bounded input.
 - For MCP text, recognize the reviewed display layout only as a formatting
   hint. Reserve space for the provenance and truncation notice first.
   Keep up to five complete, short title and HTTPS URL lines in order.
+  After the URL, allow an optional `Published` line and then an optional
+  `Author` line, followed by `Text` or `Highlights`. Treat those labels
+  as unverified text. The [live check](results.md#live-adapter-checks)
+  illustrates the effect of a long first passage.
   Distribute remaining space across their excerpts before allowing one
   long passage to take the balance. Preserve the original associations
-  and show omissions. Never cut a link or split a Unicode scalar.
+  and show omissions. Reserve a single separator after the label before
+  dividing the excerpt budget. Never cut a link or split a Unicode scalar.
+  A complete link earlier in the passage does not prevent a later cut
+  between ideographs.
 - If boundaries are ambiguous, nested, missing or out of budget, show a
   bounded text excerpt with **Unverified server text**. Suppress partial
   links. A forged header can resemble a real entry. The entire response

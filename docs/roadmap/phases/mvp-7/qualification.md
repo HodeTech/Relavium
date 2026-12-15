@@ -1,12 +1,121 @@
 # MVP-7 qualification, rollback and handover
 
-> Status: Proposed acceptance protocol · 2026-12-13 · [delivery units](../mvp-7.md#delivery-order)
+> Acceptance protocol · [Results and remaining gates](results.md) · 2026-12-15 · [delivery units](../mvp-7.md#delivery-order)
 
-The [baseline](baseline.md) covers existing behavior. Every target below
-is prospective. Keep evidence for the reviewed revision, platform and
-transport. A simulated provider, real SDK against a controlled service,
-authorized provider trial and real-terminal observation answer different
-questions. Identify which one each claim uses.
+[ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables maintainer validation in the ordinary development build. The
+checks below govern publication. Keep evidence for the reviewed revision,
+platform and transport. Separate controlled services, live calls, real
+credential stores and terminal observations. See the [live adapter checks](results.md#live-adapter-checks)
+for the observed shortfalls and [remaining work](results.md#what-remains-to-qualify)
+for the publication gates.
+
+## Try the standard build
+
+From the repository root run the usual build and start Home.
+
+```bash
+pnpm build
+node apps/cli/dist/index.js
+```
+
+For standalone chat run `node apps/cli/dist/index.js chat`. Exit an older
+process before starting the new one. Use an interactive terminal with a
+configured tool-capable model on a supported endpoint, the built-in
+agent and the standard configuration. Check the [Web reference](../../../reference/cli/chat-session.md#interactive-web-access)
+for earlier project decisions.
+
+1. In Ask, ask for a summary of `https://react.dev/`. Inspect the URL and
+   model recipients. Decline once and verify no read. Try again, approve
+   once and compare the cited passage with the page using `/details`.
+   Plan and Accept Edits also ask for each built-in research request.
+2. Open `/mode` and choose Auto. Read and accept version 6 once if needed.
+   Repeat the summary and ask for a Web search on a second topic. Check
+   that an ordinary page and phrase need no setup or card. A link with
+   query parameters should prompt. Decline it and check no send.
+3. In both Ask and Auto, ask “Can you search the web for Relavium?”
+   Then compare several sources and inspect the calls in `/details`.
+   Both [Web limits](../../../reference/cli/settings.md#web-limits) start
+   Off. In `/settings limits`, try a search cap of one and a page cap
+   of two. In a new chat, repeat the comparison. Confirm excess calls
+   stay local and the model can use earlier evidence. Record service
+   errors separately. To restore Off, press `d` on each saved row,
+   confirm and reopen the chat.
+4. In `/permissions`, open **Web access**. Stop **Read pages** and
+   **Search the web** separately and verify persistence on restart.
+   Restore each explicitly if desired. The global HTTP list is separate.
+5. For optional account testing, follow the [personal Exa setup](../../../reference/cli/chat-session.md#use-a-personal-exa-key)
+   and review the cost before a test or project selection. For network MCP,
+   use `/mcp`, verify the endpoint and tool list, then select exact
+   tools for Auto. Test public HTTPS Bearer with an authorized service.
+   Do not put a key in a prompt, command or report. Check withdrawal,
+   locked-store behavior and cleanup with the account owner.
+
+## From a closed build to an approved profile
+
+Use the [current register](results.md#activation-and-handover) to choose
+a candidate capability, operating system and architecture. Include
+any other capability the same entry would enable. Record the exact
+source revision, package digest, Node version, native artifacts, terminal,
+OS version, libc where applicable, model deployment and service version
+for each run. Keep private service
+and evaluator records outside the repository.
+
+1. **Establish the package.** Complete the [native artifact set](../../../../tools/native-fs/README.md)
+   for the same run. Run the [repository checks](#exit-checklist),
+   inspect the installed CLI and close dependency review. Confirm that
+   a clean install offers only the intended tools and makes no Web setup request.
+2. **Agree on scope before service use.** Obtain the service terms,
+   retention and usage rights, allowed destinations, model routes,
+   account holder’s budget and stop conditions. Check native permission
+   storage, supported transport and credential behavior on that target.
+   Stop on an unapproved action, unknown charge or exhausted budget.
+3. **Test the ordinary candidate** with a separate test project and
+   operator account following the [validation steps](#try-the-standard-build).
+   Use controlled transports first. Repeat the [matrix](#integration-matrix),
+   [Auto protocol](#auto-interruption-test) and [rollback](#rollback-rehearsal)
+   through normal entry points. Include a locked credential store, two
+   terminals sharing one operator home, withdrawal, interruption and
+   a clean reinstall. Record supported refusals separately.
+4. **Measure quality and usability.** For search, run approved [retrieval](#search-quality-and-cost)
+   and [answer](#answer-and-extraction-quality) trials with the
+   [frozen forms](../../../../tools/web-qualification/README.md).
+   For pages, include extraction and grounded answers. For MCP, run the
+   [tool journey](network-mcp.md#one-acceptance-journey).
+   Separate routes, models and platforms. Complete the [timings](#performance-and-resource-proof)
+   and [human observations](#human-trials). Record counts, costs,
+   failures and exclusions. A synthetic run cannot settle a live gate.
+5. **Review the exact change.** Attach the evidence to a change in the
+   [installed table](../../../../apps/cli/src/web/network-targets.ts).
+   Cover each supported OS, architecture and runtime, including glibc and
+   musl on Linux. A native adapter check alone cannot qualify SQLite,
+   credential storage or the rest of the CLI.
+   For any expansion of unattended authority, advance the Auto risk
+   version from the last accepted scope and update all disclosures and
+   entry points together ([ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)).
+   [ADR-0226](../../../decisions/0226-make-web-turn-limits-optional.md)
+   sets the current baseline at version 6. Test withdrawal and rejection
+   of version 5 and earlier consent. Require independent product and
+   policy review and explicit approval of the qualified scope.
+6. **Verify the release candidate.** Repeat affected checks on the exact
+   package proposed for distribution, including first launch, resume,
+   revocation and unaffected targets. Complete the [exit checklist](#exit-checklist).
+   Record the decision and rollback owner. Keep failed or untested
+   combinations absent. Return the network
+   results to [MVP-9](../mvp-9.md#acceptance-and-evidence). Keep the
+   D59 and MVP-10 publication decisions separate.
+
+| Candidate field | Scope of the evidence |
+|---|---|
+| `authoredHttp` | Reviewed authored requests on both hosts, including an explicit config path. That path excludes built-in Web and network MCP. |
+| `pages` | Project origin selection, controlled GET, evidence and excerpt limits, including unattended operation. |
+| `keyed` | Use `interactive` for a reviewed-only store. Require separately proven noninteractive access for `unattended`. Verify account management, cost and recovery in both cases. |
+| `connections` | One transport, locality and Bearer combination per row. Follow the [transport rules](network-mcp.md#assemble-connections-and-tool-definitions). No remote WebSocket or local Bearer. Verify the effect on ordinary MCP tools as well as search. |
+| `guidedSchema` | Approved exact schema digest plus a qualified public Streamable HTTPS connection without Bearer. Recheck service identity, selected tool, recipient, limits and consent. A schema change requires fresh evidence. |
+
+The standard build includes these fields for validation. The
+`publicWeb` switch applies only to interactive built-in research. Test
+both a fresh project and a project with withdrawn or restricted choices.
 
 ## Test arrangement
 
@@ -37,12 +146,12 @@ and documented package test command without outside service access.
 
 | Case | Exercise through real boundaries | Evidence required |
 |---|---|---|
-| 01 · Default | Clean Home, both chats, keyless onboarding, no Web selection, empty MCP and offline catalog | No new lookup, connection, test or tool advertisement. Local work and existing provider setup remain available. |
+| 01 · Default | Clean Home, both chats, keyless onboarding, no Web selection, empty MCP and offline catalog | No Web traffic at startup. Eligible built-in chats offer public research on demand. Keyless onboarding and unavailable routes grant no access. Local work and existing provider setup remain available. |
 | 02 · 13a | Strict global parse, project merge and selected file. Exercise case, final dot, duplicates, punycode, private and numeric forms, wildcard, sibling, suffix, port and entry bounds. | Parser, comparator, approved target and contacted authority agree. Invalid config gives a fixed setting-specific exit 2. Project and environment cannot widen. Workflow behavior unchanged. |
 | 03 · 13b | Standalone fresh, resume, clear, reseat and `agent run`. Compare absent file, missing selected link, disappearance, invalid data and recovery. | One pinned selection. An authored chat can reach a reviewed allowed HTTPS request on a non-default port. Deny, no confirmer and unlisted host cause zero sends. No broad approval cache. |
 | 04 · 13c | Home launch, authored-agent picker, resume, clear and overlapping replacements. Remove while approving or after effect preparation, fail newer build, finish older last, then restore. | Old and pending hosts stay narrowed. No stale model publication. Prepared effect discarded before dispatch. Transient suspension recovers. A validated removal needs a new invocation. |
 | 05 · Editing | Add, paste a URL for local host extraction, batch-select structured hits, remove, duplicate, stale revision, write conflict, intentional link, existing-file rewrite, sync warning and rollback. | No send or stored URL from paste. Truthful saved versus active state. Preserve unrelated fields, prior approvals, file and referent. No partial batch, retry loop or false success. |
-| 06 · Search setup | Optional wizard, Home `/providers`, both chats via `/permissions`, masked paste, cancel, key saved but setup failed, rotate, disable and remove. | No model-default change. No query on save. Exactly one explicit test. No anonymous attempt for absent or locked key. No authority in another project. Show Auto consequences at setup. No per-chat permission. A guided MCP attachment needs its exact Auto decision once. |
+| 06 · Search setup | Optional wizard, Home `/providers`, both chats via `/permissions`, masked paste, cancel, key saved but setup failed, rotate, disable and remove. | No model-default change. No query on save. Exactly one authorized test. Crash before and after send outside a session, restart and verify the durable management attempt, uncertainty and absence of replay or invented turns. No anonymous attempt for absent or locked key. No authority in another project. Show Auto consequences at setup. No per-chat permission. A guided MCP attachment needs its exact Auto decision once. |
 | 07 · Search call | Authored and built-in, actual provider-shaped request, multilingual terms, punctuation, code, empty query, count bounds, invalid or partial JSON, duplicates, 401, 403, 429 and timeout. | Query and chosen options match review. Only the authorized header at the chosen route. Distinguish valid empty, filtered, failed and limited. No implicit page read or paid retry. |
 | 08 · Page | Known URL without Search, search hit without permission, redirects, non-GET or supplied body/header, malformed or unsupported content, oversized and slow bodies. | Built-in GET only. Authored writes retain review and journal. No additional destination. Correct read or excerpt status. Release responses and native work on every branch. |
 | 09 · Policy | Cross all rows of the [mode matrix](../mvp-7.md#proposed-mode-matrix) with missing, exact and withdrawn choices. Cover typed mode, picker, startup, Shift+Tab, queue, delegated-result delivery, old version and one-shot flag. | Compare model-visible definitions and actual dispatch. No reviewer or old approval enables a new call. Parent delivery uses Ask or Plan despite the footer. No session-wide grant from the card. Even an authored GET stays unavailable in Auto. |
@@ -56,7 +165,7 @@ and documented package test command without outside service access.
 | 17 · Concurrent Web change | From another process withdraw a project choice or rotate the key during review, after preparation and during key lookup. Remove and restore a domain through management and through observed file edits. | No later admission uses the old proof. No restoration of a retired project choice. Distinguish global refresh timing from live private withdrawal. |
 | 18 · Model recipient change | Complete a search, then force fallback to a qualified destination and separately to a new or ineligible route. Reseat or withdraw the connection before delivery. | Only a reviewed recipient gets the normalized result. No second Web request, surprise charge, disclosure or reconstruction from a saved tool row. |
 | 19 · No account | Start with no search key. Choose the MCP route, decline, then attach only the supported search tool. Repeat with a stale schema, new objective, extra field, throttling, a server asking for authentication and a forged URL line. | Zero traffic on entry. No hidden call on discovery. Only the reviewed fields leave. No key read, payment, fetch, extra tool, or host-issued source from free text. Guided constraints survive generic management. |
-| 20 · Paid boundary | Configure both routes, change the selection from another process, cross the turn limit, cancel during send, then return 402 on a fresh keyed attempt. | Only the selected route can run. Exact provider, mode, POST body and credential destination match review. Each action consumes its allowance once. No second route on denial, failure, revocation or resume. Show inactive choices. No paid fallback, permission renewal or payment dialogue in Auto. |
+| 20 · Paid boundary | Configure both routes, set a search cap, change the selection from another process, cross the cap, cancel during send, then return 402 on a fresh keyed attempt. | Only the selected route can run. Exact provider, mode, POST body and credential destination match review. Each action consumes its allowance once. No second route on denial, failure, revocation or resume. Show inactive choices. No paid fallback, permission renewal or payment dialogue in Auto. |
 | 21 · Guided projection | Capture the namespaced MCP offer, reviewed fields, original discovered identity, effect record and admitted server call. Try a different objective, extra parameter, generic invocation and an inactive selection. | Only the phrase is model-supplied. A valid request sends it in both fields with count five exactly once. Every bypass attempt produces zero new searches. |
 | 22 · Setup interrupted | Stop after saving, discovering, confirming the tool and before publishing the choice. Reopen, reuse the same registration and repeat with a conflicting one. Simulate service failure during registry refresh. | No duplicate registration or default selection. No unintended project permission or chat blockage. One visible repair step. Active choice survives a cancelled switch. |
 | 23 · Evidence pressure | Use five synthetic entries, an initial excerpt over 8 KiB, fitting links, long multibyte URLs, misleading headers and a missing delimiter. | Complete fitting suggestions survive within the serialized limit. Uncertain boundaries degrade to marked text. No host-issued hit, partial link, inferred count or domain suggestion from MCP. |
@@ -82,15 +191,21 @@ calls. Never require a real paid attempt for this test.
    sheets, network reviewer requests, consent questions and waits for
    input**. Repeat for each route and renderer. A missing send fails.
 2. **Keep working.** Repeat on a fresh chat, resume, ordinary queued turn
-   and return to Auto. Include six keyed searches in two three-search
-   turns and a seventh in a later turn. No renewal. A fourth search in
-   one turn and a sixth page read in one turn stop without a prompt.
+   and return to Auto. With both limits Off, check that four controlled
+   searches and six page reads complete. Set limits of three and five,
+   reopen chat and include six keyed searches in two three-search
+   turns and a seventh in a later turn. No renewal. For a fourth search
+   or a sixth page read in a turn, check zero prompts, zero extra
+   sends and an answer from the earlier evidence. Repeat with several
+   calls in one model response.
    Repeat a permitted MCP action with a controlled write effect. Check
    the exact count and ensure new server tools stay absent.
-3. **Prove the negative cases.** Skip the separate MCP choice. Try an
-   unlisted site, another port, unselected tool, changed key, changed
-   model recipient, locked store and stale tool. For each unavailable
-   action require zero sends and zero cards. Include a previously
+3. **Prove the negative cases.** Skip the separate MCP choice. With
+   a restricted page list, try an unlisted site and an unapproved port.
+   With public reads on demand, check that a nonstandard port requests
+   a one-time review. Decline and check zero sends. Try an unselected
+   tool, changed key, changed model recipient, locked store and stale tool.
+   For each unavailable action require zero sends and zero cards. Include a previously
    allowed port 443 and the same explicit port as positive controls.
    Test a 402, 429, expired authentication and unsupported remote
    interaction after dispatch. Preserve each actual attempt with no
@@ -108,13 +223,20 @@ calls. Never require a real paid attempt for this test.
    that a locked or interactive-only credential cannot leave a turn
    waiting for an unlock dialog. Document unsupported unattended paths.
 5. **Control for mode changes.** Ask and Accept Edits show one review
-   for each eligible request, including repeats after approval. Plan sends
-   nothing. A delegated-result delivery under an Auto footer offers none
+   for each eligible request, including repeats after approval. Plan
+   reviews built-in research requests, including the cost of a selected
+   personal key. It excludes authored HTTP and registered MCP tools.
+   A delegated-result delivery under an Auto footer offers none
    of these new tools. Check the next ordinary user turn independently.
    Preserve existing command hard stops, local spawn consent and one-shot
    restrictions. Keep the proposed backup policy out of this baseline.
 
 ## Search quality and cost
+
+The [held-out corpus and local scorer](../../../../tools/web-qualification/README.md)
+implement the trial design below. Use separate guided and keyed forms.
+Retain the case digest with each report. Review all assumptions and
+costs against the observed sends before accepting a numerical result.
 
 The [bilingual pilot](../../../analysis/web-search-2026-12-13.md#public-documentation-lookup-trial)
 is exploratory. Before enabling either selected route, prepare a separate set of 60
@@ -268,6 +390,15 @@ distinguishes portable coverage from native storage support. Record a
 supported refusal separately from successful native activation. Unavailable
 hardware stays an open qualification item.
 
+Use one private row per participant and attempt. Keep an anonymous
+participant code, experience group, trial revision, terminal and renderer,
+task and order, outcome, setup and remote wait, first usable result,
+wrong turns, assistance and abandonment. Record whether the participant
+correctly identified the recipient, action, cost, evidence class and
+withdrawal path. Flag inaccessible refusals and unexpected consent
+individually. Publish aggregates and blocking observations without names,
+transcripts or pasted input. Include blocked attempts in the denominator.
+
 ## Rollback rehearsal
 
 - Disable exposure of the affected capability at both advertisement and
@@ -298,7 +429,7 @@ Publish no implementation or product pass from this plan.
 
 | Owner at landing | Update the canonical home |
 |---|---|
-| Shared, core and host | [Configuration and downgrade](../../../reference/contracts/config-spec.md), [tool registry](../../../reference/shared-core/tool-registry.md), [built-ins](../../../reference/shared-core/built-in-tools.md), [session](../../../reference/contracts/agent-session-spec.md) and [event contract](../../../reference/contracts/sse-event-schema.md) if projections change |
+| Shared, core and host | [Configuration and downgrade](../../../reference/contracts/config-spec.md), [tool registry](../../../reference/shared-core/tool-registry.md), [effect journal and management attempts](../../../reference/shared-core/effect-journal.md), [built-ins](../../../reference/shared-core/built-in-tools.md), [session](../../../reference/contracts/agent-session-spec.md) and [event contract](../../../reference/contracts/sse-event-schema.md) if projections change |
 | CLI and key custody | [Provider setup](../../../reference/cli/provider-and-model-management.md), [commands](../../../reference/cli/commands.md), [permissions](../../../reference/cli/command-permissions.md), [chat](../../../reference/cli/chat-session.md), [Home](../../../reference/cli/home.md), [accessibility](../../../reference/cli/accessibility.md) and [keychain](../../../reference/desktop/keychain-and-secrets.md) |
 | MCP and persistence | [MCP management](../../../reference/cli/mcp-management.md), [integration](../../../reference/shared-core/mcp-integration.md), [storage](../../../reference/shared-core/database-schema.md) and normal-entry V6/V7 evidence |
 | Maintainer | Governing ADRs, D49 and D90, [security posture](../../../standards/security-review.md), G30 split receipts, 2.6.I/M and MVP-A21 status, [current state](../../current.md), deferred work and [CLI changelog](../../../../apps/cli/CHANGELOG.md) |
@@ -314,7 +445,7 @@ Publish no implementation or product pass from this plan.
   for core, LLM and MCP separately from the CI subset. Include the
   [Node 22 tiers](../../../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md),
   installed CLI, real host and relevant platform jobs.
-- [ ] Apply [D64](../../current.md#next-work--the-cli-mvp) per increment.
+- [x] Apply [D64](../../current.md#next-work--the-cli-mvp) per increment.
   For this network work plan two fresh independent cumulative clean rounds
   after material corrections, honoring the stronger ADR-0112 and ADR-0193
   obligations. Include a rigor pass and separate security sittings covering
@@ -323,11 +454,13 @@ Publish no implementation or product pass from this plan.
   with a reproduction and recheck.
 - [ ] Publish integration, usability, source-quality, performance and rollback
   results with failures, skipped cases and platform limitations visible.
+  [Local and live results](results.md) cover part of this gate. Retrieval
+  missed the proposed thresholds. Participant and answer trials remain open.
   Record keyed and account-free results separately. Only a reviewed,
   passing profile can be activated. A missing approval,
   unsupported transport or unverified service cannot be counted as passed.
 - [ ] Pass the [Auto interruption test](#auto-interruption-test) on both
   chat hosts. Publish sends and prompts together, including refusals.
-- [ ] Return the integrated network evidence to MVP-9 and identify any
+- [x] Return the [integrated network evidence](results.md#activation-and-handover) to MVP-9 and identify any
   remaining qualification. Keep the D59 release guard, production catalog
   trust and MVP-10 release decision independent.

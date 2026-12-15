@@ -44,7 +44,16 @@ Each secret is stored as a **separate** keychain entry so individual keys can be
 - `service` = `relavium`
 - `account` = `{providerId}:{keyId}` (e.g. `anthropic:default`, `openai:work`)
 
-The built-in web-search tool stores its key the same way under `account = search-provider` (see [../shared-core/built-in-tools.md](../shared-core/built-in-tools.md)).
+The legacy `search-provider` account is separate from the
+[interactive search account](../cli/provider-and-model-management.md#search-accounts).
+Under [ADR-0218](../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md),
+use service `relavium.search.<storeIdentity>` with a fresh opaque account
+per key generation. The active marker and value verification material
+stay inside that service. A project selects a binding in the private
+[authority store](../shared-core/database-schema.md#mcp-authority-store--mvp-9).
+Display reads only local metadata. There is no fallback to an environment
+variable, legacy account, MCP credential or provider key. Auto requires
+verified noninteractive access. Leave unsupported backends unavailable.
 
 **Inbound MCP named secrets** (2.R, [ADR-0052](../../decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §6) live in a **separate, isolated namespace**:
 

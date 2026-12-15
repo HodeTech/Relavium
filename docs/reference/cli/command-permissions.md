@@ -1,10 +1,13 @@
 # Command permissions
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-13
 
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
 and [hard-stop table](#the-hard-stops) for current behavior. Inside a chat, `/permissions`
 shows session approvals, confinement and reviewer status, and recent decisions. The Home shows the repository allowlist.
+To withdraw a session approval select it, press `d` and confirm with `Enter`. Press `r` when recent decisions are available.
+On either surface use `w` for [Web access](chat-session.md#global-http-allowance) and `m` for
+[MCP permissions](mcp-management.md) when available.
 The [availability reference](#confinement-availability) describes the conditions for OS confinement.
 
 ## Legacy grant cleanup
@@ -435,7 +438,9 @@ The instruction-path, undo, confinement and reviewer rules follow their respecti
 | No model takes part in an approval | An optional **reviewer** (off by default; [below](#the-reviewer-optional-mvp-5-unit-9)) may approve a reviewable hard stop in `auto` (unit 9, [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)); it can never refuse, grant or override a floor |
 | Directory, move and delete operations reach the agent only as commands that ask each time | The typed `make_directory`, `move_file` and `delete_file` run without a card in `accept-edits` and `auto` **only while undo covers the call**; otherwise the card asks with `undo cannot cover this · asks every time` |
 
-Egress, OS and MCP actions stay **approved without a card in `auto`** (D90); that exposure and the condition that re-opens it are [below](#what-auto-still-leaves-silent-the-r5-exposure).
+[D90 exposure](#what-auto-still-leaves-silent-the-r5-exposure) includes
+granted OS and MCP actions. Apply the [interactive network rules](#interactive-network-actions)
+to Web and built-in network MCP calls.
 
 ### Command classes
 
@@ -686,17 +691,19 @@ Keep the same meaning in `/mode`, the compact state description and the `/permis
 | A command naming a protected path (any class) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
 | A write to an **instruction path** ([below](#the-instruction-path-write-floor)) | refuse | card, Once only | card, Once only | card, Once only | card, Once only |
 | A delivered saved-result `fs_write` | refuse | card | card | **card (changed)** | card |
-| Egress: `http_request`, `web_search`, `mcp_call` | refuse | card | card | runs (D90) | runs (D90) |
-| OS: `read_clipboard`, `notify` | refuse | card | card | runs (D90) | runs (D90) |
-| A discovered MCP tool (egress class) | refuse | card | card | runs (D90) | runs (D90) |
 
-Notes. (1) A surface with no one to answer (plain, `--json`, one-shot) behaves as `ask` with every governed tool hidden and the fixed *unavailable* text for a stray call, unchanged. (2) A grant made in one mode
+Use the [current network matrix](#interactive-network-actions) for Web
+and network MCP. OS confinement only applies to commands. It does not
+alter the approval or disclosure rules for these tools.
+
+Notes. (1) A surface without a person to answer hides governed tools
+except in [one-shot Auto](#auto-without-a-person). (2) A session grant made in one mode
 applies in another (the cache is shared across modes). (3) Workflows and `invoke_agent` children are unchanged: the allowlist is a workflow's only authority and a child inherits nothing. (4) `ask_user`, the
 Notes tools and the skill-reading tools are not governed actions and have no row: the question opens in every mode, and the Notes tools are governed by the capture policy ([notes.md](notes.md)). (5) **Confinement only replaces a question; an answered question keeps its meaning.** ([ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md); the canonical statement is [unit 8 section 3.8](../../roadmap/phases/mvp-5/unit-8-os-confinement.md).) With confinement active, `auto` runs a C1 or C2 command unasked **and confined** only when nothing approved it. A command the person approved (a fresh card answer in any mode, a session answer, a remembered grant no write outdated, or the kind), the `!` escape, workflow commands and one-shot runs run **as they run today**, unconfined; a stale remembered grant counts as nothing approved. (6) F asks in every mode, confinement included, and the three structural tools are cardless in `accept-edits` and `auto` only while undo covers the call (D99). (7) A reviewer approval creates no grant and applies only to the question that would otherwise be shown. After unit 9 that is a reviewable hard stop in an interactive `auto` chat ([the reviewer](#the-reviewer-optional-mvp-5-unit-9)); it is never consulted for `stop_privilege`, a protected path, an instruction path, an escalation, egress, OS or MCP.
 
 ### The mode label and the reason row
 
-**The rule carries the mode.** The approval sheet's rule reads `Approval needed · <mode> mode` (`ask`, `accept-edits`, `auto`; `plan` never shows a card), alternate screen and inline alike, with `=` for the heavy
+**The rule carries the mode.** The approval sheet's rule reads `Approval needed · <mode> mode` (`ask`, `accept-edits`, `auto` or, for built-in Web research only, `plan`), alternate screen and inline alike, with `=` for the heavy
 rule without colour. The widest label, `Approval needed · accept-edits mode`, is 35 columns and fits beside the 26-column wait clock at 80 columns. The sheet-rule table of
 [surface-language.md](surface-language.md#proposed-surface-additions--mvp-5) lists the label.
 
@@ -729,12 +736,19 @@ computed, **never from model text** (S9); when several apply the **first row of 
 | `auto_command_unknown` | `auto asks about commands it was not told to trust` | C2 in `auto`, last (where confinement is unavailable the row above shows instead) |
 | `mode_accept_edits` | `accept-edits applies file edits only` | a non-`fs_write` action in `accept-edits` |
 | `mode_ask` | `ask mode asks before every action` | `ask` |
+| `plan_web` | `plan asks before each Web request` | Built-in interactive research in Plan |
+| `auto_web` | `auto flagged this Web request for review` | Built-in research requiring one-time review in Auto |
 
 The set is bounded by the card's row budget (a sheet is at most 12 rows at 80×24 and the command card's argument rows give way first); with the `Kind:` row a C1 card is ten rows for a three-element command.
 The ordinary C1 card on a platform without confinement says `first verify command this session`. A verified pre-launch workspace refusal can use the separate once-only offer.
 The accessibility reading is [accessibility.md](accessibility.md).
 
 ### `/permissions`: kinds, tools and decisions
+
+The [Web access child](chat-session.md#global-http-allowance) manages
+the operator's HTTP allowance separately from command approvals. Press
+`w` for Web access and `m` for MCP permissions. The command rows and
+the shell's `list` and `revoke` operations retain their own scope.
 
 The popup ([the section above](#in-the-chat-permissions-a-popup)) keeps *This project · remembered* and the exact-argv session rows.
 In chat it also shows kind and tool grants. Press `[r]` on the list to open the read-only recent-decisions report. Scroll through
@@ -967,11 +981,22 @@ states it). The protection that does not depend on a model is to leave the revie
 
 ### What `auto` still leaves silent: the R5 exposure
 
-Egress (`http_request`, `web_search`, `mcp_call`), ambient OS actions (`read_clipboard`, `notify`) and every discovered MCP tool are **approved without a card in `auto`** (D90). In `auto`, a prompt-injected model that
-holds any such tool can send data out, or change something outside the machine, with no card; today that means every tool of an MCP server the operator registered and consented to start, and any network or clipboard tool an
-authored agent grants. The built-in default grant holds neither, so a person who has registered no MCP server and uses the built-in agent is not exposed. There is **no per-host or per-server memory** and no preview of an MCP
-tool's arguments. **Revisit trigger:** the decision is re-opened **before** `web_search` ships in MVP-7, **or** before any network MCP server (the `http`, `sse` and `websocket` transports, MVP-9) is granted to the built-in chat
-agent, whichever comes first. The row and its sentence are in [security-review.md](../../standards/security-review.md#model-context-provenance-notes-skills-and-os-confinement-mvp-5-proposed).
+Auto can disclose data or change remote state through granted MCP and OS
+tools without a card. The existing registration, spawn and attachment
+controls still apply. [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+records the D90 review for MVP-7. [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+enables [interactive Web actions](#interactive-network-actions) in the
+standard development build with Auto acceptance version 6. Routine
+built-in page reads and account-free searches can send data without a
+card. A selected Exa key also permits ordinary `web_search` requests
+from the built-in agent or an authored agent declaring the tool. Each
+can disclose a phrase and spend account credits without prompting,
+including on queued turns. Flagged phrases on either route and sensitive
+page URLs require a one-time decision. Project restrictions and Off
+choices persist. Built-in network MCP attachments, including earlier
+guided search attachments, need a separate Auto grant. Authored HTTP
+remains unavailable in Auto. One-shot acceptance grants no interactive
+Web access.
 
 ### What `auto` can still get wrong
 
@@ -982,7 +1007,7 @@ agent, whichever comes first. The row and its sentence are in [security-review.m
 | What can go wrong | When it applies | What limits it | What you can do |
 |-------------------|-----------------|----------------|-----------------|
 | **The reviewer approves a command it should have asked about**, or is talked into it by text inside the command | only if you set `[reviewer].mode = "on"` (it is `off` by default), only for an unfamiliar (C2) command that nobody approved, and only where OS confinement does not already run it confined | it approves only what your own typed words ask for; it never sees tool results or repository text; it cannot refuse or grant; any doubt, failure or timeout asks you; no verdict is remembered | leave it `off`; run `shadow` first and read the counts; check `/doctor` for whether your model and prompt version were evaluated (an evaluation is not a guarantee) |
-| **Network, MCP and OS actions run without a card** (D90) | in `auto`, for any tool of an MCP server you registered and consented to, and any network or clipboard tool an authored agent holds. The built-in agent's default grant holds none | the floors; you must have registered or granted the tool; the decision is re-opened before `web_search` ships (MVP-7) or before a network MCP server reaches the built-in agent (MVP-9) | use `ask` or `accept-edits` while MCP servers are registered; register only servers you trust |
+| **An MCP or OS action runs without a card** (D90) | in `auto`, for granted MCP and OS actions | existing grants, attachment and startup rules plus [network qualification](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) for new profiles | use `ask` or `accept-edits` to review calls and withdraw unused attachments |
 | **Project code runs as you** | a command you approved, a verify command (the kind), or a command the reviewer approved, that runs a package script, a `Makefile` recipe, an interpreter script, or git hooks and filters (`git commit`, `git add`). The card and the reviewer see the command line, **never the code** | where confinement is active, a command nobody approved runs confined (no network, writes only in the workspace, `.git` and instruction files read-only); a command you approved, and a command the reviewer approved where confinement is unavailable, runs **unconfined** | read the scripts of a project you do not trust before approving; use `ask` there; keep confinement on where it exists |
 | **A current approval can run changed project code outside confinement** (OD-U8-15) | an unattended confined command changes workspace files that a later Session, Remember or verify-kind approval permits a command to use | existing expiry, withdrawal and file-tool write marks still apply | inspect the workspace changes or withdraw the affected approval in `/permissions` |
 | **Files written by commands are not covered by undo** | any command that writes, confined or not: undo covers the agent's own file tools only, so a command can delete or overwrite workspace files | the workspace boundary when confined; version control is the recovery | commit before a long `auto` run; use `/undo` only for the agent's own file edits |
@@ -1031,7 +1056,10 @@ use their own approval rules, with Remember retired.
 | A delivered saved-result command (no hard stop) | a card (`saved_result`) | **runs** |
 | The Remember answer (`Ctrl+O`) and the project's remembered command grants | pre-approve a command in `auto` only, while no file was written since | **retired in every mode** (OD-U9-38): nothing reads them once `auto` consults no grant. The answer is no longer offered, the grants file is neither read nor written (it stays on disk), `/permissions` drops its Remembered section, and the project write marks of [ADR-0138](../../decisions/0138-a-file-write-is-remembered-for-the-project-and-outdates-older-grants.md) and the publication suspension of [ADR-0160](../../decisions/0160-native-file-publication-suspends-remembered-commands.md) go with them. The exact-argv session answer (`Ctrl+G`) and the verify kind stay in `ask` and `accept-edits` |
 | `fs_write` outside every authorised root, or to a protected path (a file tool) | floor | floor; a refusal decided from the path text returns to the model ([below](#what-no-longer-ends-a-turn)) |
-| Egress, OS, a discovered MCP tool | runs (D90) | runs (D90) |
+| Granted OS and local MCP tools | runs (D90) | runs under existing consent and startup controls |
+| Built-in network MCP tools | separate authority | only the exact attachment's separately approved Auto subset |
+| Built-in pages and search, selected keyed search on an authored agent | separate authority | [routine requests run and flagged requests ask](#interactive-network-actions) |
+| Authored HTTP | egress | unavailable |
 | `auto` + confinement | unit 8's original design: a command nobody approved (C1 or C2) runs confined, with a card for the rest | eligible in-process Node tests can run confined on the opt-in macOS profiles [below](#confinement-in-auto) |
 
 The `!` escape uses the same guard: in `auto` a typed command runs, and a hard stop asks. In `ask` and `accept-edits` a
@@ -1179,24 +1207,55 @@ leave with Remember, OD-U9-38), and `escalation`, `auto_no_confinement` and `aut
 `accept-edits` and `saved_result` for `ask` and `accept-edits`. The rank is the order of the checks in the policy's reason function, where `instruction_file` already
 ranks above `protected_path` for a command; the stops join after both, and `reviewer_abstained` ranks above the stops.
 
+### Interactive network actions
+
+The [interactive Web controls](chat-session.md#interactive-web-access)
+require an interactive host and compatible model recipients.
+The current Auto risk text is version 6. Older versions give no
+unattended permission. Auto applies to ordinary queued messages too.
+In Auto the parent omits these tools while delivering a worker result.
+Ask and Accept Edits retain per-request review. No reviewer response
+or saved command approval substitutes for a missing permission.
+
+| Action after setup | Ask and Accept Edits | Auto | Plan |
+|---|---|---|---|
+| Authored HTTP, including GET | Review once per request | Unavailable | Unavailable |
+| Built-in public HTTPS page GET | Review once per request | Routine reads run. Sensitive links ask | Review once per request |
+| Built-in account-free search | Review once per request | Routine phrases run. Sensitive phrases ask | Review once per request |
+| Built-in search with a selected Exa key | Review once per request | Routine phrases can spend credits. Sensitive phrases ask | Review cost and request each time |
+| Authored `web_search` with a selected Exa key | Review once per request | Routine phrases can spend credits. Sensitive phrases ask | Unavailable |
+| Built-in network MCP, including guided search | Review once per request | Only the separately approved Auto tools | Unavailable |
+
+An authored agent needs a `web_search` declaration and a selected key.
+It cannot inherit the built-in account-free route. A missing route,
+invalid request or recognized secret stops the call. OS confinement
+changes none of these decisions.
+In every eligible mode, [Web count limits](settings.md#web-limits)
+are optional and off by default. This includes earlier project choices
+and paid Exa accounts. Sent failures count toward a configured cap.
+A provider can charge for a request even if the reply never arrives. A model budget does not cover
+those charges. Turning access off stops future admission. Inspect an
+uncertain outcome before repeating the action. The next ordinary turn
+receives its own budget. A new turn cannot restore a withdrawn choice.
+
 ### The acceptance
 
 | Rule | Value |
 |------|-------|
 | The record | `[preferences].auto_risks_accepted`, an integer: the version of the text below that the operator accepted. Global config only, like every `[preferences]` key; a project or workspace file that names it fails the strict parse ([config-spec.md](../contracts/config-spec.md)), by the operator-only diagnostic that `load.ts` already has for other keys. Written only by a closed setter through the global config writer, with its rewrite disclosure. No flag, environment variable, repository file, tool or model writes or implies it (the one-shot `--accept-auto-risks` flag acknowledges the text for one run and writes nothing). **Residual:** a `--config` file the operator points at, even one inside the workspace, is read as the operator's global configuration and can carry the key, as it can already carry `default_mode` |
-| The version | `AUTO_RISKS_VERSION = 1`, a shared constant. Tests pin the hash of the text below, the hash of [the hard-stop tables](#the-hard-stops), **and** the closed list of what runs without a card (the governed tool ids and actions of [the `auto` column](#the-auto-column-after-unit-9)), beside the version. A change that **widens** what `auto` does without asking (a stop removed or narrowed, a tool or action added to the list that runs without a card, a text change that promises less) needs a new version, so everyone is asked again. A change that only **narrows** (a stop added or widened) updates the pins under the same version, recorded with the change |
+| The version | `AUTO_RISKS_VERSION = 6`, a shared constant. Tests pin the hash of the text below, the hash of [the hard-stop tables](#the-hard-stops), **and** the closed list of what runs without a card (the governed tool ids and actions of [the `auto` column](#the-auto-column-after-unit-9)), beside the version. A change that **widens** what `auto` does without asking (a stop removed or narrowed, a tool or action added to the list that runs without a card, a text change that promises less) needs a new version, so everyone is asked again. A change that only **narrows** (a stop added or widened) updates the pins under the same version, recorded with the change |
 | Accepted | the stored value is **at least** the current version (two installed builds then never overwrite each other's record). Absent, malformed or lower: not accepted |
-| In a chat: `Enter` on `auto`, a typed `/mode auto` | the `/mode` list shows `Enter review risks` on the `auto` row until it is accepted (`Enter use in this chat` after). `Enter` opens `Risks` as a **child step** of the popup (the host's `openChild`, so the one-step `/mode` list keeps no rail): three frames, the same pattern as the undo plan. (1) `Risks`, the text below as a scrolling report, legend `↑/↓ scroll · PgUp/PgDn page · Enter continue · Esc back`; `Enter` before the end shows `Read the whole text first.`. (2) A short confirmation line that fits the page: `Accept auto's risks (version 1) and use auto in this chat?` and, when the config file exists, `Saving rewrites ~/.relavium/config.toml: its comments and ordering are not kept.`, legend `[Ctrl+Y] accept and use auto · Esc back`; the chord is armed by the host after the line is shown, and its 10 s window starts there, not on the long page. (3) The notification below. `Ctrl+Y` writes the record, then applies `auto` to this chat. With the current version accepted frames 1 and 2 are skipped and `auto` applies at once. `Esc` at (2) returns to (1); `Esc` at (1) returns to the list |
-| The startup default: `[s]` on `auto` in a chat, `Enter` on `auto` on the Home (the Home has no `[s]`: its `Enter` is the way to the write) | `Risks` (frame 1 above, legend `Enter continue`), then **one** confirmation card in place of frame 2 and of the existing startup confirmation: `Accept auto's risks (version 1) and save auto as your startup default?`, the file and rewrite lines the confirmation already carries, and one `Ctrl+Y`; it does not repeat the risk sentence, and `Risks` carries no chord. `Done` reads `Accepted auto's risks (version 1) and saved auto as your startup default. Withdraw in /settings.` `Esc` at the card returns to `Risks` and writes nothing, the acceptance included; the chat's own mode does not change. With the current version accepted `Risks` is skipped. The `Risks` step runs in the popup host and the card in the native framed flow; the same chord guard (settle, quiet gap, lockout, 10 s window) applies to the card |
+| In a chat: `Enter` on `auto`, a typed `/mode auto` | the `/mode` list shows `Enter review risks` on the `auto` row until it is accepted (`Enter use in this chat` after). `Enter` opens `Risks` as a **child step** of the popup (the host's `openChild`, so the one-step `/mode` list keeps no rail): three frames, the same pattern as the undo plan. (1) `Risks`, the text below as a scrolling report, legend `↑/↓ scroll · PgUp/PgDn page · Enter continue · Esc back`; `Enter` before the end shows `Read the whole text first.`. (2) A short confirmation line that fits the page: `Accept auto's risks (version 6) and use auto in this chat?` and, when the config file exists, `Saving rewrites ~/.relavium/config.toml: its comments and ordering are not kept.`, legend `[Ctrl+Y] accept and use auto · Esc back`; the chord is armed by the host after the line is shown, and its 10 s window starts there, not on the long page. (3) The notification below. `Ctrl+Y` writes the record, then applies `auto` to this chat. With the current version accepted frames 1 and 2 are skipped and `auto` applies at once. `Esc` at (2) returns to (1); `Esc` at (1) returns to the list |
+| The startup default: `[s]` on `auto` in a chat, `Enter` on `auto` on the Home (the Home has no `[s]`: its `Enter` is the way to the write) | `Risks` (frame 1 above, legend `Enter continue`), then **one** confirmation card in place of frame 2 and of the existing startup confirmation: `Accept auto's risks (version 6) and save auto as your startup default?`, the file and rewrite lines the confirmation already carries, and one `Ctrl+Y`; it does not repeat the risk sentence, and `Risks` carries no chord. `Done` reads `Accepted auto's risks (version 6) and saved auto as your startup default. Withdraw in /settings.` `Esc` at the card returns to `Risks` and writes nothing, the acceptance included; the chat's own mode does not change. With the current version accepted `Risks` is skipped. The `Risks` step runs in the popup host and the card in the native framed flow; the same chord guard (settle, quiet gap, lockout, 10 s window) applies to the card |
 | `Shift+Tab` | skips `auto` while it is not accepted and shows the notification `auto needs your one-time acceptance first · /mode` every time it skips. A key opens no popup ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §2) |
 | A configured `auto` start | `[preferences].default_mode = "auto"` without the current acceptance starts in `ask` with one transcript notice: `Started in ask mode: accept auto's risks in /mode to use it.` when none was ever accepted, and `Started in ask mode: auto's risks changed since you accepted them · /mode` when an older version is stored; the reopened `Risks` shows one line at its top saying what changed. It does not refuse the chat. The preference stands: the start becomes `auto` again as soon as the acceptance is given (a `/clear`, a reseat, a resume or a new Home chat then start in `auto`), and a withdrawal holds it back again. On the Home, a startup default of `auto` without the acceptance is not "kept": `Enter` on `auto` reads `review risks` and runs the startup flow above, whose one card writes the acceptance beside the default that is already there |
 | Any other route | every code path that can set `auto` (the mode control, the starting-mode authority, the settings flow's "use auto for this session" choice) passes the same check or is removed (the settings flow's current-mode choice no longer offers `auto`: it shows no text and takes no acceptance); the chat's `onModeChange` is the one live setter for both hosts |
 | The backstop | `buildTurnPolicy` takes `autoAccepted` as a **required** input (its other caller, a benchmark, passes it explicitly), and `applyChatMode` turns a requested `auto` without it into `ask`, whatever route asked |
-| Withdrawal | a `/settings` row, `auto mode risks`, reading `accepted (version 1)` or `not accepted`, whose actions are `Enter read` (the text, read-only) and `[d] withdraw`; withdrawal removes the key (a port-owned row, not a registry kind, so `/settings` can never write the acceptance; it appears under Auto & safeguards and a search result only opens it). **It takes effect at the next governed action, in every chat and every process, not at the next turn:** before each decision the `auto` arm asks for the record again (one `stat` while the file is unchanged), the withdrawing chat updates its own copy at once (a narrowing applies even while a turn runs), and a call that was being decided when the record went is decided again as `ask`. Every chat in `auto` also moves to `ask` at the start of its next turn, queued turns included, with the transcript line `Switched to ask mode: auto's acceptance is no longer on record · /mode` (it says what the host knows: a withdrawal, an emptied file and a file that vanished are not told apart), or, when the file could not be read at all, `Switched to ask mode: your settings file could not be read, so auto's acceptance is not known · /settings`. An unreadable configuration counts as not accepted. The notification after a withdrawal is `Withdrawn · chats in auto ask before their next action`, `Withdrawn, not confirmed on disk · chats in auto ask` when the directory sync could not be confirmed (a crash could bring the record back; losing an acceptance, by contrast, is the safe direction and says nothing). A command already running finishes. **Residual:** the config writer has no cross-process lock ([ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md)); another process's preference write that read the file just before the withdrawal can put the key back in the instant between its last check and its rename. A `/settings` view of the record re-reads it when it opens |
+| Withdrawal | a `/settings` row, `auto mode risks`, reading `accepted (version 6)` or `not accepted`, whose actions are `Enter read` (the text, read-only) and `[d] withdraw`; withdrawal removes the key (a port-owned row, not a registry kind, so `/settings` can never write the acceptance; it appears under Auto & safeguards and a search result only opens it). **It takes effect at the next governed action, in every chat and every process, not at the next turn:** before each decision the `auto` arm asks for the record again (one `stat` while the file is unchanged), the withdrawing chat updates its own copy at once (a narrowing applies even while a turn runs), and a call that was being decided when the record went is decided again as `ask`. Every chat in `auto` also moves to `ask` at the start of its next turn, queued turns included, with the transcript line `Switched to ask mode: auto's acceptance is no longer on record · /mode` (it says what the host knows: a withdrawal, an emptied file and a file that vanished are not told apart), or, when the file could not be read at all, `Switched to ask mode: your settings file could not be read, so auto's acceptance is not known · /settings`. An unreadable configuration counts as not accepted. The notification after a withdrawal is `Withdrawn · chats in auto ask before their next action`, `Withdrawn, not confirmed on disk · chats in auto ask` when the directory sync could not be confirmed (a crash could bring the record back; losing an acceptance, by contrast, is the safe direction and says nothing). A command already running finishes. **Residual:** the config writer has no cross-process lock ([ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md)); another process's preference write that read the file just before the withdrawal can put the key back in the instant between its last check and its rename. A `/settings` view of the record re-reads it when it opens |
 | A refused save | names a closed reason, never the writer's message or a path, and one next step per reason: a symlinked config says `~/.relavium/config.toml is a link: replace it with a regular file, or edit the file it points to by hand.`; a file that changed while saving says to try again; a config that cannot be read says to fix or remove it; a repository file chosen with `--config` says it is read-only here; anything else says `Try again, or check that … is writable.` A save that was written but whose follow-up faulted never says `Not changed`: after an acceptance whose `auto` could not be applied the notification is `Accepted · auto was not applied · /mode to try again` |
-| Shown | `/permissions` adds `auto: risks accepted (version 1)` or `auto: risks not accepted · /mode` under its mode note; once accepted, the `/mode` row for `auto` shows `Risks accepted · /settings` in place of its four `Risk:` rows ([chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active)) |
+| Shown | `/permissions` adds `auto: risks accepted (version 6)` or `auto: risks not accepted · /mode` under its mode note; once accepted, the `/mode` row for `auto` shows `Risks accepted · /settings` in place of its four `Risk:` rows ([chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active)) |
 
-**The text** (version 1). The popup wraps it to its width, bullets use the surface language's `bullet` glyph role (`•`, plain `*`);
+**The text** (version 6). The popup wraps it to its width, bullets use the surface language's `bullet` glyph role (`•`, plain `*`);
 the words and their order are fixed. The risks come first, because they are what is accepted.
 
 ```text
@@ -1215,8 +1274,21 @@ By using auto you accept that:
     install packages, push commits, delete or overwrite files
     here and rewrite local git history. Undo covers only the
     agent's own file edits, and only while undo is on.
-  • Tools you connected (MCP) run without asking, and notes
-    the agent saves are read by later chats.
+  • Local MCP tools and servers declared by an authored agent
+    can run without asking. Later chats can read notes that
+    the agent saves.
+  • In interactive chat, the built-in agent can read public HTTPS
+    pages and search Exa without asking, including queued turns.
+    Sites receive paths and query values. Exa receives search
+    terms. Searches and page reads have no per-turn cap by default.
+    Set caps in /settings limits. This applies to previously
+    selected Exa keys too. Each search with a key can spend credits
+    beyond your model budget. Authored agents with that tool can
+    search without asking.
+  • For the built-in agent, network MCP tools also need
+    separate Auto approval. They can send arguments and change
+    remote data. Results can reach the selected models and
+    their fallbacks. Review access in /permissions.
   • The checks below read the command as typed and know a fixed
     list of programs and actions. A command run through a
     shell, a script or a package script, or one not on the
@@ -1228,6 +1300,8 @@ By using auto you accept that:
     tools you connected.
 
 The hard stops. It still asks first before it:
+  • sends a flagged built-in page or search request, such as a
+    link with query parameters
   • uses administrator rights (sudo and similar)
   • names a secret file, such as .env or a private key
   • edits the files that instruct the agent
@@ -1254,7 +1328,7 @@ acceptance could not be saved (<closed reason>). Try again, or check that ~/.rel
 |------|-------|
 | Admission | the current version accepted, read before any model request, **or** the invocation carries `--accept-auto-risks <version>` with the build's `AUTO_RISKS_VERSION` (OD-U9-36). Otherwise exit `2` with `chat: --mode auto needs your acceptance: run relavium, open /mode and choose auto, or pass --accept-auto-risks <N> for this run.` ([commands.md](commands.md#one-shot--p---print) owns the diagnostics). A print run never writes the acceptance |
 | The flag `--accept-auto-risks <version>` | valid only with `-p` and `--mode auto`, otherwise a usage error (exit `2`); a number other than the build's version is a usage error that prints the current text of the acceptance and the right number; it acknowledges that text for this one run, writes no file and sets no environment; it is the operator's own argument, like `--config`, so a script that contains it is the operator's trust decision, and a model-run command that contains it shows the flag on its card in `ask` and `accept-edits`. The run prints one notice at its start: `auto risks (version <N>) accepted for this run by --accept-auto-risks.` |
-| Tools | every granted tool is advertised, as in the interactive `auto`; `ask_user` and the Notes tools stay hidden (no one can answer or see an inbox); no MCP server starts (`disableMcp`, as every print run) |
+| Tools | Advertise only eligible grants. Hide `http_request`, `web_search`, `ask_user` and the Notes tools. No MCP server starts (`disableMcp` applies to every print run). |
 | Hard stops | refused with ADR-0117's existing *unavailable* text ([ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md) §2), which returns to the model and, from unit 9, carries the stop's words as its bounded explanation: `No one is available to approve this action in this session (<stop text>), so it was not run. Nothing was changed. Continue without it, or describe what you would have done.` A protected-path command and an instruction-path write are refused the same way, with `names a secret file` and `changes a file that steers the agent` |
 | Instruction files | unchanged: only exactly consented content loads ([chat-session.md](chat-session.md#2-without-a-person-to-ask)) |
 | The record | decision rows carry `mode = auto` as in the interactive mode |
@@ -1301,7 +1375,9 @@ The long form of [the acceptance](#the-acceptance) records the risks disclosed b
 |-------------------|-----------------|-----------------|
 | **A steered agent runs something you did not ask for.** Text it reads (a web page, a file, a tool or MCP result) can carry instructions | the hard stops; the floors; every call is a transcript row (the program, its verb where the classifier's tables know it, and its argument count; `/details` shows the whole call); `Esc` | use `auto` where you trust the code and the tools; watch the transcript; prefer `ask` in a project you just cloned |
 | **Commands run project code as you**: package scripts, `Makefile` recipes, tests, builds, install scripts, git hooks and filters | nothing in `auto` reads that code | read the scripts of a project you do not trust before using `auto` there |
-| **Network, MCP and OS actions, installs and pushes run without a card** | force pushes, deletions on a remote, publication and the cloud changes it recognises stop; MCP servers need your consent to start | register only MCP servers you trust; keep credentials out of the workspace |
+| **Installs, pushes, granted MCP and OS actions can run without a card** | Recognized remote hard stops ask. Built-in network MCP tools require a separate Auto selection. Authored HTTP stays off. | Review server access and the models and fallbacks that can receive results in `/permissions`. |
+| **Routine page reads and Exa searches can disclose data on queued turns too** | Sites receive paths and query values. Exa receives phrases. The fixed, account-free Exa MCP route needs no registration or separate server consent. Sensitive requests ask. | Turn off reads or search in `/permissions`. Use Ask for per-request review. |
+| **A selected Exa key can spend credits beyond your model budget** | This includes previously selected accounts and authored agents declaring `web_search`. Searches and page reads have no per-turn count cap by default. | Set [Web limits](settings.md#web-limits) or switch to account-free search. |
 | **Commands can delete or overwrite project files and rewrite local git history**, and undo does not cover them | changes outside the project and throwing away uncommitted work stop | commit before a long run; `/undo` covers only the agent's own file edits, and only while undo is on |
 | **The stops read the command line and know a fixed list of programs and actions** | the model is told to run commands directly; wrappers such as `env`, `timeout`, `nohup` and the launchers (`npx`, `pnpm exec`) are unwrapped | a shell string, a script, a package script, a program or write verb not in the tables, a wrapper the grammar cannot finish, or a link that points outside the project hides a stop; on Windows file commands usually run through a shell |
 | **Commands can read your files and send them over the network** | secret files named on the command line stop; the file tools refuse protected paths | keep credentials out of the workspace and out of reach of the project's code |

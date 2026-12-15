@@ -9,6 +9,7 @@
 > **MVP-11 (2026-11-24)**, the CLI's one surface language (popups, sheets, the palette order, the speaker marker, the Home and the first run), is
 > planned in its own file, [mvp-11.md](mvp-11.md). It builds the CLI-internal tables that 2.6.L's theme and locale catalogue will
 > consume and takes none of 2.6.L's scope.
+> **[MVP-12](mvp-12.md) · 2026-12-14.** D106 adds the bounded CLI display, worker inspection and recovery slices of 2.6.L/N/O alongside the existing MVP workstreams. Full localization, general themes and the wider child-session lifecycle remain open.
 > Live progress is canonical in [../current.md](../current.md); the rest of the phase follows. Depends on the Phase 2.5
 > spine (the wired tool-environment and the per-tool approval / mode system), which is **complete** (M2.5-4,
 > PR #69, 2026-07-08), so this phase is unblocked.
@@ -769,6 +770,12 @@ ADR-0036 additively).
 > and model lifecycle across 2.6.I and the catalog successor. This workstream retains the original
 > MCP scope and acceptance, as well as the history of the provider work.
 
+**Merged 2026-12-13.** [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+delivered provider and model management and the local MCP lifecycle on `main`.
+MVP-7 adds a controlled [network portion of MVP-A21](mvp-7/network-mcp.md)
+on `development`. [Qualification](mvp-7/results.md#activation-and-handover)
+remains open.
+
 This workstream addressed two gaps in the original CLI, provider and key management
 outside the onboarding wizard and MCP registration through hand-edited `[[mcp_servers]]`
 config. The implemented [provider](../../reference/cli/provider-and-model-management.md)
@@ -795,8 +802,8 @@ The [MVP-9 evidence](mvp-9.md#step-6-mcp-implementation-and-review--2026-12-07) 
   This includes conditional operator writes, typed HTTPS Bearer custody,
   sanitized discovery evidence, explicit built-in chat attachments, and
   real cancellation and withdrawal checks. Opening management reads local state.
-- **Network activation** for the built-in chat agent waits for the recorded
-  MVP-7/D90 decision. Local stdio spawn consent remains under ADR-0084.
+- **Network activation** for the built-in chat agent requires qualification
+  under the MVP-7/D90 decision. Local stdio spawn consent remains under ADR-0084.
   A saved registration alone confers no attachment. Lazy connection stays
   deferred.
 
@@ -886,6 +893,8 @@ resume core is the only resume path (no duplication). **Required ADR:** none new
 the security review is the gate.
 
 ### 2.6.L — `/settings`, the theme system, and localization
+
+**Scope update · 2026-12-14.** [MVP-12](mvp-12.md) takes shared CLI roles, two opt-in [colour profiles](mvp-12/palette.md), reduced motion and the [settings inventory](mvp-12/management.md). Reuse that implementation here. Leave the broader theme and localization work in this workstream. The planning decision does not qualify a renderer.
 
 > **D102 (2026-12-02).** The [Unit 10 popup](mvp-5/unit-10-settings.md) owns the single `/settings` entry point under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md). This workstream extends that popup for its later preferences.
 
@@ -991,6 +1000,10 @@ theming architecture.
 
 ### 2.6.M — The first-class toolbelt: breadth + rendering
 
+**MVP-7 · 2026-12-14.** The [integration results](mvp-7/results.md) cover
+the controlled search routes, bounded page reads and live source inspection
+on `development`. Each profile still needs qualification before activation.
+
 **MVP-3 implementation checkpoint (2026-11-12):** its selected filesystem,
 rendering and startup-mode slice is independently accepted on `development`;
 the [checkpoint](#mvp-3-development-implementation-checkpoint-2026-11-12)
@@ -998,9 +1011,9 @@ records delivered steps, review/security evidence and required PR CI/maintainer
 review. The broader toolbelt bullets retain their existing later milestones;
 command permissions are MVP-4 and web activation is MVP-7.
 
-Closing the tool gap against competitor CLIs. Today the registry has 13 built-ins with **no** file
-edit/patch, **no** content search, **no** find, **no** todo, **no** ask-user, and a dormant `web_search`
-(needs an unwired credential resolver). Every addition is engine-pure (Zod args, `llmVisibleParams`,
+At planning time the registry had 13 built-ins. It lacked file editing, content search,
+file discovery, a task list and structured questions. The original `web_search`
+had no credential resolver. Every addition is engine-pure (Zod args, `llmVisibleParams`,
 policy class, bounded results), documented in
 [built-in-tools.md](../../reference/shared-core/built-in-tools.md), selectable in agent/workflow YAML, and
 sits under the existing governance floor (advertise-filter + fail-closed approval + protected-path/
@@ -1026,24 +1039,19 @@ sensitive-read floors).
   race between streaming tokens and the overlay. A turn paused on `ask_user` shows
   `Waiting for your input…` in the transcript; a timeout (configurable, default 5min) auto-dismisses
   the overlay with a `timed_out` error the agent can handle.
-- **`web_search` activation** *(deferred pull-in, MVP-7)*.
+- **`web_search` activation** *(controlled implementation in MVP-7)*.
   [ADR-0215](../../decisions/0215-offer-account-free-search-through-one-selected-route.md) selects
   [one project search choice](mvp-7/search.md). Account-free search uses
   the gated MCP attachment. The existing built-in targets a separate,
   optional keyed API. A known URL uses an independently authorized read.
-  - The [current GET implementation](mvp-7/baseline.md#what-can-be-demonstrated-today)
-    still needs a trusted endpoint and credential resolution. Wiring a
-    key alone cannot activate the selected API. Review its
-    [typed POST and effect handling](mvp-7/web-execution.md#search-dispatch)
-    before implementation. Keep search independent of model-native tools.
-  - Wire keychain resolution only for the approved chat search operation in
-    standalone and Home chat. Preserve the workflow restriction in
-    `build-engine.ts` and the separate general HTTP policy. Include
-    [setup and management](mvp-7/experience.md#search-setup) in first run,
-    Home `/providers` and `/permissions`. Update the
-    [built-in reference](../../reference/shared-core/built-in-tools.md)
-    at landing. The D90 review and route qualification remain open.
-- **`http_request` has no config path to ever populate `allowedDomains` for chat** *(review finding,
+  - The [original GET path](mvp-7/baseline.md#what-can-be-demonstrated-today)
+    predates the controlled [typed POST and effect handling](mvp-7/web-execution.md#search-dispatch).
+    Standalone and Home chat resolve the selected account for the approved
+    operation. The workflow restriction in `build-engine.ts` and general
+    HTTP policy remain separate. See [setup and management](mvp-7/experience.md#search-setup)
+    and the [built-in reference](../../reference/shared-core/built-in-tools.md).
+  - Production access remains closed pending [native and service qualification](mvp-7/results.md#what-remains-to-qualify).
+- **Historical G30 finding about `allowedDomains` for chat** *(original review,
   structurally the same gap as the `web_search` activation above):* `http_request` is advertised to chat
   agents (`wireEgressOs=true` for `chat-read-write`), but only `allowed_commands`/`allowed_command_globs`
   are threaded into `chatToolPolicy` (`session-host.ts`) — there is no config path to ever populate
@@ -1056,6 +1064,8 @@ sensitive-read floors).
   Accepted [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md): a
   global-only `[chat_http].allowed_domains` with live narrowing authority, explicitly **not** coupled to the
   credential-resolver or `web_search` activation above. The prescription in this bullet is historical.
+  [MVP-7](mvp-7/implementation-log.md#g30-row-13a) delivered all three
+  G30 increments under controlled conditions.
 - **`extra_roots`** *(pulled forward, 2026-10-12)*: invocation grants and committed narrowing selectors are accepted in [Wave 2 Step 2](phase-2.5.5-hardening-and-remediation.md#step-2-acceptance--2026-10-12). Config never grants authority.
 - **Tool-call rendering v2** (with 2.6.F's renderer): keep the collapsed one-line annotation as the
   default, add a **details view** (a `/details` toggle or transcript overlay) revealing *sanitized,
@@ -1069,10 +1079,9 @@ sensitive-read floors).
     silent end-to-end when running in `auto` accept-edits mode. Close it as part of render v2's diff
     rendering, even though `write_file` predates this workstream.
     *(M · built-in tool registry (`write_file`), the render-v2 diff component; #305)*
-- **Target-scoped approval cache** *(deferred pull-in)*: key `[a]lways` grants by `(toolId, target class)`
-  (path prefix / host / MCP server) instead of tool id alone, and give `mcp_call`/`web_search` a structured
-  `{server, tool}`/query preview so their blank-preview once-only downgrade becomes a real reviewable
-  grant.
+- **Target-scoped approval cache**. The filesystem follow-up remains
+  separate. [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) rules out
+  reusable per-tool or per-host approval for MVP-7 network calls.
 - **Dynamic `invoke_workflow` from within a workflow agent node** — **not a 2.6.M deliverable, and not a
   2.6.P one either.** It is tracked *alongside* 2.6.P (workflow composition), whose `subworkflow` node and
   nested-run event namespace are its natural home, but the capability itself is **deferred past Phase 2.6**
@@ -1083,15 +1092,14 @@ sensitive-read floors).
   *Direction set 2026-11-04 (D62, see [MVP-A14](#cli-mvp-additions--2026-11-04)):* the built-in agent also gets
   `write_file`/`edit_file` and `run_command` under the approval card; this lands only with its ADR-0057 amendment and
   security review.
-- **D49 research for MVP-7** · 2026-12-13. The
+- **D49 decision for MVP-7** · 2026-12-13. The
   [comparison of Web access paths](mvp-7/baseline.md#ways-to-reach-the-web)
-  recommends no default exemption for `curl`, `wget`, `httpie` or `xh`
+  supports no default exemption for `curl`, `wget`, `httpie` or `xh`
   on either built-in or authored agents. A direct command can avoid account
   setup but cannot provide uniform destination review, credential handling
   or source evidence across installations. The selected account-free route
   addresses first use while retaining explicit network permission. Existing
-  reviewed command grants keep their own policy. Record the maintainer's
-  disposition before finalizing the default grant.
+  reviewed command grants keep their own policy. [ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) records the decision.
 
 **Acceptance:** the toolbelt covers read / edit / search / find / exec / web / todo / ask-user /
 `invoke_agent` (now wired for chat — 2.6.N); each tool
@@ -1100,7 +1108,7 @@ tools on the chat surfaces only, with 2.6.A's pre-flight rejecting an egress/OS 
 rather than shipping a permanent `tool_unavailable`; render v2 ships with diffs and the details
 toggle behind a passed security review, including `write_file`'s approval card (content diff/preview, a
 post-write trace event, and visibility in `auto` mode); a chat `http_request` call reaches the approval
-prompt instead of deterministically failing `domain_not_allowed`; the approval cache is target-scoped; the
+prompt instead of deterministically failing `domain_not_allowed`; the filesystem approval cache is target-scoped and MVP-7 network decisions are never reusable per-tool or per-host approvals. The
 tool-gap table in the research record is closed or explicitly deferred per item. **Required ADR:** toolbelt
 additions + tool-render/approval-preview contract (extends ADR-0029/ADR-0057 posture).
 
@@ -1547,6 +1555,7 @@ workstream named in its row and follows that workstream's ADR and security gates
 on 2026-11-08, when MVP-2 was re-planned around the Home
 ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md),
 [MVP-2 plan](#mvp-2-plan--home-first-2026-11-08)).
+MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14. The [evidence protocol](mvp-12/verification.md) covers all five.
 
 | ID | Workstream | Item and acceptance |
 |---|---|---|
@@ -1569,8 +1578,8 @@ on 2026-11-08, when MVP-2 was re-planned around the Home
 | MVP-A17 | 2.6.E | **Session entry flags.** `relavium chat --model/--provider` and a one-shot prompt mode; headless stays fail-closed; both follow ADR-0110's compatibility rules. **Planned 2026-11-29:** MVP-5 unit 7 ([plan](mvp-5/unit-7-input-and-entry.md)), together with the type-ahead queue ([ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)). |
 | MVP-A18 | 2.6.B | **A minimal `relavium init`** scaffolds `.relavium/` instead of being a dead command. **Home-first (2026-11-08):** `/init` in the Home shares its core and shows what it will create before writing; the search for a project's `.relavium/` stops treating the global `~/.relavium` as a project folder ([MVP-2 plan](#mvp-2-plan--home-first-2026-11-08), decision 9). |
 | MVP-A19 | 2.6.B | **Starter content.** Two or three starter workflows and agents a new user can run unchanged. |
-| MVP-A20 | 2.6.I | **Masked `provider set-key` on a TTY** instead of refusing an interactive terminal. Secret-input sitting. |
-| MVP-A21 | 2.6.I | **Explicitly attach selected MCP tools to the built-in chat agent** under [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md). Stdio uses ADR-0084 consent. Network attachment and execution wait for MVP-7/D90. |
+| MVP-A20 | 2.6.I | **Complete in PR #106.** Masked `provider set-key` on a TTY. See the [provider checks](mvp-9.md#step-6-guided-setup-and-registration-correction--2026-12-07). |
+| MVP-A21 | 2.6.I | **Partially complete.** PR #106 delivered explicit local stdio tool attachments for the built-in agent under [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) and ADR-0084 consent. MVP-7 exercises [network attachment, execution and withdrawal](mvp-7/results.md) with controlled services. Production access remains closed. |
 | MVP-A22 | 2.6.F | **Upgrade from `0.1.1`.** A populated `0.1.1` home (history.db with migrations 0000–0004, config.toml, keychain entries) upgrades through v0.2.0, with a seeded-then-migrated test. |
 | MVP-A23 | 2.6.F | **Release prerequisites for v0.2.0.** The D59 release ADR and guard change; version and CHANGELOG including the Node ≥22 break; npm token, 2FA, provenance and the `v*` ruleset verified; the publish credential scoped to the release job, either npm trusted publishing (OIDC, no long-lived token) or the `release` deployment environment with a `v*`-tag deployment policy and a required reviewer holding `NPM_TOKEN`, with the repository-level secret deleted (PR #96 review, 2026-11-04; chosen in the D59 release ADR); the interactive Home and chat checked on a real Windows terminal; a manual three-provider end-to-end turn; first-read docs (README, npm README, tutorials, runbooks) describing what ships. |
 | MVP-A24 | 2.6.G | **Actionable Continue rows (first slice of the actionable strip).** At an empty Home prompt, Down moves focus into the recent sessions; Up and Down move, Enter resumes, Esc returns to the prompt. Run and gate rows stay display-only until the hub milestone. A row from another directory shows that directory and, on Enter, how to open it there. The focused row and the keyless row always stay on screen at 80×24, until MVP-3's row budget replaces this rule. Keyboard-first, inline parity ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §4). |
@@ -1580,6 +1589,11 @@ on 2026-11-08, when MVP-2 was re-planned around the Home
 | MVP-A28 | 2.6.E | **A native in-TUI prompt host.** Select, confirm, text and masked fields inside the ink tree, abortable, with [ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §7's overlay keys. It can also run on its own before a standalone host mounts. A secret never enters React state, input history, the transcript, the copy hatches or error text. The first-run setup moves onto it from clack-before-mount; its flow logic is unchanged. |
 | MVP-A29 | 2.6.E | **In-TUI discoverability and remedies.** Every command MVP-2 adds is in the Home palette with a description and an argument hint; a remedy shown inside the TUI names the in-TUI action, while plain, `--json` and shell output keep the subcommand ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §6, §9). |
 | MVP-A30 | 2.6.E | **The way back on exit.** When the process exits after a session with at least one turn, it prints that session's resume line. |
+| MVP-A31 | 2.6.E/L | [Terminal system](mvp-12/visual-system.md) and [chat](mvp-12/transcript.md). Retain unsent work, read status and action keys with or without colour and recover safely from resizing. |
+| MVP-A32 | 2.6.M/N/O | [Activity](mvp-12/delegation.md) and [recovery](mvp-12/recovery.md). Inspect a descendant, prove delivery, correct a pre-effect folder failure and reuse only a reviewed result. |
+| MVP-A33 | 2.6.E/G/J/K | [Discovery](mvp-12/entry-and-discovery.md) and [decisions](mvp-12/reviews-and-questions.md). Run the local sample, read earlier context and complete an eligible parked input. |
+| MVP-A34 | 2.6.I/L/Q | [Access](mvp-12/access.md), [MCP](mvp-12/mcp.md) and [management](mvp-12/management.md). Configure from Settings, inspect access, browse checked tools offline and verify withdrawal. |
+| MVP-A35 | 2.6.G/H | [Human output](mvp-12/scripting.md). Read the outcome and next action on a plain terminal. Preserve machine output and the paused compatibility boundaries. |
 
 **Done:** MVP-A1, MVP-A2, MVP-A3, MVP-A4 and MVP-A7 shipped with MVP-1, accepted 2026-11-06 and on `main` since
 PR #97 (merged 2026-11-07); the acceptance record is [current.md](../current.md#next-work--the-cli-mvp) item 1.

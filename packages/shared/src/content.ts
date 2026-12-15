@@ -1563,6 +1563,49 @@ function normalizeScheme(raw: string): EgressAuthority['scheme'] | null {
   return schemes.find((candidate) => candidate === lower) ?? null;
 }
 
+/** The stricter chat ceiling is applied to the raw host before the generic parser folds it. */
+export function normalizeChatHttpDomain(value: string): string | null {
+  if (value.length > 254 || /[^A-Za-z0-9.-]/u.test(value)) return null;
+  const host = (value.endsWith('.') ? value.slice(0, -1) : value).toLowerCase();
+  if (host.length > 253) return null;
+  const labels = host.split('.');
+  const last = labels.at(-1);
+  // WHATWG treats a final run of digits or a hexadecimal number (including bare 0x)
+  // as an IPv4 candidate. Never grant such a spelling as a DNS name.
+  if (
+    labels.length < 2 ||
+    last === undefined ||
+    /^(?:[0-9]+|0x[0-9a-f]*|local|localhost|internal)$/u.test(last)
+  )
+    return null;
+  return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+    ? host
+    : null;
+}
+
+export function extractChatHttpAuthority(url: string): EgressAuthority | null {
+  // Chat requires the original DNS spelling. The common parser folds case
+  // and root dots, and its code also ships in the pinned catalog validator.
+  // Keep chat policy here and leave all port and credential parsing to it.
+  const raw = EGRESS_AUTHORITY_PATTERN.exec(url)?.[2];
+  if (!raw || raw.endsWith(':')) return null;
+  const colon = raw.indexOf(':');
+  const domain = normalizeChatHttpDomain(colon < 0 ? raw : raw.slice(0, colon));
+  if (domain === null) return null;
+  const parsed = extractEgressAuthority(url);
+  return parsed?.scheme === 'https' && !parsed.hasCredentials && parsed.host === domain
+    ? parsed
+    : null;
+}
+
+/** Exact DNS membership. The independent HTTPS origin check may additionally constrain the port. */
+export function chatHttpPermits(domains: readonly string[], url: string): boolean {
+  const parsed = extractChatHttpAuthority(url);
+  return (
+    parsed !== null && domains.some((domain) => normalizeChatHttpDomain(domain) === parsed.host)
+  );
+}
+
 export function extractEgressAuthority(url: string): EgressAuthority | null {
   const match = EGRESS_AUTHORITY_PATTERN.exec(url);
   if (match === null) {

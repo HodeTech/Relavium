@@ -1,4 +1,10 @@
+import { extractChatHttpAuthority } from '@relavium/shared';
+import { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
+export { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 import { homedir } from 'node:os';
+import { createNodeEgressCapability } from '../engine/tool-host/egress.js';
+import { authoredHttp, chatWebRecipients } from './http-review.js';
+import type { NetworkMcpProfiles } from '../mcp/attachment-target.js';
 
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { combineMcpConnectSignals } from './mcp-connect-signal.js';
@@ -142,7 +148,7 @@ import { resolveChatAgentSource, type ResolvedChatAgent } from './agent-source.j
 import type { DelegationDelegates } from '../delegation/port.js';
 import { modelOriginOf, type ModelBuild, type ModelOrigin } from './reviewer-model.js';
 import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
-import { isBuiltInChatAgent } from './default-agent.js';
+import { builtInNetworkPrompt, isBuiltInChatAgent } from './default-agent.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { instructionDisplayPath } from '../render/tui/instruction-consent-card.js';
 import { hostDeadlineTimer, hostSleep } from '../process/sleep.js';
@@ -202,6 +208,8 @@ export interface BuildChatSessionOptions {
   readonly onRequestContextSent?: (notice: string) => undefined;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
   readonly startingMode?: ChatModeSelection;
+  /** Supplied only by a host with qualified network profiles. */
+  readonly networkProfiles?: NetworkMcpProfiles;
   /**
    * The `ask_user` question card ([ADR-0132](../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md)). Present
    * only on a surface with a person at it: it reaches `SessionDeps.askUser` AND the `wiredToolIds` delegate list from this ONE
@@ -422,6 +430,7 @@ export interface DelegatedUsageWriter {
 }
 
 export interface BuiltChatSession {
+  readonly webTurnLimits?: ResolvedChatConfig['webTurnLimits'];
   readonly confinement?: SessionConfinement;
   readonly projectConfinementObservation?: ProjectConfinementObservation;
   readonly verifyScripts?: readonly string[];
@@ -554,15 +563,69 @@ export interface BuiltChatSession {
    * diagnostic the command surfaces to the user (stderr). Empty when no MCP server is declared.
    */
   readonly mcpSkipped: readonly ManagerSkippedTool[];
+  readonly networkReview?: import('../mcp/network-review.js').NetworkReviewAccess;
   readonly mcpAttachmentObservations?: AttachedMcpClient['attachmentObservations'] | undefined;
 }
 
-/** Content-free interruption disclosure, separate from the session's terminal and durable events. */
-export const ABORTED_EFFECT_ATTENTION_NOTICE =
-  'Some actions could not be confirmed after interruption. Check the target before repeating them.';
-
 /** The safe default filesystem tier when `[chat].fs_scope` is unset (mirrors the workflow default). */
 const DEFAULT_FS_SCOPE = 'sandboxed' as const;
+
+async function chatSearchRuntime(
+  opts: Pick<
+    BuildChatSessionOptions,
+    | 'operatorHomeDir'
+    | 'operatorConfigPath'
+    | 'toolHost'
+    | 'noticeSurface'
+    | 'requestContext'
+    | 'startingMode'
+    | 'networkProfiles'
+    | 'chat'
+    | 'workOwner'
+  >,
+  agent: AgentDefinition,
+  providers: ProviderResolver,
+  sessionId: string,
+  cwd: string,
+  network: AttachedMcpClient['networkSession'],
+  builtIn: boolean,
+  enabled: boolean,
+) {
+  const { operatorHomeDir: home, networkProfiles: profiles, startingMode } = opts;
+  if (
+    !enabled ||
+    !home ||
+    !profiles ||
+    (!profiles.keyed && (!profiles.pages || !builtIn)) ||
+    opts.toolHost ||
+    opts.noticeSurface !== 'tui' ||
+    opts.requestContext !== 'chat' ||
+    !startingMode?.authority.interactive ||
+    (opts.operatorConfigPath !== undefined && opts.operatorConfigPath !== globalConfigPath(home))
+  )
+    return undefined;
+  const plan = network?.recipients ?? chatWebRecipients(agent, providers, sessionId);
+  if (!plan?.current()) return undefined;
+
+  const { createNetworkSession, keyedSession, pageSession } =
+    await import('../web/research-runtime.js');
+  const active =
+    network ?? createNetworkSession(profiles, plan, startingMode, opts.chat.webTurnLimits);
+  const keyed = profiles.keyed
+    ? keyedSession(
+        { home, cwd },
+        profiles.keyed,
+        active,
+        builtIn && profiles.publicWeb === true,
+        (cause) => opts.workOwner?.cleanupUncertain(cause),
+      )
+    : undefined;
+  const pages =
+    profiles.pages && builtIn && startingMode.http?.pages
+      ? pageSession({ home, cwd }, startingMode.http, profiles.pages, active)
+      : undefined;
+  return { network: active, keyed, pages };
+}
 
 /** The fields {@link buildSessionRuntime} reads — the platform-capability inputs shared by a fresh + resumed session. */
 type SessionRuntimeOptions = Pick<
@@ -588,6 +651,7 @@ type SessionRuntimeOptions = Pick<
   | 'now'
   | 'providers'
   | 'toolHost'
+  | 'networkProfiles'
   | 'operatorHomeDir'
   | 'operatorConfigPath'
   | 'fsPolicy'
@@ -619,14 +683,17 @@ type SessionRuntimeOptions = Pick<
  */
 function buildSessionRuntime(
   opts: SessionRuntimeOptions & {
-    readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain'>;
+    readonly search: Awaited<ReturnType<typeof chatSearchRuntime>>;
+    readonly builtInChat: boolean;
+    readonly attachmentsPaused: boolean;
+    readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>;
     readonly requestContextState?: ChatRequestContext;
     readonly retainedUndo?: ChatUndo;
     readonly retainedProjectConfinement?: ProjectConfinementObservation;
     readonly openingFromDisk?: boolean;
   },
   sessionId: string,
-  mcp: McpClient | undefined,
+  mcp: (McpClient & Partial<Pick<AttachedMcpClient, 'networkSession'>>) | undefined,
   context: SessionContext,
   memoryless: boolean,
   outputStore?: SessionOutputStore,
@@ -638,6 +705,7 @@ function buildSessionRuntime(
   projectConfinementObservation: ProjectConfinementObservation | undefined;
   bus: RunEventBus;
   deps: SessionDeps;
+  networkReview: BuiltChatSession['networkReview'];
   boundEffortTiers: readonly ReasoningEffort[] | undefined;
   emit: SessionEventSink;
   host: ToolHost;
@@ -742,12 +810,42 @@ function buildSessionRuntime(
     },
   });
   const providers = opts.providers ?? createProviderResolver();
+  // An injected host supplies transport only. It still needs a current
+  // installed or controlled profile and the interactive domain ceiling.
+  const profiles = opts.networkProfiles;
+  const authored =
+    (opts.toolHost !== undefined || opts.operatorHomeDir !== undefined) &&
+    opts.startingMode?.authority.interactive
+      ? profiles?.authoredHttp
+      : undefined;
+  const http =
+    opts.requestContext === 'chat' &&
+    opts.oneShot !== true &&
+    noticeSurface === 'tui' &&
+    context.builtInChat !== true &&
+    authored !== undefined &&
+    profiles !== undefined
+      ? authoredHttp(opts.startingMode?.http, opts.binding, providers, sessionId, profiles.current)
+      : undefined;
   const boundEffortTiers =
     context.modelDeployment === undefined
       ? undefined
       : (providers.inspectModelEffort?.(context.modelDeployment) ?? []);
   const reviewedTiers = boundEffortTiers === undefined ? undefined : new Set(boundEffortTiers);
-  const tools = mcp === undefined ? BUILTIN_TOOLS : [...BUILTIN_TOOLS, ...mcp.toolDefs];
+  const network = opts.search?.network ?? mcp?.networkSession;
+  const keyed = opts.search?.keyed;
+  const pages = opts.search?.pages;
+  const builtins =
+    keyed || pages
+      ? BUILTIN_TOOLS.map((def) =>
+          def.id === 'http_request' && pages
+            ? pages.register(def)
+            : def.id === 'web_search' && keyed
+              ? keyed.register(def)
+              : def,
+        )
+      : BUILTIN_TOOLS;
+  const tools = mcp === undefined ? builtins : [...builtins, ...mcp.toolDefs];
   // 2.5.E (ADR-0057): the shared factory wires the FULL-CAPABILITY chat host (fs read+WRITE, process, egress,
   // os) jailed to the session's fs-scope tier. Safety rests on the mode's per-tool APPROVAL floor, not on
   // capability absence — the REPL activates the fail-closed `confirmAction` regime via `applyChatMode` (default
@@ -864,7 +962,14 @@ function buildSessionRuntime(
   const activateUndo = () => {
     releaseUndo ??= undo?.bind(factoryEnv.undoWorkspace);
   };
-  const originalHost: ToolHost = opts.toolHost ?? factoryEnv.host;
+  const originalHost: ToolHost =
+    opts.toolHost ??
+    (http && authored
+      ? {
+          ...factoryEnv.host,
+          egress: createNodeEgressCapability({ deps: authored, reviewedChat: true }),
+        }
+      : factoryEnv.host);
   const fs = originalHost.fs;
   const baseHost: ToolHost =
     outputStore === undefined || fs === undefined
@@ -907,29 +1012,57 @@ function buildSessionRuntime(
       let completed:
         | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
         | undefined;
-      const outcome = await innerRegistry.dispatch(call, {
-        ...ctx,
-        ...(undo === undefined || ctx.onToolLiveEvent === undefined
-          ? {}
-          : {
-              onToolLiveEvent: (event) => {
-                if (event.phase === 'completed' && event.outcome === 'success') completed = event;
-                else ctx.onToolLiveEvent?.(event);
-              },
-            }),
-        beforeDispatch: (toolId) => {
-          ctx.beforeDispatch?.(toolId);
-          assertDurableDispatch(toolId);
-          activateUndo();
-          if (opts.startingMode !== undefined)
-            assertStartingModeDispatch(
-              opts.startingMode.authority,
-              ctx.approval?.confirm,
-              toolId,
-              governed,
-            );
-        },
-      });
+      const pending =
+        call.name === 'http_request'
+          ? (pages ?? http)?.pending(ctx.approval)
+          : call.name === 'web_search'
+            ? keyed?.pending(ctx.approval)
+            : network?.pending(call.name, ctx.approval);
+      // A host-owned, credential-free page read has one candidate host for
+      // this call only. The registry still enforces HTTPS, strict parsing
+      // and the private approval. Authored HTTP keeps the invocation ceiling.
+      const pageHost =
+        pages &&
+        network?.profiles.publicWeb &&
+        call.name === 'http_request' &&
+        call.args &&
+        typeof call.args === 'object' &&
+        'url' in call.args &&
+        typeof call.args.url === 'string'
+          ? extractChatHttpAuthority(call.args.url)?.host
+          : undefined;
+      const outcome = await innerRegistry
+        .dispatch(call, {
+          ...ctx,
+          ...(pageHost ? { toolPolicy: { ...ctx.toolPolicy, allowedDomains: [pageHost] } } : {}),
+          ...pending?.context,
+          ...(undo === undefined || ctx.onToolLiveEvent === undefined
+            ? {}
+            : {
+                onToolLiveEvent: (event) => {
+                  if (event.phase === 'completed' && event.outcome === 'success') completed = event;
+                  else ctx.onToolLiveEvent?.(event);
+                },
+              }),
+          beforeDispatch: (toolId, target) => {
+            if (toolId === 'http_request' || toolId === 'web_search' || network?.includes(toolId)) {
+              if (pending === undefined)
+                throw new ToolExecutionError(toolId, 'Network tool unavailable for this chat.');
+              pending.admit(target);
+            }
+            ctx.beforeDispatch?.(toolId, target);
+            assertDurableDispatch(toolId);
+            activateUndo();
+            if (opts.startingMode !== undefined)
+              assertStartingModeDispatch(
+                opts.startingMode.authority,
+                ctx.approval?.confirm,
+                toolId,
+                governed,
+              );
+          },
+        })
+        .finally(() => pending?.close());
       const coverage = toolUndoOutcome(outcome.output);
       const summary =
         coverage?.state === 'uncovered'
@@ -1004,6 +1137,7 @@ function buildSessionRuntime(
   // mode-aware approval hook as a request (ADR-0118 §1).
   const chatToolPolicy: ToolPolicy = {
     ...factoryEnv.policy,
+    ...(http || pages ? { allowedDomains: [...(http?.ceiling ?? pages?.ceiling ?? [])] } : {}),
     ...(opts.chat.allowedCommands === undefined
       ? {}
       : { allowedCommands: opts.chat.allowedCommands }),
@@ -1531,6 +1665,23 @@ function buildSessionRuntime(
   };
   const beginUsage = moneyPort.beginUsageInvocation;
   const deps: SessionDeps = {
+    ...liveMcpAdvertisement(mcp, pages ?? http, keyed),
+    ...(network
+      ? {
+          networkTools:
+            keyed || pages
+              ? {
+                  ...network,
+                  includes: (id: string) =>
+                    (!!pages && id === 'http_request') ||
+                    (!!keyed && id === 'web_search') ||
+                    network.includes(id),
+                }
+              : network,
+          networkRecipientsCurrent: network.recipients.current,
+        }
+      : {}),
+    ...(http === undefined ? {} : { networkRecipientsCurrent: http.recipientsCurrent }),
     ...(notes === undefined ? {} : { notes }),
     ...(skills === undefined
       ? {}
@@ -1857,6 +2008,27 @@ function buildSessionRuntime(
       confinement?.currentProject === undefined ? undefined : projectObservation,
     bus,
     deps,
+    networkReview:
+      profiles &&
+      !opts.oneShot &&
+      !opts.attachmentsPaused &&
+      !opts.toolHost &&
+      opts.requestContext === 'chat' &&
+      opts.noticeSurface === 'tui' &&
+      opts.startingMode?.authority.interactive &&
+      (opts.builtInChat || (profiles.keyed && opts.binding.tools?.includes('web_search')))
+        ? {
+            profiles,
+            ...(network ? { sources: network.sources, guidedVersion: network.guidedVersion } : {}),
+            ...(opts.builtInChat
+              ? deps.networkTools
+                ? { networkTool: deps.networkTools.includes }
+                : {}
+              : { keyedOnly: true }),
+            tty: profiles.tty ?? {},
+            recipients: () => chatWebRecipients(opts.binding, providers, sessionId),
+          }
+        : undefined,
     emit,
     host,
     governor,
@@ -2466,7 +2638,14 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   const boundToolSupport = reviewedToolSupport(agent, providers);
   const attachedMcp =
     opts.disableMcp !== true && builtInChat && boundToolSupport !== false
-      ? await managedChatMcp(opts, mcpOptions)
+      ? await managedChatMcp(
+          opts,
+          mcpOptions,
+          agent,
+          providers,
+          sessionId,
+          opts.oneShot === true || unavailable !== undefined,
+        )
       : undefined;
   const mcp =
     opts.disableMcp === true
@@ -2486,6 +2665,21 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        builtInChat,
+        attachmentsPaused: opts.disableMcp === true,
+        search: await chatSearchRuntime(
+          opts,
+          agent,
+          providers,
+          sessionId,
+          context.workingDir,
+          attachedMcp?.networkSession,
+          builtInChat,
+          opts.oneShot !== true &&
+            unavailable === undefined &&
+            boundToolSupport !== false &&
+            (builtInChat || !!agent.tools?.includes('web_search')),
+        ),
       },
       sessionId,
       mcp,
@@ -2503,6 +2697,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       whenHostSafeToClose,
       bus,
       deps,
+      networkReview,
       emit,
       host,
       attachDurabilityProbe,
@@ -2527,7 +2722,16 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       attached.handle?.whenConsumersReady() ?? Promise.resolve();
     const wired = narrowToWired(
       reviewedChatTools(
-        withMcpGrant(opts.oneShot === true ? agent : withBuiltInChatGrants(agent), mcp),
+        withMcpGrant(
+          opts.oneShot === true
+            ? agent
+            : withBuiltInChatGrants(
+                agent,
+                builtInChat && deps.networkTools?.includes('web_search') === true,
+                builtInChat && deps.networkTools?.includes('http_request') === true,
+              ),
+          mcp,
+        ),
         boundToolSupport,
       ),
       host,
@@ -2565,7 +2769,6 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       invocationInputs,
       deps: {
         ...deps,
-        ...liveMcpAdvertisement(mcp),
         ...(opts.oneShot === true ? {} : chatAttemptDeadline(sessionAgent)),
         whenReady,
       },
@@ -2597,7 +2800,10 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       announceContextLoaded,
       publishContextLoaded,
       get wiredTools() {
-        return visibleToolGrants(sessionAgent.tools ?? [], skills);
+        const admitted = deps.captureToolAdvertisement?.();
+        return visibleToolGrants(sessionAgent.tools ?? [], skills).filter(
+          (id) => admitted?.(id) ?? true,
+        );
       },
       ...(mcpArtifact === undefined
         ? {}
@@ -2611,6 +2817,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       tools: deps.tools,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
+      ...(networkReview ? { networkReview } : {}),
       ...(builtInChat
         ? { mcpAttachmentObservations: attachedMcp?.attachmentObservations ?? (() => []) }
         : {}),
@@ -2643,16 +2850,24 @@ function liveMcpAdvertisement(
   client:
     | (McpClient & Partial<Pick<AttachedMcpClient, 'availableToolIds' | 'refreshToolDiscovery'>>)
     | undefined,
+  http: Pick<NonNullable<ReturnType<typeof authoredHttp>>, 'available'> | undefined,
+  keyed: ReturnType<typeof import('../web/keyed-session.js').keyedSession> | undefined,
 ) {
   const refresh = client?.refreshToolDiscovery;
   const read = client?.availableToolIds;
-  if (client === undefined || refresh === undefined || read === undefined) return {};
-  const managed = new Set(client.toolDefs.map(({ id }) => id));
+  const managed = new Set(client?.toolDefs.map(({ id }) => id) ?? []);
+  const attached = refresh !== undefined && read !== undefined;
   return {
-    refreshToolAdvertisement: (signal: AbortSignalLike) => refresh(signal),
+    ...(attached ? { refreshToolAdvertisement: (signal: AbortSignalLike) => refresh(signal) } : {}),
     captureToolAdvertisement: () => {
-      const available = read();
-      return (id: string) => !managed.has(id) || available.has(id);
+      const available = attached ? read() : undefined;
+      const enabled = http?.available() === true;
+      const search = keyed?.available() === true;
+      return (id: string) => {
+        if (id === 'http_request') return enabled;
+        if (id === 'web_search') return search;
+        return available === undefined || !managed.has(id) || available.has(id);
+      };
     },
   };
 }
@@ -2660,9 +2875,20 @@ function liveMcpAdvertisement(
 async function managedChatMcp(
   opts: Pick<
     BuildChatSessionOptions,
-    'toolHost' | 'operatorHomeDir' | 'operatorConfigPath' | 'noticeSurface'
+    | 'toolHost'
+    | 'operatorHomeDir'
+    | 'operatorConfigPath'
+    | 'noticeSurface'
+    | 'networkProfiles'
+    | 'chat'
+    | 'startingMode'
+    | 'requestContext'
   >,
   options: ConnectAgentMcpOptions,
+  agent: AgentDefinition,
+  providers: ProviderResolver,
+  owner: string,
+  localOnly: boolean,
 ): Promise<AttachedMcpClient | undefined> {
   const { operatorHomeDir: home } = opts;
   if (
@@ -2673,7 +2899,26 @@ async function managedChatMcp(
   )
     return undefined;
   const { connectAttachedMcp } = await import('../mcp/attached-client.js');
-  return connectAttachedMcp({ home, cwd: options.cwd }, options);
+  const context = { home, cwd: options.cwd };
+  const { networkProfiles, startingMode } = opts;
+  if (
+    !localOnly &&
+    opts.requestContext === 'chat' &&
+    networkProfiles &&
+    startingMode?.authority.interactive &&
+    startingMode.mode !== 'plan'
+  ) {
+    const plan = chatWebRecipients(agent, providers, owner);
+    if (plan?.current()) {
+      const { createNetworkSession } = await import('../web/research-runtime.js');
+      return connectAttachedMcp(
+        context,
+        options,
+        createNetworkSession(networkProfiles, plan, startingMode, opts.chat.webTurnLimits),
+      );
+    }
+  }
+  return connectAttachedMcp(context, options);
 }
 
 /** Report uncertain output cleanup without exposing native errors or replacing the build failure. */
@@ -2730,7 +2975,11 @@ function withMcpGrant(agent: AgentDefinition, mcp: McpClient | undefined): Agent
 }
 
 /** Saved built-in grants retain their snapshot and gain the typed tool at runtime. */
-function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
+function withBuiltInChatGrants(
+  agent: AgentDefinition,
+  search: boolean,
+  pages: boolean,
+): AgentDefinition {
   if (!isBuiltInChatAgent(agent)) {
     return agent.tools?.includes('text_perspectives') === true
       ? { ...agent, tools: agent.tools.filter((id) => id !== 'text_perspectives') }
@@ -2738,9 +2987,12 @@ function withBuiltInChatGrants(agent: AgentDefinition): AgentDefinition {
   }
   return {
     ...agent,
+    system_prompt: builtInNetworkPrompt(agent.system_prompt),
     tools: [
       ...new Set([
         ...(agent.tools ?? []),
+        ...(search ? ['web_search'] : []),
+        ...(pages ? ['http_request'] : []),
         'git_inspect',
         'propose_note',
         'recall_note',
@@ -2892,6 +3144,7 @@ export interface BuiltResumedChatSession extends BuiltChatSession {
 
 export interface BuildResumedChatSessionOptions extends Pick<
   BuildChatSessionOptions,
+  | 'networkProfiles'
   | 'startingMode'
   | 'requestContext'
   | 'instructions'
@@ -2933,6 +3186,9 @@ export interface BuildResumedChatSessionOptions extends Pick<
    * The session is the chat just ended, rebuilt under a model the person picked in `/models` (ADR-0059 reseat), not a saved session coming back: the
    * model is the person's own choice, which the reviewer's model origin reads as the operator's (ADR-0158 section 9). Absent ⇒ a resume.
    */
+  /** Reopen the saved conversation after a failed tool refresh without
+   * another attempt to initialize attachments. A later refresh is explicit. */
+  readonly pauseAttachments?: boolean;
   readonly reseated?: boolean;
   /**
    * Sink for a WITHHELD reasoning tier (ADR-0071 §6) — see {@link BuildChatSessionOptions.onEffortWithheld}. A
@@ -3186,8 +3442,8 @@ export async function buildResumedChatSession(
   const boundToolSupport = reviewedToolSupport(agent, providers);
   const builtInChat = record.context.builtInChat === true && isBuiltInChatAgent(agent);
   const attachedMcp =
-    unavailable === undefined && boundToolSupport !== false && builtInChat
-      ? await managedChatMcp(opts, mcpOptions)
+    !opts.pauseAttachments && unavailable === undefined && boundToolSupport !== false && builtInChat
+      ? await managedChatMcp(opts, mcpOptions, agent, providers, record.id, false)
       : undefined;
   const mcp =
     unavailable === undefined
@@ -3209,6 +3465,7 @@ export async function buildResumedChatSession(
       confinement,
       bus,
       deps,
+      networkReview,
       emit,
       host,
       governor,
@@ -3233,6 +3490,21 @@ export async function buildResumedChatSession(
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        builtInChat,
+        attachmentsPaused: opts.pauseAttachments === true,
+        search: await chatSearchRuntime(
+          opts,
+          agent,
+          providers,
+          record.id,
+          context.workingDir,
+          attachedMcp?.networkSession,
+          builtInChat,
+          !opts.pauseAttachments &&
+            unavailable === undefined &&
+            boundToolSupport !== false &&
+            (builtInChat || !!agent.tools?.includes('web_search')),
+        ),
         openingFromDisk: true,
       },
       record.id,
@@ -3251,7 +3523,17 @@ export async function buildResumedChatSession(
     const attached: { handle?: SessionHandle } = {};
     const sessionAgent = withChatOutputDefault(
       narrowToWired(
-        reviewedChatTools(withMcpGrant(withBuiltInChatGrants(agent), mcp), boundToolSupport),
+        reviewedChatTools(
+          withMcpGrant(
+            withBuiltInChatGrants(
+              agent,
+              builtInChat && deps.networkTools?.includes('web_search') === true,
+              builtInChat && deps.networkTools?.includes('http_request') === true,
+            ),
+            mcp,
+          ),
+          boundToolSupport,
+        ),
         host,
         deps.tools,
         {
@@ -3284,7 +3566,6 @@ export async function buildResumedChatSession(
         context,
         deps: {
           ...deps,
-          ...liveMcpAdvertisement(mcp),
           ...chatAttemptDeadline(sessionAgent),
           whenReady: () => attached.handle?.whenConsumersReady() ?? Promise.resolve(),
         },
@@ -3326,7 +3607,10 @@ export async function buildResumedChatSession(
       announceContextLoaded,
       publishContextLoaded,
       get wiredTools() {
-        return visibleToolGrants(sessionAgent.tools ?? [], skills);
+        const admitted = deps.captureToolAdvertisement?.();
+        return visibleToolGrants(sessionAgent.tools ?? [], skills).filter(
+          (id) => admitted?.(id) ?? true,
+        );
       },
       context,
       ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
@@ -3344,6 +3628,7 @@ export async function buildResumedChatSession(
       emitSessionEvent: emit,
       resumeState,
       nextSequenceNumber,
+      ...(networkReview ? { networkReview } : {}),
       ...(missingKeyProvider === undefined ? {} : { missingKeyProvider }),
       ...(connectionNotice === undefined ? {} : { connectionNotice }),
       mcpSkipped: mcp?.skipped ?? [],
@@ -3681,8 +3966,10 @@ function sessionBuildMetadata(
   | 'modelOrigin'
   | 'providerHasKey'
   | 'providerEndpointKind'
+  | 'webTurnLimits'
 > {
   return {
+    webTurnLimits: opts.chat.webTurnLimits,
     modelOrigin: isBuiltInChatAgent(agent) ? modelOriginOf(agent, opts.chat, build) : 'repository',
     providerHasKey: hasKey,
     ...(providerEndpointKind === undefined ? {} : { providerEndpointKind }),

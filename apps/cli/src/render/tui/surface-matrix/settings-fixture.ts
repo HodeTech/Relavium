@@ -40,7 +40,7 @@ export const SETTINGS_LANDMARKS = {
   // `/mode` (MVP-11 unit 8, OD-25): one list; the state words of the first row (the mode in force is also the startup default)
   mode: 'this chat · startup',
   // ... and the same list with `plan` highlighted: its whole effect under the list, `Enter use in this chat` and `[s]` in the legend
-  'mode-use': 'Read-only: nothing is changed',
+  'mode-use': 'Read-only. No writes or commands',
 } as const;
 
 export type SettingsState = keyof typeof SETTINGS_LANDMARKS;

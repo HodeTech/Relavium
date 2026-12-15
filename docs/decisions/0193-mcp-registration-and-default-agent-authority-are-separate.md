@@ -136,3 +136,5 @@ supports atomic revision checks and revocation across management surfaces.
   bound retention, discard corrupt entries and make refresh available.
 - Remote calls can outlive local cancellation. Preserve typed uncertainty
   for outcome inspection and suppress automatic replay when effects are possible.
+
+> Amended 2026-12-14 by [ADR-0223](0223-separate-configuration-from-effective-access-in-the-cli.md). MVP-12 adds a separate bounded display index for admitted tool identities alongside the digest-only discovery record. No display record authorizes use. The change is planned, pending implementation.

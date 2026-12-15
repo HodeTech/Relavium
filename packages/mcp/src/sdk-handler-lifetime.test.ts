@@ -32,6 +32,15 @@ async function connected() {
 }
 
 describe('actual installed SDK request handler ownership', () => {
+  it('cannot install network admission on a bare in-memory transport', async () => {
+    const { owner, client, server } = await connected();
+    try {
+      expect(owner.installNetworkToolAdmission(() => {})).toBe(false);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
   it.each(['base', 'lane'] as const)(
     'reports refused %s callback admission without throwing or replacing live handler work',
     async (path) => {

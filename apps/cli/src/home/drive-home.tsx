@@ -4,6 +4,8 @@ import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
 import type { SavedDraft } from '../authoring/draft.js';
 import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
 import { resolveChatAgent } from '../chat/agent-source.js';
+import { installedNetworkProfiles } from '../web/installed-profiles.js';
+import { homeWebRecipients } from './network-recipients.js';
 import { inferProviderFromModel } from '../chat/default-agent.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
@@ -74,23 +76,16 @@ import {
 import { render } from 'ink';
 import { createElement } from 'react';
 
-import {
-  budgetWarningText,
-  createChatLineHandler,
-  transcriptBoundFor,
-  type ReseatTarget,
-} from '../commands/chat.js';
+import type { ReseatTarget } from '../commands/chat.js';
+import { ABORTED_EFFECT_ATTENTION_NOTICE, transcriptBoundFor } from '../chat/terminal-state.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
 import { createConsentPrompter } from '../mcp/consent-prompt.js';
-import {
-  ABORTED_EFFECT_ATTENTION_NOTICE,
-  deferChatKeyProbe,
+import type {
   buildChatSession,
   buildResumedChatSession,
-  swapAgentModel,
-  type BuildChatSessionOptions,
-  type BuiltChatSession,
-  type ChatBudgetWarning,
+  BuildChatSessionOptions,
+  BuiltChatSession,
+  ChatBudgetWarning,
 } from '../chat/session-host.js';
 import { createDelegationPort, type DelegationPort } from '../delegation/port.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
@@ -110,13 +105,14 @@ import {
   makeCatalogIdResolver,
   type SessionPersister,
 } from '../chat/persister.js';
-import { loadResolvedConfig } from '../config/load.js';
+import type { loadChatConfig } from '../config/load.js';
 import {
   McpRegistrationCollisionError,
   requiresVerifiedChatPricing,
   chatDriverPreferenceFields,
 } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
+import { IGNORED_DOMAINS, loadInitialChatConfig } from '../chat/chat-http.js';
 import { createStartingModeRuntime, startingModeConfigObserver } from '../chat/starting-mode.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { activateStartingModeHint } from '../chat/starting-mode-hint.js';
@@ -284,6 +280,7 @@ import { defaultSubscribeSignals } from '../process/signals.js';
  *   block is bracketed literal text (no embedded newline submits early); the controller strips the markers.
  */
 export interface HomeDeps {
+  readonly networkReview?: import('../mcp/network-review.js').NetworkReviewAccess;
   /** Open the `/permissions` popup as the run's whole job (a bare `relavium permissions` on a terminal, ADR-0137 §3,
    *  ADR-0140 §1): the Home ends with success when the popup is closed. Absent ⇒ the ordinary Home. */
   readonly openPermissions?: boolean;
@@ -420,6 +417,8 @@ export async function driveHome(deps: HomeDeps): Promise<ExitCode> {
 }
 
 async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): Promise<ExitCode> {
+  const profiles =
+    deps.networkReview?.profiles ?? installedNetworkProfiles(deps.io, deps.global).networkProfiles;
   const nativeProcesses = nativeProcessesForInvocation(deps.invocation);
   const notesPopupWork = new EgressWorkScope();
   const notesPopupOwner: PopupWorkOwner = {
@@ -432,13 +431,19 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const grants = admitFsInvocation(deps.global);
   const now = deps.now ?? Date.now;
   const uuid = deps.uuid ?? randomUUID;
-  let initialConfig: ReturnType<typeof loadResolvedConfig>;
+  let initialConfig: ReturnType<typeof loadChatConfig>;
+  let pages: import('../web/page-permissions.js').PageLaunch | undefined;
   try {
-    initialConfig = loadResolvedConfig({
-      cwd: deps.global.cwd,
-      configPath: deps.global.configPath,
-      ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
-    });
+    const startingConfig = loadInitialChatConfig(
+      {
+        cwd: deps.global.cwd,
+        configPath: deps.global.configPath,
+        ...(deps.homeDir === undefined ? {} : { home: deps.homeDir }),
+      },
+      !!profiles?.pages,
+    );
+    ({ loaded: initialConfig, pages } =
+      startingConfig instanceof Promise ? await startingConfig : startingConfig);
   } catch (cause) {
     if (!(cause instanceof McpRegistrationCollisionError) || deps.global.configPath !== undefined)
       throw cause;
@@ -471,7 +476,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   });
   let confinementCheck: ReturnType<typeof setImmediate> | undefined;
   let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
-  const startingModes = createStartingModeRuntime(initialConfig, true);
+  const startingModes = createStartingModeRuntime(initialConfig, true, undefined, pages);
   const configReadObserver = startingModeConfigObserver(startingModes.authority);
   // "This directory", ONCE (MVP-11 unit 7, round 2): the canonical spelling of the directory the Home was opened in, the very root a run
   // records (`projectRootOf`) and the `working_dir` a chat records. Every reader that asks whether a run is this directory's (the lists,
@@ -490,6 +495,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // What the Home itself says on that channel (its `announce`, a provider run's last word) carries this as its source, so the controller can
   // withdraw it when a chat comes in front: the Home's words are not the chat's (MVP-11 unit 7, round 1: CO76). No popup is this source.
   const homeAnnouncements: NotificationSource = {};
+  // A delayed compatibility notice belongs to one HTTP refresh. A subsequent
+  // build or Web access read replaces it even while another message has the row.
+  const restartAnnouncements: NotificationSource = {};
+  const stopWatchingRestarts = startingModes.observeHttp(() =>
+    notifications.discard(restartAnnouncements),
+  );
   let popups: PopupHost | undefined;
   // The `/doctor` popup's host identity (ADR-0148 §8): one per Home, so a completed deep result and a deep run in flight are the Home's,
   // whether the popup was opened on the landing or in a chat it hosts.
@@ -1102,7 +1113,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // behind the model + effort readers, so a bare-Home picker open does up to two cheap reads (currentDefault +
     // currentEffort), never per-keystroke. A strict reload failure revokes startup auto and is shown by its owner.
     const effectiveLocalChat = (
-      loaded: ReturnType<typeof loadResolvedConfig>,
+      loaded: ReturnType<typeof loadChatConfig>,
       selection: InvocationModelDefault | undefined,
     ) => {
       if (selection !== undefined) {
@@ -1118,9 +1129,27 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       return applyProjectModelDefault(applyInvocationDefault(loaded, invocationDefault), opened.db)
         .config.chat;
     };
-    const readEffectiveChat = (): ReturnType<typeof loadResolvedConfig>['config']['chat'] =>
+    const readEffectiveChat = (): ReturnType<typeof loadChatConfig>['config']['chat'] =>
       effectiveLocalChat(startingModes.read(deps.global.cwd), nextModel);
     selectedChat = readEffectiveChat;
+    // Setup on the bare Home has no session yet. Only use an explicit,
+    // locally resolved selection. Never probe keys to guess a recipient.
+    const networkReview =
+      deps.networkReview ??
+      (profiles
+        ? {
+            profiles,
+            tty: profiles.tty ?? {},
+            recipients: () => {
+              if (!profiles.current()) return undefined;
+              return homeWebRecipients(
+                nextChatSettings(readEffectiveChat(), config.chat),
+                homeDir,
+                providers,
+              );
+            },
+          }
+        : undefined);
     const readEffectiveDefault = (): string | undefined => readEffectiveChat().defaultModel;
     const readEffectiveEffort = (): ReasoningEffort | undefined =>
       readEffectiveChat().reasoningEffort;
@@ -1254,11 +1283,24 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // ports, and the bounded teardown. Used by startChat (fresh) and reseatChat (the ADR-0059 model switch), so the
     // in-Home chat wiring has ONE home. `open` opens a FRESH session (`session.start()`); a RESUMED session already
     // landed at idle, so it stays `false` and seeds the persister past its last durable sequence.
+    const superseded = () =>
+      new CliError('invalid_invocation', 'A newer chat selection superseded this one.');
+    // A build's transcript carries the restart notice only once that view is
+    // activated. Until then a discarded candidate owes it to the surviving UI.
+    const unpublishedRestarts = new WeakMap<HomeChatSession, () => boolean>();
+    const announceRestart = (current?: () => boolean): void => {
+      if (rendererActive && !homeInputSealed && current?.())
+        notifications.notify(IGNORED_DOMAINS, restartAnnouncements);
+    };
+    type ChatRuntime = typeof import('./chat-runtime.js');
     const wireHomeChatSession = async (
+      { buildChatSession, createChatLineHandler }: ChatRuntime,
       built: BuiltChatSession,
       store: ChatStoreController,
       opts: {
         readonly open: boolean;
+        readonly current: () => boolean;
+        readonly usedNext?: InvocationModelDefault | undefined;
         readonly initialSequenceNumber?: number;
         readonly writerResume?: SessionWriterResume;
         readonly retainWriterForReseat?: () => () => void;
@@ -1273,6 +1315,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       try {
         built.workOwner?.assertAdmitting();
         ownership?.surface.work.assertAdmitting();
+        if (!opts.current()) throw superseded();
         const delegationPort = opts.delegationPort ?? createDelegationPort();
         // Surface any config-level MCP tools the build skipped through the chat's ⚠ warnings channel (NOT stderr,
         // which would corrupt the live TUI) — parity with `relavium chat`'s surfaceMcpSkipped. It holds for the whole session (the tool stays
@@ -1514,6 +1557,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const startPersistence = (): void => {
           built.workOwner?.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
+          if (!opts.current()) throw superseded();
           persistence.start();
           bindAnnouncer();
         };
@@ -1577,6 +1621,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         let teardownWork: Promise<void> | undefined;
         const teardown = (): Promise<void> => {
           if (teardownWork !== undefined) return teardownWork;
+          const restart = unpublishedRestarts.get(chat);
+          unpublishedRestarts.delete(chat);
           const id = built.sessionId;
           retiringChats.set(id, (retiringChats.get(id) ?? 0) + 1);
           teardownWork = Promise.resolve()
@@ -1586,6 +1632,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               if (count === 1) retiringChats.delete(id);
               else retiringChats.set(id, count - 1);
             });
+          announceRestart(restart);
           return teardownWork;
         };
         const homeActivityHistory = activityWithHistory(
@@ -1601,7 +1648,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           loadSessionActivitySafe(opened.db, built.sessionId),
         );
         const chat: HomeChatSession = {
-          clear: () => startChat(built),
+          buildCurrent: opts.current,
+          clear: (signal) => startChat(built, undefined, signal),
           resumeAfterFailedClear,
           store,
           processLine: async (line, display, source, admit) => {
@@ -1644,6 +1692,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 },
               }),
           onActivated: (isActive: () => boolean) => {
+            unpublishedRestarts.delete(chat);
+            if (isActive() && opts.usedNext !== undefined && nextModel === opts.usedNext)
+              nextModel = undefined;
             if (isActive() && persister?.hasSavedTurns === true)
               lastSavedSessionId = built.sessionId;
             const activate = async () => {
@@ -1788,9 +1839,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const startChat = (
       bound?: Pick<BuiltChatSession, 'agent' | 'context' | 'fsPolicy' | 'undo' | 'modelOrigin'>,
       agentRequest?: HomeAgentRequest,
+      clearSignal?: AbortSignal,
     ): Promise<HomeChatSession> =>
-      constructChat(async (host) => {
+      constructPendingChat(clearSignal, async (host, refresh, check) => {
         const cwd = bound?.context.workingDir ?? deps.global.cwd;
+        const start = refresh(cwd);
+        const runtime = await import('./chat-runtime.js');
+        check(start);
+        const { buildChatSession, budgetWarningText, deferChatKeyProbe } = runtime;
         // An agent of the project (`c` on its detail, ADR-0140 §3): its file is read ONCE, through the catalog's hardened single-file read, and
         // before anything is built; the definition that read produced is what is bound, and the file is never read again. A file that
         // vanished, is refused by that read (a link out of the project, a FIFO), no longer parses, or is no longer the definition the
@@ -1807,7 +1863,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   deferChatKeyProbe(id, model, providers) ||
                   providerModelAvailable(providers, id, model),
               });
-        const start = startingModes.resolve(cwd);
         // `altScreenActive` is assigned when the render mode resolves, BEFORE the first submit that calls this. The
         // full-screen viewport can hold a whole answer; the inline `<Static>` path keeps its trailing tail (ADR-0068
         // Decision (c)). Read lazily, like the hatch ports, so the mode is the LIVE one.
@@ -1845,6 +1900,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildSession ?? buildChatSession)({
             requestContext: 'chat',
+            ...(clearSignal === undefined ? {} : { mcpConnectSignal: clearSignal }),
             notesConfig: start.loaded.config.notes,
             undoConfig: start.loaded.config.undo,
             deferInstructionsUntilPaint: true,
@@ -1860,6 +1916,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             onRequestContextSent: (notice) => {
               store.notice(notice);
             },
+            ...(profiles ? { networkProfiles: profiles } : {}),
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             delegation: delegationPort.delegates,
@@ -1947,9 +2004,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         ownership?.surface.work.assertAdmitting();
         if ((bound?.undo?.describe().files ?? 0) > 0)
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
-        const wired = await wireHomeChatSession(built, store, { open: true, delegationPort });
-        if (usedNext !== undefined && nextModel === usedNext) nextModel = undefined;
-        return wired;
+        return wireHomeChatSession(runtime, built, store, {
+          open: true,
+          delegationPort,
+          current: () => !clearSignal?.aborted && start.current(),
+          usedNext,
+        });
       });
 
     // Reseat the in-Home chat onto a NEW model (ADR-0059) — the counterpart of the standalone `chat` reseat. Reload
@@ -1957,14 +2017,38 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // the original fallback_chain), carrying the text-only transcript + cumulative cost/turns; a NEW instance,
     // honoring ADR-0024's one-model-per-lifetime rule. The controller drains the old writer before adopting the row.
     const resumeCancelled = new CliError('invalid_invocation', 'Session restoration cancelled.');
-    const constructRestoredChat = async (
+    const constructPendingChat = async (
       signal: AbortSignal | undefined,
-      factory: (host?: SessionHostOwner) => Promise<HomeChatSession>,
+      factory: (
+        host: SessionHostOwner | undefined,
+        refresh: (
+          cwd: string,
+          mode?: ReseatTarget['refreshTools'],
+        ) => ReturnType<typeof startingModes.forBuild>,
+        check: (start: ReturnType<typeof startingModes.forBuild>) => void,
+      ) => Promise<HomeChatSession>,
     ): Promise<HomeChatSession> => {
-      if (signal === undefined) return constructChat(factory);
+      let restart: (() => boolean) | undefined;
+      const refresh = (cwd: string, mode?: ReseatTarget['refreshTools']) =>
+        startingModes.forBuild(
+          cwd,
+          (current) => {
+            restart = current;
+          },
+          mode,
+        );
       let pendingWork: SessionWorkOwner | undefined;
       try {
-        return await constructChat(async (host) => {
+        const candidate = await constructChat(async (host) => {
+          // Refresh before even a warm import. A cancellation in this turn
+          // cannot leave a removed domain active in the retained chat.
+          const check = (start: ReturnType<typeof startingModes.forBuild>) => {
+            if (signal?.aborted) throw resumeCancelled;
+            host?.work.assertAdmitting();
+            assertHomeAdmitting();
+            if (!start.current()) throw superseded();
+          };
+          if (signal === undefined) return factory(host, refresh, check);
           pendingWork = host?.work;
           const cancelPending = (): void => host?.cancel();
           signal.addEventListener('abort', cancelPending, { once: true });
@@ -1973,14 +2057,19 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               cancelPending();
               throw resumeCancelled;
             }
-            return await factory(host);
+            return await factory(host, refresh, check);
           } finally {
             signal.removeEventListener('abort', cancelPending);
           }
         });
+        if (restart) unpublishedRestarts.set(candidate, restart);
+        return candidate;
       } catch (cause) {
+        // The refresh belongs to this invocation. Its old transcript may already
+        // be retiring, so use the same host channel as an unpublished candidate.
+        announceRestart(restart);
         // Only this replacement owner's stop is benign; unrelated faults keep their original disposition.
-        if (signal.aborted && pendingWork?.isStoppedFailure(cause)) {
+        if (signal?.aborted && pendingWork?.isStoppedFailure(cause)) {
           assertHomeAdmitting();
           throw resumeCancelled;
         }
@@ -1999,14 +2088,19 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainedProjectConfinement?: ProjectConfinementObservation,
       retainWriterForReseat?: () => () => void,
     ): Promise<HomeChatSession> =>
-      constructRestoredChat(restoreSignal, async (host) => {
+      constructPendingChat(restoreSignal, async (host, refresh, check) => {
+        const loaded = preloaded ?? loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
+        const initialDirectory =
+          target?.refreshTools && loaded ? loaded.session.context.workingDir : deps.global.cwd;
+        let start = refresh(initialDirectory, target?.refreshTools);
+        const runtime = await import('./chat-runtime.js');
+        check(start);
+        const { buildResumedChatSession, budgetWarningText, swapAgentModel } = runtime;
         if (target?.connectionCurrent?.() === false)
           throw new CliError(
             'invalid_invocation',
             'The selected connection changed. Review the account in /models.',
           );
-        let start = startingModes.resolve(deps.global.cwd);
-        const loaded = preloaded ?? loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
         if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
           throw new CliError(
             'invalid_invocation',
@@ -2014,7 +2108,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           );
         }
         const newAgent =
-          target === undefined
+          target === undefined || target.refreshTools !== undefined
             ? loaded.session.agentSnapshot
             : swapAgentModel(
                 loaded.session.agentSnapshot,
@@ -2026,7 +2120,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           ...loaded.session,
           agentSnapshot: newAgent,
           context:
-            target === undefined
+            target === undefined || target.refreshTools !== undefined
               ? loaded.session.context
               : {
                   ...loaded.session.context,
@@ -2034,8 +2128,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   fallbackDestinations: undefined,
                 },
         };
-        if (record.context.workingDir !== deps.global.cwd)
-          start = startingModes.resolve(record.context.workingDir);
+        if (record.context.workingDir !== initialDirectory)
+          start = refresh(record.context.workingDir, target?.refreshTools);
         const resolvePrice = readUserPricingOverlay(opened.db);
         // The store's SEED comes from the build (it needs `built.resumeState`), so it cannot exist before the build —
         // yet a governor/effort callback could fire DURING it. Every notice sink here goes through this one indirection:
@@ -2056,7 +2150,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           noteToStore(budgetWarningText(warning));
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildResumedSession ?? buildResumedChatSession)({
-            reseated: target !== undefined,
+            reseated: target !== undefined && target.refreshTools === undefined,
             requestContext: 'chat',
             notesConfig: start.loaded.config.notes,
             undoConfig: start.loaded.config.undo,
@@ -2072,6 +2166,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...(retainedProjectConfinement === undefined ? {} : { retainedProjectConfinement }),
             onRequestContextFault: noteToStore,
             onRequestContextSent: noteToStore,
+            ...(profiles ? { networkProfiles: profiles } : {}),
             startingMode: start.startingMode,
             ...askUserOption(askPort, true),
             delegation: delegationPort.delegates,
@@ -2151,6 +2246,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         try {
           host?.work.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
+          if (!start.current()) throw superseded();
+          if (target?.refreshTools !== undefined && target.reasoningEffort !== undefined)
+            built.session.setReasoningEffort(target.reasoningEffort);
           if (restoreSignal?.aborted) {
             throw resumeCancelled;
           }
@@ -2186,8 +2284,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           for (const note of pendingNotes) store.notice(note);
           pendingNotes.length = 0;
           transferred = true;
-          return await wireHomeChatSession(built, store, {
+          return await wireHomeChatSession(runtime, built, store, {
             open: false,
+            // The picker releases its signal on successful close, before adoption.
+            // Only the controller's model switch owns a signal across publication.
+            current: initialRestore
+              ? start.current
+              : () => !restoreSignal?.aborted && start.current(),
             initialSequenceNumber: built.nextSequenceNumber,
             writerResume: {
               spend: built.resumeState,
@@ -2210,6 +2313,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       contextState?: ChatRequestContext,
       undo?: ChatUndo,
       projectConfinementObservation?: ProjectConfinementObservation,
+      swapSignal?: AbortSignal,
     ) => {
       const previous = controller?.getSnapshot().session;
       if (previous?.sessionId !== sessionId)
@@ -2222,7 +2326,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           transcript,
           false,
           undefined,
-          undefined,
+          swapSignal,
           contextState,
           undo,
           projectConfinementObservation,
@@ -2262,48 +2366,58 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       sessionId: string,
     ): Promise<HomeChatSession | { readonly notice: string } | undefined> => {
       assertHomeAdmitting();
-      const loaded = loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
-      // What a resume that cannot start says, in one notification (54 columns): the popup closes on it (ADR-0148 §6).
-      if (loaded === undefined || loaded.session.agentSnapshot === undefined)
-        return { notice: 'This saved session is unavailable.' };
-      // Discovery scope never grants authority. Check the canonical context, not the indexed picker column.
-      if (loaded.session.context.workingDir !== fsPolicyWorkspace(fsPolicy))
-        return { notice: RESUME_ANOTHER_DIRECTORY };
-      // The restore is the `/resume` popup's second step (MVP-11 unit 6): inside the one frame the controller holds from the picker to here
-      // (`resumeFrame`), or a frame of its own when it is asked directly. Its wait and its retry question are drawn there, `Esc` cancels it.
-      const flow = resumeFlow ?? resumePopup(promptFlow, 'home');
-      const signal = flow.begin();
+      let restart: (() => boolean) | undefined;
       try {
-        const restoring = flow.at(RESUME_STEP.restore);
-        restoring.busy(RESUME_RESTORING);
-        const transcript = await prepareRestoredHistory({
-          messages: loaded.messages,
-          memory: loaded.session.agentSnapshot.memory,
-          transcriptBound: transcriptBoundFor(altScreenActive),
-          readDisplay: (sequences) => opened.store.loadUserDisplayTexts(sessionId, sequences),
-          assertAdmitting: assertHomeAdmitting,
-          retry: () => retryRestoredHistory(flow),
+        const requested = startingModes.forBuild(deps.global.cwd, (current) => {
+          restart = current;
         });
-        if (transcript === undefined) return undefined;
-        assertHomeAdmitting();
-        // The retry question's sentence belongs to it, not to the wait that follows.
-        flow.note('');
-        restoring.busy(RESUME_RESTORING);
-        const built = await restoreChat(sessionId, undefined, transcript, true, loaded, signal);
-        if (signal.aborted) {
-          await built.teardown();
-          return undefined;
-        }
-        assertHomeAdmitting();
-        return built;
-      } catch (cause) {
-        if (signal.aborted && cause === resumeCancelled) {
+        const loaded = loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
+        // What a resume that cannot start says, in one notification (54 columns): the popup closes on it (ADR-0148 §6).
+        if (loaded === undefined || loaded.session.agentSnapshot === undefined)
+          return { notice: 'This saved session is unavailable.' };
+        // Discovery scope never grants authority. Check the canonical context, not the indexed picker column.
+        if (loaded.session.context.workingDir !== fsPolicyWorkspace(fsPolicy))
+          return { notice: RESUME_ANOTHER_DIRECTORY };
+        // The restore is the `/resume` popup's second step (MVP-11 unit 6): inside the one frame the controller holds from the picker to here
+        // (`resumeFrame`), or a frame of its own when it is asked directly. Its wait and its retry question are drawn there, `Esc` cancels it.
+        const flow = resumeFlow ?? resumePopup(promptFlow, 'home');
+        const signal = flow.begin();
+        try {
+          const restoring = flow.at(RESUME_STEP.restore);
+          restoring.busy(RESUME_RESTORING);
+          const transcript = await prepareRestoredHistory({
+            messages: loaded.messages,
+            memory: loaded.session.agentSnapshot.memory,
+            transcriptBound: transcriptBoundFor(altScreenActive),
+            readDisplay: (sequences) => opened.store.loadUserDisplayTexts(sessionId, sequences),
+            assertAdmitting: assertHomeAdmitting,
+            retry: () => retryRestoredHistory(flow),
+          });
+          if (transcript === undefined) return undefined;
           assertHomeAdmitting();
-          return undefined;
+          // The retry question's sentence belongs to it, not to the wait that follows.
+          flow.note('');
+          restoring.busy(RESUME_RESTORING);
+          if (!requested.current()) throw superseded();
+          const built = await restoreChat(sessionId, undefined, transcript, true, loaded, signal);
+          if (signal.aborted) {
+            await built.teardown();
+            return undefined;
+          }
+          assertHomeAdmitting();
+          return built;
+        } catch (cause) {
+          if (signal.aborted && cause === resumeCancelled) {
+            assertHomeAdmitting();
+            return undefined;
+          }
+          throw cause;
+        } finally {
+          await flow.end();
         }
-        throw cause;
       } finally {
-        await flow.end();
+        // A restore starts its own generation. Only an early exit still owns this check.
+        announceRestart(restart);
       }
     };
 
@@ -2821,6 +2935,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ...(ownership === undefined ? {} : { work: ownership.surface.work.work }),
               ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
               mcpPrompts: promptFlow,
+              ...(networkReview ? { network: networkReview } : {}),
             },
           ),
           assertMaintenanceAdmitting: () => {
@@ -3457,6 +3572,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     }
     nativePrompt.ui.dispose();
     popups?.dispose();
+    stopWatchingRestarts();
     notifications.dispose();
     ownership?.surface.work.signal.removeEventListener('abort', stopProviderSetup);
     if (

@@ -22,7 +22,7 @@ import { noInstructions } from '../instructions/options.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
 
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
-import { loadResolvedConfig } from '../config/load.js';
+import { ChatHttpInvocation, loadInitialChatConfig } from '../chat/chat-http.js';
 import { admitFsInvocation, admitChatFsPolicy } from '../engine/tool-host/fs-admission.js';
 import { surfaceMcpSkipped } from '../engine/mcp-servers.js';
 import { loadUserPricingOverlay } from '../engine/pricing-overlay.js';
@@ -137,11 +137,15 @@ async function agentRunOwned(
     const grants = admitFsInvocation(deps.global);
     const now = deps.now ?? Date.now;
     const uuid = deps.uuid ?? randomUUID;
-    const { config, projectConfigDir, homeDir } = loadResolvedConfig({
+    const startingConfig = loadInitialChatConfig({
       cwd: deps.global.cwd,
       configPath: deps.global.configPath,
     });
 
+    const { loaded: initial, pages } =
+      startingConfig instanceof Promise ? await startingConfig : startingConfig;
+    const { config, projectConfigDir, homeDir } = initial;
+    const http = new ChatHttpInvocation(initial, pages);
     const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
 
     // Named data must be admitted against the actual agent, before stdin, credentials or MCP.
@@ -163,6 +167,8 @@ async function agentRunOwned(
     // A `--fixture` replays a cassette (offline, no keychain) and takes precedence over any injected/real seam;
     // otherwise tests inject `providers`, and production resolves keys via the env/keychain (like `relavium run`).
     const offline = args.fixture !== undefined;
+    // A one-shot run still validates the pinned operator file. It never receives a Web grant.
+    http.begin(deps.global.cwd);
     const keys = offline ? undefined : deps.resolveKeys?.();
     const providers =
       args.fixture === undefined

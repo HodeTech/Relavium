@@ -34,6 +34,15 @@ export const CHAT_LIMITS = {
   max_turns: { min: 1, max: 1000, default: undefined, suggested: 50 },
 } as const satisfies Record<string, ChatLimit>;
 
+/** ADR-0226. Operator-only counts of sent requests, independent of tool rounds. */
+export const WEB_TURN_LIMITS = {
+  web_searches_per_turn: { min: 1, max: 1000, suggested: 3, default: undefined },
+  web_page_reads_per_turn: { min: 1, max: 1000, suggested: 5, default: undefined },
+} as const satisfies Record<string, ChatLimit>;
+
+export type WebTurnLimitKey = keyof typeof WEB_TURN_LIMITS;
+export type WebTurnLimits = Readonly<Partial<Record<WebTurnLimitKey, number | undefined>>>;
+
 export type ChatLimitKey = keyof typeof CHAT_LIMITS;
 export const OPTIONAL_TURN_LIMIT_KEYS = [
   'max_turns',

@@ -31,7 +31,7 @@ import {
 } from 'node:fs';
 import { basename, isAbsolute, join, posix } from 'node:path';
 import { TextDecoder, isDeepStrictEqual } from 'node:util';
-import { checkBundleClosure } from '../bundle-closure/closure.mjs';
+import { checkBundleClosure, MAX_RUNTIME_OUTPUTS } from '../bundle-closure/closure.mjs';
 import { MODE_EVIDENCE, emittedInventory } from '../bundle-closure/inventory.mjs';
 import { flatFiles, readOrdinaryFile, sha256, byCodeUnit } from './files.mjs';
 import { within } from './paths.mjs';
@@ -61,7 +61,7 @@ const LIMITS = Object.freeze({
   jsBytes: 8 * 1024 * 1024,
   upstreamMapBytes: 4 * 1024 * 1024,
   finalMapBytes: 16 * 1024 * 1024,
-  outputs: 256,
+  outputs: MAX_RUNTIME_OUTPUTS,
   sourcesPerMap: 4096,
   namesPerMap: 1_000_000,
 });

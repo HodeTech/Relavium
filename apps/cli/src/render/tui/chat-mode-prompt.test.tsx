@@ -1,3 +1,4 @@
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -224,7 +225,7 @@ describe('mounted standalone chat mode prompt', () => {
     mkdirSync(join(f.runtime.homeDir, '.relavium'));
     writeFileSync(
       f.runtime.configPath,
-      '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "ask"\n',
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "ask"\n`,
     );
     const task = f.settings();
     await f.choose('save-startup');

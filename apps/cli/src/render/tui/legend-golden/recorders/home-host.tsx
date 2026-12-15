@@ -6,7 +6,11 @@ import { NO_USABLE_KEY_NOTICE } from '../../../../home/drive-home.js';
 import { launchBusy } from '../../../../home/run-launch.js';
 import { RESUME_ANOTHER_DIRECTORY, RESUME_RESTORING } from '../../../../home/session-picker.js';
 import { STARTING_CHAT_LINE } from '../../home-app.js';
-import { EMPTY_PROMPT_ENTER_NOTICE, PROVIDER_KEYS_AT_THE_HOME } from '../../home-controller.js';
+import {
+  EMPTY_PROMPT_ENTER_NOTICE,
+  PROVIDER_KEYS_AT_THE_HOME,
+  SWAP_INPUT_PAUSED,
+} from '../../home-controller.js';
 import { STDIN_PROMPT_NOTE } from '../../../../commands/agent-run.js';
 import { DUMP_PROMPT, dumpToScrollback } from '../../../scrollback.js';
 import { cardStates, SIZE_100, SIZE_80, withCard } from './prompts.js';
@@ -129,6 +133,7 @@ const driveHomeSentences: Recorder = () => {
  * popup, whose rows say why a model cannot be chosen, `models-popup` in `popups.tsx`.)
  */
 const homeControllerSentences: Recorder = () => ({
+  'Input while replacing a chat': SWAP_INPUT_PAUSED,
   'provider typo, in a hosted chat (source literal)': PROVIDER_KEYS_AT_THE_HOME,
   'Enter on an empty prompt with nothing to open (source literal)': EMPTY_PROMPT_ENTER_NOTICE,
 });

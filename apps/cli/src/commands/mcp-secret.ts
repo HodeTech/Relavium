@@ -159,7 +159,9 @@ export function mcpSecretCommand(
                     : [`Reviewed from: ${realpathSync.native(context.cwd)}`]),
                 `HTTPS destination: ${target.endpoint}`,
                 ...(continuationPath === undefined
-                  ? []
+                  ? target.transport === 'sse'
+                    ? ['SSE POST · Exact stream URL only.']
+                    : []
                   : [`Approved POST path: ${continuationPath}`]),
               ];
         const reviewed = await reviewMcpDecision(

@@ -10,8 +10,8 @@ import {
   type PreparedMcpRegistration,
 } from '../config/write.js';
 import { discoverMcpRegistrationReferences } from '../workflows/catalog.js';
-import { readOperatorRegistrationAttachments } from './attachment-records.js';
-import { inspectMcpNetworkCredential, readMcpWithdrawalTarget } from './network-custody.js';
+import { mcpAttachmentSubject } from './attachment-target.js';
+import { readMcpWithdrawalTarget } from './network-custody.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { CliError } from '../process/cli-error.js';
 import { scrubPopupText } from '../popups/popup-text.js';
@@ -75,8 +75,8 @@ export function describeMcpRegistrationImpact(
   draft: PreparedMcpRegistration,
   action: McpRegistrationChange['action'],
 ): readonly string[] {
-  const row = draft.previous;
-  if (row === undefined) return [];
+  const row = draft.previous ?? draft.candidate;
+  if (!row || (!draft.previous && !draft.affected.length && !draft.affectsDestination)) return [];
   const home = resolveHomeDir(context);
   const project = loadRepositoryConfig(context.cwd, home).projectConfigDir;
   const referenceLines =
@@ -86,34 +86,49 @@ export function describeMcpRegistrationImpact(
           { projectConfigDir: project, cwd: context.cwd, homeDir: home },
           row.name,
         ).map((path) => 'Project reference: ' + path);
-  const scoped = readOperatorRegistrationAttachments(home, row.name);
+  const scoped = draft.affected;
   const privateRegistration = mcpRegistrationSelectionNamespace(row.name).startsWith('legacy/');
-  const attachments = scoped.map(({ payload }) => {
+  const here = scoped.length ? mcpAttachmentSubject(context, row.name, 'project') : undefined;
+  const otherCount = scoped.filter(
+    ({ subject, payload }) => payload.scope === 'project' && subject !== here,
+  ).length;
+  const attachments = scoped.map(({ payload, subject, autoState }) => {
     const tools = payload.tools.map(({ id }) => id);
     const details =
       privateRegistration || containsCredentialText(tools)
         ? 'Tool names withheld'
         : tools.join(', ');
-    return (payload.scope === 'operator' ? 'Operator' : 'Project') + ' attachment: ' + details;
+    const scope =
+      payload.scope === 'operator'
+        ? 'Operator'
+        : !here || payload.scope !== 'project'
+          ? 'Unverified scope'
+          : subject === here
+            ? 'This project'
+            : 'Other project';
+    const impact =
+      draft.withdrawsAuto && autoState && autoState !== 'off' ? ' · Auto will stop' : '';
+    return scope + ' attachment: ' + details + impact;
   });
   const custody =
-    row.auth === undefined
+    !draft.previous || row.auth === undefined
       ? undefined
       : readMcpWithdrawalTarget(context, row.name, row.auth.secret, 'operator');
-  const active = custody === undefined ? undefined : inspectMcpNetworkCredential(home, custody);
-  const stdio = stdioCredentialNames(row);
+  const stdio = draft.previous ? stdioCredentialNames(row) : [];
   return [
     ...referenceLines,
+    ...(draft.changed && otherCount && here ? ['Other projects affected: ' + otherCount] : []),
     ...attachments,
-    ...(row.auth === undefined
+    ...(draft.affectsDestination ? ['A saved network destination will require fresh review.'] : []),
+    ...(draft.withdrawsAuto
+      ? ['This change also withdraws dependent Auto decisions where present.']
+      : []),
+    ...(!draft.previous || row.auth === undefined
       ? []
       : [
           containsCredentialText(row.auth.secret)
             ? 'Previous authentication reference withheld. Review the credential reference.'
             : 'Previous authentication reference: ' + row.auth.secret,
-          ...(active?.ready === true
-            ? ['The current destination binding will require review.']
-            : []),
         ]),
     ...stdio
       .filter((name) => !containsCredentialText(name))
@@ -121,7 +136,7 @@ export function describeMcpRegistrationImpact(
     ...(action === 'remove' && scoped.length > 0
       ? ['Removing withdraws the listed attachments.']
       : []),
-    ...(scoped.length === 0 || action === 'remove'
+    ...(!draft.changed || scoped.length === 0 || action === 'remove'
       ? []
       : ['Changing the registration suspends its reviewed tools pending a new approval.']),
     ...(custody === undefined && stdio.length === 0

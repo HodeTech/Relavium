@@ -2131,6 +2131,28 @@ platforms. Refuse authority on an unqualified storage profile. Follow the
 [existing SQLite custody durability controls](provider-and-model-resolution.md#approval-and-credential-lifecycle).
 The store is separate from history and portable configuration.
 
+### Web authority and account tests
+
+[ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md),
+[ADR-0218](../../decisions/0218-isolate-search-credentials-and-journal-account-tests.md)
+and [ADR-0219](../../decisions/0219-read-static-pages-as-bounded-live-evidence.md) use the same revisioned
+journal and independent markers. Store the selected project route and
+recipient binding, the search account generation, per-host generations
+and project origins under distinct subjects. Bind unattended network
+tools to the approved attachment and current model recipients. A missing
+marker or a stale version cannot authorize a send.
+
+A confirmed account test receives its own attempt identity. Prepare
+before admission, settle only that attempt and retain unresolved work
+on restart. Keep request text, responses, key material and model identity
+out of the record. Never replay after interruption. The keychain holds
+the [credential](../desktop/keychain-and-secrets.md#entry-naming).
+Changing a key compares the reviewed affected set under the operator
+claim. A count alone cannot authorize a replacement. The separate
+[effect journal](effect-journal.md#3-what-is-journaled) covers calls in chat.
+
+### Logical records
+
 | Logical table | Key and field responsibilities |
 |---|---|
 | Store identity | Singleton schema version and local physical store identity. Recompute against the verified real owner directory and database identity before use. A copied/restored file or mismatched scope cannot authorize dispatch or keychain cleanup. |
@@ -2138,6 +2160,11 @@ The store is separate from history and portable configuration.
 | MCP credential bindings | Stable binding identity and monotonic revision, destination and registration revision, isolated opaque keychain reference, recorded and retired times. Keep one current revision per exact binding. Pending intent and retired cleanup work are recoverable under the same physical scope. |
 | MCP attachments | Identity and revision scoped to the source-qualified server and admitted operator or project root. Persist the exact registration, destination or stdio proof, optional credential revision, and selected tool IDs and canonical schema digests. Attachments and withdrawal records carry no tool content. |
 | MCP unattended decisions | Exact attachment revision, bound network tool set and a separately reviewable active or withdrawn revision. Keep at most one active decision for the same attachment scope and tool set. |
+| Project search choice | Project identity and version, selected route or Off, required recipient and account or guided attachment binding. |
+| Page-host generation | Host identity and current generation. A stale host generation cannot authorize a restricted origin. |
+| Project page origins | Project identity, current page policy and any restricted origins with their host generations. |
+| Search-key slot | Operator account identity, credential generation and custody state. The key itself remains in the keychain. |
+| Management account-test attempt | Unique attempt identity and preparation or settlement state. Preserve unresolved attempts across restarts. |
 
 Use one immediate transaction to compare source, physical identity and expected
 revision and append a decision or withdrawal. Live authority derives from the

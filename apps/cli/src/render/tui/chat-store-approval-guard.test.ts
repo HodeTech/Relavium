@@ -134,6 +134,105 @@ const approvals = (answers: readonly unknown[]): { outcome: string; scope?: stri
   });
 
 describe('the real defaults', () => {
+  it.each(['repeat', 'release', 'legacy'] as const)(
+    'does not transfer an invalidated network answer to another card (%s)',
+    async (kind) => {
+      const r = rig();
+      const controller = new AbortController();
+      const open = (id: string, signal?: AbortSignal) =>
+        r.store.requestApproval(
+          { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+          false,
+          signal,
+          {
+            callId: id,
+            preview: SMALL,
+            privateReview: {
+              kind: 'operation',
+              target: 'GET docs.example:443',
+              fields: [
+                {
+                  name: 'URL',
+                  value: 'https://docs.example/' + (id === 'A' ? 'x'.repeat(1300) : ''),
+                },
+              ],
+            },
+          },
+        );
+      const prior = open('A', controller.signal).catch(() => undefined);
+      r.show();
+      r.show();
+      at(600);
+      r.chord('y');
+      expect(r.pending()).toBe(true);
+      controller.abort();
+      await prior;
+      const next = open('B');
+      r.show();
+      r.show();
+      at(kind === 'legacy' ? 1200 : 4000);
+      if (kind === 'legacy') r.chord('y');
+      else r.key('y', { ctrl: true, eventType: kind });
+      expect(r.pending()).toBe(true);
+      r.show();
+      at(8000);
+      r.chord('y');
+      expect(await next).toMatchObject({ outcome: 'approve', scope: 'once' });
+    },
+  );
+
+  it.each([false, true])(
+    'blocks an untagged repeat after an early network answer (painted %s)',
+    async (painted) => {
+      const r = rig();
+      const pending = r.store.requestApproval(
+        { toolId: 'http_request', action: 'egress', preview: { host: 'docs.example' } },
+        false,
+        undefined,
+        {
+          callId: 'early',
+          preview: SMALL,
+          privateReview: {
+            kind: 'operation',
+            target: 'POST docs.example:443',
+            fields: [{ name: 'Body', value: '"save"' }],
+          },
+        },
+      );
+      if (painted) {
+        r.show();
+        r.show();
+      }
+      for (const time of [100, 800, 1500, 2200, 2900]) {
+        at(time);
+        r.chord('y');
+        expect(r.pending()).toBe(true);
+        r.show();
+        r.show();
+      }
+      at(6000);
+      r.chord('y');
+      expect(await pending).toMatchObject({ outcome: 'approve', scope: 'once' });
+    },
+  );
+
+  it('never treats a reported repeat of an early chord as a fresh approval', async () => {
+    const r = rig();
+    r.open('one');
+    r.show();
+    at(100);
+    r.key('y', { ctrl: true, eventType: 'press' });
+    expect(r.pending()).toBe(true);
+    r.show();
+    at(800);
+    r.key('y', { ctrl: true, eventType: 'repeat' });
+    expect(r.pending()).toBe(true);
+    r.show();
+    at(4000);
+    r.key('y', { ctrl: true, eventType: 'press' });
+    expect(approvals(await settled(r))).toHaveLength(1);
+  });
+
   it('starts decision timing once when the card frame is acknowledged', async () => {
     const r = rig();
     const onShown = vi.fn();
@@ -1389,6 +1488,20 @@ describe('typing and a held key never grant the session-wide answer (H1)', () =>
       },
     );
 
+    it('does not re-arm confirmation on a third slow Ctrl+G before release', () => {
+      const r = rig();
+      r.open('card');
+      r.show();
+      for (const time of [1000, 1800, 2600]) {
+        at(time);
+        r.chord('g');
+        r.show();
+      }
+      expect(r.store.getSnapshot().alwaysConfirm).toBe(false);
+      at(3600);
+      r.key('', ENTER);
+      expect(r.pending()).toBe(true);
+    });
     it('and a person who held it then presses Enter 1 s after the last repeat still grants nothing', () => {
       const r = rig();
       r.open('card');

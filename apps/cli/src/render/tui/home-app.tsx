@@ -45,6 +45,7 @@ import type { PendingAttachment } from './attachments.js';
 import {
   chatIsBusy,
   ChatView,
+  InlineScrollback,
   chromeGridFor,
   ChromeColumn,
   composerEditor,
@@ -305,7 +306,7 @@ function ChatRegion(
   const boundedRows = viewport === undefined ? props.promptHeight : viewport.rows;
   // A sheet's wait clock ticks in the alternate screen (the viewport is present exactly there) and is static inline (ADR-0147 §2).
   const waitClock = waitClockForm(viewport !== undefined);
-  return (
+  const body = (
     // Alt-screen (Step 4b): bound the chat region to the terminal `rows` so `ChatView`'s flex-grow viewport has a
     // height to fill below any keyboard-owning overlay (palette / search / model-picker / …); inline ⇒ unbounded.
     <Box
@@ -328,9 +329,6 @@ function ChatRegion(
         composerCursor={props.composerCursor}
         surface="home-chat"
         provider={props.provider}
-        // The header is the introduction of a chat's FIRST mount (inline: written once into the scrollback). A reseat or a `/clear` hands the
-        // region a new store under the same root, which bumps the generation: the same chat goes on, and nothing is written again.
-        introduction={transcriptOwner.generation === 0}
         running={chatIsBusy({
           turnRunning: state.status === 'running',
           shellBusy: props.shellBusy,
@@ -426,6 +424,26 @@ function ChatRegion(
         </ChromeColumn>
       )}
     </Box>
+  );
+  if (viewport !== undefined) return body;
+  // Ink 7.1 clears its static node only when React removes that node directly.
+  // Removing a containing Box frees its layout but leaves the root pointing
+  // at it. Keep scrollback beside the chat body so returning to Home releases
+  // it before Ink measures another frame on the same root.
+  return (
+    <>
+      <InlineScrollback
+        key={transcriptOwner.generation}
+        entries={state.transcript}
+        introduction={transcriptOwner.generation === 0}
+        printedAbove={false}
+        displays={toolDisplays}
+        color={color}
+        columns={props.cols}
+        acknowledgement={props.inspectionOverlay ? undefined : props.acknowledgement}
+      />
+      {body}
+    </>
   );
 }
 
@@ -1203,7 +1221,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const chatStore = controller.getSnapshot().session?.store;
     if (props.inputEnabled?.() === false) {
       cancelSelectionDrag();
-      chatStore?.noteForeignInput();
+      chatStore?.noteForeignInput(input, key);
       return;
     }
     // Ink raw mode parses Ctrl-Z as Ctrl+`z` (some harnesses surface the literal SUB byte). Consume it BEFORE mouse,
@@ -1212,7 +1230,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       input === '\x1a' ||
       (key.ctrl === true && key.meta !== true && input.toLowerCase() === 'z')
     ) {
-      chatStore?.noteForeignInput();
+      chatStore?.noteForeignInput(input, key);
       chatStore?.invalidateToolReview();
       homeFrame.invalidate();
       cardFrame.invalidate();
@@ -1244,7 +1262,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       return;
     }
     if (controller.getSnapshot().nativeActionBusy) {
-      chatStore?.noteForeignInput();
+      chatStore?.noteForeignInput(input, key);
       return;
     }
     // An open popup owns every key (ADR-0148 §2): this root is the one reader and routes them to it, as it routes them to a card. A mouse
@@ -1389,7 +1407,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             reviewClipboard={props.reviewClipboard}
             writeApprovalControl={props.writeApprovalControl}
             editor={state.input}
-            composerCursor={drawing === undefined}
+            composerCursor={drawing === undefined && state.swapHint === undefined}
             provider={state.session.provider}
             delegationHost={state.session.delegationHost}
             reports={state.session.reports}
@@ -1421,13 +1439,13 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             }
             interruptArmed={state.interruptArmed}
             shellBusy={state.shellBusy}
-            submitBusy={state.submitBusy}
+            submitBusy={state.swapHint === undefined && state.submitBusy}
             shellCommand={state.shellCommand}
             historyEntries={state.historyEntries}
             attachments={state.attachments}
             copied={copied}
             promptHeight={chatPromptHeight(flags, prompt, size)}
-            notification={hintNotification}
+            notification={state.interruptArmed ? undefined : (state.swapHint ?? hintNotification)}
           />
           {nativeAcknowledgement && (
             <NativePromptView
@@ -1781,6 +1799,8 @@ function notificationHeld(
   // On the Home's pages the armed `Ctrl+C` wins the hint row (`[Ctrl+C] exit (again)`: the next press leaves), and a notification that would
   // hide it waits, unspent, until the armed state ends (MVP-11 unit 7, round 1: CO75).
   if (state.mode === 'home') return state.interruptArmed || landingPromptHidden(flags);
+  // The next interrupt can end this session and discard the queue. Reserve its warning.
+  if (state.interruptArmed || state.swapHint !== undefined) return true;
   // A chat that is busy (a turn, a `!` command, a submit in flight) draws its hint row (the running hint), so it does not hold the channel: a
   // refusal raised while it runs is read at once, not after the turn (SE7-1).
   return promptHidden(flags);

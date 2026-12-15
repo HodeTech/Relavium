@@ -4,6 +4,7 @@
  * without the acceptance begins in `ask` and says why once, in the transcript; and the file, edited while the chat runs, is what the next line
  * is held to.
  */
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,7 +78,7 @@ function writeGlobal(options: { readonly mode: string; readonly accepted: boolea
   mkdirSync(join(home, '.relavium'), { recursive: true });
   writeFileSync(
     configFile(),
-    `[preferences]\n${options.accepted ? 'auto_risks_accepted = 1\n' : ''}default_mode = "${options.mode}"\n`,
+    `[preferences]\n${options.accepted ? `auto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n` : ''}default_mode = "${options.mode}"\n`,
   );
 }
 const noticesOf = (chat: ChatStoreController): string[] =>

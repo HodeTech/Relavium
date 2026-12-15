@@ -35,6 +35,7 @@ export async function prepareMcpConnectionReview(
     readonly assertAdmitting: () => void;
     readonly work?: EgressWorkOptions;
     readonly native?: NativeProcessController;
+    readonly attachmentListing?: true;
   },
 ) {
   owner.assertAdmitting();
@@ -81,27 +82,31 @@ export async function prepareMcpConnectionReview(
       'invalid_invocation',
       'Review the HTTPS credential before testing this server.',
     );
+  const destinationLines = [
+    'Source: ' + entry.source + ' · transport: ' + registration.transport,
+    ...(program === undefined
+      ? exactMcpRegistrationReview(registration, false)
+      : [
+          ...exactMcpRegistrationReview(
+            {
+              ...registration,
+              command: program.spawn.resolvedCommand,
+              args: [...program.spawn.args],
+            },
+            false,
+            { allowLiteralEnvironment: true },
+          ),
+          'Working directory: ' + exactMcpReviewValue(program.spawn.cwd),
+          'Consent digest: ' + fingerprint(program.spawn),
+        ]),
+    ...(status?.continuationPath === undefined
+      ? []
+      : ['Approved SSE POST path: ' + exactMcpReviewValue(status.continuationPath)]),
+  ];
   return {
+    destinationLines,
     lines: [
-      'Source: ' + entry.source + ' · transport: ' + registration.transport,
-      ...(program === undefined
-        ? exactMcpRegistrationReview(registration, false)
-        : [
-            ...exactMcpRegistrationReview(
-              {
-                ...registration,
-                command: program.spawn.resolvedCommand,
-                args: [...program.spawn.args],
-              },
-              false,
-              { allowLiteralEnvironment: true },
-            ),
-            'Working directory: ' + exactMcpReviewValue(program.spawn.cwd),
-            'Consent digest: ' + fingerprint(program.spawn),
-          ]),
-      ...(status?.continuationPath === undefined
-        ? []
-        : ['Approved SSE POST path: ' + exactMcpReviewValue(status.continuationPath)]),
+      ...destinationLines,
       'Run one bounded connection and tool listing. This action grants no tool access.',
     ],
     async run(
@@ -111,6 +116,7 @@ export async function prepareMcpConnectionReview(
       const assertAdmitting = () => {
         signal.throwIfAborted();
         owner.assertAdmitting();
+        signal.throwIfAborted();
       };
       assertAdmitting();
       const current = findMcpSelection(context, selection);
@@ -123,6 +129,21 @@ export async function prepareMcpConnectionReview(
       const key = await mcpDiscoveryKey(context, entry).catch(() => undefined);
       const options: Omit<ConnectAgentMcpOptions, 'registrations'> = {
         cwd: context.cwd,
+        ...(owner.attachmentListing && registration.transport !== 'stdio' && registration.url
+          ? {
+              networkAdmission: {
+                home,
+                server: mcpServerNamespace(registration.name),
+                registrationName: registration.name,
+                transport: registration.transport,
+                allowLocal: registration.allow_local_endpoint === true,
+                ...(status ? { bindingVersion: status.bindingVersion } : {}),
+                endpoint: new URL(registration.url).href,
+                purpose: 'listing' as const,
+                assertCurrent: assertAdmitting,
+              },
+            }
+          : {}),
         connectSignal: signal,
         assertAdmitting,
         ...(owner.work === undefined ? {} : { work: owner.work }),
@@ -179,6 +200,8 @@ export async function prepareMcpConnectionReview(
               );
         },
         program,
+        context,
+        status?.bindingVersion,
       );
     },
   };

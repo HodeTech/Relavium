@@ -274,6 +274,10 @@ export interface PopupContext {
    * when the popup closes (it speaks of the popup's keys), and nothing is said once it is closed.
    */
   readonly notify: (text: string) => void;
+  /** Retire this popup's feedback when the action it describes has been superseded. */
+  readonly discardNotices: () => void;
+  /** A published change whose warning still matters after closing this popup or leaving Home. */
+  readonly notifyHost: (text: string) => void;
 }
 
 /** What a command does with its popup's answers. Each runs inside the host's error boundary: one that throws closes the popup unanswered. */
@@ -543,6 +547,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   const placement = options.placement;
   const channel = options.notifications;
   const stack: FrameRecord[] = [];
+  // Raw private input stays outside the observable frame. Navigation, cancellation
+  // and submission erase the draft. A rejected paste cannot leave a valid prefix.
+  const privateDrafts = new WeakMap<FrameRecord, string>();
   const listeners = new Set<() => void>();
   const clockListeners = new Set<() => void>();
   let snapshot: PopupHostSnapshot = { ...CLOSED, placement };
@@ -835,6 +842,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     for (let index = 0; index < count && stack.length > 0; index += 1) {
       const record = stack.pop();
       if (record !== undefined) {
+        privateDrafts.delete(record);
         stopExpiry(record.chord);
         record.chord = undefined;
         closed.push(record);
@@ -954,6 +962,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
    */
   const moveTo = (record: FrameRecord, next: PopupFrame): number => {
     const from = record.frame.stepIndex;
+    const previous = currentStep(record.frame).spec;
+    if (next.stepIndex !== from && previous.textEntry && previous.holds === 'secret') {
+      privateDrafts.delete(record);
+      next = withEntry(withContent(next, from, previous.content), from, { value: '' });
+    }
     if (next.stepIndex !== from && currentStep(record.frame).spec.chordOnDemand === true) {
       const disarmed = withArmedChord({ ...next, stepIndex: from }, false);
       next = { ...disarmed, stepIndex: next.stepIndex };
@@ -1113,6 +1126,13 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         const live = recordOf(runId);
         if (live !== undefined) channel?.notifyFromPopup(text, live);
       },
+      notifyHost: (text) => {
+        if (recordOf(runId) !== undefined) notify(text);
+      },
+      discardNotices: () => {
+        const live = recordOf(runId);
+        if (live !== undefined) channel?.discard(live);
+      },
     };
   };
 
@@ -1210,7 +1230,40 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     if (control !== undefined) guarded(() => control(contextOf(runId), key, row));
   };
 
-  /** Apply one admitted key's action to the record on top (its stamp is the key's own, `typedBefore` the typing that came before it). */
+  /** The notification channel is held during private input. Show validation in the body. */
+  const editPrivate = (record: FrameRecord, action: PopupKeyAction): boolean => {
+    const { spec } = currentStep(record.frame);
+    if (spec.holds !== 'secret' || spec.textEntry !== true) return false;
+    if (action.kind !== 'append' && action.kind !== 'backspace') return false;
+    const prior = privateDrafts.get(record) ?? '';
+    const value =
+      action.kind === 'append' ? prior + action.text : Array.from(prior).slice(0, -1).join('');
+    if (value.length > TEXT_ENTRY_LIMIT) {
+      privateDrafts.delete(record);
+      const step = record.frame.stepIndex;
+      record.frame = withEntry(
+        withContent(record.frame, step, {
+          kind: 'error',
+          what: 'Input too long. Entry cleared.',
+          next: 'Enter a shorter value.',
+        }),
+        step,
+        { value: '' },
+      );
+      publish();
+      return true;
+    }
+    privateDrafts.set(record, value);
+    if (currentStep(record.frame).state.content !== spec.content)
+      record.frame = withContent(record.frame, record.frame.stepIndex, spec.content);
+    record.frame = withEntry(record.frame, record.frame.stepIndex, {
+      value: '*'.repeat(Array.from(value).length),
+    });
+    publish();
+    return true;
+  };
+
+  /** Apply one admitted key's action to the record on top. */
   const applyKey = (
     record: FrameRecord,
     action: PopupKeyAction,
@@ -1238,6 +1291,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       );
       return;
     }
+    if (editPrivate(record, action)) return;
     const fold = foldPopupAction(record.frame, action, Math.max(1, pageRows?.() ?? 1));
     const { runId } = record.frame;
     switch (fold.kind) {
@@ -1267,14 +1321,15 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         // An admitted selection or report navigation ends the previous typing sequence.
         record.typing = false;
         const enter = record.handlers.enter;
-        if (enter !== undefined)
-          guarded(() =>
-            enter(
-              contextOf(runId),
-              fold.row,
-              spec.integerEntry === true || spec.textEntry === true ? state.filter : undefined,
-            ),
-          );
+        let entry =
+          spec.integerEntry === true || spec.textEntry === true ? state.filter : undefined;
+        if (spec.holds === 'secret' && spec.textEntry === true) {
+          entry = privateDrafts.get(record) ?? '';
+          privateDrafts.delete(record);
+          record.frame = withEntry(record.frame, record.frame.stepIndex, { value: '' });
+          publish();
+        }
+        if (enter !== undefined) guarded(() => enter(contextOf(runId), fold.row, entry));
         return;
       }
       case 'apply':
@@ -1404,6 +1459,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       const { spec } = currentStep(record.frame);
       if (spec.filter !== true) return true;
       if (visibility?.(snapshot) !== true || !record.guard.admits('type', stamp.now)) return true;
+      if (editPrivate(record, { kind: 'append', text })) return true;
       if (spec.integerEntry !== true && spec.textEntry === true && text.length > TEXT_ENTRY_LIMIT) {
         notify(ENTRY_OVERFLOW_NOTICE);
         return true;

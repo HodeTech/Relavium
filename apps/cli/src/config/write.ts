@@ -23,6 +23,7 @@ import {
   CHAT_LIMIT_KEYS,
   isChatLimitInBounds,
   mcpServerNamespace,
+  normalizeChatHttpDomain,
   type ChatMode,
   type GlobalConfig,
   type LlmProviderId,
@@ -42,7 +43,7 @@ import {
   reviewableMcpBearerEndpoint,
 } from '../mcp/endpoint.js';
 import {
-  readOperatorRegistrationAttachments,
+  readOperatorRegistrationImpact,
   withdrawOperatorRegistrationAttachments,
 } from '../mcp/attachment-records.js';
 import { hasUnsafeMcpRegistrationFields } from '../mcp/registration-field-safety.js';
@@ -221,13 +222,21 @@ export class McpRegistrationCredentialFieldsError extends CliError {
 export class McpRegistrationRestrictedError extends ConfigError {
   readonly attachmentDisposition: 'suspended' | 'withdrawn';
 
-  constructor(target: string, attachmentDisposition: 'suspended' | 'withdrawn', cause: unknown) {
+  readonly autoWithdrawn: boolean;
+
+  constructor(
+    target: string,
+    attachmentDisposition: 'suspended' | 'withdrawn',
+    cause: unknown,
+    autoWithdrawn = false,
+  ) {
     super(
       target,
       'Registration save failed after MCP authority was ' + attachmentDisposition + '.',
       { cause },
     );
     this.attachmentDisposition = attachmentDisposition;
+    this.autoWithdrawn = autoWithdrawn;
   }
 }
 
@@ -460,6 +469,49 @@ export interface OperatorSettingWriteOptions {
   readonly home?: string;
   readonly configPath?: string;
   readonly observer?: ConfigReadObserver;
+}
+
+/** One reviewed set, under the same revision and publication checks as Settings. */
+export function prepareChatHttpDomains(
+  action: 'add' | 'remove',
+  input: readonly string[],
+  options: OperatorSettingWriteOptions,
+): CheckedConfigWrite & { readonly domains: readonly string[] } {
+  const domains = new Set<string>();
+  if (input.length === 0 || input.length > 128)
+    throw new CliError('invalid_invocation', 'Choose between 1 and 128 domains.');
+  for (const value of input) {
+    const host = normalizeChatHttpDomain(value);
+    if (host === null || domains.has(host))
+      throw new CliError('invalid_invocation', 'Choose distinct exact DNS names.');
+    domains.add(host);
+  }
+  const edit = prepareWrite(
+    (existing) => {
+      const next = new Set(existing.chat_http?.allowed_domains);
+      for (const domain of domains) {
+        if (action === 'add') {
+          if (next.has(domain))
+            throw new CliError('invalid_invocation', 'Already allowed. Review the saved domains.');
+          next.add(domain);
+        } else if (!next.delete(domain))
+          throw new ConfigRevisionChangedError(
+            options.configPath ?? globalConfigPath(options.home ?? homedir()),
+          );
+      }
+      if (next.size > 128)
+        throw new CliError(
+          'invalid_invocation',
+          'The global limit is 128 domains. Remove one before adding another.',
+        );
+      return { ...existing, chat_http: { allowed_domains: [...next] } };
+    },
+    options.home ?? homedir(),
+    options.configPath,
+    options.observer,
+    (existing, candidate) => validateSettingContext(options, existing, candidate, []),
+  );
+  return { ...edit, domains: Object.freeze([...domains]) };
 }
 
 export interface PreparedOperatorSetting extends PreparedConfigWrite {
@@ -742,6 +794,10 @@ export interface PreparedMcpRegistration extends PreparedConfigWrite {
   readonly revision: string;
   readonly previous: McpServerRegistration | undefined;
   readonly candidate: McpServerRegistration | undefined;
+  readonly affected: ReturnType<typeof readOperatorRegistrationImpact>['affected'];
+  readonly affectsDestination: boolean;
+  readonly withdrawsAuto: boolean;
+  readonly changed: boolean;
 }
 
 /** Compare and publish a closed MCP mutation in the canonical operator config only. */
@@ -832,19 +888,57 @@ export function prepareMcpRegistration(
     if (current.dev !== homeIdentity.dev || current.ino !== homeIdentity.ino)
       throw new ConfigWriteRefusedError();
   };
-  const affectedAttachments = () =>
-    JSON.stringify(
-      readOperatorRegistrationAttachments(home, name)
-        .map(({ subject, revision, payload }) => [subject, revision, payload.decisionId] as const)
+  const impact = () => readOperatorRegistrationImpact(home, name);
+  const snapshot = ({ affected, destination }: ReturnType<typeof impact>) =>
+    JSON.stringify([
+      destination,
+      affected
+        .map(
+          ({ subject, revision, payload, autoVersion }) =>
+            [subject, revision, payload.decisionId, autoVersion] as const,
+        )
         .sort(([left], [right]) => left.localeCompare(right)),
-    );
-  const impacted = change.action === 'add' ? undefined : affectedAttachments();
+    ]);
+  // A destination can be approved before any tool is attached. Both
+  // decisions survive manual removal of the configuration row.
+  const observed = impact();
+  const { affected, destination } = observed;
+  const hasDecisions = affected.length > 0 || destination !== undefined;
+  const impacted = snapshot(observed);
+  // An explicit disable also fences a manual disable. Restoring the
+  // previous file must not bring the old generation back.
   const changed =
+    change.action === 'disable' ||
     stringifyToml({ mcp_servers: previous === undefined ? [] : [previous] }) !==
-    stringifyToml({ mcp_servers: candidate === undefined ? [] : [candidate] });
+      stringifyToml({ mcp_servers: candidate === undefined ? [] : [candidate] });
+  const withdrawsAuto =
+    changed && affected.some(({ autoState }) => autoState !== undefined && autoState !== 'off');
+  // A shell dry run may be confirmed in a different process. Include the
+  // dependent network decisions even when the config bytes have not changed.
+  const reviewRevision =
+    changed && hasDecisions
+      ? revision +
+        '.' +
+        createHash('sha256')
+          .update(
+            JSON.stringify([
+              'mcp-network-change-v1',
+              name,
+              revision,
+              impacted,
+              change.action,
+              candidate ?? null,
+            ]),
+          )
+          .digest('hex')
+      : revision;
   let published = false;
   return {
-    revision,
+    revision: reviewRevision,
+    affected,
+    affectsDestination: changed && destination !== undefined,
+    withdrawsAuto,
+    changed,
     previous,
     candidate,
     rewriteNeeded: before !== undefined,
@@ -877,8 +971,11 @@ export function prepareMcpRegistration(
         };
         admit();
         let withdrawn = false;
-        const prior =
-          previous === undefined ? undefined : operatorMcpRegistrationVersion(home, previous);
+        let autoWithdrawn = false;
+        // A manual removal can leave approvals even with no previous TOML
+        // row. The generation marker belongs to the name in either case.
+        const tracked = previous ?? (hasDecisions ? candidate : undefined);
+        const prior = tracked && operatorMcpRegistrationVersion(home, tracked);
         try {
           return writeFileAtomic(
             verified.path,
@@ -886,13 +983,15 @@ export function prepareMcpRegistration(
             text,
             () => {
               admit();
-              if (impacted !== undefined && impacted !== affectedAttachments())
-                throw new ConfigRevisionChangedError(target);
+              if (impacted !== snapshot(impact())) throw new ConfigRevisionChangedError(target);
               if (changed) advanceOperatorMcpRegistration(home, name, admit);
               if (change.action === 'remove') {
                 withdrawOperatorRegistrationAttachments(home, name, admit);
                 withdrawn = true;
+              } else if (withdrawsAuto) {
+                withdrawOperatorRegistrationAttachments(home, name, admit, 'auto');
               }
+              autoWithdrawn = withdrawsAuto;
               admit();
             },
             verifyPreferenceStage,
@@ -900,14 +999,15 @@ export function prepareMcpRegistration(
           );
         } catch (error) {
           if (
-            prior !== undefined &&
-            previous !== undefined &&
-            operatorMcpRegistrationVersion(home, previous) !== prior
+            withdrawn ||
+            autoWithdrawn ||
+            (tracked && operatorMcpRegistrationVersion(home, tracked) !== prior)
           )
             throw new McpRegistrationRestrictedError(
               target,
               withdrawn ? 'withdrawn' : 'suspended',
               error,
+              autoWithdrawn,
             );
           throw error;
         }
@@ -1003,6 +1103,12 @@ function preparePreferenceWrite(
   );
 }
 
+/** Check an edit before committing a dependent withdrawal. The atomic
+ * publication still repeats all of its own checks before rename. */
+interface CheckedConfigWrite extends PreparedConfigWrite {
+  assertCurrent(): void;
+}
+
 function prepareWrite(
   update: (existing: GlobalConfig) => unknown,
   home: string,
@@ -1010,7 +1116,7 @@ function prepareWrite(
   observer?: ConfigReadObserver,
   validateAtPublication?: (existing: GlobalConfig, candidate: GlobalConfig) => void,
   recoverOriginal = false,
-): PreparedConfigWrite {
+): CheckedConfigWrite {
   const target = resolve(targetPath ?? globalConfigPath(home));
   const dir = dirname(target);
   // This precedes the loader and any creation or chmod, including for dangling links.
@@ -1025,12 +1131,6 @@ function prepareWrite(
     throw cause;
   }
   observer?.observed(existing.preferences?.default_mode ?? 'ask');
-  const next = update(existing);
-  if (next === existing) return prepareGlobalPreferences({});
-  const validated = validateForWrite(next, target);
-  validateAtPublication?.(existing, validated);
-  const text = stringifyToml(validated);
-  verifyRoundTrips(text, target);
   const assertRevision = () => {
     let current: ConfigRevision | undefined;
     try {
@@ -1054,12 +1154,22 @@ function prepareWrite(
     }
     throw new ConfigRevisionChangedError(target);
   };
+  const next = update(existing);
+  if (next === existing) return { ...prepareGlobalPreferences({}), assertCurrent: assertRevision };
+  const validated = validateForWrite(next, target);
+  validateAtPublication?.(existing, validated);
+  const text = stringifyToml(validated);
+  verifyRoundTrips(text, target);
   let published = false;
   let recovery: ConfigRecovery | undefined;
   const original = recoverOriginal ? revision : undefined;
   const restoreTarget =
     original === undefined ? undefined : guardPreferenceRestore(target, original.stat);
   return {
+    assertCurrent() {
+      assertRevision();
+      validateAtPublication?.(existing, validated);
+    },
     rewriteNeeded: revision !== undefined,
     reformats:
       revision !== undefined && !revision.bytes.equals(Buffer.from(stringifyToml(existing))),

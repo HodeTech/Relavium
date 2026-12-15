@@ -3,6 +3,7 @@
  * §3): it reads the live value, offers the text read-only and a withdrawal only while the current text is accepted, and it can NEVER write the
  * acceptance: the one write the row has removes the key and nothing else.
  */
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -95,8 +96,8 @@ describe('the `/settings` row for auto’s risks', () => {
 
   it('says `not accepted` with nothing stored, and `accepted (version N)` with the current text accepted', () => {
     expect(rig('').row()).toBe('auto mode risks not accepted');
-    expect(rig('[preferences]\nauto_risks_accepted = 1\n').row()).toBe(
-      'auto mode risks accepted (version 1)',
+    expect(rig(`[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n`).row()).toBe(
+      'auto mode risks accepted (version 6)',
     );
   });
 
@@ -125,7 +126,7 @@ describe('the `/settings` row for auto’s risks', () => {
   });
 
   it('a list that was drawn while accepted does not open the withdrawal once the live value has narrowed elsewhere (the handler reads the live value, not the drawn row)', () => {
-    const t = rig('[preferences]\nauto_risks_accepted = 1\n');
+    const t = rig(`[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n`);
     t.toRow();
     // Another chat of this process, another process, or the person in another popup withdrew the acceptance after this list was drawn.
     writeFileSync(configPath(), '[preferences]\ntheme = "withdrawn elsewhere"\n');
@@ -136,7 +137,9 @@ describe('the `/settings` row for auto’s risks', () => {
   });
 
   it('`d` then `Ctrl+Y` removes the key and only the key, narrows the live value, moves the chat in front, and says what follows', () => {
-    const t = rig('[preferences]\nauto_risks_accepted = 1\ntheme = "kept"\n');
+    const t = rig(
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ntheme = "kept"\n`,
+    );
     t.toRow();
     t.key('d');
     expect(t.lines().join(' ').replace(/\s+/gu, ' ')).toContain(WITHDRAW_EFFECT);
@@ -151,9 +154,9 @@ describe('the `/settings` row for auto’s risks', () => {
   });
 
   it('a write that is refused changes nothing, names the closed reason (never the path), and leaves the acceptance standing', () => {
-    const t = rig('[preferences]\nauto_risks_accepted = 1\n');
+    const t = rig(`[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n`);
     const real = join(home, 'real.toml');
-    writeFileSync(real, '[preferences]\nauto_risks_accepted = 1\n');
+    writeFileSync(real, `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n`);
     rmSync(configPath());
     symlinkSync(real, configPath());
     t.toRow();
@@ -171,7 +174,7 @@ describe('the `/settings` row for auto’s risks', () => {
   });
 
   it('`Esc` on the withdrawal’s line writes nothing', () => {
-    const t = rig('[preferences]\nauto_risks_accepted = 1\n');
+    const t = rig(`[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n`);
     t.toRow();
     t.key('d');
     t.key('', ESC);
@@ -180,14 +183,14 @@ describe('the `/settings` row for auto’s risks', () => {
   });
 
   it('in the search results the row is opened, never withdrawn: `[d]` is not offered there and `Enter` still goes to the setting', () => {
-    const t = rig('[preferences]\nauto_risks_accepted = 1\n');
+    const t = rig(`[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n`);
     t.toRow();
     // The control of the case below: the section's own list does offer the withdrawal while the acceptance stands.
     expect(t.offered().controls).toContain('d');
     t.key('/');
     t.settle();
     t.host.paste('auto mode risks');
-    expect(t.rows().all).toEqual(['Auto & safeguards / auto mode risks accepted (version 1)']);
+    expect(t.rows().all).toEqual(['Auto & safeguards / auto mode risks accepted (version 6)']);
     expect(t.rows().highlighted).toBe(AUTO_RISKS_ROW_ID);
     expect(t.offered().controls).not.toContain('d');
     expect(t.offered().enter).toBe('go to setting');
@@ -200,9 +203,11 @@ describe('the `/settings` row for auto’s risks', () => {
   });
 
   it('a `d` on a row drawn as accepted, after the record went elsewhere, draws the list again: the row reads `not accepted`, has no `[d]`, and nothing opens', () => {
-    const t = rig('[preferences]\nauto_risks_accepted = 1\ntheme = "kept"\n');
+    const t = rig(
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ntheme = "kept"\n`,
+    );
     t.toRow();
-    expect(t.row()).toBe('auto mode risks accepted (version 1)');
+    expect(t.row()).toBe('auto mode risks accepted (version 6)');
     expect(t.offered().controls).toContain('d');
     // Another process, or another popup, withdrew the acceptance after this list was drawn.
     writeFileSync(configPath(), '[preferences]\ntheme = "kept"\n');

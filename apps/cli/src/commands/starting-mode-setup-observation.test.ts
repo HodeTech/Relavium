@@ -1,3 +1,4 @@
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,7 +53,7 @@ afterEach(() => {
 function globalMode(mode: 'ask' | 'auto'): void {
   writeFileSync(
     join(home, '.relavium', 'config.toml'),
-    `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${mode}"\n`,
+    `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "${mode}"\n`,
   );
 }
 function deps() {

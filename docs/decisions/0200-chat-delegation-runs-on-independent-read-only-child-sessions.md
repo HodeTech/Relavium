@@ -81,3 +81,5 @@ yet), and write/exec delegation (rejected until the approval routing and a dedic
   one shared governor.
 - The Home picker cannot be opened during a parent turn (the existing popup gate); the result delivery is the
   primary signal while work runs.
+
+> Amended 2026-12-14 by [ADR-0222](0222-inspect-delegated-work-and-recover-without-replay.md). MVP-12 adds bounded operator inspection and lineage summaries. The model still sees direct children only, and execution remains read-only. The change is planned, pending implementation.

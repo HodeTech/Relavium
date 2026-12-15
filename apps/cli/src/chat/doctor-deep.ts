@@ -142,7 +142,17 @@ export function mcpSessionChecks(
     const id = refId(entry);
     return okCheck(`mcp:${id}`, id, 'connected');
   });
-  for (const { server, tools } of attachments ?? []) {
+  for (const { server, tools, incompatible } of attachments ?? []) {
+    if (incompatible) {
+      checks.push(
+        warnCheck(
+          `mcp:attached:${server}`,
+          server,
+          `${incompatible} ${incompatible === 1 ? 'tool ID exceeds' : 'tool IDs exceed'} 64 characters. Review /mcp.`,
+        ),
+      );
+      continue;
+    }
     checks.push(
       tools === undefined || tools === 0
         ? warnCheck(`mcp:attached:${server}`, server, 'attachment needs review in /mcp')

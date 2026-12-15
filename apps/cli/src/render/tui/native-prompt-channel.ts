@@ -339,6 +339,8 @@ export interface NativePromptFlow {
      * `Paste your key to continue.`, OB-5), never the validator's reason, which could echo the secret. Default {@link NATIVE_PROMPT_SECRET_REJECTED}.
      */
     rejected?: string;
+    /** Refuse an over-limit paste as one unit before appending any bytes. */
+    maxLength?: number;
   }) => Promise<string | symbol>;
 }
 /**
@@ -511,6 +513,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
   let settle: ((answer: string | symbol) => void) | undefined;
   let validate: ((value: string) => string | undefined) | undefined;
   /** The open masked field's sentence for a rejected value (a product constant), or the channel's own. */
+  let fieldLimit = NATIVE_PROMPT_INPUT_LIMIT;
   let secretRejected = NATIVE_PROMPT_SECRET_REJECTED;
   let disposed = false;
   /**
@@ -560,6 +563,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       picker = undefined;
     }
     secret = '';
+    fieldLimit = NATIVE_PROMPT_INPUT_LIMIT;
     validate = undefined;
     invalid = false;
   };
@@ -717,7 +721,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       const { before, exit } = nativeLeave(snapshot.escape === 'back');
       return legend([{ text: reason }, { keys: 'Backspace', verb: 'edit' }, ...before], exit);
     };
-    if (secret.length + text.length > NATIVE_PROMPT_INPUT_LIMIT) {
+    if (secret.length + text.length > fieldLimit) {
       invalid = true;
       publish({ ...snapshot, error: refused('Input is too long') });
       return;
@@ -1134,6 +1138,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         escape: options.escape ?? 'cancel',
       });
       // Set after `prompt`, so a call that throws (a prompt already open) leaves the open field's sentence as it was; every field sets its own.
+      fieldLimit = Math.min(
+        options.maxLength ?? NATIVE_PROMPT_INPUT_LIMIT,
+        NATIVE_PROMPT_INPUT_LIMIT,
+      );
       secretRejected = sanitizeInline(options.rejected ?? NATIVE_PROMPT_SECRET_REJECTED);
       return opened;
     },

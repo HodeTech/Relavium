@@ -1,3 +1,4 @@
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -237,7 +238,7 @@ describe('makeChatModeEnv + applyChatMode', () => {
     applyChatMode(env, 'auto');
     stub.set(undefined); // the record is gone from the file
     applyChatMode(env, 'auto');
-    stub.set(1); // and accepted again
+    stub.set(AUTO_RISKS_VERSION); // and accepted again
     applyChatMode(env, 'auto');
     expect(policies.map((policy) => policy?.hostLabel)).toEqual(['auto', 'ask', 'auto']);
   });

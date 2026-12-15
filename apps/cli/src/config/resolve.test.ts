@@ -9,6 +9,21 @@ import { describe, expect, it } from 'vitest';
 import { resolveConfig } from './resolve.js';
 
 describe('resolveConfig', () => {
+  it.each(['web_searches_per_turn', 'web_page_reads_per_turn'] as const)(
+    'accepts only operator counts in range for %s',
+    (key) => {
+      for (const value of [1, 1000]) {
+        const preferences = { [key]: value };
+        const global = GlobalConfigSchema.parse({ preferences });
+        expect(resolveConfig({ global }).chat.webTurnLimits?.[key]).toBe(value);
+        expect(ProjectConfigSchema.safeParse({ chat: preferences }).success).toBe(false);
+        expect(ProjectConfigSchema.safeParse({ preferences }).success).toBe(false);
+      }
+      for (const value of [0, -1, 1.2, 1001, '3', null])
+        expect(GlobalConfigSchema.safeParse({ preferences: { [key]: value } }).success).toBe(false);
+    },
+  );
+
   it('returns empty defaults with no layers', () => {
     expect(resolveConfig({})).toEqual({
       updateChannel: undefined,
@@ -35,6 +50,7 @@ describe('resolveConfig', () => {
         maxToolTurns: undefined,
         checkpointToolTurns: undefined,
         maxToolCorrections: undefined,
+        webTurnLimits: { web_searches_per_turn: undefined, web_page_reads_per_turn: undefined },
         maxMessages: undefined,
         autoCompact: undefined,
         compactThreshold: undefined,

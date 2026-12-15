@@ -89,17 +89,17 @@ const SESSION_ONLY_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** The tool names invoked in a turn — the `tool_call` parts of an assistant message's content. */
-function toolsUsedIn(content: readonly SessionContentPart[]): string[] {
+function toolsUsedIn(
+  content: readonly SessionContentPart[],
+  sessionOnly: (name: string) => boolean,
+): string[] {
   return content
     .filter(
       (part): part is Extract<SessionContentPart, { type: 'tool_call' }> =>
         part.type === 'tool_call',
     )
     .map((part) => part.name)
-    .filter(
-      (name) =>
-        name !== 'unknown_tool' && !SESSION_ONLY_TOOLS.has(name) && !isPrivateContextTool(name),
-    );
+    .filter((name) => name !== 'unknown_tool' && !sessionOnly(name) && !isPrivateContextTool(name));
 }
 
 /**
@@ -174,23 +174,27 @@ function exportedRow(message: SessionMessage): boolean {
  * The message as the export carries it (ADR-0133): a tool row's stored `ask` record — what an `ask_user` card asked and what the
  * person answered — is conversation content of a kind an export never carries (like a tool's output, it is not provenance of the
  * workflow, and a workflow file is meant to be committed and shared). The result part is rebuilt from an explicit allow-list of the
- * structural fields, so a field added to it later is not exported by accident. Everything else is exported as persisted.
+ * structural fields, so a field added to it later is not exported by accident. Web receipts likewise retain only their structural identity and outcome.
  */
-function withoutQuestionRecords(message: SessionMessage): SessionMessage {
-  if (!message.content.some((part) => part.type === 'tool_result' && part.ask !== undefined))
+function exportMessage(message: SessionMessage, webIds: ReadonlySet<string>): SessionMessage {
+  if (!message.content.some((part) => part.type === 'tool_result' || part.type === 'tool_call'))
     return message;
   return {
     ...message,
     content: message.content.map((part) =>
-      part.type === 'tool_result' && part.ask !== undefined
-        ? {
-            type: 'tool_result' as const,
-            toolCallId: part.toolCallId,
-            resultBytes: part.resultBytes,
-            outcome: part.outcome,
-            ...(part.media === undefined ? {} : { media: part.media }),
-          }
-        : part,
+      part.type === 'tool_call' && webIds.has(part.id)
+        ? { type: part.type, id: part.id, name: part.name, argsBytes: 0 }
+        : part.type === 'tool_result' && webIds.has(part.toolCallId)
+          ? { type: part.type, toolCallId: part.toolCallId, resultBytes: 0, outcome: part.outcome }
+          : part.type === 'tool_result' && part.ask !== undefined
+            ? {
+                type: 'tool_result' as const,
+                toolCallId: part.toolCallId,
+                resultBytes: part.resultBytes,
+                outcome: part.outcome,
+                ...(part.media === undefined ? {} : { media: part.media }),
+              }
+            : part,
     ),
   };
 }
@@ -209,6 +213,17 @@ export function sessionToWorkflow(
 ): WorkflowDefinition {
   const ordered = [...messages].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
 
+  const snapshot = record.agentSnapshot;
+  // Built-in chat attaches MCP tools at runtime. No workflow binding travels
+  // with them. Use session provenance, never a provider or server name guess.
+  // Authored MCP bindings retain their normal export semantics.
+  const privateTool = (name: string) =>
+    name === 'http_request' ||
+    name === 'web_search' ||
+    (record.context.builtInChat === true && name.startsWith('mcp_'));
+  const sessionOnly = (name: string) => SESSION_ONLY_TOOLS.has(name) || privateTool(name);
+  // An omitted node list inherits the saved tools, including on adjacent prose turns.
+  const wouldInheritWeb = snapshot?.tools?.some(privateTool);
   const nodes: WorkflowNode[] = [{ id: 'input', type: 'input' }];
   const edges: WorkflowEdge[] = [];
   let previousNodeId = 'input';
@@ -232,11 +247,11 @@ export function sessionToWorkflow(
         .filter((text) => text.length > 0)
         .join('\n\n'),
     );
-    const tools = [...new Set(turn.messages.flatMap((message) => toolsUsedIn(message.content)))]; // dedupe across the turn, first-seen order (determinism-safe)
+    const tools = [
+      ...new Set(turn.messages.flatMap((message) => toolsUsedIn(message.content, sessionOnly))),
+    ]; // dedupe across the turn, first-seen order (determinism-safe)
     const usedSessionOnly = turn.messages.some((message) =>
-      message.content.some(
-        (part) => part.type === 'tool_call' && SESSION_ONLY_TOOLS.has(part.name),
-      ),
+      message.content.some((part) => part.type === 'tool_call' && sessionOnly(part.name)),
     );
     const node: AgentNode = {
       id: nodeId,
@@ -244,7 +259,7 @@ export function sessionToWorkflow(
       agent_ref: record.agentSlug,
       ...(prompt.length > 0 ? { prompt_template: prompt } : {}),
       // An interactive-only call leaves an explicitly empty grant, never an inert tool name.
-      ...(tools.length > 0 || usedSessionOnly ? { tools } : {}),
+      ...(tools.length > 0 || usedSessionOnly || wouldInheritWeb ? { tools } : {}),
     };
     carriedPrefix = [];
     nodes.push(node);
@@ -256,6 +271,11 @@ export function sessionToWorkflow(
   edges.push({ from: previousNodeId, to: 'output' });
 
   // The full transcript under one reserved metadata key (agent-session-spec.md §"Precise mapping").
+  // Pre-MVP-7 history can have byte counts. Cover interrupted turns too.
+  const webIds = new Set<string>();
+  for (const message of ordered)
+    for (const part of message.content)
+      if (part.type === 'tool_call' && privateTool(part.name)) webIds.add(part.id);
   const metadata: Record<string, unknown> = {
     relaviumExport: {
       source: 'session',
@@ -264,11 +284,10 @@ export function sessionToWorkflow(
       ...(record.title === undefined ? {} : { title: record.title }),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
-      messages: ordered.filter(exportedRow).map(withoutQuestionRecords),
+      messages: ordered.filter(exportedRow).map((message) => exportMessage(message, webIds)),
     },
   };
 
-  const snapshot = record.agentSnapshot;
   const exportedAgent =
     snapshot?.session_context === undefined
       ? snapshot

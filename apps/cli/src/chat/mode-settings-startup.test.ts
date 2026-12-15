@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { CHAT_MODES, type ChatMode } from '@relavium/shared';
+import { AUTO_RISKS_VERSION, CHAT_MODES, type ChatMode } from '@relavium/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { loadResolvedConfig } from '../config/load.js';
@@ -40,7 +40,7 @@ function fixture(initial: ChatMode = 'ask', interactive = true) {
   mkdirSync(join(home, '.relavium'), { recursive: true });
   mkdirSync(cwd);
   const configPath = join(home, '.relavium', 'config.toml');
-  const original = `[preferences]\nauto_risks_accepted = 1\ndefault_mode = "${initial}"\ntheme = "kept"\n`;
+  const original = `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "${initial}"\ntheme = "kept"\n`;
   writeFileSync(configPath, original);
   const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), interactive);
   const confirmations: Array<boolean | symbol> = [];

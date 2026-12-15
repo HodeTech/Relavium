@@ -17,6 +17,10 @@ try {
   try {
     if (process.argv.length !== 3) throw new ReleaseGuardError('USAGE');
     requireReleaseCandidate(resolve(process.argv[2]));
+    // ADR-0224 permits the installed Web and network MCP profiles only
+    // for development validation. A future successful custody check must
+    // still refuse until release qualification is bound to these bytes.
+    throw new ReleaseGuardError('NETWORK_PROFILES_UNQUALIFIED');
   } catch (error) {
     if (error instanceof ReleaseGuardError) code = error.code;
   }

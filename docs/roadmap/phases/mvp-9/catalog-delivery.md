@@ -156,7 +156,9 @@ flowchart TD
 ### First joint change · reproducible comparison
 
 The [implementation log](implementation-log.md#step-4-first-independent-review)
-records the source comparison and the three promotion holds. A baseline
+records the source comparison and the three original promotion holds.
+The [follow-up comparison](qualification-2026-12-13.md#publisher-comparison)
+identifies six current holds. A baseline
 pass covers a reviewed set of exclusions. The local
 [Linux reproduction](implementation-log.md#publisher-reproduction) passed.
 A verified production seed and strict readiness remain open.
@@ -176,8 +178,10 @@ A verified production seed and strict readiness remain open.
   evidence, lifecycle, tariff or selection. Distinguish display-only changes
   from runtime changes. Rebuild from clean inputs twice and compare normalized
   bytes. Check compression identity on the pinned Linux producer.
-- [ ] Retain the hosted Linux job receipt on the eventual review revision.
-  The local reproduction uses the pinned architecture, runtime and fixtures.
+- [x] Retain the hosted Linux job receipt. [Catalog checks on `6c3579f`](https://github.com/HodeTech/relavium-catalog/actions/runs/49050890926/job/150879443836)
+  passed on Ubuntu 24.04 with Node 22.23.5. The job compared the pinned
+  runtime contract and gzip descriptor with the publisher build. This
+  verifies reproducibility. Production promotion remains on hold.
 - [x] **Exit** when the current 107 tuples and four proofs reproduce and the
   44 extra declarations require review. Compute the [effective affected
   set](#ownership-and-effective-changes) for each edit. Preserve all

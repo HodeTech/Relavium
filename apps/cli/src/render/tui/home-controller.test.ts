@@ -1544,6 +1544,33 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(c.getSnapshot().session).toBeUndefined();
   });
 
+  it('joins disposal of a superseded initial build even after Home is usable again', async () => {
+    const made = makeSession();
+    let release = (): void => undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const teardown = vi.fn(() => pending);
+    const c = createHomeController({
+      startChat: () => Promise.resolve({ ...made.session, buildCurrent: () => false, teardown }),
+      homeStore,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    type(c, 'hi');
+    c.handleKey('', ENTER);
+    await vi.waitFor(() => expect(teardown).toHaveBeenCalledOnce());
+    expect(c.getSnapshot().mode).toBe('home');
+    const done = vi.fn();
+    const stop = c.teardownActive().then(done);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(done).not.toHaveBeenCalled();
+    release();
+    await stop;
+    expect(done).toHaveBeenCalledOnce();
+    expect(made.lines).toEqual([]);
+  });
+
   it('teardownActive during a build-in-flight (a signal while loading) reaps the just-built session — no orphan', async () => {
     let resolveBuild: (s: HomeChatSession) => void = () => undefined;
     const made = makeSession();
@@ -1642,6 +1669,53 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(snap.mode).toBe('chat'); // still in the old chat, not the bare Home
     expect(snap.session).toBe(old.session); // the old session stays live + resumable
     expect(snap.submitBusy).toBe(false); // input un-gated so the user can keep going or /exit
+  });
+
+  it('waits for a cancelled clear to dispose of its late result even after returning to Home', async () => {
+    let release: (session: HomeChatSession) => void = () => undefined;
+    const held = new Promise<HomeChatSession>((resolve) => {
+      release = resolve;
+    });
+    let finish: () => void = () => undefined;
+    const disposal = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let calls = 0;
+    const old = makeSession({
+      onProcess: () => {
+        calls += 1;
+        return Promise.resolve();
+      },
+      stop: () => calls > 0,
+      stopReason: () => (calls === 1 ? 'clear' : 'exit'),
+      clear: () => held,
+    });
+    const fresh = makeSession({ sessionId: 'late' });
+    const teardown = vi.fn(() => disposal);
+    const c = createHomeController({
+      startChat: () => Promise.resolve(old.session),
+      homeStore,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    type(c, 'hi');
+    c.handleKey('', ENTER);
+    for (let i = 0; i < 4; i++) await flush();
+    expect(c.getSnapshot().submitBusy).toBe(true);
+    c.handleKey('c', CTRL_C);
+    c.handleKey('c', CTRL_C);
+    await vi.waitFor(() => expect(c.getSnapshot().mode).toBe('home'));
+    const done = vi.fn();
+    const closing = c.teardownActive().then(done);
+    await flush();
+    expect(done).not.toHaveBeenCalled();
+    release({ ...fresh.session, teardown });
+    await vi.waitFor(() => expect(teardown).toHaveBeenCalledOnce());
+    expect(done).not.toHaveBeenCalled();
+    finish();
+    await closing;
+    expect(done).toHaveBeenCalledOnce();
+    expect(c.getSnapshot().session).toBeUndefined();
   });
 
   it('teardownActive during a /clear swap reaps BOTH the old session AND the in-flight fresh build (ADR-0062 §7)', async () => {

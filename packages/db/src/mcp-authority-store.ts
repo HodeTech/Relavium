@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { openOwnedExistingSqlite, withOwnedSqlite } from './storage-failure-facts.js';
 
 const digest = /^[a-f0-9]{64}$/u;
@@ -162,6 +163,70 @@ export function withMcpAuthorityDatabase<T>(
       verify();
       return operation({
         read,
+        keyedSearchProjects(binding: string) {
+          verify();
+          if (!digest.test(binding)) throw new McpAuthorityDatabaseError('unavailable');
+          // This is a conservative count of saved choices, including ones
+          // awaiting review. It conveys no authority to use the credential.
+          const rows = sqlite
+            .prepare(
+              "SELECT subject,revision,json_extract(payload,'$.decisionId') AS decision FROM mcp_decisions row " +
+                "WHERE kind='destination' AND state='approved' AND json_extract(payload,'$.value.route')='exa-api' " +
+                "AND json_extract(payload,'$.value.binding')=? AND NOT EXISTS " +
+                '(SELECT 1 FROM mcp_decisions newer WHERE newer.kind=row.kind AND newer.subject=row.subject ' +
+                'AND newer.revision>row.revision) ORDER BY subject',
+            )
+            .iterate(binding);
+          const proof = createHash('sha256');
+          let count = 0;
+          for (const row of rows) {
+            if (
+              typeof row !== 'object' ||
+              !row ||
+              !('subject' in row) ||
+              typeof row.subject !== 'string' ||
+              !digest.test(row.subject) ||
+              !('revision' in row) ||
+              typeof row.revision !== 'number' ||
+              !Number.isSafeInteger(row.revision) ||
+              row.revision < 1 ||
+              !('decision' in row) ||
+              typeof row.decision !== 'string' ||
+              row.decision.length !== 36
+            )
+              throw new McpAuthorityDatabaseError('unavailable');
+            proof.update(JSON.stringify([row.subject, row.revision, row.decision]));
+            count++;
+          }
+          return { count, proof: proof.digest('hex') };
+        },
+        guidedRegistrationNames() {
+          verify();
+          const rows = sqlite
+            .prepare(
+              "SELECT DISTINCT json_extract(payload, '$.registrationName') AS name FROM mcp_decisions row " +
+                "WHERE kind = 'attachment' AND state = 'approved' " +
+                "AND json_extract(payload, '$.networkPurpose') = 'guided-search' " +
+                "AND json_extract(payload, '$.registrationSource') = 'operator' " +
+                "AND json_extract(payload, '$.scope') = 'project' " +
+                'AND NOT EXISTS (SELECT 1 FROM mcp_decisions newer WHERE newer.kind = row.kind ' +
+                'AND newer.subject = row.subject AND newer.revision > row.revision) ORDER BY name LIMIT 513',
+            )
+            .all();
+          if (rows.length > 512) throw new McpAuthorityDatabaseError('unavailable');
+          return rows.map((row: unknown) => {
+            if (
+              typeof row !== 'object' ||
+              !row ||
+              !('name' in row) ||
+              typeof row.name !== 'string' ||
+              !row.name.length ||
+              row.name.length > 128
+            )
+              throw new McpAuthorityDatabaseError('unavailable');
+            return row.name;
+          });
+        },
         operatorRegistrationAttachments<Value>(
           name: string,
           schema: McpDecisionSubject<Value>['schema'],
@@ -228,6 +293,10 @@ export function withMcpAuthorityDatabase<T>(
 export interface McpAuthorityDatabase {
   admit<T>(operation: () => T): T;
   read<T>(subject: McpDecisionSubject<T>): McpAuthorityDecision<T> | undefined;
+  /** Candidate names for local withdrawal only. The caller verifies the project, record and revision. */
+  guidedRegistrationNames(): readonly string[];
+  /** Metadata for comparing a reviewed replacement with current project choices. */
+  keyedSearchProjects(binding: string): { readonly count: number; readonly proof: string };
   operatorRegistrationAttachments<T>(
     name: string,
     schema: McpDecisionSubject<T>['schema'],

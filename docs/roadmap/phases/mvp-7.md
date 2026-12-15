@@ -1,6 +1,15 @@
 # MVP-7 — Web search, page reading and network MCP in chat
 
-> Status: Search and Auto experience selected · Network policy and delivery proposed · 2026-12-13 · CLI v0.2.0 · no activation or implementation claimed
+> **2026-12-15 · Implemented for maintainer validation on `development`. Production qualification and release evidence remain open.** [Try it](mvp-7/qualification.md#try-the-standard-build) · [Production evidence](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
+
+[ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+amends the earlier setup journeys. Built-in interactive chat offers public
+page reads and account-free search on demand. Existing withdrawals,
+restricted lists, selected accounts and registered tool choices retain
+their scope. The [live adapter checks](mvp-7/results.md#live-adapter-checks)
+found a display problem in the account-free route and a retrieval
+shortfall in the personal account route. See the [remaining gates](mvp-7/results.md#what-remains-to-qualify)
+before production use.
 
 A developer asks, “Does the current migration guide still recommend this option?”
 In Ask they see the **query** before it leaves. In every mode they can
@@ -11,17 +20,14 @@ documentation server, they can attach just its lookup tool. They can decline
 the next request, keep working locally and take the permission back.
 
 That journey is the phase's demonstration. Repeat it with a rejected request,
-a stale connection and a second terminal withdrawing access. A clean install
-makes no Web request and offers no new network tools by default. Enabling one
-destination never enables another.
+a stale connection and a second terminal withdrawing access. A clean install makes no Web request on startup. A page read never widens the global HTTP list.
 
 ## Selected search experience
 
 [ADR-0215](../../decisions/0215-offer-account-free-search-through-one-selected-route.md) selects **Search the web**
 as one project choice. Lead with **Without an account** through Exa MCP.
 Use **With my search key** only by explicit selection through the Exa
-Search API. Keep **Read a page** independent. No route activates on install,
-key detection, quota exhaustion or model change.
+Search API. Keep **Read a page** independent. Key detection, quota exhaustion and model changes never select a paid account.
 
 In Ask a person reviews one phrase. The host shows who receives it and what
 can cost money. A server excerpt, a structured search hit and a page read
@@ -34,7 +40,7 @@ both hosts, including cancellation and repair.
 [ADR-0216](../../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md)
 applies the existing Auto behavior to the entire task. With access in
 place, **search, read permitted pages and call selected MCP tools without
-a single approval card**. Show progress and sources in the transcript.
+a single approval card** for routine requests. Sensitive built-in research still asks. Show progress and sources in the transcript.
 A blocked operation reports the gap without waiting for an answer. Continue
 with the evidence available when safe. There is no permission renewal on
 a new chat, a return to Auto or a sixth search across turns.
@@ -42,7 +48,11 @@ a new chat, a return to Auto or a sixth search across turns.
 Read the [policy comparison and local check](../../analysis/auto-network-approvals-2026-12-13.md),
 [operator journey](mvp-7/experience.md#4-auto-without-interruptions)
 and [interruption test](mvp-7/qualification.md#auto-interruption-test).
-The interaction decision leaves the network activation review open.
+The interaction decision alone permits no network activation.
+
+### Account-free backups remain unqualified
+
+**2026-12-14.** The [follow-up assessment](../../analysis/account-free-search-2026-12-14.md) could not qualify two independent account-free backups. [MVP-12 unit 7B](mvp-12/search-continuity.md) records the current UX, future ordered cases and reopening conditions. Retain ADR-0215 and require separate activation evidence even for Exa.
 
 ### Option under review
 
@@ -75,34 +85,40 @@ The later [Auto check](../../analysis/auto-network-approvals-2026-12-13.md#local
 exercises policy at `3df14a3e8` and `53bf76f8e`.
 Provider management and local MCP moved ahead of Web. The
 [product sequence](../current.md#next-work--the-cli-mvp) still requires
-the network-policy review before MVP-9 completion and MVP-10 release work.
-Reconcile the integration head with [MVP-9's implementation evidence](mvp-9/implementation-log.md)
-and [review corrections](mvp-9/pr-106-corrections.md) before implementing.
+network qualification before MVP-9 completion. [MVP-12](mvp-12.md) follows that handover and precedes MVP-10 release work.
+[PR #106 merged](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+on 2026-12-13. Start [unit 0](#delivery-order) from `7d0c44f0e` or its
+equivalent `development` tree at `b9cd41a5f`. Recheck later changes against
+this baseline. ADR-0215 and ADR-0216 were Accepted at the merge.
+No Web capability was enabled by PR #106.
 
 | Existing obligation | MVP-7 deliverable | Limit |
 |---|---|---|
 | [G30, rows 13a–13c](phase-2.5.5-hardening-and-remediation.md#proposed-implementation-increments) and the [D65 order change](phase-2.5.5-hardening-and-remediation.md#mvp-priority-reset--2026-11-04) | Implement the accepted [ADR-0112](../../decisions/0112-chat-network-grants-and-onboarding-state-are-operator-owned.md) policy. Prove a permitted authored chat can reach approval and dispatch. | Recut 13c around the present Home. Leave decomposition steps 12 and 14 paused. G30 alone grants the default agent nothing. |
 | [2.6.M](phase-2.6-conversational-authoring.md#26m--the-first-class-toolbelt-breadth--rendering), including the search-provider part of 2.6.I | Activate `web_search` in Home chat and standalone chat. Read a page through `http_request`. Ship setup, previews, source inspection, permissions and recovery. | Keep the workflow preflight. A result URL, a provider key and a permission to read a page are three different things. |
-| [MVP-A14 and MVP-A21](phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04), D62 and [D90](../current.md#wave-gating-decisions) | Make built-in Web tools explicit opt-ins. Deliver **network attachment, invocation, separate Auto permission and withdrawal** for the built-in agent under [ADR-0193 §5](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate). | The existing stdio path remains independent. While the D90 review is open no built-in network attachment can be committed or used in any mode. |
+| [MVP-A14 and MVP-A21](phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04), D62 and [D90](../current.md#wave-gating-decisions) | Offer host-owned research on demand and keep Off and earlier restrictions effective. Deliver **network attachment, invocation, separate Auto permission and withdrawal** for the built-in agent under [ADR-0193 §5](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate). | The existing stdio path remains independent. ADR-0224 enables supported profiles for interactive development validation. Saving an attachment and allowing its Auto use are separate decisions. Production qualification remains open. |
 | [Home management](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) and [MVP-9 V6/V7](mvp-9.md#decisions-and-release-gates) | Extend the one `/permissions` popup with Web and effective outbound permissions. Reuse `/providers`, `/mcp` and the first run. Return integrated MCP evidence to MVP-9. | Catalog production trust, operating trial, platform qualification and release each retain their owner. |
 
-## Remaining decisions before code
+## Decisions and remaining qualification
 
-These are recommendations for new ADRs or explicit refinements, with no ADR
-numbers reserved. The maintainer records D90 and the D49 disposition in the
-[decision register](../current.md#wave-gating-decisions). Existing Accepted
-decisions continue to govern until then.
+[ADR-0217](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) resolves D90 and D49.
+The [implementation log](mvp-7/implementation-log.md) tracks the evidence.
+Service rights, the HTML dependency and each activation remain separate.
 
 | Review topic | Recommended ruling and reason | Blocks |
 |---|---|---|
-| D90 and the built-in grant | Retain the default-off posture of [ADR-0116](../../decisions/0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md). Permit revocable Web selections for the current project on this machine. Keep the existing operator and project scopes for MCP. Show Auto effects when enabling Web. Retain a separate setup decision for network MCP. Require a new Auto risk version. | First usable Web path, network MCP, risk copy and session compatibility |
+| D90 and the built-in grant | Apply ADR-0224 to public reads and account-free search in built-in chat. Permit revocable Web selections for the current project on this machine. Keep the existing operator and project scopes for MCP. Show Auto effects when enabling Web. Retain a separate setup decision for network MCP. Require a new Auto risk version. | First usable Web path, network MCP, risk copy and session compatibility |
 | Consent and data handling | Add a bounded local inspection view of what will leave. Keep the public preview restricted. Require one decision per eligible call in Ask and Accept Edits and exclude these calls from tool-wide approval reuse. Protect tool events, saved history and output spill. | First positive G30 request, every new approval and result surface |
 | Search activation | Retain the [selected routes](#selected-search-experience). Review the MCP projection and [typed POST and charge handling](mvp-7/web-execution.md#search-dispatch). Verify retention, service terms and quality per profile. | D90 and the respective route evidence. Success on one path cannot qualify the other. |
 | Page reading | Narrow the built-in use of `http_request` to a credential-free GET. Keep the authored HTTP contract separate. Evaluate a streaming HTML parser behind the CLI boundary under the [dependency rule](../../standards/architectural-principles.md#9-build-in-house-minimize-third-party-dependencies). | Built-in page grant and HTML quality gate |
 | D49 and target scope | Give no network command a default exemption. Record the [trade-off](mvp-7/baseline.md#ways-to-reach-the-web) in 2.6.M. Keep the general filesystem approval-cache redesign in its [existing follow-up](../deferred-tasks.md). | Default grant sign-off and 2.6.M disposition |
 | Remote MCP | Enact the conditional ADR-0193 floor with exact tool selection, project precedence, independent Auto withdrawal and native admission for each supported transport. | MVP-A21 network portion and MVP-9 product handover |
 
-### Proposed mode matrix
+<a id="proposed-mode-matrix"></a>
+
+<a id="mode-matrix-after-qualification"></a>
+
+### Interactive modes in the standard development build
 
 Apply after the agent grant, surface, route, current authority and model tool
 support all agree. A hidden capability also refuses a stale call. “Once” means
@@ -110,44 +126,39 @@ the exact inspected request, including its destination and data.
 
 | Interactive request | Ask | Accept Edits | Plan | Auto with current risk acceptance |
 |---|---|---|---|---|
-| Built-in `web_search`, including an explicit authored grant | Once | Once | Hidden | Run without a card for the selected keyed route and binding |
-| Built-in page read (narrow GET profile only) | Once | Once | Hidden | Run without a card for the selected, allowed HTTPS origin |
+| Built-in `web_search`, public or selected paid account | Once | Once | Once | Routine phrases run, sensitive phrases ask |
+| Authored `web_search` grant | Once | Once | Hidden | Selected keyed route and binding only. Sensitive phrases ask |
+| Built-in public page GET | Once | Once | Once | Routine reads run, sensitive links ask |
 | Explicitly authored `http_request`, including GET | Once with full review | Once with full review | Hidden | Hidden |
-| Built-in network MCP, including keyless search | Once | Once | Hidden | Run without a card for the exact subset approved for Auto during setup |
+| Registered network MCP, including an existing guided attachment | Once | Once | Hidden | Run without a card for the exact subset approved for Auto during setup |
 | Existing stdio, authored MCP and ambient OS grants | Preserve current policy | Preserve current policy | Preserve current restrictions | Run granted tools without a card. Preserve independent setup and spawn consent |
 
-- The saved project choice covers Auto for keyed search and page reads.
-  Network MCP requires a separate, revocable TTY choice during setup,
-  including for account-free search. These choices survive closing the
-  chat. Revalidate each time. Show the data sent, possible charges, model
-  recipients and queued use in the appropriate setup and risk text.
-- Omit unavailable actions and refuse stale calls. In Auto never open a
-  sheet, switch to Ask for the call or solicit consent through another
-  tool. A reviewer, queue entry, project file, test result or `ask_user`
-  answer supplies no authority. Resource and account limits still apply.
+- Interactive Auto requires version 6. A local check can require a
+  private card for a specific request. Unavailable tools and stale
+  calls stay blocked. A reviewer or project file grants no authority.
+- Keep separate Auto approval for registered network tools. Show model
+  recipients, possible charges and queued use at the point of decision.
 - Plain, JSON, `agent run`, fixture replay and `chat -p` get no new Web or
-  built-in network MCP authority. Explicitly record the Web exception to
+  built-in network MCP authority. ADR-0217 records the Web exception to
   [one-shot Auto](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md#5-auto-without-a-person).
   Keep the existing no-MCP rule for `chat -p` and preserve other authorized automation.
-- This would narrow Auto for newly usable authored HTTP. Record that change
-  alongside ADR-0112 and ADR-0174 before making G30 reachable. The proposal
-  leaves previously authorized authored MCP behavior visible and unchanged.
+- ADR-0217 narrows Auto for newly usable authored HTTP. Previously
+  authorized authored MCP behavior remains unchanged.
 
 ### Activation sequence
 
-Raise [`AUTO_RISKS_VERSION`](../../../packages/shared/src/auto-mode.ts)
-before the first expansion of unattended capability. Update the pinned
-disclosure and every entry point together. If capabilities ship separately,
-raise the version again for each subsequent expansion. Show only qualified
-capabilities. An older acceptance cannot silently enable a newer one.
-A version acknowledgement by itself gives no destination permission.
+The [standard build](mvp-7/qualification.md#try-the-standard-build)
+uses [Auto version 6](../../../packages/shared/src/auto-mode.ts). An older
+acceptance starts in Ask. [Web limits](../../reference/cli/settings.md#web-limits)
+are opt-in. This includes personal Exa accounts selected before
+[ADR-0226](../../decisions/0226-make-web-turn-limits-optional.md).
+Preserve project choices, account selection and separate network MCP
+grants. Raise the version again before any further expansion of unattended
+capability and update all entry points together.
 
-Close the D90 review before any new network grant. Keep separate readiness
-checks for G30, search, page reading and each network MCP profile. A
-provider-rights delay should leave the independent MCP and G30 work
-testable. A missing HTML parser decision should leave plain text testable.
-A disabled path must fail at both offer and dispatch. Record any reduced
-scope as outstanding work before claiming phase completion.
+[Production qualification](mvp-7/results.md#activation-and-handover)
+remains separate for G30, search, page reads and each network MCP
+profile. A disabled path must fail at both offer and dispatch.
 
 ## Delivery order
 
@@ -166,7 +177,8 @@ flowchart TD
     C --> G
     F --> G
     M --> G
-    G --> H["MVP-9 evidence and MVP-10 handover"]
+    G --> H["MVP-9 evidence and handover"]
+    H --> I["MVP-12 user journeys before MVP-10"]
 ```
 
 The arrows describe technical dependencies. Start 3a and 5a together to
@@ -213,14 +225,17 @@ model catalog publication or npm release. A user can still invoke an independent
 authorized command or use an authored server. “Web off” must never imply
 complete network isolation.
 
+- [x] Controlled Ask and Auto turns can use [existing results](mvp-7/results.md#standard-build-validation)
+  even if the model asks for more searches than the turn allows.
 - [ ] The [G30](mvp-7/web-execution.md#g30-and-the-invocation-lifetime),
   search, page and network MCP obligations each pass through normal entry points.
-- [ ] The [mixed Auto task](mvp-7/qualification.md#auto-interruption-test)
+- [x] In the [controlled matrix](mvp-7/results.md#combined-auto-exercise), the [mixed Auto task](mvp-7/qualification.md#auto-interruption-test)
   produces all four expected sends and an answer with zero approval
   prompts. A disabled capability never opens a permissions dialogue.
 - [ ] The operator can explain and change what the next turn may send. A
   deferred, denied, interrupted or unknown outcome stays distinguishable.
 - [ ] Source quality, usability, performance, platform, privacy and independent
   review evidence meet the [exit checklist](mvp-7/qualification.md#exit-checklist).
-- [ ] The maintainer can inspect the network-policy ruling, remaining restrictions
-  and MVP-9 handover separately from any release decision.
+- [x] The maintainer can inspect the [network-policy ruling, remaining
+  restrictions and MVP-9 handover](mvp-7/results.md#activation-and-handover)
+  separately from any release decision.

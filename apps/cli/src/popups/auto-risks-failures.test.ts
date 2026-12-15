@@ -5,6 +5,7 @@
  * written, so the person is told what stands), and an acceptance whose `auto` the chat refused says so. Through the real popup host on a manual
  * clock, over fakes whose every answer is the test's.
  */
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -313,7 +314,7 @@ describe('an unconfirmed withdrawal through the real `/settings` list', () => {
     mkdirSync(join(home, '.relavium'));
     writeFileSync(
       join(home, '.relavium', 'config.toml'),
-      '[preferences]\nauto_risks_accepted = 1\n',
+      `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\n`,
     );
   });
   afterEach(() => rmSync(home, { force: true, recursive: true }));

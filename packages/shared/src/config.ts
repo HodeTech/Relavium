@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeChatHttpDomain } from './content.js';
 import { isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE } from './provider-model-id.js';
 
 import { McpConnectTimeoutSchema, ProviderSchema } from './agent.js';
@@ -11,7 +12,7 @@ import {
   nonNegativeInt,
   positiveInt,
 } from './common.js';
-import { COMMAND_TIMEOUT_SECONDS } from './chat-limits.js';
+import { COMMAND_TIMEOUT_SECONDS, WEB_TURN_LIMITS, type WebTurnLimitKey } from './chat-limits.js';
 import { DELEGATION_MAX_DEPTH } from './delegation.js';
 import { ReviewerConfigSchema } from './reviewer.js';
 import { validateDeclaredEnv } from './declared-env.js';
@@ -259,9 +260,36 @@ const OperatorUndoSchema = z
 export const DEFAULT_COMPACT_THRESHOLD = 0.8;
 const CompactThresholdSchema = z.number().gt(0).lte(1);
 
+// Validate the original count before canonical duplicates disappear (ADR-0112).
+const ChatHttpDomainsSchema = z
+  .array(z.string())
+  .max(128)
+  .transform((values, ctx) => {
+    const names = new Set<string>();
+    for (const [index, value] of values.entries()) {
+      const name = normalizeChatHttpDomain(value);
+      if (name === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [index],
+          message: 'Expected an exact public DNS hostname.',
+        });
+        return z.NEVER;
+      }
+      names.add(name);
+    }
+    return [...names];
+  });
+
+function webTurnLimit(key: WebTurnLimitKey) {
+  const { min, max } = WEB_TURN_LIMITS[key];
+  return z.number().int().min(min).max(max).optional();
+}
+
 export const GlobalConfigSchema = z
   .object({
     update_channel: UpdateChannelSchema.optional(),
+    chat_http: z.object({ allowed_domains: ChatHttpDomainsSchema.optional() }).strict().optional(),
     instructions: OperatorInstructionsSchema.optional(),
     notes: OperatorNotesSchema.optional(),
     skills: OperatorSkillsSchema.optional(),
@@ -383,6 +411,8 @@ export const GlobalConfigSchema = z
         show_banner: z.boolean().optional(),
         // The operator's base for the four chat limits (ADR-0136 §1): what a repository's `[chat]` values may not exceed.
         // The three turn-count preferences are editable through the typed writer (ADR-0171).
+        web_searches_per_turn: webTurnLimit('web_searches_per_turn'),
+        web_page_reads_per_turn: webTurnLimit('web_page_reads_per_turn'),
         max_turns: chatLimit('max_turns').optional(),
         max_tool_turns: chatLimit('max_tool_turns').optional(),
         checkpoint_tool_turns: chatLimit('checkpoint_tool_turns').optional(),

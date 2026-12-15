@@ -14,9 +14,9 @@ import { utf8ByteLength } from '@relavium/shared';
  * **Two levels, two different guarantees, and ADR-0088 §5.1 keeps them apart deliberately.** These are
  * APPLICATION-level bounds: they run on an already-parsed value, so they bound what is ADMITTED — what
  * reaches the prompt, the state and the registry — and **not** what was allocated to get there. The
- * transport-level bound that actually caps peak memory lives where raw bytes are visible, which is only the
- * injected `fetch` of `http`/`sse`. Claiming these prevent an OOM would be false; `stdio` and a local
- * `websocket` have only this level, and their memory story is the consent gate's (§6).
+ * host counts raw bytes in the injected `fetch` for `http` and `sse`. The SDK independently caps
+ * the unparsed stdio receive buffer and closes on overflow. Local WebSocket frames reach us
+ * already parsed. None of these limits bounds the total memory of the process.
  */
 
 /**

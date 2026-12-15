@@ -37,6 +37,7 @@ import {
 } from './bounding.js';
 import {
   ToolEffectNeedsAttentionError,
+  ToolNetworkOutcomeUnknownError,
   ToolUnavailableError,
   ToolEffectConflictError,
   ToolArgsInvalidError,
@@ -159,8 +160,12 @@ function observe(ctx: ToolDispatchContext, event: ToolLiveEvent): void {
   }
 }
 
-function failedLiveOutcome(error: unknown): 'unknown' | 'denied' | 'failure' {
-  if (error instanceof ToolCancelledError) return 'unknown';
+function failedLiveOutcome(
+  error: unknown,
+  networkNotSent: boolean,
+): 'unknown' | 'denied' | 'failure' {
+  if (error instanceof ToolCancelledError || error instanceof ToolNetworkOutcomeUnknownError)
+    return networkNotSent ? 'failure' : 'unknown';
   if (error instanceof ToolDispatchError && error.runErrorCode === 'tool_denied') return 'denied';
   return 'failure';
 }
@@ -201,24 +206,59 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
     dispatch: async (toolCall, ctx) => {
       // Never promote a provider/model supplied id to the engine's live correlation domain.
       const callId = ctx.effectAttempt?.toolCallId ?? `registry-call:${String(++nextLiveCall)}`;
+      // Local to this call. Approval and journal preparation precede entry into the tool itself.
+      const progress = { callId, dispatchStarted: false };
       observe(ctx, { phase: 'started', callId, toolId: toolCall.name });
       try {
-        const result = await dispatch(tools, host, toolCall, ctx, callId);
+        const result = await dispatch(tools, host, toolCall, ctx, progress);
         observe(ctx, {
           phase: 'completed',
           callId,
           toolId: toolCall.name,
-          outcome: 'success',
+          outcome: result.events.result.success ? 'success' : 'failure',
           summary: result.events.result.outputSummary,
         });
         return result;
       } catch (error) {
-        const summary = returnedRefusalSummary(error);
+        const network =
+          ctx.reviewNetwork !== undefined && tools.get(toolCall.name)?.policy.egress !== undefined;
+        const receipt = network ? ctx.networkReceipt?.() : undefined;
+        // A cancelled review cannot have sent this request before the tool was entered.
+        // After entry only a positive host observation can establish non-dispatch.
+        const networkNotSent =
+          (network && neverLeftTheProcess(error)) ||
+          (receipt?.sent === false && !(error instanceof ToolNetworkOutcomeUnknownError)) ||
+          (network &&
+            error instanceof ToolCancelledError &&
+            !progress.dispatchStarted &&
+            receipt?.sent === undefined);
+        const currentLimit =
+          error instanceof ToolDeniedByUserError &&
+          (error.networkStop === 'search_limit' || error.networkStop === 'page_limit')
+            ? ctx.networkRecipientsCurrent?.() !== false
+            : undefined;
+        const summary = network
+          ? currentLimit === false
+            ? 'Network access changed. Request not sent.'
+            : error instanceof ToolNetworkOutcomeUnknownError && receipt?.sent !== true
+              ? 'Network outcome unknown.'
+              : (receipt?.summary ?? (networkNotSent ? 'Request not sent.' : undefined))
+          : returnedRefusalSummary(error);
         observe(ctx, {
           phase: 'completed',
           callId,
           toolId: toolCall.name,
-          outcome: failedLiveOutcome(error),
+          outcome: failedLiveOutcome(error, networkNotSent),
+          ...(networkNotSent ? { networkNotSent: true as const } : {}),
+          ...(networkNotSent &&
+          error instanceof ToolDeniedByUserError &&
+          error.recoverable &&
+          currentLimit === true
+            ? {
+                networkLimit:
+                  error.networkStop === 'page_limit' ? ('page' as const) : ('search' as const),
+              }
+            : {}),
           ...(summary === undefined ? {} : { summary }),
         });
         throw error;
@@ -238,12 +278,17 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
 /**
  * Whether a dispatch throw proves the call never reached a target.
  *
- * Only a capability gap qualifies: `requireFs`/`requireProcess`/`requireEgress` throw synchronously inside
+ * A trusted egress host can attest a pre-send refusal. For capability gaps, `requireFs`/`requireProcess`/`requireEgress` throw synchronously inside
  * the dispatch arm before the host is touched, so the effect demonstrably did not happen. Everything else —
  * a network error, a timeout, an abort — is genuinely ambiguous and must be recorded as such.
  */
 function neverLeftTheProcess(cause: unknown): boolean {
-  return cause instanceof ToolUnavailableError;
+  return (
+    cause instanceof ToolUnavailableError ||
+    (cause instanceof ToolDispatchError &&
+      cause.code === 'tool_denied' &&
+      cause.refusedBeforeSend === true)
+  );
 }
 
 /**
@@ -496,7 +541,15 @@ function admitArgs(
   } catch (cause) {
     throw toArgsInvalid(def.id, cause);
   }
-  const target = def.policyTarget?.(args) ?? {};
+  // Keep only the fields understood by policy. Read each once and own the sole
+  // nested array before approval, replay inspection or effect preparation can yield.
+  const { command, argv, url, path } = def.policyTarget?.(args) ?? {};
+  const target: PolicyTarget = Object.freeze({
+    ...(command === undefined ? {} : { command }),
+    ...(argv === undefined ? {} : { argv: Object.freeze([...argv]) }),
+    ...(url === undefined ? {} : { url }),
+    ...(path === undefined ? {} : { path }),
+  });
   enforcePolicy(def, target, ctx);
   return { effective, args, target };
 }
@@ -529,11 +582,14 @@ async function dispatch(
   host: ToolHost,
   toolCall: ToolCallPart,
   ctx: ToolDispatchContext,
-  callId: string,
+  progress: { readonly callId: string; dispatchStarted: boolean },
 ): Promise<ToolDispatchOutcome> {
+  const { callId } = progress;
   throwIfAborted(ctx, undefined);
   const def = resolveGrantedTool(tools, toolCall, ctx);
-  const privatePayload = def.source === 'builtin' && isPrivateContextTool(def.id);
+  const network = def.policy.egress === undefined ? undefined : ctx.reviewNetwork;
+  const privatePayload =
+    network !== undefined || (def.source === 'builtin' && isPrivateContextTool(def.id));
   if (def.source === 'builtin' && def.id === PROPOSE_NOTE && ctx.noteProposal?.admit() === false) {
     const result = NOTE_PROPOSAL_RESULTS.limit;
     return {
@@ -551,12 +607,12 @@ async function dispatch(
   const tier = journaledTier(def, args);
   const outputMapping = snapshotMapping(def, ctx);
   // Stable projection is admitted once, before any lookup or preparation, and reused at atomic prepare.
-  const projection = tier === undefined ? undefined : journalProjection(def, effective, ctx);
+  // A reviewed MCP tool can expose a narrower phrase to the model. Its
+  // effect identity must cover the full validated object handed to the SDK.
+  const identity = network && def.source === 'mcp' && isRecord(args) ? args : effective;
+  const projection = tier === undefined ? undefined : journalProjection(def, identity, ctx);
   const prepare = def.source === 'builtin' && def.policy.fsWrite === true ? def.prepare : undefined;
   let effectDispatched = false;
-  // The tool's own code has been handed the call (set once, just before it runs). A denial thrown before this point decided
-  // nothing about an effect, whatever the signal says by then (see the outer catch).
-  let dispatchStarted = false;
   let replayHit = false;
   let replayed: ReplayEnvelope | typeof NOT_REPLAYED = NOT_REPLAYED;
   let prepared: ToolPreparedCall | undefined;
@@ -571,6 +627,7 @@ async function dispatch(
   let primaryFailure = false;
   let outputMapped: unknown;
   let bounded: Awaited<ReturnType<typeof boundForModel>>;
+  let failedResponse = false;
   let mediaAttachments: readonly DurableMediaPart[] = [];
   let ask: SessionAskRecord | undefined;
   const publish = (value: ToolPreview): ToolApprovalLiveContext => {
@@ -639,11 +696,28 @@ async function dispatch(
           preparedCommand = await def.prepareCommand(args, host, ctx);
           throwIfAborted(ctx, def.id);
         }
+        if (network && def.source === 'mcp') publish({ kind: 'operation', fields: [] });
+        const privateReview = network?.(args, target);
+        if (
+          network !== undefined &&
+          (!privateReview || preview === undefined || ctx.approval?.confirm === undefined)
+        )
+          throw new ToolDeniedByUserError(
+            def.id,
+            'no_approval_hook',
+            'Network review is unavailable.',
+          );
         const decision = await confirmDispatch(
           def,
           target,
           ctx,
-          preview === undefined ? undefined : Object.freeze({ callId, preview }),
+          preview === undefined
+            ? undefined
+            : Object.freeze({
+                callId,
+                preview,
+                ...(privateReview === undefined ? {} : { privateReview }),
+              }),
           preparedCommand?.facts,
           prepared,
         );
@@ -667,7 +741,7 @@ async function dispatch(
             ...commandDisposition,
             beforeRelease: () => {
               throwIfAborted(ctx, def.id);
-              ctx.beforeDispatch?.(def.id);
+              ctx.beforeDispatch?.(def.id, target);
             },
           };
         if (
@@ -692,7 +766,10 @@ async function dispatch(
       }
       if (replayed === NOT_REPLAYED) {
         try {
-          ctx.beforeDispatch?.(def.id);
+          // An asynchronous prepare may return a fresh claim after cancellation.
+          // Release it through the same non-dispatch path as a withdrawn grant.
+          throwIfAborted(ctx, def.id);
+          ctx.beforeDispatch?.(def.id, target);
           if (def.source === 'mcp' || def.policy.os === true || def.policy.egress !== undefined)
             ctx.noteExposure?.();
         } catch (cause) {
@@ -715,7 +792,7 @@ async function dispatch(
               };
         try {
           if (prepared !== undefined) effectDispatched = true;
-          dispatchStarted = true;
+          progress.dispatchStarted = true;
           const dispatched = takeMediaAttachment(
             await (preparedCommand !== undefined
               ? commandDisposition === undefined
@@ -750,13 +827,13 @@ async function dispatch(
             if (tier !== undefined) await discardQuietly(ctx, def.id);
             effectDispatched = false;
             if (cause.reason === 'confinement_release_declined') {
-              dispatchStarted = false;
+              progress.dispatchStarted = false;
               throw new ToolDeniedByUserError(def.id, 'user_rejected', cause.message);
             }
             if (cause.reason === 'confinement_start_cancelled')
               throw new ToolCancelledError(def.id, cause);
             if (cause.reason === 'confinement_release_preparation_failed') {
-              dispatchStarted = false;
+              progress.dispatchStarted = false;
               if (cause.cause instanceof ToolDispatchError) throw cause.cause;
               throw new ToolExecutionError(def.id, cause.message, cause, { retryable: false });
             }
@@ -794,11 +871,21 @@ async function dispatch(
           ctx.readScope
         )
           host.fs?.acknowledgeReadResult?.(ctx.readScope, output);
-        if (tier !== undefined)
-          await settleCommitted(ctx, def.id, bounded, outputMapped, outputMapping);
+        if (network !== undefined) {
+          // A remote refusal consumes the attempt. Commit the content-free
+          // effect separately from whether the service supplied a useful result.
+          const receipt = ctx.networkReceipt?.();
+          failedResponse = receipt?.failed === true;
+          bounded = { ...bounded, summary: receipt?.summary ?? 'Network request completed.' };
+        }
+        if (tier !== undefined) {
+          if (network === undefined)
+            await settleCommitted(ctx, def.id, bounded, outputMapped, outputMapping);
+          else await settleCommitted(ctx, def.id, { ...bounded, value: null }, null, null);
+        }
         throwIfAborted(ctx, def.id);
         // Provisional always authority is committed only once a real non-replay call succeeds.
-        if (prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
+        if (!failedResponse && prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
       } else {
         const retained: ReplayEnvelope = replayed;
         outputMapped = retained.outputMapping === null ? retained.value : retained.mapped;
@@ -813,9 +900,11 @@ async function dispatch(
         type: 'tool_result',
         toolCallId: toolCall.id,
         result: bounded.value,
+        ...(failedResponse ? { isError: true } : {}),
       };
       return {
         output: outputMapped,
+        ...(replayHit ? { replayed: true as const } : {}),
         toolResult: markUntrusted(toolResult),
         mediaAttachments: markUntrusted(mediaAttachments),
         truncated: bounded.truncated,
@@ -827,7 +916,7 @@ async function dispatch(
               ? {}
               : sanitizeInput(def, effective, ctx.secretArgKeys, 'display'),
           },
-          result: { toolId: def.id, success: true, outputSummary: bounded.summary },
+          result: { toolId: def.id, success: !failedResponse, outputSummary: bounded.summary },
         },
       };
     } catch (cause) {
@@ -847,10 +936,21 @@ async function dispatch(
       cause instanceof ToolDeniedByUserError &&
       cause.reason === 'user_rejected' &&
       !effectDispatched &&
-      !dispatchStarted &&
+      !progress.dispatchStarted &&
       !replayHit
     )
       throw cause;
+    // A transport may time out with AbortError while the caller is still
+    // active. An admitted write then has an uncertain outcome.
+    if (
+      network !== undefined &&
+      tier !== undefined &&
+      progress.dispatchStarted &&
+      ctx.signal?.aborted !== true &&
+      !neverLeftTheProcess(cause) &&
+      !(cause instanceof ToolEffectNeedsAttentionError)
+    )
+      throw new ToolNetworkOutcomeUnknownError(def.id);
     if (isAbort(cause, ctx)) {
       if (
         cause instanceof ToolCommandStoppedError &&
@@ -873,6 +973,10 @@ async function dispatch(
         if (cause instanceof ToolDeniedByUserError)
           throw new ToolDeniedByUserError(def.id, cause.reason, cause.message, {
             denialClass: cause.denialClass,
+            ...(cause.networkStop === undefined ? {} : { networkStop: cause.networkStop }),
+            ...(cause.steer === undefined ? {} : { steer: cause.steer }),
+            unattendedStop: cause.unattendedStop,
+            repeated: cause.repeated,
             ...(cause.explanation === undefined ? {} : { explanation: cause.explanation }),
             fatal: true,
           });

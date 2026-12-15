@@ -49,6 +49,7 @@ const THIRD_PARTY_EXTERNAL = [
   'drizzle-orm',
   'ink',
   'openai',
+  'parse5-sax-parser',
   'quickjs-emscripten-core',
   'react',
   'smol-toml',

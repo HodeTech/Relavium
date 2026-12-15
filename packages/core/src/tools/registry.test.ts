@@ -471,6 +471,170 @@ describe('ToolRegistry — run_command allowlist', () => {
 /* --- http_request egress policy --- */
 
 describe('ToolRegistry — http_request egress policy', () => {
+  it('discards a proven pre-send refusal but never trusts an unsent display receipt by itself', async () => {
+    class Refused extends ToolDispatchError {
+      readonly code = 'tool_denied';
+      readonly runErrorCode = 'tool_denied';
+      readonly retryable = false;
+      override readonly refusedBeforeSend = true;
+      constructor() {
+        super('refused', 'http_request', undefined);
+      }
+    }
+    for (const proven of [true, false]) {
+      const context = ctx();
+      const discard = vi.fn(context.effects.discard);
+      const settle = vi.fn(context.effects.settle);
+      const observed: unknown[] = [];
+      const reg = registry(
+        stubHost({
+          egress: { fetch: () => Promise.reject(proven ? new Refused() : new Error('wire')) },
+        }),
+      );
+      const dispatched = reg.dispatch(
+        call('http_request', { method: 'POST', url: 'https://api.example.com/path' }),
+        {
+          ...context,
+          toolPolicy: { allowedDomains: ['api.example.com'] },
+          effects: { ...context.effects, discard, settle },
+          approval: { confirm: () => Promise.resolve({ outcome: 'approve', scope: 'once' }) },
+          reviewNetwork: () => ({ kind: 'operation', fields: [] }),
+          networkReceipt: () => ({ sent: false, failed: true, summary: 'Local preview' }),
+          onToolLiveEvent: (event) => observed.push(event),
+        },
+      );
+      await expect(dispatched).rejects.toMatchObject({
+        runErrorCode: proven ? 'tool_denied' : 'effect_needs_attention',
+      });
+      expect(discard).toHaveBeenCalledTimes(proven ? 1 : 0);
+      expect(settle).toHaveBeenCalledTimes(proven ? 0 : 1);
+      if (proven)
+        expect(observed.at(-1)).toMatchObject({ outcome: 'denied', networkNotSent: true });
+    }
+  });
+  it('never labels a cancelled non-network tool as an unsent request', async () => {
+    const observed: unknown[] = [];
+    const reg = registry(stubHost());
+    await expect(
+      reg.dispatch(
+        call('run_command', { command: 'no' }),
+        ctx({
+          signal: AbortSignal.abort(),
+          reviewNetwork: () => ({ kind: 'operation', fields: [] }),
+          networkReceipt: () => ({ sent: false, failed: true, summary: 'not sent' }),
+          onToolLiveEvent: (event) => observed.push(event),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ToolCancelledError);
+    expect(observed.at(-1)).not.toHaveProperty('networkNotSent');
+  });
+  it('keeps reviewed network data out of previews, spill, events and settled receipts', async () => {
+    const observed: unknown[] = [];
+    const settled: unknown[] = [];
+    const spill = vi.fn(() => Promise.resolve({ ref: 'spill://unused', byteLength: 123 }));
+    const base = ctx();
+    const url = 'https://api.example.com/path?private-canary';
+    const reg = registry(
+      stubHost({
+        egress: {
+          fetch: () =>
+            Promise.resolve({
+              status: 200,
+              headers: {},
+              body: 'result-canary' + 'x'.repeat(80000),
+            }),
+        },
+        outputStore: { spill },
+      }),
+    );
+    const result = await reg.dispatch(
+      call('http_request', {
+        url,
+        method: 'POST',
+        body: 'private-canary',
+        headers: { Accept: 'text/plain' },
+      }),
+      {
+        ...base,
+        toolPolicy: { allowedDomains: ['api.example.com'] },
+        effects: {
+          ...base.effects,
+          settle: async (...args) => {
+            settled.push(args[3]);
+            await base.effects.settle(...args);
+          },
+        },
+        onToolLiveEvent: (event) => observed.push(event),
+        reviewNetwork: (args, target) => {
+          expect(args).toMatchObject({ url, body: 'private-canary' });
+          expect(Object.isFrozen(args)).toBe(true);
+          if (typeof args !== 'object' || args === null || !('headers' in args))
+            throw new Error('Missing headers');
+          expect(Object.isFrozen(args.headers)).toBe(true);
+          expect(target.url).toBe(url);
+          return { kind: 'operation', target: url, fields: [] };
+        },
+        approval: {
+          confirm: (_request, _signal, live) => {
+            expect(live?.privateReview?.target).toBe(url);
+            expect(live?.preview.target).toBe('api.example.com');
+            return Promise.resolve({ outcome: 'approve' });
+          },
+        },
+      },
+    );
+    expect(spill).not.toHaveBeenCalled();
+    expect(settled).toHaveLength(1);
+    expect(result.events.call.toolInput).toEqual({});
+    expect(JSON.stringify([observed, settled, result.events])).not.toContain('canary');
+    expect(JSON.stringify(unwrapUntrusted(result.toolResult).result)).toContain('result-canary');
+  });
+
+  it('owns the admitted target through approval and dispatch even when its producer reuses storage', async () => {
+    const http = BUILTIN_TOOLS.find((tool) => tool.id === 'http_request');
+    if (http === undefined) throw new Error('Missing built-in HTTP fixture');
+    const url = 'https://api.example.com:9443/docs?a=1';
+    const original = { url, headers: { Accept: 'text/plain' }, body: 'initial', method: 'POST' };
+    const target = { url, argv: ['initial'], extra: 'not a policy field' };
+    const policyTarget = vi.fn(() => target);
+    const sent: EgressRequest[] = [];
+    const host = stubHost({
+      egress: {
+        fetch: (request) => {
+          sent.push(request);
+          return Promise.resolve({ status: 200, headers: {}, body: 'ok' });
+        },
+      },
+    });
+    const reg = createToolRegistry({ tools: [{ ...http, policyTarget }], host });
+    const beforeDispatch = vi.fn();
+    await reg.dispatch(
+      call('http_request', original),
+      ctx({
+        toolPolicy: { allowedDomains: ['api.example.com'] },
+        approval: {
+          confirm: async () => {
+            await Promise.resolve();
+            target.url = 'https://changed.example';
+            target.argv[0] = 'changed';
+            original.headers.Accept = 'changed';
+            original.body = 'changed';
+            original.url = target.url;
+            return { outcome: 'approve' };
+          },
+        },
+        beforeDispatch,
+      }),
+    );
+    expect(policyTarget).toHaveBeenCalledTimes(1);
+    expect(beforeDispatch).toHaveBeenCalledExactlyOnceWith('http_request', {
+      url,
+      argv: ['initial'],
+    });
+    expect(sent).toEqual([
+      { url, method: 'POST', headers: { Accept: 'text/plain' }, body: 'initial' },
+    ]);
+  });
   const http = (url: string, policy: ToolPolicy): Promise<unknown> =>
     registry().dispatch(call('http_request', { url }), ctx({ toolPolicy: policy }));
 

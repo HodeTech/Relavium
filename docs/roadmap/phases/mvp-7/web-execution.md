@@ -1,6 +1,13 @@
 # MVP-7 Web execution and data lifetime
 
-> Status: Proposed · 2026-12-13 · [phase plan](../mvp-7.md)
+> **2026-12-15 · [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)**
+> amends the original design below. In built-in chat on the
+> [standard build](qualification.md#try-the-standard-build), public page
+> reads and account-free search are available on demand. Earlier project
+> restrictions and registered connections retain their scope. See the
+> [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
+
+> Original design with development amendments · [Production checks still open](results.md) · 2026-12-15 · [phase plan](../mvp-7.md)
 
 ```mermaid
 flowchart LR
@@ -32,6 +39,13 @@ Each stage must still satisfy all earlier conditions. The MCP branch has
 
 ## G30 and the invocation lifetime
 
+This ceiling governs authored HTTP and prior restricted built-in selections.
+[ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)
+also allows on-demand public GET in a recognized interactive built-in chat.
+That path checks the public destination at use without requiring membership
+in the global domain list. A suspended policy, withdrawal or missing proof
+cannot restore public access. No page request edits the global list.
+
 The approved [config rules](../../../reference/contracts/config-spec.md#proposed-wave-3-chat-policy-and-preferences)
 and [tool requirements](../../../reference/shared-core/tool-registry.md#proposed-wave-3-http-authority-and-secret-provenance)
 own the exact grammar and transition contract. Implement them in the
@@ -42,8 +56,7 @@ own the exact grammar and transition contract. Implement them in the
 - Put the bounded strict global field and canonical comparator in
   `@relavium/shared`. Reuse the [authority extraction](../../../../packages/shared/src/content.ts).
   Apply ASCII validation before folding, handle the optional root dot, then
-  deduplicate. Reconcile the recorded `.internal` exclusion with the reference
-  before landing. Exercise exact DNS, explicit punycode, numeric and private
+  deduplicate. Reject `.internal` as required by row 13a. Exercise exact DNS, explicit punycode, numeric and private
   forms, suffixes, port handling and agreement with the actual host.
 - Only hostname membership determines this ceiling. All permitted HTTPS
   ports remain possible. Show the actual port for each call. A narrower
@@ -131,7 +144,7 @@ remedy before adding strict keys.
    copied prompt alone confers nothing. An authored agent keeps exactly its
    declared tools, subject to narrowing. Runtime additions never enter its
    YAML, saved definition or `/export`.
-2. **Select authority.** Proposed Web selections are private
+2. **Select authority.** Explicit Web selections are private
    operator records for the admitted project identity, separate from TOML
    and from MCP decisions. Bind keyed search to one approved profile and key
    revision, page use to selected HTTPS origins under the accepted
@@ -175,9 +188,12 @@ remedy before adding strict keys.
    including a late `onDispatchSucceeded`.
    - **Ask and Accept Edits** review the frozen request once. Bind the
      answer to the exact bytes, recipient set and authorization revisions.
-     **Plan** omits the tools and refuses stale invocations.
+     **Plan** also asks once for host-owned built-in search and public GET,
+     including a selected paid search with a charge warning. It omits
+     authored HTTP, authored search and registered network MCP tools.
    - **Auto** takes the existing `auto_pass` branch only inside eligible
-     scope. Use the same frozen request with no prompt, renderer wait,
+     scope for routine calls. Riskier research gets a reason and once-only
+     review. For routine calls use the frozen request without prompt, renderer wait,
      reviewer, login, setup or payment flow. Recheck the current risk
      version, mode, model recipients, selection and authority after awaits
      and just before send. Invalidate pending work on withdrawal or change.
@@ -233,14 +249,13 @@ no fallback to the generic URL builder. Keep the logical query and count
 in core. Bind the actual method, destination, fields and charge warning
 before the mode decision. Leave general HTTP and workflow preflight intact.
 
-For [journal review](../../../reference/shared-core/effect-journal.md#3-what-is-journaled)
-propose tier 3 for the potentially billable keyed call, including a failed
+Under [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md), use
+[journal tier 3](../../../reference/shared-core/effect-journal.md#3-what-is-journaled) for the potentially billable keyed call, including a failed
 response after send. The observable risk is consuming account credits.
 Avoid inferring the effect from the HTTP verb alone. Preserve a
 content-free attempt and uncertain outcomes across interruption without
-replaying the request. Include the operator-initiated test in the review
-of charge disclosure and interrupted attempts. Keep the keyed path
-disabled pending the governing effect and custody decisions.
+replaying the request. A test outside chat needs its own durable management
+attempt. ADR-0224 permits testing a personally selected account on the standard development build. Production still needs effect, custody and service qualification.
 
 1. The verified operator configuration selects a closed provider profile
    including the exact method and search mode. A named `search:*` account in the OS keychain
@@ -317,11 +332,11 @@ headers, credentials, cookies, client session, URL user information or
 private-endpoint option. Omit fragments before admission and bind to the
 resulting request. Refuse secret-shaped input. Preserve a query's order and
 encoding. The actual host, port, path and query must correspond to the
-frozen operation. Keep the exact-domain gate and existing validated
-connection, cancellation and redirect refusal for every call.
+frozen operation. Apply the exact-domain gate for restricted selections. Validate the connection,
+allow cancellation and refuse redirects on every path.
 
 For explicitly authored general HTTP, retain its method semantics and
-effect brackets. Hide the entire authored HTTP tool in Auto, even for a
+effect brackets. Hide the entire authored HTTP tool in Auto and Plan, even for a
 GET. A built-in Auto page allowance cannot enable the wider schema.
 Review permitted headers and body locally. Never resolve a search
 or provider key there. Refuse a payload
@@ -368,7 +383,7 @@ stricter existing bound wherever one exists.
 | Built-in search returned to model | 8 KiB serialized, including identifiers and destinations | Reserve destinations before excerpts. Drop lower-ranked hits as complete units. Report omitted count. |
 | Guided MCP search returned to model | 8 KiB serialized or a stricter MCP bound | Share space across [server excerpts](search.md#preserve-useful-evidence-within-the-budget), mark truncation and preserve MCP provenance. Never infer a hit count from free text. |
 | Page returned to model | 16 KiB serialized, up to 400 lines | Cut at a safe boundary with an excerpt marker. |
-| New Web calls | One active at a time per root chat, three searches across guided MCP and built-in search, and five page reads per turn, including queued follow-up as its own turn | Reserve before work. Do not reset on correction or overflow. Stop that capability for the turn, state the limit and await a new user request. |
+| New Web calls | One active at a time per root chat. [Independent optional counts](../../../reference/cli/settings.md#web-limits) for searches across Exa routes and for built-in page reads. Both default to Off. Waiting messages sent together form one follow-up turn. | Reserve before work. Do not reset on correction or overflow. Stop that capability, show the limit and [answer from existing evidence](../../../decisions/0225-keep-web-evidence-at-the-turn-limit.md). Only another submitted user turn starts a new allowance. |
 | Keyed search in Auto | Same turn limits. Count sent failures. Report potential charges independently of the model budget. No cross-turn permission counter. | Stop at an applicable account or turn limit without a card. Never infer payment permission, change provider or renew a grant. |
 | Live source details | 32 source entries and 128 KiB per chat, both enforced | Evict oldest complete entries. Scope each ID to its live generation. Never silently fetch again. |
 

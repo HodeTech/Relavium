@@ -9,7 +9,7 @@ import {
   type HopResponse,
   type LocalEndpoint,
 } from '@relavium/db';
-import { INGRESS_BOUNDS } from '@relavium/mcp';
+import { INGRESS_BOUNDS, type HttpServerSpec } from '@relavium/mcp';
 import type { McpBearerHopAuthorization } from '../mcp/network-custody.js';
 import {
   assertMcpResponseClean,
@@ -17,6 +17,7 @@ import {
   McpProtectedResponseError,
   type McpResponseCredentialCheck,
 } from '../mcp/protected-response.js';
+import { withMcpOperatorClaim } from '../config/write.js';
 import { EgressWorkScope, egressWorkEntryFailure } from './egress-work.js';
 import { nativeHttpDiagnosticsEnabled } from './native-http-diagnostics.js';
 
@@ -46,14 +47,21 @@ import { nativeHttpDiagnosticsEnabled } from './native-http-diagnostics.js';
 /** The `fetch` shape the MCP transports take — structurally the SDK's `FetchLike`, in our own terms. */
 export interface McpFetchWorkOptions extends EgressWorkOptions {
   readonly signal?: AbortSignal;
-  readonly assertDispatch?: () => void;
+  readonly dispatchId?: object;
+  readonly assertDispatch?: (continuation?: boolean) => string | undefined | void;
 }
 
-export type McpFetch = (
-  url: string | URL,
-  init?: RequestInit,
-  options?: McpFetchWorkOptions,
-) => Promise<Response>;
+export interface McpFetch {
+  (url: string | URL, init?: RequestInit, options?: McpFetchWorkOptions): Promise<Response>;
+  readonly guarded?: NonNullable<HttpServerSpec['fetch']['guarded']>;
+}
+
+/** Only a failed first POST proves this tool did not leave the client.
+ * A later continuation can fail to connect after a successful send. */
+const unsentCalls = new WeakSet<object>();
+export function mcpToolNotSent(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && unsentCalls.has(error);
+}
 
 /** Statuses that MUST carry a null body (a `Response` with a body and one of these throws). */
 const NULL_BODY_STATUS: ReadonlySet<number> = new Set([204, 205, 304]);
@@ -91,7 +99,44 @@ function usesEventFraming(
   return sse;
 }
 
+export interface GuidedReply {
+  readonly onStatus: (status: number, continuation: boolean) => void;
+  readonly onLimit: () => void;
+}
+interface GuidedAllowance extends GuidedReply {
+  remaining: number;
+}
+const guidedLimit = 1024 * 1024;
+
+/** Local checks for one previously reviewed server. No credential, request
+ * payload or surface configuration is part of the native-entry guard. */
+export interface McpNetworkAdmission {
+  readonly server: string;
+  readonly home: string;
+  readonly endpoint: string;
+  readonly purpose: 'listing' | 'session';
+  /** Only the guided search profile provides a call observer. A continuation
+   * cannot turn a failed read into a refusal of the original POST. */
+  readonly captureGuidedReply?: () => GuidedReply | undefined;
+  readonly assertCurrent: () => void;
+}
+
+export function enterMcpNetwork<T>(authority: McpNetworkAdmission, start: () => T): T {
+  const listing = authority.purpose === 'listing';
+  if (listing) authority.assertCurrent();
+  return withMcpOperatorClaim(
+    authority.home,
+    (verify) => {
+      authority.assertCurrent();
+      verify();
+      return start();
+    },
+    listing,
+  );
+}
+
 export interface McpFetchConfig {
+  readonly admission?: McpNetworkAdmission;
   /** SDK transport consuming the response. */
   readonly transport?: McpHttpTransport;
   /** The authored local endpoint this server may reach, when it opted in. Absent ⇒ remote rules apply. */
@@ -113,11 +158,14 @@ export interface McpFetchConfig {
  */
 export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
   const native = config.deps ?? nodeEgressDeps;
-  const { bearer, localEndpoint } = config;
+  const { bearer, localEndpoint, admission } = config;
   if (bearer !== undefined && localEndpoint !== undefined)
     throw new SafeEgressError('insecure_url', 'MCP Bearer authentication requires public HTTPS.');
   const maxMessageBytes = config.maxMessageBytes ?? INGRESS_BOUNDS.transportMessageBytes;
-  return async (input, init, options) => {
+  // The SDK reuses the call's dispatch guard for resumptions. A single
+  // allowance follows the initial guided POST and every continuation GET.
+  const bodies = new WeakMap<object, GuidedAllowance>();
+  const fetch: McpFetch = async (input, init, options) => {
     let work: EgressWorkScope | undefined;
     try {
       const caller = toAbortSignal(init?.signal);
@@ -137,19 +185,81 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
         const headers = headersToRecord(init?.headers);
         const body = await scope.retainWork(() => bodyToString(init?.body));
         assertActive(signal);
+        if (admission) {
+          admission.assertCurrent();
+          assertActive(signal);
+          const target = new URL(url);
+          const endpoint = new URL(admission.endpoint);
+          const continuation =
+            config.transport === 'sse' && method === 'POST' && target.origin === endpoint.origin;
+          if (
+            (!continuation && target.href !== endpoint.href) ||
+            target.hash ||
+            (admission.purpose === 'listing' && options?.assertDispatch)
+          )
+            throw new SafeEgressError('network', 'MCP request outside the reviewed connection.');
+        }
         let responseCheck: McpResponseCredentialCheck | undefined;
-        const deps: EgressDeps =
-          bearer === undefined
-            ? native
-            : {
-                resolveHost: native.resolveHost,
-                openConnection: (request, requestSignal, work) =>
-                  bearer.start(request, requestSignal, (admitted, check) => {
-                    options?.assertDispatch?.();
-                    responseCheck = check;
-                    return native.openConnection(admitted, requestSignal, work);
-                  }),
-              };
+        const deps: EgressDeps = {
+          resolveHost(hostname) {
+            // The native resolver cannot be interrupted once started.
+            assertActive(signal);
+            return native.resolveHost(hostname);
+          },
+          openConnection(request, requestSignal, work) {
+            const checkDispatch = () => {
+              assertActive(requestSignal);
+              const envelope = options?.assertDispatch?.(request.method === 'GET');
+              assertActive(requestSignal);
+              return typeof envelope === 'string' ? envelope : request.body;
+            };
+            const open = (hop: typeof request) =>
+              native.openConnection(hop, requestSignal, work).catch((error: unknown) => {
+                if (
+                  options?.dispatchId &&
+                  request.method === 'POST' &&
+                  error instanceof SafeEgressError &&
+                  error.failedBeforeConnect
+                )
+                  unsentCalls.add(error);
+                throw error;
+              });
+            // Bearer custody already owns the operator claim through send.
+            if (bearer)
+              return bearer.start(
+                request,
+                requestSignal,
+                (admitted, check) => {
+                  admission?.assertCurrent();
+                  const body = checkDispatch();
+                  responseCheck = check;
+                  return open({ ...admitted, body });
+                },
+                admission?.assertCurrent.bind(admission),
+              );
+            const start = () => {
+              const body = checkDispatch();
+              return open({ ...request, body });
+            };
+            return admission ? enterMcpNetwork(admission, start) : start();
+          },
+        };
+        const guard = options?.dispatchId ?? options?.assertDispatch;
+        let allowance: GuidedAllowance | undefined;
+        if (guard && admission?.captureGuidedReply) {
+          allowance = bodies.get(guard);
+          if (!allowance) {
+            const reply = admission.captureGuidedReply();
+            if (!reply || method !== 'POST')
+              throw new SafeEgressError('network', 'No active search request.');
+            allowance = { ...reply, remaining: guidedLimit };
+            bodies.set(guard, allowance);
+          }
+          if (allowance.remaining <= 0) {
+            allowance.onLimit();
+            throw new McpMessageTooLargeError(guidedLimit);
+          }
+        }
         const hop = await scope.retainWork(() =>
           connectValidated(
             url,
@@ -184,6 +294,13 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
             'MCP response credential protection was unavailable.',
           );
         }
+        try {
+          allowance?.onStatus(hop.status, method === 'GET');
+          assertActive(signal);
+        } catch (error) {
+          hop.dispose();
+          throw error;
+        }
         return toResponse(
           hop,
           maxMessageBytes,
@@ -192,6 +309,7 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
           method,
           config.transport,
           responseCheck,
+          allowance,
         );
       });
       return await raceCancellation(raw, signal);
@@ -205,6 +323,7 @@ export function createMcpFetch(config: McpFetchConfig = {}): McpFetch {
       work?.seal();
     }
   };
+  return Object.assign(fetch, { guarded: fetch });
 }
 
 /** The four methods the shared hop supports; anything else is refused loudly rather than downgraded. */
@@ -269,6 +388,7 @@ function toResponse(
   method: EgressMethod,
   transport: McpHttpTransport | undefined,
   check?: McpResponseCredentialCheck,
+  allowance?: GuidedAllowance,
 ): Response {
   if (hop.status < 200 || hop.status > 599) {
     hop.dispose();
@@ -299,7 +419,16 @@ function toResponse(
       method === 'POST' &&
       transport !== 'sse' &&
       headers.get('content-type')?.includes('application/json') === true;
-    prepared = hopBodyToStream(hop, maxMessageBytes, eventStream, work, signal, check, requireJson);
+    prepared = hopBodyToStream(
+      hop,
+      maxMessageBytes,
+      eventStream,
+      work,
+      signal,
+      check,
+      requireJson,
+      allowance,
+    );
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (error) {
     prepared?.close();
@@ -344,6 +473,7 @@ function hopBodyToStream(
   signal: AbortSignal,
   check: McpResponseCredentialCheck | undefined,
   requireJson: boolean,
+  allowance?: GuidedAllowance,
 ): { readonly stream: ReadableStream<Uint8Array>; readonly close: () => void } {
   const body = parent.fork();
   let iterator: AsyncIterator<Uint8Array>;
@@ -420,6 +550,13 @@ function hopBodyToStream(
             finish();
             value.close();
           } else {
+            if (allowance) {
+              allowance.remaining -= next.value.byteLength;
+              if (allowance.remaining < 0) {
+                allowance.onLimit();
+                throw new McpMessageTooLargeError(guidedLimit);
+              }
+            }
             if (meter !== undefined) {
               for (let offset = 0; offset < next.value.length; )
                 offset = meter.advance(next.value, offset).end;

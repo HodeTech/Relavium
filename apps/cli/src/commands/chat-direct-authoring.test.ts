@@ -1,3 +1,4 @@
+import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -519,7 +520,7 @@ it('performs independent fixed text evaluations in the real interactive Auto cha
   mkdirSync(join(home, '.relavium'), { recursive: true });
   writeFileSync(
     join(home, '.relavium', 'config.toml'),
-    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+    `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "auto"\n`,
   );
   const text =
     'Bahçe projemizin planını değerlendir. Gönüllüler haftada bir gelebilir, bütçe sınırlıdır.';
@@ -580,7 +581,7 @@ it('does not offer text perspectives for expanded attachment or headless-like un
   mkdirSync(join(home, '.relavium'), { recursive: true });
   writeFileSync(
     join(home, '.relavium', 'config.toml'),
-    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+    `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "auto"\n`,
   );
   await chat(
     async (ctx, requests) => {
@@ -608,7 +609,7 @@ it('reports a partial batch and only completed text to the actual chat parent', 
   mkdirSync(join(home, '.relavium'), { recursive: true });
   writeFileSync(
     join(home, '.relavium', 'config.toml'),
-    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+    `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "auto"\n`,
   );
   const text = 'Review my community garden plan; volunteers meet on weekends.';
   const calls: StreamChunk[] = [
@@ -644,7 +645,7 @@ it('uses the actual chat Escape callback to stop a batch and disclose skipped wo
   mkdirSync(join(home, '.relavium'), { recursive: true });
   writeFileSync(
     join(home, '.relavium', 'config.toml'),
-    '[preferences]\nauto_risks_accepted = 1\ndefault_mode = "auto"\n',
+    `[preferences]\nauto_risks_accepted = ${String(AUTO_RISKS_VERSION)}\ndefault_mode = "auto"\n`,
   );
   const text = 'Review this supplied garden plan.';
   const calls: StreamChunk[] = [

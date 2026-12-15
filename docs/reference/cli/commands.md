@@ -1,6 +1,6 @@
 # CLI Command Reference (`relavium`)
 
-> Last updated: 2026-11-29
+> Last updated: 2026-12-13
 
 - **Status**: Reference (partial — surface defined, exact flags to be finalized as the CLI is built)
 - **Surface**: CLI (`relavium`)
@@ -182,7 +182,7 @@ The command set below is the confirmed surface. Commands ship **per workstream**
 | `relavium models refresh --catalog` | Metadata only — the models.dev catalog. **Needs no provider key.** |
 | `relavium models pricing <model>` | Set or clear a built-in USD override or an approved route’s rate schedule. See [`relavium models`](#relavium-models). |
 | `relavium provider <subcommand>` | Manage providers and OS keychain entries, run explicit checks and read local [check history](#relavium-provider). |
-| `relavium permissions list` / `revoke <number>\|--all` | Review the commands remembered for this project and take one back (`revoke <number>`), or take back **every project's** (`revoke --all`, which removes the whole file, its write marks and the digest key). See [`relavium permissions`](#relavium-permissions). |
+| `relavium permissions list` / `revoke <number>\|--all` | Review legacy command grants for this project and take one back (`revoke <number>`), or take back **every project's** (`revoke --all`, which removes the whole file, its write marks and the digest key). See [`relavium permissions`](#relavium-permissions). |
 
 ## Command manifest
 
@@ -859,35 +859,33 @@ prompt instead.
 
 ### `relavium permissions`
 
+On a terminal the bare command opens the [Home permissions popup](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27).
+Inspect the repository command allowlist, press `w` for [Web access](chat-session.md#global-http-allowance)
+or `m` for [MCP permissions](mcp-management.md). To manage session approvals, use `/permissions` inside that chat.
+
+| Invocation | Behaviour | Exit |
+|---|---|---|
+| `relavium permissions` (optional trailing `--`), stdin and stdout both TTYs, outside CI, without `--json` | Opens Home and skips provider setup. Close the popup with `Esc` or `Ctrl+C` to finish. | `0` |
+| Bare command with either stream piped, in CI or with `--json` | Group usage on stderr, or a structured `invalid_invocation` error on stderr with `--json`. Stdout stays empty. | `2` |
+| `relavium permissions --help` | Group help | `0` |
+
+The interactive command opens the history database and runs Home's startup checks and reconciliation.
+An unusable workspace, configuration or database fails with Home's diagnostic and exit code.
+
+For [legacy grant cleanup](command-permissions.md#legacy-grant-cleanup), use the shell.
+
 ```bash
 relavium permissions list [--json]
 relavium permissions revoke <number> [--json]
 relavium permissions revoke --all [--json]
 ```
 
-Look at, and take back, the commands this project's operator chose to **Remember** in the chat
-([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §2; the chat's command card offers *Remember*, `Ctrl+O` then Enter, and `/permissions` in the chat opens a popup of the same grants, [ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md); on the Home it is the `/permissions` popup, [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)). `list`
-shows a number, the program's name (or `(unnamed program)`), the argument count and the date — **never the
-command**, which the store does not keep. `revoke <number>` withdraws one grant; `revoke --all` removes the
-whole file, for every project, removes the write-mark file beside it, deletes the digest key too, and needs no project root and no readable file. Both are local: they open no
-database and make no network request. Success exits `0` (an empty list is not a fault); the other exit codes,
-the `--json` records and the failure table are in [command-permissions.md](command-permissions.md), the
-canonical home.
-
-`revoke <number>` takes the number from the `list` just printed and has the caveat of any position: another process can change the
-file between the two. The chat's `/permissions` popup withdraws by the grant's identity instead.
-
-**The bare form** ([ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §3, with the compatibility rows [ADR-0110](../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md) asks for). `relavium permissions` with nothing after it opens the Home with its **`/permissions` popup** on a terminal (the popup is the run's whole job: it ends when the popup closes; until MVP-8 step 4 it opened the sheet docked under the Home, and from then until MVP-11 unit 8 the Permissions tab of the tab host), as `relavium chat resume` opens the session picker; everywhere else it is the group it was, and the descriptor, the discovery output and the two subcommands are unchanged.
-
-| Invocation | Behaviour | Exit |
-|---|---|---|
-| `relavium permissions` (optionally followed by one `--`), stdout **and** stdin a TTY, no `--json`, not CI | Opens the Home with the `/permissions` popup (the project's remembered commands only, with the repository's allowlist read-only under them); `Esc` (after dropping a waiting withdrawal line) or `Ctrl+C` closes the popup and the run ends. A store that cannot be read (no keychain, a corrupt or unreadable file) opens the popup with its fixed sentence in place of the rows | `0` |
-| `relavium permissions`, stdout or stdin piped, or `--json`, or CI | The group's help **on stderr** (stdout empty); `--json` gives the structured `invalid_invocation` error on stderr instead, exactly as before | `2` |
-| `relavium permissions --help`, `permissions <unknown>`, `list …`, `revoke …`, and any form with more than one `--` or one before the word | Unchanged | unchanged |
-
-**It opens the whole Home**, not a smaller host (it reuses the terminal ownership, signals and restoration the Home already has), so it also opens the history database and runs the Home's start-up reconcile, which `list` and `revoke` never do, and it inherits the Home's own refusals: a working directory a chat cannot use as its workspace (a credential or secret-store directory such as `.relavium` itself), a configuration that cannot be loaded, an unusable history database. Those fail as the Home fails, with the Home's error and exit code; `relavium permissions list` from the same place still works. It does not start the first-run provider setup, which is not what the person came for. The Home's `/permissions` (typed after `/`, pasted, or reached from the palette) reads its own store afresh on every open, so a key replaced by another terminal's `revoke --all` is never listed as empty by a long-lived Home.
-
-The popup's list is the one the chat opens (`/permissions`): [command-permissions.md](command-permissions.md#in-the-chat-permissions-a-popup) owns its keys, rows and sentences. A withdrawal there is by the grant's identity, not by a number.
+`list` shows each legacy grant for this project by number, program name (or `(unnamed program)`),
+argument count and date. It never prints the command. `revoke <number>` uses a position that can change if
+another process edits the file. `revoke --all` removes the grants and write marks for **every project** and
+deletes the digest key, even without a project root or a readable grant file. These subcommands open no
+database and make no network request. An empty list is a success. See [command permissions](command-permissions.md)
+for records, errors and exit codes.
 
 ### `relavium media prune-temporaries`
 
@@ -2348,6 +2346,19 @@ a human diagnostic. Existing process signal, infrastructure, run and session
 exit families still apply. Records omit keys, environment values and raw
 provider errors.
 
+## Web access in interactive chat
+
+Ask the built-in agent to read a public HTTPS URL or search directly.
+[Web access](chat-session.md#interactive-web-access) in `/permissions`
+manages project opt-outs, existing restrictions and the optional paid
+account. Inspect [mode behavior](command-permissions.md#interactive-network-actions)
+before using Auto. No separate shell switch enables unattended Web calls.
+A one-shot Auto invocation cannot use the new chat grants. Supplying
+`--config` disables built-in page reads, anonymous, guided and keyed
+search (also for authored agents), and all built-in network MCP tools.
+[Authored HTTP](chat-session.md#authored-http-review) uses its own review.
+The MCP commands below retain their own registration and testing rules.
+
 ## MVP-9 MCP commands
 
 The commands use the same host operations as [Home and chat management](mcp-management.md).
@@ -2361,8 +2372,8 @@ specific consent input documented below.
 | `relavium mcp list [--offset <offset>]` | List local registrations, source, transport, saved revision, last check, credential and attachment state, unattended decision and next eligible actions. Pass a reported page offset to read another page. Opening the list does not test a connection. |
 | `relavium mcp add <name> …`, `relavium mcp edit <name> …` | Build a typed candidate for the verified operator file. Edit only the fields supplied. `--dry-run` shows a safe preview and its revision. A non-TTY write requires `--if-revision <revision>`. The first add uses `--if-revision absent` only when the target file is absent. An existing file uses the token from its own preview. |
 | `relavium mcp test <name> [--allow-mcp-stdio <digest>]` | Connect and discover explicitly, within existing consent and bounded transport policy. Runs no tool. A TTY can ask for a missing stdio spawn approval. Non-TTY uses an existing grant or the exact invocation-scoped digest under ADR-0084. Network credentials require an already approved exact binding in non-TTY. |
-| `relavium mcp attach <name> --scope <operator\|project>`, `relavium mcp detach <name> --scope <operator\|project>` | Review or withdraw an exact tool selection. `--tool <id>` is repeatable for attach. A TTY can choose by form. Attach may perform bounded discovery with the same `--allow-mcp-stdio <digest>` as test. Non-TTY attach requires an already approved exact attachment and repeats it idempotently. It cannot create authority or permit unattended use. Non-TTY detach requires `--force` and the current attachment revision via `--if-revision`. |
-| `relavium mcp enable <name>`, `relavium mcp disable <name>`, `relavium mcp remove <name>` | Change an operator registration through the conditional config writer. Non-TTY uses `--if-revision`. Non-TTY removal additionally requires `--force`. Enable prompts for applicable revalidation through management. |
+| `relavium mcp attach <name> --scope <operator\|project>`, `relavium mcp detach <name> --scope <operator\|project>` | Review or withdraw an exact tool selection. `--tool <id>` is repeatable for attach. A TTY can choose by form. Attach may perform bounded discovery with the same `--allow-mcp-stdio <digest>` as test. Non-TTY attach requires an already approved exact attachment and repeats it idempotently. It cannot create authority or permit unattended use. Non-TTY detach requires `--force` and the current attachment revision via `--if-revision`. Use `detach --auto-only` with the scoped `attachments[].auto.version` from `mcp list --json` to stop unattended network tools while retaining the attachment. A changed decision refuses the operation. No flag grants Auto access. See the [supported development profiles](mcp-management.md#network-attachments-in-chat). |
+| `relavium mcp enable <name>`, `relavium mcp disable <name>`, `relavium mcp remove <name>` | Change an operator registration through the conditional config writer. Non-TTY uses `--if-revision`. Non-TTY removal additionally requires `--force`. For changes affecting network attachments use the action's own `--dry-run` revision. It also covers dependent Auto decisions. Enable prompts for applicable revalidation through management. |
 | `relavium mcp set-secret <name> [--server <name>]`, `relavium mcp remove-secret <name> [--server <name>]` | With `--server`, address the reviewed network binding. Without it, address existing stdio custody. Input uses a masked prompt or the bounded stdin convention. A non-TTY network set requires current local destination approval. Non-TTY remove requires `--force` and the current binding or credential revision via `--if-revision`. Key material never appears in argv. |
 
 Add accepts `--transport <stdio|http|sse|websocket>`. Prefer `http` for
@@ -2378,9 +2389,22 @@ It conflicts with `--allow-local-endpoint`. Replacing or clearing confirmed
 fields keeps the same publication and fresh-consent rules. When the list
 withholds an operator registration name, pass its `legacy/<digest>` identifier
 to `disable` or `remove`. Enable and disable never change authored project files.
-Unattended permission is available from
-the management surface after the network policy gate and has its own TTY
-confirmation.
+Registration previews include dependent attachment, destination and
+credential revisions, including before the first attachment. A change
+withdraws saved network Auto permissions for that operator registration
+even if the TOML entry was manually removed or changed to another transport.
+An explicit disable invalidates prior destination approval even before the
+first attachment, including when the file already says disabled. Request a
+fresh preview if either the config or its attachments changed.
+A late save failure after restriction reports `mcp_authority_restricted`
+with the attachment disposition. `autoWithdrawn: true` records completed
+Auto withdrawal even when the registration itself could not be saved.
+Interactive network attachment uses the installed development profiles
+and requires a live terminal for discovery and approval. A headless
+comparison of a saved selection does no discovery. The local list may
+show `unverified` for a saved Auto decision when it lacks proof of current
+model recipients. Recheck in the interactive management surface, where
+unattended permission has its own TTY confirmation.
 
 For legacy SSE with a separate POST destination, include
 `--sse-continuation-path /messages` when reviewing the credential with

@@ -36,6 +36,12 @@ export interface ToolCallView {
   /** Actual result outcome; absent only on older view seeds without that fact. */
   readonly success?: boolean;
   readonly outcome?: 'success' | 'failure' | 'denied' | 'unknown';
+  /** In-memory outcome facts outlive the 64 detailed previews. No addresses, source IDs or result text. */
+  readonly webLimit?: 'search' | 'page';
+  readonly pageExcerpt?: true;
+  readonly networkNotSent?: true;
+  readonly guidedSearch?: 'Server text' | 'No usable response';
+  readonly keyedSearch?: import('../../web/live-sources.js').KeyedSearchStatus;
 }
 
 /**
@@ -77,6 +83,8 @@ export interface TurnSummary {
    * result text. The projection sanitizes and bounds the names before it shows any.
    */
   readonly failedTools?: readonly { readonly toolId: string; readonly count: number }[];
+  /** The final skipped Web call used up the engine's tool corrections. */
+  readonly exhaustedWeb?: 'search' | 'page';
   /**
    * Set when the turn ended with `turn_limit` right after the person answered its continue checkpoint "stop": the tool
    * rounds it had used. The projection then says the person stopped at a checkpoint instead of "reached a limit"
@@ -844,7 +852,8 @@ function failedToolCounts(
 ): readonly { readonly toolId: string; readonly count: number }[] {
   const counts = new Map<string, number>();
   for (const call of calls) {
-    if (!call.resolved || call.success !== false) continue;
+    if (!call.resolved || call.success !== false || (call.webLimit && call.outcome === 'denied'))
+      continue;
     if (counts.has(call.toolId) || counts.size < 6)
       counts.set(call.toolId, (counts.get(call.toolId) ?? 0) + 1);
   }
@@ -874,10 +883,18 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
       ? base.activeTurnModel
       : undefined;
   const failedTools = failedToolCounts(base.liveToolCalls);
+  const lastCall = base.liveToolCalls.at(-1);
+  const exhaustedWeb =
+    event.error?.code === 'tool_failed' &&
+    /^agent exceeded the \d+-round tool-correction budget$/u.test(event.error.message) &&
+    lastCall?.outcome === 'denied'
+      ? lastCall.webLimit
+      : undefined;
   const summary: TurnSummary = {
     ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
     toolsRan: base.liveToolCalls.length > 0,
     ...(failedTools.length === 0 ? {} : { failedTools }),
+    ...(exhaustedWeb ? { exhaustedWeb } : {}),
     ...(base.approvalWaitMs >= 1000 ? { waitedMs: base.approvalWaitMs } : {}),
     stopReason: event.stopReason,
     tokensUsed: { input: event.tokensUsed.input, output: event.tokensUsed.output },
@@ -945,6 +962,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
 export function reduceToolLiveEvent(
   state: SessionViewState,
   event: ToolLiveEvent,
+  observation?: Pick<ToolCallView, 'pageExcerpt' | 'keyedSearch' | 'guidedSearch' | 'webLimit'>,
 ): SessionViewState {
   if (event.phase === 'started') {
     const transcript =
@@ -972,11 +990,23 @@ export function reduceToolLiveEvent(
   if (event.phase !== 'completed') return state;
   const call = state.liveToolCalls.find((entry) => entry.id === event.callId);
   if (call === undefined || call.resolved) return state;
+  // Cancellation during approval or journal preparation precedes source collection.
+  const keyedSearch =
+    observation?.keyedSearch ??
+    (event.networkNotSent && call.toolId === 'web_search' ? 'not-sent' : undefined);
+  const webLimit = event.networkLimit ?? observation?.webLimit;
   const completed = {
     ...call,
     resolved: true,
     outcome: event.outcome,
     success: event.outcome === 'success',
+    ...(webLimit ? { webLimit } : {}),
+    ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
+    ...(observation?.guidedSearch ? { guidedSearch: observation.guidedSearch } : {}),
+    ...(keyedSearch ? { keyedSearch } : {}),
+    ...(event.networkNotSent && !keyedSearch && event.outcome === 'failure'
+      ? { networkNotSent: true as const }
+      : {}),
   };
   return {
     ...state,

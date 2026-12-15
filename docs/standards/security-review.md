@@ -1019,8 +1019,8 @@ workflow-API tightenings, cheap now because no workflow exists yet, never sold a
   the decision in force. The terminal owner tracks the full-screen bell delivery while keeping a
   standalone BEL write failure advisory.
   See the [decision record](../reference/shared-core/database-schema.md#approval_decisions).
-- D90 leaves granted egress, OS and discovered MCP actions unasked in auto. Revisit that rule before
-  the first of MVP-7 web search or MVP-9 network MCP becomes available in the built-in chat.
+- Check D90 against [interactive network actions](../reference/cli/command-permissions.md#interactive-network-actions).
+  Auto can send data without a card. Review the exact tool, recipient and selected search route.
 
 ### Expression sandbox (`condition` / `transform` / `merge_fn`)
 
@@ -1246,24 +1246,38 @@ The review checks the class table against runtime Unicode, verifies that the pro
 context and exercises the transcript, snapshot, export and compaction canaries. The carrier gives
 the model advisory text. Tool authority remains with the session policy.
 
-**Recorded exposure: `auto` keeps egress, OS and MCP actions silent (R5, D90).** In `auto`, network calls (`http_request`, `web_search`, `mcp_call`), ambient OS actions (`read_clipboard`, `notify`) and every
-discovered MCP tool are **approved without a card**. A prompt-injected model that holds any such tool can send data out, or change something outside the machine, with no card. Today that means every tool of an MCP server
-the operator registered and consented to start, and any network or clipboard tool an authored agent grants; the built-in default grant holds neither, so a person who has registered no MCP server and uses the built-in agent
-is not exposed. `auto` keeps no per-host or per-server memory and no preview of an MCP tool's arguments.
-**REVISIT TRIGGER:** this decision is re-opened **before `web_search` ships in MVP-7, or before any network MCP server (the `http`, `sse` and `websocket` transports, MVP-9) is granted to the built-in chat agent,
-whichever comes first.** Until then the mode's own copy says what `auto` does. **The reviewer of unit 9 (D96) does not change this exposure**: it is consulted only for a C2 command that `auto` would otherwise ask about,
-so an egress, OS or MCP action is still approved without a card and still never reaches it (S16).
+**D90 network policy.** In Auto a model can disclose data or cause remote
+effects through granted OS and MCP actions. Review [interactive network
+actions](../reference/cli/command-permissions.md#interactive-network-actions)
+under [ADR-0217](../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
+and [ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md).
+Check interactive scope, current Auto acceptance, actual recipients,
+stale offers and refusals before dispatch. Command confinement only
+affects processes. A reviewer cannot grant network access.
 
-**MVP-9 network activation gate (2026-12-07).**
-[ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
-keeps new built-in network MCP authority unavailable before the recorded
-MVP-7/D90 closure. Its separate local attachment and unattended decision are
-the minimum admission after activation. A cached schema, config entry,
+- Routine built-in page reads and anonymous Exa searches can send data
+  without a card, including on queued turns. Verify the fixed account-free
+  endpoint and reviewed tool contract without requiring registration.
+- With a selected Exa key, ordinary `web_search` requests can disclose
+  phrases and spend credits outside the model budget without asking.
+  This includes authored agents declaring that tool and queued messages.
+  Check that sensitive phrases require fresh review on both agent paths.
+  Plan permits only built-in research with per-request review. Authored
+  HTTP stays unavailable in Auto and Plan.
+- Verify that changing a route, key, recipient or attachment blocks
+  stale offers. Require a final transport check before releasing a guarded
+  request body and a fresh check for continuations. Keep uncertain sends
+  distinct from proven pre-send failures.
+
+**Built-in network MCP.** The standard interactive development build
+enables maintainer validation. [Production qualification](../roadmap/phases/mvp-7/results.md#activation-and-handover)
+remains open. Apply [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
+to registered servers. Require an exact attachment and a separately
+revocable unattended decision in Auto. A cached schema, config entry,
 ordinary Auto acceptance or reviewer approval supplies no such authority.
-Review exact credential destination, registration/credential revision,
-withdrawal, every dispatch alias and the cache ingress. D64 requires the
-separate security sitting. The existing D90 exposure still applies to
-currently admitted authored-agent capabilities.
+Review credential destination, registration and credential revisions,
+withdrawal, dispatch aliases and cache ingress. D64 requires a separate
+security sitting. Existing authored MCP grants retain their D90 exposure.
 
 **Reviewer assurance.** The operator can choose Off, Shadow or On. An eligible approval allows the command with its ordinary authority and can be wrong. The local corpus measures a provider, model, prompt, harness and request configuration together. A stale result reads as `not checked`. See [ADR-0158](../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md#12-where-it-is-shown-and-how-it-is-measured).
 

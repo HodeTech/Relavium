@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-i18n="pageTitle">Relavium — A local-first AI agent platform</title>
+    <meta name="theme-color" content="#f8f6ee" />
+    <meta
+      data-i18n="description"
+      name="description"
+      content="Start with an AI agent in your terminal. Combine models, connect MCP tools and turn a session into a reusable YAML workflow with Relavium."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://relavium.ai/" />
+    <meta data-i18n="ogTitle" property="og:title" content="Relavium — Many models. One team." />
+    <meta
+      data-i18n="ogDescription"
+      property="og:description"
+      content="A local-first AI agent platform for conversations and multi-model workflows."
+    />
+    <meta property="og:image" content="https://relavium.ai/assets/valley.jpg" />
+    <meta property="og:image:width" content="1902" />
+    <meta property="og:image:height" content="827" />
+    <meta
+      data-i18n="ogAlt"
+      property="og:image:alt"
+      content="A small robot with an orange scarf looking out over an alpine valley."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="https://relavium.ai/" />
+    <link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any" />
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" sizes="180x180" />
+    <link rel="preload" as="font" type="font/woff2" href="assets/fraunces.woff2" crossorigin />
+    <link rel="preload" as="font" type="font/woff2" href="assets/dm-sans.woff2" crossorigin />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="workflow.js" defer></script>
+    <script src="script.js" defer></script>
+  </head>
+  <body id="top">
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="external" viewBox="0 0 24 24"><path d="m5 19 14-14M6 5h13v13" /></symbol>
+      <symbol id="up" viewBox="0 0 24 24"><path d="M12 21V3m-7 7 7-7 7 7" /></symbol>
+      <symbol id="right" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7" /></symbol>
+      <symbol id="terminal" viewBox="0 0 24 24"><path d="m3 6 6 6-6 6m9 0h9" /></symbol>
+      <symbol id="copy" viewBox="0 0 24 24">
+        <rect x="8.5" y="8.5" width="12" height="12" rx="2.5" />
+        <path d="M15.5 6v-.8a2 2 0 0 0-2-2H5.2a2 2 0 0 0-2 2v8.3a2 2 0 0 0 2 2H6" />
+      </symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" /></symbol>
+      <symbol id="pause" viewBox="0 0 24 24">
+        <path d="M8 6v12M16 6v12" stroke-width="3.2" />
+      </symbol>
+      <symbol id="handoff-page" viewBox="0 0 24 26">
+        <path fill="#fff3cf" d="M4 2h11l5 5v16H4Z" />
+        <path fill="#ec8c53" d="M15 2v5h5" />
+        <path d="M8 12h8M8 16h5" />
+      </symbol>
+      <symbol id="play" viewBox="0 0 24 24">
+        <path
+          d="M6.5 4.8q0-2 1.8-1l12 7.2q1.6 1 0 2l-12 7.2q-1.8 1-1.8-1z"
+          stroke="none"
+          fill="currentColor"
+        />
+      </symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></symbol>
+      <symbol id="source" viewBox="0 0 24 24">
+        <path d="m6 7-5 5 5 5m12-10 5 5-5 5M14 3l-4 18" />
+      </symbol>
+      <symbol id="download" viewBox="0 0 24 24">
+        <path d="M12 2v13m-5-5 5 5 5-5M3 16v3q0 2 2 2h14q2 0 2-2v-3" />
+      </symbol>
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.11.79-.25.79-.56v-2.17c-3.23.7-3.91-1.37-3.91-1.37-.52-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.72 1.27 3.39.97.1-.75.4-1.26.73-1.55-2.58-.3-5.29-1.29-5.29-5.74 0-1.27.45-2.31 1.2-3.12-.12-.29-.52-1.48.12-3.08 0 0 .98-.31 3.2 1.19a11 11 0 0 1 5.81 0c2.22-1.5 3.19-1.19 3.19-1.19.64 1.6.24 2.79.12 3.08.75.81 1.2 1.85 1.2 3.12 0 4.46-2.72 5.44-5.3 5.73.42.36.79 1.07.79 2.16v3.18c0 .31.21.68.8.56A11.6 11.6 0 0 0 12 .7Z"
+        />
+      </symbol>
+    </svg>
+    <a data-i18n="skip" class="skip" href="#main">Skip to content</a>
+    <header class="topbar wrap">
+      <a class="brand" href="#top"
+        ><img alt="" src="assets/favicon.svg" width="39" height="38" />Relavium</a
+      >
+      <nav id="nav" data-label="mainNav" aria-label="Main">
+        <a data-i18n="playground" href="#playground">Playground</a>
+        <a data-i18n="platform" href="#platform">Platform</a>
+        <a href="https://catalog.relavium.ai/catalog/"
+          ><span data-i18n="catalog">Catalog</span>
+          <svg aria-hidden="true" class="icon"><use href="#external" /></svg
+        ></a>
+        <a href="https://github.com/HodeTech/Relavium/tree/main/docs"
+          ><span data-i18n="docs">Docs</span>
+          <svg aria-hidden="true" class="icon"><use href="#external" /></svg
+        ></a>
+        <a class="mobile-github" href="https://github.com/HodeTech/Relavium"
+          >GitHub <svg aria-hidden="true" class="icon"><use href="#external" /></svg
+        ></a>
+      </nav>
+      <div class="nav-actions">
+        <label class="language">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5" />
+            <ellipse cx="12" cy="12" rx="4.2" ry="9.5" />
+            <path d="M2.5 12h19" />
+          </svg>
+          <span id="language-code" aria-hidden="true" dir="ltr">EN</span>
+          <select id="language" data-label="language" aria-label="Language">
+            <option value="en" lang="en">English</option>
+            <option value="tr" lang="tr">Türkçe</option>
+            <option value="de" lang="de">Deutsch</option>
+            <option value="fr" lang="fr">Français</option>
+            <option value="ar" lang="ar" dir="rtl">العربية</option>
+            <option value="zh" lang="zh-Hans">简体中文</option>
+          </select>
+        </label>
+        <a
+          class="github"
+          href="https://github.com/HodeTech/Relavium"
+          data-label="github"
+          aria-label="Relavium on GitHub"
+          ><svg aria-hidden="true" class="icon"><use href="#github" /></svg
+        ></a>
+        <a class="pill" href="#install"
+          ><svg aria-hidden="true" class="icon"><use href="#terminal" /></svg
+          ><span data-i18n="start">Get started</span></a
+        >
+        <button
+          type="button"
+          id="menu"
+          aria-expanded="false"
+          data-label="menu"
+          aria-label="Menu"
+          aria-controls="nav"
+        >
+          <span></span><span></span>
+        </button>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="title">
+        <img
+          class="valley"
+          src="assets/valley.jpg"
+          alt=""
+          width="1902"
+          height="827"
+          fetchpriority="high"
+        />
+        <div class="wrap intro">
+          <p class="kicker">
+            <svg width="37" height="17" viewBox="0 0 37 17" aria-hidden="true">
+              <g fill="currentColor">
+                <circle cx="4" cy="12" r="3.5" />
+                <circle cx="18" cy="4" r="3.5" />
+                <circle cx="33" cy="12" r="3.5" />
+              </g>
+              <path d="m4 12 14-8 15 8" stroke="currentColor" stroke-width="1.8" fill="none" /></svg
+            ><span data-i18n="kicker">Local-first AI agent platform</span>
+          </p>
+          <h1 id="title" dir="ltr">Relavium<span>.</span></h1>
+          <div class="story">
+            <p data-i18n="lead" class="lead">
+              Build a team of agents in your terminal. Bring cloud models, local models and MCP
+              tools together in one reusable workflow.
+            </p>
+            <div class="sample" aria-live="polite" aria-atomic="true">
+              <strong id="sample-model"></strong>
+              <p id="sample-text"></p>
+            </div>
+            <button
+              type="button"
+              id="reset-example"
+              data-label="closeExample"
+              aria-label="Close example"
+              hidden
+            >
+              <svg aria-hidden="true" class="icon"><use href="#close" /></svg>
+            </button>
+          </div>
+          <div
+            class="trail"
+            role="group"
+            data-label="trail"
+            aria-label="Example workflow for release notes"
+          >
+            <button
+              type="button"
+              class="stop"
+              aria-pressed="false"
+              data-label="step1"
+              title="Step 1, Anthropic Claude Sonnet 5.5 reads pull requests via MCP"
+            >
+              <span class="drawing" aria-hidden="true"></span>
+              <strong dir="ltr">Claude Sonnet 5.5</strong>
+              <span class="job">Reads PRs via MCP</span>
+            </button>
+            <span class="trail-line" aria-hidden="true">
+              <svg aria-hidden="true" viewBox="0 0 100 60" preserveAspectRatio="none">
+                <path d="M2 58 C37 43 36 1 96 5" />
+                <path class="arrow" d="M87 1 L97 5 89 12" />
+              </svg>
+              <svg aria-hidden="true" class="parcel" viewBox="0 0 24 26">
+                <rect x="1" y="5" width="16" height="20" fill="#cadac9" />
+                <use href="#handoff-page" />
+              </svg>
+            </span>
+            <button
+              type="button"
+              class="stop"
+              aria-pressed="false"
+              data-label="step2"
+              title="Step 2, Qwen3.6 27B on your local Ollama server drafts the release notes"
+            >
+              <span class="drawing" aria-hidden="true"></span>
+              <strong dir="ltr"
+                >Qwen3.6 <span>· <bdi data-i18n="local">Local</bdi></span></strong
+              >
+              <span class="job">Drafts release notes</span>
+            </button>
+            <span class="trail-line" aria-hidden="true">
+              <svg aria-hidden="true" viewBox="0 0 100 60" preserveAspectRatio="none">
+                <path d="M3 7 C55 -3 61 49 96 54" />
+                <path class="arrow" d="M90 46 L97 54 87 58" />
+              </svg>
+              <svg aria-hidden="true" class="parcel" viewBox="0 0 24 26">
+                <use href="#handoff-page" />
+                <path d="M8 19.5h7" />
+              </svg>
+            </span>
+            <button
+              type="button"
+              class="stop"
+              aria-pressed="false"
+              data-label="step3"
+              title="Step 3, OpenAI GPT-6.2 Sol checks the draft against the original changes"
+            >
+              <span class="drawing" aria-hidden="true"></span>
+              <strong dir="ltr">GPT-6.2 Sol</strong>
+              <span class="job">Checks the draft</span>
+            </button>
+          </div>
+          <div class="hero-actions">
+            <div dir="ltr" class="command hero-command">
+              <span aria-hidden="true">$</span><code>npm install -g relavium</code>
+              <button
+                type="button"
+                class="copy"
+                data-label="copyInstall"
+                aria-label="Copy install command"
+                title="Copy install command"
+              >
+                <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
+              </button>
+            </div>
+            <button type="button" id="advance" class="demo-link" hidden>
+              <span
+                ><svg aria-hidden="true" class="icon"><use href="#right" /></svg
+              ></span>
+              <span data-i18n="next">Next step</span>
+            </button>
+            <div class="demo-actions">
+              <a href="#playground" id="try-workflow" class="demo-link">
+                <span data-i18n="try">Try workflow</span>
+                <svg aria-hidden="true" class="icon"><use href="#right" /></svg>
+              </a>
+              <button
+                id="motion"
+                type="button"
+                aria-label="Pause animation"
+                title="Pause animation"
+                hidden
+              >
+                <svg class="icon" aria-hidden="true"><use href="#pause" /></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="lab content" id="playground" aria-labelledby="playground-title">
+        <p data-i18n="labKicker" class="kicker">Workflow playground</p>
+        <h2 data-i18n="labTitle" id="playground-title">Put the agents to work.</h2>
+        <p data-i18n="labSubtitle" class="subtitle">
+          Pick a task and choose a model for each agent. You have the final say.
+        </p>
+        <noscript
+          >Enable JavaScript to try the demo, or
+          <a href="#install">run a workflow in your terminal</a>.</noscript
+        >
+        <div class="interactive">
+          <div class="tasks" role="group" data-label="tasks" aria-label="Sample task">
+            <button type="button" data-i18n="task1" aria-pressed="true">Release notes</button>
+            <button type="button" data-i18n="task2" aria-pressed="false">Research brief</button>
+            <button type="button" data-i18n="task3" aria-pressed="false">Support reply</button>
+          </div>
+          <ol class="agents" role="list">
+            <li>
+              <img class="portrait" alt="" src="assets/crew.jpg" loading="lazy" />
+              <h3 data-i18n="scout">Scout</h3>
+              <p class="duty"></p>
+              <label
+                ><span data-i18n="scoutModel" class="sr">Scout model</span
+                ><select id="scout"></select
+              ></label>
+            </li>
+            <li>
+              <img class="portrait" alt="" src="assets/crew.jpg" loading="lazy" />
+              <h3 data-i18n="writer">Writer</h3>
+              <p class="duty"></p>
+              <label
+                ><span data-i18n="writerModel" class="sr">Writer model</span
+                ><select id="writer"></select
+              ></label>
+            </li>
+            <li>
+              <img class="portrait" alt="" src="assets/crew.jpg" loading="lazy" />
+              <h3 data-i18n="reviewer">Reviewer</h3>
+              <p class="duty"></p>
+              <label
+                ><span data-i18n="reviewerModel" class="sr">Reviewer model</span
+                ><select id="reviewer"></select
+              ></label>
+            </li>
+          </ol>
+          <div class="rehearsal">
+            <p data-i18n="localNote" class="local-note" hidden>
+              ¹ Local model example. Requires a compatible server in the
+              <a data-i18n="source" href="#platform">source build</a>.
+            </p>
+            <div class="stage">
+              <div class="output" role="status" aria-atomic="true">
+                <strong id="phase"></strong>
+                <p id="result"></p>
+              </div>
+              <div class="controls">
+                <button type="button" id="cancel" hidden>Stop</button>
+                <button type="button" id="run" class="pill">
+                  <svg aria-hidden="true" class="icon"><use href="#play" /></svg
+                  ><span id="action">Run demo</span>
+                </button>
+              </div>
+            </div>
+            <div class="beneath">
+              <span
+                ><span data-i18n="simulation"
+                  >Simulation with sample data. No API calls.</span
+                ></span
+              >
+              <button type="button" id="show-yaml" aria-haspopup="dialog">
+                <svg aria-hidden="true" class="icon"><use href="#source" /></svg
+                ><span data-i18n="viewYaml">View YAML</span>
+              </button>
+            </div>
+            <details class="trace" hidden>
+              <summary data-i18n="history">Run history</summary>
+              <ol id="log"></ol>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section class="platform" id="platform" aria-labelledby="platform-title">
+        <div class="content guide">
+          <div class="station">
+            <p data-i18n="platformKicker" class="kicker">The platform</p>
+            <h2 data-i18n="platformTitle" id="platform-title">How it connects.</h2>
+            <p data-i18n="platformSubtitle" class="subtitle">
+              Bring your own provider keys or connect to a local model in the source build. Managed
+              model access through Relavium is on the roadmap.
+            </p>
+            <img alt="" loading="lazy" width="900" height="600" src="assets/station.jpg" />
+          </div>
+          <div class="questions">
+            <details open>
+              <summary data-i18n="q1">Can agents use different providers?</summary>
+              <p data-i18n="a1">
+                Yes. Pair Claude with a Gemini reviewer or use a model from an OpenAI-compatible
+                provider. Each agent has its own instructions, model and tools. You can even run
+                agents in parallel and combine their results.
+              </p>
+              <p data-i18n="keys">
+                With your own keys, the engine runs on your computer. Model requests go directly to
+                the providers you choose. No Relavium account is required.
+              </p>
+            </details>
+            <details>
+              <summary data-i18n="q2">Can I use a model on my computer?</summary>
+              <p data-i18n="a2">
+                The source build includes a local server setup wizard. Start a compatible server
+                such as Ollama, LM Studio or llama.cpp, then connect it and select an installed
+                model. Support depends on the model and server.
+              </p>
+              <a
+                href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/provider-and-model-management.md#local-server-wizard"
+                ><span data-i18n="localGuide">Local model guide</span>
+                <svg aria-hidden="true" class="icon"><use href="#external" /></svg
+              ></a>
+            </details>
+            <details>
+              <summary data-i18n="q3">What can I connect through MCP?</summary>
+              <p data-i18n="a3">
+                Connect an agent to a Model Context Protocol server for your code repository, help
+                desk or knowledge base. Give the Scout access to a search tool, for instance, and
+                let the Writer work from the results alone.
+              </p>
+            </details>
+            <details>
+              <summary data-i18n="q4">How does a chat become a workflow?</summary>
+              <p data-i18n="a4">
+                Start a session with <code>relavium chat</code>. Use <code>/export</code> to save a
+                starting YAML file. Edit the steps, add agents or pause for a human decision. Review
+                the file in Git, run it from the CLI or CI, and inspect the event history with
+                <code>relavium logs</code>.
+              </p>
+            </details>
+            <details>
+              <summary data-i18n="q5">Will Relavium offer model access?</summary>
+              <p data-i18n="a5">
+                Planned. You’ll be able to pay for model usage through Relavium without managing
+                provider keys. Model requests will pass through Relavium while the workflow still
+                runs on your machine.
+              </p>
+              <p data-i18n="cloud">
+                Running entire workflows in the cloud is a separate plan for teams. You’ll still be
+                able to bring your own keys.
+              </p>
+            </details>
+            <details>
+              <summary data-i18n="q6">Where can I use Relavium?</summary>
+              <p data-i18n="a6">
+                The <a data-i18n="cli" href="#install">CLI is available now</a>. A desktop app for
+                chat, visual workflow design and run monitoring is planned, along with a VS Code
+                extension.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section class="install content" id="install" aria-labelledby="install-title">
+        <div>
+          <p data-i18n="start" class="kicker">Get started</p>
+          <h2 data-i18n="installTitle" id="install-title">Your first run.</h2>
+          <p data-i18n="installSubtitle" class="subtitle">
+            Install the CLI, then try a small workflow with no API key. The CLI requires Node.js 22
+            or newer.
+          </p>
+          <a class="guide-link" href="https://github.com/HodeTech/Relavium#get-started"
+            ><span data-i18n="firstAgent">Set up your first agent</span>
+            <svg aria-hidden="true" class="icon"><use href="#external" /></svg
+          ></a>
+          <p data-i18n="status" class="desktop-status">CLI available now · Desktop planned</p>
+        </div>
+        <div class="quickstart">
+          <h3>
+            <span data-i18n="install">Install Relavium</span>
+            <a href="https://www.npmjs.com/package/relavium"
+              >npm <svg aria-hidden="true" class="icon"><use href="#external" /></svg
+            ></a>
+          </h3>
+          <div dir="ltr" class="command">
+            <span aria-hidden="true">$</span><code>npm install -g relavium</code>
+            <button
+              type="button"
+              class="copy"
+              data-label="copyInstall"
+              aria-label="Copy CLI install command"
+            >
+              <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
+            </button>
+          </div>
+          <h3 data-i18n="downloadRun">
+            Download
+            <a dir="ltr" href="hello.relavium.yaml" download
+              >hello.relavium.yaml
+              <svg aria-hidden="true" class="icon"><use href="#download" /></svg
+            ></a>
+            and run it from the same folder
+          </h3>
+          <div dir="ltr" class="command">
+            <span aria-hidden="true">$</span
+            ><code
+              >relavium run ./hello.relavium.yaml <span>--input who=Ada</span>
+              <span>--input times=3</span> <span>--json</span></code
+            >
+            <button
+              type="button"
+              class="copy"
+              data-label="copyRun"
+              aria-label="Copy sample run command"
+            >
+              <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
+            </button>
+          </div>
+          <p data-i18n="lookFor">
+            Look for <code>Hello, Ada!</code> and a count of <code>6</code> in the final JSON event.
+          </p>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="#top"
+        ><img alt="" src="assets/favicon.svg" width="32" height="31" />Relavium</a
+      >
+      <small>© 2026 HodeTech</small>
+      <a data-i18n="catalog" href="https://catalog.relavium.ai/catalog/">Catalog</a>
+      <a href="https://github.com/HodeTech/Relavium/tree/main/docs"
+        ><span data-i18n="docs">Docs</span></a
+      >
+      <a href="https://github.com/HodeTech/Relavium">GitHub</a>
+      <a href="https://www.npmjs.com/package/relavium">npm</a>
+      <a href="#top" data-label="top" aria-label="Back to top"
+        ><svg aria-hidden="true" class="icon"><use href="#up" /></svg
+      ></a>
+    </footer>
+    <dialog aria-labelledby="filename">
+      <form method="dialog">
+        <h3 dir="ltr" id="filename"></h3>
+        <button type="submit" data-label="close" aria-label="Close">
+          <svg aria-hidden="true" class="icon"><use href="#close" /></svg>
+        </button>
+      </form>
+      <p data-i18n="template">
+        Starter workflow for the selected team. Replace the example MCP server and tool with your
+        own, and check the model IDs against your configured providers.
+      </p>
+      <p data-i18n="localWarning" id="local-warning" hidden>
+        The local model assumes a source build with a compatible server registered as
+        <code>ollama</code>.
+      </p>
+      <pre dir="ltr" tabindex="0"><code id="yaml"></code></pre>
+      <div class="file-actions">
+        <button type="button" class="copy" data-label="copyYaml" aria-label="Copy YAML">
+          <svg aria-hidden="true" class="icon"><use href="#copy" /></svg
+          ><span data-i18n="copyYaml">Copy YAML</span>
+        </button>
+        <a class="pill" id="download-yaml" download
+          ><svg aria-hidden="true" class="icon"><use href="#download" /></svg
+          ><span data-i18n="download">Download</span></a
+        >
+      </div>
+    </dialog>
+    <div class="notice" role="status"></div>
+  </body>
+</html>

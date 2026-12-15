@@ -918,7 +918,16 @@ describe('the offer that waited for room is spent by what happened meanwhile (ro
 
   it('Q3: a chat that is building in front of the Home is not a clear Home: the offer waits, unspent', async () => {
     const stored = new Map([[keychainAccount('anthropic'), 'synthetic-journey-credential-5521']]);
-    let failBuild: () => void = () => undefined;
+    // Entering the loading view can precede the lazy chat import. Keep a
+    // release even if the build has not reached this test double yet.
+    let release: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const buildSession = vi.fn(async () => {
+      await pending;
+      throw new CliError('invalid_invocation', 'synthetic build stop');
+    });
     const j = journey(
       { cols: 70, rows: 20 },
       {},
@@ -929,10 +938,7 @@ describe('the offer that waited for room is spent by what happened meanwhile (ro
           delete: (account) => stored.delete(account),
         },
         // A build that has not finished: the Home is in `loading` until the test fails it, as a build can.
-        buildSession: () =>
-          new Promise((_resolve, reject) => {
-            failBuild = () => reject(new CliError('invalid_invocation', 'synthetic build stop'));
-          }),
+        buildSession,
       },
     );
     const p = await j.ready();
@@ -942,6 +948,7 @@ describe('the offer that waited for room is spent by what happened meanwhile (ro
       type(p, 'hello');
       p.controller.handleKey('', { return: true });
       await settled(() => expect(p.controller.getSnapshot().mode).toBe('loading'));
+      await settled(() => expect(buildSession).toHaveBeenCalledTimes(1));
       expect(p.controller.getSnapshot().input.text, 'the editor is empty while it builds').toBe('');
       j.resize({ cols: 80, rows: 24 });
       expect(ui(p).getSnapshot().active).toBe(false);
@@ -950,7 +957,7 @@ describe('the offer that waited for room is spent by what happened meanwhile (ro
         'the build is in front: the offer waited, unspent',
       ).toBeGreaterThan(0);
     } finally {
-      failBuild();
+      release();
       await settled(() => expect(p.controller.getSnapshot().mode).toBe('home'));
       await j.end(p);
     }

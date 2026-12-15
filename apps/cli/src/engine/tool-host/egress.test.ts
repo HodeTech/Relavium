@@ -1,5 +1,5 @@
-import type { EgressDeps, HopRequest } from '@relavium/db';
-import { describe, expect, it } from 'vitest';
+import { SafeEgressError, type EgressDeps, type HopRequest } from '@relavium/db';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createNodeEgressCapability } from './egress.js';
 import { EgressCapabilityError, EgressDeniedError } from './errors.js';
@@ -40,6 +40,27 @@ function fakeDeps(config: {
 const PUBLIC = { 'api.example.com': ['203.0.113.10'] } as const; // a public TEST-NET-3 IP
 
 describe('createNodeEgressCapability (2.5.E Step 3) — text egress over the shared SSRF mechanism', () => {
+  it.each([true, false])(
+    'attests a failed first connection only in reviewed chat (%s)',
+    async (proven) => {
+      const error = new SafeEgressError('network', 'offline');
+      vi.spyOn(error, 'failedBeforeConnect', 'get').mockReturnValue(proven);
+      const deps = {
+        resolveHost: () => Promise.resolve(PUBLIC['api.example.com']),
+        openConnection: () => Promise.reject(error),
+      };
+      const request = { method: 'POST' as const, url: 'https://api.example.com/x' };
+      await expect(createNodeEgressCapability({ deps }).fetch(request)).rejects.toBeInstanceOf(
+        EgressCapabilityError,
+      );
+      const reviewed = createNodeEgressCapability({ deps, reviewedChat: true });
+      if (proven)
+        await expect(reviewed.fetch(request)).rejects.toMatchObject({
+          runErrorCode: 'tool_unavailable',
+        });
+      else await expect(reviewed.fetch(request)).rejects.toBeInstanceOf(EgressCapabilityError);
+    },
+  );
   it('performs a GET, pinned to the validated IP, returning status + headers + decoded text', async () => {
     const { deps, calls } = fakeDeps({
       resolve: PUBLIC,

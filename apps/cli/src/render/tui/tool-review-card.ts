@@ -388,6 +388,7 @@ export function cardScopePhrase(toolId: string): string {
 }
 
 export interface CardKeyInput {
+  readonly network?: boolean;
   /** `false` while Allow is locked behind an inspection. */
   readonly inspected: boolean;
   /** Whether an "always" answer would be remembered. */
@@ -429,7 +430,11 @@ const COMMAND_CONFIRM_ITEMS: readonly LegendItem[] = [
 function allowItems(input: CardKeyInput): readonly LegendItem[] {
   const command = input.command === true;
   const items: LegendItem[] = [
-    { keys: 'Ctrl+Y', verb: command ? 'Allow once' : 'Allow', role: 'ok' },
+    {
+      keys: 'Ctrl+Y',
+      verb: command || input.network === true ? 'Allow once' : 'Allow',
+      role: 'ok',
+    },
   ];
   if (input.cacheable)
     items.push({
@@ -460,7 +465,8 @@ function grantItems(input: CardKeyInput): readonly LegendItem[] {
 }
 
 /** The first key row while Allow is locked: what the person has to do first. */
-function lockedAllowRow(command: boolean): LegendRender {
+function lockedAllowRow(command: boolean, network: boolean): LegendRender {
+  if (network) return sentenceRow('(Read the whole request to unlock Allow once)');
   return sentenceRow(
     command
       ? '(Allow is locked until you read the whole command)'
@@ -497,14 +503,16 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
       ),
     ];
   const command = input.command === true;
-  const grants = input.inspected ? legendItems(grantItems(input)) : lockedAllowRow(command);
+  const grants = input.inspected
+    ? legendItems(grantItems(input))
+    : lockedAllowRow(command, input.network === true);
   return [
     grants,
     exitRow(
       [
         { keys: 'Ctrl+N', verb: 'Deny', role: 'danger' },
         { keys: 'Ctrl+R', verb: 'Deny + reason' },
-        { keys: 'v', verb: command ? 'full view' : 'full diff' },
+        { keys: 'v', verb: command || input.network === true ? 'full view' : 'full diff' },
       ],
       stop,
     ),

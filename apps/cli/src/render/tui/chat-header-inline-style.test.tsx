@@ -44,6 +44,29 @@ function wordmarkStyles(
     .map((cell) => ({ bold: cell.style.bold, fg: cell.style.fg }));
 }
 
+it('releases inline scrollback when chat returns to the same Home root', async () => {
+  let ended = false;
+  const m = await mountHostedChat(variant('inline'), {
+    hosted: { session: { shouldStop: () => ended } },
+  });
+  try {
+    const root = m.root();
+    if (!root?.staticNode) throw new Error('Missing chat scrollback');
+    m.store.appendUser('KEPTSCROLLBACK');
+    await m.settle();
+    expect(m.raw()).toContain('KEPTSCROLLBACK');
+    ended = true;
+    await m.typeLine('/exit');
+    expect(await m.until(() => m.text().includes('Start as an agent'))).toBe(true);
+    expect(m.root() === root).toBe(true);
+    expect(root.staticNode === undefined).toBe(true);
+    expect(m.raw().match(/KEPTSCROLLBACK/gu)).toHaveLength(1);
+    expect(m.stdout.screen.scrollbackClears).toBe(0);
+  } finally {
+    m.unmount();
+  }
+});
+
 describe('the inline header is bold and has no colour, in both hosts', () => {
   it('the chat the Home hosts prints it bold, with no foreground colour', async () => {
     const m = await mountHostedChat(variant('inline'), {

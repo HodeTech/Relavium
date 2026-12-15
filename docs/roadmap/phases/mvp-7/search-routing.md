@@ -1,6 +1,17 @@
 # MVP-7 proposal for search with optional backups
 
+> **2026-12-15 · [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)**
+> amends the original design below. In built-in chat on the
+> [standard build](qualification.md#try-the-standard-build), public page
+> reads and account-free search are available on demand. Earlier project
+> restrictions and registered connections retain their scope. See the
+> [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
+> The fixed allowance in this historical proposal has since become
+> [optional](../../../reference/cli/settings.md#web-limits).
+
 > Design review · 2026-12-13 · No activation · [Phase plan](../mvp-7.md)
+
+> **Disposition · 2026-12-14.** Retain this proposal as research history. The [updated assessment](../../../analysis/account-free-search-2026-12-14.md) leaves two independent backups unqualified. See [current choice and conditional tests](../mvp-12/search-continuity.md). [ADR-0217](../../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md) resolved D90's design question. Profile activation and a replacement for ADR-0215 remain separate prerequisites for automatic routing.
 
 **Recommendation.** Let the person choose one project search mode. In
 the account-free mode, start with Exa and offer Firecrawl as a backup

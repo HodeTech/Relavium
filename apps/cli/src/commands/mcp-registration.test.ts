@@ -96,6 +96,10 @@ describe.skipIf(process.platform === 'win32')(
         });
         const saved = readFileSync(target, 'utf8');
         expect(saved).toContain('{{secrets.sample}}');
+        const conflict = { code: 2, result: { reason: 'revision_conflict', outcome: 'conflict' } };
+        expect(await run('add', name, { ...declaration, ifRevision: 'absent' })).toMatchObject(
+          conflict,
+        );
         expect(
           await run('add', ['another'], { ...declaration, ifRevision: 'absent' }),
         ).toMatchObject({
@@ -143,6 +147,9 @@ describe.skipIf(process.platform === 'win32')(
         });
         expect(readFileSync(target, 'utf8')).toBe(saved);
         expect(readFileSync(authored, 'utf8')).toBe(project);
+        const removal = { ifRevision: inspectMcpConfigRevision(home), force: true };
+        expect(await run('remove', name, removal)).toMatchObject({ code: 0 });
+        expect(await run('remove', name, removal)).toMatchObject(conflict);
       } finally {
         vi.unstubAllEnvs();
         rmSync(home, { recursive: true, force: true });

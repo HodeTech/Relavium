@@ -1,0 +1,156 @@
+name: Relavium website
+
+on:
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'assets/brand/**'
+      - 'docs/runbooks/deploy-website-to-hetzner.md'
+      - 'README.md'
+      - 'infra/hetzner/**'
+      - 'tools/website/**'
+      - '.github/workflows/website-hetzner.yml'
+  workflow_dispatch:
+    inputs:
+      verify_public:
+        description: Verify public HTTPS after publishing (disable only before DNS cutover)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate website and example workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Reject unauthorized dispatch or rerun
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          (github.repository != 'HodeTech/Relavium' ||
+           github.ref != 'refs/heads/main' ||
+           github.actor != 'cemililik' ||
+           github.triggering_actor != 'cemililik')
+        run: |
+          echo "::error::Website publication requires a maintainer dispatch on main."
+          exit 1
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Check scripts, browser behavior and workflow plans
+        shell: bash
+        run: |
+          node --check site/workflow.js
+          node --check site/script.js
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec tsc --noEmit --allowJs --checkJs --strict --target es2022 --lib es2022,dom,dom.iterable --skipLibCheck site/workflow.js site/script.js
+          pnpm --filter @relavium/core... run build
+          node tools/website/smoke.mjs
+
+  brand:
+    name: Check macOS brand export
+    needs: validate
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - run: python3 -B tools/website/test-packaging.py
+
+  # Package from a separate, clean checkout without installing workspace dependencies.
+  bundle:
+    name: Test receiver and package website
+    needs: [validate, brand]
+    outputs:
+      archive: relavium-website-${{ github.run_id }}-${{ github.run_attempt }}
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.repository == 'HodeTech/Relavium' &&
+       github.ref == 'refs/heads/main' &&
+       github.actor == 'cemililik' &&
+       github.triggering_actor == 'cemililik')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Exercise receiver and create release archive
+        shell: bash
+        run: |
+          python3 -B tools/website/test-packaging.py
+          python3 -B tools/website/test-receiver.py
+          set -o noclobber
+          archive="$RUNNER_TEMP/relavium-website.tar"
+          python3 infra/hetzner/website-deploy.py bundle > "$archive"
+          tar -xOf "$archive" index.html | cmp - site/index.html
+      - name: Keep the reviewed release archive
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: relavium-website-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/relavium-website.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Publish relavium.ai
+    needs: bundle
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'HodeTech/Relavium' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'cemililik' &&
+      github.triggering_actor == 'cemililik'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: {}
+    environment:
+      name: website-hetzner-production
+      url: https://relavium.ai/
+    concurrency:
+      group: website-hetzner-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.bundle.outputs.archive }}
+          path: ${{ runner.temp }}/website-release
+      - name: Upload and verify on Hetzner
+        env:
+          DEPLOY_KEY: ${{ secrets.WEBSITE_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.WEBSITE_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${DEPLOY_KEY:?Website deploy key is missing}"
+          : "${DEPLOY_KNOWN_HOSTS:?Pinned SSH host key is missing}"
+          identity="$(mktemp -d)"
+          trap 'rm -r -- "$identity"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$identity/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$identity/known_hosts"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          ssh -F /dev/null -i "$identity/key" -p 2223 -T \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$identity/known_hosts" \
+            relavium-web-deploy@2.29.222.99 publish < "$RUNNER_TEMP/website-release/relavium-website.tar"
+      - name: Verify public HTTPS serves the reviewed index
+        if: inputs.verify_public
+        run: |
+          set -euo pipefail
+          trap 'echo "::error::Public verification failed after activation. Check the current digest and follow the operator rollback procedure."' ERR
+          tar -xOf "$RUNNER_TEMP/website-release/relavium-website.tar" index.html > "$RUNNER_TEMP/website-index.html"
+          curl --fail --silent --show-error --max-time 20 --proto '=https' \
+            https://relavium.ai/ --output "$RUNNER_TEMP/website-public.html"
+          cmp "$RUNNER_TEMP/website-index.html" "$RUNNER_TEMP/website-public.html"

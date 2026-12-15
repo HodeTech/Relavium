@@ -12,7 +12,12 @@ import { createNativePromptChannel } from '../render/tui/native-prompt-channel.j
 import { KeychainUnavailableError } from '../secrets/keychain.js';
 import * as keychain from '../secrets/os-keychain.js';
 import { prepareMcpCredentialReview } from './credential-review.js';
-import { prepareMcpRegistration } from '../config/write.js';
+import {
+  prepareMcpRegistration,
+  ConfigRevisionChangedError,
+  McpRegistrationRestrictedError,
+} from '../config/write.js';
+import { operatorMcpRegistrationVersion } from './registration-version.js';
 import { connectAgentMcp } from '../engine/mcp-servers.js';
 import { readMcpRegistrations } from './registrations.js';
 import { createMcpFetch, type McpFetchConfig } from '../engine/mcp-fetch.js';
@@ -137,6 +142,102 @@ async function makeFixture(home: string) {
 describe.skipIf(process.platform === 'win32')(
   'MCP network custody and the validated HTTPS dial',
   () => {
+    it.each([true, false])(
+      'rechecks network authority after DNS and before key or native admission with Bearer %s',
+      async (authenticated) => {
+        await withFixture(async (f) => {
+          f.approve();
+          const { bindingVersion } = f.provision(first);
+          const bearer = mcpNetworkAuthorization(f.context, f.target, bindingVersion, f.keychain);
+          f.get.mockClear();
+          let current = true;
+          let withdraw = true;
+          const admission = {
+            home: f.context.home,
+            server: name,
+            endpoint,
+            purpose: 'session' as const,
+            assertCurrent() {
+              expect(this.endpoint).toBe(endpoint);
+              if (!current) throw new Error('withdrawn');
+            },
+          };
+          const resolveHost = vi.fn(async () => {
+            await Promise.resolve();
+            if (withdraw) current = false;
+            return ['93.184.216.34'];
+          });
+          const deps = { resolveHost, openConnection: f.openConnection };
+          const fetch = createMcpFetch({ admission, deps, ...(authenticated ? { bearer } : {}) });
+          const check = vi.fn();
+          await expect(
+            fetch(endpoint, { method: 'POST' }, { assertDispatch: check }),
+          ).rejects.toThrow();
+          expect(f.get).not.toHaveBeenCalled();
+          expect(check).not.toHaveBeenCalled();
+          expect(f.openConnection).not.toHaveBeenCalled();
+          await expect(fetch(endpoint)).rejects.toThrow();
+          expect(resolveHost).toHaveBeenCalledTimes(1);
+          current = true;
+          withdraw = false;
+          await expect(fetch(endpoint + '/other')).rejects.toThrow();
+          expect(resolveHost).toHaveBeenCalledTimes(1);
+          await expect(
+            fetch(endpoint, { method: 'POST' }, { assertDispatch: check }),
+          ).resolves.toHaveProperty('status', 204);
+          expect(check).toHaveBeenCalledWith(false);
+          expect(f.openConnection).toHaveBeenCalledTimes(1);
+          check.mockImplementationOnce(() => {
+            throw new Error('call revoked');
+          });
+          await expect(
+            fetch(endpoint, { method: 'POST' }, { assertDispatch: check }),
+          ).rejects.toThrow();
+          expect(f.openConnection).toHaveBeenCalledTimes(1);
+        });
+      },
+    );
+    it.each(['http', 'sse'] as const)(
+      'fences %s infrastructure traffic and limits attachment checks to listings',
+      async (transport) => {
+        await withFixture(async (f) => {
+          const open = vi.fn<EgressDeps['openConnection']>(() =>
+            Promise.resolve(nativeResponse(204, 'text/plain', [])),
+          );
+          const current = vi.fn();
+          const deps = {
+            resolveHost: () => Promise.resolve(['93.184.216.34']),
+            openConnection: open,
+          };
+          const fetch = createMcpFetch({
+            transport,
+            deps,
+            admission: {
+              home: f.context.home,
+              server: name,
+              endpoint,
+              purpose: 'listing',
+              assertCurrent: current,
+            },
+          });
+          await expect(fetch(endpoint)).resolves.toHaveProperty('status', 204);
+          expect(current).toHaveBeenCalledTimes(3);
+          const send = { method: 'POST' };
+          const path = 'https://tools.example/messages?session=1';
+          if (transport === 'sse')
+            await expect(fetch(path, send)).resolves.toHaveProperty('status', 204);
+          else await expect(fetch(path, send)).rejects.toThrow();
+          await expect(fetch('https://different.example/messages', send)).rejects.toThrow();
+          await expect(fetch(endpoint, send, { assertDispatch: () => {} })).rejects.toThrow();
+          current.mockImplementation(() => {
+            throw new Error('cancelled');
+          });
+          await expect(fetch(endpoint)).rejects.toThrow();
+          expect(open).toHaveBeenCalledTimes(transport === 'sse' ? 2 : 1);
+          expect(f.get).not.toHaveBeenCalled();
+        });
+      },
+    );
     it('keeps reference, approval and provision separate and sends one header to the admitted endpoint', async () => {
       await withFixture(async (f) => {
         expect(f.status()).toMatchObject({ destinationApproved: false, ready: false, revision: 0 });
@@ -560,6 +661,74 @@ describe.skipIf(process.platform === 'win32')(
       });
     });
 
+    it.each([true, false])(
+      'reports a late conflict on add according to prior destination approval (%s)',
+      async (approved) => {
+        await withFixture((f) => {
+          const registration = readMcpRegistrations(f.context)[0]?.registration;
+          if (!registration) throw new Error('No fixture registration.');
+          if (approved) f.approve();
+          const file = join(f.context.home, '.relavium', 'config.toml');
+          const original = readFileSync(file, 'utf8');
+          writeFileSync(file, '');
+          const draft = prepareMcpRegistration(f.context, { action: 'add', registration });
+          const before = operatorMcpRegistrationVersion(f.context.home, registration);
+          const publish = () =>
+            draft.publish(() => {
+              if (operatorMcpRegistrationVersion(f.context.home, registration) !== before)
+                writeFileSync(file, original);
+            });
+          expect(publish).toThrow(
+            approved ? McpRegistrationRestrictedError : ConfigRevisionChangedError,
+          );
+          const restored = readMcpNetworkTarget(f.context, name);
+          if (!restored) throw new Error('No restored registration.');
+          expect(inspectMcpNetworkCredential(f.context.home, restored).destinationApproved).toBe(
+            false,
+          );
+          expect(f.keychain).not.toHaveBeenCalled();
+        });
+      },
+    );
+
+    it('invalidates a preview when a destination or its binding changes without any attachment', async () => {
+      await withFixture((f) => {
+        const preview = () => prepareMcpRegistration(f.context, { action: 'disable', name });
+        const before = preview();
+        expect(before.affectsDestination).toBe(false);
+        f.approve();
+        const decision = preview();
+        expect(decision.affectsDestination).toBe(true);
+        expect(before.revision).not.toBe(decision.revision);
+        expect(() => before.publish()).toThrow(ConfigRevisionChangedError);
+        f.provision(first);
+        expect(preview().revision).not.toBe(decision.revision);
+        expect(() => decision.publish()).toThrow(ConfigRevisionChangedError);
+        expect(f.status().ready).toBe(true);
+      });
+    });
+
+    it('fences a destination approved before attachment on an explicit disable after a manual edit', async () => {
+      await withFixture((f) => {
+        f.approve();
+        const file = join(f.context.home, '.relavium', 'config.toml');
+        const original = readFileSync(file, 'utf8');
+        writeFileSync(
+          file,
+          original.replace('[[mcp_servers]]', '[[mcp_servers]]\ndisabled = true'),
+        );
+        expect(readMcpRegistrations(f.context)[0]?.registration.disabled).toBe(true);
+        prepareMcpRegistration(f.context, { action: 'disable', name }).publish();
+        writeFileSync(file, original);
+        const restored = readMcpNetworkTarget(f.context, name);
+        if (!restored) throw new Error('Missing restored test target.');
+        expect(inspectMcpNetworkCredential(f.context.home, restored).destinationApproved).toBe(
+          false,
+        );
+        expect(f.keychain).not.toHaveBeenCalled();
+      });
+    });
+
     it('preserves active custody on failed rotation and fences a stale connection after commit or disable', async () => {
       await withFixture(async (f) => {
         f.approve();
@@ -690,48 +859,65 @@ describe.skipIf(process.platform === 'win32')(
       });
     });
 
-    it('permits an approved same-origin SSE POST path with the live connection’s query', async () => {
-      await withFixture(async (f) => {
-        prepareMcpRegistration(f.context, {
-          action: 'edit',
-          registration: {
-            name,
-            transport: 'sse',
-            url: endpoint,
-            auth: { mode: 'bearer', secret: 'test' },
-          },
-        }).publish();
-        const target = readMcpNetworkTarget(f.context, name);
-        if (target === undefined) throw new Error('Missing test target.');
-        const expected = inspectMcpNetworkCredential(f.context.home, target).mutationVersion;
-        const { bindingVersion } = provisionMcpNetworkCredential(
-          f.context,
-          target,
-          first,
-          expected,
-          () => undefined,
-          f.keychain,
-          { continuationPath: '/messages' },
-        );
-        const send = createMcpFetch({
-          bearer: mcpNetworkAuthorization(f.context, target, bindingVersion, f.keychain),
-          deps: {
-            resolveHost: () => Promise.resolve(['93.184.216.34']),
-            openConnection: f.openConnection,
-          },
+    it.each([true, false])(
+      'binds authenticated SSE POST to the approved path (separate path: %s)',
+      async (separate) => {
+        await withFixture(async (f) => {
+          prepareMcpRegistration(f.context, {
+            action: 'edit',
+            registration: {
+              name,
+              transport: 'sse',
+              url: endpoint,
+              auth: { mode: 'bearer', secret: 'test' },
+            },
+          }).publish();
+          const target = readMcpNetworkTarget(f.context, name);
+          if (target === undefined) throw new Error('Missing test target.');
+          const expected = inspectMcpNetworkCredential(f.context.home, target).mutationVersion;
+          const { bindingVersion } = provisionMcpNetworkCredential(
+            f.context,
+            target,
+            first,
+            expected,
+            () => undefined,
+            f.keychain,
+            separate ? { continuationPath: '/messages' } : {},
+          );
+          const send = createMcpFetch({
+            bearer: mcpNetworkAuthorization(f.context, target, bindingVersion, f.keychain),
+            deps: {
+              resolveHost: () => Promise.resolve(['93.184.216.34']),
+              openConnection: f.openConnection,
+            },
+          });
+          await expect(
+            send(separate ? 'https://tools.example/messages?session=fixture' : endpoint, {
+              method: 'POST',
+            }),
+          ).resolves.toMatchObject({ status: 204 });
+          expect(f.openConnection.mock.calls[0]?.[0].headers).toHaveProperty(
+            'authorization',
+            'Bearer ' + first,
+          );
+          await expect(
+            send('https://tools.example/messages?session=fixture'),
+          ).rejects.toMatchObject({
+            code: 'insecure_url',
+          });
+          for (const url of [
+            separate ? endpoint : 'https://tools.example/messages?session=fixture',
+            endpoint + '?session=fixture',
+            'https://tools.example/other?session=fixture',
+            'https://tools.example:8443/messages?session=fixture',
+          ]) {
+            await expect(send(url, { method: 'POST' })).rejects.toMatchObject({
+              code: 'insecure_url',
+            });
+          }
+          expect(f.openConnection).toHaveBeenCalledTimes(1);
         });
-        await expect(
-          send('https://tools.example/messages?session=fixture', { method: 'POST' }),
-        ).resolves.toMatchObject({ status: 204 });
-        expect(f.openConnection.mock.calls[0]?.[0].headers).toHaveProperty(
-          'authorization',
-          'Bearer ' + first,
-        );
-        await expect(send('https://tools.example/messages?session=fixture')).rejects.toMatchObject({
-          code: 'insecure_url',
-        });
-        expect(f.openConnection).toHaveBeenCalledTimes(1);
-      });
-    });
+      },
+    );
   },
 );

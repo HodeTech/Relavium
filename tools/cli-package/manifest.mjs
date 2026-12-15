@@ -11,6 +11,7 @@ import { readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { MAX_RUNTIME_OUTPUTS } from '../bundle-closure/closure.mjs';
 import { isPackageVersion } from './binding.mjs';
 import { ENGINE_PACKAGES, writePrivateFile } from './finalize.mjs';
 import { readOrdinaryFile, sha256, byCodeUnit } from './files.mjs';
@@ -52,7 +53,11 @@ const SOURCE = new RegExp(
   'u',
 );
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]{1,64})?$/u;
-const LIMITS = Object.freeze({ outputs: 256, sources: 8192, recordBytes: 1024 * 1024 });
+const LIMITS = Object.freeze({
+  outputs: MAX_RUNTIME_OUTPUTS,
+  sources: 8192,
+  recordBytes: 1024 * 1024,
+});
 /**
  * The size bound each staged record's reader applies, by file name: no record in the custody container
  * exceeds the size its reader accepts.

@@ -19,6 +19,7 @@ import {
   type SettingsKind,
   type SettingsPort,
 } from '../../popups/settings-port.js';
+import { createNotificationChannel } from '../../popups/notifications.js';
 import { queueDraft } from './queue-host.js';
 import { createChatStore } from './chat-store.js';
 import {
@@ -318,6 +319,10 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       'sess-A',
       { modelId: 'gpt-5', provider: 'openai', reasoningEffort: 'high' },
       carried,
+      undefined,
+      undefined,
+      undefined,
+      expect.any(AbortSignal),
     );
     expect(carried).not.toHaveLength(0);
     expect(a.teardown).toHaveBeenCalledTimes(1);
@@ -439,7 +444,179 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     },
   );
 
-  it.each(['writer-timeout', 'persistence-failure'])(
+  it.each(['mention', 'queue', 'paste', 'interrupt', 'escape', 'end'])(
+    'reserves input synchronously when submitting /clear with %s in the same read',
+    async (key) => {
+      const active = chatSession('claude-opus-4-8');
+      const fresh = chatSession('claude-opus-4-8', 'fresh');
+      let finish = (): void => undefined;
+      const held = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const clear = vi.fn(() => held.then(() => fresh.session));
+      let stopped = false;
+      const session: HomeChatSession = {
+        ...active.session,
+        mentionReader: {
+          list: () => Promise.resolve([]),
+          read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
+        },
+        processLine(line) {
+          stopped = line === '/clear' || line === '/cancel';
+          return active.session.processLine(line);
+        },
+        shouldStop: () => stopped,
+        stopReason: () => 'clear',
+        resumeAfterFailedClear: () => {
+          stopped = false;
+        },
+        clear,
+      };
+      const { c, typeLine } = await inChat({}, session);
+      expect(queueDraft(active.store, 'still here', [], true)).toBe(true);
+      const items = active.store.getSnapshot().queue.items;
+      typeLine('/clear');
+      if (key === 'mention') c.handleKey('@', {});
+      if (key === 'queue') c.handleKey('', { upArrow: true });
+      if (key === 'paste') c.handlePaste('same read');
+      if (key === 'escape') c.handleKey('', { escape: true });
+      if (key === 'interrupt' || key === 'end') c.handleKey('c', { ctrl: true });
+      if (key === 'end') c.handleKey('c', { ctrl: true });
+      await flush();
+      if (['mention', 'queue', 'paste'].includes(key)) {
+        expect(c.getSnapshot().mention).toBeUndefined();
+        expect(c.getSnapshot().input.text).toBe('');
+        expect(c.getSnapshot().swapHint).toContain('Input paused');
+        expect(clear).toHaveBeenCalledOnce();
+        c.handleKey('c', { ctrl: true });
+      } else expect(clear).not.toHaveBeenCalled();
+      finish();
+      await flush();
+      expect(c.getSnapshot().swapHint).toBeUndefined();
+      if (key === 'end') expect(c.getSnapshot().mode).toBe('home');
+      else {
+        expect(c.getSnapshot().session).toBe(session);
+        expect(active.store.getSnapshot().queue.items).toEqual(items);
+        expect(stopped).toBe(false);
+        c.handleKey('z', {});
+        expect(c.getSnapshot().input.text).toBe('z');
+      }
+      await c.teardownActive();
+    },
+  );
+
+  it.each(['escape', 'interrupt', 'double-interrupt', 'finish'])(
+    'keeps the newer writer drain owned when a previous clear finishes (%s)',
+    async (action) => {
+      function holdClose(session: ReturnType<typeof chatSession>) {
+        let release = (): void => undefined;
+        session.teardown.mockReturnValue(
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+        );
+        return () => release();
+      }
+      const prior = chatSession('claude-opus-4-8', 'prior');
+      const active = chatSession('claude-opus-4-8');
+      const next = chatSession('gpt-5');
+      const restored = chatSession('claude-opus-4-8');
+      const finishClear = holdClose(prior);
+      const finishSwitch = holdClose(active);
+      const dispose = action === 'finish' ? undefined : holdClose(next);
+      const persist = vi.fn();
+      const notices = createNotificationChannel();
+      const priorSource = {};
+      const queued = action === 'interrupt';
+      if (queued) notices.notify('First notice.', priorSource);
+      const announce = (text: string) => notices.notify(text);
+      const replacement: HomeChatSession = {
+        ...next.session,
+        async startReseated(drain) {
+          if (!(await drain())) return false;
+          persist();
+          return true;
+        },
+      };
+      const { c, typeLine, opened } = await inChat(
+        {
+          models: homeModels().port,
+          announce,
+          reseatChat: () => Promise.resolve(replacement),
+          pickSession: () => Promise.resolve('sess-A'),
+          resumeChat: () => Promise.resolve(restored.session),
+        },
+        {
+          ...prior.session,
+          shouldStop: () => prior.lines.includes('/clear'),
+          stopReason: () => 'clear',
+          clear: () => Promise.resolve(active.session),
+        },
+      );
+      typeLine('/clear');
+      await flush();
+      expect(c.getSnapshot().session).toBe(active.session);
+      expect(prior.teardown).toHaveBeenCalledOnce();
+      expect(queueDraft(active.store, 'Still queued', [], true)).toBe(true);
+      const items = active.store.getSnapshot().queue.items;
+      typeLine('/models');
+      membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+      // Same stack as the picker closing. The replacement promise has not resolved.
+      if (action === 'escape') c.handleKey('', { upArrow: true });
+      if (action === 'interrupt') c.handleKey('x', {});
+      if (action === 'finish') c.handlePaste('before adoption');
+      expect(c.getSnapshot().input.text).toBe('');
+      expect(active.store.getSnapshot().queue.items).toEqual(items);
+      await flush();
+      expect(active.teardown).toHaveBeenCalledOnce();
+      c.handlePaste('during retirement');
+      c.handleKey('x', { ctrl: true });
+      c.handleKey('q', {});
+      expect(c.getSnapshot().input.text).toBe('');
+      expect(active.store.getSnapshot().queueControls).toBeUndefined();
+      expect(c.getSnapshot().swapHint).toBe('Input paused during the switch · Esc cancels');
+      expect(notices.getSnapshot().queued).toBe(0);
+      finishClear();
+      await flush();
+      if (action === 'escape') c.handleKey('', { escape: true });
+      if (action.includes('interrupt')) c.handleKey('c', { ctrl: true });
+      if (action === 'double-interrupt') c.handleKey('c', { ctrl: true });
+      if (action !== 'finish') expect(c.getSnapshot().swapHint).toContain('Cancelling');
+      finishSwitch();
+      await flush();
+      expect(c.getSnapshot().swapHint).toBeUndefined();
+      if (queued) {
+        expect(notices.getSnapshot().current?.text).toBe('First notice.');
+        notices.discard(priorSource);
+      }
+      if (action === 'finish') expect(notices.getSnapshot().current).toBeUndefined();
+      else expect(notices.getSnapshot().current?.text).toContain('Resume this conversation');
+      expect(notices.getSnapshot().queued).toBe(0);
+      notices.dispose();
+      expect(active.lines).not.toContain('/cancel');
+      expect(persist).toHaveBeenCalledTimes(action === 'finish' ? 1 : 0);
+      if (action !== 'finish') {
+        expect(c.getSnapshot()).toMatchObject({ mode: 'home', interruptArmed: false });
+        expect(next.teardown).toHaveBeenCalledOnce();
+        typeLine('/resume');
+        await flush();
+      }
+      const expected = action === 'finish' ? replacement : restored.session;
+      expect(c.getSnapshot().session).toBe(expected);
+      expect(expected.store.getSnapshot().queue).toMatchObject({ items, paused: true });
+      if (dispose) {
+        const closed = vi.fn();
+        const shutdown = c.teardownActive().then(closed);
+        await flush();
+        expect(closed).not.toHaveBeenCalled();
+        dispose();
+        await shutdown;
+        expect(closed).toHaveBeenCalledOnce();
+      }
+    },
+  );
+
+  it.each(['writer-timeout', 'persistence-failure', 'interrupt'])(
     'recovers the paused queue after a failed switch (%s)',
     async (failure) => {
       const active = chatSession('claude-opus-4-8');
@@ -456,10 +633,12 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       const pending = active.store.getSnapshot().queue.items;
       const timeout = failure === 'writer-timeout';
       if (timeout) active.teardown.mockReturnValue(new Promise<void>(() => {}));
+      const started = vi.fn();
       const next: HomeChatSession = {
         ...target.session,
         async startReseated(drain) {
           if (!(await drain())) return false;
+          started();
           throw new Error('Fixture persistence failed');
         },
       };
@@ -475,7 +654,14 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       );
       typeLine('/models');
       membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+      if (failure === 'interrupt') {
+        await Promise.resolve();
+        expect(active.teardown).toHaveBeenCalledOnce();
+        c.handleKey('c', { ctrl: true });
+      }
       await vi.waitFor(() => expect(c.getSnapshot().mode).toBe('home'));
+      expect(started).toHaveBeenCalledTimes(failure === 'persistence-failure' ? 1 : 0);
+      expect(active.lines).not.toContain('/cancel');
       typeLine('/resume');
       await vi.waitFor(() => expect(c.getSnapshot().session).toBe(restored.session));
       expect(restored.store.getSnapshot().queue.items).toEqual(pending);

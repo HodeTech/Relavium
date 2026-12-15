@@ -16,9 +16,9 @@
  * session approval's exact argv, the verify kind, a tool's id), reads the lists again, goes back to them and announces the result on the HOST's
  * channel (`SettingsPort.announce`), which outlives the popup. Nothing is written into the transcript or a Home notice.
  *
- * **Narrowing only.** A withdrawal removes a session approval, the verify kind or a tool approval; it can make the chat ask more, never less.
+ * **Session approvals.** A withdrawal removes a session approval, the verify kind or a tool approval; it can make the chat ask more, never less.
  * It writes nothing to disk: the cache is in memory. A port that threw says its code only on the host channel. The bare Home has no session,
- * so its popup is a read-only report with no row to withdraw.
+ * so its local command report has no row to withdraw. Web and MCP editors are separate child steps.
  */
 
 import type {
@@ -26,6 +26,7 @@ import type {
   PermissionsSnapshot,
   WithdrawAnswer,
 } from '../permissions/chat-permissions.js';
+import { keyHint } from '../render/tui/legend.js';
 import {
   DECISIONS_CONTROL,
   recentDecisionsContent,
@@ -42,6 +43,9 @@ import {
   withdrawnAnnouncement,
   withdrawRefusedText,
 } from './permissions-popup.js';
+import type { PopupContent } from './frame-model.js';
+import { openWebAccess } from './web-access-session.js';
+import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { openMcpManagement } from './mcp-management-session.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
 import { faultCode, startPopupWork } from './popup-work.js';
@@ -64,7 +68,36 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
   let armed: PermissionEntry | undefined;
   /** The bare Home has no chat: a `project` port draws the Home's read-only report (the repository's allowlist), which has no row and no key. */
   const forHome = permissions.port.surface === 'project';
-  const mcp = port.operator?.mcp === undefined ? [] : [{ key: 'm', verb: 'MCP permissions' }];
+  const web = port.operator?.web;
+  const { models, operator } = port;
+  const switchModel = models?.switchModel;
+  const activeMode = operator?.activeMode;
+  const refreshTools =
+    web?.runtimeTools && models?.scope === 'chat' && switchModel && activeMode
+      ? () => {
+          const modelId = models.current();
+          const provider = models.currentProvider();
+          const effort = models.currentEffort();
+          if (!modelId || !provider)
+            return port.announce('No active model. Open a new chat to refresh tools.');
+          const mode = activeMode();
+          if (mode === 'plan')
+            return port.announce('Switch to Ask before connecting network tools.');
+          switchModel({
+            modelId,
+            provider,
+            refreshTools: mode === 'auto' && web.configuredAuto?.() ? 'configured-auto' : mode,
+            ...(effort ? { reasoningEffort: effort } : {}),
+          });
+        }
+      : undefined;
+  const network = [
+    ...(web === undefined ? [] : [{ key: 'w', verb: 'Web access' }]),
+    ...(port.operator?.mcp === undefined
+      ? []
+      : [{ key: 'm', verb: refreshTools ? 'MCP' : 'MCP permissions' }]),
+    ...(refreshTools ? [{ key: 't', verb: 'Refresh tools' }] : []),
+  ];
 
   /** The lists read now, or `undefined` when the port threw (a defect: nothing it could not read is shown). */
   const read = (): PermissionsSnapshot | undefined => {
@@ -84,32 +117,91 @@ export function openPermissionsPopup(request: SettingsOpenRequest): PopupOpenRes
         result === undefined
           ? PERMISSIONS_UNREADABLE_CONTENT
           : PERMISSIONS_UNREADABLE_AGAIN_CONTENT,
-        mcp,
+        network,
       );
       return;
     }
-    context.setContent(
-      PERMISSIONS_STEP.list,
-      // The bare Home has no chat: a `project` port (the repository's allowlist, no session) draws the Home's report, which names no mode and
-      // has nothing to withdraw, so no key; a chat's port draws the chat's lists, as it always did.
-      forHome
-        ? homePermissionsContent(snapshot, permissions.confinement?.peek())
-        : permissionsContent(
-            snapshot,
-            permissions.mode?.() ?? 'ask',
-            result,
-            permissions.confinement?.peek(),
-            permissions.autoAccepted?.(),
-          ),
-      [...(forHome ? [] : permissionsControls(snapshot)), ...mcp],
+    const local = forHome ? [] : permissionsControls(snapshot);
+    const summary = forHome
+      ? homePermissionsContent(snapshot, permissions.confinement?.peek())
+      : permissionsContent(
+          snapshot,
+          permissions.mode?.() ?? 'ask',
+          result,
+          permissions.confinement?.peek(),
+          permissions.autoAccepted?.(),
+        );
+    // The 80-column legend prioritizes withdrawal. Keep network and history
+    // shortcuts discoverable even when that leaves no room for another key.
+    const shortcuts = keyHint(
+      [...network, ...local.filter((control) => control.key !== 'd')].map(({ key, verb }) => ({
+        keys: key,
+        verb,
+      })),
     );
+    let content: PopupContent = summary;
+    if (network.length && shortcuts) {
+      if (summary.kind === 'list') content = { ...summary, lead: shortcuts };
+      else if (summary.kind === 'report')
+        content = { ...summary, lines: [shortcuts, '', ...summary.lines] };
+      else if (summary.kind === 'empty')
+        content = { kind: 'report', lines: [shortcuts, '', summary.what, summary.next] };
+    }
+    context.setContent(PERMISSIONS_STEP.list, content, [...local, ...network]);
   };
 
   const handlers: PopupHandlers = {
     control: (context, key, row) => {
       if (context.stepIndex() !== PERMISSIONS_STEP.list) return;
-      if (key === 'm' && mcp.length > 0) {
-        openMcpManagement(request, context);
+      const launch = (
+        permissions: PopupContext,
+        selection?: McpRegistrationSelection,
+        returnToSearch?: (parent: PopupContext) => void,
+      ) => {
+        openMcpManagement(
+          request,
+          permissions,
+          selection,
+          (current) => {
+            const reopened = openPermissionsPopup(request);
+            if (reopened.opened) launch(reopened.context, current, returnToSearch);
+          },
+          returnToSearch,
+        );
+      };
+      if (key === 't' && refreshTools) {
+        context.close();
+        refreshTools();
+        return;
+      }
+      if (key === 'w' && web !== undefined) {
+        const member = port.mode;
+        openWebAccess(
+          context,
+          origin,
+          web,
+          port.surface,
+          port.workOwner,
+          operator?.mcp ? launch : undefined,
+          undefined,
+          {
+            ...(refreshTools ? { refresh: refreshTools } : {}),
+            ...(member?.scope === 'chat' ? { ask: () => member.apply('ask') } : {}),
+          },
+          (message) => {
+            const opened = openPermissionsPopup(request);
+            if (!opened.opened) {
+              port.announce(message);
+              return undefined;
+            }
+            opened.context.notifyHost(message);
+            return opened.context;
+          },
+        );
+        return;
+      }
+      if (key === 'm' && port.operator?.mcp !== undefined) {
+        launch(context);
         return;
       }
       if (key === DECISIONS_CONTROL.key && snapshot?.decisions !== undefined) {

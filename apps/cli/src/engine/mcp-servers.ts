@@ -49,7 +49,13 @@ import type { McpBearerHopAuthorization } from '../mcp/network-custody.js';
 import { CLI_VERSION } from '../version.js';
 import { EgressWorkScope } from './egress-work.js';
 import { CliError } from '../process/errors.js';
-import { createMcpFetch, type McpFetch, type McpFetchConfig } from './mcp-fetch.js';
+import {
+  createMcpFetch,
+  enterMcpNetwork,
+  type McpNetworkAdmission,
+  type McpFetch,
+  type McpFetchConfig,
+} from './mcp-fetch.js';
 import type { ResolvedStdioSpawn } from './mcp-consent.js';
 import type { CliIo } from '../process/io.js';
 import type { RemainingBudget } from '../process/invocation-registry.js';
@@ -127,6 +133,13 @@ export interface ConnectAgentMcpOptions {
   readonly networkRegistrationHome?: string;
   /** Retain complete live discovery evidence until the explicit check closes. */
   readonly captureDiscovery?: boolean;
+  /** Bind the host's native gate to exactly one reviewed registered server. */
+  readonly networkAdmission?: McpNetworkAdmission & {
+    readonly registrationName: string;
+    readonly transport: NetworkTransport;
+    readonly allowLocal: boolean;
+    readonly bindingVersion?: string;
+  };
   /** Check captured attachment authority at native stdio startup. */
   readonly guardStdioStart?: (serverId: string, start: () => void) => void;
   /**
@@ -338,6 +351,7 @@ export function resolveServerConfigs(
   nativeProcesses?: NativeProcessController,
   authorizeBearer?: ConnectAgentMcpOptions['authorizeBearer'],
   guardStdioStart?: ConnectAgentMcpOptions['guardStdioStart'],
+  admission?: ConnectAgentMcpOptions['networkAdmission'],
 ): McpServerConfig[] {
   const openStdio = openers.stdio ?? openStdioConnection;
   const makeFetch = openers.makeFetch ?? createMcpFetch;
@@ -348,6 +362,8 @@ export function resolveServerConfigs(
     websocket: openers.websocket ?? openWebSocketConnection,
   };
   const configs: McpServerConfig[] = [];
+  if (admission && (mcpServers?.length !== 1 || mcpServers[0]?.transport === 'stdio'))
+    throw new CliError('invalid_invocation', 'Expected one reviewed network registration.');
   for (const ref of mcpServers ?? []) {
     // A by-name `ref` must be resolved to inline (id + transport) before reaching here (resolveMcpServerRef).
     if (ref.id === undefined || ref.transport === undefined) {
@@ -376,6 +392,7 @@ export function resolveServerConfigs(
             makeFetch,
             resolveHost,
             ref.auth === undefined ? undefined : authorizeBearer?.(ref),
+            admission,
           ),
     );
   }
@@ -473,11 +490,12 @@ function buildStdioConfig(
 function buildNetworkConfig(
   serverId: string,
   transport: NetworkTransport,
-  ref: McpServerRef,
+  ref: ResolvedServerRef,
   openers: NetworkOpeners,
   makeFetch: (config: McpFetchConfig) => McpFetch,
   resolveHost: (hostname: string) => Promise<readonly string[]>,
   bearer?: McpBearerHopAuthorization,
+  admission?: ConnectAgentMcpOptions['networkAdmission'],
 ): McpServerConfig {
   // The schema guarantees a `url` and forbids `env` on a network transport; re-assert both defensively so a
   // programmatic caller that bypassed the schema fails loud rather than silently dropping (an `env` secret).
@@ -499,6 +517,16 @@ function buildNetworkConfig(
       'MCP Bearer authentication requires a reviewed destination and credential binding.',
     );
   const url = ref.url;
+  if (
+    admission &&
+    (admission.server !== serverId ||
+      admission.registrationName !== ref.registrationName ||
+      transport !== admission.transport ||
+      admission.allowLocal !== (ref.allow_local_endpoint === true) ||
+      admission.bindingVersion !== bearer?.bindingVersion ||
+      new URL(url).href !== admission.endpoint)
+  )
+    throw new CliError('invalid_invocation', 'The reviewed MCP registration changed.');
   // Admission: scheme, credentials, the private-range rule, and — for `websocket` — the §2.3 narrowing.
   // Returns the authored `host:port` when the server opted into a local endpoint, which is the scope the
   // dialer then enforces (ADR-0088 §2.2/§4).
@@ -520,6 +548,7 @@ function buildNetworkConfig(
           transport,
           ...(localEndpoint === undefined ? {} : { localEndpoint }),
           ...(bearer === undefined ? {} : { bearer }),
+          ...(admission ? { admission } : {}),
         });
   // **The check §2.3 promises and the first implementation omitted.** `websocket` cannot be pinned, but the
   // ADR still requires the pre-connect resolve-and-range-block — and without it the transport had NO address
@@ -532,6 +561,8 @@ function buildNetworkConfig(
   return {
     id: serverId,
     ...(bearer === undefined ? {} : { authenticated: true as const }),
+    ...(admission?.purpose === 'session' ? { reviewedNetwork: true as const } : {}),
+    ...(admission?.purpose === 'listing' ? { discoveryOnly: true as const } : {}),
     ...toolsAllowlistFields(ref),
     // A parameter, not a capture — see the stdio sibling for what a zero-argument closure silently costs.
     open: async (signal, parent) => {
@@ -547,6 +578,7 @@ function buildNetworkConfig(
         // `preflight + authored` — and an author who RAISED `connect_timeout_ms` did not raise the DNS half at
         // all. Opened here, the remaining time is what the adapter is given.
         const window = openWindow(connectTimeoutMs ?? MCP_DEADLINES.networkConnectMs);
+        admission?.assertCurrent();
         if (needsPreflight) {
           await assertResolvesLocal(serverId, url, resolveHost, window, work, signal);
         }
@@ -558,7 +590,18 @@ function buildNetworkConfig(
         // deadline check rather than silently becoming "no bound".
         const timeout = { connectTimeoutMs: remainingMs(window) };
         if (transport === 'websocket') {
-          return await openers.websocket(serverId, { url, ...timeout }, signal, work);
+          return await openers.websocket(
+            serverId,
+            {
+              url,
+              ...timeout,
+              ...(admission
+                ? { guardNative: <T>(start: () => T) => enterMcpNetwork(admission, start) }
+                : {}),
+            },
+            signal,
+            work,
+          );
         }
         if (validatedFetch === undefined) {
           // Unreachable: `validatedFetch` is absent only for `websocket`, returned above. Fail closed rather
@@ -734,6 +777,7 @@ export async function connectAgentMcp(
           if (opts.guardStdioStart === undefined) start();
           else opts.guardStdioStart(id, start);
         },
+    opts.networkAdmission,
   );
   if (configs.length === 0) return undefined;
   const authenticated = new Set(

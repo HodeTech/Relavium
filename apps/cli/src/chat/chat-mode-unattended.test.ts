@@ -41,6 +41,7 @@ function policyFor(
   options: {
     readonly canAsk?: boolean;
     readonly unattended?: boolean;
+    readonly automaticDelivery?: boolean;
     readonly accepted?: boolean;
     readonly instructionFloor?: InstructionWriteFloor;
   } = {},
@@ -64,6 +65,7 @@ function policyFor(
     instructionFloor: options.instructionFloor,
     decisionLog: { enqueue: decisions, turnIndex: () => 1 },
     governed: GOVERNED,
+    automaticDelivery: options.automaticDelivery === true,
     prompt: options.canAsk === false ? nonInteractiveApprovalPrompt('here') : prompt,
     cache: new ApprovalCache(),
     isProtectedTarget: (request) => request.preview.path === '.git/config',
@@ -103,8 +105,32 @@ const decide = (
 describe('buildTurnPolicy with no one to ask, in a one-shot auto run', () => {
   const run = { canAsk: false, unattended: true } as const;
 
-  it('advertises every granted tool', () => {
-    expect(policyFor('auto', run).policy.advertise).toBeUndefined();
+  it.each([true, false])(
+    'logs a declined web decision in automatic delivery %s',
+    async (automaticDelivery) => {
+      const { policy, decisions } = policyFor(automaticDelivery ? 'ask' : 'auto', {
+        automaticDelivery,
+      });
+      const answer = await decide(policy, {
+        toolId: 'web_search',
+        action: 'egress',
+        preview: {},
+        unredactedPreview: {},
+      });
+      expect(answer.outcome).toBe('reject');
+      if (answer.outcome === 'reject')
+        expect(answer.reason).toContain(automaticDelivery ? 'automatic delivery' : 'Auto');
+      expect(decisions).toHaveBeenCalledWith(
+        expect.objectContaining({ answer: 'reject', scope: 'once', denialClass: 'mode' }),
+      );
+      expect(decisions).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('keeps unrelated automation and omits interactive Web tools', () => {
+    const { advertise } = policyFor('auto', run).policy;
+    expect(advertise?.('http_request')).toBe(false);
+    expect(advertise?.('run_command')).toBe(true);
   });
 
   it('acts on its own: a command no stop names and an unprotected write pass without asking', async () => {
@@ -208,7 +234,7 @@ describe('the same host, where the marker must not apply', () => {
 
   it('in ask a command that carries --accept-auto-risks is asked about like any other, and the card shows the flag', async () => {
     const { policy, prompt } = policyFor('ask', { canAsk: true });
-    const argv = ['relavium', 'chat', '-p', 'x', '--mode', 'auto', '--accept-auto-risks', '1'];
+    const argv = ['relavium', 'chat', '-p', 'x', '--mode', 'auto', '--accept-auto-risks', '6'];
     await decide(policy, command(argv));
     expect(prompt).toHaveBeenCalledOnce();
     const asked = prompt.mock.calls[0]?.[0] as ToolApprovalRequest | undefined;
@@ -233,7 +259,7 @@ describe('the host that applies the mode', () => {
 
   function host(options: { readonly unattended: boolean; readonly accepted?: boolean }) {
     const stub = acceptanceStub();
-    stub.set(options.accepted === false ? undefined : 1);
+    stub.set(options.accepted === false ? undefined : 6);
     const authority = new StartingModeAuthority(
       false,
       PREFERENCE,
@@ -260,7 +286,8 @@ describe('the host that applies the mode', () => {
     applyChatMode(env, 'auto', authority.explicit('auto'));
     const policy = policies.at(-1);
     expect(policy).toMatchObject({ hostLabel: 'auto', canAnswer: false });
-    expect(policy?.advertise).toBeUndefined();
+    expect(policy?.advertise?.('http_request')).toBe(false);
+    expect(policy?.advertise?.('run_command')).toBe(true);
   });
 
   it('applies `ask` for a non-interactive host that was not started as a one-shot auto run', () => {

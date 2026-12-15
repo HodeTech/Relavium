@@ -1,12 +1,19 @@
 # MVP-7 network MCP activation and withdrawal
 
-> Status: Proposed implementation of the gated MVP-A21 portion · 2026-12-13 · [phase plan](../mvp-7.md)
+> **2026-12-15 · [ADR-0224](../../../decisions/0224-review-built-in-web-requests-at-use.md)**
+> amends the original design below. In built-in chat on the
+> [standard build](qualification.md#try-the-standard-build), public page
+> reads and account-free search are available on demand. Earlier project
+> restrictions and registered connections retain their scope. See the
+> [current mode rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
+
+> Original design with development amendments · [Production checks still open](results.md) · 2026-12-15 · [phase plan](../mvp-7.md)
 
 ```mermaid
 flowchart TD
     R["Saved registration"] --> T["Review destination and test"]
     T --> L["Complete live discovery"]
-    L --> D{"D90 recorded and profile qualified?"}
+    L --> D{"Profile available in this build and session?"}
     D -->|No| P["Local preview only"]
     D -->|Yes| S["Choose scope and exact tools"]
     S --> A["Confirm attachment"]
@@ -28,7 +35,7 @@ The open obligation is **network [MCP](../../../glossary.md#providers--tools)
 tools on the built-in chat agent**, including both permission and execution.
 [ADR-0193](../../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md)
 is Accepted. Its [D90 condition](../../current.md#wave-gating-decisions)
-still applies. Preserve the distinction between an operator's local
+still applies to production qualification. Preserve the distinction between an operator's local
 management actions and a model's runtime authority.
 
 | Already owned by MVP-9 | Complete and prove in MVP-7 |
@@ -37,10 +44,10 @@ management actions and a model's runtime authority.
 | Authored-agent and workflow routes under their existing policies | Compose network attachments on the built-in host without widening authored grants or the workflow profile. |
 | Credential, cache and synchronization fixes in [PR #106](../mvp-9/pr-106-corrections.md) | Exercise the corrected path with a mixed registry, in-flight changes and a second process. Return the evidence to [V6 and V7](../mvp-9.md#acceptance-and-evidence). |
 
-While the condition is open, permit the existing explicit tests and isolated
-qualification. Show **Network tools unavailable for built-in chat**. A saved
-test cannot queue an attachment to become active on upgrade. No mode, flag,
-config, cache, previous stdio approval or reviewer can enable that path.
+ADR-0224 permits reviewed network attachments on the standard interactive
+development build. Unavailable profiles still refuse attachment and use.
+Neither a saved test nor an earlier stdio approval can enable a registration.
+The [production gates](results.md#what-remains-to-qualify) remain open.
 
 ## Operator review
 

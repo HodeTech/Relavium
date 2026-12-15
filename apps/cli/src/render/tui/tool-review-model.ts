@@ -5,6 +5,7 @@ import {
 } from './chat-projection.js';
 import type { CommandCardFacts } from '../../chat/command-facts.js';
 import type { ChatKey } from './chat-input.js';
+import type { ChordKey } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
 import {
   CARD_KEY_ROWS,
@@ -233,7 +234,10 @@ export function inspectionPending(
   const seen = coverage(state.inspected);
   const target = state.requiredTarget ?? shownTarget;
   return {
-    target: target !== undefined && !seen(target),
+    target:
+      (target !== undefined && !seen(target)) ||
+      (state.document?.network === true &&
+        state.document.lines.some((line) => line.field !== 0 && !seen(line))),
     masks: (state.document?.required ?? []).filter((required) => !seen(required)).length,
   };
 }
@@ -293,12 +297,14 @@ export function acknowledgeToolReview(state: ToolReviewState, page: ReviewPage):
       }),
     );
   const needed =
-    state.screen !== 'full'
-      ? []
-      : [
-          ...(state.reveal ? intersect(page.shown, state.document?.required ?? []) : []),
-          ...intersect(page.visibleSource, requiredTarget === undefined ? [] : [requiredTarget]),
-        ];
+    state.document?.network === true
+      ? page.visibleSource
+      : state.screen !== 'full'
+        ? []
+        : [
+            ...(state.reveal ? intersect(page.shown, state.document?.required ?? []) : []),
+            ...intersect(page.visibleSource, requiredTarget === undefined ? [] : [requiredTarget]),
+          ];
   const merged = [...state.inspected, ...needed].sort(
     (a, b) => a.field - b.field || a.start - b.start || a.end - b.end,
   );
@@ -345,8 +351,13 @@ export type ReviewKeyAction =
  *  - `Ctrl+R` — deny with a reason (opens the reason box on the card).
  */
 export type ReviewAnswer = 'allow' | 'always' | 'deny' | 'reason';
-export function reviewAnswerKey(input: string, key: ChatKey): ReviewAnswer | undefined {
+export function reviewAnswerKey(input: string, key: ChordKey): ReviewAnswer | undefined {
   if (key.ctrl !== true || key.meta === true) return undefined;
+  if (
+    (input === 'y' || input === 'g') &&
+    (key.eventType === 'repeat' || key.eventType === 'release')
+  )
+    return undefined;
   switch (input) {
     case 'y':
       return 'allow';
@@ -460,12 +471,14 @@ export function isAffirmativeReviewKey(
  * selects. Enter answers nothing else: the confirmation also needs the question to be open (the store), so this is a
  * necessary condition, never a sufficient one.
  */
-export function isAlwaysConfirmKey(state: ToolReviewState, key: ChatKey): boolean {
+export function isAlwaysConfirmKey(state: ToolReviewState, key: ChordKey): boolean {
   return (
     state.kind === 'approval' &&
     state.screen !== 'list' &&
     state.denial === undefined &&
     !state.searching &&
+    key.eventType !== 'repeat' &&
+    key.eventType !== 'release' &&
     key.return === true &&
     !key.ctrl &&
     !key.meta
@@ -484,7 +497,7 @@ export function isTypingIntoReview(state: ToolReviewState): boolean {
 export function toolReviewTarget(
   state: ToolReviewState,
   columns: number,
-  rows: number,
+  rows: number | undefined,
 ): ReviewPage | undefined {
   const document = state.document;
   const line = document?.preview.target === undefined ? undefined : document.lines[0];
@@ -504,8 +517,9 @@ export function toolReviewTarget(
     REVIEW_START,
     // The card's title row is `<verb> <target>`: project into what the longest verb leaves, so nothing the
     // projection calls shown is cut by the row it is drawn in.
-    Math.max(0, columns - 2 - CARD_VERB_COLUMNS),
-    Math.max(1, Math.min(2, rows - 16)),
+    Math.max(0, columns - 2 - (rows === undefined ? 0 : CARD_VERB_COLUMNS)),
+    // Full network inspection reserves the complete bounded ASCII title.
+    rows === undefined ? 12 : Math.max(1, Math.min(2, rows - 16)),
     false,
     false,
   );

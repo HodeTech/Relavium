@@ -116,11 +116,11 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('/permissions says what each surface shows: the Home the repository’s allowlist (nothing is approved there), a chat what it approved', () => {
     expect(placementOf('permissions', 'home')?.description).toBe(
-      'The repository’s command allowlist; approvals live in a chat.',
+      'Web domains, MCP and the repository’s command allowlist.',
     );
     for (const surface of ['standalone-chat', 'home-chat'] as const)
       expect(placementOf('permissions', surface)?.description, surface).toBe(
-        'See what this session approved and the recent decisions; [d] withdraws an approval.',
+        'Web domains, MCP and recent decisions. [d] withdraws a session approval.',
       );
   });
 
@@ -259,7 +259,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /mode  Choose the mode; Shift+Tab changes this chat only.',
     '  /effort  Set the reasoning-effort tier: off / low / medium / high / max.',
     '  /thinking  Show or hide the reasoning ("thinking") panel (or [Ctrl+T] to toggle).',
-    '  /permissions  See what this session approved and the recent decisions; [d] withdraws an approval.',
+    '  /permissions  Web domains, MCP and recent decisions. [d] withdraws a session approval.',
     '  /settings  View operator preferences and the settings this chat uses.',
     '  /mcp  View local MCP servers and discovery status.',
     '  /context  Inspect the instructions loaded in this chat.',

@@ -6,6 +6,7 @@ import {
   type McpServerRegistration,
 } from '@relavium/shared';
 
+import { mcpRestrictionNotice } from './mcp-restriction.js';
 import { ConfigError } from '../config/errors.js';
 import {
   ConfigRevisionChangedError,
@@ -588,16 +589,12 @@ export function openMcpRegistrationEditor(
           context.close(
             result.durability === 'confirmed'
               ? 'MCP registration saved.'
-              : 'MCP registration saved. Filesystem durability could not be confirmed.',
+              : 'MCP registration saved. Disk sync unconfirmed.',
           );
           refresh(change.namespace);
         } catch (error) {
           if (error instanceof McpRegistrationRestrictedError) {
-            context.close(
-              'Registration save failed after MCP authority was ' +
-                error.attachmentDisposition +
-                '. Review current authority.',
-            );
+            context.close(mcpRestrictionNotice(error));
             refresh(change.namespace);
             return;
           }

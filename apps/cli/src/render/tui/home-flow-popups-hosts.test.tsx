@@ -225,7 +225,7 @@ function shownNow(m: HomeMount): boolean {
 /** Type a command at the landing as a person does: the word, then `Enter` as a separate key. */
 async function typed(m: HomeMount, line: string): Promise<void> {
   m.key(line);
-  await m.until(() => m.controller.getSnapshot().input.text === line);
+  await vi.waitFor(() => expect(m.controller.getSnapshot().input.text).toBe(line));
   m.key(KEYS.enter);
 }
 
@@ -241,11 +241,13 @@ async function toChord(m: HomeMount, name: FlowName): Promise<void> {
   const snap = () => m.channel?.ui.getSnapshot();
   if (name === 'export') {
     await typed(m, '/workflows');
-    await m.until(() => m.text().includes('nightly'));
+    // A bounded flush loop can finish before an asynchronous report
+    // arrives. Start each real guard only after seeing its own frame.
+    await vi.waitFor(() => expect(m.text()).toContain('nightly'), { timeout: 3000 });
     await m.settle();
     await pause(PAST_THE_SETTLE_MS);
     m.key(KEYS.enter); // the detail: `[x]` lives there
-    await m.until(() => m.text().includes('Last runs'));
+    await vi.waitFor(() => expect(m.text()).toContain('Last runs'), { timeout: 3000 });
     await m.settle();
     await pause(PAST_THE_SETTLE_MS);
     m.key('x');
@@ -272,7 +274,7 @@ async function toChord(m: HomeMount, name: FlowName): Promise<void> {
       await m.until(() => snap() !== before, 2000);
     }
   }
-  await m.until(() => snap()?.kind === 'chord', 2000);
+  await vi.waitFor(() => expect(snap()?.kind).toBe('chord'), { timeout: 3000 });
 }
 
 describe.each(VARIANTS)('the Home’s flows that write, $renderer at 80×24', (variant) => {
@@ -285,7 +287,7 @@ describe.each(VARIANTS)('the Home’s flows that write, $renderer at 80×24', (v
         const noticeBefore = m.controller.getSnapshot().notice;
         const journey = JOURNEY[name];
         await toChord(m, name);
-        await m.until(() => m.text().includes(journey.legend), 2000);
+        await vi.waitFor(() => expect(m.text()).toContain(journey.legend), { timeout: 3000 });
         const card = m.text();
         expect(card).toContain(journey.title);
         expect(card).toContain(
@@ -426,7 +428,13 @@ describe.each(VARIANTS)('/export in a chat, $renderer at 80×24', (variant) => {
         await m.settle();
         const transcriptBefore = JSON.stringify(m.store.getSnapshot().state.transcript);
         await m.typeLine('/export');
-        await m.until(() => m.text().includes('fix-the-test.relavium.yaml'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('A new file in the project.');
+            expect(m.text()).toContain('fix-the-test.relavium.yaml');
+          },
+          { timeout: 5000 },
+        );
         const card = m.text();
         expect(card).toContain('/export');
         expect(card).toContain('A new file in the project.');
@@ -480,7 +488,13 @@ describe.each(VARIANTS)('/activity in the standalone chat, $renderer at 80×24',
       try {
         await m.settle();
         m.key(KEYS.down);
-        await m.until(() => m.text().includes('Workflows 1'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('inline-review');
+            expect(m.text()).toContain('Workflows 1');
+          },
+          { timeout: 5000 },
+        );
         expect(m.text()).toContain('inline-review');
         expect(m.text()).toContain('Agents 0');
       } finally {
@@ -520,7 +534,13 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
       try {
         await m.settle();
         m.key(KEYS.down);
-        await m.until(() => m.text().includes('Workflows 1'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('inline-review');
+            expect(m.text()).toContain('Workflows 1');
+          },
+          { timeout: 5000 },
+        );
         expect(m.text()).toContain('inline-review');
         expect(m.text()).toContain('Agents 0');
         expect(m.text()).not.toContain('No background work');
@@ -554,22 +574,41 @@ describe.each(VARIANTS)('/activity in the Home chat, $renderer at 80×24', (vari
         await m.settle();
         const before = JSON.stringify(m.store.getSnapshot().state.transcript);
         await m.typeLine('/activity');
-        await m.until(() => m.text().includes('Saved workflow · running'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('Saved workflow · running');
+          },
+          { timeout: 5000 },
+        );
         expect(m.text()).toContain('Stop saved workflow');
         expect(m.text()).toContain('sample-workflow');
         expect(m.submitted).toEqual([]);
         await pause(PAST_THE_LOCKOUT_MS);
         m.key(KEYS.escape);
-        await m.until(() => !m.popups.getSnapshot().open, 2000);
+        // Esc is decoded on a timer. A fixed number of render flushes can end while
+        // the popup still owns the keyboard and swallow the next /activity command.
+        await vi.waitFor(
+          () => {
+            expect(m.popups.getSnapshot().open).toBe(false);
+            expect(m.text()).not.toContain('Saved workflow · running');
+            expect(m.text()).toContain('type a message');
+          },
+          { timeout: 5000 },
+        );
         expect(watch).not.toHaveBeenCalled();
         expect(stop).not.toHaveBeenCalled();
         expect(JSON.stringify(m.store.getSnapshot().state.transcript)).toBe(before);
 
         await m.typeLine('/activity');
-        await m.until(() => m.text().includes('Saved workflow · running'), 5000);
+        await vi.waitFor(
+          () => {
+            expect(m.text()).toContain('Saved workflow · running');
+          },
+          { timeout: 5000 },
+        );
         await pause(PAST_THE_LOCKOUT_MS);
         m.key(KEYS.enter);
-        await m.until(() => watch.mock.calls.length === 1, 2000);
+        await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce(), { timeout: 5000 });
         expect(watch).toHaveBeenCalledWith({ runId: 'sample-workflow', leg: 'start' });
         expect(stop).not.toHaveBeenCalled();
         expect(m.submitted).toEqual([]);

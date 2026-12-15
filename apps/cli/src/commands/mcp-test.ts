@@ -221,6 +221,8 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
                 unsupported,
               ),
         program,
+        context,
+        binding?.bindingVersion,
       );
       return report(
         {

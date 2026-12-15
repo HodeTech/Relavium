@@ -94,10 +94,12 @@ import {
 
 import { ADMISSION_CEILINGS } from '../limits.js';
 import {
+  ToolArgsInvalidError,
   ToolCancelledError,
   ToolCommandStoppedError,
   ToolDeniedByUserError,
   ToolDispatchError,
+  ToolPolicyError,
 } from '../tools/errors.js';
 import type {
   ToolCallPart,
@@ -116,7 +118,12 @@ import {
 import { LedgerDurabilityError, type TurnMoneyPort } from './money-durability.js';
 import type { AuthoredSystemPrompt } from './authored-system-prompt.js';
 import type { NodeStreamEvent } from './node-executor.js';
-import { denialResultText, REPEATED_DENIAL_TEXT } from './denial-text.js';
+import {
+  denialResultText,
+  REPEATED_DENIAL_TEXT,
+  SEARCH_LIMIT_TEXT,
+  PAGE_LIMIT_TEXT,
+} from './denial-text.js';
 import { sessionJsonBytes } from './session-json-bytes.js';
 
 /**
@@ -289,6 +296,10 @@ export interface AgentTurnParams {
   readonly tools?: readonly LlmToolDef[];
   /** Recheck host-owned visibility for provider requests made after the first tool round. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
+  /** Required before handing off a Web call or its result, including rejected calls. */
+  readonly networkRecipientsCurrent?: () => boolean;
+  readonly networkTool?: (id: string) => boolean;
+  readonly isGuidedSearch?: (id: string) => boolean;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /** The ordered fallback plan (primary + fallbacks), providers already resolved to instances. */
   readonly planEntries: readonly FallbackPlanEntry[];
@@ -577,6 +588,7 @@ function codeForToolError(err: ToolDispatchError): { code: ErrorCode; retryable:
     // because they describe opposite facts — nothing happened (another attempt owns the identity) vs
     // something happened and the record is wrong — which matters to a surface choosing what to say, not to
     // the retry decision here.
+    case 'effect_uncertain':
     case 'effect_unrecorded':
     case 'effect_conflict':
       // ADR-0080 §7: another attempt already holds this effect's identity. A refusal, not a fault — and
@@ -1088,11 +1100,27 @@ function throwMappedChainError(
       usage.overflow = { error: mapped, entry };
     throw mapped;
   }
+  // A changed binding can stop key lookup before admission. After dispatch a
+  // later change tells us nothing about delivery of the earlier attempt.
+  const withheld =
+    usage.withheldNetwork ??
+    (usage.modelRequestInvoked
+      ? undefined
+      : networkHandoffFailure(params, request, usage, FallbackChain.isLocalBindingRefusal(error)));
+  if (withheld !== undefined) {
+    throwIfAborted(params.signal);
+    if (error.kind !== 'cancelled') throw withheld;
+  }
   const code = codeForLlmError(error);
   const privateRequest =
     params.privateContext === true ||
     request.messages.some(({ content }) =>
-      content.some((part) => part.type === 'tool_call' && isPrivateContextTool(part.name)),
+      content.some(
+        (part) =>
+          part.type === 'tool_call' &&
+          (isPrivateContextTool(part.name) ||
+            (params.networkRecipientsCurrent !== undefined && isChatWebTool(params, part.name))),
+      ),
     );
   let message = error.message;
   const declined = scopedChargeUncertainty(error)?.refusalStatus;
@@ -1366,7 +1394,65 @@ function jsonBytes(value: unknown): number {
   return bytes;
 }
 
+export const NETWORK_TOOL_UNAVAILABLE = 'This network tool is unavailable.';
+export const NETWORK_RESULT_WITHHELD =
+  'Network request completed. Results withheld from the next model attempt because a destination changed. Earlier attempts may have received them. Check the target and /models. Do not repeat the request.';
+
+function handoffError(completed: boolean): AgentTurnError {
+  return completed
+    ? new AgentTurnError('validation', NETWORK_RESULT_WITHHELD, false)
+    : new AgentTurnError(
+        'tool_denied',
+        'Network request details withheld from the next model attempt because a destination changed. Review /models before continuing.',
+        false,
+      );
+}
+
+function currentRecipients(params: AgentTurnParams): boolean {
+  try {
+    return params.networkRecipientsCurrent?.() === true;
+  } catch {
+    // An unreadable plan cannot authorize another delivery.
+    return false;
+  }
+}
+
+/** Only a request carrying a call or its result needs the live model plan. */
+function networkHandoffFailure(
+  params: AgentTurnParams,
+  request: LlmRequest,
+  usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
+  localBindingRefused = false,
+): AgentTurnError | undefined {
+  if (!params.networkRecipientsCurrent) return undefined;
+  const pending = new Set<string>();
+  let hasWebCall = false;
+  // The wire's isError also covers remote failures. Only the registry can distinguish
+  // a completed attempt from a local refusal in this turn, including across reused IDs.
+  let completed = usage.completedNetworkRequest === true;
+  for (const { role, content } of request.messages) {
+    // Provider call IDs are local to one response. Every result consumes
+    // its pairing, including a refusal. A later response may reuse the ID.
+    if (role === 'assistant') pending.clear();
+    for (const part of content) {
+      if (part.type === 'tool_call' && isChatWebTool(params, part.name)) {
+        hasWebCall = true;
+        pending.add(part.id);
+      }
+      if (part.type === 'tool_result' && pending.delete(part.toolCallId) && !part.isError)
+        completed = true;
+    }
+  }
+  if (!hasWebCall || (!localBindingRefused && currentRecipients(params))) return undefined;
+  return handoffError(completed);
+}
+
+function isChatWebTool(params: AgentTurnParams, name: string): boolean {
+  return name === 'http_request' || name === 'web_search' || params.networkTool?.(name) === true;
+}
+
 function sessionToolHistoryEntry(
+  params: AgentTurnParams,
   id: string,
   resolvedName: string,
   call: ToolCallPart,
@@ -1375,7 +1461,7 @@ function sessionToolHistoryEntry(
   outcome: SessionToolHistoryEntry['result']['outcome'] = result.isError === true ? 'error' : 'ok',
   ask?: SessionAskRecord,
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName);
+  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(params, resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -1406,6 +1492,62 @@ function sessionToolHistoryEntry(
   return parsed.data;
 }
 
+/** ADR-0225: only the host's explicit local counter can return this fixed result.
+ * No argument, target state or host-supplied explanation enters the feedback. */
+function webLimitFeedback(
+  err: ToolDeniedByUserError,
+  toolId: string,
+  params: AgentTurnParams,
+): string | undefined {
+  if (
+    !params.networkRecipientsCurrent ||
+    err.reason !== 'user_rejected' ||
+    err.denialClass !== 'mode'
+  )
+    return undefined;
+  if (err.networkStop === 'page_limit' && toolId === 'http_request') return PAGE_LIMIT_TEXT;
+  if (
+    err.networkStop === 'search_limit' &&
+    (toolId === 'web_search' ||
+      (toolId !== 'http_request' &&
+        params.networkTool?.(toolId) &&
+        params.isGuidedSearch?.(toolId)))
+  )
+    return SEARCH_LIMIT_TEXT;
+  return undefined;
+}
+
+/** Only fixed explanations leave a reviewed network failure. */
+function networkFailureText(code: ErrorCode, toolId: string, err: unknown): string {
+  if (code === 'cancelled') return 'Network request cancelled.';
+  if (code === 'tool_unavailable') return NETWORK_TOOL_UNAVAILABLE;
+  if (code === 'effect_needs_attention')
+    return 'The network request may have taken effect. Check the target before repeating it.';
+  if (
+    toolId === 'http_request' &&
+    err instanceof ToolPolicyError &&
+    err.reason === 'domain_not_allowed'
+  )
+    return 'Site not allowed. Review domains in /permissions. Additions need a restart.';
+  if (code !== 'tool_denied')
+    return 'The network request failed. Check the connection and service before trying again.';
+  if (err instanceof ToolDeniedByUserError) {
+    if (err.reason === 'no_approval_hook')
+      return 'Approval is unavailable. Use an interactive chat to review the request.';
+    switch (err.networkStop) {
+      case 'page_limit':
+        return 'Page limit reached for this turn. Ask again in a new message if needed.';
+      case 'page_access':
+        return 'Site not allowed. Check Read pages in /permissions. New domains need a restart.';
+      case 'search_limit':
+        return 'Search limit reached for this turn. Ask again in a new message if needed.';
+      case 'search_stopped':
+        return 'Search stopped for this turn. Check the previous search before trying again.';
+    }
+  }
+  return 'Network request denied. Review permissions and /models before continuing.';
+}
+
 /**
  * The failure half of one tool dispatch: announce the attempted call with a REDACTED input, then either
  * return the model-correctable `isError` result or throw a classified {@link AgentTurnError}.
@@ -1414,6 +1556,7 @@ function sessionToolHistoryEntry(
  * failure must retain the provider engagement and usage already accumulated before this dispatch.
  */
 function toolFailureMessage(
+  completedNetworkRequest: boolean,
   err: unknown,
   call: ToolCallPart,
   toolId: string,
@@ -1422,7 +1565,7 @@ function toolFailureMessage(
   attemptNumber: number,
   /** The measured span of a dispatch that RAN and threw; `undefined` for a refusal or when nothing was measured. */
   durationMs: number | undefined,
-): LlmMessage {
+): { message: LlmMessage; withholdArguments: boolean } {
   // No registry outcome ⇒ no sanitized payload (resolve / grant / policy / args rejected before dispatch).
   // Announce the attempted call with a REDACTED (empty) input — never the raw model args — then classify.
   // `toolId` is the id the failure is attributed to: a registered tool's, or the fixed `unknown_tool` — never the
@@ -1455,15 +1598,51 @@ function toolFailureMessage(
   if (err instanceof ToolDispatchError && isRecoverableToolError(err, params.limits)) {
     // A refusal a person (or the mode) decided is shown as ONE fixed text per class (ADR-0117 §2), never as the
     // free-form error message; every other recoverable failure keeps its own reason-only message.
-    const text = isPrivateContextTool(toolId)
-      ? isNotesTool(toolId)
-        ? 'The Notes tool request was refused.'
-        : 'The skill tool request was refused.'
-      : err instanceof ToolDeniedByUserError
-        ? deniedResultText(err)
-        : err instanceof ToolCommandStoppedError
-          ? commandStoppedText(err)
-          : err.message;
+    const feedback =
+      err instanceof ToolDeniedByUserError && toolId === call.name
+        ? webLimitFeedback(err, toolId, params)
+        : err instanceof ToolArgsInvalidError &&
+            params.networkRecipientsCurrent &&
+            toolId === 'web_search' &&
+            toolId === call.name &&
+            err.fields.length === 1 &&
+            err.fields[0] === 'maxResults'
+          ? 'Invalid result count. No search was sent. Omit maxResults.'
+          : undefined;
+    if (feedback && !currentRecipients(params)) {
+      throwIfAborted(params.signal);
+      throw handoffError(completedNetworkRequest);
+    }
+    // A malformed Web call may have failed before disclosure. Only a reviewed
+    // user refusal may continue with the original arguments. A local limit
+    // returns a fixed result paired with an empty argument object.
+    if (
+      feedback === undefined &&
+      ((err instanceof ToolDeniedByUserError && err.networkStop !== undefined) ||
+        (params.networkRecipientsCurrent &&
+          isChatWebTool(params, toolId) &&
+          !(
+            err instanceof ToolDeniedByUserError &&
+            err.reason === 'user_rejected' &&
+            err.denialClass === 'user'
+          )))
+    )
+      throw new AgentTurnError(
+        'tool_denied',
+        'The network request could not be reviewed safely. Check the request before continuing.',
+        false,
+      );
+    const text =
+      feedback ??
+      (isPrivateContextTool(toolId)
+        ? isNotesTool(toolId)
+          ? 'The Notes tool request was refused.'
+          : 'The skill tool request was refused.'
+        : err instanceof ToolDeniedByUserError
+          ? deniedResultText(err)
+          : err instanceof ToolCommandStoppedError
+            ? commandStoppedText(err)
+            : err.message);
     emitToolOutcome(params, {
       type: 'agent:tool_result',
       nodeId: params.nodeId,
@@ -1475,8 +1654,11 @@ function toolFailureMessage(
       attemptNumber,
     });
     return {
-      role: 'tool',
-      content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
+      message: {
+        role: 'tool',
+        content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
+      },
+      withholdArguments: feedback !== undefined,
     };
   }
   const { code, retryable } =
@@ -1485,13 +1667,15 @@ function toolFailureMessage(
       : { code: 'internal' as const, retryable: false };
   throw new AgentTurnError(
     code,
-    isPrivateContextTool(toolId)
-      ? isNotesTool(toolId)
-        ? 'The Notes tool request failed.'
-        : 'The skill tool request failed.'
-      : err instanceof Error
-        ? err.message
-        : 'tool dispatch failed',
+    params.networkRecipientsCurrent !== undefined && isChatWebTool(params, toolId)
+      ? networkFailureText(code, toolId, err)
+      : isPrivateContextTool(toolId)
+        ? isNotesTool(toolId)
+          ? 'The Notes tool request failed.'
+          : 'The skill tool request failed.'
+        : err instanceof Error
+          ? err.message
+          : 'tool dispatch failed',
     retryable,
   );
 }
@@ -1653,8 +1837,10 @@ async function dispatchToolCalls(
   /** Invocations the user already declined this turn (ADR-0117 §3) — a repeat is refused without prompting. */
   denied: Set<string>,
   previouslyStopped: number,
+  usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
 ): Promise<{
   messages: LlmMessage[];
+  withheld: ReadonlySet<ToolCallPart>;
   correctable: boolean;
   succeeded: number;
   otherFailures: number;
@@ -1682,6 +1868,7 @@ async function dispatchToolCalls(
   if (params.dispatchContext.readScope !== undefined)
     params.registry.promoteReadScope?.(params.dispatchContext.readScope);
   const results: LlmMessage[] = [];
+  const withheld = new Set<ToolCallPart>();
   /** Media the response's tool calls produced, delivered as ONE message after the loop (`CR-50`). */
   const pending: PendingAttachment[] = [];
   let correctable = false;
@@ -1717,6 +1904,9 @@ async function dispatchToolCalls(
       dispatchStartedAtMs = readElapsedMs(params);
       outcome = await params.registry.dispatch(call, {
         ...params.dispatchContext,
+        ...(params.networkRecipientsCurrent
+          ? { networkRecipientsCurrent: () => currentRecipients(params) }
+          : {}),
         // Prepared/standalone context data cannot grant execution-local lifetime authority.
         hostCallOptions:
           params.retainWork === undefined
@@ -1750,7 +1940,8 @@ async function dispatchToolCalls(
       // Either a model-correctable result to feed back, or a classified throw — see `toolFailureMessage`.
       let failure: LlmMessage;
       try {
-        failure = toolFailureMessage(
+        const refusal = toolFailureMessage(
+          usage.completedNetworkRequest === true,
           err,
           call,
           name,
@@ -1759,6 +1950,8 @@ async function dispatchToolCalls(
           attemptNumber,
           failedDurationMs,
         );
+        failure = refusal.message;
+        if (refusal.withholdArguments) withheld.add(call);
       } catch (fatal) {
         // ADR-0119: a fatal tool failure ends the turn, but the call DID dispatch. Record it before the throw so a
         // retained interrupted turn lists it — `cancelled` ("execution state unknown") for a call in flight when the
@@ -1768,6 +1961,7 @@ async function dispatchToolCalls(
           try {
             history.push(
               unfinishedToolHistoryEntry(
+                params,
                 id,
                 name,
                 call,
@@ -1791,6 +1985,7 @@ async function dispatchToolCalls(
         const recordedPart = part;
         recordDispatchedCallOrThrow(history, () =>
           sessionToolHistoryEntry(
+            params,
             id,
             name,
             call,
@@ -1814,6 +2009,12 @@ async function dispatchToolCalls(
       continue;
     }
     succeeded += 1;
+    if (
+      !outcome.replayed &&
+      params.networkRecipientsCurrent &&
+      isChatWebTool(params, outcome.events.call.toolId)
+    )
+      usage.completedNetworkRequest = true;
     const durationMs = measuredDurationMs(dispatchStartedAtMs, readElapsedMs(params));
     // ADR-0119: the call has run, so it is recorded BEFORE any event is emitted. A sink that throws on the events
     // below must not leave an executed call out of a retained turn's history, which would tell the next request that
@@ -1826,6 +2027,7 @@ async function dispatchToolCalls(
         ? undefined
         : recordDispatchedCall(history, () =>
             sessionToolHistoryEntry(
+              params,
               id,
               outcome.events.call.toolId,
               call,
@@ -1871,7 +2073,7 @@ async function dispatchToolCalls(
   if (attachment !== undefined) {
     results.push(attachment);
   }
-  return { messages: results, correctable, succeeded, otherFailures, stopped };
+  return { messages: results, withheld, correctable, succeeded, otherFailures, stopped };
 }
 
 /**
@@ -1915,12 +2117,13 @@ function recordDispatchedCallOrThrow(
  * is no bounded model-facing result; the pair contract is unchanged.
  */
 function unfinishedToolHistoryEntry(
+  params: AgentTurnParams,
   id: string,
   resolvedName: string,
   call: ToolCallPart,
   outcome: SessionToolHistoryEntry['result']['outcome'],
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName);
+  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(params, resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -2085,9 +2288,8 @@ async function dispatchToolUseTurn(
   slotBase: number,
   history: SessionToolHistoryEntry[],
   denied: Set<string>,
+  usage: Pick<TurnUsageAccumulator, 'completedNetworkRequest'>,
 ): Promise<{ budget: CorrectionBudget; slotBase: number }> {
-  // Append the assistant turn (incl. reasoning — carried for the same-provider replay, ADR-0039).
-  messages.push({ role: 'assistant', content: turnContent });
   const toolCalls = turnContent.filter((p): p is ToolCallPart => p.type === 'tool_call');
   if (toolCalls.length === 0) {
     // A `tool_use` stop with no tool-call parts is a provider protocol anomaly — re-looping would burn up
@@ -2115,6 +2317,7 @@ async function dispatchToolUseTurn(
     history,
     denied,
     budget.stoppedCalls,
+    usage,
   );
   // The budget counts CONSECUTIVE rounds in which nothing ran to a result (ADR-0131). A round where at least
   // one call succeeded made progress, so it resets the count; a long, productive turn is no longer ended by
@@ -2138,7 +2341,15 @@ async function dispatchToolUseTurn(
     if (next > params.limits.maxToolCorrections) throw exhausted();
   }
   if (stoppedRounds > STOPPED_ROUNDS_EXEMPT + params.limits.maxToolCorrections) throw exhausted();
-  messages.push(...dispatched.messages);
+  // Pair by part identity, never by a provider ID that another round can reuse.
+  // Preserve reasoning, order and per-call continuation tokens (ADR-0039/0090).
+  const content =
+    dispatched.withheld.size === 0
+      ? turnContent
+      : turnContent.map((part) =>
+          part.type === 'tool_call' && dispatched.withheld.has(part) ? { ...part, args: {} } : part,
+        );
+  messages.push({ role: 'assistant', content }, ...dispatched.messages);
   // The base advances by THIS response's call count, so the next round's slots continue rather than restart.
   return {
     budget: { corrections: next, stoppedRounds, stoppedCalls },
@@ -2451,6 +2662,10 @@ interface TurnUsageAccumulator {
   attemptFailure?: { readonly error: unknown };
   /** Exact escape from this turn's current pre-attempt budget/money boundary. */
   preAttemptFailure?: { readonly error: unknown };
+  /** Turn-local display fact. Contains no call IDs or network content. */
+  completedNetworkRequest?: true;
+  withheldNetwork?: AgentTurnError;
+  modelRequestInvoked?: boolean;
   /** Exact failed official provider attempt, independent of earlier engagement in this turn. */
   overflowAttempt?: {
     readonly error: LlmError;
@@ -2593,6 +2808,11 @@ async function driveAgentTurn(
     // the next entry's streamed tokens would be mis-attributed to a provider that never ran.
     if (record.outcome === 'skipped') return;
     const lateReceipt = record.receiptFinal === true;
+    // A native adapter may decline a binding after request admission.
+    // Only this attempt's dispatch evidence can establish possible delivery.
+    if (!lateReceipt && params.networkRecipientsCurrent)
+      usage.modelRequestInvoked =
+        record.providerInvoked === true || record.deliveryUncertain === true;
     if (!lateReceipt && record.deliveryUncertain === true) usage.deliveryUncertain = true;
     const receipt =
       lateReceipt && record.preAttemptInfo !== undefined
@@ -2629,7 +2849,12 @@ async function driveAgentTurn(
     const disposition: UsageDisposition | undefined = !record.providerInvoked
       ? {
           kind: 'not_invoked',
-          reason: record.error?.kind === 'cancelled' ? 'cancelled' : 'credentials',
+          reason:
+            record.error?.kind === 'cancelled'
+              ? 'cancelled'
+              : usage.withheldNetwork !== undefined
+                ? 'admission_refused'
+                : 'credentials',
         }
       : officialRefusal
         ? { kind: 'official_refusal', reason: 'pre_content_refusal' }
@@ -2868,7 +3093,25 @@ async function driveAgentTurn(
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
-    ...(catalogDraft === undefined && params.captureToolAdvertisement === undefined
+    ...(params.networkRecipientsCurrent === undefined
+      ? {}
+      : {
+          // Each retry and fallback resolves credentials again after the
+          // asynchronous spend and usage gates. Reset admission per attempt.
+          admitCredentials: (operation) => {
+            // A refresh is still part of the failed attempt. Its dispatch
+            // evidence must survive a refusal to refresh the credentials.
+            if (operation === 'lookup') usage.modelRequestInvoked = false;
+            const withheld =
+              usage.withheldNetwork ?? networkHandoffFailure(params, round.request, usage);
+            if (withheld !== undefined && !usage.modelRequestInvoked)
+              usage.withheldNetwork = withheld;
+            return withheld === undefined;
+          },
+        }),
+    ...(catalogDraft === undefined &&
+    params.captureToolAdvertisement === undefined &&
+    params.networkRecipientsCurrent === undefined
       ? {}
       : {
           admitRequest: (request: LlmRequest) => {
@@ -2886,9 +3129,23 @@ async function driveAgentTurn(
                 );
               }
             }
-            if (request.tools === undefined) return true;
-            const advertise = params.captureToolAdvertisement?.();
-            return advertise === undefined || request.tools.every(({ name }) => advertise(name));
+            const withheld = networkHandoffFailure(params, request, usage);
+            if (withheld !== undefined) {
+              usage.withheldNetwork = withheld;
+              throw new LlmProviderError(
+                makeLlmError({
+                  provider: primary.provider.id,
+                  kind: 'bad_request',
+                  code: 'network_recipient_changed',
+                  message: withheld.message,
+                }),
+              );
+            }
+            if (request.tools !== undefined) {
+              const advertise = params.captureToolAdvertisement?.();
+              if (advertise && !request.tools.every(({ name }) => advertise(name))) return false;
+            }
+            return true;
           },
         }),
     ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
@@ -3164,6 +3421,13 @@ async function driveAgentTurn(
       // call may have produced nothing yet (ADR-0082 §4).
       const turnCommitted = toolTurn > 0;
       const request = round.request;
+      usage.modelRequestInvoked = false;
+      // Key resolution can itself refuse a changed binding, before native admission.
+      const withheld = networkHandoffFailure(params, request, usage);
+      if (withheld !== undefined) {
+        throwIfAborted(params.signal);
+        throw withheld;
+      }
       const turn = await (toolTurn === 0
         ? streamOneTurn(chain, request, params, () => activeModel, usage)
         : streamOneTurn(chain, request, params, () => activeModel, usage, turnCommitted).catch(
@@ -3244,6 +3508,7 @@ async function driveAgentTurn(
         slotBase,
         toolHistory,
         deniedInvocations,
+        usage,
       ));
     }
   } catch (error) {

@@ -25,11 +25,14 @@ const SOURCE_LABEL_CHARS = 256;
  * embedding that does not know) simply marks nothing and names no file.
  */
 export interface BoundAgentFacts {
+  /** The current mode's ordinary turn filter, after host wiring. */
+  readonly advertise?: ((id: string) => boolean) | undefined;
   /**
    * The tool ids the session actually OFFERS the model: the declared grant after the host narrowed it to what it wires
    * (`BuiltChatSession.wiredTools`). Absent ⇒ the host did not say, so no tool is marked.
    */
   readonly wiredTools?: readonly string[] | undefined;
+  readonly networkTool?: ((id: string) => boolean) | undefined;
   /**
    * The label of the file the definition was read from, relative to the working directory (`BuiltChatSession.agentSourceLabel`); absent for the
    * built-in agent and for a definition held in memory (a `/clear` or `/models` rebind, a resumed session).
@@ -38,7 +41,7 @@ export interface BoundAgentFacts {
 }
 
 /**
- * Which of the declared tools the host does not wire. `unwired[i]` answers for `detail.tools[i]` (the shown names, in the definition's order);
+ * Which of the declared tools the host and current mode omit. `unwired[i]` answers for `detail.tools[i]` (the shown names, in the definition's order);
  * `declared` counts every declared tool, shown or cut, and `offered` how many of those the session offers.
  */
 export interface ToolOffer {
@@ -72,6 +75,7 @@ export interface BoundAgentView {
   readonly toolOffer: ToolOffer | undefined;
   /** Conditional runtime capability, including older built-in snapshots. */
   readonly textPerspectivesAvailable?: true;
+  readonly runtimeNetwork?: { readonly tools: readonly string[]; readonly more: number };
   /** The catalog-relative label of the file the agent was read from, sanitized and bounded; `undefined` when there is no file to name. */
   readonly sourceLabel: string | undefined;
 }
@@ -97,13 +101,23 @@ export function boundAgentView(
   sessionEffort: ReasoningEffort | undefined,
   facts: BoundAgentFacts = {},
 ): BoundAgentView {
+  const wired = facts.advertise ? facts.wiredTools?.filter(facts.advertise) : facts.wiredTools;
+  const network = facts.networkTool ? wired?.filter(facts.networkTool) : undefined;
   return {
+    ...(network?.length
+      ? {
+          runtimeNetwork: {
+            tools: network.slice(0, AGENT_TOOLS_MAX).map((id) => scrubbedBounded(id)),
+            more: Math.max(0, network.length - AGENT_TOOLS_MAX),
+          },
+        }
+      : {}),
     id: scrubbedBounded(agent.id),
     name: agent.name === undefined ? undefined : scrubbedBounded(agent.name),
     builtIn: isBuiltInChatAgent(agent),
     detail: agentDetailOf(agent),
     sessionEffort,
-    toolOffer: facts.wiredTools === undefined ? undefined : toolOfferOf(agent, facts.wiredTools),
+    toolOffer: wired === undefined ? undefined : toolOfferOf(agent, wired),
     ...(facts.wiredTools?.includes('text_perspectives') === true
       ? { textPerspectivesAvailable: true as const }
       : {}),

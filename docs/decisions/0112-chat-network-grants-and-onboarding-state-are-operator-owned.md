@@ -210,3 +210,7 @@ contracts and the nineteen-increment Wave 3 plan. Earlier proposal wording above
 records the review stage; approval is complete. Implementation, independent
 review gates and canonical promotion remain staged in that plan. Acceptance
 does not claim shipping behaviour, an actual release or production custody setup.
+
+## MVP-7 amendment — 2026-12-13
+
+[ADR-0217](0217-bind-chat-network-access-to-the-reviewed-request.md) limits newly usable authored HTTP to interactive Ask and Accept Edits. Profile qualification remains separate.

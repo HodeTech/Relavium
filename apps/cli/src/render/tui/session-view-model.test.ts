@@ -3,6 +3,7 @@ import { contextWindowForModel } from '@relavium/llm';
 import type { ErrorCode, SessionStopReason } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
+import { entryLines } from './chat-projection.js';
 import {
   appendUserMessage,
   approvalClosed,
@@ -12,6 +13,7 @@ import {
   MAX_LIVE_TOOL_CALLS,
   MAX_WARNINGS,
   reduceSessionEvent,
+  reduceToolLiveEvent,
   type SessionViewState,
   FULLSCREEN_TRANSCRIPT_BOUND,
   INLINE_TRANSCRIPT_BOUND,
@@ -328,6 +330,41 @@ describe('session-view-model', () => {
       { toolId: 'find_files', count: 1 },
     ]);
   });
+
+  it.each(['search', 'page'] as const)(
+    'explains a spent correction budget after a skipped %s',
+    (kind) => {
+      const e = events();
+      let state = reduceAll([e.started(), e.turnStarted()]);
+      const call = { callId: 'extra', toolId: kind === 'search' ? 'web_search' : 'http_request' };
+      state = reduceToolLiveEvent(state, { ...call, phase: 'started' });
+      state = reduceToolLiveEvent(state, {
+        ...call,
+        phase: 'completed',
+        outcome: 'denied',
+        networkNotSent: true,
+        networkLimit: kind,
+      });
+      state = reduceSessionEvent(
+        state,
+        e.turnCompleted({
+          error: {
+            code: 'tool_failed',
+            message: 'agent exceeded the 0-round tool-correction budget',
+          },
+        }),
+      );
+      const entry = state.transcript.at(-1);
+      if (entry?.role !== 'assistant') throw new Error('Missing turn summary');
+      expect(entry.summary?.failedTools).toBeUndefined();
+      const rendered = entryLines(entry)
+        .map((r) => r.text)
+        .join(' ');
+      expect(rendered).toContain(kind === 'search' ? 'Search limit reached' : 'Page limit reached');
+      expect(rendered).toContain('/details');
+      expect(rendered).not.toMatch(/path|workspace|MCP server/u);
+    },
+  );
 
   it('records no failed tools for a turn where every call succeeded', () => {
     const e = events();
