@@ -95,6 +95,14 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
 - Responses maps text, function-call arguments and item identities from typed
   SSE events. Process one terminal outcome. A single bare `[DONE]` marker
   may follow the terminal receipt. A marker alone cannot confirm usage.
+  Compare the supplied message and function item IDs in full, including
+  colon-delimited suffixes used in [Meta Responses](https://dev.meta.ai/docs/protocols/responses).
+  A completed envelope cannot authorize an explicitly unfinished call or
+  one with conflicting error or incomplete metadata.
+  The [Meta Responses endpoint](https://dev.meta.ai/docs/tool-calling)
+  accepts only automatic selection. Omit the selector, remove tools for
+  `none` or offer just the named function. Check required and named calls
+  against the completed result. A missing call fails without a second send.
   A reasoning item can omit its summary or send null. Cached input and
   reasoning output are subsets of the corresponding token totals.
   Only fixed protocol diagnostics can reach chat. Keep response bodies,
@@ -127,7 +135,14 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
 - Normalize bounded reasons `invalid_key`, `permission_denied`,
   `model_unavailable`, `feature_unsupported`, `terms_required`,
   `quota_exhausted`, `rate_limited`, `overloaded`, `network`,
-  `protocol_invalid` or `outcome_unknown`. Backoff requires existing
+  `route_request_rejected`, `protocol_invalid` or `outcome_unknown`.
+  For HTTP 400, 409, 413 and 422, report the status through fixed local
+  wording. For invalid Responses events, show at most a known field category.
+  At the xAI API endpoint, a 400 with the recognized invalid-key
+  envelope maps to `invalid_key`. Read at most 4 KiB for classification,
+  keep the HTTP status and leave any unresolved charge open.
+  Never display provider error bodies, item IDs or parser issue text.
+  Backoff requires existing
   retry authority and time. Limit `Retry-After` to the remaining deadline.
   Definitive auth, quota, terms and validation failures return a repair.
   An unconfirmed potentially billed outcome prevents automatic repeat

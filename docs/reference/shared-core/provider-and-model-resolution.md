@@ -699,8 +699,8 @@ aggregates can enforce the input limit without inferring a cache split. Invalid,
 contradictory and interrupted evidence stays uncertain. A complete usage receipt
 is required for metered settlement.
 
-For a reviewed route, a 401, 402, 403 or 404 identifies a refusal and
-guides recovery. The status alone cannot establish whether the service
+For a reviewed route, HTTP 400, 401, 402, 403, 404, 409, 413 and 422
+identify a refusal and guide recovery. The status alone cannot establish whether the service
 charged a dispatched request. Retain unresolved exposure and keep a
 consumed single-use grant closed. A proven pre-dispatch failure releases
 the reservation. See [receipt review](../cli/chat-session.md) before

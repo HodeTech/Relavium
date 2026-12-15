@@ -14,6 +14,36 @@ cover missing reasoning summaries, an optional trailing end marker, token
 subsets, contradictory receipts and interrupted streams. These fixtures
 cannot identify the exact bytes of an earlier live request.
 
+Two review rounds exercised account changes before and during a call,
+withdrawals on a retained route, timeouts during synchronous checks,
+reconnection, model origin after clearing a chat and ambiguous verdicts.
+Further checks covered Muse Ember 1.1 at maximum effort and Grok 4.7 at
+high effort. An unfinished function call or changed message ID must never
+release a tool. A rejected HTTP request carries a fixed diagnostic in both
+chat renderers, including when a spending reservation remains open.
+The [dispatch test](../../../../apps/cli/src/engine/signed-catalog/catalog-install.test.ts)
+admits all four historical OpenRouter models and excludes the two additions
+when the earlier signed catalog is selected.
+
+### Live protocol checks (2026-12-16)
+
+The operator authorized two synthetic requests per provider with at most
+128 requested output tokens each. These checks used the approved connections
+without sending project content or retaining response bodies.
+
+- Muse Ember 1.1 at maximum effort returned a completed stream with a
+  colon-delimited reasoning item ID and a trailing end marker. The prior
+  parser rejected that ID. The sanitized fixture reproduces the observed
+  counts of 462 input tokens, zero cached and 84 output including 73
+  reasoning tokens. A separate forced named choice returned HTTP 400.
+  [Meta documents automatic choice only](https://dev.meta.ai/docs/tool-calling).
+  The corrected tool selection path was exercised offline.
+- Both Grok 4.7 requests returned HTTP 400. The second response explicitly
+  rejected the saved API key. The parser now recognizes that bounded
+  authentication response and gives the user key repair guidance without
+  echoing server text. Successful generation on that account remains
+  unverified. [High effort is supported](https://docs.grok.com/developers/model-capabilities/text/reasoning).
+
 [Catalog PR #8](https://github.com/HodeTech/relavium-catalog/pull/8) adds
 two OpenRouter models to the candidate. The packaged list now has 138
 deployments. Signed generation 1/3 retains its reviewed 136. The client
