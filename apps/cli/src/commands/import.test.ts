@@ -75,6 +75,22 @@ describe('importCommand (2.J)', () => {
     expect(existsSync(join(cwd, '.relavium', 'workflows', 'code-review.relavium.yaml'))).toBe(true);
   });
 
+  it('refuses a workflow with a pattern and default before importing it', () => {
+    const path = seed(
+      'incoming.yaml',
+      WORKFLOW.replace(
+        '  nodes:',
+        `  inputs:
+    - { name: a, type: string, default: aaa, validation: { pattern: "(a+)+" } }
+  nodes:`,
+      ),
+    );
+    expect(() => importCommand({ path, force: false }, deps().d)).toThrow(/supply the value/);
+    expect(existsSync(join(cwd, '.relavium', 'workflows', 'code-review.relavium.yaml'))).toBe(
+      false,
+    );
+  });
+
   it('warns value-free on imported metadata and defaults while preserving JSON stdout and the file', () => {
     const literal = 'sk-importedSyntheticCredential123456789';
     const base = parseWorkflow(WORKFLOW);

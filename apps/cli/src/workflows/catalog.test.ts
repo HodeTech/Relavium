@@ -124,6 +124,31 @@ describe('discoverCatalog', () => {
     expect(broken?.error).toBeTruthy();
   });
 
+  it('reports a pattern/default pair without losing a usable neighbouring workflow', () => {
+    write('workflows', 'hello.relavium.yaml', VALID_WORKFLOW);
+    write(
+      'workflows',
+      'bad.relavium.yaml',
+      VALID_WORKFLOW.replace(
+        '  nodes:',
+        `  inputs:
+    - { name: a, type: string, default: aaa, validation: { pattern: "(a+)+" } }
+  nodes:`,
+      ),
+    );
+    const entries = discoverCatalog({
+      projectConfigDir: configDir,
+      cwd: proj,
+      homeDir: home,
+      kind: 'workflows',
+    });
+    expect(entries.map(({ slug, valid }) => [slug, valid])).toEqual([
+      ['bad', false],
+      ['hello', true],
+    ]);
+    expect(entries[0]?.error).toContain('supply the value');
+  });
+
   it('parses agents (no tags) under the agents kind', () => {
     write('agents', 'summarizer.agent.yaml', VALID_AGENT);
 

@@ -16,6 +16,7 @@
  */
 
 import {
+  inputDefaultConflict,
   isReferenceableInputName,
   violatesDeclaredType,
   violatesInputContract,
@@ -157,6 +158,10 @@ function admitOne(
   supplied: Readonly<Record<string, unknown>>,
   mode: InputAdmissionMode,
 ): AdmissionOutcome {
+  if (mode === 'admit') {
+    const conflict = inputDefaultConflict(input);
+    if (conflict !== undefined) return { kind: 'issue', message: conflict };
+  }
   let provided: unknown;
   try {
     provided = Object.hasOwn(supplied, input.name) ? supplied[input.name] : undefined;
