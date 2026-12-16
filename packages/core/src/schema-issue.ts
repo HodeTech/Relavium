@@ -28,6 +28,8 @@ export function schemaIssueReason(issue: ZodIssue): string {
       return `invalid value — expected one of: ${issue.options.map(String).join(', ')}`;
     case 'invalid_union_discriminator':
       return `expected one of: ${issue.options.map(String).join(', ')}`;
+    case 'not_finite':
+      return 'expected a finite number';
     case 'invalid_string':
     case 'too_small':
     case 'too_big':

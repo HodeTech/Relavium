@@ -152,6 +152,19 @@ describe('collectReferences', () => {
 describe('parseWorkflow — malformed (each fails with a field-named, secret-free error)', () => {
   const doc = (workflowBody: string): string => `schema_version: '1.0'\nworkflow:\n${workflowBody}`;
 
+  it.each(['min: -.inf', 'max: .inf'])(
+    'explains a non-finite bound (%s) without its value',
+    (bound) => {
+      const err = expectValidationError(
+        doc(`  id: w
+  inputs: [{ name: n, type: number, validation: { ${bound} } }]
+  nodes: [{ id: x, type: input }]
+  edges: []`),
+      );
+      expect(err.issues[0]?.message).toBe('expected a finite number');
+    },
+  );
+
   it('names the node + field when a required field is missing', () => {
     const err = expectValidationError(
       doc(`  id: w\n  nodes:\n    - id: summarize\n      type: agent\n  edges: []`),
