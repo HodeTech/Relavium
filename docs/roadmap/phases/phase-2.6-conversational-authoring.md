@@ -395,9 +395,8 @@ step's central change — had **zero test coverage** at any layer. All folded, e
   a usage-capture gap in the seam, filed against **2.6.Q** (ADR-0070 §3) as its
   [usage-capture item](#26q--dynamic-model-catalog-enrichment-modelsdev-per-model-capability-matrix--pricing-long-tail---p1p5-landed-pr-76-2026-07-26-p6-and-the-settings--models-toggle-open).
 - **Cross-turn tool-call memory** — a "the reseat forgets tool calls" report turned out to be an *engine* property,
-  not a reseat one: tool pairs never cross **any** turn boundary (ADR-0062 §6). Deferred behind a default-off toggle,
-  but **three already-live bugs gate it** (no pre-egress context-window check; overflow is a fatal, non-retryable
-  `bad_request`; the budget gate prices only output tokens) — see [deferred-tasks-history.md](../deferred-tasks-history.md#cross-turn-tool-call-memory-as-a-default-off-toggle-26c-spin-off-2026-07-12) (superseded by ADR-0095 and ADR-0096).
+  not a reseat one: tool pairs never cross **any** turn boundary (ADR-0062 §6). The measurement and recovery prerequisite has landed.
+  [CR-70](../deferred-tasks-parked.md#phase-265-deferrals--cr-93-and-cr-95-long-half-recorded-2026-09-06-cr-70-cr-94-remainder-and-the-in-turn-overflow-continuation-recorded-2026-09-14-the-errored-or-aborted-turn-residual-the-pre-upgrade-free-page-bytes-and-the-estimators-calibration-recorded-2026-09-18) still requires observing recovery after v0.2.0 and a surface that needs cross-turn tool-call memory.
 - **The CLI e2e suite migrates the developer's real `~/.relavium/history.db`** — verified, and it is what let a
   broken migration reach real data while staying invisible to CI. Tracked in [deferred-tasks-history.md](../deferred-tasks-history.md#the-cli-e2e-suite-opens-and-migrates-the-developers-real-relaviumhistorydb-26c-spin-off-2026-07-13) (done 2026-07-13).
 

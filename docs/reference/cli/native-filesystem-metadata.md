@@ -320,9 +320,9 @@ the index child. Keep the previous index namespace protected as described below.
 Reuse that one captured boundary through lazy root creation and publication;
 protecting only payload identities does not protect the ownership evidence.
 
-Bound the inventory to 128 records (a scan accepts every nonce count the entry
-bound holds, 384, see the allocation lock below), each at most 16 KiB, and a recovery pass to 128
-records/2 MiB of record data, eight immediate children per stage and no
+Refuse a new allocation at 128 distinct nonces. Recovery can visit all entries
+in a bounded scan (up to 384 non-lock entries, 16 KiB per record and 2 MiB
+of record data in total). Allow eight immediate children per stage and no
 recursive descent. Check cancellation/yield and a two-second cooperative scan
 budget between OS operations, except the explicitly bounded cleanup completion
 section below; retain/join an actual native producer that has
