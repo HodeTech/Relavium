@@ -585,7 +585,13 @@ function safe(text: string): string {
   const cleaned = clean(text);
   // Keep a literal escape distinguishable from an actual separator. Neither
   // clipping nor display escaping changes the argv used for approval or launch.
-  const escapeSlashes = /[\u2028\u2029]|\\u202[89]/.test(cleaned.normalize('NFKC'));
+  // Home folds compatibility characters and omits invisible characters.
+  // Keep the unmodified field for rendering, testing both readings for
+  // a literal escape before inserting any of our own.
+  const normalized = cleaned.normalize('NFKC');
+  const escapeSlashes =
+    /[\u2028\u2029]|\\u202[89]/.test(normalized) ||
+    /\\u202[89]/.test(normalized.replace(INVISIBLE_CHARS, ''));
   let shown = '';
   for (const point of cleaned) {
     const visible =

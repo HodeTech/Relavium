@@ -449,6 +449,8 @@ describe('what the prompt is given (ADR-0084 §7)', () => {
             '\u001b[2Jwiped',
             '\u202edrowssap',
             'x'.repeat(198) + '\u2029tail',
+            'a\\u20\u00ad28b',
+            'a\\u20\ufe0f28b',
             'a＼u２０２８b',
             'a\u2028b\u2029c',
             'a\\u2028b\\u2029c',
@@ -470,7 +472,7 @@ describe('what the prompt is given (ADR-0084 §7)', () => {
     if (!subject) throw new Error('missing consent');
     expect(subject.args).toContain('x'.repeat(198) + '…');
     const rows = consentCardText(subject).details;
-    expect(rows).toContain('argument    a\\\\u2028b');
+    expect(rows.filter((row) => row === 'argument    a\\\\u2028b')).toHaveLength(3);
     expect(rows).toContain('argument    a\\u2028b\\u2029c');
     expect(subject?.args.slice(-2)).toEqual(['a\\u2028b\\u2029c', 'a\\\\u2028b\\\\u2029c']);
     const rendered = JSON.stringify(subject);
