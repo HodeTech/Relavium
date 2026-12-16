@@ -1390,8 +1390,20 @@ const REDACTED = '[redacted]';
  * (over-masking is the safe direction: the in-process copy and the full card keep the real text for the person).
  */
 function scrubbedCommandLine(target: PolicyTarget, quoted: string): string {
-  const argv = target.argv ?? [target.command ?? ''];
-  const elementwise = redactSecretShapedText(quoteCommandLine(argv.map(redactSecretShapedText)));
+  return commandMaskPolicy(target.argv ?? [target.command ?? ''], quoted).display;
+}
+
+/** The same fallback decision and original joined spans for the event and the host's review. */
+export function commandMaskPolicy(
+  argv: readonly string[],
+  quoted = quoteCommandLine(argv),
+): {
+  readonly display: string;
+  readonly hideArguments: boolean;
+  readonly joinedSpans: ReturnType<typeof secretShapedRanges>;
+} {
+  const quotedElements = quoteCommandLine(argv.map(redactSecretShapedText));
+  const elementwise = redactSecretShapedText(quotedElements);
   const scrubbedQuoted = redactSecretShapedText(quoted);
   const masks = (text: string): number => text.split(REDACTED).length - 1;
   const candidate = masks(scrubbedQuoted) > masks(elementwise) ? scrubbedQuoted : elementwise;
@@ -1399,18 +1411,33 @@ function scrubbedCommandLine(target: PolicyTarget, quoted: string): string {
     argv.length > 1
       ? quoteCommandLine([redactSecretShapedText(argv[0] ?? ''), REDACTED])
       : candidate;
-  if (masks(redactSecretShapedText(argv.join(' '))) > masks(candidate)) return fallback;
+  const joined = argv.join(' ');
+  const joinedSpans = secretShapedRanges(joined);
   // Counting masks does not say WHICH text is masked: a secret split over two arguments (`api_key:` then `'S3cr3t'`) gives the joined
   // line one mask and the candidate one, on a different argument. So the joined line's masks are also located, and an argument one of
   // them touches that the element-by-element scrub left as it was (neither the label nor the bare value is a secret on its own)
   // falls back too. Only ever adds a mask: the fallback is the same output the count comparison already chooses.
-  return joinedMasksLeaveAnArgument(argv) ? fallback : candidate;
+  const hideArguments =
+    argv.length > 1 &&
+    (masks(redactSecretShapedText(joined)) > masks(candidate) ||
+      joinedMasksLeaveAnArgument(argv, joinedSpans));
+  const display = hideArguments ? fallback : candidate;
+  // Quoting alone can also make the candidate exactly the all-arguments mask.
+  return {
+    display,
+    hideArguments:
+      hideArguments ||
+      (argv.length > 1 && display === fallback && display !== quoted) ||
+      (display === elementwise && elementwise !== quotedElements && elementwise !== scrubbedQuoted),
+    joinedSpans,
+  };
 }
 
 /** Whether a mask of the joined line touches an argument that scrubbing that argument alone changes nothing in. */
-function joinedMasksLeaveAnArgument(argv: readonly string[]): boolean {
-  const joined = argv.join(' ');
-  const ranges = secretShapedRanges(joined);
+function joinedMasksLeaveAnArgument(
+  argv: readonly string[],
+  ranges: ReturnType<typeof secretShapedRanges>,
+): boolean {
   if (ranges.length === 0) return false;
   let start = 0;
   for (const element of argv) {
@@ -1427,7 +1454,7 @@ function joinedMasksLeaveAnArgument(argv: readonly string[]): boolean {
  * command (the `/permissions` sheet lists the commands approved for the session). Pure; the one scrub, exported rather than copied.
  */
 export function scrubbedCommandDisplay(argv: readonly string[]): string {
-  return scrubbedCommandLine({ command: argv[0] ?? '', argv }, quoteCommandLine(argv));
+  return commandMaskPolicy(argv).display;
 }
 
 /** The DISPLAY copy: {@link rawPreviewFor}'s field selection with every string scrubbed. */

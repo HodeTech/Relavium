@@ -1,4 +1,5 @@
-import { secretShapedRanges, type ToolPreview } from '@relavium/core';
+import { commandMaskPolicy, secretShapedRanges, type ToolPreview } from '@relavium/core';
+import { quoteCommandLine } from '@relavium/shared';
 import { untrustedSecretMaskRanges } from '../sanitize.js';
 import { isNarrowEmojiBase, isWidthRiskCodePoint } from './screen-text.js';
 import { BLANK_DISPLAY_CODE_POINTS, displayWidth, isPrepend } from './viewport.js';
@@ -267,26 +268,39 @@ function titleHidesArguments(title: TextAnalysis, args: readonly TextAnalysis[])
  * arguments (`password=` then the value); its spans are mapped back onto the arguments they cover. Only the unnamed fields are
  * arguments: a named one (a result summary) is not part of the line.
  */
-function analyseArguments(fields: ToolPreview['fields']): TextAnalysis[] {
-  const argumentIndexes = fields.flatMap((item, index) => (item.name === '' ? [index] : []));
-  const joined = argumentIndexes.map((index) => fields[index]?.value ?? '').join(' ');
-  const joinedSpans = secretShapedRanges(joined);
-  const split = new Map<number, SourceSpan[]>();
-  let offset = 0;
-  for (const index of argumentIndexes) {
-    const length = fields[index]?.value.length ?? 0;
-    const here: SourceSpan[] = [];
-    for (const span of joinedSpans) {
-      const start = Math.max(span.start, offset),
-        end = Math.min(span.end, offset + length);
-      if (start < end) here.push({ start: start - offset, end: end - offset });
+function analyseArguments(
+  fields: ToolPreview['fields'],
+  policy: ReturnType<typeof commandMaskPolicy>,
+): TextAnalysis[] {
+  const { joinedSpans, hideArguments } = policy;
+  // A multi-word value may first acquire a mask when quoted after its label.
+  // A token rewritten by quoting has no one-to-one offsets, so hide that token whole.
+  const argv = fields.filter((item) => item.name === '').map((item) => item.value);
+  const quotedSpans = hideArguments ? [] : secretShapedRanges(quoteCommandLine(argv));
+  let argument = 0,
+    joinedOffset = 0,
+    quotedOffset = 0;
+  return fields.map((item) => {
+    const { value } = item;
+    const analysis = analyseText(value, true);
+    if (item.name !== '') return analysis;
+    const quoted = quoteCommandLine([value]);
+    const extra: SourceSpan[] = [];
+    const whole = { start: 0, end: value.length };
+    if (hideArguments && argument > 0 && value.length > 0) extra.push(whole);
+    for (const range of joinedSpans) {
+      const start = Math.max(0, range.start - joinedOffset);
+      const end = Math.min(value.length, range.end - joinedOffset);
+      if (start < end) extra.push({ start, end });
     }
-    split.set(index, here);
-    offset += length + 1;
-  }
-  return fields.map((item, index) => {
-    const analysis = analyseText(item.value, true);
-    const extra = split.get(index) ?? [];
+    for (const range of quotedSpans) {
+      const start = Math.max(0, range.start - quotedOffset);
+      const end = Math.min(quoted.length, range.end - quotedOffset);
+      if (start < end && value.length > 0) extra.push(quoted === value ? { start, end } : whole);
+    }
+    ++argument;
+    joinedOffset += value.length + 1;
+    quotedOffset += quoted.length + 1;
     return extra.length === 0
       ? analysis
       : { ...analysis, spans: unionRanges(analysis.spans, extra) };
@@ -354,7 +368,10 @@ function buildReviewDocument(
     lines: ReviewSourceLine[] = [],
     masks: ReviewMask[] = [];
   // A command's arguments are analysed first: the title is masked as a whole when its scan hides less than they do.
-  const values = command ? analyseArguments(preview.fields) : [];
+  const policy = command
+    ? commandMaskPolicy(preview.fields.filter((item) => item.name === '').map((item) => item.value))
+    : undefined;
+  const values = policy === undefined ? [] : analyseArguments(preview.fields, policy);
   const add = (text: string, side?: DiffSide, known?: TextAnalysis): number => {
     const field = fields.length;
     const analysis =
@@ -384,12 +401,18 @@ function buildReviewDocument(
   };
   if (preview.target !== undefined) {
     // Only the unnamed fields are a command's arguments: a named one (a result summary) is not in the quoted line.
-    const title = command
-      ? analyseTitle(
-          preview.target,
-          values.filter((_, index) => preview.fields[index]?.name === ''),
-        )
-      : undefined;
+    const title =
+      policy?.hideArguments && preview.target.length > 0
+        ? {
+            ...analyseText(preview.target, true),
+            spans: [{ start: 0, end: preview.target.length }],
+          }
+        : command
+          ? analyseTitle(
+              preview.target,
+              values.filter((_, index) => preview.fields[index]?.name === ''),
+            )
+          : undefined;
     fieldLines(add(preview.target, undefined, title), 'target');
   }
   preview.fields.forEach((item, index) => {

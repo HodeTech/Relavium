@@ -290,7 +290,10 @@ can also apply in `auto`. The card shows the repository allowlist as standing in
   two scrubbers do not recognize the same shapes (`password=…`, `--api_key=…`, `secret=…`), and what the event hides the card, its
   masked copy (`c`) and `/details` hide too. A secret split from its key across two arguments is masked in each; where the engine
   cannot locate a span in the text it read, the whole argument is masked; and the quoted title line is masked whole when quoting
-  (`'` becomes `'"'"'`) could hide a secret from a scan of the title alone. On a command card **every** masked span must be
+  (`'` becomes `'"'"'`) could hide a secret from a scan of the title alone. The review uses the event's `commandMaskPolicy`.
+  It maps masks from the joined and quoted lines to the argument rows, hiding the touched argument
+  whole if quoting changed its offsets. When the event falls back to hiding all arguments,
+  the card hides the title and every argument after the program. On a command card **every** masked span must be
   revealed and displayed before an approving answer counts (a file card requires only the flagged ones), because a masked
   argument is exactly where a command could hide what it does. Control characters, line separators and invisible code points
   show as visible escapes (`<U+001B>`), never as terminal controls.
