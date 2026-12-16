@@ -694,8 +694,9 @@ When a split resembles a scheme (`u:p://tail@host`) or the password begins with
 two slashes (`postgres://app://tail@host`), the scan includes one more segment.
 The scan masks an intact inner `user:password` even when a diagnostic rule
 does not recognize the inner scheme. The journal refuses that ambiguity.
-Only the last two separators before an `@` can
-reach it, so dense sequences skip earlier misses.
+Before skipping to the last two separators before an `@`, the scan checks
+whether a slash in a password precedes another `://`. If the credential
+boundary is unclear, it hides the entire diagnostic and refuses replay.
 It masks through the last applicable `@`, keeping the host and any subsequent path, query
 or fragment. This includes `postgres://app:/pw@db` and `https://user:pa,ss@host`. It preserves
 a numeric port followed by a path (`host:8080/a@b`), a dotted authority or `localhost` after

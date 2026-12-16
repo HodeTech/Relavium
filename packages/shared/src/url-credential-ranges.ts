@@ -13,9 +13,49 @@ interface Span {
 
 type PublicContact = (prefix: string, query: number) => boolean;
 
+// A dotted authority followed by a path can contain public contacts.
+// Bound the host probe even on many MiB of dotted input.
+function hasPublicHost(prefix: string, authority: number): boolean {
+  return (
+    authority >= 0 &&
+    prefix.length - authority <= 261 &&
+    /^(?:[a-z\d-]+(?:\.[a-z\d-]+)+\.?|localhost)(?::\d{1,5})?$/i.test(prefix.slice(authority + 1))
+  );
+}
+
+// A slash inside a password can precede more :// fragments. Inspect each
+// interval once before the ordinary scan skips to the two nearest separators.
+// The final @ also covers passwords containing an earlier @.
+function splitBeforeScheme(text: string): boolean {
+  for (const [token] of text.matchAll(/:\/\/[^\s"'}\]]*/g)) {
+    const last = token.lastIndexOf('://', token.lastIndexOf('@'));
+    for (let separator = 0; separator < last; ) {
+      const start = separator + 3;
+      separator = token.indexOf('://', start);
+      const part = token.slice(start, separator);
+      // Keep separate links in a list or an explicit HTTP path.
+      if (/[,;|][a-z][\w+.-]*$|\/https?$/i.test(part)) continue;
+      const colon = part.indexOf(':');
+      if (colon < 0 || /[/?#]/.test(part.slice(0, colon))) continue;
+      const slash = part.indexOf('/');
+      // The first slash may itself belong to an intermediate ://.
+      if (slash < 0 && separator === last) continue;
+      const prefix = slash < 0 ? part : part.slice(0, slash);
+      if (hasPublicHost(prefix, prefix.lastIndexOf('@'))) continue;
+      const password = prefix.slice(colon + 1);
+      if (slash >= 0 && /^\d+$/.test(password) && Number(password) <= 65535) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 function scan(text: string, publicContact: PublicContact): Span[] {
   const spans: Span[] = [];
-  if (!text.includes('://')) return spans;
+  const first = text.indexOf('://');
+  if (first < 0) return spans;
+  if (text.includes('://', first + 3) && splitBeforeScheme(text))
+    return [{ start: 0, end: text.length, ambiguous: true, overlaps: true }];
   // Search for the literal separator first. A pattern starting with a
   // letter would retry a 32-character suffix at every byte of long prose.
   const scheme = /:\/\//g;
@@ -25,7 +65,7 @@ function scan(text: string, publicContact: PublicContact): Span[] {
   while (scheme.exec(text) !== null) {
     const start = scheme.lastIndex;
     const end = start - 3;
-    // Only the two nearest separators can reach an @. On dense misses
+    // Only the two nearest separators can yield an ordinary span. On dense misses
     // skip directly to the earlier of them. Each backward search stops
     // by the current separator and runs only once per new @.
     if (nextAt < start) {
@@ -71,15 +111,8 @@ function scan(text: string, publicContact: PublicContact): Span[] {
     if (tail < 0 && !commaUser) continue;
     const split = commaUser && (tail < 0 || firstAt < colon + 1 + tail) ? colon : colon + 1 + tail;
     const prefix = token.slice(0, split);
-    // A dotted authority followed by a path can contain public contacts.
-    // Bound the host probe even on many MiB of dotted input.
     const authority = prefix.lastIndexOf('@');
-    if (
-      authority >= 0 &&
-      prefix.length - authority <= 261 &&
-      /^(?:[a-z\d-]+(?:\.[a-z\d-]+)+\.?|localhost)(?::\d{1,5})?$/i.test(prefix.slice(authority + 1))
-    )
-      continue;
+    if (hasPublicHost(prefix, authority)) continue;
     // After a split password, keep the host, path and query (including
     // contacts in them). Inside the same segment the last @ wins.
     const after = token.indexOf('@', split + 1);

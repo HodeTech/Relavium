@@ -42,9 +42,9 @@ managed inference remain outside scope.
 
 ## How a connection reaches a model
 
-A source review followed `/connect` through the terminal, server, credential
-store, provider-specific code and tests at revision
-`55249ec4a438ef9068bec9a360c69081f3dd6c3c` (2026-12-16). The findings here
+The review traced `/connect` through the terminal, server, credential store,
+provider-specific code and tests in OpenCode (`anomalyco/opencode`) at
+[revision `55249ec4a438ef9068bec9a360c69081f3dd6c3c`](https://github.com/anomalyco/opencode/commit/55249ec4a438ef9068bec9a360c69081f3dd6c3c) (2026-12-16). The findings here
 describe that implementation. Its integrations and approvals do not transfer
 to Relavium. The provider documents below govern what to pursue.
 
@@ -56,7 +56,7 @@ to Relavium. The provider documents below govern what to pursue.
 | Build the picker | A provider can filter a baseline against the account list, derive routes from advertised endpoints, use a curated subset, or ask a local program for models. Switching connections triggers re-evaluation. | Record how each list was obtained and what an omission means. A cached label can help browsing without authorizing a request. |
 | Send and settle | Provider code also changes request fields, transport, tool representation, limits, retry rules and the displayed cost. Some subscription paths remove API rates. | Represent the billing basis independently. Erasing a rate cannot prove a zero charge. |
 
-**Source locations at that revision.** Paths in the first two rows start at
+**Source locations relative to the OpenCode repository root.** Paths in the first two rows start at
 `packages/`. The remaining rows start at `packages/core/src/`.
 
 | Behavior | Where to inspect |

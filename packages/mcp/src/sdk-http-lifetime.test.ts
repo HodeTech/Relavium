@@ -170,6 +170,78 @@ describe('SDK output contracts (ADR-0238)', () => {
     }
   });
 
+  it('blocks calls after a partial validator rebuild until successful rediscovery', async () => {
+    const read = {
+      name: 'read',
+      inputSchema: { type: 'object' },
+      outputSchema: { type: 'object', properties: { count: { type: 'number' } } },
+    };
+    const refused = {
+      ...read,
+      name: 'refused',
+      outputSchema: { type: 'object', properties: { value: { type: 'string', pattern: 'x' } } },
+    };
+    let rejectListing = false;
+    let calls = 0;
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list') {
+        const tools = rejectListing ? [{ ...read, name: 'first' }, refused, read] : [read];
+        return Promise.resolve(jsonReply(message.id, { tools }));
+      }
+      calls++;
+      return Promise.resolve(
+        jsonReply(message.id, { ...textResult, structuredContent: { count: 'bad' } }),
+      );
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await connection.listTools();
+      rejectListing = true;
+      await expect(connection.listTools()).rejects.toThrow(/MCP discovery stopped/);
+      await expect(connection.callTool('read', {})).rejects.toThrow(/discovery/i);
+      await expect(connection.callTool('first', {})).rejects.toThrow(/discovery/i);
+      expect(calls).toBe(0);
+      rejectListing = false;
+      await connection.listTools();
+      await expect(connection.callTool('read', {})).rejects.toThrow(/structured|schema/i);
+      expect(calls).toBe(1);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('blocks calls during a refresh and discards results that crossed it', async () => {
+    const started = deferred<string | number>();
+    const reply = deferred<Response>();
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list')
+        return Promise.resolve(jsonReply(message.id, { tools: [] }));
+      started.resolve(message.id);
+      return reply.promise;
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await connection.listTools();
+      const call = connection.callTool('read', {});
+      const id = await started.promise;
+      const refresh = connection.listTools();
+      await expect(connection.callTool('read', {})).rejects.toThrow(/discovery/i);
+      await refresh;
+      reply.resolve(jsonReply(id, textResult));
+      await expect(call).rejects.toThrow(/check the outcome/i);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it('retains structural validation for ordinary field names', async () => {
     const connection = await openWithOutput({
       type: 'object',

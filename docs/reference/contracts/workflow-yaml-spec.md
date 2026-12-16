@@ -172,7 +172,7 @@ declared type. A `required` input with a `default` is satisfied by that default.
 **A `default` is validated against its own `validation` block at parse** — an authored default that violates
 its own rules fails when the workflow is read, not the first time someone omits that input.
 
-**A default and a pattern cannot appear on the same input**, even with `max_length`. Catalog discovery must never run a project-supplied pattern on a project-supplied default. Supply the input at run time or replace the pattern with a suitable `format` or `enum`. A historical snapshot keeps both fields without executing that match. Resume uses recorded inputs ([ADR-0236](../../decisions/0236-keep-authored-defaults-out-of-pattern-matching.md)).
+**A default and a pattern cannot appear on the same input**, even with `max_length`. Catalog discovery must never run a project-supplied pattern on a project-supplied default. Remove `default` before supplying the value at run time, or replace the pattern with a suitable `format` or `enum`. A historical snapshot keeps both fields without executing that match. Resume uses recorded inputs ([ADR-0236](../../decisions/0236-keep-authored-defaults-out-of-pattern-matching.md)).
 
 **A `secret` input may not declare a `default`.** Such a value is written verbatim into the durable workflow
 snapshot, which nothing masks.

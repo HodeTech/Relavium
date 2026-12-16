@@ -491,6 +491,9 @@ class SdkConnection implements McpConnection {
   readonly #owner: SdkTransportOwner;
   readonly #childPid: number | undefined;
   readonly #stdio: boolean;
+  // The SDK clears and rebuilds a shared validator cache in place. Overlapping
+  // walks share a failure until a fresh walk succeeds on its own.
+  #discovery = { pending: 0, failed: false };
 
   constructor(
     serverId: string,
@@ -551,13 +554,23 @@ class SdkConnection implements McpConnection {
 
   async discoverTools(signal?: AbortSignalLike): Promise<McpToolListing> {
     const window = openWindow(MCP_DEADLINES.discoveryMs, requestNow);
-    return withOutputContracts(this.#serverId, () =>
-      collectAllTools((cursor) =>
-        this.#request('discovery', window, signal, (options) =>
-          this.#client.listTools(cursor === undefined ? undefined : { cursor }, options),
+    if (!this.#discovery.pending) this.#discovery = { pending: 0, failed: false };
+    const discovery = this.#discovery;
+    discovery.pending++;
+    try {
+      return await withOutputContracts(this.#serverId, () =>
+        collectAllTools((cursor) =>
+          this.#request('discovery', window, signal, (options) =>
+            this.#client.listTools(cursor === undefined ? undefined : { cursor }, options),
+          ),
         ),
-      ),
-    );
+      );
+    } catch (error) {
+      discovery.failed = true;
+      throw error;
+    } finally {
+      discovery.pending--;
+    }
   }
 
   async callTool(
@@ -566,6 +579,9 @@ class SdkConnection implements McpConnection {
     signal?: AbortSignalLike,
     callOptions?: McpNetworkCallOptions,
   ): Promise<McpToolResult> {
+    const discovery = this.#discovery;
+    if (discovery.pending || discovery.failed)
+      throw new McpError('MCP tool discovery must finish successfully before calling a tool.');
     const window = openWindow(MCP_DEADLINES.callMs, requestNow);
     const result = await this.#request(
       'call',
@@ -580,6 +596,12 @@ class SdkConnection implements McpConnection {
           }),
       callOptions,
     );
+    // Validation happens after the response arrives. The tool may already
+    // have acted, so never silently retry a call that crossed a refresh.
+    if (discovery !== this.#discovery)
+      throw new McpError(
+        'MCP discovery changed during the call. Check the outcome before retrying.',
+      );
     return shapeToolResult(result);
   }
 

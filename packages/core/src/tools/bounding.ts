@@ -585,9 +585,14 @@ function addPasswordMasks(
   // host. Keep this contextual reading alongside, never instead of, prior.
   const extended = secretRanges(text, summary, extra);
   const merged = replaceRanges(text, [...prior, ...extended]);
-  // A prior key mask can extend past the newly recognized username and
-  // swallow the public host. Retain it for display, never for replay.
-  if (journal && replaceRanges(text, extended) !== merged) return undefined;
+  // Both readings must agree outside the extra userinfo. A key in either
+  // reading can otherwise swallow a public host or path needed for replay.
+  if (
+    journal &&
+    (replaceRanges(text, extended) !== merged ||
+      replaceRanges(text, [...prior, ...extra]) !== merged)
+  )
+    return undefined;
   if (redactSecretShapedOnce(merged, summary) !== merged || passwordMasks(merged, summary).length)
     return undefined;
   return merged;

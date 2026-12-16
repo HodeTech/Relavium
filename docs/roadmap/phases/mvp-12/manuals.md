@@ -18,7 +18,7 @@ The [English](../../../usermanuals/en/README.md) and [Turkish](../../../usermanu
 
 > Before sharing logs with technical support, check them for personal information and secrets.
 
-> Günlük dosyalarını teknik ekiple paylaşmadan önce kişisel bilgi, parola veya API anahtarı içerip içermediklerini kontrol edin.
+> Günlük dosyalarını teknik ekiple paylaşmadan önce kişisel bilgi ya da parola, API anahtarı, özel anahtar veya erişim belirteci gibi gizli bilgiler içerip içermediklerini kontrol edin.
 
 - [ ] Update `getting-started/settings.md`, `reference/commands.md`, `reference/privacy.md`, `reference/troubleshooting.md` and `reference/automation.md` in both languages. Cross-check `workflows/runs.md` for any suggestion that run logs are suitable for support. Align links, labels and defaults with the implemented [CLI reference](../../../reference/cli/README.md).
 - [ ] Complete the [shared checks](#checks-for-both-updates). Save the bilingual source links, site preview results and reviewer evidence under 10.6d. Resolve discrepancies before closing the feature.

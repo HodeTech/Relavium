@@ -12,7 +12,7 @@ The planning checks below establish a starting point. No proposed feature has pa
 4. **Make evidence reproducible.** Use fixed clocks, IDs, inputs and service scripts. Capture sanitized terminal rows, cell attributes, focus, selected identity, logical anchor, input owner, changes to local state, model invocation count, process starts, approvals and receiver counts. Keep a volatile comparator for the exact synthetic payload. Retain only lengths, booleans, safe IDs and comparison outcomes. Never save user prompts, responses, private paths, credentials, real project data or query logs.
 5. **Record the baseline before changing expectations.** Name a failing observation, smallest reproduction, expected product effect and owning unit. Include a contrary example that must continue working. A wrong premise needs a passing counterexample and a decision about the residual UX issue. A stale snapshot alone cannot justify a change in access.
 6. **Set the first implementation boundary.** Land one fixture for a dim decision key, one for draft or queue loss, one for scrolling during a card and one for an unanswered parked text gate. Add the paired write fixture from [4A](recovery.md). Change the affected owner and its regression together. Keep unrelated suites green. Rebaseline visible text only after key, focus, timing and authority assertions pass.
-7. **Baseline the support journey.** Recheck [the dated inventory and focused tests](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence) on the integrated revision. Compare a successful fallback, a failed child with a successful parent, a skipped and failed sweep, an unavailable store and an observable fatal failure. Record current behaviour without a recorder. Repeat with recording Off, On and failing. Keep two projects and concurrent CLI invocations under the same disposable home.
+7. **Baseline the support journey.** Recheck [the dated inventory and focused tests](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence) on the integrated revision. Compare a successful fallback, a failed child with a successful parent, a skipped and failed sweep, an unavailable store and an observable fatal failure. Record current behaviour without a recorder. Keep two projects and concurrent CLI invocations under the same disposable home.
 
 ### Planning checks on 2026-12-14
 
@@ -139,6 +139,8 @@ a cancellation at each step. Use a clean fixture for each failure. Mark
 a path dependent on a [proposed decision](../mvp-12.md#readiness-on-2026-12-16)
 as held until decided. Do not replace a missing end-to-end check with
 component tests.
+
+**Recording comparison.** After units 10.6a and 10.6b implement the recording path, repeat [Unit 0, step 7](#unit-0--capture-before-changing-behaviour) with recording Off, On and failing. Compare each outcome with the baseline, keeping the same two projects and concurrent CLI invocations.
 
 **Integrated support journey.** Run Q18 → Q19 with a retained draft. Start a second command in another project during the window. Save the first incident, trigger a failed write and stop. Reopen while Off. Have a support reviewer identify the failing layer and any delivery uncertainty from the selected file alone. Check that the second project's event is absent. Repeat with normal shutdown and a truncated tail. Verify recovery never repeats the operation. Link the [feature checks](diagnose-mode.md#acceptance-checklist) and [documentation evidence](manuals.md).
 

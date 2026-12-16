@@ -12,6 +12,9 @@ Reading a project catalog parses workflows before the operator chooses one. A re
 
 Amend ADR-0083 §§3–4 for **newly authored** workflows. Refuse an input declaring both `default` and `validation.pattern`, even with a length bound. Report the problem at the default without echoing either value. Keep syntax checks and all other admissible default checks. The author can supply the value at run time or replace the pattern with a suitable format or finite enumeration.
 
+> Amended 2026-12-16: To keep the pattern, remove `default` before supplying the value at run time.
+> A run-time value alone cannot resolve the conflict. To keep the default, replace the pattern with a suitable `format` or `enum`.
+
 A frozen workflow may still carry both fields. Preserve the fields and validate pattern syntax and the other default constraints without matching the default. Resume continues to verify recorded input types and identity, and never fills a missing recorded value. Fresh engine admission also refuses the pair, even when a caller supplies an explicit value or passes a historical document directly. Explicit run inputs still use ADR-0083’s length-first, full-match semantics.
 
 Deferring the same match until run creation would make a default unreliable. A heuristic regex filter gives no execution bound. A new regex dialect or a separate worker would change compatibility and deployment across all surfaces for a discovery-time issue.

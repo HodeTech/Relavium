@@ -12,6 +12,11 @@ import {
 describe('additive userinfo masks (ADR-0237)', () => {
   it.each([
     'https://user:pa,Canary881@db.example/path',
+    'https://u:pa/123://456://Canary881@host',
+    'https://u:pa://part/123://Canary881@host',
+    'https://u:pa@ss/123://456://Canary881@host',
+    'https://u:pa/part://Canary881@host',
+    'https://u:pa/123:\n//456://Canary881@host',
     'https://u:p://token:Sec1@Canary881',
     'https://u:http://x-access-key:p@ss://Canary881@db.example',
     'pg://token:Tango9QRx://tail,Canary881@host.example/a?x=b@d.com',
@@ -79,8 +84,9 @@ describe('additive userinfo masks (ADR-0237)', () => {
       const display = redactSecretShapedText(input);
       const journal = projectSecretShapedValue(input);
       expect(display).not.toMatch(/Other936q|Tango9QRx|Zebra16dx|Canary881|Outer673x/);
-      if (/[\n\t]/.test(separator))
-        expect(journal).toEqual({ value: '[redacted]', settled: false });
+      // The comma ends the prior key value. Only the extended reading
+      // hides the public path. A slash already belongs to both readings.
+      if (separator !== '/') expect(journal).toEqual({ value: '[redacted]', settled: false });
       else expect(journal.value).toBe(display);
     }
   });
@@ -94,11 +100,28 @@ describe('additive userinfo masks (ADR-0237)', () => {
     }
     for (const text of [
       'https://host:8080/a@b',
+      'https://host:8080/a/123://b@c',
+      'https://public.example,https://next.example,https://c@d.example',
       'https://a:b/https://c@d.example',
       'https://host.example?next=a:b/c@d',
     ]) {
       expect(read(text)).toEqual({ value: text, settled: true });
     }
+  });
+
+  it('refuses a password key whose extended mask consumes a public destination', () => {
+    for (const path of ['/one', '/two']) {
+      const url = 'https://u:token=synthetic,tail@service.invalid' + path;
+      expect(redactSecretShapedText(url)).toBe('https://[redacted]');
+      expect(projectSecretShapedValue(url)).toEqual({ value: '[redacted]', settled: false });
+    }
+  });
+
+  it('refuses replay and masks a slash password with repeated scheme separators', () => {
+    const url = 'https://u:pa/123://456://ss@host';
+    for (const mask of [redactSecretShapedText, scrubSecrets])
+      expect(mask(url)).not.toMatch(/pa|123|456|ss/);
+    expect(projectSecretShapedValue(url).settled).toBe(false);
   });
 
   it('preserves distinct public paths and refuses ambiguous journal identities', () => {

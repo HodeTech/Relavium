@@ -1773,8 +1773,10 @@ surface ships. CR-95's long continuation and the exact-capacity residual remain 
 
 [Closed findings](deferred-tasks-history.md#phase-265-w3-residuals-pr-86-merged-2026-08-30--december-sweep) · See the [durable-event test](deferred-tasks-history.md#resource-limits-and-output) and [reference corrections](deferred-tasks-history.md#reference-corrections).
 
-The PR #86 review returned 18 findings; an independent verification round reproduced or refuted each. Seven
-were fixed before the merge. **These ten went in open**; the first was a blocker and is now closed by W8/PR #92. The original findings are recorded here with the
+The PR #86 review returned 18 findings. An independent verification round reproduced or refuted each. Seven
+were fixed before the merge. **Ten were open at merge.** W8/PR #92 closed the blocker where
+[an un-pulled stream dropped the terminal event](deferred-tasks-history.md#phase-265-w3-residuals-pr-86-merged-2026-08-30--december-sweep).
+The `whenDrained()` finding remains open. The original findings are recorded here with the
 severity, the trigger and the product claim each narrows, per exit criterion 2.
 
 - [~] **`whenDrained()` does not atomically reserve the slot it grants.** *Medium.* Several producers each get

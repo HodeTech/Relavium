@@ -586,12 +586,12 @@ an empty or placeholder port, a numeric prefix before a comma, an additional `@`
 a nested scheme, a query, fragment or backslash before the split, or a mask
 crossing a line or tab makes the identity unsettled. Port checks include composed
 expansions such as `8$PORT`, `$env:PORT`, `9%PORT%` and `!PORT!`.
-The same applies when retaining a prior mask
-would erase more than the additional username-aware reading.
-This includes a short host that could be part of a split password (`u:p@ss/word@host`). Refusal precedes
-prepare, so distinct public paths cannot replay under that ambiguous mask. Text a rule reads as part of a credential's value — such as the host, path and query a
-password-position key's value runs through — is that credential's, so calls that differ only there
-share a projection, as recognized credentials always do. A projection that has not settled after
+Outside the additional userinfo, the prior and username-aware readings must agree.
+If either hides a host or path visible to the other, the journal refuses the call before
+prepare. This covers a short host that could be part of a split password (`u:p@ss/word@host`)
+and a password-position key that only one reading extends past a comma through the host.
+When both readings include that text in the credential, calls that differ only there
+share a projection. A projection that has not settled after
 three passes becomes the constant `[redacted]` in diagnostics, but it never becomes a journal
 identity: the registry refuses such a tiered call with `ToolArgsInvalidError` before its prepare
 ([tool registry](tool-registry.md#resolution--the-dispatch-lifecycle)), so two different calls
