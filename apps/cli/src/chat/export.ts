@@ -236,17 +236,15 @@ function planProjectExport(opts: ExportToProjectOptions): ProjectExportPlan {
   if (!WORKFLOW_ID_GRAMMAR.test(base)) {
     throw new CliError('cli_internal', 'the export produced an unusable workflow id');
   }
-  // The catalog scan comes first: it also refuses a workflows directory that resolves outside the project, which
-  // the own-export rewrite must not write into either.
-  const taken =
-    opts.projectConfigDir === undefined
-      ? new Set<string>()
-      : takenWorkflowIds(opts.projectConfigDir, opts.cwd, opts.homeDir);
   // The canonical directory the writes go through.
   const realDir = dirname(
     confineToProjectConfig(root, join(dir, `${base}.relavium.yaml`), relative(opts.cwd, dir))
       .writeTarget,
   );
+  const taken =
+    opts.projectConfigDir === undefined
+      ? new Set<string>()
+      : takenWorkflowIds(opts.projectConfigDir, opts.cwd, opts.homeDir);
   return { root, dir, realDir, scaffold, loaded, base, candidates, taken };
 }
 

@@ -103,15 +103,22 @@ export function confineToProjectConfig(
   target: string,
   displayDirectory: string,
 ): ConfinedTarget {
+  // The marker can itself be a link. Pin it strictly below the real project
+  // before using it as the authority for a catalog child (including a missing child).
+  const project = canonicalProjectPath(dirname(projectConfigDir));
   const root = canonicalProjectPath(projectConfigDir);
   const directory = canonicalProjectPath(dirname(target));
-  if (root === undefined || directory === undefined) {
+  if (project === undefined || root === undefined || directory === undefined) {
     throw new CliError(
       'invalid_invocation',
       'The target directory could not be resolved safely. Check directory access and symbolic links, then retry.',
     );
   }
-  if (!isWithinFsRoot(root, directory)) {
+  if (
+    relative(project, root) === '' ||
+    !isWithinFsRoot(project, root) ||
+    !isWithinFsRoot(root, directory)
+  ) {
     throw new CliError(
       'invalid_invocation',
       `The target directory is a link that leaves the project: ${displayDirectory}.`,
