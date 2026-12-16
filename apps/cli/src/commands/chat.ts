@@ -4683,13 +4683,10 @@ export function createChatLineHandler(
           // `/export` asks first (ADR-0148 §10, OD-10): where the scaffold would go, worked out and not written, then this session's own
           // `/export` write at the answer, the file named project-relative and a fault in the product's words. Nothing reaches the transcript.
           export: {
-            prepare: () => {
-              const { target, overwrites } = prepareSessionExport(projectExport());
-              return { target, overwrites };
-            },
-            commit: () => {
+            prepare: () => prepareSessionExport(projectExport()),
+            commit: (shown) => {
               const options = projectExport();
-              return { target: exportedTarget(options, exportSessionToProject(options)) };
+              return { target: exportedTarget(options, exportSessionToProject(options, shown)) };
             },
             failure: (cause) => toUserFacing(faultToShow(cause)).message,
             review: SESSION_EXPORT_REVIEW_SENTENCE,

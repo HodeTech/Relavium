@@ -1,5 +1,6 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   ADMISSION_CEILINGS,
@@ -14,6 +15,7 @@ import type { AgentSessionRecord, SessionMessage } from '@relavium/shared';
 
 import { confineToProjectConfig, isWindowsDeviceName } from '../authoring/authoring.js';
 import { CliError } from '../process/errors.js';
+import { canonicalProjectPath } from '../config/paths.js';
 import { assertProjectArtifactPath, resolveProjectDirectory } from '../config/project-directory.js';
 import {
   mkdirForStorage,
@@ -151,14 +153,32 @@ const WORKFLOW_ID_GRAMMAR = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
  * pin needs `openat` and `renameat`, which Node lacks (see `forced-write.ts`). The path the result and the labels name stays the
  * project's own spelling.
  */
-export function exportSessionToProject(opts: ExportToProjectOptions): ExportResult {
-  const { dir, realDir, scaffold, loaded, candidates, taken, base } = planProjectExport(opts);
-  // The guard that holds the writes to the canonical directory.
-  const guard = pinnedDirectoryGuard(realDir);
+export function exportSessionToProject(
+  opts: ExportToProjectOptions,
+  shown?: ExportView,
+): ExportResult {
+  const plan = planProjectExport(opts);
+  const { dir, realDir, scaffold, loaded, taken, base } = plan;
+  // A typed, immediate export can try the next free id. An answered popup
+  // can write only the reviewed id and only with the reviewed disposition.
+  const ticket = shown === undefined ? undefined : reviewedWrites.get(shown);
+  if (shown !== undefined) {
+    reviewedWrites.delete(shown);
+    if (!ticket || !isDeepStrictEqual(ticket, reviewWrite(plan, opts.sessionId)))
+      throw changedExport();
+  }
+  const candidates = ticket ? [ticket.workflowId] : plan.candidates;
+  const pinned = pinnedDirectoryGuard(realDir);
+  const guard = () => {
+    pinned();
+    if (ticket) checkDirectories(ticket, plan);
+  };
+  guard();
   for (const id of candidates) {
     const path = join(dir, `${id}.relavium.yaml`);
     const real = join(realDir, `${id}.relavium.yaml`);
     const own = ownExport(real, opts.sessionId);
+    if (ticket && !isDeepStrictEqual(ticket.identity, own?.identity)) throw changedExport();
     if (own === undefined) continue;
     const definition = withWorkflowId(scaffold, id);
     assertProjectArtifactPath(path, opts.homeDir);
@@ -170,11 +190,15 @@ export function exportSessionToProject(opts: ExportToProjectOptions): ExportResu
     } catch (err) {
       // Changed since it was recognized: no longer known to be ours, so it stays and the export moves on. Its id
       // is in `taken`, so the next loop never writes there either.
-      if (err instanceof StorageTargetChangedError) continue;
+      if (err instanceof StorageTargetChangedError) {
+        if (ticket) throw changedExport();
+        continue;
+      }
       throw storageBoundaryError(err);
     }
     return exportResult(path, definition, loaded);
   }
+  if (ticket?.identity) throw changedExport();
   for (const id of candidates) {
     if (taken.has(id) || isWindowsDeviceName(id)) continue;
     const path = join(dir, `${id}.relavium.yaml`);
@@ -186,6 +210,7 @@ export function exportSessionToProject(opts: ExportToProjectOptions): ExportResu
       return exportResult(path, definition, loaded);
     }
   }
+  if (ticket) throw changedExport();
   throw noFreeWorkflowId(base);
 }
 
@@ -282,19 +307,73 @@ function occupied(path: string): boolean {
  * unknown session, no free id). A preview is evidence of the disk at the moment it was taken, so a caller that writes later asks again.
  */
 export function prepareSessionExport(opts: ExportToProjectOptions): SessionExportPreview {
-  const { root, dir, realDir, candidates, taken, base } = planProjectExport(opts);
-  const preview = (id: string, overwrites: boolean): SessionExportPreview => ({
-    target: projectRelativeOf(root, join(dir, `${id}.relavium.yaml`)),
-    workflowId: id,
-    overwrites,
-  });
-  for (const id of candidates) {
-    if (ownExport(join(realDir, `${id}.relavium.yaml`), opts.sessionId) !== undefined)
-      return preview(id, true);
+  const plan = planProjectExport(opts);
+  const ticket = reviewWrite(plan, opts.sessionId);
+  const { workflowId, identity } = ticket;
+  const shown = {
+    target: projectRelativeOf(plan.root, join(plan.dir, `${workflowId}.relavium.yaml`)),
+    workflowId,
+    overwrites: identity !== undefined,
+  };
+  reviewedWrites.set(shown, ticket);
+  return shown;
+}
+
+type ExportView = Pick<SessionExportPreview, 'target' | 'overwrites'>;
+
+// Keep paths, inode numbers and the file digest private. The popup hands the
+// exact view it displayed back at commit. A copied view carries no authority.
+const reviewedWrites = new WeakMap<ExportView, ReturnType<typeof reviewWrite>>();
+
+function changedExport(): CliError {
+  return new CliError(
+    'invalid_invocation',
+    'The export destination changed. Run /export again to review it.',
+  );
+}
+
+function directoryStamp(path: string) {
+  const real = canonicalProjectPath(path);
+  if (real === undefined) throw changedExport();
+  try {
+    const stat = statSync(real, { bigint: true, throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) throw changedExport();
+    return { real, dev: stat?.dev, ino: stat?.ino };
+  } catch {
+    throw changedExport();
   }
-  for (const id of candidates) {
-    if (taken.has(id) || isWindowsDeviceName(id)) continue;
-    if (!occupied(join(realDir, `${id}.relavium.yaml`))) return preview(id, false);
+}
+
+function stampDirectories(plan: ProjectExportPlan) {
+  const paths = [dirname(plan.root), plan.root, plan.dir].map(directoryStamp);
+  if (paths[2]?.real !== plan.realDir) throw changedExport();
+  return paths;
+}
+
+function checkDirectories(ticket: ReturnType<typeof reviewWrite>, plan: ProjectExportPlan): void {
+  const now = stampDirectories(plan);
+  // The write itself may create a missing marker or workflows directory.
+  if (
+    ticket.directories.some(
+      (stamp, index) =>
+        stamp.real !== now[index]?.real ||
+        (stamp.ino !== undefined && !isDeepStrictEqual(stamp, now[index])),
+    )
+  )
+    throw changedExport();
+}
+
+function reviewWrite(plan: ProjectExportPlan, sessionId: string) {
+  const { realDir, candidates, taken, base } = plan;
+  const directories = stampDirectories(plan);
+  for (const workflowId of candidates) {
+    const own = ownExport(join(realDir, `${workflowId}.relavium.yaml`), sessionId);
+    if (own) return { workflowId, sessionId, directories, identity: own.identity };
+  }
+  for (const workflowId of candidates) {
+    if (taken.has(workflowId) || isWindowsDeviceName(workflowId)) continue;
+    if (!occupied(join(realDir, `${workflowId}.relavium.yaml`)))
+      return { workflowId, sessionId, directories, identity: undefined };
   }
   throw noFreeWorkflowId(base);
 }

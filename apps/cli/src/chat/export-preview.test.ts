@@ -5,7 +5,16 @@
  * nothing itself, and names the file relative to the project's root wherever the chat was opened. The review notice the plain chat prints is
  * pinned byte for byte, and the popup's sentence is the same words.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -19,6 +28,7 @@ import {
 import { AgentSchema, type AgentSessionRecord, type SessionMessage } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { findProjectConfigDir } from '../config/paths.js';
 import { isCliError } from '../process/errors.js';
 import {
   exportedTarget,
@@ -112,6 +122,63 @@ afterEach(() => {
   client.sqlite.close();
   rmSync(cwd, { recursive: true, force: true });
   rmSync(homeDir, { recursive: true, force: true });
+});
+
+describe('only the export shown to the user may be committed', () => {
+  for (const rewrite of [false, true]) {
+    it.each(['ancestor', 'alias', 'directory'])(
+      `refuses a changed %s even for an identical relative path (overwrite ` +
+        String(rewrite) +
+        ')',
+      (change) => {
+        if (change === 'alias' && process.platform === 'win32') return;
+        const child = join(cwd, 'child');
+        const alias = join(cwd, 'selection');
+        const at = change === 'alias' ? alias : child;
+        const marker = join(child, '.relavium');
+        mkdirSync(join(marker, 'workflows'), { recursive: true });
+        if (change === 'alias') symlinkSync(child, alias);
+        const live = () => ({
+          ...options('s1', at),
+          projectConfigDir: findProjectConfigDir(at, homeDir),
+        });
+        if (rewrite) {
+          exportSessionToProject(live());
+          exportSessionToProject(options());
+        }
+        const shown = prepareSessionExport(live());
+        expect(shown.overwrites).toBe(rewrite);
+        if (change === 'ancestor') renameSync(marker, join(child, 'moved'));
+        if (change === 'alias') {
+          unlinkSync(alias);
+          symlinkSync(cwd, alias);
+        }
+        if (change === 'directory') {
+          renameSync(join(marker, 'workflows'), join(child, 'moved'));
+          mkdirSync(join(marker, 'workflows'));
+          if (rewrite) exportSessionToProject(live());
+        }
+        const now = prepareSessionExport(live());
+        expect(now).toEqual(shown);
+        expect(() => exportSessionToProject(live(), shown)).toThrow(/changed/);
+        expect(exportSessionToProject(live(), now).path).toContain('my-session.relavium.yaml');
+      },
+    );
+  }
+
+  it('never falls through to an unreviewed suffix or overwrite after confirmation', () => {
+    const shown = prepareSessionExport(options());
+    const path = join(workflows(), 'my-session.relavium.yaml');
+    writeFileSync(path, 'occupied');
+    expect(() => exportSessionToProject(options(), shown)).toThrow(/changed/);
+    expect(readdirSync(workflows())).toEqual(['my-session.relavium.yaml']);
+    unlinkSync(path);
+    exportSessionToProject(options());
+    const rewrite = prepareSessionExport(options());
+    renameSync(path, join(cwd, 'earlier'));
+    exportSessionToProject(options());
+    expect(() => exportSessionToProject(options(), rewrite)).toThrow(/changed/);
+  });
 });
 
 describe('the preview names the file the write then goes to, and writes nothing', () => {
