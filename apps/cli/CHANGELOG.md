@@ -17,6 +17,14 @@ D59 still blocks publication.
 
 ### Added
 
+- [PR #108](https://github.com/HodeTech/Relavium/pull/108) adds
+  [manual signed setup updates](../../docs/reference/shared-core/signed-model-catalog.md#current-stable-scope).
+  Generation 1/4 covers 138 deployments. Use a current development build and
+  review changed connections again. Local prices still apply.
+- Auto can use the selected chat model for a separate, isolated review.
+  Check the recipient and availability in `/permissions` or `/doctor`.
+  A review can incur charges. A changed account or a withdrawn route
+  returns the decision to you.
 - In the standard development build, Home and standalone chat can
   [read public pages and search](../../docs/reference/cli/chat-session.md#interactive-web-access)
   on demand. Ask, Plan and Accept Edits review each built-in request.
@@ -89,6 +97,12 @@ D59 still blocks publication.
   the result contains very little text.
 
 ### Fixed
+
+- Standalone chat keeps the selected project connection. Model changes
+  preserve reviewer limits and clear the previous recipient's message window.
+- Chat distinguishes rejected requests from uncertain outcomes, including
+  queued turns. Agent and activity views flag incomplete costs. Meta tool
+  calls and token totals now use the corresponding Responses receipt.
 
 - Account-free search keeps later links visible when a long first
   result includes a publication date, author and highlights. Treat all

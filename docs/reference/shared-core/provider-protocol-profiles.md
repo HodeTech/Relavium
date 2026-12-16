@@ -80,6 +80,10 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   stream consumer. An absent receipt never triggers a second send. The
   [spending rules](provider-and-model-resolution.md#spending-state) govern
   incomplete evidence. Cache preferences do not establish a cache miss.
+- Reject a Chat reply or stream delta that mixes assistant output with
+  errors, legacy function calls or audio the profile cannot represent.
+  TokenHub's `no_think` disables reasoning. A missing reasoning subtotal
+  alone cannot make that receipt partial.
 - A Chat `[DONE]` marker or a Responses terminal event ends the wait for
   network input. Check already buffered frames for conflicts and cancel
   the reader. The Responses frame limit accommodates escaped terminal
@@ -97,10 +101,12 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   may follow the terminal receipt. A marker alone cannot confirm usage.
   Compare the supplied message and function item IDs in full, including
   colon-delimited suffixes used in [Meta Responses](https://dev.meta.ai/docs/protocols/responses).
-  A completed envelope cannot authorize an explicitly unfinished call or
-  one with conflicting error or incomplete metadata.
+  Check supplied message IDs even on an incomplete terminal event.
+  Reject a completed envelope with conflicting error or incomplete
+  metadata. Never authorize an unfinished call.
   The [Meta Responses endpoint](https://dev.meta.ai/docs/tool-calling)
-  accepts only automatic selection. Omit the selector, remove tools for
+  accepts only automatic selection. Apply that rule to the endpoint even
+  if the operator gives it another provider ID. Omit the selector, remove tools for
   `none` or offer just the named function. Check required and named calls
   against the completed result. A missing call fails without a second send.
   A reasoning item can omit its summary or send null. Cached input and
@@ -140,7 +146,8 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   wording. For invalid Responses events, show at most a known field category.
   At the xAI API endpoint, a 400 with the recognized invalid-key
   envelope maps to `invalid_key`. Read at most 4 KiB for classification,
-  keep the HTTP status and leave any unresolved charge open.
+  observe cancellation during the read and release the body on every exit.
+  Keep the HTTP status and leave any unresolved charge open.
   Never display provider error bodies, item IDs or parser issue text.
   Backoff requires existing
   retry authority and time. Limit `Retry-After` to the remaining deadline.

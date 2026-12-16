@@ -486,7 +486,13 @@ remain aggregate and local.
 
 ## Release evidence
 
-- [ ] Exercise keyboard-only, monochrome, inline, narrow, 80×24, 120×30,
+The [December 15 handover](handover-2026-12-15.md) closed the packaged
+scope on `development`. The checks below distinguish that local evidence
+from release qualification and [PR #108 verification](../../current.md).
+
+- **Platform checks remain open.** The [local terminal exercises](handover-2026-12-15.md#local-verification)
+  covered monochrome 80×24 and 120×30 on macOS arm64.
+  Exercise keyboard-only, monochrome, inline, narrow, 80×24, 120×30,
   resize during key entry and long CJK and RTL labels across macOS, Linux
   and Windows. Preserve focus and meaningful announcements under the
   [accessibility reference](../../../reference/cli/accessibility.md).
@@ -508,19 +514,22 @@ remain aggregate and local.
   interaction and repeat any failed scenario. A passing median cannot
   clear a comprehension failure. Report the sample size without claiming
   population-wide accuracy.
-- [ ] Run fixture conformance and review provider documentation. Keep paid
+- **Provider evidence recorded.** See the [fixture and documentation checks](handover-2026-12-15.md#provider-evidence)
+  and [later live checks](implementation-log.md#live-protocol-checks-2026-12-16). Keep paid
   probes separate and require specific authorization. Capture exact client, publisher and fixture revisions,
   host, checks, skipped cases, unsupported combinations and evidence expiry.
-  Apply the [catalog trial gates](catalog-delivery.md#promotion-and-recovery) only to signed activation.
-- [ ] Use strict TypeScript, no `any` or unsafe casts, seam and import-zone
+  [Manual setup](../../../decisions/0229-publish-signed-setup-metadata-on-request.md)
+  is live. Retain the [catalog trial gates](catalog-delivery.md#promotion-and-recovery) for full seed migration and scheduled refresh.
+- **Local checks recorded, CI pending.** Use strict TypeScript, no `any` or unsafe casts, seam and import-zone
   lint, package tests, artifact build, migration checks, `pnpm run ci` and
   `pnpm coverage:enforced`. Verify the [testing standard](../../../standards/testing.md)
   of ≥90% lines and branches for core, LLM and MCP with local coverage.
   CI currently enforces LLM and MCP and reports core. Include both
   [Node verification tiers](../../../decisions/0206-node-22-compatibility-is-verified-in-two-tiers.md).
-- [ ] Apply D64 to credentials, approvals, external requests, untrusted
+- **Review each change.** The [handover reviews](handover-2026-12-15.md#reviews-and-corrections)
+  cover the recorded revisions. Apply D64 to credentials, approvals, external requests, untrusted
   terminal output, durable writes, resume, catalog trust and publication.
   Require a rigor pass, one fresh complete cumulative review with no blocker,
   high or medium findings and a separate [security sitting](../../../standards/security-review.md).
   Review money and recovery independently. Attach the evidence and remaining
-  limits to [MVP-9](../mvp-9.md) before changing its status.
+  limits to the [implementation log](implementation-log.md).

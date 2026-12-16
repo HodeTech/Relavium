@@ -22,7 +22,7 @@ Turborepo + pnpm monorepo (`packages/shared`, `packages/llm`, `packages/core`, `
 **cloud** (BYOK-central, Phase 2), and **managed** (Relavium's own keys via a metered egress
 gateway; engine stays local, Phase 2) — split across build phase 5 (managed inference) and
 phase 6 (cloud execution + portal); the engine is identical across all three (ADR-0012..0015).
-**Status (2026-12-15): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
+**Status (2026-12-16): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
 published); Phase 2.6.5 is complete with approved deferrals (49/51, PR #92). Phase 2.5.5's Waves 0–2 and Wave 3
 Steps 1–8 are merged (PR #94, PR #95), and Steps 9a.1–9b.2 and NI are accepted and on `main` since the
 `development`→`main` checkpoint (PR #96, 2026-11-04). On 2026-10-26
@@ -69,6 +69,10 @@ Auto requires [version 6 acceptance](docs/decisions/0226-make-web-turn-limits-op
 for unattended research. [MVP-9 handover](docs/roadmap/phases/mvp-9/handover-2026-12-15.md)
 is complete on `development` for the packaged scope under
 [ADR-0227](docs/decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
+[PR #108](https://github.com/HodeTech/Relavium/pull/108) remains open.
+The [CI run for `fd2a00cd4`](https://github.com/HodeTech/Relavium/actions/runs/49682777001)
+failed after cancellation of the macOS arm64 native job. See the
+[current roadmap](docs/roadmap/current.md) for review and verification status.
 [MVP-12](docs/roadmap/phases/mvp-12.md) comes next under D106, with Web
 production checks in parallel and the MVP-10 release afterward.
 

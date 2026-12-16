@@ -58,8 +58,8 @@ remain separate follow-ups.
 
 ### Remaining work after PR #107
 
-1. Complete the [MVP-9 operator checks](../mvp-9.md#v6--complete-the-daily-workflow) and [handover](../mvp-9.md#v7--hand-over-the-stable-system)
-   alongside the [Web qualification work](results.md#what-remains-to-qualify).
+1. The [MVP-9 packaged handover](../mvp-9/handover-2026-12-15.md)
+   is complete on `development`. Continue [Web qualification](results.md#what-remains-to-qualify).
    Repeat the fixed search trials for each route and language. Preserve
    the existing quality thresholds and the separate production gates.
 2. Collect the [MVP-12 baseline](../mvp-12/verification.md#unit-0--capture-before-changing-behaviour)

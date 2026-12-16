@@ -11,8 +11,15 @@ no HTTP validators and leaves scheduled downloads disabled. The existing
 native snapshot and operator prices still apply. Full seed and automatic
 refresh requirements below remain prerequisites for those later transitions.
 
+A verified manifest establishes a rollback floor and withdrawals independently
+of object activation. Even if a setup object is rejected for carrying prices,
+retain the authenticated floor and withdrawals. Never activate that object
+or use its prices.
+
 An exact match with a bundled provider preserves its reviewed interactive
-features. Filtering a withdrawn model cannot grant new features or remove
+features. Recheck retained adapters against current evidence. An explicit
+capability denial overrides bundled hints and requires renewed review
+when it narrows an approved definition. Filtering a withdrawn model cannot grant new features or remove
 unrelated models. Before first installation, apply retained withdrawals to
 the local setup even when a download fails. A lost active object or missing
 trust anchor with retained signed records blocks dependent work. Check wall

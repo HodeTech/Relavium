@@ -2,6 +2,45 @@
 
 [MVP-9](../mvp-9.md) · [Plan and acceptance gates](provider-model-redesign.md#implementation-and-review-plan) · [Reproduction inputs](provider-model-evidence.md)
 
+## PR 108 corrections (2026-12-16)
+
+The [review](https://github.com/HodeTech/Relavium/pull/108)
+covered `fd2a00cd4`. At that revision the PR reported 47,641 passing
+workspace tests, 96 skipped and 1,226 acceptance-tool tests. The counts
+in the [handover](handover-2026-12-15.md) belong to earlier checkouts.
+The [CI run](https://github.com/HodeTech/Relavium/actions/runs/49682777001)
+lost its macOS arm64 job before runner assignment. Check the current
+[head](https://github.com/HodeTech/Relavium/pull/108/checks) before merging.
+
+- Keep the project deployment through standalone startup. A retained
+  plan cannot adopt a replacement credential. Check the reviewer
+  recipient and withdrawals again when a verdict returns. Keep pre-send
+  credit refusals out of the failure count.
+- Recheck cached capabilities after a signed update. A fixture narrows
+  EVREN vision support and compares fresh and retained resolution.
+  Preserve independently qualified JSON requests. Interactive privileges
+  follow the selected connection, including a worker on that connection.
+  A different fallback or an auxiliary operation such as compaction
+  still needs its own qualification. The [reviewer exception](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)
+  only covers the bound primary connection.
+- Preserve explicit account limits independently of temporary context
+  clamps. Already discarded evidence needs a fresh observation.
+  [Storage guards](../../../reference/shared-core/database-schema.md)
+  cover restrictions retained across an absent model. Exercise different
+  price waits and history expiry on the full-price test channel.
+  [Manual setup](../../../reference/shared-core/signed-model-catalog.md#current-stable-scope)
+  still refuses price installation.
+- Exercise protocol conflicts, interrupted reads and complete and partial
+  receipts offline. In the CLI, distinguish unknown costs, unavailable
+  connections, disabled MCP registrations and rejected requests.
+
+All 49 original test files passed together after correction (2,273 cases,
+one skipped), including the local reseat ratio check. All 1,227 acceptance
+tool tests and 21 reviewer evaluations passed. The packaged chat fixture
+simulates the portable key lock on Windows. It exercises account rotation
+and deployment checks without claiming OS key storage qualification.
+These tests make no new live provider or production quality claims.
+
 ## Session review and Responses compatibility (2026-12-16)
 
 [ADR-0230](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)

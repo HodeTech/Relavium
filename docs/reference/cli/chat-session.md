@@ -1694,28 +1694,20 @@ the display sanitiser (terminal controls and host glyphs made inert, cut at 120 
 | The **first model proposal ever** (any outcome; an operator-owned flag, `taught.proposal` in `~/.relavium/notes-v1/.state.json`) | one four-line teaching notice after the notice above: `The agent saved a note. Notes are short statements that Relavium keeps on this computer and sends to the model you chat with. The agent wrote this one from your words. /notes shows the words it is based on, and deletes any note.` (copy as [unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md) §2.4 draws it, *proposed — OD-U4-5*; shown once, never again on this computer) | [unit 4](../../roadmap/phases/mvp-5/unit-4-notes.md), [ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) |
 | The agent's **first covered file change** of a session | `Undo is on for this chat · open /undo to see covered changes.` then `Undo covers file-tool changes with a saved snapshot. It never covers commands.` (one dim notice, once per session; *unit 6's addition, OD-U6-16*) | [unit 6](../../roadmap/phases/mvp-5/unit-6-undo.md), [ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) |
 | The first command runs confined in the session | `Command ran confined: no network, writes inside the workspace and scratch.` |
-| The chat starts in or enters `auto` with confinement unavailable | `Commands are not confined (<reason>). Current approvals still apply.` |
 | The person refuses a one-time retry outside confinement | `Kept confined: the command did not run again.` |
-| A session starts, or `/clear` begins a new one, with the **reviewer** `on` (not `off`, not `shadow`; interactive only) | `Reviewer is on: a second model may approve unfamiliar commands without asking. It can be wrong · /permissions`; where OS confinement is unavailable the text reads `Reviewer is on: a second model may approve unfamiliar commands without asking. It can be wrong. They run unconfined here · /permissions` (once per session; D101) | [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) §2.2 owns the copy, [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) |
-| The first command the **reviewer** let run in a session (`on` only) | `A command ran without asking because the reviewer approved it. The reviewer can be wrong · /permissions` (once per session, a transcript line; no program name and no argument) | the same |
-| The first time the reviewer could not answer (a timeout or an error) in a chat | `The reviewer could not answer, so you were asked. /doctor has the details.` (once per chat) | the same |
-| The reviewer failed three times in a row | `The reviewer is paused for this chat: it failed 3 times in a row.` (once; `/clear` and a reseat reset it) | the same |
+| A configured `auto` start without the person's current acceptance | `Started in ask mode: accept auto's risks in /mode to use it.` (once, at the start) | [command-permissions.md](command-permissions.md#the-acceptance) |
+| A nested instruction source needs consent during an `auto` turn | `Not loaded: <path> needs your approval. It will be offered after this turn.` (the sheet opens after the turn) | [command-permissions.md](command-permissions.md#what-no-longer-ends-a-turn), which holds the string |
+| A session starts with an available reviewer | The disclosure names the extra request, the messages and command sent through the session provider and what the reviewer can approve. Shadow records a verdict only. | [Reviewer notices](../../../apps/cli/src/chat/reviewer-port.ts) |
+| The reviewer first approves a command | `A command is running without asking because the reviewer approved it. The reviewer can be wrong · /permissions` | the same |
+| The first failure requiring a user decision | `The reviewer could not decide, so you were asked. Nothing was approved · /doctor` | the same |
+| Three consecutive failures | `The reviewer is paused for this chat after three failures in a row · /doctor` | the same |
 
-**The set is closed**: no other MVP-5 fact draws a notice, the first covered file change of a session is the one row that teaches undo (OD-U6-16), the first model proposal ever the one that teaches Notes (OD-U4-5), and the two reviewer rows are the risk disclosure of D101. **`/undo`'s own result is no transcript line**
+**The set is closed**: no other MVP-5 fact draws a notice, the first covered file change of a session is the one row that teaches undo (OD-U6-16), the first model proposal ever the one that teaches Notes (OD-U4-5), and the reviewer notices disclose the extra request and its consequences. **`/undo`'s own result is no transcript line**
 ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) never edits the transcript and writes no session row): the result of `/undo` is its persistent Done step and the content-free
 `session:undo_applied` event. `/remember`'s result is a three-second notification on the hint row, never a transcript line; the model's own auto-save, which the person did not ask for in that turn, **does** leave one (the `saved note` row).
 A tool row whose write undo could not cover says so itself, each time ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §3).
 
-**Proposed changes to this set — MVP-5 unit 9** ([ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md), [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), both Proposed; D103):
-
-| When | Line | Owner of the words |
-|------|------|--------------------|
-| A configured `auto` start without the person's current acceptance | `Started in ask mode: accept auto's risks in /mode to use it.` (once, at the start) | [command-permissions.md](command-permissions.md#the-acceptance) |
-| A nested instruction source needs consent during an `auto` turn | `Not loaded: <path> needs your approval. It will be offered after this turn.` (the sheet opens after the turn) | [command-permissions.md](command-permissions.md#what-no-longer-ends-a-turn), which holds the string |
-| A session starts with the reviewer `on` | A disclosure names the eligible remote, outside-deletion and discard stops, the recent typed messages and command sent through the session's provider, and `/permissions` | [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) |
-| The reviewer failed three times in a row (replaces the current breaker row) | `The reviewer is paused for this chat: it failed 3 times in a row.`, unchanged; `/clear`, a resume and a new process reset it, and a `/models` reseat no longer does | the same |
-
-The unit 8 row `Commands are not confined (<reason>). Current approvals still apply.` is no longer drawn on entering `auto`: after unit 9 the acceptance states that commands run with the person's permissions. The `Shift+Tab` skip of `auto` is a notification on the hint row (`auto needs your one-time acceptance first · /mode`), not a transcript line.
+The `Shift+Tab` skip of `auto` is a notification on the hint row (`auto needs your one-time acceptance first · /mode`), not a transcript line.
 
 A note waiting in the inbox is also the status segment `notes +N` ([surface-language.md](surface-language.md#proposed-surface-additions--mvp-5): the ladder gives up `instr` first, then `notes`). A normal build with nothing notable
 draws **no** notice line at all; the status segment `instr N` and `/context` are the always-available facts, and `session:context_loaded` is the machine one.
@@ -1742,7 +1734,7 @@ describes how eligible verify commands run on a qualified profile.
 | A configured `auto` start without the acceptance | `Started in ask mode: accept auto's risks in /mode to use it.`; with an older version stored, `Started in ask mode: auto's risks changed since you accepted them · /mode` |
 | A chat in `auto` after acceptance is removed | `Switched to ask mode: auto's acceptance is no longer on record · /mode` |
 | A chat in `auto` when acceptance cannot be read | `Switched to ask mode: your settings file could not be read, so auto's acceptance is not known · /settings` |
-| The reviewer clause while the reviewer can approve | `A second model may approve some of those stops.` |
+| The reviewer clause while the reviewer can approve | `The reviewer may approve some of those stops.` |
 
 | Exposure | Row | Shown when `auto` is highlighted |
 |----------|-----|------------|
@@ -1750,7 +1742,7 @@ describes how eligible verify commands run on a qualified profile.
 | Text the agent reads can steer it | `Risk: text the agent reads can steer what it runs` | always |
 | Web, MCP and OS actions can run without a card (D90) | `Risk: Web, MCP and OS actions can run unasked even on queued turns` | always |
 | Undo covers the file tools only | `Risk: undo does not cover what commands change` | always |
-| A second model may approve a reviewable stop | `Risk: a second model may approve some stops and can be wrong` | The reviewer is on, its model is available, and it has remaining calls and is not paused. |
+| The reviewer may approve a reviewable stop | `Risk: the reviewer may approve some stops and can be wrong` | The reviewer is on, its model is available, and it has remaining calls and is not paused. |
 
 `Risks accepted · /settings` replaces the four general risk rows after
 acceptance. The reviewer risk row remains visible while the reviewer can act.
@@ -1860,7 +1852,12 @@ ordinary approval card. `on` may approve the single command. The command policy
 and the user's authority continue to apply. Print runs use the unattended
 command disposition. [Command permissions](command-permissions.md#the-reviewer-after-unit-9)
 
-A model reseat carries the reviewer's chat state and reviewed transcript marks.
+[Session review](../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)
+uses a separate request with no tools. On a model, route or account change,
+drop the typed message window. Carry refusals, counts, the failure pause
+and reviewed transcript marks. An unsampled account cannot approve a stop.
+Recheck the selected connection and catalog authority before acting on a verdict.
+A local credit refusal skips review without counting as a failed call.
 `/clear` resets that state while keeping the bound model's authority. A resumed
 session starts with an empty reviewer window and rechecks the saved model and
 provider against the operator's configuration. The reviewer's usage is already

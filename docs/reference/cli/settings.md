@@ -113,15 +113,21 @@ its highlighted setting when you switch away. **All** presents the complete
 list with titled dividers. Use **Auto mode risks** to review the current
 acceptance or withdraw it.
 
-**Reviewer** controls a second model request for certain actions in Auto.
+**Reviewer** controls a separate model request for certain actions in Auto.
 Off skips the review. Shadow records what the reviewer would decide. On
 can approve an eligible action and falls back to your approval when the
 reviewer cannot approve it. Each review sends your eligible recent typed
 messages and the command as shown to the session’s model provider.
-**Reviewer model** chooses the model for that request. **Reviewer time limit**
+**Reviewer model** defaults to the selected session model, using the same
+operator-approved account and route. A different model needs its own
+qualification on the same official provider. Review can cost extra.
+A pending account, a withdrawal or an unmet spending requirement leaves
+the decision with you. **Reviewer time limit**
 sets how long it can take in milliseconds.
 **Reviewer calls per chat** limits the number of extra requests. New chats
-and model reseats check the saved model against the provider again.
+and model switches check the saved model against the provider again.
+Switching clears the previous typed messages sent for review and keeps
+prior refusals, counters and any pause.
 [Reviewer configuration](../contracts/config-spec.md#reviewer)
 
 **Confinement for Node tests** starts Off. Enable it for the next eligible

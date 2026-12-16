@@ -14,7 +14,16 @@ This page tracks what is active **right now** and the order of the next work. Th
 milestone spine are in [README.md](README.md). Finished work keeps its record in the phase registers; this page
 links to those records instead of restating them ([History](#history)).
 
-**Current milestone (2026-12-15).** [PR #107](https://github.com/HodeTech/Relavium/pull/107)
+**Open review (2026-12-16).** [PR #108](https://github.com/HodeTech/Relavium/pull/108)
+proposes the packaged catalog, worker and reviewer changes from `development`
+for `main`. The [CI run at `fd2a00cd4`](https://github.com/HodeTech/Relavium/actions/runs/49682777001)
+failed. The macOS arm64 native job was cancelled before a runner started.
+Windows, coverage and the installed CLI checks also lack passing results
+on that run. The [review corrections](phases/mvp-9/implementation-log.md#pr-108-corrections-2026-12-16)
+record local verification. Check the [new head](https://github.com/HodeTech/Relavium/pull/108/checks)
+for required CI and merge status.
+
+**Last merge (2026-12-15).** [PR #107](https://github.com/HodeTech/Relavium/pull/107)
 merged the [MVP-7](phases/mvp-7.md) implementation and review corrections
 into `main` as `859cc1df5`. The [merge checkpoint](phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
 records the scope, verified revisions and remaining production checks.
@@ -23,8 +32,9 @@ records the scope, verified revisions and remaining production checks.
 delivered the provider, model, catalog and local MCP foundation. The
 [December 15 handover](phases/mvp-9/handover-2026-12-15.md) closes the
 packaged scope under [ADR-0227](../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
-The [manual stable release](phases/mvp-9/handover-2026-12-15.md#publication)
-is live. Check the [worker, reviewer and manual setup follow-ups](phases/mvp-9/implementation-log.md)
+That handover measured stable 1/3 with 136 deployments. [Manual stable 1/4](phases/mvp-9/implementation-log.md#manual-setup-14-2026-12-16)
+is live with 138 deployments under [ADR-0229](../decisions/0229-publish-signed-setup-metadata-on-request.md).
+Check the [worker, reviewer and manual setup follow-ups](phases/mvp-9/implementation-log.md)
 on the integrated branch before starting MVP-12 implementation. The full
 pricing seed and scheduled updates remain separate milestones.
 
@@ -36,8 +46,8 @@ the [production checks](phases/mvp-7/results.md#what-remains-to-qualify)
 before approving a profile.
 
 **Next under D106 · [MVP-12](phases/mvp-12.md), followed by MVP-10.** Collect the
-[CLI baseline](phases/mvp-12/verification.md) now and repeat it after the
-MVP-9 handover. The [December 16 review](phases/mvp-12.md#readiness-on-2026-12-16)
+[CLI baseline](phases/mvp-12/verification.md) now and confirm it on the
+integrated `development` revision. The [December 16 review](phases/mvp-12.md#readiness-on-2026-12-16)
 separates ready work from the proposed worker, history and budget decisions.
 MVP-10 owns the v0.2.0 release.
 

@@ -944,8 +944,10 @@ carry no permission to change confinement or to run an unattended review.
 
 [Session review](../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)
 can use a bound catalog, custom or local chat connection. The operator must have
-chosen the recipient. A missing or changed binding, a repository selection or
-a spending refusal leaves the decision to the operator. A missing price alone
+chosen the recipient and the session must have confirmed its account.
+A pending or changed binding, a repository selection or a spending refusal
+leaves the decision to the operator. Strict pricing and a cost cap require
+a usable rate. A pre-dispatch credit refusal consumes no reviewer call. A missing price alone
 does not prevent same-model review in a chat that permits unpriced requests.
 
 Each call uses the session's connection through the accounted auxiliary request entry. Its usage counts toward the session's
