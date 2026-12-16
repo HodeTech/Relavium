@@ -131,6 +131,8 @@ capability access inside a step this ADR deliberately keeps synchronous, and a s
 
 ### 4. Validation semantics, decided rather than implied
 
+> Amended 2026-12-16 by [ADR-0236](0236-keep-authored-defaults-out-of-pattern-matching.md). New inputs cannot combine a default and a pattern. Historical snapshots retain the pair without matching the default.
+
 The current schema types `format` and `pattern` as any non-empty string, `enum` as `unknown[]`, and `default`
 as `unknown`. "Enforce every validation field" is not implementable against that, so:
 
