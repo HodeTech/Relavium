@@ -17,11 +17,29 @@ import { assembleToolEnv } from './assemble.js';
 import { FsPolicyError, admitInvocationFsGrants, selectInvocationFsPolicy } from './fs-policy.js';
 import { createNodeFsCapability } from './fs.js';
 
-const observed = vi.hoisted(() => ({ open: vi.fn(), readdir: vi.fn(), realpath: vi.fn() }));
+const observed = vi.hoisted(() => ({
+  syntheticWalk: false,
+  extra: false,
+  open: vi.fn(),
+  readdir: vi.fn(),
+  realpath: vi.fn(),
+}));
 vi.mock('node:fs/promises', async (original) => {
   const native = await original<typeof import('node:fs/promises')>();
   return {
     ...native,
+    opendir: (...args: Parameters<typeof native.opendir>) => {
+      if (!observed.syntheticWalk) return native.opendir(...args);
+      return Promise.resolve({
+        close: async () => {},
+        *[Symbol.iterator]() {
+          for (let index = 0; index < 4096; index++) {
+            const extra = observed.extra && index === 4095 ? 'x' : '';
+            yield { name: String(index).padStart(5, '0') + extra, isDirectory: () => false };
+          }
+        },
+      });
+    },
     open: (...args: Parameters<typeof native.open>) => {
       observed.open(args[0]);
       return native.open(...args);
@@ -159,6 +177,23 @@ describe.each(['sandboxed', 'project'] as const)('literal glob scope in %s', (ti
       'workspace nested',
     );
   });
+});
+
+it('charges a whole walk for list and read globs through the last allowed matcher step', async () => {
+  const fs = capability();
+  // 5 path units + 1 segment + 4085 stars + 5 failed literal checks = 4096 units per name, times 4096 names.
+  const glob = '*'.repeat(4085) + 'z';
+  observed.syntheticWalk = true;
+  try {
+    expect((await fs.listDirectory('.', { glob })).entries).toEqual([]);
+    await expect(fs.readFile(glob, { glob: true })).rejects.toThrow(/matched no files/);
+    observed.extra = true;
+    await expect(fs.listDirectory('.', { glob })).rejects.toThrow(/matcher work limit/);
+    await expect(fs.readFile(glob, { glob: true })).rejects.toThrow(/matcher work limit/);
+  } finally {
+    observed.syntheticWalk = false;
+    observed.extra = false;
+  }
 });
 
 it('sandboxed still ignores invocation extra roots with absent selectors', async () => {

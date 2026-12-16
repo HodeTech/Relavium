@@ -48,7 +48,7 @@ Older and authored conversations retain their frozen grants; the
   ([ADR-0131](../../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)
   §2): the result's `range.end` is the last line actually delivered and
   `range.requestedEnd` carries the end that was asked for, present only when the
-  request was clipped. Return source range/size and explicit omitted counts
+  request was clipped. The same clipping and range metadata apply to session output references. Return source range/size and explicit omitted counts
   alongside text. The CLI continues to refuse binary/media reads: the catalog's generic
   media-handle description does not activate CLI media support.
 - Successful model-facing reads establish source-identity/content-version and
@@ -189,7 +189,7 @@ An exhausted ancestor check reports the depth limit rather than a complete scan.
 | Candidate files / results (search: files scanned; find: files opened) | search 10,000, find 1,000 / 200 |
 | Search bytes per file / call | 1 MiB / 64 MiB |
 | Literal search work units per call (`search_files`, ADR-0142) | 67,108,864 |
-| Conservative matcher work units (ignore and glob rules) | 16,777,216 |
+| Conservative matcher work units (ignore and glob rules) | 16,777,216 per call, including failed matches. The same limit applies to `list_directory` and `read_file` globs. Those tools refuse an exhausted walk. |
 | Bytes / rules per root ignore file | 64 KiB / 256 |
 | UTF-8 bytes per search excerpt | 2,048 |
 | Ordinary directory entries | 200 by default; a host-selected limit cannot exceed 1,000 |

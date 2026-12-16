@@ -2771,7 +2771,8 @@ async function listOne(
   if (!rootInfo.isDirectory()) {
     throw new FsCapabilityError('list_directory: the path is not a directory');
   }
-  const matcher = opts.glob === undefined ? undefined : compileGlob(opts.glob);
+  const matcher =
+    opts.glob === undefined ? undefined : compileTraversalGlob('list_directory', opts.glob);
   const cap = Math.min(maxEntries, MAX_LIST_ENTRIES);
   const entries: DirEntry[] = [];
   let truncated = false;
@@ -2832,6 +2833,24 @@ const SCAN_MATCHES = 200;
 // Units of linear work for the ignore and glob matchers. Kept apart from the literal search, so a hostile ignore file
 // cannot buy more work by raising the search ceiling (ADR-0142).
 const SCAN_WORK = 16 * 1024 * 1024;
+// One counter per invocation, including failed matches and every visited directory.
+function matcherBudget(tool: 'list_directory' | 'read_file' | 'search'): {
+  consume: (units?: number) => void;
+  limit: FsCapabilityError;
+} {
+  let remaining = SCAN_WORK;
+  const limit = new FsCapabilityError(
+    `${tool}: matcher work limit reached. Narrow the directory or simplify the glob`,
+  );
+  return {
+    limit,
+    consume: (units = 1) => {
+      remaining -= units;
+      if (remaining < 0) throw limit;
+    },
+  };
+}
+
 // Units of linear work for the literal search: UTF-16 units read by its case fold and its matcher, plus one unit per
 // line and one pattern read per file. A hard ceiling for the whole call (ADR-0142).
 const SCAN_SEARCH_WORK = 64 * 1024 * 1024;
@@ -3090,12 +3109,8 @@ async function discover(
   }
   await inspectAncestors();
   const ignored = compileIgnore(...bodies);
-  let matcherWork = 0;
   let searchWork = 0;
-  const matcherLimit = new Error('filesystem matcher work limit reached');
-  const consumeMatcherWork = (): void => {
-    if (++matcherWork > SCAN_WORK) throw matcherLimit;
-  };
+  const { consume: consumeMatcherWork, limit: matcherLimit } = matcherBudget('search');
   const matchesGlob = glob === undefined ? () => true : compileGlob(glob, consumeMatcherWork);
   const files: { path: string; sizeBytes: number; lastModified: string; mtimeMs: number }[] = [];
   const matches: { path: string; line: number; content: string; omittedBytes: number }[] = [];
@@ -3168,8 +3183,7 @@ async function discover(
       ): 'stop' | 'ignored' | 'matched' | 'unmatched' {
         try {
           // Meter actual comparisons and retries; workspace rules do not own granted sibling roots.
-          matcherWork += rel.length + workspaceRel.length + 2;
-          consumeMatcherWork();
+          consumeMatcherWork(rel.length + workspaceRel.length + 3);
           const ignoredCandidate =
             isSensitivePolicyReadPath(candidate, config.pathPolicy) ||
             (isWithinFsRoot(workspaceRoot, candidate) &&
@@ -3742,7 +3756,10 @@ async function collectGlobFiles(
   const base = await jailExisting(config, inScope, prefix);
   assertNotSensitiveReadPath(base, config.pathPolicy);
   stage.assertIdentity(await stat(base, { bigint: true }));
-  const matcher = compileGlob(slash < 0 ? portablePattern : portablePattern.slice(slash + 1));
+  const matcher = compileTraversalGlob(
+    'read_file',
+    slash < 0 ? portablePattern : portablePattern.slice(slash + 1),
+  );
   const out: { real: string; rel: string; size: number; mtimeMs: number }[] = [];
   let matchCap = false;
   const complete = await walk(
@@ -3793,12 +3810,25 @@ async function collectGlobFiles(
 }
 
 /* ------------------------------------------------------------------------------------------------ *
- * A linear, ReDoS-safe glob matcher (segment-aware: `*`/`?` within a segment, `**` across segments).
+ * A work-bounded glob matcher (segment-aware: `*`/`?` within a segment, `**` across segments).
  * Mirrors the engine's no-RegExp posture (registry.ts `globMatch`) — never compiles a backtracking RegExp.
  * ------------------------------------------------------------------------------------------------ */
 
+// Search already charges both path spellings before applying ignore rules and globs.
+function compileTraversalGlob(
+  tool: 'read_file' | 'list_directory',
+  pattern: string,
+): (path: string) => boolean {
+  const { consume } = matcherBudget(tool);
+  const matches = compileGlob(pattern, consume);
+  return (path) => {
+    consume(path.length);
+    return matches(path);
+  };
+}
+
 /** Compile a glob pattern to a predicate over a POSIX-separated relative path. */
-function compileGlob(pattern: string, consumeWork?: () => void): (path: string) => boolean {
+function compileGlob(pattern: string, consumeWork: () => void): (path: string) => boolean {
   const pat = pattern.split('/');
   return (path: string) => matchSegments(pat, path.split('/'), consumeWork);
 }
@@ -3807,14 +3837,14 @@ function compileGlob(pattern: string, consumeWork?: () => void): (path: string) 
 function matchSegments(
   pat: readonly string[],
   str: readonly string[],
-  consumeWork?: () => void,
+  consumeWork: () => void,
 ): boolean {
   let p = 0;
   let s = 0;
   let starP = -1; // pattern index just past the last `**`
   let starS = 0; // str index to resume from when extending the last `**`
   while (s < str.length) {
-    consumeWork?.();
+    consumeWork();
     const seg = pat[p];
     if (seg === '**') {
       starP = ++p; // `**` matches zero segments first; remember where to extend it
@@ -3830,20 +3860,20 @@ function matchSegments(
     }
   }
   while (pat[p] === '**') {
-    consumeWork?.();
+    consumeWork();
     p++;
   } // trailing `**` segments match the empty remainder
   return p === pat.length;
 }
 
 /** Match a single glob segment (`*` = any run sans `/`, `?` = one char sans `/`) against a path segment. */
-function matchSegment(glob: string, value: string, consumeWork?: () => void): boolean {
+function matchSegment(glob: string, value: string, consumeWork: () => void): boolean {
   let g = 0;
   let v = 0;
   let star = -1;
   let mark = 0;
   while (v < value.length) {
-    consumeWork?.();
+    consumeWork();
     const gc = glob[g];
     if (gc === '?' || (gc !== undefined && gc !== '*' && gc === value[v])) {
       g++;
@@ -3859,7 +3889,7 @@ function matchSegment(glob: string, value: string, consumeWork?: () => void): bo
     }
   }
   while (glob[g] === '*') {
-    consumeWork?.();
+    consumeWork();
     g++;
   }
   return g === glob.length;

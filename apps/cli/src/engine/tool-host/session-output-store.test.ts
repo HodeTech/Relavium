@@ -313,6 +313,27 @@ describe('private session-instance output store', () => {
     });
   });
 
+  it.each(['last', 'last\n'])('clips a valid line request at EOF for %j', async (last) => {
+    const store = await create();
+    const output = await store.spill('λ\r\n' + last, MODEL_LIMITS);
+    const range = { unit: 'lines', start: 2, end: 200 } as const;
+    expect(await store.read(output.ref, { range })).toMatchObject({
+      content: last,
+      range: {
+        ...range,
+        end: 2,
+        requestedEnd: 200,
+        startByte: 4,
+        endByte: 4 + last.length,
+        omittedBytes: 4,
+      },
+    });
+    expect(
+      (await store.read(output.ref, { range: { ...range, end: 2 } })).range,
+    ).not.toHaveProperty('requestedEnd');
+    await expect(store.read(output.ref, { range: { ...range, start: 3 } })).rejects.toThrow();
+  });
+
   it('preserves a ranged BOM and treats an empty file as zero source lines', async () => {
     const store = await create();
     const text = '\uFEFFx\n';
