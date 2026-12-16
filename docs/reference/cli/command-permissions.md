@@ -292,7 +292,9 @@ can also apply in `auto`. The card shows the repository allowlist as standing in
   cannot locate a span in the text it read, the whole argument is masked; and the quoted title line is masked whole when quoting
   (`'` becomes `'"'"'`) could hide a secret from a scan of the title alone. The review uses the event's `commandMaskPolicy`.
   It maps masks from the joined and quoted lines to the argument rows, hiding the touched argument
-  whole if quoting changed its offsets. When the event falls back to hiding all arguments,
+  whole if quoting changed its offsets. If the joined line hides additional text, or
+  both the quoted and per-argument readings change a command but disagree, the event
+  uses the conservative display. When the event falls back to hiding all arguments,
   the card hides the title and every argument after the program. On a command card **every** masked span must be
   revealed and displayed before an approving answer counts (a file card requires only the flagged ones), because a masked
   argument is exactly where a command could hide what it does. Control characters, line separators and invisible code points

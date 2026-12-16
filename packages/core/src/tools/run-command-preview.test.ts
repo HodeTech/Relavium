@@ -198,6 +198,20 @@ describe('scrubbedCommandDisplay: the same line the approval preview shows, for 
     }
   });
 
+  it('never chooses a quoted spelling that exposes an outer password', async () => {
+    for (const delimiter of [',', '/']) {
+      const argument = "password='Canary881 https://u:p" + delimiter + "Other936q@h'";
+      for (const [program, args] of [
+        ['tool', [argument]],
+        [argument, []],
+      ] as const) {
+        const event = (await asked(program, args)).request.preview.command;
+        expect(event).toBe(scrubbedCommandDisplay([program, ...args]));
+        expect(event).not.toMatch(/Canary881|Other936q/);
+      }
+    }
+  });
+
   it('masks a secret-shaped argument and never returns one', () => {
     const shown = scrubbedCommandDisplay(['psql', "password='S3cretValueHere'"]);
     expect(shown).not.toContain('S3cretValueHere');

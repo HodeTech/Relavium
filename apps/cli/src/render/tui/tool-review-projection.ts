@@ -292,7 +292,7 @@ function analyseArguments(
     const quoted = quoteCommandLine([value]);
     const extra: SourceSpan[] = [];
     const whole = { start: 0, end: value.length };
-    if (hideArguments && argument > 0 && value.length > 0) extra.push(whole);
+    if (hideArguments && (argument > 0 || argv.length === 1) && value.length > 0) extra.push(whole);
     for (const range of joinedSpans) {
       const start = Math.max(0, range.start - joinedOffset);
       const end = Math.min(value.length, range.end - joinedOffset);

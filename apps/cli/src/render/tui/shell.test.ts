@@ -114,6 +114,7 @@ describe('!-shell input model (2.5.D step 5, ADR-0061)', () => {
       [{ command: 'tool', args: ['secret=hunter2'] }, 'hunter2'],
       [{ command: 'psql', args: [`password='${SECRET}'`] }, SECRET],
       [{ command: 'tool', args: ['password=', SECRET] }, SECRET],
+      [{ command: 'tool', args: ["password='" + SECRET + " https://u:p/word@host'"] }, SECRET],
     ];
 
     it('carries no credential of the typed line in the frame, and leaves the command that was run untouched', () => {

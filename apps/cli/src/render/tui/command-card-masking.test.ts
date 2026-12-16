@@ -69,6 +69,11 @@ const CASES: readonly (readonly [string, readonly string[], string])[] = [
   ],
   ["a password='<value>' element with an embedded quote", ['psql', `password='${SECRET}'`], SECRET],
   ['a quote elsewhere in the element', ['tool', `it's password='${SECRET}' ok`, 'second'], SECRET],
+  [
+    'an outer password beside a URL in quotes',
+    ['tool', "password='" + SECRET + " https://u:p/foo@h'"],
+    SECRET,
+  ],
   ['a sensitive program name', ['./password=' + SECRET, '--help'], SECRET],
   [
     'a split password beside two other masks',

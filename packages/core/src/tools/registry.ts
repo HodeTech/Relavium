@@ -1406,22 +1406,23 @@ export function commandMaskPolicy(
   const elementwise = redactSecretShapedText(quotedElements);
   const scrubbedQuoted = redactSecretShapedText(quoted);
   const masks = (text: string): number => text.split(REDACTED).length - 1;
-  const candidate = masks(scrubbedQuoted) > masks(elementwise) ? scrubbedQuoted : elementwise;
+  // Quoting can both expose an outer password and add masks inside it.
+  // A higher count cannot prove coverage. Where both readings changed
+  // the command but disagree, no spelling has a reliable offset map.
+  const disputed =
+    quotedElements !== quoted && scrubbedQuoted !== quoted && scrubbedQuoted !== elementwise;
   const fallback =
     argv.length > 1
       ? quoteCommandLine([redactSecretShapedText(argv[0] ?? ''), REDACTED])
-      : candidate;
+      : REDACTED;
   const joined = argv.join(' ');
   const joinedSpans = secretShapedRanges(joined);
-  // Counting masks does not say WHICH text is masked: a secret split over two arguments (`api_key:` then `'S3cr3t'`) gives the joined
-  // line one mask and the candidate one, on a different argument. So the joined line's masks are also located, and an argument one of
-  // them touches that is not fully covered by that argument’s own masks
-  // falls back too. Only ever adds a mask: the fallback is the same output the count comparison already chooses.
   const hideArguments =
-    argv.length > 1 &&
-    (masks(redactSecretShapedText(joined)) > masks(candidate) ||
-      joinedMasksLeaveAnArgument(argv, joinedSpans));
-  const display = hideArguments ? fallback : candidate;
+    disputed ||
+    (argv.length > 1 &&
+      (masks(redactSecretShapedText(joined)) > masks(elementwise) ||
+        joinedMasksLeaveAnArgument(argv, joinedSpans)));
+  const display = hideArguments ? fallback : elementwise;
   // Quoting alone can also make the candidate exactly the all-arguments mask.
   return {
     display,
