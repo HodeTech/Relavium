@@ -316,8 +316,12 @@ test('compiler reuse is state-local and never bypasses physical source or compil
 
 test('CLI controls require the copied isolation hook to run in the worker', () => {
   const files = ['apps/cli/src/commands/chat.test.ts'];
-  const receipt = { relativePath: cliHomeHook, threadId: 0, stage: 'module-body-entry' };
-  assert.doesNotThrow(() => assertCliHomeHook([receipt], files));
+  const receipt = { relativePath: cliHomeHook, pid: 1, threadId: 0, stage: 'module-body-entry' };
+  const entry = { ...receipt, relativePath: files[0] };
+  assert.doesNotThrow(() => assertCliHomeHook([receipt, entry], files));
+  assert.throws(() => assertCliHomeHook([entry, receipt], files), /isolation setup/);
+  assert.throws(() => assertCliHomeHook([receipt, { ...entry, pid: 2 }], files), /isolation setup/);
+  assert.throws(() => assertCliHomeHook([receipt], files), /isolation setup/);
   assert.throws(() => assertCliHomeHook([], files), /isolation setup/);
   assert.throws(() => assertCliHomeHook([{ ...receipt, threadId: 1 }], files), /isolation setup/);
   assert.doesNotThrow(() =>

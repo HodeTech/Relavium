@@ -70,16 +70,18 @@ const sourceRoots = [
 ];
 export const cliHomeHook = 'tools/test-isolation/cli-home.mjs';
 export function assertCliHomeHook(records, files) {
-  if (!files.some((path) => path.startsWith('apps/cli/'))) return;
-  assert.ok(
-    records.some(
-      (record) =>
-        record.relativePath === cliHomeHook &&
-        record.threadId === 0 &&
-        record.stage === 'module-body-entry',
-    ),
-    'CLI isolation setup was not evaluated',
-  );
+  const selected = new Set(files.filter((file) => file.startsWith('apps/cli/')));
+  if (!selected.size) return;
+  const initialized = new Set();
+  const covered = new Set();
+  for (const { stage, threadId, relativePath, pid } of records) {
+    if (stage !== 'module-body-entry' || threadId !== 0 || !Number.isSafeInteger(pid)) continue;
+    if (relativePath === cliHomeHook) initialized.add(pid);
+    if (!selected.has(relativePath)) continue;
+    assert.ok(initialized.has(pid), 'Missing prior CLI isolation setup in test worker');
+    covered.add(relativePath);
+  }
+  assert.equal(covered.size, selected.size, 'Missing CLI isolation setup or test evidence');
 }
 const rootFiles = [
   cliHomeHook,
