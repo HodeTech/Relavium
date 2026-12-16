@@ -1848,6 +1848,43 @@ describe('verified catalog install', () => {
     });
   });
 
+  it('retains a corrected expired period through a signed installation', async () => {
+    await withCatalog(async (context, publisher) => {
+      const hour = 3_600_000;
+      let clock = now;
+      const ctx = { ...context, now: () => clock };
+      const boundary = new Date(now + hour).toISOString();
+      const transfer = (sequence: number, amount: string) =>
+        publisher.generation(sequence, [], '1', [
+          { amount, from: new Date(now).toISOString(), until: boundary },
+          { amount: '20', from: boundary },
+        ]);
+      const seed = transfer(1, '1');
+      await installOfflineCatalog(
+        {
+          ...ctx,
+          qualifiedSeedManifestSha256: sha256(Buffer.from(seed.manifest.payload, 'base64url')),
+        },
+        seed.offline,
+      );
+      const view = await readInstalledCatalog(ctx);
+      const provider = view?.bundle.providers[0];
+      const route = provider && prepareProviderRouteReview(provider, 'default');
+      if (!route) throw new Error('Missing fixture route');
+      const price = () =>
+        ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', route.routeKey, clock);
+      clock += hour;
+      expect(price()?.price?.rates[1]?.amount).toBe('20');
+      clock += hour;
+      await installOfflineCatalog(ctx, transfer(2, '100').offline);
+      expect(price()).toMatchObject({
+        kind: 'pending',
+        retryAt: now + 7 * 24 * hour,
+        price: { rates: [{ amount: '1' }, { amount: '100' }] },
+      });
+    });
+  });
+
   it.each([false, true])(
     'keeps reached rates across periods without a refresh (reverse %s)',
     async (reverse) => {

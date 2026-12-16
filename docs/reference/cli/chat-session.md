@@ -1742,7 +1742,7 @@ describes how eligible verify commands run on a qualified profile.
 | Text the agent reads can steer it | `Risk: text the agent reads can steer what it runs` | always |
 | Web, MCP and OS actions can run without a card (D90) | `Risk: Web, MCP and OS actions can run unasked even on queued turns` | always |
 | Undo covers the file tools only | `Risk: undo does not cover what commands change` | always |
-| The reviewer may approve a reviewable stop | `Risk: the reviewer may approve some stops and can be wrong` | The reviewer is on, its model is available, and it has remaining calls and is not paused. |
+| The reviewer may approve a reviewable stop | `Risk: the reviewer may approve some stops and can be wrong` | The reviewer is on, has calls left and is not paused. Include an account awaiting confirmation on the first turn. Actual approval requires confirmation. |
 
 `Risks accepted · /settings` replaces the four general risk rows after
 acceptance. The reviewer risk row remains visible while the reviewer can act.

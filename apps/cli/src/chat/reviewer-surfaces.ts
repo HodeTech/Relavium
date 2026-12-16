@@ -36,15 +36,13 @@ export const REVIEWER_RISK_ROW = 'Risk: the reviewer may approve some stops and 
 /** The clause the `auto` effect text gains while the reviewer is `on`. */
 export const REVIEWER_EFFECT_CLAUSE = ' The reviewer may approve some of those stops.';
 
-/**
- * Whether the reviewer can approve something in this chat right now: it is `on`, its model is usable, it is not paused and its calls are not used
- * up. The `/mode` risk row and the `auto` effect clause say it only while this holds, so they never warn of a second model that cannot act.
- */
-export function reviewerCanApprove(facts: ReviewerFacts | undefined): boolean {
+// A pending account may be confirmed by the first turn after accepting
+// Auto. Disclose that prospect here without making it eligible for a call.
+export function showReviewerRisk(facts: ReviewerFacts | undefined): boolean {
   return (
     facts !== undefined &&
     facts.mode === 'on' &&
-    facts.availability.ok &&
+    (facts.availability.ok || facts.availability.reason === 'connection_pending') &&
     !facts.paused &&
     !facts.capReached
   );

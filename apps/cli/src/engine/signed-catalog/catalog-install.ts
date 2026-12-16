@@ -107,10 +107,11 @@ function knownWithdrawals(
   return [...scopes.values()];
 }
 
-function installPrices(bundle: CatalogBundleV1, now: number, bootstrapQualified: boolean) {
+// Preserve elapsed periods for the store's predecessor comparison. The
+// store selects live intervals and never backdates an observation.
+function installPrices(bundle: CatalogBundleV1, bootstrapQualified: boolean) {
   const definitions = new Map(bundle.providers.map((provider) => [provider.id, provider]));
   return bundle.prices.flatMap((price) => {
-    if (price.effectiveUntil !== undefined && Date.parse(price.effectiveUntil) <= now) return [];
     const definition = definitions.get(price.provider);
     const route =
       definition === undefined ? undefined : previewProviderRoute(definition, price.route);
@@ -280,7 +281,6 @@ export async function installCatalogParts(
     now,
     installPrices(
       bundle.data,
-      now,
       ctx.qualifiedSeedManifestSha256 === manifest.identity.manifestSha256,
     ),
     uptimeMs === undefined
@@ -443,7 +443,7 @@ function decodeRetainedFacts(
     }
   }
   const candidates = new Set(
-    installPrices(bundle.data, 0, false).map(({ price, routeKey }) => {
+    installPrices(bundle.data, false).map(({ price, routeKey }) => {
       const digest = createHash('sha256')
         .update(routePriceEconomicFacts(price), 'utf8')
         .digest('hex');
