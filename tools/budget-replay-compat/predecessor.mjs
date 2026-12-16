@@ -39,6 +39,10 @@ for (const [specifier, load] of [
   ],
   ['@relavium/shared/route-spend', () => import('@relavium/shared/route-spend')],
   ['@relavium/shared/route-spend-basis', () => import('@relavium/shared/route-spend-basis')],
+  [
+    '@relavium/shared/url-credential-ranges',
+    () => import('@relavium/shared/url-credential-ranges'),
+  ],
   ['@relavium/shared/signed-catalog', () => import('@relavium/shared/signed-catalog')],
 ])
   await assert.rejects(load(), {

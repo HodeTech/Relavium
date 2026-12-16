@@ -49,6 +49,8 @@ try {
             '@relavium/shared/relavium-error': 'packages/shared/src/relavium-error.ts',
             '@relavium/shared/provider-definition': 'packages/shared/src/provider-definition.ts',
             '@relavium/shared/terminal-safe': 'packages/shared/src/terminal-safe.ts',
+            '@relavium/shared/url-credential-ranges':
+              'packages/shared/src/url-credential-ranges.ts',
             '@relavium/llm': 'packages/llm/src/index.ts',
             '@relavium/llm/adapters': 'packages/llm/src/adapters/index.ts',
             '@relavium/llm/scrub-secrets': 'packages/llm/src/scrub-secrets.ts',

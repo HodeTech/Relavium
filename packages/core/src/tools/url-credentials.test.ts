@@ -1,0 +1,107 @@
+import { scrubSecrets, secretMaskRanges } from '@relavium/llm/scrub-secrets';
+import { describe, expect, it } from 'vitest';
+import { additionalUrlCredentials } from '@relavium/shared/url-credential-ranges';
+
+import {
+  boundForModel,
+  projectSecretShapedValue,
+  redactSecretShapedText,
+  secretShapedRanges,
+} from './bounding.js';
+
+describe('additive userinfo masks (ADR-0237)', () => {
+  it.each([
+    'https://user:pa,Canary881@db.example/path',
+    'pg://token:Tango9QRx://tail,Canary881@host.example/a?x=b@d.com',
+    '--token https\n://token:Tango9QRx:/\n/Canary881@host?q=public',
+    'https://u:p://user:my/p\tassCanary881@host',
+    'https://user:123,Canary881@db.example/path',
+    'git+ssh://git:pa/Canary881@repo.example/a',
+    'postgres://app:/Canary881@db.example',
+    'mysql://app:,Canary881@db.example',
+    'redis://:a,b@Canary881@db.example',
+    'mongodb+srv://user:p@ss/Canary881@db.example',
+    'https://u:pa,Canary881?1@host.example/',
+    'https://u:pa/Canary881#1@host.example/',
+    'https://x-access-token:Ab/Canary881@Ef9Gh2Jk@github.com/o/r.git',
+    'https://user:pa/' + 's'.repeat(600) + 'Canary881@host.example/',
+    'htt\nps://user:pa/\tCanary881@host.example/',
+  ])('hides the full password across public projections (%#)', async (input) => {
+    const start = input.indexOf('Canary881');
+    for (const spans of [secretShapedRanges(input), secretMaskRanges(input)]) {
+      expect(
+        spans.some((span) => span.start <= start && span.end >= start + 'Canary881'.length),
+      ).toBe(true);
+    }
+    for (const project of [redactSecretShapedText, scrubSecrets]) {
+      const shown = project(input);
+      expect(shown).not.toContain('Canary881');
+      expect(project(shown)).toBe(shown);
+    }
+    const projection = projectSecretShapedValue({ source: input });
+    expect(JSON.stringify(projection.value)).not.toContain('Canary881');
+    const summary = await boundForModel(
+      { source: input, password: 'secret' },
+      { maxBytes: 5000, maxLines: 40 },
+      {},
+    );
+    expect(summary.summary).not.toContain('Canary881');
+  });
+
+  it('keeps the union of the 64fb8772 and b3cf117e masks, including a password-position key', () => {
+    // Distinct markers on each side of a delimiter. The older rule protects
+    // the separate key. The later reading also carries token= through the host.
+    for (const separator of [',', '/', ',\t', '\n/']) {
+      const input =
+        'password=Other936q https://Tango9QRx:token=Zebra16dx' +
+        separator +
+        'Canary881@db.example/path@Outer673x';
+      const display = redactSecretShapedText(input);
+      const journal = projectSecretShapedValue(input);
+      expect(display).not.toMatch(/Other936q|Tango9QRx|Zebra16dx|Canary881|Outer673x/);
+      expect(journal.value).toBe(display);
+    }
+  });
+
+  it('keeps public destinations distinct and credentials out of settled journal identities', () => {
+    const read = (text: string) => projectSecretShapedValue(text);
+    for (const path of ['/one', '/two', '/x?q=public@example.invalid']) {
+      const expected = { value: 'https://[redacted]@service.invalid' + path, settled: true };
+      for (const pass of ['x,y', 'x/y'])
+        expect(read('https://u:' + pass + '@service.invalid' + path)).toEqual(expected);
+    }
+    for (const text of [
+      'https://host:8080/a@b',
+      'https://a:b/https://c@d.example',
+      'https://host.example?next=a:b/c@d',
+    ]) {
+      expect(read(text)).toEqual({ value: text, settled: true });
+    }
+  });
+
+  it('preserves distinct public paths and refuses ambiguous journal identities', () => {
+    expect(
+      projectSecretShapedValue('https://proxy.example:https://user:p@ss@target.example/').settled,
+    ).toBe(false);
+    for (const prefix of ['http://localhost:$PORT', 'https://app:<PORT>', 'https://u:p@ss']) {
+      for (const path of ['one', 'two']) {
+        const text = prefix + '/' + path + '@h';
+        expect(redactSecretShapedText(text)).not.toContain(path);
+        expect(projectSecretShapedValue(text).settled).toBe(false);
+      }
+    }
+    for (const tail of ['/one@b', '/two@b', '?user=x@y', '#name@other']) {
+      expect(projectSecretShapedValue('https://u:p/ss@h' + tail)).toEqual({
+        value: 'https://[redacted]@h' + tail,
+        settled: true,
+      });
+    }
+  });
+
+  it('scans a dense one-MiB scheme list without crossing links', () => {
+    const text = 'https://u:p,'.repeat(87381) + 'tail@h';
+    expect(additionalUrlCredentials(text, () => false)).toEqual([
+      { start: text.length - 10, end: text.length - 2 },
+    ]);
+  });
+});

@@ -18,6 +18,7 @@ import {
 } from '@relavium/shared';
 
 import { utf8ByteLength } from '@relavium/shared';
+import { additionalUrlCredentials } from '@relavium/shared/url-credential-ranges';
 
 // Re-exported so this module's existing consumers (`engine/size-bounds.ts`, the tests) keep one import path
 // while the IMPLEMENTATION lives in `@relavium/shared` — see its header for why it moved.
@@ -523,6 +524,10 @@ function fillRanges(text: string, ranges: readonly SecretRange[]): string {
  * no-backtracking-RegExp / no-ReDoS posture.
  */
 export function redactSecretShapedText(text: string): string {
+  return addPasswordMasks(text, originalTextProjection(text), false) ?? '[redacted]';
+}
+
+function originalTextProjection(text: string): string {
   // One pass can change the context a later pass decides on, so the projection repeats until it is
   // stable and fails closed otherwise: its output is stable under another projection.
   return toFixedPoint(redactSecretShapedOnce, text, '[redacted]');
@@ -539,7 +544,44 @@ export function redactSecretShapedText(text: string): string {
  * rules a separator decides behind escaped separators (`visitEscapedSeparators`).
  */
 function redactSecretShapedSummaryText(text: string): string {
+  return addPasswordMasks(text, originalSummaryProjection(text), true) ?? '[redacted]';
+}
+
+function originalSummaryProjection(text: string): string {
   return toFixedPoint((value) => redactSecretShapedOnce(value, true), text, '[redacted]');
+}
+
+function passwordMasks(text: string) {
+  return additionalUrlCredentials(text, isPublicQueryContact).map((span) => ({
+    ...span,
+    replacement: '[redacted]',
+  }));
+}
+
+// Only combine masks on original coordinates after the independent projection
+// has settled. Never let a newly hidden label erase another rule's evidence.
+// A failed mapping hides the display and refuses journal admission.
+function addPasswordMasks(
+  text: string,
+  original: string | undefined,
+  summary: boolean,
+  journal = false,
+): string | undefined {
+  if (original === undefined) return undefined;
+  const extra = passwordMasks(text);
+  if (journal && extra.some((span) => span.ambiguous)) return undefined;
+  if (!extra.length)
+    return original === text || !passwordMasks(original).length ? original : undefined;
+  if (joinSplitHeaderLabels(text) !== text) return undefined;
+  const prior = secretRanges(text, summary);
+  if (replaceRanges(text, prior) !== original) return undefined;
+  // A key in the password may run through the new mask and beyond the
+  // host. Keep this contextual reading alongside, never instead of, prior.
+  const extended = secretRanges(text, summary, extra);
+  const merged = replaceRanges(text, [...prior, ...extended]);
+  if (redactSecretShapedOnce(merged, summary) !== merged || passwordMasks(merged).length)
+    return undefined;
+  return merged;
 }
 
 function redactSecretShapedOnce(text: string, throughCloser = false): string {
@@ -570,7 +612,9 @@ export function secretShapedRanges(text: string): readonly SecretShapedRange[] {
   if (projected === text) return [];
   const whole = [{ start: 0, end: text.length }];
   if (joinSplitHeaderLabels(text) !== text) return whole;
-  const firstPass = secretRanges(text, false);
+  const extra = passwordMasks(text);
+  const prior = secretRanges(text, false);
+  const firstPass = extra.length ? [...prior, ...secretRanges(text, false, extra)] : prior;
   if (replaceRanges(text, firstPass) !== projected) return whole;
   const masked: SecretShapedRange[] = [];
   for (const run of replacedRuns(firstPass)) {
@@ -609,7 +653,11 @@ function hiddenSpan(text: string, run: SecretRange): SecretShapedRange | undefin
  * Every span the projection masks in `text`; each rule is described at its visitor. `throughCloser` selects
  * the summary's decisions (`redactSecretShapedSummaryText`).
  */
-function secretRanges(text: string, throughCloser: boolean): readonly SecretRange[] {
+function secretRanges(
+  text: string,
+  throughCloser: boolean,
+  extra: readonly SecretRange[] = [],
+): readonly SecretRange[] {
   const ranges: SecretRange[] = [];
   // Ranges merge instead of erasing context, yet some reads see the text as already masked: a key or
   // parameter in a URL userinfo's own text (`UrlUserinfo.ownsUntil`) is that userinfo's, a key's
@@ -636,6 +684,7 @@ function secretRanges(text: string, throughCloser: boolean): readonly SecretRang
   const schemes: SecretRange[] = [];
   visitSplitCredentials(text, report);
   visitUrlUserinfo(text, report);
+  for (const { start, end, replacement } of extra) report(start, end, replacement);
   const names = fillRanges(text, owned);
   visitOpaqueQueryValues(names, text, report);
   visitPemBlocks(text, report, throughCloser);
@@ -1275,7 +1324,7 @@ export function projectSecretShapedValue(value: unknown): {
     value,
     new WeakSet<object>(),
     (text) => {
-      const fixed = fixedPointOf(redactSecretShapedOnce, text);
+      const fixed = addPasswordMasks(text, fixedPointOf(redactSecretShapedOnce, text), false, true);
       if (fixed !== undefined) return fixed;
       settled = false;
       return '[redacted]';
@@ -1356,6 +1405,8 @@ function structuredSummaryText(safe: unknown): string {
   }
   parts.push(marked.slice(copied));
   const text = parts.join('');
+  const extra = passwordMasks(text);
+  if (extra.length) for (const range of secretRanges(text, true, extra)) masks.push(range);
   return replaceRanges(text, [...secretRanges(text, true), ...masks]);
 }
 

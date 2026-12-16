@@ -96,6 +96,10 @@ writeFileSync(
           'packages/shared/src/provider-definition.ts',
         ),
         '@relavium/shared/terminal-safe': join(repository, 'packages/shared/src/terminal-safe.ts'),
+        '@relavium/shared/url-credential-ranges': join(
+          repository,
+          'packages/shared/src/url-credential-ranges.ts',
+        ),
         '@relavium/shared': join(repository, 'packages/shared/src/index.ts'),
         '@relavium/llm': join(repository, 'packages/llm/src/index.ts'),
         yaml: requireCore.resolve('yaml'),

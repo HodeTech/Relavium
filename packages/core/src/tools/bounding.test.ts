@@ -1458,28 +1458,26 @@ describe('PR95 raw ?/# userinfo in the journal projection', () => {
     }
   });
 
-  it('keeps the authority scan at a `,` or `/` in a password, as before PR #96 (a recorded limit)', () => {
-    // A PR #96 review found these tails public (its A4). A reading past the delimiter was tried and removed
-    // on 2026-11-05: under the repeated projection its masks could hide context other rules read, so it could
-    // not be shown to only add masks. Each input projects exactly as at 64fb8772.
+  it('combines original password masks with the existing projection (ADR-0237)', () => {
     for (const [input, expected] of [
-      ['https://user:pa,ssword@host.example/', 'https://user:pa,ssword@host.example/'],
-      ['https://user:pa/ss@host.example/x', 'https://user:pa/ss@host.example/x'],
-      ['https://u:p?x/y@h.example/', 'https://u:p?x/y@h.example/'],
+      ['https://user:pa,ssword@host.example/', 'https://[redacted]@host.example/'],
+      ['https://user:pa/ss@host.example/x', 'https://[redacted]@host.example/x'],
+      ['https://u:p?x/y@h.example/', 'https://[redacted]@h.example/'],
       // Keys in the userinfo are still read by the key/value rules.
       ['https://x-access-token:Ab/cd@Ef9Gh2Jk@github.com/o/r.git', 'https://[redacted]'],
-      ['http://svc;token=a:b/c@d', 'http://svc;[redacted]'],
-      ['http://svc?token=abc:de/fgh@ijk9', 'http://svc?[redacted]'],
-      // A later or nested scheme is read by the scheme scan on its own.
+      ['http://svc;token=a:b/c@d', 'http://[redacted]'],
+      ['http://svc?token=abc:de/fgh@ijk9', 'http://[redacted]'],
+      // The colon may start a password. b3cf117e hid proxy.example and
+      // 64fb8772 hid the password tail after the first @. Retain both.
       [
         'curl https://proxy.example:https://user:p@ss@target.example/',
-        'curl https://proxy.example:https://[redacted]@target.example/',
+        'curl https://[redacted]@target.example/',
       ],
       ['https://xhttps://user:pw@h.example/', 'https://xhttps://[redacted]@h.example/'],
     ] as const) {
       expect(redactSecretShapedText(input), input).toBe(expected);
     }
-    // The backstop reads a comma in a password; core does not (a recorded difference).
+    // Both projections keep their own mask spelling.
     expect(scrubSecrets('https://user:pa,ssword@host.example/')).toBe(
       'https://[REDACTED]@host.example/',
     );
@@ -1492,9 +1490,6 @@ describe('PR95 raw ?/# userinfo in the journal projection', () => {
       '{"u":"https://h.example:p","e":"x@y.example"}',
       "'https://u:pw/x', 'a@b.example'",
       'https://a:b/https://c@d.example',
-      `https://user:pa/${'s'.repeat(600)}@host.example/`,
-      'https://user:pa,ss?1@host.example/',
-      'https://user:pa/ss#1@host.example/',
       '{"a":"https://h.example:x/p","b":"c@d.example"}',
       "https://u:pw/x'@y.example",
       'https://u:pw/x}@y.example',

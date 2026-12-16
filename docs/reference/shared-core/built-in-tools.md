@@ -685,11 +685,23 @@ otherwise differs from that backstop by design: its authority also ends at `"`, 
 `]`, so userinfo that contains one of them — an already-masked `[REDACTED]` password among them — is
 left as it is; it recognizes any scheme of up to 32 characters rather than a finite list; and a
 userinfo with no password is kept as a vanity handle below 16 characters and masked from 16 on,
-under every scheme. A `,` or `/` in a password therefore ends the authority, and the whole userinfo stays
-public unless another rule reads it (`https://user:pa,ss@host` keeps `user:pa,ss`; the backstop masks that comma
-spelling), a recorded limit (the PR #96 review's A4). A reading past the delimiter was tried and removed on 2026-11-05:
-under the repeated projection its masks could change the text other rules read, so it could not be shown to
-only add masks.
+under every scheme.
+
+[ADR-0237](../../decisions/0237-add-url-credential-masks-on-original-text.md) adds a separate scan
+for a comma or slash inside a password. It reads the source and an LF/TAB-joined copy,
+stopping at whitespace, a quote, a closing object or array bracket, or a separate URL.
+When the first split itself resembles a scheme (`u:p://tail@host`), the scan includes one
+more segment to keep the earlier mask. The journal refuses that ambiguity.
+It masks through the last applicable `@`, keeping the host and any subsequent path, query
+or fragment. This includes `postgres://app:/pw@db` and `https://user:pa,ss@host`. It preserves
+a numeric port followed by a path (`host:8080/a@b`), a dotted authority or `localhost` after
+userinfo, and public query contacts. These finite rules cannot distinguish a numeric password
+prefix before a slash from a port. Percent-encode delimiters in credentials.
+
+The extra scan advances linearly, including on dense lists of schemes. Core combines the
+earlier masks and the additional reading on original offsets, including keys whose values
+run through a URL. If it cannot reconcile them with the independent stable projection,
+it hides the text. [Journal admission](effect-journal.md) also refuses ambiguous identities.
 
 In an argument vector, the element after a credential flag, or the value of its `--flag=value`
 spelling, is masked whole. A flag is a credential flag when it is one of the anchored names (`-p`,
