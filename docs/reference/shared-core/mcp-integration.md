@@ -1,24 +1,12 @@
 # MCP Integration
 
-- **Status**: Stable
-- **Canonical home**: how Relavium integrates the Model Context Protocol (MCP) — in both directions
-- **Related**: [built-in-tools.md](built-in-tools.md), [../contracts/agent-yaml-spec.md](../contracts/agent-yaml-spec.md), [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md), [../contracts/config-spec.md](../contracts/config-spec.md), [../../architecture/shared-core-engine.md](../../architecture/shared-core-engine.md)
-
-Relavium integrates [MCP](https://modelcontextprotocol.io) **bidirectionally**:
-
-1. **Agents consuming MCP tools** (inbound) — an agent declares MCP servers and the engine exposes their tools to the LLM.
-2. **Agents as MCP servers** (outbound) — a Relavium workflow is itself published as an MCP tool that external clients (Claude Desktop, Cursor, other MCP hosts) can invoke.
+- **Status**: Stable for inbound tools. Outbound serving is unimplemented.
+- **Canonical home**: how Relavium agents consume tools on [MCP](https://modelcontextprotocol.io) servers. The host discovers them, checks arguments against the supported subset and dispatches approved calls.
 
 ```mermaid
 flowchart LR
-  subgraph Inbound["Agents consume MCP tools"]
-    A[Agent] -->|tools/call| MS[(MCP server)]
-    MS -->|tool result| A
-  end
-  subgraph Outbound["Workflows as MCP servers"]
-    EXT[Claude Desktop / Cursor] -->|tools/call relavium_*| AD[Relavium MCP adapter]
-    AD --> ENG["@relavium/core run"]
-  end
+  A[Agent] -->|tools/call| MS[(MCP server)]
+  MS -->|tool result| A
 ```
 
 ## Agents consuming MCP tools (inbound)
@@ -316,7 +304,9 @@ catalogue always yields the same tool set.
 | **Dynamic** | no `tools_allowlist` | the host calls `tools/list` at connect and admits every discovered tool. |
 | **Allowlisted** | a `tools_allowlist` is declared on the server entry | the host still calls `tools/list`, then **narrows** the admitted set to the named tools (the rest are skipped + surfaced) — deterministic in *which* tools an agent may call. |
 | **Conflict resolution** | two servers expose the same tool name | the host namespaces every tool as `mcp_{server}_{tool}` (`mcp_github_create_issue` vs `mcp_jira_create_issue`), which disambiguates the collision; a residual collision *after* namespacing **fails closed** (the colliding tool is skipped, never silently shadowing another). |
-| **Schema validation** | every call | the host compiles the server-reported JSON Schema into a validator at discovery — an `inputSchema` outside the supported subset **drops the tool** (fail-closed, never admitted unvalidated) — and each call's args are validated against it before dispatch. |
+| **Schema validation** | every call | Discovery compiles the [lenient MCP subset](json-schema-subset.md#per-keyword-matrix). Forbidden constructs such as `$ref`, unsupported shapes and compiler budget overruns drop that tool. Dispatch checks the admitted constraints. |
+
+On typed schemas this includes nested `minimum` and `minItems`. Other assertions such as `exclusiveMinimum` and `multipleOf` are ignored even inside properties and arrays. The host never executes a server's `pattern`. Servers remain responsible for their full contract. [ADR-0092](../../decisions/0092-output-schema-is-validated-by-the-compiler-we-already-own.md) keeps strict validation for authored output schemas separate.
 
 > **Not yet shipped (2.R):** tool-list **caching** (re-spawn avoidance via a `(command, args)` hash) is a tracked follow-up — 2.R re-runs `tools/list` on each connect. There is no curated catalog of "built-in" servers either; any server is declared explicitly (a `command: npx …` entry is fetched on first spawn by `npx` itself, not by Relavium). Common choices: `@modelcontextprotocol/server-filesystem`, `…-github`, `…-postgres`, `…-brave-search`, `…-puppeteer`.
 
@@ -324,24 +314,7 @@ On the desktop, stdio MCP servers are managed as child processes by the Rust bac
 
 ## Agents as MCP servers (outbound)
 
-Any loaded workflow can be **exposed as an MCP server** so external MCP clients can invoke your agents as tools. The engine ships an MCP adapter:
-
-```ts
-import { createMcpAdapter } from '@relavium/core/mcp';
-
-const adapter = createMcpAdapter(engine, {
-  workflows: ['security-review', 'refactor-agent'],
-  transport: 'stdio',   // or 'http' / 'websocket' (outbound is a later workstream)
-});
-adapter.listen();        // registers each workflow as an MCP tool
-```
-
-- Each workflow appears as an MCP tool named `relavium_{workflow_id}`.
-- The tool's `inputSchema` is derived from the workflow's `inputs[]` declarations (see [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md)).
-- The MCP tool call blocks until the run emits `run:completed`, then returns the workflow `outputs`.
-- A **human gate** inside the workflow emits a special MCP notification asking the client to prompt the user — this bridges MCP's request/response model with Relavium's suspend/resume gates (see [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md)).
-
-This is also how the `mcp_call` workflow **trigger** works: a workflow with `trigger.type: mcp_call` is one made invocable by external MCP clients through the adapter. See the trigger table in [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md#triggers).
+**Unimplemented.** The workflow trigger vocabulary reserves `mcp_call`. No server adapter is exported and no host publishes workflows or starts a listener for this trigger. Calling tools on a configured MCP server uses the inbound path above.
 
 ## Consent before a local stdio spawn (cross-surface contract)
 
@@ -482,8 +455,7 @@ it. See [../cli/commands.md](../cli/commands.md).
 - MCP server credentials are injected from the secret store via a **stdio** server's `env` (e.g. `{{secrets.github_token}}`, resolved from the isolated `mcp-secret:*` namespace) and are **never** written into the workflow file or any event payload. See [../desktop/keychain-and-secrets.md](../desktop/keychain-and-secrets.md). `env` applies to the spawned stdio child only — a network (`http`, its deprecated `sse` alias, or `websocket`) transport has no process to inject into, so `env` is **rejected at parse** there (the separate Bearer contract is [specified below](#network-authentication) for MVP-9).
 - **A server's tool DEFINITIONS are untrusted content** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §7). The engine's `Untrusted<T>` brand covers tool *results*; a `description` and an `inputSchema` are equally attacker-controlled and reach the model in the tool spec itself, which is the channel real "MCP tool poisoning" uses. They are **not** routed through that brand — its guarantee is that a value cannot reach prompt assembly without an explicit unwrap, and a tool definition's whole purpose is to reach the model, so a brand there would imply a property that does not exist. What holds instead: **presentation text is sanitized at discovery** (terminal-control and Trojan-Source bidi bytes are stripped from a `description` before it can reach a render, an approval prompt, a log or the provider), and a **semantic field is never rewritten** — a property name, a `const`/`enum` value or a `required` entry is simultaneously the model-visible schema, the compiled validator's expectation and the wire contract, so one carrying such a byte **drops the tool**, fail-closed. The line is drawn by key: a `description` or `title` — including one nested inside the schema — is cleaned into the copy the provider receives, while any other string, and every property NAME, is semantic. A semantic field is refused on **any** C0/C1 control (a TAB or a NEWLINE included, which a display sanitizer deliberately preserves and which therefore used to slip through) or bidi character. **The model is also told where the text came from**: a discovered tool's description is presented with a line naming it as external-server text (§7.2). The mitigation is advisory where the model itself is what is being steered; that limit is stated rather than papered over.
 - **A local stdio spawn requires the user's consent on that machine** ([ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md)) — an artifact chooses the program, so the decision cannot belong to the artifact. The fingerprint, the grant store and the shared environment denylist are specified above as a cross-surface contract; a host that spawns without consulting it is the bypass. No credential enters the digest or the grant line.
-- Outbound (workflow-as-MCP) exposure is opt-in per workflow (only those listed in the adapter config are published).
-- All inbound MCP tool calls are schema-validated before dispatch, and tool inputs in events are sanitized — see [built-in-tools.md](built-in-tools.md) and [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md).
+- Inbound calls are validated against the [MCP subset](json-schema-subset.md#per-keyword-matrix) before dispatch, and event inputs are sanitized — see [built-in-tools.md](built-in-tools.md) and [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md).
 
 ## MVP-9 credential, discovery and authority contract
 

@@ -27,8 +27,8 @@ import { compileJsonSchemaToZod } from './schema-compiler.js';
  *   tool-name charset; routing never parses the name back — the `dispatch` closure carries the ORIGINAL
  *   `(serverId, toolName)`, so a name containing `_` is never ambiguous);
  * - **parseArgs** is the executable validator the in-house compiler builds from the server's `inputSchema`
- *   (the dispatch gate — the SDK does not validate args); an `inputSchema` outside the supported subset
- *   **drops the tool at discovery** (fail closed), never admits it unvalidated;
+ *   (the SDK does not validate args). A compiler refusal drops that tool. The lenient
+ *   dialect enforces its supported assertions and ignores unknown ones on typed schemas (ADR-0092);
  * - **policy** is the shared `egress: 'mcp'` class (mirrors the `mcp_call` built-in);
  * - **dispatch** routes through the host's `McpCapability` (`host.mcp.call`) — the engine never touches the SDK.
  *

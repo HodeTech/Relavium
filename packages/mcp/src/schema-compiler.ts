@@ -44,9 +44,9 @@ export const MCP_SCHEMA_BOUNDS: SchemaBounds = {
 export type { CompileResult };
 
 /**
- * Compile an untrusted MCP `inputSchema` into a Zod validator under {@link MCP_SCHEMA_BOUNDS}. Never
- * throws — any unsupported construct, malformed shape, or budget overrun returns `{ ok: false, reason }`
- * so the caller drops the tool at discovery rather than admitting it unvalidated.
+ * Compile an untrusted MCP `inputSchema` into a Zod validator under {@link MCP_SCHEMA_BOUNDS}.
+ * ADR-0092 keeps the lenient dialect. Forbidden schema nodes and budget overruns drop
+ * a tool. Unrecognised assertions on typed nodes are ignored, including nested ones.
  */
 export function compileJsonSchemaToZod(input: unknown): CompileResult {
   return compileWithBounds(input, MCP_SCHEMA_BOUNDS);

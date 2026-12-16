@@ -96,7 +96,8 @@ validator that silently accepts the wrong value.
 | total nodes | 1000 | 2000 |
 | `enum` members | 500 | 1000 |
 | object properties | 200 | 500 |
-| `const`/`enum` string bytes, and a `pattern` | 4 KiB | 4 KiB (a `pattern` is not compiled in `lenient`) |
+| `const`/`enum` string bytes | 4 KiB | 4 KiB |
+| `pattern` bytes | 4 KiB | ignored by the compiler, subject to overall ingress bounds |
 | property-name bytes | 256 | 256 |
 
 The authored side is tighter on shape and looser on nothing: an author who needs 500 properties in one node

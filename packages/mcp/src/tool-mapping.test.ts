@@ -47,6 +47,23 @@ describe('buildServerToolDefs', () => {
     expect(def.policy.spawnsProcess).toBe(false);
   });
 
+  it('keeps a lenient nested numeric tool beside a refused sibling and enforces known bounds', () => {
+    const numeric = { type: 'number', minimum: 1, exclusiveMinimum: 5, multipleOf: 3 };
+    const { defs, skipped } = buildServerToolDefs('s', [
+      tool('bad', { type: 'object', properties: { x: { oneOf: [numeric] } } }),
+      tool('ok', {
+        type: 'object',
+        properties: { x: { type: 'array', minItems: 1, items: numeric } },
+      }),
+    ]);
+    expect(skipped).toHaveLength(1);
+    expect(defs.map(({ id }) => id)).toEqual(['mcp_s_ok']);
+    const def = defs[0];
+    if (!def) throw new Error('expected an admitted tool');
+    expect(def.parseArgs({ x: [2] })).toEqual({ x: [2] });
+    for (const x of [[], [0]]) expect(() => def.parseArgs({ x })).toThrow();
+  });
+
   it('parseArgs validates against the compiled inputSchema (the dispatch gate)', () => {
     const { defs } = buildServerToolDefs('s', [
       tool('t', { type: 'object', properties: { x: { type: 'string' } }, required: ['x'] }),
