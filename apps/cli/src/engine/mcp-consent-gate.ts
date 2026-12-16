@@ -6,6 +6,7 @@ import type { GlobalOptions } from '../process/options.js';
 import { isInteractiveTerminal } from '../process/output-mode.js';
 import { INVISIBLE_CHARS } from '../render/invisible-chars.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { screenText } from '../render/tui/screen-text.js';
 import type { ResolvedServerRef, StdioConsentGate } from './mcp-servers.js';
 import {
   appendGrant,
@@ -591,7 +592,8 @@ function safe(text: string): string {
   const normalized = cleaned.normalize('NFKC');
   const escapeSlashes =
     /[\u2028\u2029]|\\u202[89]/.test(normalized) ||
-    /\\u202[89]/.test(normalized.replace(INVISIBLE_CHARS, ''));
+    (normalized.includes('\\') &&
+      /\\u202[89]/.test(screenText(normalized.replace(INVISIBLE_CHARS, ''))));
   let shown = '';
   for (const point of cleaned) {
     const visible =
