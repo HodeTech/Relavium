@@ -11,6 +11,7 @@ import { createOpenAiResponsesAdapter } from './openai-responses.js';
 
 const model = 'lab/model-v1';
 const baseUrl = 'https://relay.example.test/v1';
+const xai = { id: 'xai', baseUrl: 'https://api.x.ai/v1' };
 const supports: CapabilityFlags = {
   tools: true,
   streaming: true,
@@ -420,9 +421,14 @@ describe('route-bound stateless Responses', () => {
     },
   );
 
-  it.each([0, undefined])(
-    'rejects a changed message identity with matching text at index %s',
-    async (output_index) => {
+  it.each([
+    ['completed', 0],
+    ['completed', undefined],
+    ['incomplete', 0],
+    ['incomplete', undefined],
+  ] as const)(
+    'rejects a changed message identity with matching text on %s at index %s',
+    async (status, output_index) => {
       const provider = adapter(() =>
         Promise.resolve(
           wireEvents([
@@ -433,8 +439,12 @@ describe('route-bound stateless Responses', () => {
               delta: 'pong',
             },
             {
-              type: 'response.completed',
-              response: { ...completed, output: [{ ...completed.output[0], id: 'msg_1:456' }] },
+              type: 'response.' + status,
+              response: {
+                ...completed,
+                status,
+                output: [{ ...completed.output[0], id: 'msg_1:456' }],
+              },
             },
           ]),
         ),
@@ -443,6 +453,35 @@ describe('route-bound stateless Responses', () => {
         type: 'error',
         error: { code: 'protocol_invalid' },
       });
+    },
+  );
+
+  it.each([
+    [{}, 'stop'],
+    [{ id: 'fc_1:47' }, 'error'],
+    [{ call_id: 'call_2' }, 'error'],
+    [{ name: 'other' }, 'error'],
+  ] as const)(
+    'checks incomplete function identity without executing an unfinished call %#',
+    async (fields, end) => {
+      const response = {
+        ...completed,
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+        output: [...completed.output, { ...tool, status: 'incomplete', arguments: '{', ...fields }],
+      };
+      const provider = adapter(() =>
+        Promise.resolve(
+          wireEvents([responseStart, toolStart, { type: 'response.incomplete', response }]),
+        ),
+      );
+      const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+      expect(chunks.some((chunk) => chunk.type === 'tool_call_start')).toBe(false);
+      expect(chunks.at(-1)).toMatchObject(
+        end === 'stop'
+          ? { type: 'stop', stopReason: 'length', usage: { kind: 'complete' } }
+          : { type: 'error', error: { code: 'protocol_invalid', usage: { kind: 'partial' } } },
+      );
     },
   );
 
@@ -747,11 +786,20 @@ describe('route-bound stateless Responses', () => {
     { output: [{ ...completed.output[0], status: 'incomplete' }] },
     { output: [{ type: 'reasoning', id: 'rs_1', status: 'incomplete' }, ...completed.output] },
     { output: [{ ...completed.output[0], role: 'user' }] },
-  ])('refuses contradictory one-shot response metadata %#', async (override) => {
-    const provider = adapter(() => Promise.resolve(Response.json({ ...completed, ...override })));
+  ])('refuses contradictory completed response metadata in JSON and SSE %#', async (override) => {
+    const response = { ...completed, ...override };
+    const provider = adapter(() => Promise.resolve(Response.json(response)));
+    const stream = adapter(() =>
+      Promise.resolve(wireEvents([{ type: 'response.completed', response }])),
+    );
+    const expected = { code: 'protocol_invalid', retryable: false, usage: { kind: 'partial' } };
     await expect(provider.generate({ ...request, exactOneShot: true }, '')).rejects.toMatchObject({
-      llmError: { code: 'protocol_invalid', retryable: false },
+      llmError: expected,
     });
+    await expect(provider.generate(request, '')).rejects.toMatchObject({ llmError: expected });
+    expect(await collect(stream.stream(request, ''))).toMatchObject([
+      { type: 'error', error: expected },
+    ]);
   });
 
   it('finishes a marker split across asynchronous transport reads', async () => {
@@ -832,6 +880,113 @@ describe('route-bound stateless Responses', () => {
     },
   );
 
+  it.each([true, false])(
+    'stops xAI classification at 4096 bytes and requires a closed envelope (closed=%s)',
+    async (closed) => {
+      const text = JSON.stringify({
+        code: 'invalid-argument',
+        error: 'Incorrect API key provided. PRIVATE',
+      });
+      const bytes = new TextEncoder().encode(text.padEnd(4096));
+      const cancel = vi.fn();
+      const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+        if (pull.mock.calls.length > 1) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(bytes);
+        if (closed) controller.close();
+      });
+      const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+      const provider = adapter(
+        () => Promise.resolve(new Response(body, { status: 400 })),
+        undefined,
+        xai,
+      );
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks).toMatchObject([
+        {
+          type: 'error',
+          error: { status: 400, code: closed ? 'invalid_key' : 'route_request_rejected' },
+        },
+      ]);
+      expect(pull).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledTimes(closed ? 0 : 1);
+      expect(body.locked).toBe(false);
+      expect(JSON.stringify(chunks)).not.toContain('PRIVATE');
+    },
+  );
+
+  it('cancels an xAI error body when abort wins before diagnostic work can start', async () => {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const provider = adapter(
+      () => {
+        controller.abort();
+        return Promise.resolve(new Response(body, { status: 400 }));
+      },
+      undefined,
+      xai,
+    );
+    await expect(
+      provider.generate({ ...request, signal: controller.signal }, ''),
+    ).rejects.toMatchObject({
+      llmError: { code: 'outcome_unknown', retryable: false },
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
+
+  it.each(['abort', 'return'] as const)(
+    'joins pending xAI diagnostic cleanup after %s without classifying a truncated envelope',
+    async (stop) => {
+      const controller = new AbortController();
+      let release = () => {};
+      const cancel = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          stream.enqueue(
+            new TextEncoder().encode(
+              JSON.stringify({
+                code: 'invalid-argument',
+                error: 'Incorrect API key provided. PRIVATE',
+              }),
+            ),
+          );
+        },
+        cancel,
+      });
+      const send = vi.fn<ProviderFetch>(() => Promise.resolve(new Response(body, { status: 400 })));
+      const provider = adapter(send, undefined, xai);
+      const iterator = provider
+        .stream({ ...request, signal: controller.signal }, '')
+        [Symbol.asyncIterator]();
+      const next = iterator.next();
+      await vi.waitFor(() => expect(body.locked).toBe(true));
+      const ending = stop === 'return' ? iterator.return?.() : controller.abort();
+      expect(cancel).toHaveBeenCalledOnce();
+      await Promise.resolve();
+      expect(body.locked).toBe(true);
+      release();
+      const [result] = await Promise.all([next, ending]);
+      expect(result.value).toMatchObject({
+        type: 'error',
+        error: { code: 'outcome_unknown', retryable: false },
+      });
+      expect(JSON.stringify(result)).not.toContain('PRIVATE');
+      await iterator.return?.();
+      expect(body.locked).toBe(false);
+      expect(send).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each(['auto', 'none', 'required', { name: 'echo' }] as const)(
     'uses only automatic Meta wire selection and enforces %j locally',
     async (toolChoice) => {
@@ -858,6 +1013,26 @@ describe('route-bound stateless Responses', () => {
       expect(send).toHaveBeenCalledOnce();
     },
   );
+  it.each([
+    ['private-alias', 'https://api.meta.ai/v1/', true],
+    ['meta', 'https://api.meta.ai.example.test/v1', false],
+    ['meta', 'https://api.meta.ai:8443/v1', false],
+    ['meta', 'https://api.meta.ai/v1/other', false],
+  ] as const)(
+    'uses the Meta selector rule only at its reviewed endpoint %#',
+    async (id, baseUrl, automatic) => {
+      const send = vi.fn<ProviderFetch>(() =>
+        Promise.resolve(Response.json({ ...completed, output: [tool] })),
+      );
+      const provider = adapter(send, undefined, { id, baseUrl });
+      await provider.generate({ ...request, tools: definitions, toolChoice: 'required' }, '');
+      const body = send.mock.calls[0]?.[1]?.body;
+      const wire: unknown = JSON.parse(typeof body === 'string' ? body : '');
+      if (automatic) expect(wire).not.toHaveProperty('tool_choice');
+      else expect(wire).toHaveProperty('tool_choice', 'required');
+    },
+  );
+
   it('rejects a missing named call from Meta without repeating the request', async () => {
     const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(completed)));
     const provider = adapter(send, undefined, {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RESPONSE_PROTOCOL_NOTICES } from '@relavium/shared';
 import type { ContentPart, ReasoningEffort } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
@@ -103,15 +104,28 @@ const outputItem = z.discriminatedUnion('type', [
     encrypted_content: z.string().max(MAX_TOOL_ARGS).nullish(),
   }),
 ]);
-const nativeResult = z.object({
-  id: nativeId,
-  model: z.string().refine((model) => UpstreamModelIdSchema.safeParse(model).success),
-  status: z.enum(['completed', 'incomplete', 'failed']),
-  output: z.array(outputItem).max(512),
-  usage: z.unknown(),
-  incomplete_details: z.object({ reason: z.string().max(128) }).nullish(),
-  error: z.unknown(),
-});
+const nativeResult = z
+  .object({
+    id: nativeId,
+    model: z.string().refine((model) => UpstreamModelIdSchema.safeParse(model).success),
+    status: z.enum(['completed', 'incomplete', 'failed']),
+    output: z.array(outputItem).max(512),
+    usage: z.unknown(),
+    incomplete_details: z.object({ reason: z.string().max(128) }).nullish(),
+    error: z.unknown(),
+  })
+  .refine(
+    (result) =>
+      result.status !== 'completed' ||
+      (result.error == null &&
+        result.incomplete_details == null &&
+        result.output.every(
+          (item) =>
+            (item.status == null || item.status === 'completed') &&
+            (item.type !== 'message' || item.role === undefined || item.role === 'assistant'),
+        )),
+    { path: ['status'] },
+  );
 const streamFrame = z.object({
   type: z.string().min(1).max(96),
   sequence_number: z.number().int().nonnegative(),
@@ -243,7 +257,7 @@ class ResponsesCorrelation {
 
   terminal(result: z.infer<typeof nativeResult>): void {
     this.response(result);
-    if (result.status !== 'completed') return;
+    if (result.status === 'failed') return;
     let count = 0;
     let unnamed = 0;
     for (const [index, id] of this.#messages) {
@@ -257,12 +271,16 @@ class ResponsesCorrelation {
         else this.#unindexed.delete(id);
       }
       if (item.type !== 'function_call') continue;
-      count++;
       const current = this.#functions.get(index);
+      // An incomplete response can stop mid-call. Compare the identities already
+      // supplied without requiring finished arguments or authorizing execution.
+      if (current === undefined && result.status === 'incomplete') continue;
+      count++;
       if (
-        current?.itemDone !== true ||
-        current.argumentsDone !== item.arguments ||
-        !this.#same(current.item, item)
+        current === undefined ||
+        !this.#same(current.item, item) ||
+        (result.status === 'completed' &&
+          (current.itemDone !== true || current.argumentsDone !== item.arguments))
       )
         this.#invalid();
     }
@@ -274,11 +292,7 @@ class ResponsesCorrelation {
   }
 
   #invalid(): never {
-    throw invalid(
-      this.#provider,
-      'protocol',
-      'The provider changed or omitted a Responses event identity.',
-    );
+    throw invalid(this.#provider, 'protocol', RESPONSE_PROTOCOL_NOTICES.eventIdentity);
   }
 }
 
@@ -478,8 +492,7 @@ function requestBody(
   const requested = choice(req.toolChoice, binding);
   // Meta accepts only automatic selection. Limit the tools offered to the requested
   // set and keep the original requirement for validating the terminal response.
-  const automaticOnly =
-    binding.id === 'meta' && /^https:\/\/api\.meta\.ai(?::443)?\/v1\/?$/u.test(binding.baseUrl);
+  const automaticOnly = /^https:\/\/api\.meta\.ai(?::443)?\/v1\/?$/u.test(binding.baseUrl);
   const toolChoice = automaticOnly ? undefined : requested;
   const offered = !automaticOnly
     ? req.tools
@@ -570,30 +583,30 @@ function requestBody(
 function invalidResponseNotice(path: readonly PropertyKey[]): string {
   switch (path[0]) {
     case 'id':
-      return 'The response had an invalid identifier.';
+      return RESPONSE_PROTOCOL_NOTICES.invalidId;
     case 'model':
-      return 'The response had an invalid model identifier.';
+      return RESPONSE_PROTOCOL_NOTICES.invalidModel;
     case 'status':
     case 'incomplete_details':
-      return 'The response had an invalid completion status.';
+      return RESPONSE_PROTOCOL_NOTICES.invalidStatus;
     case 'output':
       switch (path[2]) {
         case 'content':
-          return 'The response had invalid message content.';
+          return RESPONSE_PROTOCOL_NOTICES.invalidContent;
         case 'summary':
         case 'encrypted_content':
-          return 'The response had invalid reasoning metadata.';
+          return RESPONSE_PROTOCOL_NOTICES.invalidReasoning;
         case 'call_id':
         case 'name':
         case 'arguments':
-          return 'The response had invalid function call metadata.';
+          return RESPONSE_PROTOCOL_NOTICES.invalidFunction;
         case 'id':
-          return 'The response had an invalid identifier.';
+          return RESPONSE_PROTOCOL_NOTICES.invalidId;
         default:
-          return 'The response had an invalid output item.';
+          return RESPONSE_PROTOCOL_NOTICES.invalidOutput;
       }
     default:
-      return 'The provider returned an invalid response.';
+      return RESPONSE_PROTOCOL_NOTICES.invalidResponse;
   }
 }
 
@@ -621,7 +634,7 @@ function resultFromWire(
     usage: nativeUsage,
   } = checked.data;
   if (model !== binding.model || (statusHint !== undefined && status !== statusHint))
-    throw invalid(binding.id, 'protocol', 'The provider returned an unverified response identity.');
+    throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.responseIdentity);
   const usage = responsesUsage(
     nativeUsage,
     true,
@@ -654,9 +667,6 @@ function resultFromWire(
     } else if (item.type === 'function_call') {
       if (status !== 'completed') continue;
       if (
-        (item.status != null && item.status !== 'completed') ||
-        checked.data.error != null ||
-        incomplete != null ||
         calls.has(item.call_id) ||
         itemIds.has(item.id) ||
         !toolNames.has(item.name) ||
@@ -705,20 +715,8 @@ function resultFromWire(
     calls.size === 0 &&
     (req.toolChoice === 'required' || typeof req.toolChoice === 'object')
   )
-    throw invalid(binding.id, 'protocol', 'The provider omitted the requested tool call.');
-  if (
-    req.exactOneShot === true &&
-    (status !== 'completed' ||
-      calls.size > 0 ||
-      refused ||
-      incomplete != null ||
-      checked.data.error != null ||
-      output.some(
-        (item) =>
-          (item.type === 'message' && item.role !== undefined && item.role !== 'assistant') ||
-          (item.status != null && item.status !== 'completed'),
-      ))
-  )
+    throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.missingTool);
+  if (req.exactOneShot === true && (status !== 'completed' || calls.size > 0 || refused))
     throw invalid(binding.id, 'protocol', 'The response did not complete the requested text call.');
   return {
     content: refused ? content.filter(({ type }) => type !== 'tool_call') : content,
@@ -1074,11 +1072,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                 // a bare SSE marker. Keep inspecting queued frames for conflicts.
                 if (data === '[DONE]') {
                   if (result.terminal === undefined || sawDone || event !== undefined)
-                    throw invalid(
-                      binding.id,
-                      'protocol',
-                      'The provider sent an unexpected stream end marker.',
-                    );
+                    throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.unexpectedEnd);
                   sawDone = true;
                   return;
                 }
@@ -1115,22 +1109,14 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                     }
                   }
                   if (checkTailOnly) return;
-                  throw invalid(
-                    binding.id,
-                    'protocol',
-                    'The provider sent an event after completing the response.',
-                  );
+                  throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.afterCompletion);
                 }
                 if (
                   !frame.success ||
                   (event !== undefined && event !== frame.data.type) ||
                   frame.data.sequence_number <= sequence
                 )
-                  throw invalid(
-                    binding.id,
-                    'protocol',
-                    'The provider sent an invalid Responses stream event.',
-                  );
+                  throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.streamEvent);
                 const value = frame.data;
                 sequence = value.sequence_number;
                 if (value.type === 'response.output_text.delta') {
@@ -1209,11 +1195,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             active.assertActive();
             const { terminal } = result;
             if (terminal === undefined)
-              throw invalid(
-                binding.id,
-                'protocol',
-                'The provider stream ended before the response was confirmed.',
-              );
+              throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.missingTerminal);
             if ('failure' in terminal) throw terminal.failure;
             const text = terminal.content
               .filter((part) => part.type === 'text')
@@ -1221,11 +1203,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
               .join('');
             assertResultClean(terminal, output);
             if (textChunks.length > 0 && textChunks.join('') !== text)
-              throw invalid(
-                binding.id,
-                'protocol',
-                'The provider text disagrees with its completed response.',
-              );
+              throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.textMismatch);
             if (textChunks.length === 0 && text.length > 0) yield { type: 'text_delta', text };
             const tail = output.finish('text');
             if (tail !== '') yield { type: 'text_delta', text: tail };

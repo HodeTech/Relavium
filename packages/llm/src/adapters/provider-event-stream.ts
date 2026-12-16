@@ -97,18 +97,29 @@ class ServerEventDecoder {
   }
 }
 
-async function closeReader(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  cancel: () => Promise<void>,
-  readFailed: boolean,
-) {
-  try {
-    await cancel();
-  } catch (error) {
-    if (!readFailed) throw error;
-  } finally {
-    reader.releaseLock();
-  }
+// Fetch cancellation alone need not unblock a pending body read. Join the
+// same cancellation before releasing the reader, even on an interrupted open.
+export function cancellableReader(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
+  const reader = body.getReader();
+  let cancellation: Promise<void> | undefined;
+  const cancel = () => (cancellation ??= reader.cancel());
+  const interrupt = () => {
+    void cancel().catch(() => undefined); // close joins and classifies this promise.
+  };
+  signal.addEventListener('abort', interrupt, { once: true });
+  return {
+    reader,
+    close: async (readFailed: boolean) => {
+      signal.removeEventListener('abort', interrupt);
+      try {
+        await cancel();
+      } catch (error) {
+        if (!readFailed) throw error;
+      } finally {
+        reader.releaseLock();
+      }
+    },
+  };
 }
 
 // Keep one owned operation per transport read. If a delivered buffer
@@ -189,19 +200,11 @@ async function* serverBatches(
     await response.body?.cancel();
     throw new Error('The provider response is missing its event stream.');
   }
-  const reader = response.body.getReader();
+  const { reader, close } = cancellableReader(response.body, signal);
   const decoder = new ServerEventDecoder(maxFrameChars);
-  // A transport can hand back a stream whose pending read does not observe
-  // fetch cancellation. Unblock it and join the same close before releasing.
-  let cancellation: Promise<void> | undefined;
-  const cancel = () => (cancellation ??= reader.cancel());
-  const interrupt = () => {
-    void cancel().catch(() => undefined); // The finally block joins and classifies this promise.
-  };
   let trailingReads = 0;
   let readFailed = false;
   try {
-    signal.addEventListener('abort', interrupt, { once: true });
     signal.throwIfAborted();
     for (;;) {
       // Inspect already queued frames for conflicting receipts. A terminal frame
@@ -230,7 +233,6 @@ async function* serverBatches(
     readFailed = true;
     throw error;
   } finally {
-    signal.removeEventListener('abort', interrupt);
-    await closeReader(reader, cancel, readFailed);
+    await close(readFailed);
   }
 }

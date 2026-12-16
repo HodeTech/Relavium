@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RESPONSE_PROTOCOL_NOTICES } from '@relavium/shared';
 import type { ContentPart, ReasoningEffort, StopReason } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
@@ -67,9 +68,10 @@ const deltaCall = z.object({
   }),
 });
 const message = z.object({
-  error: z.unknown(),
-  function_call: z.unknown(),
-  audio: z.unknown(),
+  // Reject mixed failure or unsupported output before projecting a delta or a JSON reply.
+  error: z.null().optional(),
+  function_call: z.null().optional(),
+  audio: z.null().optional(),
   role: z.literal('assistant').optional(),
   content: z.string().max(MAX_TEXT_CHARS).nullish(),
   refusal: z.string().max(MAX_TEXT_CHARS).nullish(),
@@ -78,14 +80,14 @@ const message = z.object({
   tool_calls: z.array(deltaCall).max(MAX_TOOLS_PER_TURN).nullish(),
 });
 const responseSchema = z.object({
-  error: z.unknown(),
+  error: z.null().optional(),
   id: z.string().min(1).max(256),
   model: z.string().refine((model) => UpstreamModelIdSchema.safeParse(model).success),
   choices: z
     .array(
       z.object({
         index: z.literal(0),
-        error: z.unknown(),
+        error: z.null().optional(),
         finish_reason: finishReason.nullish(),
         message: message.optional(),
         delta: message.optional(),
@@ -100,11 +102,7 @@ type Reply = z.infer<typeof responseSchema>;
 function completion(value: unknown, binding: ProfiledRouteBinding): Reply {
   const checked = responseSchema.safeParse(value);
   if (!checked.success || checked.data.model !== binding.model)
-    throw routeCallError(
-      binding.id,
-      'protocol',
-      'The provider returned an unverified Chat Completions response.',
-    );
+    throw routeCallError(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.chatIdentity);
   return checked.data;
 }
 
@@ -419,11 +417,10 @@ function chatUsage(
 ): UsageEvidence {
   guard.assertClean(raw);
   assertReportedUsageLimits(binding, raw, 'chat', outputLimit);
-  const effort =
-    req.reasoningEffort === undefined ? undefined : binding.effortValues?.[req.reasoningEffort];
+  // The request was already qualified. Off can have several wire spellings (e.g. no_think).
   const applicable = usageApplicability(
     req,
-    effort !== undefined && effort !== 'none' && effort !== 'disabled',
+    req.reasoningEffort !== undefined && req.reasoningEffort !== 'off',
   );
   const usage = openAiUsage(
     raw,
@@ -476,13 +473,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           if (
             choice?.message === undefined ||
             choice.finish_reason == null ||
-            choice.delta !== undefined ||
-            (req.exactOneShot === true &&
-              (reply.error != null ||
-                choice.error != null ||
-                choice.message.error != null ||
-                choice.message.function_call != null ||
-                choice.message.audio != null))
+            choice.delta !== undefined
           )
             throw routeCallError(
               binding.id,
@@ -561,7 +552,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                       'protocol',
                       sawDone
                         ? 'The provider repeated the end of the stream.'
-                        : 'The provider omitted the finish reason.',
+                        : RESPONSE_PROTOCOL_NOTICES.missingFinish,
                     );
                   sawDone = true;
                   return;

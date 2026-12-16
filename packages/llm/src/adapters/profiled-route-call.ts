@@ -1,4 +1,5 @@
 import {
+  RESPONSE_PROTOCOL_NOTICES,
   providerRequestNotice,
   responseProtocolNotice,
   type ReasoningEffort,
@@ -16,6 +17,7 @@ import type {
 } from '../types.js';
 import type { ProviderFetch, ProviderInvocationWork } from './invocation-work.js';
 import { interruptedUsage, reportedOpenAiTokenBounds } from './native-usage.js';
+import { cancellableReader } from './provider-event-stream.js';
 import { containsResolvedCredential } from '../scrub-secrets.js';
 import { readRetryAfter } from './shared.js';
 
@@ -147,7 +149,7 @@ export function decodeRouteJson(text: string, provider: ProviderId): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    throw routeCallError(provider, 'protocol', 'The provider returned malformed response data.');
+    throw routeCallError(provider, 'protocol', RESPONSE_PROTOCOL_NOTICES.malformed);
   }
 }
 
@@ -174,8 +176,7 @@ export function failedRouteCall(
             : 'route_preflight_failed',
       message: dispatched
         ? error instanceof LlmProviderError
-          ? (responseProtocolNotice(error.llmError.message) ??
-            'The response did not match the expected protocol.')
+          ? (responseProtocolNotice(error.llmError.message) ?? RESPONSE_PROTOCOL_NOTICES.protocol)
           : 'The provider response outcome could not be confirmed.'
         : stopped
           ? 'The provider call was stopped before it was sent.'
@@ -187,14 +188,17 @@ export function failedRouteCall(
 
 // xAI uses HTTP 400 for rejected keys as well as malformed requests. Inspect
 // only its small JSON envelope. Neither provider text nor a parse error escapes.
-async function xaiRejectedKey(response: Response): Promise<boolean> {
-  const reader = response.body?.getReader();
-  if (reader === undefined) return false;
+async function xaiRejectedKey(response: Response, work: ProviderInvocationWork): Promise<boolean> {
+  if (response.body === null) return false;
+  // Take cleanup responsibility before requesting work. The caller may have
+  // cancelled while the transport was returning its HTTP response.
+  const { reader, close } = cancellableReader(response.body, work.signal);
   const bytes = new Uint8Array(4096);
   let length = 0;
   try {
-    for (;;) {
-      const next = await reader.read();
+    while (length < bytes.length) {
+      const next = await work.retainWork(() => reader.read());
+      work.assertActive();
       if (next.done) break;
       const chunk: unknown = next.value;
       if (
@@ -206,9 +210,22 @@ async function xaiRejectedKey(response: Response): Promise<boolean> {
       bytes.set(chunk, length);
       length += chunk.byteLength;
     }
-    const data: unknown = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)),
-    );
+    // At the ceiling require an already closed body. Another read could
+    // consume an unbounded chunk or wait indefinitely for an EOF.
+    if (
+      length === bytes.length &&
+      (await Promise.race([reader.closed, Promise.resolve(false)])) === false
+    )
+      return false;
+    return matchesRejectedKey(bytes.subarray(0, length));
+  } finally {
+    await close(work.signal.aborted);
+  }
+}
+
+function matchesRejectedKey(bytes: Uint8Array): boolean {
+  try {
+    const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     return (
       typeof data === 'object' &&
       data !== null &&
@@ -220,8 +237,6 @@ async function xaiRejectedKey(response: Response): Promise<boolean> {
     );
   } catch {
     return false;
-  } finally {
-    reader.releaseLock();
   }
 }
 
@@ -259,12 +274,14 @@ export async function postProfiledRoute(
   }
   if (!response.ok) {
     const { status } = response;
-    const rejectedKey =
+    let rejectedKey = false;
+    if (
       status === 400 &&
       binding.id === 'xai' &&
-      /^https:\/\/api\.x\.ai(?::443)?\/v1\/?$/u.test(binding.baseUrl) &&
-      (await work.retainWork(() => xaiRejectedKey(response)));
-    await response.body?.cancel();
+      /^https:\/\/api\.x\.ai(?::443)?\/v1\/?$/u.test(binding.baseUrl)
+    )
+      rejectedKey = await xaiRejectedKey(response, work);
+    else await response.body?.cancel();
     output.assertClean(status);
     const profile = binding.profile.compat.error_profile;
     const retryAfterMs = status === 429 ? readRetryAfter(response.headers) : undefined;

@@ -26,7 +26,7 @@ const structuredReply = {
 };
 function adapter(
   fetch: ProviderFetch,
-  named: boolean | 'deepseek' | 'evren' | 'buffered' | 'nested' = false,
+  named: boolean | 'deepseek' | 'evren' | 'buffered' | 'nested' | 'tokenhub' = false,
   authenticated = false,
   singleToolCallOnly = false,
 ) {
@@ -70,6 +70,7 @@ function adapter(
     ...(named === 'nested'
       ? { nestedReasoningEffort: true as const, effortValues: { high: 'high' } }
       : {}),
+    ...(named === 'tokenhub' ? { effortValues: { off: 'no_think', high: 'high' } } : {}),
     ...(singleToolCallOnly ? { singleToolCallOnly: true as const } : {}),
     ...(authenticated ? {} : { credentialMode: 'none' as const }),
     fetch,
@@ -78,7 +79,7 @@ function adapter(
       streaming: true,
       parallelToolCalls: named === 'buffered',
       vision: named === 'evren',
-      reasoning: named === 'evren' || named === 'nested',
+      reasoning: named === 'evren' || named === 'nested' || named === 'tokenhub',
       promptCache: named === 'evren',
       media: {
         input: {
@@ -147,25 +148,82 @@ describe('portable Chat Completions wire', () => {
     { message: { function_call: { name: 'extra', arguments: '{}' } } },
     { message: { audio: {} } },
   ])(
-    'rejects conflicting one-shot fields before projecting the reply %#',
+    'rejects conflicting fields before projecting a JSON or streaming reply %#',
     async ({ error, choice, message }) => {
-      const payload = {
-        ...structuredReply,
-        error,
-        choices: [
+      const part = { role: 'assistant', content: 'PRIVATE', ...message };
+      const base = { index: 0, finish_reason: 'stop', ...choice };
+      const payload = { ...structuredReply, error, choices: [{ ...base, message: part }] };
+      const json = adapter(() => Promise.resolve(Response.json(payload)));
+      const stream = adapter(() =>
+        Promise.resolve(events([{ ...payload, choices: [{ ...base, delta: part }] }])),
+      );
+      const expected = { code: 'protocol_invalid', retryable: false };
+      for (const req of [request, { ...request, exactOneShot: true as const }]) {
+        await expect(json.generate(req, 'fixture')).rejects.toMatchObject({ llmError: expected });
+        const chunks = await collect(stream.stream(req, 'fixture'));
+        expect(chunks).toMatchObject([{ type: 'error', error: expected }]);
+        expect(JSON.stringify(chunks)).not.toContain('PRIVATE');
+      }
+    },
+  );
+
+  it('withholds a pending tool call if a usage footer also reports an error', async () => {
+    const call = { index: 0, id: 'f1', function: { name: 'echo', arguments: '{}' } };
+    const provider = adapter(() =>
+      Promise.resolve(
+        events([
+          event({ tool_calls: [call] }, 'tool_calls'),
           {
-            index: 0,
-            finish_reason: 'stop',
-            message: { role: 'assistant', content: 'ok', ...message },
-            ...choice,
+            id: 'fixture-stream',
+            model,
+            choices: [],
+            usage: {
+              prompt_tokens: 2,
+              completion_tokens: 3,
+              prompt_tokens_details: { cached_tokens: 0 },
+            },
+            error: { message: 'PRIVATE' },
           },
-        ],
+        ]),
+      ),
+    );
+    const tools = [{ name: 'echo', parameters: { type: 'object' as const } }];
+    expect(await collect(provider.stream({ ...request, tools }, ''))).toMatchObject([
+      { type: 'error', error: { code: 'protocol_invalid', usage: { kind: 'partial' } } },
+    ]);
+  });
+
+  it.each(['off', 'high'] as const)(
+    'accounts for a missing reasoning subtotal with TokenHub effort %s',
+    async (reasoningEffort) => {
+      const usage = {
+        prompt_tokens: 12,
+        prompt_tokens_details: { cached_tokens: 0 },
+        completion_tokens: 3,
+        total_tokens: 15,
       };
-      const provider = adapter(() => Promise.resolve(Response.json(payload)));
-      await expect(
-        provider.generate({ ...request, exactOneShot: true }, 'fixture'),
-      ).rejects.toMatchObject({
-        llmError: { code: 'protocol_invalid', retryable: false },
+      const send = vi.fn<ProviderFetch>(() =>
+        Promise.resolve(
+          events([
+            event({ content: 'ok', error: null, function_call: null, audio: null }, 'stop'),
+            { id: 'fixture-stream', model, choices: [], usage, error: null },
+          ]),
+        ),
+      );
+      const chunks = await collect(
+        adapter(send, 'tokenhub').stream({ ...request, reasoningEffort }, ''),
+      );
+      const body = send.mock.calls[0]?.[1]?.body;
+      expect(JSON.parse(typeof body === 'string' ? body : '')).toHaveProperty(
+        'reasoning_effort',
+        reasoningEffort === 'off' ? 'no_think' : 'high',
+      );
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'stop',
+        usage:
+          reasoningEffort === 'off'
+            ? { kind: 'complete', usage: { inputTokens: 12, outputTokens: 3 } }
+            : { kind: 'partial', reason: 'missing_fields' },
       });
     },
   );
@@ -469,6 +527,66 @@ describe('portable Chat Completions wire', () => {
       ),
     ).rejects.toThrow();
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('preserves inline EVREN text and images and counts the image limit across messages', async () => {
+    const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(structuredReply)));
+    const provider = adapter(send, 'evren');
+    const image = {
+      type: 'media',
+      mimeType: 'image/png',
+      source: { kind: 'base64', data: 'YQ==' },
+    } as const;
+    const first = {
+      role: 'user' as const,
+      content: [
+        { type: 'text' as const, text: 'compare' },
+        ...Array.from({ length: 8 }, () => image),
+      ],
+    };
+    await provider.generate({ ...request, messages: [first] }, '');
+    const body = send.mock.calls[0]?.[1]?.body;
+    const wire: unknown = JSON.parse(typeof body === 'string' ? body : '');
+    expect(wire).toHaveProperty('messages.1.content.0', { type: 'text', text: 'compare' });
+    expect(wire).toHaveProperty('messages.1.content.8.image_url.url', 'data:image/png;base64,YQ==');
+    const invalid: LlmRequest['messages'][] = [
+      [first, { role: 'user', content: [image] }],
+      [{ role: 'assistant', content: [image] }],
+      [
+        {
+          role: 'user',
+          content: [{ ...image, source: { kind: 'url', url: 'https://example.test' } }],
+        },
+      ],
+    ];
+    for (const messages of invalid) {
+      await expect(provider.generate({ ...request, messages }, '')).rejects.toMatchObject({
+        llmError: { kind: 'bad_request' },
+      });
+    }
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('prefers the configured EVREN reasoning field and rejects reasoning after text', async () => {
+    const provider = adapter(
+      () =>
+        Promise.resolve(
+          events([
+            event({ reasoning_content: 'primary', reasoning: 'fallback' }),
+            event({ content: 'visible' }),
+            event({ reasoning: 'late' }, 'stop'),
+          ]),
+        ),
+      'evren',
+    );
+    const chunks = await collect(provider.stream(request, ''));
+    expect(chunks).toMatchObject([
+      { type: 'reasoning_start' },
+      { type: 'reasoning_delta', text: 'primary' },
+      { type: 'reasoning_end' },
+      { type: 'text_delta', text: 'visible' },
+      { type: 'error', error: { code: 'protocol_invalid' } },
+    ]);
   });
 
   it('retains terminal EVREN token usage independently of charge evidence', async () => {
