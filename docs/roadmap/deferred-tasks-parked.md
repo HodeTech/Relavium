@@ -23,8 +23,8 @@ A dagger (†) marks 139 entries whose named file changed between `a39d248c9`
 and `a6393fa48`. Recheck these findings against the changed code
 before drawing a conclusion. The comparison used exact repository paths
 in the original review ledgers from Wave 3 step 9a.1 through NI. It found
-147 matches across 74 files. Five are now [planned](deferred-tasks.md) and
-three [closed](deferred-tasks-history.md#sweep-of-2026-12-16). Other triggers,
+147 matches across 74 files. The initial sweep put five in [planned work](deferred-tasks.md) and
+three in [history](deferred-tasks-history.md#sweep-of-2026-12-16). Other triggers,
 including renamed files and changes described without a path, require a
 separate check.
 
@@ -577,7 +577,7 @@ names, unless the entry names another.
 
 **Redaction:**
 
-The [A4 URL finding](deferred-tasks.md#url-credentials) is now tracked with the pre-release work.
+The [A4 URL finding](deferred-tasks-history.md#url-credentials) closed before MVP-12.
 
 - [~] **A glued `-pSECRET` (`mysql -uroot -pSecret`) is not masked.** *Low.* A glued `-p` is ambiguous with
   `cp -pR` and `tar -pxf`, so only the separate and `=` spellings are read. *(low · packages/core/src/tools/bounding.ts)*
@@ -675,7 +675,7 @@ downgraded claim (a masked `--flag=value` name shown) were fixed, with the round
 **Resolution (maintainer, 2026-11-05).** No fifth round: one careful pass removed the `,`/`/` URL reading, which could
 not be shown to only add masks under the repeated projection, and showed the argv rules to be a superset of the base
 ([D61 checkpoint](phases/phase-2.5.5-hardening-and-remediation.md#d61-checkpoint--pr-96-merged-2026-11-04)). The
-earlier cases are in [history](deferred-tasks-history.md#pr-96-review--recorded-findings-and-sonar-dispositions-2026-11-04--december-sweep). See [A4](deferred-tasks.md#url-credentials).
+earlier cases are in [history](deferred-tasks-history.md#pr-96-review--recorded-findings-and-sonar-dispositions-2026-11-04--december-sweep). See [A4](deferred-tasks-history.md#url-credentials).
 
 **The review's unverified first-pass lows, triaged at `f25fb83d` (2026-11-04).** Two agents checked all 86 against the
 merged head: 81 still hold (78 entries below once duplicates merge), R1a-06 was fixed by `e8121aa4`, R1a-04 and R9a-05
@@ -1003,7 +1003,7 @@ MVP pulled without an annotation); both were fixed on 2026-11-04.
 
 ## MVP-1 1b — recorded low findings (2026-11-05)
 
-[Closed findings](deferred-tasks-history.md#mvp-1-1b--recorded-low-findings-2026-11-05--december-sweep) · See the [linked export root](deferred-tasks.md#export-destination), [upgrade warning](deferred-tasks.md#release-notes) and [export naming](deferred-tasks.md#reference-corrections).
+[Closed findings](deferred-tasks-history.md#mvp-1-1b--recorded-low-findings-2026-11-05--december-sweep) · See the [linked export root](deferred-tasks-history.md#export-destination), [upgrade warning](deferred-tasks.md#release-notes) and [export naming](deferred-tasks-history.md#reference-corrections).
 
 D64 rounds 1 (at `5f2a0eb8`), 2 (at `60bc9727`), 3 (at `224b8f69`) and 4 (at `b70f9def`) of MVP-1's security
 increment found nine, two, two and one medium findings, all fixed before the next round, and the lows below that
@@ -1363,7 +1363,7 @@ names.
 
 ## PR #97 review — fixed findings and recorded lows (2026-11-06)
 
-[Closed findings](deferred-tasks-history.md#pr-97-review--fixed-findings-and-recorded-lows-2026-11-06--december-sweep) · See [nested output masking](deferred-tasks.md#command-and-output-masking), [numeric bounds and MCP display](deferred-tasks.md#schema-and-validation) and [preflight release notes](deferred-tasks.md#release-notes).
+[Closed findings](deferred-tasks-history.md#pr-97-review--fixed-findings-and-recorded-lows-2026-11-06--december-sweep) · See [nested output masking](deferred-tasks-history.md#command-and-output-masking), [numeric bounds and MCP display](deferred-tasks-history.md#schema-and-validation) and [preflight release notes](deferred-tasks.md#release-notes).
 
 Four reviews of the `development` → `main` checkpoint PR #97 (at `077650a8`) reported about sixty findings, several
 rated high. Six verification agents checked each against the code at that commit, with probes, and none held as
@@ -1377,8 +1377,8 @@ round and a separate security sitting. The verified register is `docs/analysis/p
 the outbox meanwhile (it now reads the outbox again under its claim); a bare Enter on an approval, review or
 budget-amount card approved; a card whose gate a deadline decided stayed open and dropped the later answer silently;
 the Windows readiness budget; the ADR-0119 and ADR-0120 drafts. **Resolved in the record (medium):** the URL-password
-reversal against `main` is stated ([A4](deferred-tasks.md#url-credentials)). The [M8 finding](deferred-tasks.md#workflow-defaults) names the cloned-repository vector
-and stays open (M8). **Fixed (low):** the drain now reads the outbox before the open runs (A2); reconcile leaves a run
+reversal against `main` is stated ([A4](deferred-tasks-history.md#url-credentials)). The [M8 finding](deferred-tasks-history.md#workflow-defaults) names the cloned-repository vector
+and closed before MVP-12. **Fixed (low):** the drain now reads the outbox before the open runs (A2); reconcile leaves a run
 younger than one lease TTL alone, which narrows 1b's liveness-1 (A1); a crashed run with an unresolved external effect
 is settled as `effect_needs_attention` (A4); Esc at the rejection reason cancelled the run (Ctrl-C there still
 cancels it: the card watches its input for the key, since Clack reports both as one cancel); the card promised
@@ -1671,8 +1671,7 @@ surface ships. CR-95's long continuation and the exact-capacity residual remain 
       constraints are unchanged. Reuse the
       [ADR-0128 acceptance cases](../decisions/0128-content-free-tool-receipts-ground-later-chat-turns.md#acceptance-and-landing-obligations)
       when designing the separate full-content projection.
-  The [phase wording](deferred-tasks.md#reference-corrections) is tracked
-  separately. Content-free activity records do not satisfy CR-70.
+  The [phase wording](deferred-tasks-history.md#reference-corrections) was corrected separately. Content-free activity records do not satisfy CR-70.
 
 - [~] **Binding a budget allowance to its model, and giving it an expiry (`CR-94`, remainder).** *Medium.*
       [ADR-0097](../decisions/0097-a-budget-approval-is-an-allowance-not-an-exemption.md) builds the minimum
@@ -1772,7 +1771,7 @@ surface ships. CR-95's long continuation and the exact-capacity residual remain 
 
 ## Phase 2.6.5 `W3` residuals (PR #86, merged 2026-08-30)
 
-[Closed findings](deferred-tasks-history.md#phase-265-w3-residuals-pr-86-merged-2026-08-30--december-sweep) · See the [durable-event test](deferred-tasks.md#resource-limits-and-output) and [reference corrections](deferred-tasks.md#reference-corrections).
+[Closed findings](deferred-tasks-history.md#phase-265-w3-residuals-pr-86-merged-2026-08-30--december-sweep) · See the [durable-event test](deferred-tasks-history.md#resource-limits-and-output) and [reference corrections](deferred-tasks-history.md#reference-corrections).
 
 The PR #86 review returned 18 findings; an independent verification round reproduced or refuted each. Seven
 were fixed before the merge. **These ten went in open**; the first was a blocker and is now closed by W8/PR #92. The original findings are recorded here with the
@@ -2484,7 +2483,7 @@ measured or counted here.
   json-schema-subset.md tells authors to declare one and says what happens when they do not. This note
   described the hazard as wholly unmitigated for a day after it stopped being so.
   *(M · packages/shared/src/json-schema-compiler.ts)*
-  The [catalog-default case](deferred-tasks.md#workflow-defaults)
+  The [catalog-default case](deferred-tasks-history.md#workflow-defaults)
   is a separate path.
 
 ## Phase 2.6.5 `W6` residuals — `CR-62` ([ADR-0093](../decisions/0093-an-expression-sees-only-what-it-is-ordered-after.md), 2026-09-03)
@@ -2723,7 +2722,7 @@ had never been touched.
 
 ## Phase 2.6.5 `W1` residuals (PR #83, merged 2026-08-24)
 
-[Closed findings](deferred-tasks-history.md#phase-265-w1-residuals-pr-83-merged-2026-08-24--december-sweep) · The [M8 workflow-default finding](deferred-tasks.md#workflow-defaults) is due before v0.2.0.
+[Closed findings](deferred-tasks-history.md#phase-265-w1-residuals-pr-83-merged-2026-08-24--december-sweep) · The [M8 workflow-default finding](deferred-tasks-history.md#workflow-defaults) closed before MVP-12.
 
 Named rather than left implicit, because every one of them was examined during `W1` and consciously left
 open — an unstated residual reads as an oversight, and the review that found the seven `PR83-*` defects said
@@ -3065,7 +3064,7 @@ so directly: these "should remain visible rather than disappear behind the green
 
 ## Schema / validation hardening
 
-See the [MCP compiler case](deferred-tasks.md#schema-and-validation).
+See the [MCP compiler case](deferred-tasks-history.md#schema-and-validation).
 
 - [~] **`z.unknown()` payload presence** — `agent:tool_call.toolInput`, `node:completed.output`,
   `human_gate:resumed.payload` validate even when absent. Decide presence per field (force the
@@ -3297,8 +3296,8 @@ See the [MCP compiler case](deferred-tasks.md#schema-and-validation).
   The proposed `createMcpAdapter` would expose an agent or workflow as
   a server and deliver the `mcp_call` trigger. ADR-0034 and ADR-0052
   leave it for later. Inbound tools do not supply a server. The
-  [documentation correction](deferred-tasks.md#reference-corrections)
-  can proceed separately. *(medium, full-project review #141)*
+  [documentation correction](deferred-tasks-history.md#reference-corrections)
+  closed before MVP-12. *(medium, full-project review #141)*
 
 ## Wave 3 approved later-wave ownership — 2026-10-16
 
@@ -3460,7 +3459,7 @@ See the [MCP compiler case](deferred-tasks.md#schema-and-validation).
   expiry and Windows handle behaviour with the next native work. The
   [original analysis and measurements](deferred-tasks-history.md#evidence-for-partially-resolved-findings)
   include the completed allocation fix and CI evidence. The [PR #100 security
-  review](deferred-tasks.md#native-adapter-review) is tracked separately.
+  review](deferred-tasks-history.md#native-adapter-review) closed separately.
   *(medium, native filesystem metadata)*
 - [~] **Entries leaked by a crashed producer are never reclaimed, so repeated crashes can fill the 128 inventory slots and refuse every native write (found 2026-11-18 by a security sitting; pre-existing, not changed by Inc 1).**
   An independent run of 40 SIGKILLs of a three-writer process left 84 retained entries (28 `.prepare`, 50 `.reserved`, 6 `.record`) and three recovery passes removed none; a rerun with 15 kills left 39 and removed 1.
@@ -3595,7 +3594,7 @@ See the [MCP compiler case](deferred-tasks.md#schema-and-validation).
 
 ### Closed by the PR #101 fix increment, and what its own review round left open
 
-[Closed findings](deferred-tasks-history.md#closed-by-the-pr-101-fix-increment-and-what-its-own-review-round-left-open--december-sweep) · See [command review masking](deferred-tasks.md#command-and-output-masking).
+[Closed findings](deferred-tasks-history.md#closed-by-the-pr-101-fix-increment-and-what-its-own-review-round-left-open--december-sweep) · See [command review masking](deferred-tasks-history.md#command-and-output-masking).
 
 **Open after the increment's own review round** (a security sitting, a correctness review; every item below was probed by its reviewer):
 
@@ -3728,7 +3727,7 @@ Step 5 had a reviewer for each increment, three security sittings (increment 5a,
   files can spend the byte budget before later files are reached.
   `takenWorkflowIds` cannot see an id inside a skipped file. Revisit on
   a report or a change to duplicate detection. [PR #102 bounded token cost](deferred-tasks-history.md#evidence-for-partially-resolved-findings).
-  [M8](deferred-tasks.md#workflow-defaults) is independent. *(low)*
+  [M8](deferred-tasks-history.md#workflow-defaults) is independent. *(low)*
 - [~] **Two `canonicalRoot` functions, with different fallbacks for a path that does not resolve** (the pins' keeps the path as given; the command grants' returns a normalised absolute path). Do NOT unify them: the grants' value is HMAC-digested into a remembered grant's key, so unifying could silently re-key grants. *(info · packages/db/src/run-pins.ts; apps/cli/src/permissions/command-grants.ts)*
 
 [RunCard.update](#mvp-8-step-3-review-2026-11-23--the-lows-left-open-on-purpose) is tracked with the related review.

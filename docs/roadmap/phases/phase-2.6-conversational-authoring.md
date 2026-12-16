@@ -6139,7 +6139,10 @@ What the PR carried, each with its record in [deferred-tasks.md](../deferred-tas
   after its push, while its run (`44424575691`) was still in progress, and the merge commit's own `push` run (`44424607930`) had also not finished when this was written. The required checks were
   therefore pending at the merge (admins are not enforced, as for PR #99); this checkpoint does not turn that into a pass.
 
-**Still owed, not claimed.** A separate security sitting (D64) on the `capture_parent` change and on the ADR-0135 delta since round 4 (both touch the filesystem-write path); the maintainer's
+**Update 2026-12-16.** The [separate review and ADR-0135 disposition](../deferred-tasks-history.md#native-adapter-review)
+cover the Linux snapshot and post-round-4 changes. The other native investigations remain [parked](../deferred-tasks-parked.md#native-adapter-follow-ups).
+
+**Outstanding at merge.** A separate security sitting (D64) on the `capture_parent` change and on the ADR-0135 delta since round 4 (both touch the filesystem-write path); the maintainer's
 reading of ADR-0135; a multi-process probe kept in the repository (the writers run in one process on separate file descriptions); Linux musl, Windows and the other targets are evidenced only by the
 eight-target CI (a Windows scan meeting a delete-pending entry is not claimed); Inc 2 (Linux and Windows parity) and Inc 3 (SAFETY comments), each its own increment; an ADR for reclaiming entries that
 a crashed producer leaked (found by a security sitting; pre-existing); four installed-CLI and shard failures of 2026-11-15 and 2026-11-16 that the CI review did not re-investigate; and a watch list of

@@ -7,6 +7,190 @@ for outstanding work. This record preserves fixes, decisions and their evidence.
 Earlier descriptions reflect the review date. The dated disposition governs each
 entry, including older plain `DONE` and `DECLINED` bullets.
 
+## Before MVP-12 · B and C
+
+On 2026-12-16 the maintainer authorized both batches on `development` and delegated
+the implementation decisions. The 16 entries follow the register order at
+`45530d22f`. The [unreleased notes](../../apps/cli/CHANGELOG.md#unreleased)
+explain changes for operators. This is local evidence before PR review.
+
+### Export destination
+
+- [x] **B1 · MVP-1 1b sec-2 and export-6.** [Live export](../../apps/cli/src/chat/export.ts)
+  checks the real project and its `.relavium` directory before catalog discovery
+  and again on write. A link to the project itself or outside it is refused.
+  [Creation and own-export replacement](../../apps/cli/src/chat/export-project-pin.test.ts)
+  cover changed discovery, directory swaps and legal in-project links. The popup
+  binds a single confirmation to the session, directory identities, workflow id
+  and replacement identity including its digest. A changed target requires a new
+  preview. There is no fallback to another suffix after confirmation. As with
+  other path-based writes, a directory can still move between the last check
+  and the filesystem operation.
+
+### Command and output masking
+
+- [x] **B2 · PR #101.** [Command reviews](../reference/cli/command-permissions.md)
+  share the event's fallback decision and map joined and quoted spans to the title
+  and rows. [Card tests](../../apps/cli/src/render/tui/command-card-masking.test.ts)
+  cover the masked copy, details, mandatory inspection and deliberate reveal.
+  Conflicting quote readings hide the arguments. Tests include the executable
+  alone and shell context supplied to the model. Of 41,580 generated argument
+  vectors, 22,083 hid the synthetic marker in the event. All 22,083 also hid it
+  in the masked review fields.
+- [x] **B3 · PR #97 D3.** [Output masking](../../apps/cli/src/render/output-masking.ts)
+  protects credential containers before traversal on the [summary and node page](../../apps/cli/src/render/output-masking.test.ts).
+  A label still protects its value when escapes split the name or the name is
+  itself masked. An unrepresentable member still counts as masked. JSON `null`
+  and boolean flags matched only by the exact list stay visible. A public member
+  can retain the engine's masked-input marker.
+
+### URL credentials
+
+- [x] **B4 · PR #96 A4 and PR #97.** [ADR-0237](../decisions/0237-add-url-credential-masks-on-original-text.md)
+  adds comma and slash password masks on original offsets. The [regressions](../../packages/core/src/tools/url-credentials.test.ts)
+  exercise HTTP, Git, token and database URLs, separate URLs, numeric ports, dense
+  input, line joins and public paths. When two readings could erase different
+  public targets, the [journal](../reference/shared-core/effect-journal.md) refuses
+  the identity before prepare. This covers ambiguous port, query, backslash and
+  username cases. Settled `v5:` digests still require equality. See the [finite boundaries](../reference/shared-core/built-in-tools.md#finite-diagnostic-credential-masking)
+  and the [earlier reversal](#pr-96-review--recorded-findings-and-sonar-dispositions-2026-11-04--december-sweep).
+
+### Workflow defaults
+
+- [x] **B5 · PR #97 M8.** [ADR-0236](../decisions/0236-keep-authored-defaults-out-of-pattern-matching.md)
+  refuses an authored input with both a default and a pattern, even with a length
+  limit. Remove one of the two declarations. Frozen definitions retain their
+  fields and resumed inputs remain subject to identity checks. Shared parsing
+  covers `list`, `/workflows`, `/export`, `create`, `import` and `export`. A disposable
+  CLI home verified listing beside a valid entry, exporting it and refusing
+  invalid imports and exports without a write. Explicit input matching and
+  [authored output schemas](deferred-tasks-parked.md#phase-265-w6-residuals--cr-61-adr-0092-2026-09-03)
+  have separate contracts.
+
+### Native adapter review
+
+- [x] **B6 · PR #100.** A separate D64 security review covered the Linux
+  `capture_parent` change, the post-round-4 changes and the merge tree at
+  `1e71f6525`. Two policy samples cover ownership, mode, flags, ACLs and extended
+  attributes against a held directory identity. The publisher checks credentials
+  again. The checks cannot detect every change undone between samples.
+  The independent review found no blocking defect. The [allocation and recovery limits](../reference/cli/native-filesystem-metadata.md) now distinguish the two scans.
+  The reviewer read and retained [ADR-0135](../decisions/0135-concurrent-processes-on-one-operator-home-wait-for-the-allocation-claim.md).
+  This records delegated acceptance only. The maintainer's personal reading
+  was not independently confirmed.
+
+  On macOS arm64 the isolated custody tests passed 32 cases with one ignored
+  fixture. Inventory and concurrency checks passed 36 cases with two Windows-only
+  skips. Linux and Windows execution evidence remains the [merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-100-merge-checkpoint-2026-11-18).
+  The [native follow-ups](deferred-tasks-parked.md#native-adapter-follow-ups) remain separate.
+
+### Schema and validation
+
+- [x] **C1 · PR #87.** The [input dialect](../reference/shared-core/json-schema-subset.md#per-keyword-matrix)
+  remains lenient under ADR-0092 and the ADR-0052 amendment. Typed MCP inputs
+  enforce nested `minimum` and `minItems` but ignore `exclusiveMinimum` and
+  `multipleOf`. Generic `mcp_call` checks its envelope. [ADR-0238](../decisions/0238-guard-mcp-output-patterns-before-sdk-compilation.md)
+  closes a separate SDK compilation path. Unsafe or unsupported output schemas
+  can fail the entire server startup batch. [Discovery](../reference/shared-core/mcp-integration.md)
+  bounds validator creation per walk, including concurrent refreshes.
+- [x] **C2 · PR #97 F8.** [Workflow input bounds](../../packages/shared/src/workflow.ts)
+  must be finite. Tests cover both signs, YAML errors and finite serialization.
+  Retained the positive-integer `[chat].max_tokens` setting and the model ceiling
+  where known. A universal cap would also change custom routes.
+- [x] **C3 · PR #97 security-1.** [MCP consent](../../apps/cli/src/engine/mcp-consent-gate.test.ts)
+  escapes U+2028 and U+2029 without splitting an escape at the display cap.
+  Literal escapes remain distinguishable after Home folds compatibility and
+  invisible characters. The fingerprint and launched arguments retain the original bytes.
+
+### Resource limits and output
+
+- [x] **C4 · PR #102.** [Directory listing and glob reads](../../apps/cli/src/engine/tool-host/fs.ts)
+  each share a 16,777,216-unit matcher budget across one invocation. Protected
+  names are filtered before charging. The refusal gives narrowing guidance.
+- [x] **C5 · Phase 2.6.5 W3.** An oversized nonterminal event now has an
+  engine regression proving the bound runs before sequencing and persistence.
+  Disabling the check allowed start through completion. Restoring it produced
+  only `run:failed` at sequence zero.
+- [x] **C6 · Spill ranges.** [Session output reads](../../apps/cli/src/engine/tool-host/session-output-store.ts)
+  clip an excessive end to the final available line. An out-of-range start
+  remains an error.
+
+### Reference corrections
+
+- [x] **C7 · PR #86 W3.** Removed the duplicate [agent field](../reference/contracts/agent-yaml-spec.md)
+  and reconciled the [plan ceiling](../reference/shared-core/run-plan.md) with
+  condition branches, default targets and data references, including agent prompts.
+- [x] **C8 · Full-project review #141.** Removed the nonexistent adapter example
+  and marked [outbound MCP](../reference/shared-core/mcp-integration.md) unimplemented.
+  The [server implementation](deferred-tasks-parked.md#full-project-review-2026-07-19--deliberately-unscheduled-findings)
+  remains unscheduled.
+- [x] **C9 · MVP-1 1b round 5 export-2.** The [session contract](../reference/contracts/agent-session-spec.md)
+  distinguishes the `chat-export` session-id default from live `/export`'s
+  available workflow slug and own-export replacement.
+- [x] **C10 · PR #96 R12b-09.** The [phase record](phases/phase-2.6-conversational-authoring.md)
+  links CR-70 to the release observation. The original three bugs no longer
+  govern reconsideration.
+
+### Implementation and verification
+
+Each step had two rounds with fresh reviewers for the second round and an
+independent security review under [D64](current.md#next-work--the-cli-mvp).
+
+| Scope | Implementation | First review corrections | Second review corrections |
+|---|---|---|---|
+| B5, B6, C1, C2, C4–C8 and C10 | `195a0af9c` through `556adbd02` | `cc14feb45` through `be9ef76ee` | `aa6220d7a` and `afabb3947` |
+| B1–B4, C3 and C9 | `d64a6bed6` through `63940ce16` | `26d792cea` through `a6e1da254` | `bee9d2afd` through `d0d656d40` |
+
+The first step's reviews covered workflow admission, MCP discovery, filesystem
+work and engine limits. They corrected YAML messages, protected-name charging,
+SDK output checks, dependency maps, format handling and validator lifetime.
+An independent follow-up checked dependency refusals and concurrent refreshes.
+The second step's reviews covered export identity, display and journal masks,
+command inspection and consent. The separate follow-up found two more ambiguous
+readings. The tests failed before `1f4a2b6da` (composed port expansions) and
+`8618fc112` (screen filtering of literal escapes). After both changes, the
+reviewer verified 14 placeholder cases, four ordinary ports and 100 Home renderings.
+The cumulative code reviews and a separate security sitting found no blocker,
+high or medium issue at `8618fc112`. The security review also identified a
+pre-existing spelling with a password starting in `//`. Follow-up review found
+that an unrecognized inner scheme could leave a credential visible. Explicit
+inner masks and refusal of ambiguous journal inputs resolved the finding.
+Both the cumulative reviewer and the independent security reviewer verified
+the correction in `0e87d8fcc`, including unrecognized and numeric prefixes. A further
+100,000-case security comparison found no lost spans or weaker ambiguity checks.
+
+The settings popup test now waits for its lazy import and releases the driver on
+failure. Its timeout is unchanged.
+
+A local differential check compared the core, diagnostic and journal projections
+with `64fb8772`, `b3cf117e` and `45530d22f`. No previously hidden marker reappeared
+in 1,198,521 comparisons over 34,128 generated cases or in 395,328 summary
+comparisons with and without a credential sibling. These are finite samples.
+The checked-in regressions cover the individual cases. In isolated controls at
+`d0d656d40`, disabling the core and diagnostic userinfo checks failed 36 and
+27 cases respectively. Disabling the corresponding stability checks failed five
+and three. All 234 core and 224 diagnostic cases passed after each restoration.
+
+The optimized scan skipped separators that cannot reach an `@`. Its spans
+matched a scan of every candidate on 160,000 generated strings. A local timing
+check of `redactSecretShapedText` used five warm samples on macOS arm64 under
+Node 22.23.1 after workspace verification. Ordinary prose near 1 MiB took
+about 1.7 ms in all three versions. For `https://u:p,` repeated up to a final
+`tail@h` near 1 MiB, the medians were 10.3 ms at `45530d22f`, 71.5 ms at `8618fc112`
+and 42.1 ms at `0e87d8fcc`. The optimized medians at roughly 256 and 512 KiB
+were 10.4 and 21.0 ms. These timings describe synthetic inputs only.
+
+The workspace passed lint, type checks, tests and build in both steps.
+At `0e87d8fcc` all 28 lint, type-check and test tasks passed, with 47,841
+tests passed and 96 skipped. All seven build tasks passed.
+Test isolation, tools lint, tools type checks and changed source formatting passed.
+The acceptance tools passed 1,227 tests. CLI and bootstrap smoke checks,
+engine imports, package fences and bundle closure passed locally. Budget replay
+confirmed all 16 predecessor refusals and both positive controls offline.
+`pnpm check:map-controls` stopped at package production with `INCOMPLETE`. This
+machine has only the macOS arm64 development asset. The release check requires
+all eight matching native assets in CI. These results do not qualify a release.
+
 ## Sweep of 2026-12-16
 
 The audit started from `a6393fa48` after [PR #108](phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16).
@@ -24,8 +208,8 @@ Of the 682 other entries, eight repeated an existing finding. The combined
 entries cover inspection height, conjunct scripts, popup tests, credential-store
 workspaces, session output schemas, Gemini signatures, session budget pauses and
 `RunCard.update`. Two entries each needed separate planned and parked work
-(the native adapter review and outbound MCP documentation). This leaves
-**38 planned and 638 parked**. These counts refer to register entries.
+(the native adapter review and outbound MCP documentation). This initially left
+**38 planned and 638 parked**. The [B and C implementation](#before-mvp-12--b-and-c) subsequently closed 16 planned entries. These counts refer to register entries.
 Only the cases identified in this sweep were checked against current behaviour.
 
 ### Decision scope
@@ -45,7 +229,7 @@ action has its own destination.
 
 - [CI speed](deferred-tasks-parked.md#open-decisions-collected-2026-11-18) retains Y4 and Y5.
   C4 and Y2/C3 shipped. C5, C6 and C7 were declined.
-- [PR #100 review](deferred-tasks.md#native-adapter-review) and
+- [PR #100 review](#native-adapter-review) and
   [later native work](deferred-tasks-parked.md#native-adapter-follow-ups) remain separate.
 - [Catalog scanning](deferred-tasks-parked.md#mvp-8-step-5-review-2026-11-23--what-the-reviews-closed-and-what-is-left-open) still has byte-accounting and skipped-id questions.
 - [Default agent file operations](deferred-tasks-parked.md#the-default-chat-agent-cannot-rename-move-copy-or-delete-a-file-found-2026-11-15) now include move, rename and delete.
@@ -81,7 +265,7 @@ with that head's run unfinished, so that merge went ahead with required checks p
 <details>
 <summary>Native adapter increment 1 and the PR #100 checks</summary>
 
-**Native adapter increment — concurrent processes on one operator home ARE supported (maintainer, 2026-11-17). Inc 1 implemented 2026-11-18 and merged to `main` in PR #100 (`1e71f652`; four independent review rounds, the fourth without blocker or high; all eight native legs green on `2ce6a252`; the maintainer's reading of ADR-0135 and a security sitting on the delta since round 4, which includes the Linux parent-snapshot change, are still owed); Inc 2 and Inc 3 open.** Measured on the built addon
+**Native adapter increment — concurrent processes on one operator home ARE supported (maintainer, 2026-11-17). Inc 1 implemented 2026-11-18 and merged to `main` in PR #100 (`1e71f652`; four independent review rounds, the fourth without blocker or high; all eight native legs green on `2ce6a252`; the [delegated ADR-0135 review and separate security sitting](#native-adapter-review) followed on 2026-12-16); Inc 2 and Inc 3 open.** Measured on the built addon
 (macOS; throwaway probes of 2026-11-17, not kept): (a) the allocation and cleanup locks are one nonblocking try; two concurrent writers made 27 of 60 writes fail at stage (`changed:not_needed`)
 and 3 end `possibly_published:uncertain` with the target already written. Fix: bounded retry on EWOULDBLOCK only for the reserve and cleanup locks, inside
 the existing 2 s budget and the cancellation flag; `recover`'s per-record claim stays one-shot (a failed claim there means a live producer). (b) N-1:
@@ -187,10 +371,10 @@ A developer aid now documents how to reproduce a Linux leg locally ([tools/nativ
 meeting a delete-pending entry, `LockFile` behaviour beyond the type check and the Windows e2e test; network homes that emulate `flock`; the cold-start race (twelve independent cold starts completed 72 of 72, which is
 evidence, not a proof); a reservation beyond the grace behind a holder in another process is still refused as before (a distinct "busy" result retried by the host without holding a thread stays an option);
 closing the producer's reservation handle after the pin removes it (a possible Windows hardening); the exported `recoverMetadataStaging` has no product caller although every native stage runs a recovery pass
-first; sibling `open_nofollow(&entry.path())` sites in cleanup paths were reviewed and left alone; the retired-index check is made once per operation. *Owed:* the maintainer's reading of ADR-0135, a separate
+first; sibling `open_nofollow(&entry.path())` sites in cleanup paths were reviewed and left alone; the retired-index check is made once per operation. *Outstanding before merge.* The maintainer's reading of ADR-0135, a separate
 security sitting on the delta since round 3 and all eight native legs green on the final head.
 **Update (2026-11-19, PR #100 merged as `1e71f652`).** CI run `44402914088` on `2ce6a252` passed all 29 jobs, including all eight native legs (Linux gnu and musl, macOS and Windows, x86_64 and aarch64), so the last of those three is met. The head that was merged,
-`639134b2`, differs from it only in `tools/native-fs/README.md`; its own run was still in progress when the maintainer merged ten seconds after the push, so no completed run exists on it. *(Updated 2026-11-21: that run, `44424575691`, completed and passed on `639134b2`, and the merge commit's push run, `44424607930`, passed too; checked with `gh run view`.)* Still owed: the reading and the security sitting, whose
+`639134b2`, differs from it only in `tools/native-fs/README.md`; its own run was still in progress when the maintainer merged ten seconds after the push, so no completed run exists on it. *(Updated 2026-11-21: that run, `44424575691`, completed and passed on `639134b2`, and the merge commit's push run, `44424607930`, passed too; checked with `gh run view`.)* The [delegated review and security sitting](#native-adapter-review) on 2026-12-16 covered the remaining work. The security
 delta is everything after round 4 (the held-link-count scan check, the nonce bound of 384, the `capture_parent` double read, the reader's pure-function extraction); the Inc 1 status above stays the record of what shipped.
 *(medium · apps/cli/native/fs-metadata, apps/cli/src/engine/tool-host/fs-stage-inventory.ts)*
 
@@ -857,7 +1041,7 @@ The incremental fixes landed on `development`. See [the later review](deferred-t
 
 ### PR #96 review — recorded findings and Sonar dispositions (2026-11-04) — December sweep
 
-See the [active A4 finding](deferred-tasks.md#url-credentials) for the remaining URL case.
+See the [A4 resolution](#url-credentials) for the later change.
 
 [Remaining findings from this review](deferred-tasks-parked.md#pr-96-review--recorded-findings-and-sonar-dispositions-2026-11-04)
 
@@ -869,16 +1053,16 @@ See the [active A4 finding](deferred-tasks.md#url-credentials) for the remaining
   Turbo (`pnpm exec tsc` and `pnpm pack`), and Turbo 2's strict environment mode withholds an undeclared variable, so
   a Turbo build is always map-free; declaring it would let one become a candidate build.
 
-- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](deferred-tasks.md#url-credentials)).** **A raw `?` or `#` after a URL password's `,` or `/` keeps the password public** (`https://user:pa,ss?1@host`);
+- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](#url-credentials)).** **A raw `?` or `#` after a URL password's `,` or `/` keeps the password public** (`https://user:pa,ss?1@host`);
   the LLM backstop masks the comma spelling. Admitting them needs a public-query test on the tail like
   `isPublicQueryContact`. Documented in built-in-tools.md. *(low · packages/core/src/tools/bounding.ts · round-1 F5,
   DOC-2)*
 
-- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](deferred-tasks.md#url-credentials)).** **The `,`/`/` reading stops at the first `@`; the main userinfo path masks to the last.**
+- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](#url-credentials)).** **The `,`/`/` reading stops at the first `@`; the main userinfo path masks to the last.**
   `https://user:pa/ss@word9@host.example/x` keeps `word9` visible. Extend the mask to the last `@` before the next
   `/`, `?`, `#`, whitespace or quote. *(low · packages/core/src/tools/bounding.ts · round-1 SEC-6)*
 
-- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](deferred-tasks.md#url-credentials)).** **The `,`/`/` tail scan runs once per scheme occurrence.** On dense `scheme://x:y,` input at the 1 MiB CLI
+- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](#url-credentials)).** **The `,`/`/` tail scan runs once per scheme occurrence.** On dense `scheme://x:y,` input at the 1 MiB CLI
   output cap the projection costs about six times more than before (linear: each scan stops at 512 characters, so no
   ReDoS). Track the next `@` monotonically across matches and pin the cost with an admitted-size case. *(low ·
   packages/core/src/tools/bounding.ts · round-1 F7)*
@@ -891,20 +1075,20 @@ See the [active A4 finding](deferred-tasks.md#url-credentials) for the remaining
 boolean flag whose last word names a credential consuming the credential flag after it (`--pass-credentials --password
 <pw>`), and it was fixed with the round's lows but these two recorded limits:
 
-- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](deferred-tasks.md#url-credentials)).** **A URL password that begins with its `,` or `/` stays public** (`postgres://app:/Xk9@db`,
+- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](#url-credentials)).** **A URL password that begins with its `,` or `/` stays public** (`postgres://app:/Xk9@db`,
   `https://user:,pw@host`): the port test reads the empty text after the colon as a port. Treating only a non-empty
   digit run as a port needs the scheme check to cover the authority's trailing colon
   (`https://xhttps://user:pw@h.example/`). Documented in built-in-tools.md. *(low ·
   packages/core/src/tools/bounding.ts · round-2 RED-2)*
 
-- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](deferred-tasks.md#url-credentials)).** **A non-numeric port with an `@` in its path reads as a password** (`http://localhost:$PORT/users/@me` →
+- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](#url-credentials)).** **A non-numeric port with an `@` in its path reads as a password** (`http://localhost:$PORT/users/@me` →
   `http://[redacted]@me`), masking benign text and merging the journal identities of calls that differ there. Fix
   idea: leave a placeholder-shaped port (`$NAME`, `${…}`, `<…>`) after a host-shaped name public. Documented in
   built-in-tools.md. *(low · packages/core/src/tools/bounding.ts · round-2 RED-3)*
 
 **D64 round 3 (2026-11-04).**
 
-- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](deferred-tasks.md#url-credentials)).** **A URL password with an `@` before its `,` or `/` keeps its tail after that `@`**
+- [x] **DECLINED 2026-11-05 — moot: the `,`/`/` reading was removed (see [A4](#url-credentials)).** **A URL password with an `@` before its `,` or `/` keeps its tail after that `@`**
   (`https://user:p@ss/word@vault/x` → `https://[redacted]@ss/word@vault/x`): the authority scan finds the `@` first,
   so the `,`/`/` reading never runs. Pre-existing; documented in built-in-tools.md. Fix idea: when the userinfo before
   the first `@` holds a password and the next delimiter is `,` or `/`, read on through the next `@` with the port
@@ -933,7 +1117,7 @@ boolean flag whose last word names a credential consuming the credential flag af
 - [x] **Resolved on review.** With a global directory present, a disposable projectless
   export wrote under the working directory’s `.relavium` as selected by
   [project discovery](../../apps/cli/src/config/project-directory.ts#L36).
-  A [linked root](deferred-tasks.md#export-destination) is a separate case.
+  A [linked root](#export-destination) is a separate case.
 
   *Original finding.* **Under the home directory, `/export` with no project writes into the global `~/.relavium/workflows/`.**
   *Low.* *(round 1, export-6)* Project discovery walks up to the first `.relavium/`, and under `$HOME` that is the
@@ -978,8 +1162,7 @@ boolean flag whose last word names a credential consuming the credential flag af
 [Remaining findings from this review](deferred-tasks-parked.md#pr-97-review--fixed-findings-and-recorded-lows-2026-11-06)
 
 - [x] **Resolved on review.** The [forced export test](../../apps/cli/src/chat/export-force.test.ts#L172)
-  verifies refusal of a final-file link. This leaves the
-  [directory case](deferred-tasks.md#export-destination) open.
+  verifies refusal of a final-file link. The [directory case](#export-destination) closed separately.
 
   *Original finding.* **`chat-export --force` writes through a link at `--out`.** *Low; pre-existing.* *(C2)* **Re-check:** under
   `--force`, write a temp and rename it over the target. *(low · apps/cli/src/process/owned-storage.ts)*

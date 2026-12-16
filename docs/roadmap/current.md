@@ -298,8 +298,9 @@ keep the wording they had when written.
 
 **PR #100 merged (2026-11-18, `1e71f652`): the native adapter's Inc 1, CI once per commit and the narrowed coverage run are on `main`; MVP-4 started on `development` on 2026-11-19 (see its entry under [Next work](#next-work--the-cli-mvp)).** The
 [PR #100 merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-100-merge-checkpoint-2026-11-18) records what it carried, the final-head evidence (29 of 29 jobs green on `2ce6a252`;
-the docs-only final head `639134b2` was merged before its own run finished; that run, `44424575691`, did complete and passed, as did the merge commit's, `44424607930`) and what is still owed: a separate security sitting on the `capture_parent` change and the delta since round 4, the maintainer's reading of ADR-0135,
-and Inc 2 and Inc 3 of the native adapter.
+the docs-only final head `639134b2` was merged before its own run finished; that run, `44424575691`, did complete and passed, as did the merge commit's, `44424607930`).
+The [separate security sitting and delegated ADR-0135 review](deferred-tasks-history.md#native-adapter-review)
+closed on 2026-12-16. [Later native work](deferred-tasks-parked.md#native-adapter-follow-ups) includes Inc 2 and Inc 3 of the native adapter.
 
 **PR #99 merged (2026-11-18): MVP-3, MVP-3b, MVP-3c and MVP-3d are complete on `main`.** The
 [merge checkpoint](phases/phase-2.6-conversational-authoring.md#mvp-3-merge-checkpoint-2026-11-18) records what the PR carried, its
@@ -763,9 +764,13 @@ settles the MVP-7 policy. [ADR-0224](../decisions/0224-review-built-in-web-reque
 [ADR-0193](../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate)
 permits independent local management and controlled qualification.
 
-**Owed before v0.2.0 (recorded rulings):** the liveness-1 ruling (a 0.1.x run settled by a newer reconcile, MVP-1
-1b); the superset-safe URL-password reading (A4); the ReDoS vector in a cloned repository's workflow defaults (M8);
-and Proposed ADR 0121, to be accepted before its implementation (ADR-0115, ADR-0117, ADR-0118, ADR-0119 and ADR-0136 are accepted). ADR-0116/0120 are accepted; MVP-3
+**Before MVP-12 (2026-12-16).** [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c)
+closed on `development`, including the URL password case (A4), workflow defaults (M8)
+and the separate PR #100 review.
+
+**Owed before v0.2.0 (recorded rulings).** The [upgrade note](deferred-tasks.md#release-notes)
+covers the risk of a newer reconcile settling an active 0.1.x run (MVP-1 1b, liveness-1).
+The [release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md) requires acceptance before implementation (ADR-0115, ADR-0117, ADR-0118, ADR-0119 and ADR-0136 are accepted). ADR-0116/0120 are accepted; MVP-3
 keeps their pre-build design and post-implementation security gates. All open
 obligations are in [deferred-tasks.md](deferred-tasks.md). MVP-11 adds four ADRs of its own (the surface language, the Home's presentation, the sheet frame with the wait clock, and the popup, written after its spike), each accepted before its implementation.
 

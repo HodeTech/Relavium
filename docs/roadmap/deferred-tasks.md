@@ -4,16 +4,16 @@
 
 After [MVP-9](phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16),
 the [roadmap](current.md#next-work--the-cli-mvp) puts MVP-12 next, with Web
-qualification in parallel and MVP-10 owning the release. The two pre-MVP-12
-batches are proposals pending review.
+qualification in parallel and MVP-10 owning the release. The [B and C batches](deferred-tasks-history.md#before-mvp-12--b-and-c)
+closed on `development` before MVP-12.
 
 ## How to read the register
 
 | State | Where to record it | Entries on 2026-12-16 |
 |---|---|---:|
-| `[ ]` Planned | This file. Keep the proposed batches distinct from existing phase commitments. | 38 |
+| `[ ]` Planned | This file. Keep phase work and release checks distinct. | 22 |
 | `[~]` Parked | [Unscheduled work and later phases](deferred-tasks-parked.md). Keep any trigger, severity and owner with the finding. | 638 |
-| `[x]` Closed | [History](deferred-tasks-history.md). Record the fix, superseding decision or reason for declining. | 133 added in [this sweep](deferred-tasks-history.md#sweep-of-2026-12-16) |
+| `[x]` Closed | [History](deferred-tasks-history.md). Record the fix, superseding decision or reason for declining. | 133 in the [sweep](deferred-tasks-history.md#sweep-of-2026-12-16) and 16 in [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c) |
 
 Move the entry when its state changes. Keep the unresolved part of a mixed finding
 visible. The [earlier review links](#earlier-review-links) lead to the original
@@ -22,152 +22,13 @@ the layout at the time of the review.
 
 ## Watch list
 
-- Before v0.2.0, track [A4](#url-credentials), [M8](#workflow-defaults),
-  [terminal checks](#terminal-qualification) and [upgrade notes](#release-notes).
+- Before v0.2.0, track [terminal checks](#terminal-qualification) and [upgrade notes](#release-notes).
   [D59 and the proposed release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
   still govern publication.
-- The [MCP schema finding](#schema-and-validation) remains high severity.
-  [Installer risk](#website-installer-lifecycle-scripts) was accepted for the
+- [Installer risk](#website-installer-lifecycle-scripts) was accepted for the
   current site publication only.
 - High-severity items outside this plan remain visible in the
   [parked watch list](deferred-tasks-parked.md#watch-list).
-
-## Proposed before MVP-12 · B
-
-Handle each security-sensitive change under [D64](current.md#next-work--the-cli-mvp).
-Retain a regression case for each distinct path and record the separate security review.
-
-### Export destination
-
-- [ ] **Keep the transcript inside the reviewed project.** A linked `.relavium`
-  can make [live export](../../apps/cli/src/chat/export.ts) preview a project-relative
-  path while [authoring](../../apps/cli/src/authoring/authoring.ts) writes the transcript,
-  attachments and shell output outside it. A disposable project reproduced the mismatch.
-  Verify the real directory against the project, including a change after confirmation.
-  Cover both creation and replacement. The existing final-file link refusal covers
-  a different case. *(MVP-1 1b, sec-2 and export-6, low as reviewed)*
-
-### Command and output masking
-
-- [ ] **Make command reviews match the event mask.** For split arguments with
-  quotes or a multi-word value, [core](../../packages/core/src/tools/registry.ts)
-  can hide every argument after the program while the
-  [review](../../apps/cli/src/render/tui/tool-review-projection.ts) exposes a value.
-  The PR #101 review found 532 of 19,220 quote-heavy cases and 128 of 7,243
-  multi-word cases. Two synthetic examples still disagreed in this sweep.
-  Exercise the title, rows, full view, masked copy and event together. Keep
-  ordinary split headers and correctly masked commands as controls. *(low as reviewed)*
-
-- [ ] **Mask nested credentials in run output and node previews.** The
-  [shared output filter](../../apps/cli/src/render/output-masking.ts) lets
-  objects and arrays under `x-api-key` or `api-key` through while masking `null`.
-  Check that `maskedAsMember` hides non-null values, preserves `null` and
-  signals masking even when a value cannot be represented. Cover the
-  [summary](../../apps/cli/src/render/run-outputs.ts) and the [node page](../../apps/cli/src/history/node-detail-model.ts).
-  *(PR #97, D3, low)*
-
-### URL credentials
-
-- [ ] **A4 · Protect passwords containing a comma or slash.** Both forms still
-  reach the [core projection](../../packages/core/src/tools/bounding.ts) and journal
-  input. The [LLM scrubber](../../packages/llm/src/scrub-secrets.ts) also misses the slash.
-  Cover HTTP, Git, database and token URLs. Keep ordinary ports and paths such as
-  `host:8080/a@b` readable. The PR #96 change was reverted because repeated
-  masking could reveal a different value. The 2026-11-06 ruling requires an
-  independent change before v0.2.0. Compute additional ranges on the original
-  input and prove the resulting mask preserves every prior redaction against
-  both `64fb8772` and `b3cf117e`. See the [earlier cases](deferred-tasks-history.md#pr-96-review--recorded-findings-and-sonar-dispositions-2026-11-04--december-sweep).
-  *(PR #97 review, medium)*
-
-### Workflow defaults
-
-- [ ] **M8 · Bound validation during catalog discovery.** A cloned workflow can
-  supply both `pattern` and `default` without `max_length`. [Parsing](../../packages/shared/src/workflow.ts)
-  checks the default before any user input. The PR #97 review measured stalls of
-  1 to 7.6 seconds, increasing with input length. Cover `list`, `/workflows`,
-  `/export`, `create`, `import` and `export`. Review the compatibility of stronger
-  limits under [ADR-0083](../decisions/0083-input-admission-and-a-resume-that-verifies-its-own-identity.md) §4. YAML token limits do not bound regex work.
-  The [output schema case](deferred-tasks-parked.md#phase-265-w6-residuals--cr-61-adr-0092-2026-09-03) has a separate disposition.
-  *(medium, owed before v0.2.0)*
-
-### Native adapter review
-
-- [ ] **Finish the PR #100 review.** Locate or conduct the outstanding separate
-  security sitting on the Linux parent snapshot change. Include the post-round-4
-  delta, in particular the double policy read in `capture_parent`. Confirm the
-  maintainer’s reading of [ADR-0135](../decisions/0135-concurrent-processes-on-one-operator-home-wait-for-the-allocation-claim.md). The [merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-100-merge-checkpoint-2026-11-18)
-  records the completed CI work. Keep the [remaining native investigations](deferred-tasks-parked.md#native-adapter-follow-ups)
-  separate. *(medium)*
-
-## Proposed before MVP-12 · C
-
-Review these scoped changes together with their regression cases. Treat the
-reference corrections as documentation work.
-
-### Schema and validation
-
-- [ ] **Reconcile the MCP discovery rules.** The
-  [MCP compiler](../../packages/mcp/src/schema-compiler.ts) and
-  [shared validator](../../packages/shared/src/json-schema-compiler.ts) still
-  ignore `exclusiveMinimum` and `multipleOf` in a nested numeric schema.
-  `minimum` and `minItems` were enforced in the controls. [ADR-0052](../decisions/0052-inbound-mcp-client-package-lifecycle-registration.md) §4
-  calls for rejection at discovery. [ADR-0092](../decisions/0092-output-schema-is-validated-by-the-compiler-we-already-own.md) preserves the
-  [lenient MCP dialect](../reference/shared-core/json-schema-subset.md#per-keyword-matrix).
-  Review compatibility before choosing a per-type allowlist or clarifying the
-  contract. Keep untrusted patterns out of the evaluator. *(PR #87, high)*
-
-- [ ] **Keep numeric input bounds valid after serialization.** The
-  [workflow schema](../../packages/shared/src/workflow.ts) accepts infinite
-  `min` and `max`. JSON converts them to `null`, which fails validation on
-  resume. Check both signs and a finite round trip. Evaluate the downstream
-  cap for `[chat].max_tokens` separately. *(PR #97, F8, low)*
-
-- [ ] **Show Unicode line separators safely in MCP consent.** U+2028 and U+2029
-  survive the argument display filter in the [consent gate](../../apps/cli/src/engine/mcp-consent-gate.ts).
-  Test that each is visible as data and cannot introduce a misleading row.
-  File path checks are separate. *(PR #97, security-1 follow-up, low)*
-
-### Resource limits and output
-
-- [ ] **Bound glob matcher work for `list_directory` and `read_file({ glob: true })`.**
-  Both [filesystem paths](../../apps/cli/src/engine/tool-host/fs.ts) call
-  `compileGlob` without `consumeWork`. Compare the search path and cover
-  inputs at and beyond its limit. *(PR #102 review, pre-existing, low)*
-
-- [ ] **Exercise the durable-event bound in the engine.** The
-  [helper tests](../../packages/core/src/engine/size-bounds.test.ts) cover
-  `measureDraft`. Verify that `#emitDurable` refuses an oversized non-terminal
-  event before persistence and that the run emits a single terminal event.
-  Prove the test fails without the bound. *(Phase 2.6.5 W3, medium)*
-
-- [ ] **Clip a spill read at the last available line.** The
-  [session output store](../../apps/cli/src/engine/tool-host/session-output-store.ts#L375)
-  rejects a range whose end exceeds the output. Compare `read_file` and [ADR-0131](../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md).
-  Check a valid start separately from an invalid start. *(low)*
-
-### Reference corrections
-
-- [ ] **Correct the two W3 reference discrepancies.** Remove the duplicate
-  `tools` field from the [agent field table](../reference/contracts/agent-yaml-spec.md).
-  Check condition targets and data-reference edges against the [implementation](../../packages/core/src/limits.ts#L418)
-  when correcting the [run plan ceiling](../reference/shared-core/run-plan.md).
-  *(PR #86, low)*
-
-- [ ] **Label outbound MCP as unimplemented.** The [integration example](../reference/shared-core/mcp-integration.md)
-  imports `createMcpAdapter` from `@relavium/core/mcp`, which the
-  [package](../../packages/core/package.json) does not export.
-  Correct the status and example. [Building the server](deferred-tasks-parked.md#full-project-review-2026-07-19--deliberately-unscheduled-findings)
-  remains unassigned. *(full-project review #141, medium)*
-
-- [ ] **Distinguish the two export filenames.** The [session spec](../reference/contracts/agent-session-spec.md)
-  attributes the session-id filename to both exports. It is the default for
-  `relavium chat-export`. Live `/export` chooses the first available slug
-  (`<slug>`, `<slug>-2`, …) and uses it as both file stem and workflow id.
-  *(MVP-1 1b, round 5, export-2, low)*
-
-- [ ] **Correct the CR-70 prerequisite in the [phase record](phases/phase-2.6-conversational-authoring.md).**
-  Replace the old three-bug prerequisite with a link to the [actual release observation](deferred-tasks-parked.md#phase-265-deferrals--cr-93-and-cr-95-long-half-recorded-2026-09-06-cr-70-cr-94-remainder-and-the-in-turn-overflow-continuation-recorded-2026-09-14-the-errored-or-aborted-turn-residual-the-pre-upgrade-free-page-bytes-and-the-estimators-calibration-recorded-2026-09-18).
-  The register half of R12b-09 was corrected on 2026-11-18. *(PR #96, low)*
 
 ## MVP-12
 
@@ -365,11 +226,11 @@ Older decisions and phase records link here. Use the review name for the remaini
 | <a id="native-file-identity-on-windows--approved-increment-2026-10-24"></a>[Windows file identity](deferred-tasks-parked.md#native-file-identity-on-windows--approved-increment-2026-10-24) | — | [History](deferred-tasks-history.md#native-file-identity-on-windows--approved-increment-2026-10-24--december-sweep) |
 | <a id="wave-3-approved-later-wave-ownership--2026-10-16"></a>[Wave 3 ownership](deferred-tasks-parked.md#wave-3-approved-later-wave-ownership--2026-10-16) | — | [History](deferred-tasks-history.md#wave-3-approved-later-wave-ownership--2026-10-16--closed-entries) |
 | <a id="phase-265-w6-residuals--cr-64-adr-0094-2026-09-02"></a>[CR-64 and agent references](deferred-tasks-parked.md#phase-265-w6-residuals--cr-64-adr-0094-2026-09-02) | — | [History](deferred-tasks-history.md#phase-265-w6-residuals--cr-64-adr-0094-2026-09-02--december-sweep) |
-| <a id="mvp-3b-mvp-3c-mvp-3d-and-the-pr-99-reviews-2026-11-16-to-2026-11-18"></a>[PR #99 and MVP-3](deferred-tasks-parked.md#mvp-3b-mvp-3c-mvp-3d-and-the-pr-99-reviews-2026-11-16-to-2026-11-18) | [Native review](#native-adapter-review) · [Keys](#terminal-qualification) | [History](deferred-tasks-history.md#mvp-3b-mvp-3c-mvp-3d-and-the-pr-99-reviews-2026-11-16-to-2026-11-18--december-sweep) |
+| <a id="mvp-3b-mvp-3c-mvp-3d-and-the-pr-99-reviews-2026-11-16-to-2026-11-18"></a>[PR #99 and MVP-3](deferred-tasks-parked.md#mvp-3b-mvp-3c-mvp-3d-and-the-pr-99-reviews-2026-11-16-to-2026-11-18) | [Keys](#terminal-qualification) | [History](deferred-tasks-history.md#mvp-3b-mvp-3c-mvp-3d-and-the-pr-99-reviews-2026-11-16-to-2026-11-18--december-sweep) · [Native review](deferred-tasks-history.md#native-adapter-review) |
 | <a id="pr-99-merge-ci-observations-2026-11-18"></a>[PR #99 CI](deferred-tasks-parked.md#pr-99-merge-ci-observations-2026-11-18) | — | [History](deferred-tasks-history.md#pr-99-merge-ci-observations-2026-11-18--december-sweep) |
 | <a id="mvp-4-step-2-follow-ups-2026-11-19"></a>[MVP-4 step 2](deferred-tasks-parked.md#mvp-4-step-2-follow-ups-2026-11-19) | — | — |
-| <a id="pr-101-review-2026-11-21--findings-answered-refuted-and-deferred"></a>[PR #101](deferred-tasks-parked.md#pr-101-review-2026-11-21--findings-answered-refuted-and-deferred) | [Command review](#command-and-output-masking) | [History](deferred-tasks-history.md#pr-101-report-a--december-sweep) |
-| <a id="closed-by-the-pr-101-fix-increment-and-what-its-own-review-round-left-open"></a>[PR #101 corrections](deferred-tasks-parked.md#closed-by-the-pr-101-fix-increment-and-what-its-own-review-round-left-open) | [Command review](#command-and-output-masking) | [History](deferred-tasks-history.md#closed-by-the-pr-101-fix-increment-and-what-its-own-review-round-left-open--december-sweep) |
+| <a id="pr-101-review-2026-11-21--findings-answered-refuted-and-deferred"></a>[PR #101](deferred-tasks-parked.md#pr-101-review-2026-11-21--findings-answered-refuted-and-deferred) | — | [History](deferred-tasks-history.md#pr-101-report-a--december-sweep) · [Command review](deferred-tasks-history.md#command-and-output-masking) |
+| <a id="closed-by-the-pr-101-fix-increment-and-what-its-own-review-round-left-open"></a>[PR #101 corrections](deferred-tasks-parked.md#closed-by-the-pr-101-fix-increment-and-what-its-own-review-round-left-open) | — | [History](deferred-tasks-history.md#closed-by-the-pr-101-fix-increment-and-what-its-own-review-round-left-open--december-sweep) · [Command review](deferred-tasks-history.md#command-and-output-masking) |
 | <a id="sonarcloud-gate-on-pr-101-2026-11-21"></a>[PR #101 SonarCloud gate](deferred-tasks-parked.md#sonarcloud-gate-on-pr-101-2026-11-21) | — | [History](deferred-tasks-history.md#sonarcloud-gate-on-pr-101-2026-11-21--december-sweep) |
 | <a id="mvp-8-step-1-review-2026-11-22--the-lows-left-open-on-purpose"></a>[MVP-8 step 1](deferred-tasks-parked.md#mvp-8-step-1-review-2026-11-22--the-lows-left-open-on-purpose) | — | [History](deferred-tasks-history.md#mvp-8-step-1-review-2026-11-22--the-lows-left-open-on-purpose--december-sweep) |
 | <a id="mvp-8-step-2-review-2026-11-22--the-lows-left-open-on-purpose"></a>[MVP-8 step 2](deferred-tasks-parked.md#mvp-8-step-2-review-2026-11-22--the-lows-left-open-on-purpose) | — | [History](deferred-tasks-history.md#mvp-8-step-2-review-2026-11-22--the-lows-left-open-on-purpose--december-sweep) |

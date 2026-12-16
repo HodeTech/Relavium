@@ -77,7 +77,7 @@ the PR and on `main`. **PR #100 (`1e71f652`, merged 2026-11-18) then put the nat
 processes on one operator home wait for the staging inventory's allocation claim instead of failing a write,
 [ADR-0135](docs/decisions/0135-concurrent-processes-on-one-operator-home-wait-for-the-allocation-claim.md)) with CI once per commit and a coverage run narrowed to
 `packages/`. Its final-head run `2ce6a252` passed all 29 jobs; the docs-only final head `639134b2` was merged before its own run finished, and that run
-(`44424575691`) and the merge commit's (`44424607930`) then completed and passed; a separate security sitting on the Linux parent-snapshot change is still owed (the
+(`44424575691`) and the merge commit's (`44424607930`) then completed and passed. The separate [Linux parent snapshot review](docs/roadmap/deferred-tasks-history.md#native-adapter-review) closed on 2026-12-16 (the
 [PR #100 merge checkpoint](docs/roadmap/phases/phase-2.6-conversational-authoring.md#pr-100-merge-checkpoint-2026-11-18) owns the evidence). **MVP-4 is complete and on `main` through PR #101 (`0a599a36`, merged 2026-11-21):** steps 1–7 (steps 1–4 on 2026-11-19; step 5, the `/permissions` sheet, on 2026-11-20 and 21; step 6, `Esc` out of the full view, on 2026-11-21 with two review rounds and two security sittings; step 7, the Home entry points, on 2026-11-21 with two review rounds and two security sittings; [ADR-0137](docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md), Accepted 2026-11-20, steps 5 to 7), with
 [ADR-0115](docs/decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md),
 [ADR-0118](docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) and
