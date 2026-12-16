@@ -41,6 +41,35 @@ simulates the portable key lock on Windows. It exercises account rotation
 and deployment checks without claiming OS key storage qualification.
 These tests make no new live provider or production quality claims.
 
+### Review follow-up
+
+Two rounds with independent reviewers included a dedicated review of
+connection authority. The first covered the Auto disclosure before the
+first authenticated turn, contradictory provider events, loss of the
+selection journal, per-process test isolation and corrections to a
+previous price while another meter changes. The second covered shifted
+price dates, identical reissues, stale effort labels, Home Auto disclosure
+and final text parts that disagree with the terminal response. A verified
+reviewer decision is still conditional on the connection at use.
+
+For a local comparison with `9ccd5bc99`, alternating two prices across
+1,000 half-hour periods and one open interval produced the same result on
+day 60. Four reads on macOS arm64 with Node 22.23.1 took 821–2,272 ms
+before coalescing equivalent billing references and 42–47 ms afterward.
+A separate comparison of 18 generated schedules at 17 points each agreed
+on all 306 results. These synthetic checks cover the full-price path.
+They do not predict live latency or measure every possible tariff.
+
+After the second round, the combined lint, typecheck, build, formatting
+and test run passed 29 tasks (47,739 tests passed and 96 skipped across
+seven workspaces). All 1,227 acceptance-tool tests passed with three
+concurrent test files. Compiled CLI smoke, migration sync, the 21 reviewer
+evaluations, isolated wire controls and the catalog contract passed.
+
+The local package check stopped at `INCOMPLETE` with only the development
+macOS ARM64 asset installed. Use the [CI package and consumer checks](https://github.com/HodeTech/Relavium/pull/108/checks)
+for the eight native target receipts. No release or merge was performed.
+
 ## Session review and Responses compatibility (2026-12-16)
 
 [ADR-0230](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)
