@@ -11,6 +11,7 @@ import {
 import { eq, getTableColumns, sql } from 'drizzle-orm';
 
 import { createModelSelectionStore, ModelSelectionError } from './model-selection-store.js';
+import { migrationStamp } from './migration-stamp.js';
 import type { Db } from './client.js';
 import { modelPickerPreferences, projectChatModelDefaults } from './schema.js';
 
@@ -56,33 +57,25 @@ function projectLayout(db: Db) {
   const exists =
     db.get(sql`SELECT 1 FROM sqlite_master WHERE type = 'table'
       AND name = 'project_chat_model_defaults'`) !== undefined;
-  const journal = db.get(sql`SELECT 1 FROM sqlite_master WHERE type='table'
-      AND name='__drizzle_migrations'`);
   if (
     !exists &&
     db.get(sql`SELECT 1 FROM sqlite_master WHERE type='table'
     AND name IN ('model_picker_preferences','local_model_selections')`) !== undefined
   )
     throw new ModelSelectionError('unavailable');
-  if (journal === undefined && !exists) return 'absent';
-  const latest =
-    journal === undefined
-      ? undefined
-      : db.get<{ stamp: number | null }>(
-          sql`SELECT MAX(created_at) AS stamp FROM __drizzle_migrations`,
-        )?.stamp;
+  const latest = migrationStamp(db);
+  if (latest === 'absent' && !exists) return 'absent';
   // Drizzle creates the journal before the first migration transaction.
   if (
     !exists &&
-    latest === null &&
+    latest === 'empty' &&
     db.get(
       sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT IN ('__drizzle_migrations','sqlite_sequence')`,
-    ) === undefined &&
-    db.get(sql`SELECT 1 FROM __drizzle_migrations LIMIT 1`) === undefined
+    ) === undefined
   )
     return 'absent';
   // 0047 introduced project choices. Only 0047 and 0048 lack the effort field.
-  if (typeof latest === 'number' && Number.isSafeInteger(latest)) {
+  if (typeof latest === 'number') {
     if (!exists && latest < 1796628934022) return 'absent';
     if (exists && latest >= 1796628934022 && latest < 1796631142536) return 'legacy';
   }

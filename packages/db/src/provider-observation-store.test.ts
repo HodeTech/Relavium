@@ -320,3 +320,93 @@ it('keeps limits and denials across complete exclusions on the same account only
     sqlite.close();
   }
 });
+
+it('clamps only the visible output and restores the latest explicit limit after a context rebound', () => {
+  const { store, sqlite } = fixture();
+  try {
+    const model = { id: 'A', capabilities: {} };
+    const record = (limits?: { contextTokens?: number; maxOutputTokens?: number }) => {
+      const start = store.start(key, active);
+      store.record(
+        key,
+        {
+          start,
+          checkedAt: start,
+          status: 'complete',
+          models: limits === undefined ? [] : [{ ...model, ...limits }],
+        },
+        active,
+      );
+      const exact = store.readSnapshot((tx) => readCompleteProviderModelObservation(tx, key, 'A'));
+      expect(store.load(key)?.models[0]).toEqual(exact?.model);
+      return exact?.model?.maxOutputTokens;
+    };
+    expect(record({ contextTokens: 4096, maxOutputTokens: 2048 })).toBe(2048);
+    expect(record({ contextTokens: 1024 })).toBe(1024);
+    expect(record({ contextTokens: 4096 })).toBe(2048);
+    expect(record({ contextTokens: 1024 })).toBe(1024);
+    expect(record({ maxOutputTokens: 3072 })).toBe(1024);
+    expect(record()).toBeUndefined();
+    expect(record({})).toBe(1024);
+    expect(record({ contextTokens: 4096 })).toBe(3072);
+    expect(record({ maxOutputTokens: 128 })).toBe(128);
+    expect(record({ contextTokens: 2048 })).toBe(128);
+  } finally {
+    sqlite.close();
+  }
+});
+
+it('fences the absent inventory and refuses an incomplete set of guards', () => {
+  const { store, sqlite } = fixture();
+  try {
+    store.record(key, complete(store.start(key, active), 1, 'A'), active);
+    store.record(key, complete(store.start(key, active), 2, 'B'), active);
+    const table = 'provider_absent_model_restrictions';
+    for (const statement of [
+      'DELETE FROM ' + table,
+      'UPDATE ' + table + " SET model_id='C'",
+      'INSERT OR REPLACE INTO ' + table + ' SELECT * FROM ' + table,
+    ])
+      expect(() => sqlite.exec(statement)).toThrow('compatible writer');
+    const next = store.start(key, active);
+    sqlite.exec('DROP TRIGGER provider_absent_model_restrictions_admission_delete');
+    expect(() => store.assertAvailable()).toThrow(ProviderDraftStorageError);
+    expect(() => store.start(key, active)).toThrow(ProviderDraftStorageError);
+    expect(() => store.record(key, complete(next, 3, 'C'), active)).toThrow(
+      ProviderDraftStorageError,
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
+it.each([
+  'INSERT ON provider_absent_model_restrictions',
+  'DELETE ON provider_absent_model_restrictions',
+  'INSERT ON provider_model_observations',
+  'DELETE ON provider_model_observations',
+  'UPDATE ON provider_discovery_refreshes',
+  'UPDATE OF last_complete ON provider_discovery_order',
+])('rolls back both inventories and the order after an ignored %s', (operation) => {
+  const { store, sqlite } = fixture();
+  try {
+    store.record(key, complete(store.start(key, active), 1, 'A'), active);
+    store.record(key, complete(store.start(key, active), 2, 'B'), active);
+    const before = store.load(key);
+    const next = store.start(key, active);
+    sqlite.exec(`CREATE TEMP TRIGGER skip BEFORE ${operation} BEGIN SELECT RAISE(IGNORE); END`);
+    expect(() => store.record(key, complete(next, 3, 'C'), active)).toThrow(
+      ProviderDraftStorageError,
+    );
+    expect(store.load(key)).toEqual(before);
+    sqlite.exec('DROP TRIGGER skip');
+    store.record(
+      key,
+      { ...complete(next, 3, 'A'), models: [{ id: 'A', capabilities: {} }] },
+      active,
+    );
+    expect(store.load(key)?.models[0]?.contextTokens).toBe(1024);
+  } finally {
+    sqlite.close();
+  }
+});

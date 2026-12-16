@@ -7,6 +7,7 @@ import {
 } from '@relavium/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Db, TxDb } from './client.js';
+import { migrationStamp } from './migration-stamp.js';
 import {
   agentSessions,
   sessionMessages,
@@ -63,13 +64,8 @@ function read(db: Db | TxDb, owner: Owner): Choice {
       sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_model_selections'`,
     ) === undefined
   ) {
-    if (
-      db.get(
-        sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'`,
-      ) !== undefined &&
-      db.get(sql`SELECT 1 FROM __drizzle_migrations WHERE created_at>=1797073575481 LIMIT 1`) !==
-        undefined
-    )
+    const latest = migrationStamp(db);
+    if (latest === 'invalid' || (typeof latest === 'number' && latest >= 1797073575481))
       throw new ModelSelectionError('unavailable');
     return { revision: 0, selection: null };
   }

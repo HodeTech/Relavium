@@ -141,3 +141,19 @@ it('rejects malformed saved choices as typed model selection failures', () => {
     client.sqlite.close();
   }
 });
+
+it.each([
+  'ALTER TABLE __drizzle_migrations DROP COLUMN created_at',
+  'UPDATE __drizzle_migrations SET created_at=NULL WHERE created_at >= 1796631142536',
+])('rejects damaged migration evidence before reading a legacy project (%s)', (damage) => {
+  const { db, sqlite } = createClient();
+  try {
+    runMigrations(db);
+    const store = createModelPickerPreferenceStore(db);
+    sqlite.exec('ALTER TABLE project_chat_model_defaults DROP COLUMN reasoning_effort');
+    sqlite.exec(damage);
+    expect(() => store.readProject('a'.repeat(64))).toThrow(ModelSelectionError);
+  } finally {
+    sqlite.close();
+  }
+});

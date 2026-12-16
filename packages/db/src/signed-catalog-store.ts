@@ -2,6 +2,7 @@ import type { CatalogRevocation, SignedCatalogChannel } from '@relavium/shared/s
 import { and, asc, desc, eq, getTableColumns, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
+import { migrationStamp } from './migration-stamp.js';
 import {
   readCatalogPriceAdmission,
   recordCatalogPriceCandidates,
@@ -9,6 +10,8 @@ import {
 } from './catalog-price-admission-store.js';
 import { withBusyRetry } from './retry.js';
 import {
+  catalogPriceAdmissions,
+  catalogPriceHistory,
   catalogRetryWindows,
   signedCatalogHeads,
   signedCatalogKeySets,
@@ -27,9 +30,10 @@ export { SignedCatalogStateError } from './signed-catalog-state-error.js';
 
 const digestPattern = /^[a-f0-9]{64}$/u;
 
-function head(db: Db | TxDb, channel: SignedCatalogChannel): SignedCatalogHead | undefined {
+function queryHead(db: Db | TxDb, channel: SignedCatalogChannel): SignedCatalogHead | undefined {
   // Keep an empty channel distinct from a lost trust anchor in one SQLite
-  // snapshot. The indexed probes run only when there is no head.
+  // snapshot. An HTTP 429 may precede the first key download, so the
+  // channel's retry window alone is no evidence of prior trust.
   const row = db
     .select({
       entry: getTableColumns(signedCatalogHeads),
@@ -37,6 +41,8 @@ function head(db: Db | TxDb, channel: SignedCatalogChannel): SignedCatalogHead |
         EXISTS (SELECT 1 FROM ${signedCatalogKeySets} WHERE channel = ${channel})
         OR EXISTS (SELECT 1 FROM ${signedCatalogReceipts} WHERE channel = ${channel})
         OR EXISTS (SELECT 1 FROM ${signedCatalogWithdrawals} WHERE channel = ${channel})
+        OR EXISTS (SELECT 1 FROM ${catalogPriceAdmissions} WHERE channel = ${channel})
+        OR EXISTS (SELECT 1 FROM ${catalogPriceHistory} WHERE channel = ${channel})
         ELSE 0 END`,
     })
     .from(sql`(SELECT 1) AS anchor`)
@@ -124,25 +130,35 @@ function recordProviderScope(
 // Read-only commands can open a registry from before migration 0037. Only
 // treat a missing head table as legacy when the journal and schema agree.
 // Writes always require the current migrations. Keep the warm path one query.
-function readTrustHead(db: Db | TxDb, channel: SignedCatalogChannel) {
+function readTrustHead(
+  db: Db | TxDb,
+  channel: SignedCatalogChannel,
+): SignedCatalogHead | undefined | 'legacy';
+function readTrustHead(
+  db: TxDb,
+  channel: SignedCatalogChannel,
+  mode: 'write',
+): SignedCatalogHead | undefined;
+function readTrustHead(db: Db | TxDb, channel: SignedCatalogChannel, mode?: 'write') {
   try {
-    return head(db, channel);
+    return queryHead(db, channel);
   } catch (cause) {
     if (!(cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_ERROR')) throw cause;
-    const trace = db.get(sql`SELECT 1 FROM sqlite_schema
-        WHERE name GLOB 'signed_catalog_*' LIMIT 1`);
-    const journal = db.get(sql`SELECT 1 FROM pragma_table_info('__drizzle_migrations')
-        WHERE name = 'created_at'`);
-    if (
-      trace === undefined &&
-      journal !== undefined &&
-      db.get(sql`
-        SELECT count(*) FROM __drizzle_migrations
-        HAVING count(*) > 0 AND count(created_at) = count(*) AND max(created_at) < 1796617124542
-      `) !== undefined
-    )
-      return 'legacy' as const;
-    throw new SignedCatalogStateError('unavailable');
+    if (mode !== 'write') {
+      const trace = db.get(sql`SELECT 1 FROM sqlite_schema
+        WHERE name GLOB 'signed_catalog_*' OR name GLOB 'catalog_price_*'
+           OR name = 'catalog_retry_windows' LIMIT 1`);
+      const latest = migrationStamp(db);
+      if (trace === undefined && typeof latest === 'number' && latest < 1796617124542)
+        return 'legacy' as const;
+    }
+    const error = new SignedCatalogStateError('unavailable');
+    // Keep the native diagnostic out of serialized errors and public messages.
+    throw Object.defineProperty(error, 'cause', {
+      value: cause,
+      configurable: true,
+      writable: true,
+    });
   }
 }
 
@@ -267,8 +283,9 @@ export function createSignedCatalogStore(db: Db) {
     price(channel: SignedCatalogChannel, deployment: string, routeKey: string, now: number) {
       return withOwnedSqlite(() =>
         db.transaction((tx) => {
-          const active = head(tx, channel);
-          if (active?.activeSha256 == null || now < active.observedAt) return undefined;
+          const active = readTrustHead(tx, channel);
+          if (active === 'legacy' || active?.activeSha256 == null || now < active.observedAt)
+            return undefined;
           return readCatalogPriceAdmission(
             tx,
             channel,
@@ -276,6 +293,7 @@ export function createSignedCatalogStore(db: Db) {
             active.activeSha256,
             routeKey,
             now,
+            active.observedAt,
           );
         }),
       );
@@ -306,7 +324,7 @@ export function createSignedCatalogStore(db: Db) {
       now: number,
     ) {
       return write((tx) => {
-        const prior = head(tx, channel);
+        const prior = readTrustHead(tx, channel, 'write');
         assertAnchor(prior, expected);
         validateClock(prior, now);
         const latest = keys.at(-1);
@@ -355,7 +373,7 @@ export function createSignedCatalogStore(db: Db) {
     ) {
       return write((tx) => {
         const { channel, sha256 } = candidate;
-        const prior = head(tx, channel);
+        const prior = readTrustHead(tx, channel, 'write');
         if (prior === undefined) throw new SignedCatalogStateError('concurrent_change');
         assertAnchor(prior, expected);
         validateClock(prior, candidate.admittedAt);
@@ -452,7 +470,7 @@ export function createSignedCatalogStore(db: Db) {
       verifiedProviders?: readonly string[],
     ) {
       return write((tx) => {
-        const prior = head(tx, channel);
+        const prior = readTrustHead(tx, channel, 'write');
         assertAnchor(prior, expected);
         validateClock(prior, now);
         const digest = expected.latestSha256;
@@ -484,6 +502,7 @@ export function createSignedCatalogStore(db: Db) {
           observation?.restartPriceDwell === true
             ? (observation.previousObservedAt ?? now)
             : undefined,
+          prior.observedAt,
         );
         if (verifiedProviders !== undefined)
           recordProviderScope(tx, channel, candidate.sha256, verifiedProviders);
@@ -519,7 +538,7 @@ export function createSignedCatalogStore(db: Db) {
       verifiedProviders: readonly string[],
     ): void {
       write((tx) => {
-        const current = head(tx, channel);
+        const current = readTrustHead(tx, channel, 'write');
         assertAnchor(current, expected);
         if (current?.activeSha256 !== digest && current?.pinnedSha256 !== digest)
           throw new SignedCatalogStateError('stale_candidate');
@@ -535,7 +554,7 @@ export function createSignedCatalogStore(db: Db) {
       verifiedProviders?: readonly string[],
     ) {
       write((tx) => {
-        assertAnchor(head(tx, channel), expected);
+        assertAnchor(readTrustHead(tx, channel, 'write'), expected);
         if (digest !== null) {
           const selected = receipt(tx, channel, digest);
           if (selected?.installedAt == null) throw new SignedCatalogStateError('unavailable');
