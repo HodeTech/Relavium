@@ -58,7 +58,9 @@ export function scrubSecrets(text: string): string {
  */
 export function diagnosticMemberName(key: string): 'shape' | 'label' | 'other' {
   const own = originalProjection(key);
-  if (own !== key && own.endsWith(MASKED)) return 'shape';
+  // Only a located trailing token proves the name is its own shape.
+  // A whole-key fallback can conceal a label after a split URL.
+  if (own !== key && own !== MASKED && own.endsWith(MASKED)) return 'shape';
   const probe = 'v';
   const expected = ':' + JSON.stringify(probe) + '}';
   return originalProjection(JSON.stringify({ [key]: probe })).endsWith(expected)

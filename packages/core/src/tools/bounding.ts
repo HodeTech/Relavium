@@ -585,6 +585,9 @@ function addPasswordMasks(
   // host. Keep this contextual reading alongside, never instead of, prior.
   const extended = secretRanges(text, summary, extra);
   const merged = replaceRanges(text, [...prior, ...extended]);
+  // A prior key mask can extend past the newly recognized username and
+  // swallow the public host. Retain it for display, never for replay.
+  if (journal && replaceRanges(text, extended) !== merged) return undefined;
   if (redactSecretShapedOnce(merged, summary) !== merged || passwordMasks(merged, summary).length)
     return undefined;
   return merged;
@@ -690,14 +693,15 @@ function secretRanges(
   const schemes: SecretRange[] = [];
   visitSplitCredentials(text, report);
   visitUrlUserinfo(text, report);
+  const source = throughCloser && extra.length ? escapedSeparatorView(text) : text;
   for (const { start, end, replacement } of extra) {
     // A token-like username belongs to this authority. A password-position
     // key still gets its own reading through the full masked value.
-    const colon = text.indexOf(':', start);
-    report(start, end, replacement, {
-      schemeStart: start,
-      ownsUntil: colon >= start && colon < end ? colon : start,
-    });
+    const colon = source.indexOf(':', start);
+    const username = colon < start || colon >= end ? '' : source.slice(start, colon);
+    const split = username.search(/[\n\t]/);
+    const length = /[?#]/.test(username) ? 0 : split < 0 ? username.length : split;
+    report(start, end, replacement, { schemeStart: start, ownsUntil: start + length });
   }
   const names = fillRanges(text, owned);
   visitOpaqueQueryValues(names, text, report);

@@ -31,15 +31,20 @@ function scan(text: string, publicContact: PublicContact): Span[] {
     // In u:p://tail@host the first slash itself splits the password.
     // The older mask covered that spelling. Permit one overlapping interval,
     // but never follow a separate URL after a path or list delimiter.
-    const overlaps = stopAt?.[0] === '://' && token.includes(':') && !/[,/@]/.test(token);
-    if (overlaps) token = text.slice(start, boundary.exec(text)?.index ?? text.length);
     const colon = token.indexOf(':');
     if (colon < 0 || token.slice(0, colon).includes('/')) continue;
-    // A comma is legal in a username too. Look for the split inside
-    // the password, without starting another scan in an ordinary path.
+    const overlaps =
+      stopAt?.[0] === '://' && !token.includes('@') && !/[,/]/.test(token.slice(colon + 1));
+    if (overlaps) token = text.slice(start, boundary.exec(text)?.index ?? text.length);
+    const firstAt = token.indexOf('@', colon + 1);
+    if (firstAt < 0) continue;
+    // A comma can occur in the username, the password or both. If the
+    // username alone caused the older authority scan to stop, start the
+    // supplemental reading at the password and preserve the public path.
+    const commaUser = token.slice(0, colon).includes(',');
     const tail = token.slice(colon + 1).search(/[,/]/);
-    if (tail < 0) continue;
-    const split = colon + 1 + tail;
+    if (tail < 0 && !commaUser) continue;
+    const split = commaUser && (tail < 0 || firstAt < colon + 1 + tail) ? colon : colon + 1 + tail;
     const prefix = token.slice(0, split);
     // A dotted authority followed by a path can contain public contacts.
     // Bound the host probe even on many MiB of dotted input.
@@ -66,12 +71,15 @@ function scan(text: string, publicContact: PublicContact): Span[] {
     const port = /^\d+$/.test(password) && Number(password) <= 65535;
     if (port && token[split] === '/') continue;
     const ambiguous =
+      query >= 0 ||
+      // HTTP parsers can turn a backslash into a public path separator.
+      prefix.includes('\\') ||
       overlaps ||
       authority >= 0 ||
       after !== at ||
       port ||
       !password ||
-      /^(?:\$\w+|<[^<>]+>)$/.test(password);
+      /^(?:\$\w+|\$\([^)]+\)|%[^%]+%|<[^<>]+>)$/.test(password);
     // Coalesce overlaps before translating joined offsets back to source.
     const previous = spans.at(-1);
     if (previous && previous.end > start) {

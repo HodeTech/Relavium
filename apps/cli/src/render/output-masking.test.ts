@@ -162,10 +162,14 @@ describe('the seam: what a masked value is', () => {
   });
 
   it('keeps a credential label hidden by a whole-key fallback and a null below a query label', () => {
-    const value = { '\x1b[32mhttps://user:pa/word@example.com?token=': 'MARKER6863' };
-    for (const display of [summaryShows(value), buildOutputPreview(JSON.stringify(value))]) {
-      expect(display.text).not.toContain('MARKER6863');
-      expect(display.masked).toBe(true);
+    for (const value of [
+      { '\x1b[32mhttps://user:pa/word@example.com?token=': 'MARKER6863' },
+      { 'https://u:pa,\nword@host?token=': { opaque: 'MARKER6863' } },
+    ]) {
+      for (const display of [summaryShows(value), buildOutputPreview(JSON.stringify(value))]) {
+        expect(display.text).not.toContain('MARKER6863');
+        expect(display.masked).toBe(true);
+      }
     }
     expect(buildOutputPreview(JSON.stringify({ '?token=': null, other: 'public' }))).toMatchObject({
       text: JSON.stringify({ '?token=': null, other: 'public' }, null, 2),

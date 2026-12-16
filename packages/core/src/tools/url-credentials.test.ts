@@ -20,6 +20,8 @@ describe('additive userinfo masks (ADR-0237)', () => {
     'https://user:123,Canary881@db.example/path',
     'postgres://svc.reader:123,Canary881@db.example',
     'https://jane,doe:my,Canary881@host',
+    'https://jane,doe:Canary881@host.example/path',
+    'https://jane,doe:p://Canary881@host.example',
     'postgresql+psycopg2://svc.reader:123,Canary881@db.example',
     'https:/\n/user:pw/Canary881@host',
     'https:\t//user:pw,Canary881@host',
@@ -98,7 +100,13 @@ describe('additive userinfo masks (ADR-0237)', () => {
     expect(
       projectSecretShapedValue('https://proxy.example:https://user:p@ss@target.example/').settled,
     ).toBe(false);
-    for (const prefix of ['http://localhost:$PORT', 'https://app:<PORT>', 'https://u:p@ss']) {
+    for (const prefix of [
+      'http://localhost:$PORT',
+      'http://localhost:%PORT%',
+      'http://localhost:$(PORT)',
+      'https://app:<PORT>',
+      'https://u:p@ss',
+    ]) {
       for (const path of ['one', 'two']) {
         const text = prefix + '/' + path + '@h';
         expect(redactSecretShapedText(text)).not.toContain(path);
@@ -128,6 +136,33 @@ describe('additive userinfo masks (ADR-0237)', () => {
       const content =
         'DATABASE_URL=postgres://app:p,ass@' + repo + '.example\nOWNER=' + repo + '@example.com';
       expect(projectSecretShapedValue({ content }).settled).toBe(false);
+    }
+  });
+
+  it('preserves older key readings across line breaks and declines disputed journal masks', async () => {
+    for (const key of ['?token=', '#password=']) {
+      const text = 'http://svc' + key + 'Ab:foo,pa@Canary881';
+      expect(redactSecretShapedText(text)).not.toContain('Canary881');
+      expect(projectSecretShapedValue(text).settled).toBe(false);
+    }
+    for (const sep of ['\n', '\t']) {
+      const text = 'https://' + sep + 'DB_PASSWORD=Ab:foo,pa@Canary881';
+      expect(redactSecretShapedText(text)).not.toContain('Canary881');
+      expect(secretShapedRanges(text).at(-1)?.end).toBe(text.length);
+      for (const result of [text, { url: text }]) {
+        const value = await boundForModel(result, { maxBytes: 5000, maxLines: 40 }, {});
+        expect(value.summary).not.toContain('Canary881');
+      }
+    }
+    for (const host of ['one.example', 'two.example']) {
+      for (const text of [
+        'https://x-access-token:pat/AB9@' + host + '/data',
+        'https://' + host + ':8443?view/raw&owner=public@example.org',
+        'https://' + host + ':8443#/users?contact=public@example.org',
+        'https://' + host + ':8443\\pub/owner@x',
+      ]) {
+        expect(projectSecretShapedValue({ url: text }).settled, text).toBe(false);
+      }
     }
   });
 
