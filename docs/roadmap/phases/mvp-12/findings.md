@@ -13,6 +13,7 @@ This register connects a reported observation to a work item and an observable o
 | F | Assigned for measured typography and layout tests | CLI renderer and chat, units 1–2 |
 | E and W | Assigned for reproduction, grant checks and delivery evidence | CLI delegation and session host, units 3–4 |
 | December 16 review | [Seven acceptance cases](verification.md#repeatable-integration-journeys) assigned below. Record held decisions separately. | Units 3, 5 and 10 |
+| December 16 maintainer request · MVP-A40 | [Diagnose mode](diagnose-mode.md) assigned. Q18–Q19 and [two documentation checkpoints](manuals.md) remain open. | Units 10.6 and 11 |
 | Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
 
 ## Readiness review · 2026-12-16
@@ -34,6 +35,16 @@ without the indicated change. Each row is assigned, with implementation open.
 | Medium · [Dock](../../../../apps/cli/src/render/tui/agents-panel.tsx) hides older settlements without naming the window. Its host list and restored Activity also have different scopes. | [3A–B](delegation.md#counting-workers) aligns current counts and provides Up to return. Q12 verifies boundary timing, ancestry, focus and repeat handling. |
 | Medium · [Resume](../../../../apps/cli/src/render/tui/native-picker.ts) already pages. Arrow behavior and missing continuation cues can make the sixth row look like the end. | [5.4](chat-history.md) makes longer lists navigable. Q14 covers all three entry points, failure and stale selection. |
 | Medium · The original baseline predates [signed manual setup](../../../decisions/0229-publish-signed-setup-metadata-on-request.md) and [connection-bound review](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md). | Refresh unit 0 after MVP-9. [10.2–3](management.md) separates local prices, setup updates and live account checks. Q09 covers model changes. The Settings reference now lists the catalog section. |
+
+## Diagnose mode · 2026-12-16
+
+The maintainer added the [CLI support analysis](../../../analysis/diagnose-mode-2026-12-16.md) and its recommendations to MVP-12 after the readiness review. The seven earlier cases retain their identifiers.
+
+| Finding | Owner, decision and evidence |
+|---|---|
+| A recovered attempt, failed cleanup or child can disappear from the final command outcome. Raw output can contain user data. | CLI runtime and producer owners · 10.6a–b · [ADR-0234](../../../decisions/0234-record-classified-cli-failures-without-user-content.md) proposed. Q18 requires a source register, an allowed-field test and producer-to-file evidence. |
+| A second command can outlive a recording. A folder can change between review and writing. Saved reports can expose unrelated activity. | CLI storage and Settings · 10.6b–c · [ADR-0235](../../../decisions/0235-keep-diagnostic-recordings-under-local-operator-control.md) proposed. Q19 requires revocation, private custody, gap handling and reviewed bytes. |
+| Readers need safe instructions for support and an accurate account of every changed CLI journey at handover. | 10.6d updates both language editions and website Docs after the feature. Unit 11 repeats the [documentation review](manuals.md) for the entire milestone after the last correction. |
 
 ## Input inventory
 

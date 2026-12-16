@@ -2,7 +2,7 @@
 
 > Planned · Reviewed 2026-12-16 · [Phase and decisions](../mvp-12.md) · [Current order](../../current.md#next-work--the-cli-mvp) · [Phase 2.6](../phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04)
 
-Check [readiness and the three proposed decisions](../mvp-12.md#readiness-on-2026-12-16) first. Use the [finding register](findings.md) for the reason behind a change. Follow the [delivery order](../mvp-12.md#delivery-order) for dependencies. For each slice reproduce the issue, change the owning behaviour, test it in context and attach a result to the [evidence record](verification.md). The files below are implementation plans. The [CLI reference](../../../reference/cli/README.md) describes what can be used today.
+Check [readiness and the proposed decisions](../mvp-12.md#readiness-on-2026-12-16) first. Use the [finding register](findings.md) for the reason behind a change. Follow the [delivery order](../mvp-12.md#delivery-order) for dependencies. For each slice reproduce the issue, change the owning behaviour, test it in context and attach a result to the [evidence record](verification.md). The files below are implementation plans. The [CLI reference](../../../reference/cli/README.md) describes what can be used today.
 
 | Unit | Start here | First proof |
 |---|---|---|
@@ -21,6 +21,8 @@ Check [readiness and the three proposed decisions](../mvp-12.md#readiness-on-202
 | 9 | [Shell and scripting](scripting.md) | Read the run outcome and preserve machine output. |
 | 10 | [Settings inventory and terminology](management.md) | Match an editor's promise to the effective model, mode and charge. |
 | 10.4 | [Usage and budgets](usage-and-budgets.md) | Explain recorded tokens, estimated charges and the actual stop condition. |
-| 11 | [Integrated acceptance](verification.md) | Replay all three journeys, record failures and verify rollback. |
+| 10.6 | [Diagnose mode](diagnose-mode.md) · [Analysis and Settings designs](../../../analysis/diagnose-mode-2026-12-16.md) | Record a controlled failure, stop across commands and preview the exact local support copy. |
+| 10.6d and 11 | [User manuals and website Docs](manuals.md) | Update English and Turkish guides and regenerate Docs after Diagnose mode. Check every unit again on the final build. |
+| 11 | [Integrated acceptance](verification.md) | Replay all four journeys, record failures and verify rollback. |
 
 The first implementation pass protects decisions and unsent work. The second brings the worker, recovery and first-use journeys together. The third finishes access, management and shell parity after the corresponding service and model handovers. Each pass uses the same fixtures and keeps the [existing review rules](../../current.md#next-work--the-cli-mvp).

@@ -38,6 +38,7 @@ Use short verb-first task labels in the palette, plain nouns for section titles 
 | `terminal` | **Terminal & display**. Include [Colours](palette.md) and **Reduce motion** alongside screen, mouse, copy, banner and bell. |
 | `requests` | **Requests & data**. Explain cache hints and effects on outbound model requests. Link Web by task without adding a second editor. |
 | `catalog` | **Model catalog**. Distinguish the bundled list, retained generation and availability of signed updates. |
+| `diagnostics` | **Diagnostics** on Home and between turns in both chats. [Diagnose mode](diagnose-mode.md) covers local recording, folder, timing, retention and support reports. Direct navigation never starts recording. |
 | `install` and `maintenance` | **This install** and **Maintenance**, Home only. Include [Chat history](chat-history.md) in Maintenance. Explain this difference beside Help in chat. Never route a typed command to an unrelated row. |
 
 For each editor show **Used now**, **Saved**, **Source**, **When it applies** and **Reset effect** as relevant. A project ceiling, invocation flag, restart requirement or unsupported backend can leave the effective value different. Mark that fact after saving. Use the one-row review in [ADR-0172](../../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md). Preserve the review on clearing values, stale settings refusal and [separate maintenance](../../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md). Reset previews must state colour and motion effects. Do not reset permissions, erase history, archive active records or change credential custody as a side effect of changing display preferences.
@@ -65,8 +66,13 @@ Follow [the history plan](chat-history.md) for Home-only removal, individual
 restoration and preservation of existing archives. Require storage evidence
 before presenting a destructive action.
 
+## 10.6 · Diagnose mode
+
+Use [the support journey](diagnose-mode.md) for `/settings diagnostics` and the searchable Settings row. Keep **Run local checks** under This install. Distinguish `/doctor`, account or model tests and `relavium logs` from local recording in labels and help. A configuration reset cannot start recording, restore withdrawn consent or remove saved logs. Give the sharing warning priority over secondary detail. Preserve the draft and return to the invoking row.
+
 ## Verification
 
+- [ ] Test [Q18–Q19](verification.md#repeatable-integration-journeys) through Home and both chats. Verify direct navigation, search, Off, start, saved and paused states, stop and local report review. Check the [feature manual and website update](manuals.md#after-diagnose-mode).
 - [ ] Exercise an empty, healthy, incomplete, stale, unreadable and withdrawn catalog. Separate **Retry local read** and **Open diagnostics** from remote refresh. Confirm navigation and cancellation send no requests. Check keyless, environment, locked, replaced and removed connections in each eligible host.
 - [ ] From a chat with a queue, attachment, live permission and partial model costs, compare open, keep, change, fail and reopen across all four modes. Check actual effective scope, model and effort before and after. Match Home status, `/doctor`, the chat footer and settings where they share evidence.
 - [ ] Extend the operator settings, provider setup, model selection, undo, mode and history tests. Verify a stale review, reset, interruption after publication and archive/restore with an unrelated project. Cross-check each displayed remedy against actual command availability and its effects in the current host. Keep the [MVP-9 operating trial](../mvp-9/qualification-2026-12-13.md) separate.

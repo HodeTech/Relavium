@@ -277,6 +277,8 @@ flowchart TD
 | 0231 | [Offer reviewed model choices to the chat orchestrator](0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md) | Proposed | 2026-12-16 |
 | 0232 | [Delete selected chats with a recoverable record](0232-delete-selected-chats-with-a-recoverable-record.md) | Proposed | 2026-12-16 |
 | 0233 | [Check token budgets against recorded usage](0233-check-token-budgets-against-recorded-usage.md) | Proposed | 2026-12-16 |
+| 0234 | [Record classified CLI failures without user content](0234-record-classified-cli-failures-without-user-content.md) | Proposed | 2026-12-16 |
+| 0235 | [Keep diagnostic recordings under local operator control](0235-keep-diagnostic-recordings-under-local-operator-control.md) | Proposed | 2026-12-16 |
 
 ## Creating a new ADR
 
