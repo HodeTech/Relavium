@@ -374,6 +374,88 @@ describe('route-bound stateless Responses', () => {
     });
   });
 
+  it.each([
+    {
+      type: 'response.output_item.done',
+      item: { ...completed.output[0], id: 'msg_1', role: 'user' },
+    },
+    {
+      type: 'response.output_item.done',
+      item: { ...completed.output[0], id: 'msg_1', status: 'incomplete' },
+    },
+    {
+      type: 'response.output_item.done',
+      item: { type: 'message', id: 'msg_1', content: [{ type: 'refusal', refusal: 'denied' }] },
+    },
+    { type: 'response.refusal.delta', item_id: 'msg_1', delta: 'denied' },
+    {
+      type: 'response.content_part.done',
+      item_id: 'msg_1',
+      part: { type: 'refusal', refusal: 'denied' },
+    },
+  ])('never lets a completed tool override earlier message evidence %#', async (frame) => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          responseStart,
+          { ...frame, output_index: 0 },
+          toolStart,
+          {
+            type: 'response.function_call_arguments.done',
+            item_id: tool.id,
+            output_index: 1,
+            arguments: tool.arguments,
+          },
+          { type: 'response.output_item.done', output_index: 1, item: tool },
+          {
+            type: 'response.completed',
+            response: { ...completed, output: [{ ...completed.output[0], id: 'msg_1' }, tool] },
+          },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+    expect(chunks.some((chunk) => chunk.type === 'tool_call_start' || chunk.type === 'stop')).toBe(
+      false,
+    );
+    expect(chunks.at(-1)).toMatchObject({ type: 'error', error: { code: 'protocol_invalid' } });
+  });
+
+  it.each([
+    ['completed', 'stop'],
+    ['incomplete', 'length'],
+    ['refusal', 'content_filter'],
+  ] as const)('preserves a consistent %s message item', async (outcome, stopReason) => {
+    const status = outcome === 'incomplete' ? 'incomplete' : 'completed';
+    const message = {
+      type: 'message',
+      id: 'msg_1',
+      role: 'assistant',
+      status,
+      content:
+        outcome === 'refusal'
+          ? [{ type: 'refusal', refusal: 'denied' }]
+          : [{ type: 'output_text', text: 'pong' }],
+    };
+    const response = {
+      ...completed,
+      status,
+      output: [message],
+      ...(status === 'incomplete' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}),
+    };
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          responseStart,
+          { type: 'response.output_item.done', output_index: 0, item: message },
+          { type: 'response.' + status, response },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream(request, ''));
+    expect(chunks.at(-1)).toMatchObject({ type: 'stop', stopReason });
+  });
+
   it.each(['done', 'terminal', 'error', 'details'])(
     'never releases a conflicting function call at %s',
     async (at) => {

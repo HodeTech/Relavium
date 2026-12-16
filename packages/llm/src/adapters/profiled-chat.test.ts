@@ -167,6 +167,30 @@ describe('portable Chat Completions wire', () => {
     },
   );
 
+  it.each(['delta', 'done'])('rejects an SSE error on a tool %s frame', async (at) => {
+    const call = { index: 0, id: 'f1', function: { name: 'echo', arguments: '{}' } };
+    const data = JSON.stringify(event({ tool_calls: [call] }, 'tool_calls'));
+    const failure = 'event: error\n';
+    const wire =
+      (at === 'delta' ? failure : '') +
+      'data: ' +
+      data +
+      '\n\n' +
+      (at === 'done' ? failure : '') +
+      'data: [DONE]\n\n';
+    const provider = adapter(() =>
+      Promise.resolve(
+        new Response(wire, {
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+      ),
+    );
+    const tools = [{ name: 'echo', parameters: { type: 'object' as const } }];
+    expect(await collect(provider.stream({ ...request, tools }, ''))).toMatchObject([
+      { type: 'error', error: { code: 'protocol_invalid', retryable: false } },
+    ]);
+  });
+
   it('withholds a pending tool call if a usage footer also reports an error', async () => {
     const call = { index: 0, id: 'f1', function: { name: 'echo', arguments: '{}' } };
     const provider = adapter(() =>

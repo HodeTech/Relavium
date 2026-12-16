@@ -80,7 +80,8 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   stream consumer. An absent receipt never triggers a second send. The
   [spending rules](provider-and-model-resolution.md#spending-state) govern
   incomplete evidence. Cache preferences do not establish a cache miss.
-- Reject a Chat reply or stream delta that mixes assistant output with
+- Reject an SSE error event even when it carries a valid Chat delta
+  or end marker. Reject a Chat reply or stream delta that mixes output with
   errors, legacy function calls or audio the profile cannot represent.
   TokenHub's `no_think` disables reasoning. A missing reasoning subtotal
   alone cannot make that receipt partial.
@@ -102,6 +103,8 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   Compare the supplied message and function item IDs in full, including
   colon-delimited suffixes used in [Meta Responses](https://dev.meta.ai/docs/protocols/responses).
   Check supplied message IDs even on an incomplete terminal event.
+  A later terminal envelope cannot override a streamed refusal or a
+  conflicting message role, completion state or final message body.
   Reject a completed envelope with conflicting error or incomplete
   metadata. Never authorize an unfinished call.
   The [Meta Responses endpoint](https://dev.meta.ai/docs/tool-calling)

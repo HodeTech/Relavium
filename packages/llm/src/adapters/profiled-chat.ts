@@ -543,7 +543,13 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               () => postProfiledRoute(binding, '/chat/completions', body, active, output, options),
               () => sawDone,
               active,
-              ({ data }, emit, checkTailOnly) => {
+              ({ data, event }, emit, checkTailOnly) => {
+                if (event === 'error')
+                  throw routeCallError(
+                    binding.id,
+                    'protocol',
+                    RESPONSE_PROTOCOL_NOTICES.streamEvent,
+                  );
                 if (checkTailOnly && (finalUsage === undefined || data === '[DONE]')) return;
                 if (data === '[DONE]') {
                   if (sawDone || fold.stop === undefined)

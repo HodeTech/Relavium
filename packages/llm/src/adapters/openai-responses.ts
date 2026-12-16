@@ -70,21 +70,23 @@ const nativeToolName = z
   .min(1)
   .max(64)
   .regex(/^[A-Za-z0-9_-]+$/u);
+const nativeMessage = z.object({
+  type: z.literal('message'),
+  id: itemId.nullish(),
+  role: z.string().optional(),
+  status: z.string().optional(),
+  content: z
+    .array(
+      z.discriminatedUnion('type', [
+        z.object({ type: z.literal('output_text'), text: z.string().max(MAX_STREAM_TEXT) }),
+        z.object({ type: z.literal('refusal'), refusal: z.string().max(MAX_STREAM_TEXT) }),
+      ]),
+    )
+    .max(512),
+});
+const streamedMessage = nativeMessage.partial({ content: true });
 const outputItem = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('message'),
-    id: itemId.nullish(),
-    role: z.string().optional(),
-    status: z.string().optional(),
-    content: z
-      .array(
-        z.discriminatedUnion('type', [
-          z.object({ type: z.literal('output_text'), text: z.string().max(MAX_STREAM_TEXT) }),
-          z.object({ type: z.literal('refusal'), refusal: z.string().max(MAX_STREAM_TEXT) }),
-        ]),
-      )
-      .max(512),
-  }),
+  nativeMessage,
   z.object({
     type: z.literal('function_call'),
     status: z.string().nullish(),
@@ -134,6 +136,7 @@ const streamFrame = z.object({
   output_index: z.number().int().min(0).max(511).optional(),
   name: nativeToolName.optional(),
   item: z.unknown(),
+  part: z.unknown(),
   arguments: z.string().max(MAX_TOOL_ARGS).optional(),
   response: z.unknown(),
 });
@@ -166,6 +169,8 @@ class ResponsesCorrelation {
   readonly #calls = new Set<string>();
   readonly #messages = new Map<number, string>();
   readonly #unindexed = new Set<string>();
+  readonly #doneMessages = new Map<number, z.infer<typeof streamedMessage>>();
+  #refused = false;
   #response: string | undefined;
 
   constructor(provider: ResponsesBinding['id']) {
@@ -195,10 +200,30 @@ class ResponsesCorrelation {
     this.#messages.set(index, id);
   }
 
+  messagePart(frame: ResponsesFrame): void {
+    this.message(frame.output_index, frame.item_id);
+    if (
+      frame.type.startsWith('response.refusal.') ||
+      (typeof frame.part === 'object' &&
+        frame.part !== null &&
+        'type' in frame.part &&
+        frame.part.type === 'refusal')
+    )
+      this.#refused = true;
+  }
+
   item(frame: ResponsesFrame, complete: boolean): void {
     const kind = outputKind.safeParse(frame.item);
     if (!kind.success || frame.output_index === undefined) this.#invalid();
-    if (kind.data.type === 'message') this.message(frame.output_index, kind.data.id);
+    if (kind.data.type === 'message') {
+      const parsed = streamedMessage.safeParse(frame.item);
+      if (!parsed.success || this.#doneMessages.has(frame.output_index)) this.#invalid();
+      const message = parsed.data;
+      this.message(frame.output_index, message.id);
+      if (message.role !== undefined && message.role !== 'assistant') this.#invalid();
+      if (message.content?.some((part) => part.type === 'refusal')) this.#refused = true;
+      if (complete) this.#doneMessages.set(frame.output_index, message);
+    }
     const previous = this.#functions.get(frame.output_index);
     if (kind.data.type !== 'function_call') {
       if (previous !== undefined) this.#invalid();
@@ -260,6 +285,7 @@ class ResponsesCorrelation {
     if (result.status === 'failed') return;
     let count = 0;
     let unnamed = 0;
+    this.#checkMessages(result);
     for (const [index, id] of this.#messages) {
       const item = result.output[index];
       if (item?.type !== 'message' || (item.id != null && item.id !== id)) this.#invalid();
@@ -285,6 +311,35 @@ class ResponsesCorrelation {
         this.#invalid();
     }
     if (count !== this.#functions.size || this.#unindexed.size > unnamed) this.#invalid();
+  }
+
+  #checkMessages(result: z.infer<typeof nativeResult>): void {
+    if (
+      this.#refused &&
+      result.status === 'completed' &&
+      !result.output.some(
+        (item) => item.type === 'message' && item.content.some((part) => part.type === 'refusal'),
+      )
+    )
+      this.#invalid();
+    for (const [index, done] of this.#doneMessages) {
+      const item = result.output[index];
+      if (
+        item?.type !== 'message' ||
+        (result.status === 'completed' &&
+          done.status !== undefined &&
+          done.status !== 'completed') ||
+        (done.content !== undefined &&
+          (done.content.length !== item.content.length ||
+            done.content.some((part, i) => {
+              const terminal = item.content[i];
+              return part.type === 'output_text'
+                ? terminal?.type !== part.type || terminal.text !== part.text
+                : terminal?.type !== part.type || terminal.refusal !== part.refusal;
+            })))
+      )
+        this.#invalid();
+    }
   }
 
   #same(left: NativeFunction, right: NativeFunction): boolean {
@@ -1138,7 +1193,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                   value.type === 'response.refusal.done' ||
                   value.type === 'response.output_text.annotation.added'
                 ) {
-                  correlation.message(value.output_index, value.item_id);
+                  correlation.messagePart(value);
                 } else if (
                   value.type === 'response.created' ||
                   value.type === 'response.in_progress'
