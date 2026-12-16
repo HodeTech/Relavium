@@ -10,6 +10,7 @@ import {
   type Result,
   type Implementation,
 } from '@modelcontextprotocol/sdk/types.js';
+import { sdkOutputValidator } from './sdk-output-validator.js';
 import type { SdkTransportOwner } from './sdk-work.js';
 
 /** Wrap public SDK handler registration; the SDK still owns parsing and protocol dispatch. */
@@ -20,7 +21,7 @@ export class OwnedSdkClient extends Client {
   toolListInvalidation: (() => void) | undefined;
 
   constructor(info: Implementation, owner: SdkTransportOwner) {
-    super(info, { capabilities: {} });
+    super(info, { capabilities: {}, jsonSchemaValidator: sdkOutputValidator });
     this.#owner = owner;
     this.setNotificationHandler(ToolListChangedNotificationSchema, () => this.#invalidateTools());
     this.onclose = () => {

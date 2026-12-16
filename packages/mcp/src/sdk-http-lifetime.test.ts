@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import {
   JSONRPCMessageSchema,
   isJSONRPCRequest,
@@ -80,6 +81,76 @@ function requestId(message: JSONRPCMessage) {
   if (!isJSONRPCRequest(message)) throw new Error('expected SDK request');
   return message.id;
 }
+
+describe('SDK output contracts (ADR-0238)', () => {
+  function openWithOutput(outputSchema: Record<string, unknown>) {
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      const result =
+        message.method === 'tools/list'
+          ? { tools: [{ name: 'read', inputSchema: { type: 'object' }, outputSchema }] }
+          : { ...textResult, structuredContent: { pattern: 'wrong' } };
+      return Promise.resolve(jsonReply(message.id, result));
+    });
+    return openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+  }
+
+  it.each([
+    { type: 'string', pattern: 'abc' },
+    { type: 'array', items: { type: 'string', format: 'regex' } },
+    { type: 'object', patternProperties: { abc: { type: 'string' } } },
+    { $ref: 'https://example.invalid/schema' },
+    { $ref: 'http://json-schema.org/draft-07/schema#' },
+    { type: 'string', description: 'x'.repeat(4097) },
+    { type: 'object', $ref: '#/properties', properties: { patternProperties: { type: 'string' } } },
+    { type: 'string', enum: Array.from({ length: 2001 }, (_, i) => String(i)) },
+    { $id: 'https://example.invalid/schema', type: 'number' },
+  ])('refuses a nested output assertion before SDK compilation (%#)', async (nested) => {
+    const connection = await openWithOutput({ type: 'object', properties: { value: nested } });
+    const compile = vi.spyOn(AjvJsonSchemaValidator.prototype, 'getValidator');
+    try {
+      await expect(connection.listTools()).rejects.toThrow(/MCP discovery stopped for this group/);
+      expect(compile).not.toHaveBeenCalled();
+    } finally {
+      compile.mockRestore();
+      await connection.close();
+    }
+  });
+
+  it('accepts a local pointer to an inspected definition', async () => {
+    const connection = await openWithOutput({
+      type: 'object',
+      definitions: { value: { type: 'string' } },
+      properties: { pattern: { $ref: '#/definitions/value' } },
+    });
+    try {
+      expect(await connection.listTools()).toHaveLength(1);
+      expect((await connection.callTool('read', {})).content).toEqual(textResult.content);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('retains structural validation for ordinary field names', async () => {
+    const connection = await openWithOutput({
+      type: 'object',
+      properties: {
+        pattern: { type: 'number' },
+        patternProperties: { type: 'string' },
+        format: { type: 'boolean' },
+      },
+    });
+    try {
+      expect(await connection.listTools()).toHaveLength(1);
+      await expect(connection.callTool('read', {})).rejects.toThrow(/structured|schema/i);
+    } finally {
+      await connection.close();
+    }
+  });
+});
 
 describe('one initialized SDK HTTP session, independent request ownership', () => {
   it.each([true, false])(

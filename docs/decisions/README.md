@@ -281,6 +281,7 @@ flowchart TD
 | 0235 | [Keep diagnostic recordings under local operator control](0235-keep-diagnostic-recordings-under-local-operator-control.md) | Proposed | 2026-12-16 |
 | 0236 | [Keep authored defaults out of pattern matching](0236-keep-authored-defaults-out-of-pattern-matching.md) | Accepted | 2026-12-16 |
 | 0237 | [Add URL credential masks on original text](0237-add-url-credential-masks-on-original-text.md) | Accepted | 2026-12-16 |
+| 0238 | [Guard MCP output patterns before SDK compilation](0238-guard-mcp-output-patterns-before-sdk-compilation.md) | Accepted | 2026-12-16 |
 
 ## Creating a new ADR
 
