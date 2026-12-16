@@ -135,6 +135,7 @@ if (baselinePath !== undefined) {
   if (
     baseline.publicationCommit !== publicationCommit ||
     !Array.isArray(baseline.features) ||
+    JSON.stringify(baseline.features) !== JSON.stringify(features) ||
     !validCommit(baseline.sourceCommit) ||
     !providerId ||
     !routeId ||

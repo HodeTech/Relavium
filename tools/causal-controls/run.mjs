@@ -13,6 +13,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+  assertCliHomeHook,
+  cliHomeHook,
   captureDependencies,
   captureSource,
   digest,
@@ -102,7 +104,7 @@ export async function runControls({ repository, evidenceKind, mutations, toolRoo
     const config = join(output, 'vitest.config.mjs');
     writeFileSync(
       config,
-      `import { sourcePlugin } from ${JSON.stringify(toUrl(join(graph, 'tools/usage-coverage-controls/source-graph.mjs')))};\nexport default { root:${JSON.stringify(graph)}, cacheDir:${JSON.stringify(join(output, 'cache'))}, plugins:[sourcePlugin()], test:{ environment:'node', cache:false, pool:'forks', maxWorkers:1, fileParallelism:false, include:${JSON.stringify(control.files)}, setupFiles:[${JSON.stringify(join(graph, 'tools/causal-controls/timeout-setup.mjs'))}], passWithNoTests:false, testTimeout:15000, hookTimeout:15000 } };\n`,
+      `import { sourcePlugin } from ${JSON.stringify(toUrl(join(graph, 'tools/usage-coverage-controls/source-graph.mjs')))};\nexport default { root:${JSON.stringify(graph)}, cacheDir:${JSON.stringify(join(output, 'cache'))}, plugins:[sourcePlugin()], test:{ environment:'node', cache:false, pool:'forks', maxWorkers:1, fileParallelism:false, include:${JSON.stringify(control.files)}, setupFiles:[${JSON.stringify(join(graph, cliHomeHook))},${JSON.stringify(join(graph, 'tools/causal-controls/timeout-setup.mjs'))}], passWithNoTests:false, testTimeout:15000, hookTimeout:15000 } };\n`,
     );
     const runtime = join(output, 'runtime.json');
     json(runtime, {
@@ -202,6 +204,7 @@ export async function runControls({ repository, evidenceKind, mutations, toolRoo
           .filter(Boolean)
           .map((line) => JSON.parse(line)),
       );
+    assertCliHomeHook(records, control.files);
     assertEvaluations(
       records,
       current,

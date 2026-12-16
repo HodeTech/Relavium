@@ -22,6 +22,8 @@ import { mutations as secretControls } from '../secrets-controls/mutations.mjs';
 import { permanentFiles } from './mutations.mjs';
 import {
   aliases,
+  assertCliHomeHook,
+  cliHomeHook,
   captureSource,
   digest,
   instrument,
@@ -107,7 +109,9 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
   const output = join(scratch, 'collected.json');
   const config = join(scratch, 'vitest.config.mjs');
   try {
-    captureSource(repository, graph);
+    const manifest = captureSource(repository, graph);
+    const hook = manifest.files.find((file) => file.path === cliHomeHook);
+    assert.equal(hook?.sha256, digest(readFileSync(join(graph, cliHomeHook))));
     const homes = [
       '',
       ...new Set(
@@ -138,6 +142,7 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
       test: {
         environment: 'node',
         include: permanentFiles,
+        setupFiles: [join(graph, cliHomeHook)],
         passWithNoTests: false,
         fileParallelism: false,
         maxWorkers: 1,
@@ -307,4 +312,15 @@ test('compiler reuse is state-local and never bypasses physical source or compil
     Module.prototype.require = original;
     rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+test('CLI controls require the copied isolation hook to run in the worker', () => {
+  const files = ['apps/cli/src/commands/chat.test.ts'];
+  const receipt = { relativePath: cliHomeHook, threadId: 0, stage: 'module-body-entry' };
+  assert.doesNotThrow(() => assertCliHomeHook([receipt], files));
+  assert.throws(() => assertCliHomeHook([], files), /isolation setup/);
+  assert.throws(() => assertCliHomeHook([{ ...receipt, threadId: 1 }], files), /isolation setup/);
+  assert.doesNotThrow(() =>
+    assertCliHomeHook([], ['packages/core/src/engine/agent-session.test.ts']),
+  );
 });

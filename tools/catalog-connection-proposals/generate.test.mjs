@@ -109,7 +109,7 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
           publicationCommit,
           ...args,
         ],
-        { encoding: 'utf8' },
+        { encoding: 'utf8', stdio: 'pipe' },
       );
     const first = run();
     assert.equal(run(), first);
@@ -124,6 +124,14 @@ test('the reviewed setup is a reproducible TypeScript source with pinned data by
     writeFileSync(baseline, result);
     const proof = toolQualifications[0];
     const next = 'a'.repeat(40);
+    const stale = globalThis.structuredClone(setup);
+    stale.features[0].vision = !stale.features[0].vision;
+    writeFileSync(baseline, proposalModule(stale));
+    assert.throws(
+      () => run(next, baseline, proof.provider, proof.route, proof.model),
+      /matching baseline/,
+    );
+    writeFileSync(baseline, result);
     const overlay = proposalData(run(next, baseline, proof.provider, proof.route, proof.model));
     assert.deepEqual(overlay, {
       ...setup,
