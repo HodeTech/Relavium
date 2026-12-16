@@ -99,18 +99,35 @@ function selectedCreation(
 const ENGLISH_RUN =
   /^(?:(?:and|then|and then)\s+)?(?:please\s+)?(?:now\s+)?(?:run|execute|launch)\s+(?:it|(?:this|the)\s+workflow)(?:\s+(?:now|immediately|right away))?$/iu;
 const TURKISH_RUN =
-  /^(?:lütfen\s+)?(?:(?:workflow['’‘]?u|iş akışını|bunu|onu)\s+)?(?:(?:şimdi|hemen)\s+)?çalıştır(?:ın|ır\s+mısın(?:ız)?|abilir\s+misin(?:iz)?)?(?:\s+lütfen)?$/iu;
+  /^(?:lütfen\s+)?(?:(?:workflow['’‘]?u|iş akışını|bunu|onu)\s+)?(?:(?:şimdi|hemen)\s+)?çalıştır(?:ın|ır\s+mısın(?:ız)?|abilir\s+misin(?:iz)?)?(?:\s+lütfen)?$/u;
+
+function runInstruction(action: string): boolean {
+  return ENGLISH_RUN.test(action) || TURKISH_RUN.test(action.toLocaleLowerCase('tr'));
+}
 
 /** Match a separate instruction, not a description of what the workflow does.
  * Leave examples, quoted material and credential-shaped requests on the isolated path. */
 function requestsWorkflowRun(text: string): boolean {
-  if (/[:`"“”«»]|~~~|(?:^|\s)['‘]|(?:^|\n)\s*>/u.test(text)) return false;
-  const clauses = text.split(/[.!?;\n]/u);
+  const request = text.trim();
+  if (/["“”«»]|`{3}|~~~|(?:^|\s)['‘]|\n(?: {4}| {0,3}[\t>])/u.test(request)) return false;
+  if (/(?:^|\s)\d+[.)]\s/u.test(request)) return false;
+  // Mask inline code before looking for sentence boundaries. Keep soft wraps
+  // inside a sentence so "Run it\ntomorrow" never becomes "Run it".
+  const prose = request.replace(/`[^`\r\n]+`/gu, '…');
+  if (prose.includes('`')) return false;
+  const clauses = prose.split(/[.!?;]/u);
   const asksToRun = clauses.some((clause, index) => {
     const action = clause.trim();
-    if (index > 0) return ENGLISH_RUN.test(action) || TURKISH_RUN.test(action);
+    if (index > 0) return runInstruction(action);
     // In a relative clause "it" may refer to a program the workflow builds.
-    if (/\b(?:that|which|to|how)\b/iu.test(action)) return false;
+    if (/\b(?:that|which|who|whose|to|how)\b/iu.test(action)) return false;
+    // Allow a line break directly after a complete creation phrase.
+    const wrap = action.indexOf('\n');
+    if (wrap >= 0) {
+      const first = action.slice(0, wrap).trimEnd();
+      if (/\bworkflow$/iu.test(first) || TURKISH_CREATION.test(first))
+        return runInstruction(action.slice(wrap + 1).trim());
+    }
     const conjunction = action.search(/\band\s+(?:then\s+)?(?:run|execute|launch)\s+/iu);
     return conjunction >= 0 && ENGLISH_RUN.test(action.slice(conjunction));
   });
