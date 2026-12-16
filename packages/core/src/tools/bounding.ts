@@ -551,11 +551,14 @@ function originalSummaryProjection(text: string): string {
   return toFixedPoint((value) => redactSecretShapedOnce(value, true), text, '[redacted]');
 }
 
-function passwordMasks(text: string) {
-  return additionalUrlCredentials(text, isPublicQueryContact).map((span) => ({
-    ...span,
-    replacement: '[redacted]',
-  }));
+function passwordMasks(text: string, summary = false) {
+  const escaped = summary ? escapedSeparatorView(text) : text;
+  const spans = additionalUrlCredentials(text, isPublicQueryContact);
+  const combined =
+    escaped === text
+      ? spans
+      : [...spans, ...additionalUrlCredentials(escaped, isPublicQueryContact)];
+  return combined.map((span) => ({ ...span, replacement: '[redacted]' }));
 }
 
 // Only combine masks on original coordinates after the independent projection
@@ -568,10 +571,13 @@ function addPasswordMasks(
   journal = false,
 ): string | undefined {
   if (original === undefined) return undefined;
-  const extra = passwordMasks(text);
+  const extra = passwordMasks(text, summary);
+  // Overlapping schemes disagree about username ownership. A key masked
+  // in one reading can run through the other URL and beyond its host.
+  if (extra.some((span) => span.overlaps)) return undefined;
   if (journal && extra.some((span) => span.ambiguous)) return undefined;
   if (!extra.length)
-    return original === text || !passwordMasks(original).length ? original : undefined;
+    return original === text || !passwordMasks(original, summary).length ? original : undefined;
   if (joinSplitHeaderLabels(text) !== text) return undefined;
   const prior = secretRanges(text, summary);
   if (replaceRanges(text, prior) !== original) return undefined;
@@ -579,7 +585,7 @@ function addPasswordMasks(
   // host. Keep this contextual reading alongside, never instead of, prior.
   const extended = secretRanges(text, summary, extra);
   const merged = replaceRanges(text, [...prior, ...extended]);
-  if (redactSecretShapedOnce(merged, summary) !== merged || passwordMasks(merged).length)
+  if (redactSecretShapedOnce(merged, summary) !== merged || passwordMasks(merged, summary).length)
     return undefined;
   return merged;
 }
@@ -684,7 +690,15 @@ function secretRanges(
   const schemes: SecretRange[] = [];
   visitSplitCredentials(text, report);
   visitUrlUserinfo(text, report);
-  for (const { start, end, replacement } of extra) report(start, end, replacement);
+  for (const { start, end, replacement } of extra) {
+    // A token-like username belongs to this authority. A password-position
+    // key still gets its own reading through the full masked value.
+    const colon = text.indexOf(':', start);
+    report(start, end, replacement, {
+      schemeStart: start,
+      ownsUntil: colon >= start && colon < end ? colon : start,
+    });
+  }
   const names = fillRanges(text, owned);
   visitOpaqueQueryValues(names, text, report);
   visitPemBlocks(text, report, throughCloser);
@@ -1405,7 +1419,8 @@ function structuredSummaryText(safe: unknown): string {
   }
   parts.push(marked.slice(copied));
   const text = parts.join('');
-  const extra = passwordMasks(text);
+  const extra = passwordMasks(text, true);
+  if (extra.some((span) => span.overlaps)) return `[redacted]`;
   if (extra.length) for (const range of secretRanges(text, true, extra)) masks.push(range);
   return replaceRanges(text, [...secretRanges(text, true), ...masks]);
 }

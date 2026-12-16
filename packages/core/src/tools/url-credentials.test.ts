@@ -12,10 +12,17 @@ import {
 describe('additive userinfo masks (ADR-0237)', () => {
   it.each([
     'https://user:pa,Canary881@db.example/path',
+    'https://u:p://token:Sec1@Canary881',
+    'https://u:http://x-access-key:p@ss://Canary881@db.example',
     'pg://token:Tango9QRx://tail,Canary881@host.example/a?x=b@d.com',
     '--token https\n://token:Tango9QRx:/\n/Canary881@host?q=public',
     'https://u:p://user:my/p\tassCanary881@host',
     'https://user:123,Canary881@db.example/path',
+    'postgres://svc.reader:123,Canary881@db.example',
+    'https://jane,doe:my,Canary881@host',
+    'postgresql+psycopg2://svc.reader:123,Canary881@db.example',
+    'https:/\n/user:pw/Canary881@host',
+    'https:\t//user:pw,Canary881@host',
     'git+ssh://git:pa/Canary881@repo.example/a',
     'postgres://app:/Canary881@db.example',
     'mysql://app:,Canary881@db.example',
@@ -46,6 +53,12 @@ describe('additive userinfo masks (ADR-0237)', () => {
       {},
     );
     expect(summary.summary).not.toContain('Canary881');
+    const withoutSibling = await boundForModel(
+      { source: input },
+      { maxBytes: 5000, maxLines: 40 },
+      {},
+    );
+    expect(withoutSibling.summary).not.toContain('Canary881');
   });
 
   it('keeps the union of the 64fb8772 and b3cf117e masks, including a password-position key', () => {
@@ -59,7 +72,9 @@ describe('additive userinfo masks (ADR-0237)', () => {
       const display = redactSecretShapedText(input);
       const journal = projectSecretShapedValue(input);
       expect(display).not.toMatch(/Other936q|Tango9QRx|Zebra16dx|Canary881|Outer673x/);
-      expect(journal.value).toBe(display);
+      if (/[\n\t]/.test(separator))
+        expect(journal).toEqual({ value: '[redacted]', settled: false });
+      else expect(journal.value).toBe(display);
     }
   });
 
@@ -90,11 +105,29 @@ describe('additive userinfo masks (ADR-0237)', () => {
         expect(projectSecretShapedValue(text).settled).toBe(false);
       }
     }
+    for (const host of ['one.example', 'two.example']) {
+      expect(projectSecretShapedValue('https://' + host + ':/pkg@latest').settled).toBe(false);
+      const padded = 'https://' + host + ':000443/pkg@latest';
+      expect(projectSecretShapedValue(padded)).toEqual({ value: padded, settled: true });
+    }
     for (const tail of ['/one@b', '/two@b', '?user=x@y', '#name@other']) {
       expect(projectSecretShapedValue('https://u:p/ss@h' + tail)).toEqual({
         value: 'https://[redacted]@h' + tail,
         settled: true,
       });
+    }
+  });
+
+  it('keeps token usernames separate from password-position keys and later fields', () => {
+    for (const repo of ['one', 'two']) {
+      const root = 'https://x-access-token:pat,Canary881@github.com/';
+      expect(projectSecretShapedValue(root + repo)).toEqual({
+        value: 'https://[redacted]@github.com/' + repo,
+        settled: true,
+      });
+      const content =
+        'DATABASE_URL=postgres://app:p,ass@' + repo + '.example\nOWNER=' + repo + '@example.com';
+      expect(projectSecretShapedValue({ content }).settled).toBe(false);
     }
   });
 

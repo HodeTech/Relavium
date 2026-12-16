@@ -581,8 +581,10 @@ committed effect carried one now computes a different digest and refuses matchin
 replaying, which is the fail-closed outcome of any digest difference. Every other `v5:` row keeps
 its digest. [ADR-0237](../../decisions/0237-add-url-credential-masks-on-original-text.md)
 applies the same comparison to [additional URL masks](built-in-tools.md#finite-diagnostic-credential-masking).
-An unresolved mapping, a placeholder port mistaken for a password or a short host that could
-be part of a split password (`u:p@ss/word@host`) makes the identity unsettled. Refusal precedes
+A token-like username is owned by its URL. For an additional mask, ambiguity about
+an empty or placeholder port, a numeric prefix before a comma, an additional `@`,
+a nested scheme, or a mask crossing a line or tab makes the identity unsettled.
+This includes a short host that could be part of a split password (`u:p@ss/word@host`). Refusal precedes
 prepare, so distinct public paths cannot replay under that ambiguous mask. Text a rule reads as part of a credential's value — such as the host, path and query a
 password-position key's value runs through — is that credential's, so calls that differ only there
 share a projection, as recognized credentials always do. A projection that has not settled after

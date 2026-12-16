@@ -34,6 +34,7 @@ export function scrubSecrets(text: string): string {
   if (original === MASKED || !text.includes('@') || text.indexOf(':') === text.lastIndexOf(':'))
     return original;
   const extra = additionalUrlCredentials(text, isPublicQueryContact);
+  if (extra.some((span) => span.overlaps)) return MASKED;
   const normalized = normalizeSecretProbe(text);
   if (normalized !== text && additionalUrlCredentials(normalized, isPublicQueryContact).length)
     return MASKED;
@@ -48,6 +49,21 @@ export function scrubSecrets(text: string): string {
     !additionalUrlCredentials(merged, isPublicQueryContact).length
     ? merged
     : MASKED;
+}
+
+/**
+ * Read a JSON member name independently of supplemental URL masks. An
+ * ambiguous URL can hide the whole key, including a final header or query
+ * label. Its diagnostic must never decide that the member value is public.
+ */
+export function diagnosticMemberName(key: string): 'shape' | 'label' | 'other' {
+  const own = originalProjection(key);
+  if (own !== key && own.endsWith(MASKED)) return 'shape';
+  const probe = 'v';
+  const expected = ':' + JSON.stringify(probe) + '}';
+  return originalProjection(JSON.stringify({ [key]: probe })).endsWith(expected)
+    ? 'other'
+    : 'label';
 }
 
 /** Keep the earlier fixed point independent of new URL spans (ADR-0237). */

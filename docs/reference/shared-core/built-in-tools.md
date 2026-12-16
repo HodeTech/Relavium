@@ -696,7 +696,10 @@ It masks through the last applicable `@`, keeping the host and any subsequent pa
 or fragment. This includes `postgres://app:/pw@db` and `https://user:pa,ss@host`. It preserves
 a numeric port followed by a path (`host:8080/a@b`), a dotted authority or `localhost` after
 userinfo, and public query contacts. These finite rules cannot distinguish a numeric password
-prefix before a slash from a port. Percent-encode delimiters in credentials.
+prefix before a slash from a port. A comma can occur in either username or password.
+A dotted username with a numeric password prefix followed by a comma is still masked.
+Structured summaries also scan the equal-length view of JSON-escaped tabs and line breaks.
+Percent-encode delimiters in credentials.
 
 The extra scan advances linearly, including on dense lists of schemes. Core combines the
 earlier masks and the additional reading on original offsets, including keys whose values

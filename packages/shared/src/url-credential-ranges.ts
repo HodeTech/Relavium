@@ -7,6 +7,8 @@ interface Span {
   readonly end: number;
   /** A public path could differ within this mask. Never reuse it as an effect identity. */
   readonly ambiguous?: true;
+  /** A nested scheme can change which keys are owned by the outer userinfo. */
+  readonly overlaps?: true;
 }
 
 type PublicContact = (prefix: string, query: number) => boolean;
@@ -31,11 +33,14 @@ function scan(text: string, publicContact: PublicContact): Span[] {
     // but never follow a separate URL after a path or list delimiter.
     const overlaps = stopAt?.[0] === '://' && token.includes(':') && !/[,/@]/.test(token);
     if (overlaps) token = text.slice(start, boundary.exec(text)?.index ?? text.length);
-    const split = token.search(/[,/]/);
-    if (split < 0) continue;
+    const colon = token.indexOf(':');
+    if (colon < 0 || token.slice(0, colon).includes('/')) continue;
+    // A comma is legal in a username too. Look for the split inside
+    // the password, without starting another scan in an ordinary path.
+    const tail = token.slice(colon + 1).search(/[,/]/);
+    if (tail < 0) continue;
+    const split = colon + 1 + tail;
     const prefix = token.slice(0, split);
-    const colon = prefix.indexOf(':');
-    if (colon < 0) continue;
     // A dotted authority followed by a path can contain public contacts.
     // Bound the host probe even on many MiB of dotted input.
     const authority = prefix.lastIndexOf('@');
@@ -54,18 +59,19 @@ function scan(text: string, publicContact: PublicContact): Span[] {
     const at = token.lastIndexOf('@', stop < 0 ? token.length : after + stop);
     const query = prefix.search(/[?#]/);
     if (query >= 0 && publicContact(prefix, query)) continue;
-    // An empty password prefix is not a port. A comma after a port on a
-    // recognizable host can separate public destinations.
+    // A slash can start a numeric port's path. A comma can be part of a
+    // valid password even after a dotted name and digits. Hide that case
+    // without treating a possible public list as an effect identity.
     const password = prefix.slice(colon + 1);
-    if (
-      /^\d{1,5}$/.test(password) &&
-      Number(password) <= 65535 &&
-      (token[split] === '/' || prefix.includes('.') || /^localhost:/i.test(prefix))
-    )
-      continue;
-    // A short authority before a path can also be part of the password
-    // (p@ss/word@host). A port placeholder can equally be a credential.
-    const ambiguous = overlaps || authority >= 0 || /^(?:\$\w+|<[^<>]+>)$/.test(password);
+    const port = /^\d+$/.test(password) && Number(password) <= 65535;
+    if (port && token[split] === '/') continue;
+    const ambiguous =
+      overlaps ||
+      authority >= 0 ||
+      after !== at ||
+      port ||
+      !password ||
+      /^(?:\$\w+|<[^<>]+>)$/.test(password);
     // Coalesce overlaps before translating joined offsets back to source.
     const previous = spans.at(-1);
     if (previous && previous.end > start) {
@@ -73,8 +79,15 @@ function scan(text: string, publicContact: PublicContact): Span[] {
         start: previous.start,
         end: Math.max(previous.end, start + at),
         ambiguous: true,
+        overlaps: true,
       };
-    } else spans.push({ start, end: start + at, ...(ambiguous && { ambiguous: true }) });
+    } else
+      spans.push({
+        start,
+        end: start + at,
+        ...(ambiguous && { ambiguous: true }),
+        ...(overlaps && { overlaps: true }),
+      });
   }
   return spans;
 }
@@ -101,7 +114,13 @@ export function additionalUrlCredentials(
     }
     return position + removed;
   };
-  for (const span of joined)
-    raw.push({ ...span, start: offset(span.start, false), end: offset(span.end, true) });
+  for (const span of joined) {
+    const start = offset(span.start, false);
+    const end = offset(span.end, true);
+    // A joined credential may consume a complete public host and the
+    // beginning of the next field. Keep its display mask but refuse replay.
+    const acrossFields = /[\n\t]/.test(text.slice(start, end));
+    raw.push({ ...span, start, end, ...(acrossFields && { ambiguous: true }) });
+  }
   return raw;
 }

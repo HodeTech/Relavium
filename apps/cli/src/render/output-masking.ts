@@ -1,4 +1,4 @@
-import { scrubSecrets, secretMaskRanges } from '@relavium/llm/scrub-secrets';
+import { diagnosticMemberName, scrubSecrets, secretMaskRanges } from '@relavium/llm/scrub-secrets';
 
 /**
  * The one masking seam for a node's or a run's OUTPUT, on every human surface (ADR-0140 §2 and §4, MVP-8 step 4): the final summary
@@ -24,9 +24,6 @@ import { scrubSecrets, secretMaskRanges } from '@relavium/llm/scrub-secrets';
 
 /** The text a member masked whole shows — the shared scrubber's own mask. */
 export const MEMBER_MASK = '[REDACTED]';
-/** The stand-in value a member's name is read with: one character, which the scrubber's header rule masks. */
-const NAME_PROBE = 'v';
-
 /**
  * The member names that label a credential WITHOUT the scrubber's header or query form, as a JSON document writes them
  * (`apiKey`, `api_key`, `password`, `client_secret`, `Authorization`). A name is compared as it stands once it is lower-cased
@@ -86,6 +83,10 @@ export function maskJsonText(
   const parts: string[] = [];
   for (const { start, end } of ranges) {
     if (end === start + 4 && nullOffsets.has(start) && text.slice(start, end) === 'null') continue;
+    // A query label can also match just the writer's closing quote and
+    // colon before a null. Never discount any part of a key's own text.
+    if (end === start + 2 && nullOffsets.has(end + 1) && text.slice(start, end + 1) === '": ')
+      continue;
     onMask();
     parts.push(text.slice(copied, start), MEMBER_MASK);
     copied = end;
@@ -193,10 +194,9 @@ export function namesCredential(key: string): boolean {
  * stand-in. It is shown masked and masks only itself, not its value.
  */
 function credentialLabel(key: string): 'scrubber' | 'listed' | undefined {
-  const own = scrubSecrets(key);
-  if (own !== key && own.endsWith(MEMBER_MASK)) return undefined;
-  const tail = `:${JSON.stringify(NAME_PROBE)}}`;
-  if (!scrubSecrets(JSON.stringify({ [key]: NAME_PROBE })).endsWith(tail)) return 'scrubber';
+  const kind = diagnosticMemberName(key);
+  if (kind === 'shape') return undefined;
+  if (kind === 'label') return 'scrubber';
   return CREDENTIAL_MEMBER_NAMES.has(normalizedMemberName(key)) ? 'listed' : undefined;
 }
 
