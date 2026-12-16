@@ -583,7 +583,21 @@ const MAX_DISPLAYED_ENTRIES = 12;
 /** Every displayed field goes through this: terminal controls stripped, length bounded. */
 function safe(text: string): string {
   const cleaned = clean(text);
-  return cleaned.length <= MAX_FIELD_CHARS ? cleaned : `${cleaned.slice(0, MAX_FIELD_CHARS)}…`;
+  // Keep a literal escape distinguishable from an actual separator. Neither
+  // clipping nor display escaping changes the argv used for approval or launch.
+  const escapeSlashes = /[\u2028\u2029]|\\u202[89]/.test(cleaned);
+  let shown = '';
+  for (const point of cleaned) {
+    const visible =
+      escapeSlashes && point === '\\'
+        ? '\\\\'
+        : point === '\u2028' || point === '\u2029'
+          ? escapeOf(point)
+          : point;
+    if (shown.length + visible.length > MAX_FIELD_CHARS) return shown + '…';
+    shown += visible;
+  }
+  return shown;
 }
 
 /** {@link safe} before its length bound: terminal controls stripped, secrets masked, zero-width characters removed. */

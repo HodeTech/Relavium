@@ -441,7 +441,12 @@ describe('what the prompt is given (ADR-0084 §7)', () => {
     const { io: cliIo } = io();
     let subject: ConsentSubject | undefined;
     await assertStdioConsent(
-      [ref({ id: 'fs', args: ['\u001b[2Jwiped', '\u202edrowssap'] })],
+      [
+        ref({
+          id: 'fs',
+          args: ['\u001b[2Jwiped', '\u202edrowssap', 'a\u2028b\u2029c', 'a\\u2028b\\u2029c'],
+        }),
+      ],
       process.cwd(),
       {
         io: cliIo,
@@ -454,6 +459,7 @@ describe('what the prompt is given (ADR-0084 §7)', () => {
         },
       },
     );
+    expect(subject?.args.slice(-2)).toEqual(['a\\u2028b\\u2029c', 'a\\\\u2028b\\\\u2029c']);
     const rendered = JSON.stringify(subject);
     expect(rendered).not.toContain('\\u001b');
     expect(rendered).not.toContain('\\u202e');

@@ -2,6 +2,7 @@
 
 - **Status**: Stable for inbound tools. Outbound serving is unimplemented.
 - **Canonical home**: how Relavium agents consume tools on [MCP](https://modelcontextprotocol.io) servers. The host discovers namespaced tools and checks their arguments against the supported subset before dispatch.
+- **Related**: [built-in-tools.md](built-in-tools.md), [../contracts/agent-yaml-spec.md](../contracts/agent-yaml-spec.md), [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md), [../contracts/config-spec.md](../contracts/config-spec.md), [../../architecture/shared-core-engine.md](../../architecture/shared-core-engine.md)
 
 ```mermaid
 flowchart LR
@@ -329,6 +330,11 @@ This section is the contract, not one surface's implementation. The Node hosts (
 today; the line above naming the **desktop Rust backend** as the owner of stdio child processes means that
 backend must implement the same contract against the same file before it spawns — a second reading of this
 page, verified against the golden vectors below, not a second design.
+
+In the CLI consent prompt each field stays on one line. Unicode line and paragraph
+separators appear as `\u2028` and `\u2029`, with literal backslashes escaped where
+necessary to distinguish that text. The display limit keeps each escape and code
+point intact. The fingerprint and launch still use the original arguments.
 
 ### What identifies "the same server I approved"
 
