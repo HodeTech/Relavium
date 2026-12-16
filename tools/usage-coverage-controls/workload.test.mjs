@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { mutations as secretControls } from '../secrets-controls/mutations.mjs';
 import { permanentFiles } from './mutations.mjs';
 import {
   aliases,
@@ -194,15 +195,24 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
       permanentWorkload.cases,
       'Permanent collected case inventory drift',
     );
+    const counts = new Map();
+    for (const item of collected) {
+      const file = relative(graph, realpathSync(item.file)).replaceAll('\\', '/');
+      counts.set(file, (counts.get(file) ?? 0) + 1);
+    }
     assert.deepEqual(
-      [
-        ...new Set(
-          collected.map((item) => relative(graph, realpathSync(item.file)).replaceAll('\\', '/')),
-        ),
-      ].sort(),
+      [...counts.keys()].sort(),
       [...permanentFiles].sort(),
       'Permanent collected file inventory drift',
     );
+    // Both live export controls run the same full chat file. Check overlapping
+    // cohorts against Vitest collection, independently of their declared pins.
+    for (const control of secretControls) {
+      if (control.files.every((file) => counts.has(file))) {
+        const total = control.files.reduce((n, file) => n + counts.get(file), 0);
+        assert.equal(total, control.expectedTests, control.id + ': collected inventory drift');
+      }
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
