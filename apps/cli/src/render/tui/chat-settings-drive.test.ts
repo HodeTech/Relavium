@@ -54,12 +54,18 @@ describe('driveInk wires the settings popups and the announcer', () => {
         apply: (effort) => applied.push(effort),
       },
     };
+    let interrupt: (() => void) | undefined;
     const driving = driveInk({
       workOwner: owner,
       handle,
       store,
       suspendPort: createSuspendPort(),
-      subscribeInterrupt: () => () => undefined,
+      subscribeInterrupt: (listener) => {
+        interrupt = listener;
+        return () => {
+          interrupt = undefined;
+        };
+      },
       startSession: () => undefined,
       onActivated: () => {
         activated = true;
@@ -117,9 +123,14 @@ describe('driveInk wires the settings popups and the announcer', () => {
       await vi.waitFor(() => expect(activated).toBe(true));
       await vi.waitFor(() => expect(setAnnouncer).toHaveBeenCalled());
       expect(typeof bound.at(-1)).toBe('function');
+      // The terminal can lag a queued key by more than one event-loop turn.
+      // Wait for the real draft before pressing Enter on either command.
       input.push('/effort');
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await vi.waitFor(() => expect(output.frames.join('')).toContain('/effort'));
       input.push('\r');
+      // openSettings lazily loads the popup implementation. Include the
+      // real import in the test without racing a cold module transform.
+      await vi.dynamicImportSettled();
       await vi.waitFor(() => expect(output.frames.join('')).toContain('brief reasoning · current'));
       expect(lines).toEqual([]); // the line never reached the session's dispatch
       // What the session announces is drawn on the chat's own hint row (the chat's channel), not written into the transcript.
@@ -132,15 +143,19 @@ describe('driveInk wires the settings popups and the announcer', () => {
       );
       expect(store.getSnapshot().state.transcript).toEqual([]);
       expect(applied).toEqual([]);
+      const beforeExit = output.frames.length;
       input.push('/exit');
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await vi.waitFor(() => expect(output.frames.slice(beforeExit).join('')).toContain('/exit'));
       input.push('\r');
       await vi.waitFor(() => expect(lines).toEqual(['/exit']));
       await driving;
       // Unbound when the chat unmounted: a late announcement reaches nothing.
       expect(bound.at(-1)).toBeUndefined();
     } finally {
+      // shouldStop is polled on input. Wake the driver on an assertion
+      // failure so that the original error is not lost to a test timeout.
       requestedExit = true;
+      interrupt?.();
       await settled;
     }
   });
