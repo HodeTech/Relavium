@@ -10,7 +10,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 
-import type { FsCapability, FsScopeTier } from '@relavium/core';
+import {
+  BUILTIN_TOOLS,
+  createToolRegistry,
+  unwiredEffectJournal,
+  type FsCapability,
+  type FsScopeTier,
+} from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { assembleToolEnv } from './assemble.js';
@@ -33,6 +39,8 @@ vi.mock('node:fs/promises', async (original) => {
       return Promise.resolve({
         close: async () => {},
         *[Symbol.iterator]() {
+          // Protected names cannot change the result of a walk at its exact matcher ceiling.
+          yield { name: '.npmrc', isDirectory: () => false };
           for (let index = 0; index < 4096; index++) {
             const extra = observed.extra && index === 4095 ? 'x' : '';
             yield { name: String(index).padStart(5, '0') + extra, isDirectory: () => false };
@@ -188,8 +196,31 @@ it('charges a whole walk for list and read globs through the last allowed matche
     expect((await fs.listDirectory('.', { glob })).entries).toEqual([]);
     await expect(fs.readFile(glob, { glob: true })).rejects.toThrow(/matched no files/);
     observed.extra = true;
-    await expect(fs.listDirectory('.', { glob })).rejects.toThrow(/matcher work limit/);
-    await expect(fs.readFile(glob, { glob: true })).rejects.toThrow(/matcher work limit/);
+    const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: { fs } });
+    for (const [name, args] of [
+      ['list_directory', { path: '.', glob }],
+      ['read_file', { path: glob, glob: true }],
+    ] as const) {
+      await expect(
+        registry.dispatch(
+          { type: 'tool_call', id: 'globs', name, args },
+          {
+            nodeId: 'n',
+            grantedToolIds: new Set([name]),
+            config: {},
+            toolPolicy: {},
+            fsScope: 'project',
+            gateApproved: false,
+            effects: unwiredEffectJournal(),
+            effectSlot: 0,
+          },
+        ),
+      ).rejects.toMatchObject({
+        message: `${name}: matcher work limit reached. Narrow the directory or simplify the glob.`,
+        recoverable: true,
+        retryable: false,
+      });
+    }
   } finally {
     observed.syntheticWalk = false;
     observed.extra = false;

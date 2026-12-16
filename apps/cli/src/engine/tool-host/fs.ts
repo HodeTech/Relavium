@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 
 import {
   ToolDispatchError,
+  ToolExecutionError,
   ToolPreparationError,
   type FsPrepareWriteRequest,
   type FsPreparedWrite,
@@ -2783,12 +2784,13 @@ async function listOne(
     inScope,
     config.pathPolicy,
     async (real, rel, dirent) => {
-      if (matcher !== undefined && !matcher(rel)) return true;
       // The sensitive-read floor applies to the entry's OWN path and name. A symlink is listed from its own directory
       // entry and its own `lstat` and its target is never resolved for any decision here: resolving it to hide or show
       // the entry would tell the model, through a link it can plant, whether a credential store exists elsewhere. A
       // read through the link still takes the read path's jail and floor, and a recursive walk never enters a link.
+      // A hidden name must not consume observable glob budget, even for a miss.
       if (isSensitivePolicyReadPath(real, config.pathPolicy)) return true;
+      if (matcher !== undefined && !matcher(rel)) return true;
       const info = await lstat(real).catch(() => undefined);
       if (info === undefined) return true; // a vanished/inaccessible entry is skipped, never fatal
       // The identity pin sits a step after the probe above: an entry unlinked in that window is skipped too (only
@@ -2834,20 +2836,11 @@ const SCAN_MATCHES = 200;
 // cannot buy more work by raising the search ceiling (ADR-0142).
 const SCAN_WORK = 16 * 1024 * 1024;
 // One counter per invocation, including failed matches and every visited directory.
-function matcherBudget(tool: 'list_directory' | 'read_file' | 'search'): {
-  consume: (units?: number) => void;
-  limit: FsCapabilityError;
-} {
+function matcherBudget(limit: Error): (units?: number) => void {
   let remaining = SCAN_WORK;
-  const limit = new FsCapabilityError(
-    `${tool}: matcher work limit reached. Narrow the directory or simplify the glob`,
-  );
-  return {
-    limit,
-    consume: (units = 1) => {
-      remaining -= units;
-      if (remaining < 0) throw limit;
-    },
+  return (units = 1) => {
+    remaining -= units;
+    if (remaining < 0) throw limit;
   };
 }
 
@@ -3110,7 +3103,8 @@ async function discover(
   await inspectAncestors();
   const ignored = compileIgnore(...bodies);
   let searchWork = 0;
-  const { consume: consumeMatcherWork, limit: matcherLimit } = matcherBudget('search');
+  const matcherLimit = new Error('filesystem matcher work limit reached');
+  const consumeMatcherWork = matcherBudget(matcherLimit);
   const matchesGlob = glob === undefined ? () => true : compileGlob(glob, consumeMatcherWork);
   const files: { path: string; sizeBytes: number; lastModified: string; mtimeMs: number }[] = [];
   const matches: { path: string; line: number; content: string; omittedBytes: number }[] = [];
@@ -3769,17 +3763,18 @@ async function collectGlobFiles(
     inScope,
     config.pathPolicy,
     async (real, rel, dirent) => {
-      if (dirent.isDirectory() || !matcher(rel)) return true;
+      if (
+        dirent.isDirectory() ||
+        isSensitivePolicyReadPath(real, config.pathPolicy) ||
+        !matcher(rel)
+      )
+        return true;
       // Defense in depth: a matched FILE is realpath-jailed (a symlinked file could still point outside scope).
       const realResolved = await realpath(real).catch(() => undefined);
       if (realResolved === undefined || !inScope(realResolved)) return true; // skip, never read out of scope
       // Never surface a credential/secret store through a glob (the sensitive-read floor); the per-fd hard-link
       // guard in readJailedFile then still refuses an aliased match the readGlob loop reaches.
-      if (
-        isSensitivePolicyReadPath(real, config.pathPolicy) ||
-        isSensitivePolicyReadPath(realResolved, config.pathPolicy)
-      )
-        return true;
+      if (isSensitivePolicyReadPath(realResolved, config.pathPolicy)) return true;
       assertFsPolicyPath(config.pathPolicy, real, realResolved);
       // stat the RESOLVED target (not the walk path) so an in-scope symlink TO a regular file still reads — a
       // bare `lstat(real)` on a symlink reports `isFile() === false` and would wrongly drop a legitimate match.
@@ -3819,7 +3814,15 @@ function compileTraversalGlob(
   tool: 'read_file' | 'list_directory',
   pattern: string,
 ): (path: string) => boolean {
-  const { consume } = matcherBudget(tool);
+  // A narrower call can succeed. Repeating the same expensive walk cannot help.
+  const consume = matcherBudget(
+    new ToolExecutionError(
+      tool,
+      `${tool}: matcher work limit reached. Narrow the directory or simplify the glob.`,
+      undefined,
+      { recoverable: true, retryable: false },
+    ),
+  );
   const matches = compileGlob(pattern, consume);
   return (path) => {
     consume(path.length);
