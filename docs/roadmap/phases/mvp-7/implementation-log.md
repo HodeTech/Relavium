@@ -58,16 +58,17 @@ remain separate follow-ups.
 
 ### Remaining work after PR #107
 
-1. The [MVP-9 packaged handover](../mvp-9/handover-2026-12-15.md)
-   is complete on `development`. Continue [Web qualification](results.md#what-remains-to-qualify).
+1. [PR #108](../mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
+   completed the MVP-9 packaged scope on `main`. Continue [Web qualification](results.md#what-remains-to-qualify).
    Repeat the fixed search trials for each route and language. Preserve
    the existing quality thresholds and the separate production gates.
 2. Collect the [MVP-12 baseline](../mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
    independently. Follow [D106](../../current.md#next-work--the-cli-mvp)
    for implementation and MVP-10 release work. The published CLI remains
    `0.1.1`.
-3. Before the next website deployment, [upgrade the receiver and both Caddy configurations together](../../../runbooks/deploy-website-to-hetzner.md#upgrade-an-existing-host-to-staged-previews).
-   The merge did not deploy the site or publish an npm package.
+3. **Completed 2026-12-16.** The [website host upgrade](../../../runbooks/deploy-website-to-hetzner.md#upgrade-an-existing-host-to-staged-previews)
+   and [verification](../mvp-9/implementation-log.md#website-and-catalog-verification)
+   followed PR #108. CLI publication remains with MVP-10.
 
 ## Independent search assessment · 2026-12-14
 

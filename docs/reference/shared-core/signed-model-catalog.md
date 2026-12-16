@@ -1,6 +1,6 @@
 # Signed model catalog
 
-- **Status**: Publication and trust policy accepted in ADR-0187. The [packaged integration](../../roadmap/phases/mvp-9/handover-2026-12-15.md#publication) is complete locally. The [manual setup profile](../../decisions/0229-publish-signed-setup-metadata-on-request.md) is live. Runtime billing decisions follow ADR-0188.
+- **Status**: Publication and trust policy accepted in ADR-0187. The [packaged integration](../../roadmap/phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16) is on `main`. The [manual setup profile](../../decisions/0229-publish-signed-setup-metadata-on-request.md) is live. Runtime billing decisions follow ADR-0188.
 - **Related**: [Catalog publication decision](../../decisions/0187-model-catalog-is-independently-published-and-verified.md), [provider and model resolution](provider-and-model-resolution.md), [CLI experience](../cli/provider-and-model-management.md).
 
 ## Current stable scope

@@ -776,6 +776,9 @@ ADR-0036 additively).
 delivered provider and model management and the local MCP lifecycle on `main`.
 [PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
 delivered the [network portion of MVP-A21](mvp-7/network-mcp.md) on `main`.
+[PR #108](mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
+completed the packaged catalog, interactive model selection, worker accounting
+and reviewer integration on 2026-12-16.
 [Production qualification](mvp-7/results.md#what-remains-to-qualify) remains open.
 
 This workstream addressed two gaps in the original CLI, provider and key management

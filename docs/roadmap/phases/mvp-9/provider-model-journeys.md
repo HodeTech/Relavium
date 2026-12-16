@@ -488,7 +488,7 @@ remain aggregate and local.
 
 The [December 15 handover](handover-2026-12-15.md) closed the packaged
 scope on `development`. The checks below distinguish that local evidence
-from release qualification and [PR #108 verification](../../current.md).
+from release qualification and [PR #108 verification](implementation-log.md#pr-108-merge-checkpoint-2026-12-16).
 
 - **Platform checks remain open.** The [local terminal exercises](handover-2026-12-15.md#local-verification)
   covered monochrome 80×24 and 120×30 on macOS arm64.

@@ -2,7 +2,11 @@
 
 > Status: Living
 
-> Last updated: 2026-12-15 · [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+> Last updated: 2026-12-16 · [PR #108](phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
+> delivered the packaged MVP-9 scope. Track [installer lifecycle scripts](#website-installer-lifecycle-scripts)
+> separately from the merge and site publication.
+>
+> Earlier: 2026-12-15 · [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 > closed MCP credential custody, local discovery and cancellation work.
 > [PR #107](phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
 > delivered Web, keyed chat credential resolution and built-in network MCP.
@@ -22,6 +26,33 @@ risk/benefit favors waiting. None block a shipped milestone. Pick them up opport
 (most fit naturally into the work that first touches the file) or in a dedicated hardening pass.
 
 Severity is the review's verified rating. Check an item off in the PR that resolves it.
+
+## Website installer lifecycle scripts
+
+- [ ] **PR #108 · Sonar `shell:S6505`** — Website and CLI packaging owners.
+  The [final PR analysis](https://github.com/HodeTech/Relavium/runs/153217651532)
+  and [merge analysis](https://github.com/HodeTech/Relavium/runs/153219039580)
+  reported security rating C against required A for [the Bash installer](../../site/install.sh).
+  Its standard global npm install permits dependency lifecycle scripts to run
+  as the installing user. On 2026-12-16 the maintainer accepted that risk for
+  the current site publication and requested open tracking. The finding
+  remains [open on main in Sonar](https://sonarcloud.io/project/issues?id=HodeTech_Relavium&branch=main&issues=AaJ9mkBDbpwonfn7gHga).
+  No exclusion or gate change was applied.
+
+  In a disposable home on macOS arm64 with Node 22.23.1, install
+  `relavium@0.1.1` locally using pnpm with `--ignore-scripts` and no
+  side-effects cache. The version command passed. Running the
+  [first example](../../site/hello.relavium.yaml) failed when opening run
+  history because `better-sqlite3@12.11.1` lacked its native binding.
+  This control isolates the effect of disabling scripts. It does not
+  exercise a global npm installation.
+
+  Verify a narrower installation path against the
+  [native driver requirement](../decisions/0067-node-supported-floor-22-reaffirm-better-sqlite3.md).
+  Include an unexpected dependency hook that must stay inert, a successful
+  keyless run, history access and a failing installation that returns a
+  nonzero exit. Check clean supported hosts, the website command, both
+  manual editions and the Sonar result before closing.
 
 ## MVP-5 Unit 8 platform activation
 

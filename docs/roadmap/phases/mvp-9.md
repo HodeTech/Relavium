@@ -1,6 +1,6 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Steps 1–6 and the four provider and model implementation steps merged into `main` in [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) on 2026-12-13 (`7d0c44f0e`). The [packaged scope and local handover](mvp-9/handover-2026-12-15.md) are complete on `development` as of 2026-12-15. The browser and [manual signed setup](mvp-9/handover-2026-12-15.md#publication) are live. Review and platform CI for these changes remain pending.
+- **Status**: Complete on `main` for the packaged scope. [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) delivered the foundation. [PR #108](mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16) merged the remaining work on 2026-12-16 (`6d7f4c291`). The browser and [manual signed setup](mvp-9/implementation-log.md#manual-setup-14-2026-12-16) are live.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
