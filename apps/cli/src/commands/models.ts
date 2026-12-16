@@ -280,8 +280,10 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
         ? 'Credit billing unverified'
         : status === 'reviewed'
           ? 'Route reviewed' +
-            (model.streamAttempt ? ' · Streaming attempt in interactive chat only' : '') +
-            (model.toolAttempt ? ' · Tool attempt in interactive chat only' : '')
+            (model.streamAttempt
+              ? ' · Streaming attempt in interactive chat and workflow agents'
+              : '') +
+            (model.toolAttempt ? ' · Tool attempt in interactive chat and workflow agents' : '')
           : status.replaceAll('_', ' ');
     deps.io.writeOut(
       `${oneLine(model.provider)}/${oneLine(model.modelId)} · ${route} · ${details}\n`,
@@ -294,8 +296,11 @@ function publishedFacts(model: ModelPickerEntry) {
   return {
     ...(model.features === undefined ? {} : { features: model.features }),
     ...(model.providerFeatures ? { providerFeatures: model.providerFeatures } : {}),
-    ...(model.toolAttempt ? { toolAttempt: true, attemptScope: 'interactive-chat' } : {}),
-    ...(model.streamAttempt ? { streamAttempt: true, attemptScope: 'interactive-chat' } : {}),
+    ...(model.toolAttempt ? { toolAttempt: true } : {}),
+    ...(model.streamAttempt ? { streamAttempt: true } : {}),
+    ...(model.toolAttempt || model.streamAttempt
+      ? { attemptScope: 'interactive-chat', attemptScopes: ['interactive-chat', 'workflow-agent'] }
+      : {}),
     ...(model.toolsQualified ? { toolsQualified: true } : {}),
     ...(model.effortTiers === undefined ? {} : { effortTiers: model.effortTiers }),
     ...(model.promptCacheSupported === undefined

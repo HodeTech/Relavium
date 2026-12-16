@@ -35,6 +35,7 @@ export interface InlineWorkflowSnapshot {
   readonly endedAt?: number;
   readonly elapsedMs: number;
   readonly costMicrocents: number;
+  readonly costComplete?: boolean;
   readonly tokens: { readonly input: number; readonly output: number };
   readonly summary: readonly InlineWorkflowNode[];
   readonly definition?: InlineWorkflowDefinition;
@@ -54,6 +55,7 @@ export const InlineWorkflowSnapshotSchema = z
     endedAt: z.number().int().nonnegative().optional(),
     elapsedMs: z.number().int().nonnegative(),
     costMicrocents: z.number().int().nonnegative(),
+    costComplete: z.boolean().optional(),
     tokens: z
       .object({
         input: z.number().int().nonnegative(),
@@ -127,6 +129,7 @@ interface RunRecord {
   startedAt: number;
   endedAt?: number;
   costMicrocents: number;
+  costComplete?: boolean;
   tokens: { input: number; output: number };
   summary: Map<string, InlineWorkflowNode['status']>;
   outputs?: Readonly<Record<string, unknown>>;
@@ -158,6 +161,7 @@ export function createInlineWorkflowActivity(input: {
       ...(endedAt === undefined ? {} : { endedAt }),
       elapsedMs: Math.max(0, (endedAt ?? input.now()) - run.startedAt),
       costMicrocents: run.costMicrocents,
+      ...(run.costComplete === undefined ? {} : { costComplete: run.costComplete }),
       tokens: { ...run.tokens },
       summary: [...run.summary].map(([nodeId, status]) => ({ nodeId, status })),
       ...(run.definition === undefined ? {} : { definition: run.definition }),
@@ -201,6 +205,8 @@ export function createInlineWorkflowActivity(input: {
       const run = find(id);
       if (run === undefined) return;
       run.endedAt = input.now();
+      if (result.status === 'completed' || result.status === 'failed')
+        run.costComplete = result.costComplete === true;
       if (result.status === 'completed') {
         run.status = 'completed';
         run.costMicrocents = result.costMicrocents;

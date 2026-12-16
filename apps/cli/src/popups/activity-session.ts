@@ -3,7 +3,7 @@ import type { StatusGlyphRole } from '../render/tui/glyphs.js';
 import type { HostedActivityPort, HostedActivitySelection } from '../home/hosted-activity.js';
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 import { flowText } from '../render/tui/flow-text.js';
-import { formatElapsed, formatUsd, formatWorkerCost } from '../render/notation.js';
+import { formatElapsed, formatWorkerCost } from '../render/notation.js';
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
@@ -101,7 +101,7 @@ function inlineDetail(run: InlineWorkflowSnapshot): string {
     inlineStatusWord(run),
     `${String(done)}/${String(run.summary.length)} nodes`,
     formatElapsed(run.elapsedMs),
-    formatUsd(run.costMicrocents),
+    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
   ].join(' · ');
 }
 
@@ -391,10 +391,12 @@ function openWorker(
 
 function inlineRow(run: InlineWorkflowSnapshot): PopupListRow {
   const done = run.summary.filter((node) => node.status === 'completed').length;
-  const cost = run.costMicrocents > 0 ? ` · ${formatUsd(run.costMicrocents)}` : '';
+  const { full, subtotal, tag } = formatWorkerCost(run);
+  const cost = run.costMicrocents > 0 ? ' · ' + (subtotal ?? full) : '';
   return {
     id: `inline:${run.id}`,
     label: run.workflowId,
+    tag: run.status === 'running' ? undefined : tag,
     detail:
       run.summary.length === 0
         ? 'waiting for its first node'

@@ -110,6 +110,11 @@ D59 still blocks publication.
 
 ### Fixed
 
+- Inline and saved workflow agents can use approved catalog models such as
+  SubQ Savant 1.4 without a published output maximum or a paid tool test.
+  Failed and refused inline runs now show as errors. Activity marks
+  unverified costs, and the authoring guide lists the accepted input types.
+
 - Standalone chat keeps the selected project connection. Model changes
   preserve reviewer limits and clear the previous recipient's message window.
 - Chat distinguishes rejected requests from uncertain outcomes, including

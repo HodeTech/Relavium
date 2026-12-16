@@ -465,6 +465,7 @@ function storeAwareResolver(
   openedDb?: Db,
   options: Pick<ProviderResolverOptions, 'standardEnvPolicy' | 'credentialSurface'> = {},
   validatedHomeDir?: string,
+  workflow = false,
 ): ReturnType<typeof createProviderResolver> {
   const homeDir =
     validatedHomeDir ??
@@ -500,13 +501,14 @@ function storeAwareResolver(
   return createProviderResolver(ctx.io.env, keychain, {
     providerStore,
     ...options,
-    reviewedRoutes: reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env),
+    reviewedRoutes: { ...reviewedRouteOptions(homeDir, ctx.global.cwd, ctx.io.env), workflow },
   });
 }
 
 /** One native keychain accessor, shared by the key resolver (2.C) + the MCP named-secret resolver (2.R §6). */
 function keyResolvers(
   ctx: DispatchContext,
+  purpose: 'workflow' | 'session',
   openedDb?: Db,
   validatedHomeDir?: string,
 ): {
@@ -515,7 +517,14 @@ function keyResolvers(
 } {
   const keychain = createOsKeychainStore();
   return {
-    providers: storeAwareResolver(ctx, keychain, openedDb, {}, validatedHomeDir),
+    providers: storeAwareResolver(
+      ctx,
+      keychain,
+      openedDb,
+      {},
+      validatedHomeDir,
+      purpose === 'workflow',
+    ),
     mcpSecretResolver: createMcpSecretResolver(ctx.io.env, keychain),
   };
 }
@@ -527,7 +536,7 @@ const executeRun: CommandExecutor = (input, ctx) =>
     ...(ctx.invocation === undefined ? {} : { invocation: ctx.invocation }),
     openRunStore: openHistoryStore,
     // ADR-0107: construct native credential services only after complete input admission.
-    resolveKeys: () => keyResolvers(ctx),
+    resolveKeys: () => keyResolvers(ctx, 'workflow'),
   });
 
 /** One named-source policy for standalone TTY setup, chat, replacement hosts and live diagnostics. */
@@ -538,7 +547,7 @@ function chatKeyResolvers(
   interactive = chatIsInteractive(ctx.io, ctx.global),
 ): ChatResolvedKeys {
   if (loaded === undefined) throw new CliError('cli_internal', '');
-  if (!interactive) return keyResolvers(ctx, db, loaded.homeDir);
+  if (!interactive) return keyResolvers(ctx, 'session', db, loaded.homeDir);
   const keychain = createOsKeychainStore();
   const policy = createStandardEnvKeyPolicy(loaded.globalConfig?.preferences);
   const providers = storeAwareResolver(
@@ -711,7 +720,7 @@ const executeAgentRun: CommandExecutor = (input, ctx) =>
     io: ctx.io,
     global: ctx.global,
     ...(ctx.invocation === undefined ? {} : { invocation: ctx.invocation }),
-    resolveKeys: () => keyResolvers(ctx),
+    resolveKeys: () => keyResolvers(ctx, 'session'),
   });
 
 const executeGate: CommandExecutor = (input, ctx) =>
@@ -719,7 +728,7 @@ const executeGate: CommandExecutor = (input, ctx) =>
     io: ctx.io,
     global: ctx.global,
     ...(ctx.invocation === undefined ? {} : { invocation: ctx.invocation }),
-    resolveKeys: (db) => keyResolvers(ctx, db),
+    resolveKeys: (db) => keyResolvers(ctx, 'workflow', db),
   });
 
 const executeBudget: CommandExecutor = (input, ctx) =>
@@ -727,7 +736,7 @@ const executeBudget: CommandExecutor = (input, ctx) =>
     io: ctx.io,
     global: ctx.global,
     ...(ctx.invocation === undefined ? {} : { invocation: ctx.invocation }),
-    resolveKeys: (db) => keyResolvers(ctx, db),
+    resolveKeys: (db) => keyResolvers(ctx, 'workflow', db),
   });
 
 const executeGateList: CommandExecutor = (input, ctx) => {

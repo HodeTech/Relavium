@@ -2314,8 +2314,9 @@ scope, time window, input tier, meter, unit, denominator and evidence
 reference where available. `pricingIncomplete` identifies partial public
 coverage. Missing or observation-only prices cannot authorize spending.
 The models list can include `toolAttempt` or `streamAttempt` with
-`attemptScope` set to `interactive-chat`. These fields mark an available
-attempt without a recorded round trip. See
+`attemptScopes` listing `interactive-chat` and `workflow-agent`. The legacy
+`attemptScope` field keeps its `interactive-chat` value for existing readers.
+These fields mark an available attempt without a recorded round trip. See
 [personal chat billing](provider-and-model-management.md#choosing-a-model-without-a-price).
 
 With bundled data or the manual setup profile, `builtin-snapshot` identifies

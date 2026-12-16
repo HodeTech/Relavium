@@ -11,7 +11,7 @@ import type { DelegationSnapshot, DelegationTranscriptEntry } from '@relavium/sh
 
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 
-import { formatElapsed, formatUsd, formatWorkerCost } from '../render/notation.js';
+import { formatElapsed, formatWorkerCost } from '../render/notation.js';
 import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { wrapRows } from './frame-model.js';
@@ -252,7 +252,7 @@ export function inlineWorkflowReportLines(
     inlineWorkflowStatusWord(run),
     `${String(done)}/${String(run.summary.length)} nodes`,
     formatElapsed(run.elapsedMs),
-    formatUsd(run.costMicrocents),
+    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
     tokens,
   ].join(' · ');
   const definition =

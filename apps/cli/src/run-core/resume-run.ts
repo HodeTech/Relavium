@@ -660,6 +660,7 @@ function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer, ctx: Resu
       (entry, frozen) => {
         const resolve = createReviewedModelResolver({
           ...reviewedRouteOptions(ctx.host.homeDir, cwd, env),
+          workflow: true,
           env,
         });
         const adapter = resolve(entry.provider, entry.model);

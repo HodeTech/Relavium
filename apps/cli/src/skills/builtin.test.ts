@@ -85,14 +85,25 @@ describe('product-owned built-in skills', () => {
       skill.manifest,
       ...Object.values(skill.helpers),
     ]).flatMap((text) =>
-      [...text.matchAll(/~~~yaml\n([\s\S]*?)~~~/gu)]
-        .map((match) => match[1] ?? '')
-        .filter((yaml) => yaml.includes('schema_version')),
+      [...text.matchAll(/~~~yaml\n([\s\S]*?)~~~/gu)].map((match) => match[1] ?? ''),
     );
-    expect(blocks.length).toBeGreaterThanOrEqual(4);
-    for (const yaml of blocks) {
+    const examples = blocks.filter((yaml) => yaml.includes('schema_version'));
+    expect(examples.length).toBeGreaterThanOrEqual(4);
+    const inputs = blocks.find((yaml) => yaml.startsWith('inputs:'));
+    const minimal = examples.find((yaml) => yaml.includes('id: short-summary'));
+    if (!inputs || !minimal) throw new Error('Missing generated workflow input examples');
+    const reference = minimal.replace(
+      /^ {2}inputs:[\s\S]*?^ {2}agents:/mu,
+      inputs
+        .trimEnd()
+        .split('\n')
+        .map((line) => '  ' + line)
+        .join('\n') + '\n  agents:',
+    );
+    expect(reference).toContain('type: code_diff');
+    for (const yaml of [...examples, reference]) {
       const parsed = detectAndParse(yaml, 'builtin', 'example.relavium.yaml');
-      expect(() => validateGeneratedArtifact(parsed)).not.toThrow();
+      expect(validateGeneratedArtifact(parsed)).toEqual([]);
     }
   });
 

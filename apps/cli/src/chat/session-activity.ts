@@ -135,6 +135,7 @@ function normalizedInlineSnapshot(
     ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
     elapsedMs: run.elapsedMs,
     costMicrocents: run.costMicrocents,
+    ...(run.costComplete === undefined ? {} : { costComplete: run.costComplete }),
     tokens: run.tokens,
     summary: run.summary,
     ...(run.definition === undefined

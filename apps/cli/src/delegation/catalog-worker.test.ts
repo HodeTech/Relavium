@@ -7,8 +7,11 @@ import { createSessionStore, createSessionUsageStore, nodeEgressDeps } from '@re
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { runInlineWorkflow } from '../chat/inline-workflow.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
+import { executeCommand } from '../commands/dispatch.js';
+import { captureIo } from '../test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { withPackagedChat } from '../home/packaged-chat.test-support.js';
@@ -201,6 +204,153 @@ it('runs a Savant specialist through three reads and records both unpriced round
       await parent.closeOutputStore?.();
       await parent.closeMcp?.();
       persistence.close();
+      connect.mockRestore();
+      resolve.mockRestore();
+    }
+  });
+});
+
+function savantWorkflow(withTools: boolean) {
+  return `schema_version: '1.0'
+workflow:
+  id: savant-run
+  agents:
+    - id: writer
+      provider: subq
+      model: subq-savant-1.4
+      system_prompt: Summarize the project.
+      tools: ${JSON.stringify(withTools ? tools : [])}
+  nodes:
+    - {id: start, type: input}
+    - {id: summarize, type: agent, agent_ref: writer}
+    - {id: result, type: output}
+  edges:
+    - {from: start, to: summarize}
+    - {from: summarize, to: result}
+`;
+}
+
+it.each([false, true])(
+  'runs a Savant workflow node with tools=%s and respects the parent cap',
+  async (withTools) => {
+    await withPackagedChat(provider, async ({ home }) => {
+      const cwd = join(home, 'workspace');
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, 'probe.txt'), 'Savant');
+      const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
+        reviewedRoutes: { home, cwd },
+      });
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      const requests: unknown[] = [];
+      const pending = vi.fn();
+      const cost = vi.fn();
+      const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation((request) => {
+        requests.push(JSON.parse(request.body ?? '{}'));
+        return Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+          location: undefined,
+          body: workerReply(withTools && requests.length === 1),
+          dispose: () => undefined,
+        });
+      });
+      try {
+        const input = {
+          yaml: savantWorkflow(withTools),
+          providers,
+          workspaceDir: cwd,
+          fsScopeTier: 'sandboxed' as const,
+          homeDir: home,
+          parentSessionId: randomUUID(),
+          parentTools: tools,
+          parentSpentMicrocents: () => 0,
+          onUsagePending: pending,
+          onCost: cost,
+        };
+        const capped = await runInlineWorkflow({ ...input, parentCapMicrocents: 100 });
+        expect(capped.status).not.toBe('completed');
+        expect(connect).not.toHaveBeenCalled();
+        const result = await runInlineWorkflow(input);
+        expect(result).toMatchObject({
+          status: 'completed',
+          costComplete: false,
+          summary: [
+            { nodeId: 'start', status: 'completed' },
+            { nodeId: 'summarize', status: 'completed' },
+            { nodeId: 'result', status: 'completed' },
+          ],
+        });
+        const rounds = withTools ? 2 : 1;
+        expect(requests).toHaveLength(rounds);
+        expect(pending).toHaveBeenCalledWith(
+          expect.objectContaining({ nodeId: 'summarize', providerManaged: true }),
+        );
+        expect(cost).toHaveBeenCalledTimes(rounds);
+        expect(cost).toHaveBeenCalledWith(
+          expect.objectContaining({ priced: false, inputTokens: 30, outputTokens: 12 }),
+        );
+        const first = z
+          .object({
+            model: z.literal(model),
+            stream: z.literal(true),
+            max_tokens: z.number().int().positive(),
+          })
+          .parse(requests[0]);
+        expect(first.max_tokens).toBeLessThanOrEqual(4_000_000);
+        if (withTools) {
+          const { messages } = z
+            .object({
+              messages: z.array(
+                z.object({ role: z.string(), tool_call_id: z.string().optional() }),
+              ),
+            })
+            .parse(requests[1]);
+          expect(
+            messages.filter(({ role }) => role === 'tool').map(({ tool_call_id }) => tool_call_id),
+          ).toEqual(['probe-0', 'probe-1', 'probe-2']);
+        }
+      } finally {
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    });
+  },
+);
+
+it('runs a saved Savant workflow through the shell command with its own connection', async () => {
+  await withPackagedChat(provider, async ({ home }) => {
+    const cwd = join(home, 'workspace');
+    mkdirSync(cwd);
+    const path = join(cwd, 'savant.relavium.yaml');
+    writeFileSync(path, savantWorkflow(false));
+    const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+    const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() =>
+      Promise.resolve({
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+        location: undefined,
+        body: workerReply(false),
+        dispose: () => undefined,
+      }),
+    );
+    try {
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      const { io, out, err } = captureIo();
+      const code = await executeCommand(
+        'run',
+        { positionals: [path], options: {} },
+        {
+          io,
+          global: { json: true, color: false, cwd, configPath: undefined, verbosity: 'normal' },
+        },
+      );
+      expect(code, err() + out()).toBe(0);
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(out()).toContain('Checked.');
+    } finally {
+      vi.unstubAllEnvs();
       connect.mockRestore();
       resolve.mockRestore();
     }

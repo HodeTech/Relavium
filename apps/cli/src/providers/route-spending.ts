@@ -87,7 +87,8 @@ function fingerprint(data: unknown): string {
 
 interface RuntimeSpending {
   readonly facts?: CatalogFeatures;
-  readonly chatOnly?: 'tools' | 'all';
+  readonly workflowOnly?: boolean;
+  readonly attemptRequired?: 'tools' | 'all';
   readonly directory: string;
   readonly ownerScopeSha256: string;
   readonly clock?: () => number;
@@ -281,7 +282,7 @@ export function createGovernedRouteAdapter(
           part.type === 'media' || (part.type === 'tool_result' && (part.media?.length ?? 0) > 0),
       ),
     );
-    const chatOnly =
+    const attemptRequired =
       media ||
       (runtime.facts &&
         ((request.responseFormat?.type === 'json' &&
@@ -290,9 +291,24 @@ export function createGovernedRouteAdapter(
           (request.toolChoice !== undefined &&
             request.toolChoice !== 'auto' &&
             profile.compat.tool_choice === 'omit'))) ||
-      runtime.chatOnly === 'all' ||
-      (runtime.chatOnly === 'tools' && (request.tools?.length ?? 0) > 0);
+      runtime.attemptRequired === 'all' ||
+      (runtime.attemptRequired === 'tools' && (request.tools?.length ?? 0) > 0);
+    // An inline ledger pays for the run. Only the node's own approved
+    // deployment can supply its capabilities, including on fallback (ADR-0239).
+    const workflowNode = (owner: typeof preparingOwner) =>
+      runtime.facts !== undefined &&
+      !media &&
+      owner?.kind === 'run' &&
+      owner.id.length > 0 &&
+      !!owner.runNodeId &&
+      Number.isSafeInteger(owner.runStartedAt) &&
+      owner.chatTurn === undefined &&
+      owner.reviewer === undefined &&
+      owner.rootChatDeployment === undefined;
     const checkTurn = (owner: typeof preparingOwner) => {
+      if (workflowNode(owner)) return;
+      if (runtime.workflowOnly && attemptRequired)
+        refuse('This model needs an approved workflow agent node for this request.');
       if (owner?.reviewer === true) {
         const root = owner.rootChatDeployment;
         if (
@@ -312,9 +328,9 @@ export function createGovernedRouteAdapter(
         return;
       }
       if (owner?.kind !== 'session' || owner.chatTurn !== true) {
-        if (chatOnly)
+        if (attemptRequired)
           refuse(
-            'This request needs interactive chat support. Choose a model qualified for this operation.',
+            'This request needs an interactive chat or a workflow agent node on an approved connection.',
           );
         return;
       }
@@ -334,7 +350,7 @@ export function createGovernedRouteAdapter(
           );
         return;
       }
-      if (chatOnly)
+      if (attemptRequired)
         refuse(
           'Use the main chat’s selected model and connection for this worker, or choose a model qualified for independent use.',
         );
@@ -454,12 +470,14 @@ export function createGovernedRouteAdapter(
       };
     };
     // A shorthand window cannot bound a metered reservation. Use the same
-    // provider-managed path as the picker for uncapped foreground chat only.
+    // provider-managed path for eligible uncapped requests.
     if (current !== undefined && limits?.context_tokens === undefined) {
       checkTurn(preparingOwner);
       if (
         !runtime.facts ||
-        (preparingOwner?.chatTurn !== true && preparingOwner?.reviewer !== true)
+        (preparingOwner?.chatTurn !== true &&
+          preparingOwner?.reviewer !== true &&
+          !workflowNode(preparingOwner))
       )
         return refuse();
       return providerManagedQuote();
