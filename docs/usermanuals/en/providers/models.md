@@ -1,0 +1,37 @@
+# Models and catalogs
+
+Choose a model for the task and the account that will pay for it. A model name in a directory alone tells you little about account access, context limits, streaming or tool support.
+
+## Pick the scope
+
+1. Open `/models` from Home. Search by name or exact ID. Inspect the provider, account, API route, limits, tool support and price status.
+2. Choose the next chat or a default when offered. Check whether the change applies to your user or this project. A project default can override your personal choice.
+3. In a conversation, select **This chat** to switch the active model. Read the history and context notice first. Earlier content may reach a new provider. Wait for the change to be confirmed.
+
+An authored agent can specify its own model. Check `/agent` before assuming that a new default changed an existing session. Favorites, aliases and hiding models organize the list. They grant no access.
+
+## Understand missing models
+
+- **Absent from the picker** — Check hidden items and **Needs attention** in `/providers`. Refresh the connected account. A listing may still lack evidence of tool support for built-in chat.
+- **Unavailable for this task** — Compare the required capabilities with this exact route. A model that accepts text can still be unsuitable for tool calls.
+- **Cost unverified** — The provider can charge. Review [costs and limits](costs.md) before continuing.
+
+## Refresh deliberately
+
+On Home open the connected account in `/providers`. Where supported, **Refresh account models** contacts the provider to list the models for that account.
+
+For setup information, open `/settings catalog` and select **Signed catalog**. The bundled list works offline. To use **Check for updates**, review the server and network disclosure, press Enter and confirm with Ctrl+Y. Inspect **Review changes** before accepting any changed destinations. Updating the catalog does not grant account access or establish prices.
+
+See [model selection](../../../reference/cli/provider-and-model-management.md) and the [signed catalog](../../../reference/shared-core/signed-model-catalog.md).
+
+## From the shell
+
+Replace the uppercase names with exact IDs from your connection. Local inspection does not prove the endpoint works.
+
+```bash
+relavium models explain MODEL_ID --provider PROVIDER_ID
+relavium catalog status --json
+relavium catalog verify
+```
+
+Use `relavium models refresh` for account listings. Use `relavium catalog update` for signed updates and `relavium catalog diff` to inspect differences. To clear the project default, run `relavium models default inherit --scope project` in that project.

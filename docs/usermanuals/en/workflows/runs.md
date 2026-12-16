@@ -1,0 +1,30 @@
+# Monitor and recover runs
+
+On Home open `/workflows`. Select a workflow and press Enter to inspect its inputs and nodes. Press `r` to open the launch form or `p` to pin it. You can also choose it from `/run` on Home. Review inputs, file scope and permissions before Ctrl+Y starts the run.
+
+## Watch the steps
+
+When the live run row is visible, press Enter on that row for progress. In a Home chat, `/activity` shows work associated with the conversation. Choose **Workflows** to inspect the result. A completed run should have a final state and output. Seeing model text stream by does not guarantee completion.
+
+## Find a past run
+
+Press `h` in Home's `/workflows` popup to open **History**. Use Left and Right for **Active** and **History**, `f` for the history filter and `a` to widen the scope to other projects. Open the run with Enter. Compare node states, duration, cost and events. Move to a row under **Nodes** and press Enter for the attempts, tool activity and output. Press `n` to find the first failed node. Esc backs out one level.
+
+If a run needs your input, go back to Home and press Down. Select its **Attention required** row from the original project. Continue through [human approval](approvals.md) or a [budget decision](../providers/costs.md).
+
+## Decide whether to retry
+
+Read the earliest failure and inspect any file changes or remote work. An uncertain tool result, pending media job or unconfirmed cost can mean work already happened. Check the destination or original account first. A new run can repeat effects. A gate decision resumes recorded work, even if the YAML has since been edited.
+
+## From the shell
+
+Replace `RUN_ID` with a full identifier. Use the last command to watch an active run. `relavium status` without an ID lists active and paused work.
+
+```bash
+relavium list --runs
+relavium status RUN_ID
+relavium logs RUN_ID --failed
+relavium logs RUN_ID --follow
+```
+
+See [run controls](../../../reference/cli/home.md) and [failure recovery](../reference/troubleshooting.md).

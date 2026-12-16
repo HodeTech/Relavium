@@ -4,6 +4,8 @@
   <a href="https://relavium.ai/#playground"><strong>Playground</strong></a> &nbsp;·&nbsp;
   <a href="#get-started"><strong>Get&nbsp;started</strong></a> &nbsp;·&nbsp;
   <a href="https://catalog.relavium.ai/catalog/">Catalog</a> &nbsp;·&nbsp;
+  <a href="docs/usermanuals/en/README.md">User guide</a> &nbsp;·&nbsp;
+  <a href="docs/usermanuals/tr/README.md">Türkçe</a> &nbsp;·&nbsp;
   <a href="docs/">Docs</a>
 </p>
 

@@ -21,7 +21,8 @@ ROOT = Path("/srv/relavium-website")
 MAX_ARCHIVE = 8 * 1024 * 1024
 MAX_FILES = 128
 RELEASE = re.compile(r"[0-9a-f]{64}")
-ROOT_FILES = {"index.html", "404.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml"}
+ROOT_FILES = {"index.html", "404.html", "styles.css", "script.js", "workflow.js", "hello.relavium.yaml",
+              "docs/index.html", "docs.css", "docs.js", "install.sh"}
 ASSET = re.compile(r"assets/[a-z0-9][a-z0-9-]*\.(?:avif|gif|ico|jpe?g|png|svg|txt|webp|woff2)")
 CANONICAL = "https://relavium.ai/"
 PREVIEW_SECONDS = 60
@@ -58,21 +59,25 @@ class Page(HTMLParser):
 
 def verify_references(pages, seen):
     references = set()
-    for name in ("index.html", "404.html"):
+    for name in ("index.html", "404.html", "docs/index.html"):
         page = Page()
         page.feed(pages[name])
         page.close()
         if name == "index.html" and page.canonical != [CANONICAL]:
             raise ValueError("Expected the relavium.ai canonical URL")
-        if name == "404.html" and any(not url.startswith("/") for url in page.references):
-            raise ValueError("A local 404 reference must start at the site root")
+        if name == "docs/index.html" and page.canonical != [CANONICAL + "docs"]:
+            raise ValueError("Expected the relavium.ai/docs canonical URL")
+        if name in ("404.html", "docs/index.html") and any(not url.startswith("/") for url in page.references):
+            raise ValueError("A nested page reference must start at the site root")
         references.update(page.references)
     # Static CSS uses file URLs and an embedded SVG checkmark.
-    for url in re.findall(r"""url\(\s*["']?([^"')\s]+)""", pages["styles.css"], re.I):
+    for url in re.findall(r"""url\(\s*["']?([^"')\s]+)""", pages["styles.css"] + pages["docs.css"], re.I):
         if not url.startswith("data:image/"):
             references.add(url)
     for url in references:
         path = re.split(r"[?#]", url, 1)[0]
+        if path in ("/docs", "/docs/"):
+            path = "/docs/index.html"
         if path != "/" and path.removeprefix("/") not in seen:
             raise ValueError("Missing local website reference")
 
@@ -103,7 +108,7 @@ def inspect_archive(data, stage=None):
                 content = source.read()
             if len(content) != entry.size:
                 raise ValueError("Truncated website entry")
-            if name in ("index.html", "404.html", "styles.css"):
+            if name in ("index.html", "404.html", "docs/index.html", "styles.css", "docs.css"):
                 pages[name] = content.decode("utf-8")
             if stage is not None:
                 target = stage / name
@@ -181,6 +186,10 @@ def check_preview(directory):
                 relative = path.relative_to(directory).as_posix()
                 url = "/" if relative == "index.html" else "/" + relative
                 verify(url, 404 if relative == "404.html" else 200, path)
+        manual = directory / "docs/index.html"
+        if manual.is_file():
+            verify("/docs", 200, manual)
+            verify("/docs/?lang=tr", 200, manual)
         # Retained releases from before the custom page can still be rolled back.
         missing = directory / "404.html"
         if missing.is_file():
@@ -205,7 +214,7 @@ def activate(root, release, scratch):
     for path in (root / target).rglob("*"):
         relative = path.relative_to(root / target).as_posix()
         if path.is_symlink() or not (
-            (relative == "assets" and path.is_dir()) or (is_public_file(relative) and path.is_file())
+            (relative in ("assets", "docs") and path.is_dir()) or (is_public_file(relative) and path.is_file())
         ):
             raise ValueError("Invalid retained website file")
         if path.is_file():

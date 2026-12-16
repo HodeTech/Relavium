@@ -90,10 +90,7 @@
           ><span data-i18n="catalog">Catalog</span>
           <svg aria-hidden="true" class="icon"><use href="#external" /></svg
         ></a>
-        <a href="https://github.com/HodeTech/Relavium/tree/main/docs"
-          ><span data-i18n="docs">Docs</span>
-          <svg aria-hidden="true" class="icon"><use href="#external" /></svg
-        ></a>
+        <a data-home href="/docs" data-i18n="docs">Docs</a>
         <a class="mobile-github" href="https://github.com/HodeTech/Relavium"
           >GitHub <svg aria-hidden="true" class="icon"><use href="#external" /></svg
         ></a>
@@ -393,10 +390,9 @@
                 such as Ollama, LM Studio or llama.cpp, then connect it and select an installed
                 model. Support depends on the model and server.
               </p>
-              <a
-                href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/provider-and-model-management.md#local-server-wizard"
+              <a data-home href="/docs#local-models"
                 ><span data-i18n="localGuide">Local model guide</span>
-                <svg aria-hidden="true" class="icon"><use href="#external" /></svg
+                <svg aria-hidden="true" class="icon"><use href="#right" /></svg
               ></a>
             </details>
             <details>
@@ -448,9 +444,9 @@
             Install the CLI, then try a small workflow with no API key. The CLI requires Node.js 22
             or newer.
           </p>
-          <a class="guide-link" href="https://github.com/HodeTech/Relavium#get-started"
+          <a class="guide-link" data-home href="/docs#agents"
             ><span data-i18n="firstAgent">Set up your first agent</span>
-            <svg aria-hidden="true" class="icon"><use href="#external" /></svg
+            <svg aria-hidden="true" class="icon"><use href="#right" /></svg
           ></a>
           <p data-i18n="status" class="desktop-status">CLI available now · Desktop planned</p>
         </div>
@@ -472,6 +468,29 @@
               <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
             </button>
           </div>
+          <details class="bash-install">
+            <summary dir="ltr">Bash · curl</summary>
+            <div dir="ltr" class="command">
+              <span aria-hidden="true">$</span
+              ><code>curl -fsSL https://relavium.ai/install.sh | bash</code>
+              <button
+                type="button"
+                class="copy"
+                data-label="copyInstall"
+                aria-label="Copy CLI install command"
+              >
+                <svg aria-hidden="true" class="icon"><use href="#copy" /></svg>
+              </button>
+            </div>
+            <a dir="ltr" href="/install.sh">install.sh</a>
+          </details>
+          <p class="home-start" data-i18n="startHome">
+            In the development build, type <code dir="ltr">relavium</code> and choose
+            <code dir="ltr">/create</code> on Home.
+            <a data-home data-i18n="firstRunGuide" href="/docs#first-run"
+              >Run your first workflow</a
+            >
+          </p>
           <h3 data-i18n="downloadRun">
             Download
             <a dir="ltr" href="hello.relavium.yaml" download
@@ -507,9 +526,7 @@
       >
       <small>© 2026 HodeTech</small>
       <a data-i18n="catalog" href="https://catalog.relavium.ai/catalog/">Catalog</a>
-      <a href="https://github.com/HodeTech/Relavium/tree/main/docs"
-        ><span data-i18n="docs">Docs</span></a
-      >
+      <a data-home href="/docs"><span data-i18n="docs">Docs</span></a>
       <a href="https://github.com/HodeTech/Relavium">GitHub</a>
       <a href="https://www.npmjs.com/package/relavium">npm</a>
       <a href="#top" data-label="top" aria-label="Back to top"

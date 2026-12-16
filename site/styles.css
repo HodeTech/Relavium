@@ -2004,3 +2004,26 @@ html:not(.copy-ready) .command {
     max-width: 31ch;
   }
 }
+
+.quickstart .bash-install {
+  margin: 12px 0;
+  font-size: 0.9rem;
+  color: var(--green);
+}
+.quickstart .bash-install summary {
+  padding-block: 8px;
+  font-size: inherit;
+}
+.quickstart .home-start {
+  margin-block: 18px;
+}
+.quickstart .home-start a {
+  display: block;
+  font-weight: 620;
+  text-decoration: underline;
+}
+.bash-install a {
+  display: inline-block;
+  margin-top: 6px;
+  text-decoration: underline;
+}

@@ -1,0 +1,31 @@
+# Sorun giderme
+
+Home veya sohbette `/doctor` ile başlayın. Home'da `/settings install` ile programın yolunu ve yapılandırma katmanlarını inceleyin. İlk hatayı, ilgili kimliği ve başarıyla tamamlandığını bildiğiniz son işlemi kaydedin. Tekrar denemeden önce gerçekleşmiş olabilecek etkileri kontrol edin.
+
+## Home veya bir komut görünmüyor
+
+`relavium` komutunu doğrudan etkileşimli bir terminalde boru hattı, yönlendirme, CI modu veya `--json` olmadan çalıştırın. Yardımda `models` ve `mcp` yoksa [kurulumu](../getting-started/installation.md) veya [kaynak derlemesini](../getting-started/source.md) kontrol edin. `/providers` veya `/run` gibi Home'a özgü komutlar için önce `/exit` ile sohbetten çıkın. Bağımsız sohbetten çıkınca kabuğa dönersiniz.
+
+## Model yanıt vermiyor
+
+- **Anahtar veya bağlantı eksik** — `/providers` içinde **Needs attention** bölümüne bakın. İşletim sistemi anahtarlığının kilidini açıp doğru hesabı kontrol edin. Anahtar değişikliği test yürütmez.
+- **Model yok veya uyumsuz** — Hesabın listesini yenileyin. `/models` içinde bağlantı yolunu ve araç gereksinimlerini inceleyin. [Yerel modellerde](../providers/local-models.md) sunucunun çalıştığını ve modelin yüklendiğini doğrulayın.
+- **Bağlam çok büyük** — Gereksiz ekleri kaldırıp `/trim` veya `/compact` deneyin. Gerekirse yeni oturum açın. Ücretli bir isteği tekrarlamadan önce [maliyeti](../providers/costs.md) inceleyin.
+- **Araç reddedildi** — `/mode`, `/permissions` ve `/details` içindeki gerçek çağrıyı kontrol edin. Web ve MCP ayarlarına ayrı bakın. Kilitli onay için tam görünüm gerekebilir. Mod değişikliği ajana eksik bir aracı eklemez.
+
+## İş akışı kayıp veya takılmış
+
+`/workflows` içinde geçersiz dosyaları inceleyin. UTF-8 kodlamasını, girintileri, kimlikleri, başvuruları ve girdi türlerini kontrol edin. Katalog dışında kaydedilmiş dosyayı içe aktarın. Tamamlanmamış işlerde önce **Attention required**, sonra History bölümüne bakın. Bekleyen kararları, medya işlerini ve asıl hesabı inceleyin.
+
+## Kabuk komutlarıyla
+
+```bash
+relavium --help
+relavium status
+relavium gate list
+relavium logs RUN_ID --failed
+```
+
+İş akışında `1` işlem hatasını, `2` geçersiz çağrıyı gösterebilir. `3` için bekleyen kararı, `5` için doğrulanmamış geçmiş kaydını kontrol edin. `6` başka bir sürecin işi devraldığını gösterebilir. Devam etmeden önce `7` için dış işlemi doğrulayın, `8` için harcama kayıtlarını karşılaştırın. `9` durumunda çıktı iletilememiş olsa bile kayıtlı durumu inceleyin.
+
+Sorun bildirirken derleme, işletim sistemi, komut veya ekranla birlikte hassas bilgilerden arındırılmış küçük bir örnek paylaşın. Kimlik bilgilerini, özel yolları, istemleri ve müşteri verilerini kaldırın. [Komut tanılamasına](../../../reference/cli/commands.md) bakın.

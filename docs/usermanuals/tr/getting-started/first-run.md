@@ -1,0 +1,58 @@
+# İlk iş akışınız
+
+Tek çalıştırmada komut satırı arayüzünü, motoru ve geçmiş veritabanını kontrol edin. Örnekte hesaplama yerel olarak yapılır. Model, API anahtarı veya MCP sunucusu gerekmez.
+
+## Home’da YAML yazmadan başlayın
+
+1. [Deneme klasöründe](installation.md) `relavium` yazın. Sağlayıcı kurulumu açılırsa Esc ile geçin. Home’da `/create` yazıp yön tuşları ve Enter ile **First workflow** seçin.
+2. **Inspect YAML** ile tanımı açın. **Next page** ile ilerleyin. Üç adım `text` girdisini bir `message` alanına aktarır. **Back to review** ile geri dönün.
+3. **Save to project** seçin. `.relavium/workflows/first-workflow.relavium.yaml` yolunu kontrol edin. Onay satırında bekleme uyarısı kalkınca Ctrl+Y ile kaydedin. Eksik proje dizinleri oluşturulur.
+4. Kayıt ekranında **Run workflow** seçin. Pencereyi kapattıysanız Home’da `/run` ile **First workflow** seçin. `text` alanına `Merhaba` yazıp Enter’a basın. Özeti okuyup Ctrl+Y ile başlatın.
+5. Home’da boş giriş alanında aşağı oka basın. **Runs** altında `first-workflow` satırını seçip Enter’a basın. **History** ekranında **Nodes** altında `output` satırına inip Enter’a basın. **Output** bölümünde `message` alanının değeri `Merhaba` olmalı. Tekrar çalıştırmak için Esc ile geri dönüp Home’da `/run` kullanın.
+
+## İkinci örneği kaydedin
+
+[Deneme klasörünüze](installation.md) [hello.relavium.yaml](../../../../site/hello.relavium.yaml) dosyasını kaydedin veya aşağıdaki metni aynı adlı bir dosyaya kopyalayın. Girintileri ve `.yaml` uzantısını koruyun.
+
+```yaml
+schema_version: '1.0'
+workflow:
+  id: hello-pipeline
+  name: Hello pipeline
+  inputs:
+    - { name: who, type: string }
+    - { name: times, type: number }
+  nodes:
+    - { id: start, type: input }
+    - {
+        id: greet,
+        type: transform,
+        transform: "({ greeting: 'Hello, ' + inputs.who + '!', count: inputs.times * 2 })",
+      }
+    - { id: out, type: output }
+  edges:
+    - { from: start, to: greet }
+    - { from: greet, to: out }
+```
+
+## Home ile çalıştırın
+
+1. Home’a dönün. Yeni bir projedeyseniz `/init` ile yeni proje dizinlerini inceleyip Ctrl+Y ile oluşturun.
+2. `/import` yazıp yol sorulduğunda `./hello.relavium.yaml` girin. Kimliğin `hello-pipeline` olduğunu doğrulayıp Ctrl+Y ile kopyayı kaydedin. Daha önce eklediyseniz bu adımı atlayın.
+3. `/run` yazın. **Hello pipeline** seçin. `who` alanına `Ada`, `times` alanına `3` girin. Özeti kontrol edip Ctrl+Y ile başlatın.
+
+## Sonucu kontrol edin
+
+Geçmişte `hello-pipeline` çalıştırmasını ve ardından `out` düğümünü açın. Çıktıda `Hello, Ada!` ve `6` arayın. Dönüşüm adımı adı metin olarak kullanır ve sayıyı ikiyle çarpar. `/workflows` içinde akışı seçip `r` ile tekrar deneyin. `times` değerini `5` yaparsanız sonuç `10` olur. `three` yazarsanız sayısal alan bu girdiyi kabul etmez.
+
+`/workflows` içinde `h` ile geçmişi açın. Çalıştırmayı seçip `start`, `greet` ve `out` adımlarına bakın. Sonra [insan onayı](../workflows/approvals.md) eklemeyi deneyin.
+
+## Kabuk komutlarıyla
+
+Dosyayı içe aktarmadan da çalıştırabilirsiniz. `run:completed` satırında `outputs.out` değerine bakın. `RUN_ID` yerine aynı satırdaki tam `runId` değerini yazın.
+
+```bash
+relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json
+relavium logs RUN_ID
+relavium list --runs
+```

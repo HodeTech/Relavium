@@ -26,6 +26,12 @@ top-level files require a reviewed update to `ROOT_FILES`, fixtures and the inst
 before publication. The packager and receiver require the same set and check static HTML and CSS
 file references. Keep the archive below 8 MiB and at most 128 files.
 
+Before the first release with the user manual and installer, follow the host upgrade below.
+The installed receiver must accept `docs/index.html`, `docs.js`, `docs.css` and `install.sh`.
+The shared Caddy snippet must serve both `/docs` and `/docs/` and return `/install.sh` as plain text.
+Regenerate the page from the [manual sources](../usermanuals/README.md) before packaging.
+Run `python3 tools/website/build-docs.py --check` and the [offline installer tests](../../site/README.md#manual-and-installer).
+
 ## Upgrade an existing host to staged previews
 
 Do this before the next publication, in a maintainer-approved operator session. The receiver
@@ -65,7 +71,7 @@ HTTPS endpoint available during DNS changes and rollback.
    and who requested any rerun.
 4. Check the deploy job output for the release digest. Caddy's loopback listener verifies every
    uploaded file byte for byte. When public HTTPS verification is enabled, the job also compares
-   the public homepage with the approved archive. A public check failure happens after
+   the public homepage, `/docs` and `/install.sh` with the approved archive. A public check failure happens after
    activation. Inspect the current digest and public routing, then use the operator rollback
    procedure if appropriate. The upload credential cannot roll back a release.
 5. A cleanup warning means activation succeeded. Inspect disk use and retained releases

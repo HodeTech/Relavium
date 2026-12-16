@@ -18,7 +18,9 @@ deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy)
 
 INDEX = b'<link href="https://relavium.ai/" rel="canonical"><img src="assets/one.png">'
+MANUAL = b'<link rel="canonical" href="https://relavium.ai/docs"><a href="/docs#home">Home</a>'
 FILES = {
+    "docs/index.html": MANUAL, "docs.js": b"x", "docs.css": b"y", "install.sh": b"z",
     "index.html": INDEX, "404.html": b'<a href="/#top">Home</a>',
     "script.js": b"x", "workflow.js": b"y", "hello.relavium.yaml": b"z",
     "styles.css": b"a { background: url('assets/one.png') }", "assets/one.png": b"img",
@@ -41,7 +43,8 @@ class Archive(unittest.TestCase):
 
     def test_paths_types_sizes_and_duplicates(self):
         for name in ("assets/../index.html", "/index.html", "../assets/file.png",
-                     "assets//extra.png", "assets/.git", "assets/a.js", "other.html", "404.html"):
+                     "assets//extra.png", "assets/.git", "assets/a.js", "other.html", "404.html",
+                     "docs/private.html", "docs/../install.sh", "assets/install.sh", "docs/index.html"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unexpected"):
                 deploy.inspect_archive(archive(extras=[(name, b"x")]))
         for kind in (tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.CHRTYPE, tarfile.BLKTYPE,
@@ -82,6 +85,9 @@ class Archive(unittest.TestCase):
         for name, content in [
             ("index.html", INDEX + b'<script src="gone.js"></script>'),
             ("index.html", INDEX + b'<img srcset="absent.jpg 480w">'),
+            ("docs/index.html", MANUAL + b'<a href="script.js">'),
+            ("docs/index.html", MANUAL + b'<a href="/missing.pdf">'),
+            ("docs.css", b'p {background:url("/assets/missing.jpg")}'),
             ("404.html", b'<a href="/missing.pdf">'),
             ("404.html", b'<img src="assets/one.png">'),
             ("404.html", b'<img src="https://relavium.ai/assets/missing.jpg">'),
@@ -173,7 +179,7 @@ class Receiver(unittest.TestCase):
         self.assertFalse(self.preview.is_symlink())
 
     def test_original_bundle_without_custom_404_can_still_be_restored(self):
-        files = {k: v for k, v in FILES.items() if k != "404.html"}
+        files = {k: v for k, v in FILES.items() if k not in {"404.html", "docs/index.html", "docs.js", "docs.css", "install.sh"}}
         release = hashlib.sha256(archive(files)).hexdigest()
         folder = self.releases / release
         for name, content in files.items():
@@ -254,7 +260,8 @@ class Receiver(unittest.TestCase):
         directory.mkdir()
         deploy.inspect_archive(self.data, directory)
         requests = [("/" if name == "index.html" else "/" + name, 404 if name == "404.html" else 200,
-                     FILES[name]) for name in sorted(FILES)]
+                     FILES[name]) for name in sorted(FILES, key=Path)]
+        requests.extend([("/docs", 200, MANUAL), ("/docs/?lang=tr", 200, MANUAL)])
         requests.append(("/missing/preview-check", 404, FILES["404.html"]))
         for failure in (None, "status", "extra", "short", "timeout"):
             with self.subTest(failure=failure), patch.object(deploy.http.client, "HTTPConnection") as http:

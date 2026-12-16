@@ -1,6 +1,6 @@
 # Relavium website
 
-This is a standalone static site for [relavium.ai](https://relavium.ai/). It has no build step, server-side components, API keys or analytics. From the repository root, preview the site and its error handling with [Caddy](https://caddyserver.com/docs/install).
+This is a standalone static site for [relavium.ai](https://relavium.ai/). The generated manual is checked in. Serving the site requires no build step, server-side application, API keys or analytics. From the repository root, preview the site and its error handling with [Caddy](https://caddyserver.com/docs/install).
 
 ```sh
 RELAVIUM_WEBSITE_ROOT="$PWD/site" RELAVIUM_WEBSITE_PORT=4207 \
@@ -9,7 +9,22 @@ RELAVIUM_WEBSITE_ROOT="$PWD/site" RELAVIUM_WEBSITE_PORT=4207 \
 
 Open [the preview](http://127.0.0.1:4207/) and [a missing path](http://127.0.0.1:4207/missing/example?lang=tr). The missing path should keep its address and return HTTP 404 with [404.html](404.html). Use root-relative URLs on that page so nested paths resolve assets and recovery links correctly. A plain `python3 -m http.server` preview can serve both HTML files directly but uses its own error page for missing paths.
 
-The [release procedure](../docs/runbooks/deploy-website-to-hetzner.md) serves `index.html`, `404.html`, `styles.css`, `script.js`, `workflow.js`, `hello.relavium.yaml` and the assets referenced by the pages, including all four font licenses. Keep their relative paths. HTTPS or localhost enables clipboard access. If access fails, the page selects the command for manual copying.
+The [release procedure](../docs/runbooks/deploy-website-to-hetzner.md) serves the homepage, manual, installer, error page, scripts, stylesheets, example workflow and assets, including all four font licenses. Keep their relative paths. HTTPS or localhost enables clipboard access. If access fails, the page selects the command for manual copying.
+
+## Manual and installer
+
+Edit both editions under [docs/usermanuals](../docs/usermanuals/README.md). The language and category indexes define the navigation order. From the repository root regenerate [docs/index.html](docs/index.html) after editing the pages, indexes or [template](../tools/website/docs.html). The compiler uses Python 3.10+ and its standard library.
+
+```sh
+python3 tools/website/build-docs.py
+python3 tools/website/build-docs.py --check
+bash -n site/install.sh
+python3 -B tools/website/test-installer.py
+```
+
+Preview [English](http://127.0.0.1:4207/docs?lang=en), [Turkish](http://127.0.0.1:4207/docs?lang=tr#first-run) and [fallback](http://127.0.0.1:4207/docs?lang=ar#installation). German, French, Arabic and Chinese selections show a notice in that language and open the English manual. Returning home keeps the site language. The page fragment identifies the topic and optional section. Search runs locally with Ctrl+K or Command+K. With scripts disabled, the full English guide is readable.
+
+The [Bash installer](install.sh) checks for Node.js 22+ and npm, then runs the same unversioned global install shown on the homepage. The offline tests use a private PATH and a fake npm. Compare the file served at [the preview URL](http://127.0.0.1:4207/install.sh) with the reviewed file before publishing. The installer retrieves the published package. Verify feature availability against the intended release when updating the development manual.
 
 ## Languages
 
@@ -36,10 +51,10 @@ Check model IDs against the [Relavium snapshot](../packages/llm/src/catalog/snap
 From the repository root, check the browser scripts with
 
 ```sh
-pnpm exec tsc --noEmit --allowJs --checkJs --strict --target es2022 --lib es2022,dom,dom.iterable --skipLibCheck site/workflow.js site/script.js
+pnpm exec tsc --noEmit --allowJs --checkJs --strict --target es2022 --lib es2022,dom,dom.iterable --skipLibCheck site/workflow.js site/script.js site/docs.js
 ```
 
-Run the browser smoke test with an installed Chrome or Chromium. Set `CHROME_BIN` to the executable if it is outside the search path or named differently from `google-chrome`. The test uses a temporary profile and loopback fixture with the Caddy content security policy. It checks navigation back from a localized 404, translation slots and links, approval and rejection, and an actual download. It runs the engine’s `parseWorkflow` and `buildRunPlan` for the keyless example and all 18 locale and scenario combinations.
+Run the browser smoke test with an installed Chrome or Chromium. Set `CHROME_BIN` to the executable if it is outside the search path or named differently from `google-chrome`. The test uses a temporary profile and loopback fixture with the Caddy content security policy. It checks navigation back from a localized 404, translation slots and links, approval and rejection, an actual download, manual language fallback, search and mobile navigation. It checks the manual's YAML against the engine and builds plans for all 18 locale and scenario combinations.
 
 ```sh
 pnpm --filter @relavium/core... run build

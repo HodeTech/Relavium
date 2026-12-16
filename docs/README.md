@@ -2,6 +2,8 @@
 
 > Repository: [github.com/HodeTech/Relavium](https://github.com/HodeTech/Relavium) · a product under the **HodeTech** org.
 
+For everyday CLI tasks, start with the [user guide](usermanuals/en/README.md) or [Türkçe kullanım kılavuzu](usermanuals/tr/README.md).
+
 This is the canonical documentation tree for **Relavium**, a local-first platform that is both a **conversational AI coding assistant** and a **multi-agent workflow platform**: you start as an agent in a chat session and graduate to a committed workflow, or author workflows directly. It runs across several surfaces: a Tauri desktop agent-management center, a VS Code extension, a CLI, and (Phase 2) a cloud web portal. The same pure-TypeScript engine powers both entry points — conversational [AgentSessions](reference/contracts/agent-session-spec.md) and the workflow runner — on every surface; workflows and agents are git-committable YAML files, and multi-provider LLM access runs through Relavium's own `@relavium/llm` abstraction over the official provider SDKs.
 
 The tree is organized by the *kind of question each section answers*, not by which subsystem the answer touches. When you have a question, you should know which folder to open before you know which part of the system is involved.

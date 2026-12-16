@@ -76,3 +76,4 @@ packages/shared/src/media-iterator.ts text eol=lf
 packages/shared/src/media-verifier-ogg.ts text eol=lf
 packages/shared/src/media-verifier-webm.ts text eol=lf
 packages/shared/src/usage-coverage-fold.ts text eol=lf
+site/install.sh text eol=lf

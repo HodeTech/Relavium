@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- Generated from docs/usermanuals by tools/website/build-docs.py -->
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f8f6ee" />
+    <title>Documentation · Relavium</title>
+    <meta
+      name="description"
+      content="Learn to use Relavium in your terminal. Connect a model, start a chat, create agents and run workflows."
+    />
+    <link rel="canonical" href="https://relavium.ai/docs" />
+    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/docs.css" />
+    <script src="/script.js" defer></script>
+    <script src="/docs.js" defer></script>
+  </head>
+  <body class="manual">
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="copy" viewBox="0 0 24 24">
+        <rect x="8.5" y="8.5" width="12" height="12" rx="2.5" />
+        <path d="M15.5 6v-.8a2 2 0 0 0-2-2H5.2a2 2 0 0 0-2 2v8.3a2 2 0 0 0 2 2H6" />
+      </symbol>
+      <symbol id="search" viewBox="0 0 24 24">
+        <circle cx="10" cy="10" r="7" />
+        <path d="m15 15 6 6" />
+      </symbol>
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.11.79-.25.79-.56v-2.17c-3.23.7-3.91-1.37-3.91-1.37-.52-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.72 1.27 3.39.97.1-.75.4-1.26.73-1.55-2.58-.3-5.29-1.29-5.29-5.74 0-1.27.45-2.31 1.2-3.12-.12-.29-.52-1.48.12-3.08 0 0 .98-.31 3.2 1.19a11 11 0 0 1 5.81 0c2.22-1.5 3.19-1.19 3.19-1.19.64 1.6.24 2.79.12 3.08.75.81 1.2 1.85 1.2 3.12 0 4.46-2.72 5.44-5.3 5.73.42.36.79 1.07.79 2.16v3.18c0 .31.21.68.8.56A11.6 11.6 0 0 0 12 .7Z"
+        />
+      </symbol>
+    </svg>
+    <a class="skip" data-i18n="skip" href="#main">Skip to content</a>
+    <header class="manual-header">
+      <div class="manual-bar">
+        <a class="brand" href="/" data-home
+          ><img alt="" src="/assets/favicon.svg" width="36" height="36" />Relavium</a
+        >
+        <a class="manual-title" href="#welcome" data-i18n="docs">Docs</a>
+        <button id="find" type="button" aria-label="Search docs" aria-haspopup="dialog" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#search" /></svg>
+          <span>Search docs</span><kbd>Ctrl K</kbd>
+        </button>
+        <label class="language">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5" />
+            <ellipse cx="12" cy="12" rx="4.2" ry="9.5" />
+            <path d="M2.5 12h19" />
+          </svg>
+          <span id="language-code" aria-hidden="true" dir="ltr">EN</span>
+          <select id="language" data-label="language" aria-label="Language">
+            <option value="en" lang="en">English</option>
+            <option value="tr" lang="tr">Türkçe</option>
+            <option value="de" lang="de">Deutsch</option>
+            <option value="fr" lang="fr">Français</option>
+            <option value="ar" lang="ar" dir="rtl">العربية</option>
+            <option value="zh" lang="zh-Hans">简体中文</option>
+          </select>
+        </label>
+        <a
+          class="github"
+          href="https://github.com/HodeTech/Relavium"
+          data-label="github"
+          aria-label="Relavium on GitHub"
+          ><svg aria-hidden="true" class="icon"><use href="#github" /></svg
+        ></a>
+        <button id="topics-toggle" aria-expanded="false" aria-label="Topics" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 5h18M3 12h18M3 19h18" />
+          </svg>
+        </button>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      <p id="translation-note" role="status" hidden></p>
+      <div class="manual-grid" dir="ltr">
+        <!-- manuals -->
+        <aside id="contents" hidden>
+          <h3>On this page</h3>
+          <div></div>
+          <a id="source-link" href="https://github.com/HodeTech/Relavium">View Markdown ↗</a>
+        </aside>
+      </div>
+    </main>
+    <dialog id="lookup" dir="ltr" aria-label="Search docs">
+      <div class="query">
+        <svg class="icon" aria-hidden="true"><use href="#search" /></svg>
+        <input type="search" autocomplete="off" autofocus aria-label="Search docs" />
+        <button type="button" aria-label="Close">Esc</button>
+      </div>
+      <p role="status"></p>
+      <div id="matches"></div>
+    </dialog>
+    <div class="notice" role="status"></div>
+  </body>
+</html>

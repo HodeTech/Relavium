@@ -1,0 +1,30 @@
+# Start a conversation
+
+[Connect a provider](../providers/providers.md) and [choose a model](../providers/models.md). Open `relavium` in your practice folder and type a message.
+
+## Give the agent a testable task
+
+Try the following message. It supplies the evidence, limits the actions and defines a result you can check.
+
+> Write a two-sentence release note. We added CSV export and filters now survive a refresh. Use only those two facts. Do not open files or run commands.
+
+Check that both changes appear. If the reply claims faster exports, ask which fact supports that claim and request a revision. To compare approaches later, use [a reusable agent](../agents/agents.md).
+
+## Work with a file
+
+1. Save a short public sample as `changes.txt` in the current folder. Switch to `/mode plan` to start with read-only work.
+2. Type `@` at a word boundary. Filter the list and press Enter or Tab to choose your file. Leave the `@changes.txt` marker in the message and ask which statements are supported.
+3. Check the selection before Enter sends it to the model. Removing the marker drops that attachment. A typed path alone is no evidence that the model has read the file.
+4. To apply an edit, switch to `/mode ask` and request one precise replacement. Review the [approval card](permissions.md) and confirm the result on disk.
+
+A leading `!` in interactive chat requests a command. For example, `!git status` in a Git repository can prepare output for your next message. Check it before sending. Shell pipes and variable expansion are unavailable in this command path.
+
+## While a reply is running
+
+Use Shift+Enter or Ctrl+J for a line break. If the composer is available, you can queue follow-ups. Waiting messages can go together in a single new turn. Pressing Esc in the composer can stop the current turn and still let waiting messages go through. Check the queue before leaving.
+
+Use `/details` to inspect calls, `/copy-last` for the last answer and `/cost` for usage. `/exit` returns to Home or ends standalone chat. See [session controls](sessions.md).
+
+## From the shell
+
+Use `relavium chat` to start a standalone conversation. Exiting it returns to the shell.
