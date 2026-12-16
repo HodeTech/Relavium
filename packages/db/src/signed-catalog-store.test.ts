@@ -298,6 +298,20 @@ it('reassesses an unchanged active price after a correction to its preceding per
   expect(priceAt(7 * 24 * hour)?.price?.rates[1]?.amount).toBe('20');
 });
 
+it('keeps a corrected output bound when the active input changes at the same time', () => {
+  const { period, activate, priceAt, now } = priceFixture();
+  const hour = 3_600_000;
+  activate('a', 1, 0, [{ ...period('1', 0, 1), bootstrapQualified: true }, period('20', 1)]);
+  activate('b', 2, 2 * hour, [period('100', 0, 1), period('20', 1, undefined, '2')]);
+  expect(priceAt(2 * hour)).toMatchObject({
+    firstSeenAt: now + 2 * hour,
+    kind: 'pending',
+    retryAt: now + 170 * hour,
+    price: { rates: [{ amount: '2' }, { amount: '100' }] },
+  });
+  expect(priceAt(170 * hour)?.price?.rates[1]?.amount).toBe('20');
+});
+
 it('distinguishes a pre-catalog history from damaged or partially removed trust tables', () => {
   const store = createSignedCatalogStore(client.db);
   client.sqlite.exec('DROP TABLE signed_catalog_heads');

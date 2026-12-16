@@ -166,10 +166,16 @@ it('distinguishes an old store from the loss of protected choices after migratio
     runMigrations(client.db);
     client.sqlite.exec('DROP TABLE local_model_selections');
     expect(() => store.read(session)).toThrow(ModelSelectionError);
-    client.sqlite.exec(
-      'UPDATE __drizzle_migrations SET created_at=NULL WHERE created_at>=1797073575481',
-    );
+    client.sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at>=1797073575481');
     expect(() => store.read(session)).toThrow(ModelSelectionError);
+    for (const damage of [
+      'UPDATE __drizzle_migrations SET created_at=NULL',
+      'DELETE FROM __drizzle_migrations',
+      'DROP TABLE __drizzle_migrations',
+    ]) {
+      client.sqlite.exec(damage);
+      expect(() => store.read(session)).toThrow(ModelSelectionError);
+    }
   } finally {
     client.sqlite.close();
   }

@@ -64,16 +64,7 @@ function projectLayout(db: Db) {
   )
     throw new ModelSelectionError('unavailable');
   const latest = migrationStamp(db);
-  if (latest === 'absent' && !exists) return 'absent';
-  // Drizzle creates the journal before the first migration transaction.
-  if (
-    !exists &&
-    latest === 'empty' &&
-    db.get(
-      sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT IN ('__drizzle_migrations','sqlite_sequence')`,
-    ) === undefined
-  )
-    return 'absent';
+  if (!exists && (latest === 'absent' || latest === 'empty')) return 'absent';
   // 0047 introduced project choices. Only 0047 and 0048 lack the effort field.
   if (typeof latest === 'number') {
     if (!exists && latest < 1796628934022) return 'absent';

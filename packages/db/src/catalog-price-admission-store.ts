@@ -282,14 +282,19 @@ export function recordCatalogPriceCandidates(
     const effectiveFrom = Date.parse(price.effectiveFrom);
     const effectiveUntil =
       price.effectiveUntil === undefined ? null : Date.parse(price.effectiveUntil);
+    // A first installation has no local history to correct. Historical
+    // evidence cannot bootstrap a tariff independently.
+    if (!previous && effectiveUntil !== null && effectiveUntil <= journalAt) continue;
     const existing = previous?.byStart.get(effectiveFrom);
     const unchanged =
       previousObservedAt === undefined && existing?.candidateSha256 === candidateSha256;
     const predecessor = observed.get(seriesKey);
     const active =
       effectiveFrom <= journalAt && (effectiveUntil === null || journalAt < effectiveUntil);
+    // A concurrent change to another meter resets dwell, but must not
+    // make the corrected preceding rate disappear as a bound.
     const revisedPredecessor =
-      unchanged &&
+      existing !== undefined &&
       active &&
       pricePeriodAt(previous, effectiveFrom - 1)?.candidateSha256 !== predecessor?.candidateSha256;
     const retainBaseline = unchanged && effectiveFrom <= journalAt && !revisedPredecessor;

@@ -65,7 +65,14 @@ function read(db: Db | TxDb, owner: Owner): Choice {
     ) === undefined
   ) {
     const latest = migrationStamp(db);
-    if (latest === 'invalid' || (typeof latest === 'number' && latest >= 1797073575481))
+    if (
+      latest === 'invalid' ||
+      (typeof latest === 'number' && latest >= 1797073575481) ||
+      db.get(sql`SELECT 1 FROM sqlite_schema WHERE name IN (
+        'provider_discovery_order', 'model_diagnostics', 'provider_draft_origins',
+        'project_chat_model_defaults_admission_insert'
+      )`) !== undefined
+    )
       throw new ModelSelectionError('unavailable');
     return { revision: 0, selection: null };
   }
