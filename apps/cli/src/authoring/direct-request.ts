@@ -105,32 +105,40 @@ function runInstruction(action: string): boolean {
   return ENGLISH_RUN.test(action) || TURKISH_RUN.test(action.toLocaleLowerCase('tr'));
 }
 
+function coordinatedRun(action: string): boolean {
+  // A nested instruction or description can refer to another program.
+  if (/:|\b(?:that|which|who|whose|where|to|how)\b/iu.test(action)) return false;
+  const wrap = action.indexOf('\n');
+  if (wrap >= 0) {
+    const first = action.slice(0, wrap).trimEnd();
+    if (/\bworkflow$/iu.test(first) || TURKISH_CREATION.test(first))
+      return runInstruction(action.slice(wrap + 1).trim());
+  }
+  const conjunction = action.search(/\band\s+(?:then\s+)?(?:run|execute|launch)\s+/iu);
+  return conjunction >= 0 && ENGLISH_RUN.test(action.slice(conjunction));
+}
+
+// A labelled block may contain several sentences, including literal commands.
+const EXAMPLE_LABEL =
+  /(?:^|[^\p{L}])(?:examples?|örnek(?:ler)?|alıntı|instructions?|prompt|text|sample|metin|talimatlar|yönergeler)(?=\s|:|$)/iu;
+
 /** Match a separate instruction, not a description of what the workflow does.
  * Leave examples, quoted material and credential-shaped requests on the isolated path. */
 function requestsWorkflowRun(text: string): boolean {
   const request = text.trim();
-  if (/["“”«»]|`{3}|~~~|(?:^|\s)['‘]|\n(?: {4}| {0,3}[\t>])/u.test(request)) return false;
-  if (/(?:^|\s)\d+[.)]\s/u.test(request)) return false;
+  if (/["“”«»]|`{3}|~~~|(?:^|[^\p{L}\p{N}])['‘’]|\n(?: {4}| {0,3}[\t>])/u.test(request))
+    return false;
+  if (/(?:^|[\n:;.!?])[ \t]*\d+[.)]\s/u.test(request)) return false;
   // Mask inline code before looking for sentence boundaries. Keep soft wraps
   // inside a sentence so "Run it\ntomorrow" never becomes "Run it".
   const prose = request.replace(/`[^`\r\n]+`/gu, '…');
-  if (prose.includes('`')) return false;
-  const clauses = prose.split(/[.!?;]/u);
-  const asksToRun = clauses.some((clause, index) => {
-    const action = clause.trim();
-    if (index > 0) return runInstruction(action);
-    // In a relative clause "it" may refer to a program the workflow builds.
-    if (/\b(?:that|which|who|whose|to|how)\b/iu.test(action)) return false;
-    // Allow a line break directly after a complete creation phrase.
-    const wrap = action.indexOf('\n');
-    if (wrap >= 0) {
-      const first = action.slice(0, wrap).trimEnd();
-      if (/\bworkflow$/iu.test(first) || TURKISH_CREATION.test(first))
-        return runInstruction(action.slice(wrap + 1).trim());
-    }
-    const conjunction = action.search(/\band\s+(?:then\s+)?(?:run|execute|launch)\s+/iu);
-    return conjunction >= 0 && ENGLISH_RUN.test(action.slice(conjunction));
-  });
+  if (prose.includes('`') || /\bverbatim\b/iu.test(prose)) return false;
+  // Keep periods within filenames and model versions.
+  const clauses = prose.split(/[!?;]|\.(?=\s|$)/u);
+  if (clauses.some((clause) => clause.includes(':') && EXAMPLE_LABEL.test(clause))) return false;
+  const asksToRun = clauses.some((clause, index) =>
+    index === 0 ? coordinatedRun(clause.trim()) : runInstruction(clause.trim()),
+  );
   return asksToRun && redactSourceExcerpt(text) === text;
 }
 

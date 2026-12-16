@@ -18,6 +18,22 @@ describe('direct authoring request', () => {
     ['Create a workflow that can build a program and run it.', 'workflow'],
     ['Create a workflow that can build a program\nand run it.', 'workflow'],
     ['Create a workflow with two agents who compile a program and run it.', 'workflow'],
+    ['Create a workflow with a stage where two agents compile a program\nand run it.', 'workflow'],
+    ['Create a workflow with this system prompt: Build a program and run it.', 'workflow'],
+    ["Create a workflow. Include this example ('Build it. Run it now.').", 'workflow'],
+    ['Create a workflow. Example:‘Compile the program. Run it now.’', 'workflow'],
+    [
+      'Create a workflow. Include these exact instructions: Prepare the program.\nRun it now.\nReport the status.',
+      'workflow',
+    ],
+    [
+      'Create a workflow. Use the following prompt verbatim:\nCompile the program.\nRun it now.',
+      'workflow',
+    ],
+    [
+      'Bir workflow oluştur. Şu örnek metni kullan: Önce programı derle. Şimdi çalıştır.',
+      'workflow',
+    ],
     [
       'Create a workflow for the following release steps.\n1. Compile the project.\n2. Run it.',
       'workflow',
@@ -65,6 +81,8 @@ describe('direct authoring request', () => {
     'Bir iş akışı hazırla. Lütfen iş akışını hemen çalıştır.',
     'Bir iş akışı hazırla. İş akışını hemen çalıştır.',
     'Bir workflow oluştur. ŞİMDİ ÇALIŞTIR.',
+    'Bir workflow oluştur. Agent sayısı 2. Workflow’u şimdi çalıştır.',
+    'Create a workflow with two agents using SubQ Savant 1.4 and run it now.',
     'Bir workflow oluştur\nŞimdi çalıştır.',
     'Bir workflow oluştur. Şimdi çalıştırır mısın?',
     'Bir workflow oluştur. Bunu çalıştır.',
