@@ -80,7 +80,11 @@ export interface ReviewerModelInput {
   readonly endpointKind: EndpointKind | undefined;
   readonly reviewedRoute?: boolean;
   /** Available only for the exact pinned session connection. */
-  readonly boundSession?: { readonly efforts: readonly ReasoningEffort[] };
+  readonly boundSession?: {
+    readonly efforts: readonly ReasoningEffort[];
+    /** A reviewed model can reason even when it exposes no effort control. */
+    readonly reasoning?: boolean;
+  };
   /** Whether the provider has a usable key (a boolean, never the key). */
   readonly hasKey: (provider: LlmProviderId) => boolean;
   /** The catalog lookup; the shipped catalog by default. */
@@ -92,6 +96,7 @@ export interface ReviewerModelInput {
 export type ReviewerModelUnavailableReason =
   | ReviewerUnavailableReason
   | 'route_unqualified'
+  | 'connection_pending'
   | 'connection_changed';
 
 export type ReviewerModelResult =
@@ -141,7 +146,12 @@ export function validateReviewerModel(input: ReviewerModelInput): ReviewerModelR
     const effort = REASONING_EFFORTS.find((tier) => tiers.includes(tier));
     const request = reviewerRequestParams({
       acceptsTemperature: false,
-      reasoning: effort === 'off' ? 'can_disable' : effort === undefined ? 'none' : 'required',
+      reasoning:
+        effort === 'off'
+          ? 'can_disable'
+          : effort !== undefined || input.boundSession.reasoning === true
+            ? 'required'
+            : 'none',
       session: effort === undefined ? {} : { effort },
     });
     if (!request.ok) return unavailable(request.reason);
@@ -216,6 +226,7 @@ export function isLargeReviewerModel(
 /** One closed phrase per reason, for `/doctor` and `/permissions`. Fixed text: no model, repository or provider word reaches it. */
 export const REVIEWER_UNAVAILABLE_TEXT: Readonly<Record<ReviewerModelUnavailableReason, string>> = {
   model_unknown: 'its model is not in the catalog',
+  connection_pending: 'waiting for the first chat request to verify the selected account',
   connection_changed:
     'the connection changed or could not be verified. Reconnect in /models. You decide each eligible stop',
   route_unqualified:

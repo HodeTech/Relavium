@@ -58,6 +58,7 @@ type PublishedTariff = {
 export interface PublishedModelRoster {
   readonly packaged?: true;
   readonly unavailable?: true;
+  readonly nativeDefinitions?: readonly ProviderDefinitionV1[];
   readonly permitsNative?: (provider: string, model: string) => boolean;
   readonly permitsSupplement?: (provider: string, route: string, model: string) => boolean;
   readonly hasToolQualification?: (deployment: string) => boolean;
@@ -82,6 +83,7 @@ function publishedRoster(
   return {
     ...(hasToolQualification === undefined ? {} : { hasToolQualification }),
     permitsNative: (provider, model) =>
+      !revoked.has('provider:' + provider) &&
       !revoked.has('route:' + provider + '/default') &&
       !revoked.has('model:' + catalogDeploymentId(provider, 'default', model)),
     recipients: [...packaged, ...source, ...activeProviders],
@@ -157,6 +159,9 @@ export function readPublishedModelRoster(
       if (trust.executionBlocked) return { ...roster, unavailable: true };
       return {
         ...roster,
+        // A setup-only generation cannot replace the native inventory. The
+        // verified withdrawals still apply to both default and named routes.
+        nativeDefinitions: publishedRoster(packaged, packaged, trust.revocations).definitions,
         permitsSupplement: (provider, route, model) => !isWithdrawn(trust, provider, route, model),
       };
     }
@@ -342,7 +347,7 @@ export function projectPublishedBuiltInModels(
 
   const entries: ModelPickerEntry[] = [];
   let collapsePins = false;
-  for (const definition of input.roster.definitions) {
+  for (const definition of input.roster.nativeDefinitions ?? input.roster.definitions) {
     const provider = definition.id;
     if (!isBuiltInLlmProviderId(provider)) continue;
     const keyed = input.keyedProviders?.has(provider) ?? true;

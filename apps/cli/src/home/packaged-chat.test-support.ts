@@ -7,6 +7,8 @@ import { globalConfigDir } from '../config/paths.js';
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { openSessionStore, type OpenedSessionStore } from '../history/session-open.js';
+import * as registry from '../providers/draft-registry.js';
+import * as custody from '../providers/provider-key-claim.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import * as osKeychain from '../secrets/os-keychain.js';
@@ -25,6 +27,7 @@ export async function withPackagedChat(
     rotateKey: () => Promise<void>;
     replaceKeyExternally: () => void;
   }) => void | Promise<void>,
+  simulateCustody = process.platform === 'win32',
 ): Promise<void> {
   await preparePermissionState();
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-packaged-controls-')));
@@ -32,6 +35,25 @@ export async function withPackagedChat(
   const opened = openSessionStore(home);
   const signal = new AbortController().signal;
   const keys = new Map<string, string>();
+  // Windows lacks a qualified portable key lock. Emulate only that OS
+  // boundary for the fixture directory. Keep the real DB approval, binding,
+  // rotation, route checks and transport. This does not qualify Windows custody.
+  const storage = simulateCustody
+    ? vi.spyOn(registry, 'hasSupportedKeyStorage').mockImplementation((dir) => dir === directory)
+    : undefined;
+  const claim = simulateCustody
+    ? vi.spyOn(custody, 'claimProviderKeys').mockImplementation((dir, _, current) => {
+        if (dir !== directory || !current()) return { kind: 'unavailable' };
+        let held = true;
+        return {
+          kind: 'held',
+          verify: () => held && current(),
+          close: () => {
+            held = false;
+          },
+        };
+      })
+    : undefined;
   const keychain = vi.spyOn(osKeychain, 'createOsKeychainStore').mockReturnValue({
     get: (account) => keys.get(account) ?? null,
     set: (account, value) => void keys.set(account, value),
@@ -99,6 +121,8 @@ export async function withPackagedChat(
     });
   } finally {
     keychain.mockRestore();
+    claim?.mockRestore();
+    storage?.mockRestore();
     opened.close();
     rmSync(home, { recursive: true, force: true });
   }

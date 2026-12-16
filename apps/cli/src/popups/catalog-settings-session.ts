@@ -142,7 +142,7 @@ export function openCatalogSettings(
             {
               kind: 'error',
               what: 'Catalog operation could not finish.',
-              next: 'Check local storage and retry.',
+              next: 'Check local storage, then reopen Catalog in /settings.',
             },
             [],
             false,

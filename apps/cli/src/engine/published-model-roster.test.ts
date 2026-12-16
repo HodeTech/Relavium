@@ -147,6 +147,23 @@ describe('catalog-backed execution qualification', () => {
     expect(permitsPublishedRouteModel(roster([model]), provider, 'default', model.id)).toBe(true);
   });
 
+  it.each([
+    'vision',
+    'tools',
+    'reasoning',
+    'parallel_tools',
+    'structured_output',
+    'prompt_cache',
+    'audio_input',
+  ])('holds previous approvals when a publication now explicitly denies %s', (flag) => {
+    const narrowed = { ...model, capabilities: { streaming: true, [flag]: false } };
+    const current = roster([narrowed]);
+    expect(permitsPublishedRouteModel(current, provider, 'default', model.id)).toBe(false);
+    expect(
+      permitsPublishedRouteModel(current, { ...provider, models: [narrowed] }, 'default', model.id),
+    ).toBe(true);
+  });
+
   it('preserves separately registered manual and local connections', () => {
     expect(
       permitsPublishedRouteModel(

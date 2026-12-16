@@ -1,4 +1,5 @@
 import { createElement } from 'react';
+import { Box } from 'ink';
 import { cleanup, render } from 'ink-testing-library';
 import type { DelegationSnapshot } from '@relavium/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -29,6 +30,34 @@ const worker = (overrides: Partial<DelegationSnapshot> = {}): DelegationSnapshot
 });
 
 describe('the delegated-agents dock', () => {
+  it('keeps the cost qualification on the worker row at 80 columns', () => {
+    const task = 'Review a long task '.repeat(30);
+    const workers = [
+      worker({ id: 'partial', costComplete: false, task }),
+      worker({ id: 'legacy', costMicrocents: 0, task }),
+      worker({ id: 'complete', costComplete: true, task }),
+    ];
+    const view = render(
+      createElement(
+        Box,
+        { width: 80 },
+        createElement(AgentsPanel, {
+          workers,
+          state: { open: true, selected: 0 },
+          nowMs: 1,
+          color: false,
+        }),
+      ),
+    );
+    const lines = view.lastFrame()?.split('\n');
+    expect(lines).toHaveLength(agentsPanelHeight({ open: true, selected: 0 }, workers.length));
+    expect(lines?.[1]).toContain('$0.1200 known · total unverified');
+    expect(lines?.[2]).toContain('Cost unverified');
+    expect(lines?.[2]).not.toContain('$0.0000');
+    expect(lines?.[3]).toContain('$0.1200');
+    expect(lines?.[3]).not.toContain('unverified');
+  });
+
   it('keeps live workers and only the most recent settled ones', () => {
     const now = 100_000;
     const visible = visibleAgents(

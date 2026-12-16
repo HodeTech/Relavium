@@ -1,4 +1,5 @@
 import type { NativeCreditSpending } from '@relavium/db';
+import type { DelegationSnapshot } from '@relavium/shared';
 import { sanitizeUntrustedInline } from './sanitize.js';
 /**
  * One notation for money, time, identifiers and paths ([ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §8,
@@ -79,6 +80,22 @@ export function formatUsd(microcents: number): string {
   // Rounding up from .99995 carries into the dollars (a tick count of 10^4 is one whole dollar).
   const carry = ticks === 10 ** DISPLAY_DIGITS;
   return `$${carry ? whole + 1 : whole}.${String(carry ? 0 : ticks).padStart(DISPLAY_DIGITS, '0')}`;
+}
+
+/** Only a complete worker receipt establishes a total. Keep the qualification
+ * separate so a list can protect it when clipping the task. */
+export function formatWorkerCost(
+  worker: Pick<DelegationSnapshot, 'costMicrocents' | 'costComplete'>,
+) {
+  const amount = formatUsd(worker.costMicrocents);
+  if (worker.costComplete === true) return { full: amount, tag: undefined, subtotal: undefined };
+  if (worker.costMicrocents === 0) {
+    const tag = 'Cost unverified';
+    return { full: tag, tag, subtotal: undefined };
+  }
+  const subtotal = amount + ' known';
+  const tag = 'total unverified';
+  return { full: subtotal + ' · ' + tag, tag, subtotal };
 }
 
 /**

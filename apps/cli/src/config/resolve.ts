@@ -410,11 +410,15 @@ export function describeChatLimit(
 }
 
 /**
- * Forward operator controls to a new chat driver, including a value removed since the process started.
+ * Refresh operator controls independently of the model choice. The caller
+ * can retain a preflighted selection, including an absent deployment.
  */
-export function chatDriverPreferenceFields(chat: ResolvedChatConfig) {
+export function chatDriverPreferenceFields(chat: ResolvedChatConfig, selection = chat) {
   return {
-    defaultDeployment: chat.defaultDeployment,
+    defaultModel: selection.defaultModel,
+    defaultProvider: selection.defaultProvider,
+    defaultDeployment: selection.defaultDeployment,
+    defaultModelSource: selection.defaultModelSource,
     maxCostMicrocents: chat.maxCostMicrocents,
     strictCostCap: chat.strictCostCap,
     onExceed: chat.onExceed,

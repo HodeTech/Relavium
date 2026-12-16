@@ -327,7 +327,10 @@ function launchNote(source: DelegationSource, omitted: readonly string[]): strin
   const detail = summary + ' Omitted ' + omitted.join(', ') + '.';
   return detail.length <= DELEGATION_NOTE_MAX_CHARS
     ? detail
-    : summary + ' Omitted ' + String(omitted.length) + ' tools.';
+    : summary +
+        ' Omitted ' +
+        String(omitted.length) +
+        (omitted.length === 1 ? ' tool.' : ' tools.');
 }
 
 /** A grandchild result delivered to the worker that owns it, labelled as data. */

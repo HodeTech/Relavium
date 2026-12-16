@@ -1,10 +1,5 @@
 import { independentRecipient } from '../providers/catalog-route-scope.js';
-import {
-  createSignedCatalogTrustReader,
-  createProviderObservationStore,
-  type Db,
-  type ProviderObservationKey,
-} from '@relavium/db';
+import { createProviderObservationStore, type Db, type ProviderObservationKey } from '@relavium/db';
 import {
   evaluateModelOperation,
   registrationScope,
@@ -105,8 +100,7 @@ function projectReviewed(
   ]);
   // Signed generations may have time-dependent proof or price boundaries.
   // Always reevaluate them. The packaged release has immutable records.
-  const signedHead = createSignedCatalogTrustReader(db).head('stable');
-  const reusable = cache !== undefined && signedHead === undefined;
+  const reusable = cache !== undefined && catalog?.packaged === true && !catalog.unavailable;
   const prior =
     reusable && cache.snapshot?.revision === revision && cache.snapshot.readAt <= now
       ? cache.snapshot
@@ -180,7 +174,7 @@ function projectReviewed(
       const ordinary =
         inventory !== undefined &&
         approval?.authority.kind === 'interactive' &&
-        (signedHead === undefined ||
+        (catalog?.packaged === true ||
           (catalog !== undefined && scope === 'local' && draft.origin === 'operator'));
       const current =
         route === undefined

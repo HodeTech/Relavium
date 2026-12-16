@@ -4,7 +4,7 @@ import {
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
 
-import { isBundledSetup } from '../engine/signed-catalog/setup-proposals.js';
+import { bundledFeatures, isBundledSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import { previewProviderRoute } from './route-preview.js';
 
@@ -12,7 +12,13 @@ type Model = NonNullable<ProviderDefinitionV1['models']>[number];
 
 /** A newly narrower catalog limit must not be bypassed by an older approved declaration. */
 export function catalogRequiresModelReview(published: Model, declared: Model | undefined): boolean {
+  // A signed denial also supersedes an unspecified flag that previously
+  // inherited a packaged interactive feature.
+  const approved = new Map(Object.entries(declared?.capabilities ?? {}));
   return (
+    Object.entries(published.capabilities ?? {}).some(
+      ([name, value]) => value === false && approved.get(name) !== false,
+    ) ||
     (published.kind === 'chat' && declared?.kind !== 'chat') ||
     (published.capabilities?.streaming === true && declared?.capabilities?.streaming !== true) ||
     (published.limits?.context_tokens !== undefined &&
@@ -60,6 +66,8 @@ export function permitsCatalogDeployment(
   const matches = ({ id, route: declared = 'default' }: Model) =>
     id === model && declared === route;
   const current = published.models?.find(matches);
+  if (packagedChat(published) && bundledFeatures(published.id, route, model)?.streaming === false)
+    return false;
   const local = saved.models?.find(matches);
   const qualified = (entry: Model | undefined): entry is Model =>
     entry?.kind === 'chat' &&

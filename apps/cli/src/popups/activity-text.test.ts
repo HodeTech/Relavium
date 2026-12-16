@@ -1,11 +1,11 @@
 import type { DelegationSnapshot, DelegationTranscriptEntry } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
+import { formatWorkerCost } from '../render/notation.js';
 
 import {
   ACTIVITY_TEXT_WIDTH,
   inlineWorkflowReportLines,
   workerChatLines,
-  workerCost,
   workerReportLines,
 } from './activity-text.js';
 
@@ -90,11 +90,11 @@ describe('activity text', () => {
 
   it('distinguishes confirmed zero from missing prices, partial amounts and legacy snapshots', () => {
     const { costComplete, ...legacy } = worker;
-    expect(workerCost({ ...legacy, costMicrocents: 0, costComplete })).toBe('$0.0000');
-    expect(workerCost({ ...legacy, costMicrocents: 0 })).toBe('Cost unverified');
-    expect(workerCost({ ...legacy, costMicrocents: 100_000_000, costComplete: false })).toBe(
-      '$1.0000 known · total unverified',
-    );
+    expect(formatWorkerCost({ ...legacy, costMicrocents: 0, costComplete }).full).toBe('$0.0000');
+    expect(formatWorkerCost({ ...legacy, costMicrocents: 0 }).full).toBe('Cost unverified');
+    expect(
+      formatWorkerCost({ ...legacy, costMicrocents: 100_000_000, costComplete: false }).full,
+    ).toBe('$1.0000 known · total unverified');
     const lines = workerReportLines(
       { ...worker, costMicrocents: 0, costComplete: false },
       'done',

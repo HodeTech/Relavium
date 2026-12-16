@@ -1426,7 +1426,9 @@ export function withContent(
         !filterListRows(content.rows, state.filter).some((row) => row.id === initialRow);
       const next = {
         ...state,
-        ...(state.editedWhileLoading ? { editedWhileLoading: false } : {}),
+        ...(state.editedWhileLoading && content.kind !== 'loading'
+          ? { editedWhileLoading: false }
+          : {}),
         ...(reveal ? { filter: '' } : {}),
         content,
         unpinnedContent: content === refreshed ? undefined : refreshed,

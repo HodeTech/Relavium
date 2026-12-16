@@ -86,6 +86,28 @@ describe('a model that can be the reviewer', () => {
 });
 
 describe('operator-selected connections (ADR-0230)', () => {
+  it.each([true, false])(
+    'keeps reasoning support separate from the presence of effort controls (reasoning=%s)',
+    (reasoning) => {
+      expect(
+        validateReviewerModel(
+          input({
+            session: { provider: 'custom-fixture', model: 'small' },
+            endpointKind: 'custom',
+            reviewedRoute: true,
+            boundSession: { efforts: [], reasoning },
+          }),
+        ),
+      ).toEqual({
+        ok: true,
+        provider: 'custom-fixture',
+        model: 'small',
+        nonNative: true,
+        request: { maxOutputTokens: reasoning ? 512 : 64 },
+      });
+    },
+  );
+
   it.each(['meta', 'evren', 'xai', 'subq', 'openrouter', 'local-provider'])(
     'uses only the bound model on %s without inheriting a vendor price or temperature',
     (provider) => {

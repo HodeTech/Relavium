@@ -744,7 +744,7 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
-it.skipIf(process.platform === 'win32').each([
+it.each([
   ['evren', 'glm-5.3', ['off', 'low', 'medium', 'high', 'max']],
   ['subq', 'subq-savant-1.4', ['low', 'high', 'max']],
   ['meta', 'muse-spark-1.3', ['low', 'medium', 'high', 'max']],
@@ -823,7 +823,7 @@ it.skipIf(process.platform === 'win32').each([
           ...(budget === undefined ? {} : { sessionUsdMaximum: budget }),
         });
       expect(quote()).toMatchObject({ unit: 'UNPRICED', providerManaged: true });
-      expect(() => quote(1)).toThrow();
+      expect(() => quote(1)).toThrow('Review the price and token limits');
       // A quote alone never exercises the final admission of a worker attempt.
       const connectionId = chatConnectionId(adapter);
       if (!connectionId) throw new Error('Missing retained chat connection');
@@ -871,9 +871,15 @@ it.skipIf(process.platform === 'win32').each([
           expect(open(scope, tools).finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
         }
       }
-      expect(() => open({ ...delegated, sessionUsdMaximum: 1 })).toThrow();
-      expect(() => open({ ...delegated, requiresVerifiedPricing: true })).toThrow();
-      expect(() => open({ ...delegated, creditCaps: [] })).toThrow();
+      expect(() => open({ ...delegated, sessionUsdMaximum: 1 })).toThrow(
+        'Review the price and token limits',
+      );
+      expect(() => open({ ...delegated, requiresVerifiedPricing: true })).toThrow(
+        'Review the price and token limits',
+      );
+      expect(() => open({ ...delegated, creditCaps: [] })).toThrow(
+        'Review the price and token limits',
+      );
       if (provider === 'evren') {
         // GLM has complete token bounds. Only its tools rely on interactive evidence.
         const other = {
@@ -882,6 +888,9 @@ it.skipIf(process.platform === 'win32').each([
         };
         expect(open(other, false).finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
         expect(() => open(other)).toThrow('selected model and connection');
+        const fallback = { ...owner, rootChatDeployment: other.rootChatDeployment };
+        expect(() => open(fallback)).toThrow('selected model and connection');
+        expect(open(fallback, false).finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
       }
       if (provider === 'subq') {
         // Equivalent selections can come from saved JSON in another key order.
@@ -898,7 +907,8 @@ it.skipIf(process.platform === 'win32').each([
           reviewedRoutes: { home, cwd: home },
         }).resolveProvider(provider, model, selected);
         if (!replacement) throw new Error('Missing replacement connection');
-        expect(replacement.attemptBinding).toBe(adapter.attemptBinding);
+        // Equal registry revisions cannot attest the new adapter's unsampled account.
+        expect(replacement.attemptBinding).not.toBe(adapter.attemptBinding);
         const replacementId = chatConnectionId(replacement);
         if (!replacementId) throw new Error('Missing replacement ID');
         expect(() =>

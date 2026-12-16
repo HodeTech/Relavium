@@ -60,7 +60,12 @@ export type ReviewerControlInput = {
     Partial<
       Pick<
         BuiltChatSession,
-        'context' | 'reviewerConnectionCurrent' | 'boundEffortTiers' | 'delegatedUsage'
+        | 'context'
+        | 'reviewerConnectionCurrent'
+        | 'reviewerPricingCurrent'
+        | 'boundEffortTiers'
+        | 'boundReasoning'
+        | 'delegatedUsage'
       >
     >;
   readonly store: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot' | 'notice'>;
@@ -85,10 +90,12 @@ function liveModel(
 ): ReviewerModelResult {
   if (!model.ok) return model;
   try {
+    if (built.reviewerPricingCurrent?.() === false) return { ok: false, reason: 'unpriced' };
     const status = built.reviewerConnectionCurrent?.();
     if (status === true) return model;
     if (status === 'pending') {
-      onPending?.();
+      if (!onPending) return { ok: false, reason: 'connection_pending' };
+      onPending();
       return model;
     }
   } catch {
@@ -99,6 +106,7 @@ function liveModel(
 function reviewerModelOf(built: ReviewerBuilt): {
   readonly settings: ReviewerSettings;
   readonly model: ReviewerModelResult;
+  readonly localCheckOnly: boolean;
 } {
   const settings = built.reviewer ?? resolveReviewerSettings(undefined);
   let endpointKind;
@@ -123,12 +131,23 @@ function reviewerModelOf(built: ReviewerBuilt): {
     session: { provider: built.agent.provider, model: built.agent.model },
     endpointKind,
     reviewedRoute: deployment !== undefined,
-    ...(pinned ? { boundSession: { efforts: built.boundEffortTiers ?? [] } } : {}),
+    ...(pinned
+      ? {
+          boundSession: {
+            efforts: built.boundEffortTiers ?? [],
+            reasoning: built.boundReasoning === true,
+          },
+        }
+      : {}),
     // A host that did not record where the model came from cannot show it was the operator's: the reviewer stays unavailable.
     origin: built.modelOrigin ?? 'repository',
     hasKey: built.providerHasKey ?? ((): boolean => false),
   });
-  return { settings, model };
+  return {
+    settings,
+    model,
+    localCheckOnly: endpointKind !== 'official' || !isBuiltInLlmProviderId(built.agent.provider),
+  };
 }
 
 let promptHash: string | undefined;
@@ -163,6 +182,7 @@ function factsOf(
   settings: ReviewerSettings,
   model: ReviewerModelResult,
   state: ReviewerState,
+  localCheckOnly: boolean,
 ): ReviewerFacts | undefined {
   if (settings.mode === 'off') return undefined;
   const native = model.ok && model.nonNative !== true;
@@ -179,7 +199,7 @@ function factsOf(
     capReached: state.capReached(settings.maxCalls),
     large: native && isLargeReviewerModel(model.model),
     checked: native && isChecked(model),
-    localCheckOnly: !isBuiltInLlmProviderId(built.agent.provider),
+    localCheckOnly,
     tally: state.tally(),
   };
 }
@@ -192,13 +212,13 @@ export function reviewerFactsOf(
   built: ReviewerBuilt,
   state: ReviewerState,
 ): ReviewerFacts | undefined {
-  const { settings, model } = reviewerModelOf(built);
-  return factsOf(built, settings, liveModel(built, model), state);
+  const { settings, model, localCheckOnly } = reviewerModelOf(built);
+  return factsOf(built, settings, liveModel(built, model), state, localCheckOnly);
 }
 
 export function createReviewerControl(input: ReviewerControlInput): ReviewerControl {
   const { built, store } = input;
-  const { settings, model } = reviewerModelOf(built);
+  const { settings, model, localCheckOnly } = reviewerModelOf(built);
   const state = store.reviewerState;
   const currentModel = () => liveModel(built, model);
   const port =
@@ -252,6 +272,6 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
       if (input.interactive && state.announceStart(!current.ok))
         store.notice(startNoticeOf(settings, current));
     },
-    facts: () => factsOf(built, settings, currentModel(), state),
+    facts: () => factsOf(built, settings, currentModel(), state, localCheckOnly),
   };
 }

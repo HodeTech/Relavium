@@ -229,9 +229,10 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     token: string,
     blocks: readonly string[],
     external: AbortSignalLike | undefined,
-  ): Call | undefined => {
+  ): Call | 'not_ready' | 'busy' => {
     const model = host.model();
-    if (!model.ok || !state.beginCall()) return undefined;
+    if (!model.ok) return 'not_ready';
+    if (!state.beginCall()) return 'busy';
     const controller = new AbortController();
     const deadline = performance.now() + settings.timeoutMs;
     let timedOut = false;
@@ -271,7 +272,9 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
             // A verdict that arrives after the timeout or the cancellation counts for nothing.
             if (timedOut) return { kind: 'timeout' };
             if (controller.signal.aborted) return { kind: 'cancelled' };
-            if (!host.model().ok) return { kind: 'error' };
+            const current = host.model();
+            if (!current.ok || current.model !== model.model || current.provider !== model.provider)
+              return { kind: 'error' };
             const read = readReviewerResponse(
               { stopReason: result.stopReason, content: result.content },
               token,
@@ -313,7 +316,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     if (frame === undefined) return { kind: 'skip', reason: 'not_ready' };
     const shown = state.window();
     const call = start(frame.message, frame.token, frame.blocks, signal);
-    if (call === undefined) return { kind: 'skip', reason: 'busy' };
+    if (typeof call === 'string') return { kind: 'skip', reason: call };
     let end: CallEnd;
     try {
       end = await awaitEnd(call, signal);
@@ -384,7 +387,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     const frame = frameFor(question, decision.stop);
     if (frame === undefined) return undefined;
     const call = start(frame.message, frame.token, frame.blocks, signal);
-    if (call === undefined) return undefined;
+    if (typeof call === 'string') return undefined;
     let cancelled = false;
     let seen: 'shadow_approve' | 'shadow_abstain' | undefined;
     const turnNumber = state.turnNumber;

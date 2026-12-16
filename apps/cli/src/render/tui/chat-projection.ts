@@ -300,11 +300,28 @@ export function errorRecoveryHint(
     return 'The provider may have processed the request. Check its request history if available before sending again.';
   if (code === 'tool_failed' && context?.exhaustedWeb)
     return 'Review completed calls in /details before continuing. Repeating the request could repeat an action.';
+  const check = 'Check the target before continuing. Repeating the request could repeat an action.';
+  if (code === 'validation' && message !== undefined) {
+    const rejection = providerRequestNotice(message);
+    if (rejection !== undefined) {
+      const action =
+        rejection === providerRequestNotice(413)
+          ? 'Shorten the message or start a fresh chat with less context.'
+          : rejection === providerRequestNotice(409)
+            ? 'Check the provider’s request history for a conflicting operation.'
+            : rejection === providerRequestNotice(422)
+              ? 'Check the selected model’s supported request fields and effort in /models.'
+              : 'Check the selected model and available tools in /models.';
+      return context?.toolsRan ? action + ' ' + check : action;
+    }
+  }
   if (context?.toolsRan) {
-    const check =
-      'Check the target before continuing. Repeating the request could repeat an action.';
     if (code === 'provider_auth')
-      return 'Check the provider key in /providers on the Home or unlock the OS keychain. ' + check;
+      return (
+        (message === PROVIDER_KEY_REJECTED
+          ? 'Update the API key in Providers on the Home, then reconnect the model. '
+          : 'Check the key in Providers on the Home or unlock the OS keychain. ') + check
+      );
     if (code === 'content_filter') return 'The provider blocked the content. ' + check;
     if (code === 'tool_failed' || code === 'internal')
       return 'The turn stopped after a tool call. ' + check;

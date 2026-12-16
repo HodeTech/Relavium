@@ -11,6 +11,7 @@ import type { DelegationSnapshot } from '@relavium/shared';
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 
 import { boundAgentView } from '../chat/bound-agent-view.js';
+import { popupBody } from './frame-model.js';
 import { openReportPopup } from './report-session.js';
 import type { ReportKind, ReportsPort } from './report-port.js';
 import {
@@ -32,10 +33,10 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
       agentId: 'reviewer',
       source: 'catalog' as const,
       status: 'completed' as const,
-      task: 'Review the diff',
+      task: 'Review the diff '.repeat(30),
       startedAt: 1,
       elapsedMs: 4_000,
-      costMicrocents: 12,
+      costMicrocents: 12_000_000,
       tokens: { input: 10, output: 4 },
       pendingMessages: 0,
       resultAvailable: true,
@@ -62,6 +63,16 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     if (content.kind !== 'list') return;
     expect(content.rows.map((row) => row.id)).toContain('delegate:work-1');
     expect(content.rows.map((row) => row.id)).toContain('close');
+    for (const innerWidth of [66, 74]) {
+      const body = popupBody(
+        content,
+        { selected: 1, offset: 0 },
+        { bodyRows: 8, listRows: 8, innerWidth },
+      );
+      const row = body.lines.find(({ text }) => text.includes('PR reviewer'));
+      expect(row?.text).toContain('$0.1200 known');
+      expect(row?.text).toContain('total unverified');
+    }
   });
 
   it('labels a restored worker as earlier work and keeps its result read-only', async () => {

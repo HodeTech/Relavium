@@ -66,6 +66,7 @@ import {
 } from './catalog-route-scope.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
+import { needsInteractiveJson } from './catalog-chat-controls.js';
 import { packagedChat, permitsCatalogDeployment } from './catalog-model-qualification.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import {
@@ -244,6 +245,7 @@ export function createGovernedRouteAdapter(
             true,
             catalogProfile,
             uptimeMs,
+            runtime.facts !== undefined,
           )
         )
           throw new ProviderRouteAdmissionError('route_withdrawn');
@@ -282,7 +284,8 @@ export function createGovernedRouteAdapter(
     const chatOnly =
       media ||
       (runtime.facts &&
-        (request.responseFormat?.type === 'json' ||
+        ((request.responseFormat?.type === 'json' &&
+          needsInteractiveJson(declaredModel, profile)) ||
           (request.reasoningEffort !== undefined && profile.compat.reasoning_control === 'omit') ||
           (request.toolChoice !== undefined &&
             request.toolChoice !== 'auto' &&
@@ -315,7 +318,7 @@ export function createGovernedRouteAdapter(
           );
         return;
       }
-      if (owner.inlineSessionId === undefined) return;
+      if (owner.inlineSessionId === undefined && owner.rootChatDeployment === undefined) return;
       // The root ledger also pays for other workers and fallbacks. Only the
       // exact deployment selected in the chat inherits interactive support.
       const root = owner.rootChatDeployment;
@@ -361,6 +364,7 @@ export function createGovernedRouteAdapter(
           preparedOnly,
           catalogProfile,
           uptimeMs,
+          runtime.facts !== undefined,
         ),
       );
     if (current === undefined && unpriced && grant !== undefined) {
@@ -612,6 +616,8 @@ export function createGovernedRouteAdapter(
                 provider,
                 kind: 'bad_request',
                 code: 'route_session_usd_cap',
+                // Only this local reservation has the one-shot owner object.
+                cause: owner,
                 message:
                   'The conversation has reached its USD allowance. Review /cost before sending again.',
               }),
@@ -622,6 +628,7 @@ export function createGovernedRouteAdapter(
                 provider,
                 kind: 'bad_request',
                 code: 'route_credit_cap',
+                cause: owner,
                 message:
                   'The selected provider account or workflow has used its native credit allowance.',
               }),
@@ -674,8 +681,10 @@ export function createGovernedRouteAdapter(
       },
     };
   };
-  // The same target may be reapproved with different controls, economics
-  // or grants. A retained plan must not acquire the replacement authority.
+  // An external key replacement leaves every registry revision unchanged.
+  // A new keyed adapter owns a new credential witness, first sampled after
+  // DNS. A retained plan must never silently acquire that new account.
+  const connectionId = randomUUID();
   const attemptBinding = JSON.stringify([
     connection.providerUuid,
     connection.lifecycleRevision,
@@ -685,8 +694,8 @@ export function createGovernedRouteAdapter(
     connection.approvalRevision,
     connection.credentialSource,
     connection.keyBindingRevision,
+    ...(connection.credentialSource === 'none' ? [] : [connectionId]),
   ]);
-  const connectionId = randomUUID();
   const adapter = protectScopedProvider(
     raw,
     prepare,
@@ -717,6 +726,7 @@ export function createGovernedRouteAdapter(
                 false,
                 catalogProfile,
                 uptimeMs,
+                runtime.facts !== undefined,
               ),
           )
         )
@@ -820,6 +830,7 @@ function blocksCatalogDependentRoute(
   model: string,
   scope: ReturnType<typeof pricingScope>,
   now: number,
+  interactive?: boolean,
 ): boolean {
   if (scope.kind === 'private') return false;
   const { authority } = scope;
@@ -845,6 +856,9 @@ function blocksCatalogDependentRoute(
     ) === true;
   if (authority?.executionBlocked === true && (authority.unknownProviderScope || dependent))
     return true;
+  // A retained adapter using the local capability overlay must still match
+  // the verified packaged definition, even for a tool-free request.
+  if (interactive && !packagedChat(published)) return true;
   // A probe has separately bounded spending and can collect missing conformance.
   // New sends through an already resolved adapter still need current qualification.
   return (
@@ -856,7 +870,13 @@ function blocksCatalogDependentRoute(
       route,
       model,
       now,
-      packagedChat(published),
+      // Pricing also projects Home choices without creating an adapter.
+      // Execution always supplies its own explicit qualification scope.
+      interactive ??
+        (connection.catalogManaged === true &&
+          connection.credentialSource === 'keychain' &&
+          connection.policyAuthority === undefined &&
+          packagedChat(published)),
     )
   );
 }
@@ -870,6 +890,7 @@ function signedCatalogBlocksRoute(
   preparedOnly = false,
   profile = catalogChannelProfile('stable'),
   uptimeMs: (() => number) | null = catalogUptimeMs,
+  interactive = false,
 ): boolean {
   const authority = pricingScope(
     connection,
@@ -881,7 +902,7 @@ function signedCatalogBlocksRoute(
     profile,
     uptimeMs,
   );
-  return blocksCatalogDependentRoute(connection, model, authority, now);
+  return blocksCatalogDependentRoute(connection, model, authority, now, interactive);
 }
 
 function effectiveRoutePrice(

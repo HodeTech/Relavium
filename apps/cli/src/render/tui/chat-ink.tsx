@@ -501,6 +501,7 @@ interface ChatViewProps {
   readonly mode: ChatMode;
   /** The active reasoning-effort tier (ADR-0066) — shown on the status line (parity with `mode`) so the tier is never a
    *  hidden state; absent ⇒ not shown (a non-reasoning model / no tier). */
+  readonly effortTiers?: readonly ReasoningEffort[] | undefined;
   readonly reasoningEffort?: ReasoningEffort | undefined;
   /**
    * Which host draws this chat ([ADR-0146](../../../../../docs/decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md)
@@ -950,6 +951,7 @@ interface PromptBlockProps {
   readonly color: boolean;
   readonly host: ChatHost;
   readonly mode: ChatMode;
+  readonly effortTiers?: readonly ReasoningEffort[] | undefined;
   readonly reasoningEffort: ReasoningEffort | undefined;
   readonly provider: string | undefined;
   /** The chat's grid: the content column the editor and the rule are laid for, and the terminal width the status line is fitted to. */
@@ -1086,12 +1088,25 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
       withGlyphForm(!color, () =>
         chatStatusLine(
           props.state,
-          { mode: props.mode, reasoningEffort: props.reasoningEffort, provider: props.provider },
+          {
+            mode: props.mode,
+            reasoningEffort: props.reasoningEffort,
+            effortTiers: props.effortTiers,
+            provider: props.provider,
+          },
           grid.columns,
           grid.margin,
         ),
       ),
-    [color, grid, props.state, props.mode, props.reasoningEffort, props.provider],
+    [
+      color,
+      grid,
+      props.state,
+      props.mode,
+      props.reasoningEffort,
+      props.effortTiers,
+      props.provider,
+    ],
   );
   const showsHint = props.promptShown || props.running;
   return (
@@ -1168,6 +1183,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     running: workRunning,
     mode,
     reasoningEffort,
+    effortTiers,
     reasoningVisible,
     paletteOpen,
   } = props;
@@ -1606,6 +1622,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           host={host}
           mode={mode}
           reasoningEffort={reasoningEffort}
+          effortTiers={effortTiers}
           provider={props.provider}
           grid={chromeGrid}
           running={running}
@@ -2082,6 +2099,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     color,
     mode,
     reasoningEffort,
+    effortTiers,
     reasoningVisible,
     agentsPanel,
     review,
@@ -3744,6 +3762,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             })}
             mode={mode}
             reasoningEffort={reasoningEffort}
+            effortTiers={effortTiers}
             reasoningVisible={reasoningVisible}
             workers={props.delegationHost?.list() ?? []}
             agentsPanel={agentsPanel}

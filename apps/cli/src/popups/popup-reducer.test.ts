@@ -57,7 +57,8 @@ it('preserves a search typed while a saved row is being loaded', () => {
   const frame = openFrame(spec([step({ filter: true })]), 1);
   const loading = withContent(frame, 0, { kind: 'loading', what: 'Servers' });
   const edited = stateOf(press(loading, 'other'));
-  const ready = withContent(edited, 0, {
+  const refreshing = withContent(edited, 0, { kind: 'loading', what: 'Refreshing servers' });
+  const ready = withContent(refreshing, 0, {
     kind: 'list',
     rows: [row('other'), row('new')],
     initialRow: 'new',

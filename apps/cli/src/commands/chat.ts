@@ -1314,7 +1314,7 @@ async function chatCommandBody(
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
-            ...chatDriverPreferenceFields(start.loaded.config.chat),
+            ...chatDriverPreferenceFields(start.loaded.config.chat, config.chat),
             ...(selected === undefined
               ? {}
               : {
@@ -1961,9 +1961,6 @@ async function chatResumeCommandBody(
           chat: {
             ...config.chat,
             ...chatDriverPreferenceFields(start.loaded.config.chat),
-            defaultModel: start.loaded.config.chat.defaultModel,
-            defaultProvider: start.loaded.config.chat.defaultProvider,
-            defaultModelSource: start.loaded.config.chat.defaultModelSource,
             reviewer: start.loaded.config.chat.reviewer,
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
@@ -2631,7 +2628,7 @@ export function createChatModeControl(
   const tiers = built.boundEffortTiers ?? effortTiersFor(built.agent.model, built.agent.provider);
   const seeded = built.session.reasoningEffort;
   const seedAccepted = seeded !== undefined && tiers.includes(seeded);
-  store.setReasoningEffort(seedAccepted ? seeded : undefined);
+  store.setReasoningEffort(seedAccepted ? seeded : undefined, built.boundEffortTiers);
   if (seeded !== undefined && !seedAccepted && built.boundEffortTiers === undefined) {
     // A tier the CURRENT model will not take — and the config keeps a `reasoning_effort` across a model-only
     // default write, so this is the ordinary way to arrive here: set `off` on a model that could disable, switch
@@ -2760,7 +2757,10 @@ export function createChatModeControl(
       // filters — the overlay lists only accepted tiers, `/effort <tier>` refuses the rest — so this is the
       // belt to their braces, and it is the line that used to lie: it asked a boolean that said `true` for
       // `claude-sonnet-4-5` and `false` for models the picker was happily binding tiers on.
-      store.setReasoningEffort(effort !== undefined && tiers.includes(effort) ? effort : undefined);
+      store.setReasoningEffort(
+        effort !== undefined && tiers.includes(effort) ? effort : undefined,
+        built.boundEffortTiers,
+      );
     },
   };
 }
@@ -4908,7 +4908,7 @@ async function buildFreshChatWiring(
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
-        ...chatDriverPreferenceFields(start.loaded.config.chat),
+        ...chatDriverPreferenceFields(start.loaded.config.chat, deps.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,
@@ -5394,7 +5394,7 @@ async function buildReseatWiring(
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
-        ...chatDriverPreferenceFields(start.loaded.config.chat),
+        ...chatDriverPreferenceFields(start.loaded.config.chat, deps.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,

@@ -289,6 +289,22 @@ describe.skipIf(!posix)('time', () => {
     expect(t.state.tally().calls).toBe(0);
   });
 
+  it('reports lost model eligibility between the gate and the call as not ready', async () => {
+    const t = rig(() => Promise.resolve(completed(APPROVE)));
+    const live = t.live({
+      acceptanceCurrent: () => {
+        t.host.modelOk = false;
+        return true;
+      },
+    });
+    expect(await t.port.consult(t.question(), live, undefined)).toEqual({
+      kind: 'skip',
+      reason: 'not_ready',
+    });
+    expect(t.requests).toHaveLength(0);
+    expect(t.state.tally().calls).toBe(0);
+  });
+
   it('a second call while one is in flight is a skip, never two at once', async () => {
     let finish: (() => void) | undefined;
     const t = rig(

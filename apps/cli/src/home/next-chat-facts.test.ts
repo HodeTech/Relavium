@@ -222,3 +222,15 @@ describe('statusDirectory: the working directory as the line names it', () => {
     );
   });
 });
+
+it('uses the reviewed toggle label for the next chat', () => {
+  expect(
+    nextChatFacts({
+      settings: settings({ defaultModel: 'reviewed', reasoningEffort: 'medium' }),
+      effortTiers: ['off', 'medium'],
+      mode: 'ask',
+      hasKey: none,
+      directory: '~/work',
+    }).effort,
+  ).toBe('on');
+});

@@ -4,6 +4,7 @@ import {
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
 
+import { bundledFeatures } from '../engine/signed-catalog/setup-proposals.js';
 import { packagedChat, permitsCatalogDeployment } from './catalog-model-qualification.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import { prepareProviderRouteReview } from './route-preview.js';
@@ -23,6 +24,12 @@ export function catalogModelTools(
 ): boolean | undefined {
   if (declared?.capabilities?.tools === false || model?.capabilities?.tools === false) return false;
   if (published === undefined) return declared?.capabilities?.tools;
+  if (
+    packagedChat(published) &&
+    model &&
+    bundledFeatures(published.id, route, model.id)?.tools === 'unsupported'
+  )
+    return false;
   const attempt =
     interactive &&
     packagedChat(published) &&

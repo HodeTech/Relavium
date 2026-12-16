@@ -8,6 +8,7 @@ import { enqueueDraft } from '../render/tui/type-ahead-queue.js';
 import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 import { createReviewerControl, type ReviewerControlInput } from './reviewer-control.js';
 import type { ReviewerLive, ReviewerQuestion } from './reviewer-port.js';
+import { reviewerDoctorChecks } from './reviewer-surfaces.js';
 
 /**
  * The reviewer as one chat holds it ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
@@ -131,6 +132,15 @@ describe('the port a chat holds', () => {
   });
   it('is there in shadow too', () => {
     expect(control(shadow).control.port?.mode).toBe('shadow');
+  });
+
+  it('describes a built-in provider on a custom endpoint as a local check only', () => {
+    const { control: c } = control(on, { endpointKind: 'custom', current: () => true });
+    expect(c.model.ok).toBe(true);
+    expect(c.facts()?.localCheckOnly).toBe(true);
+    expect(JSON.stringify(reviewerDoctorChecks(c.facts(), true))).toContain(
+      'local connection check only',
+    );
   });
 
   it.each(['custom', 'omitted'] as const)(

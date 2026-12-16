@@ -389,6 +389,19 @@ describe('chat-projection', () => {
       expect(errorRecoveryHint(undefined)).toBeUndefined(); // a successful/aborted turn carries no code
     });
 
+    it.each([
+      ['The provider rejected the request (HTTP 400).', '/models'],
+      ['The provider reported a request conflict (HTTP 409).', 'conflicting operation'],
+      ['The provider rejected the request size (HTTP 413).', 'Shorten'],
+      ['The provider could not process the request fields (HTTP 422).', 'fields'],
+    ])('offers safe recovery for %s', (message, remedy) => {
+      expect(errorRecoveryHint('validation', message)).toContain(remedy);
+      expect(errorRecoveryHint('validation', message + ' PRIVATE')).toBeUndefined();
+      expect(errorRecoveryHint('validation', message, { toolsRan: true })).toContain(
+        'repeat an action',
+      );
+    });
+
     it('names the Home’s /providers for a rejected key and no shell command in any hint (ADR-0146 §6)', () => {
       expect(errorRecoveryHint('provider_auth')).toContain(
         'fix the key from the Home (/providers)',

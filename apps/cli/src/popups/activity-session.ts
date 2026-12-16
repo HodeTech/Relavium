@@ -3,7 +3,7 @@ import type { StatusGlyphRole } from '../render/tui/glyphs.js';
 import type { HostedActivityPort, HostedActivitySelection } from '../home/hosted-activity.js';
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 import { flowText } from '../render/tui/flow-text.js';
-import { formatElapsed, formatUsd } from '../render/notation.js';
+import { formatElapsed, formatUsd, formatWorkerCost } from '../render/notation.js';
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
@@ -14,7 +14,6 @@ import {
   inlineWorkflowReportLines,
   inlineWorkflowStatusWord as inlineStatusWord,
   workerChatLines,
-  workerCost,
   workerReportLines,
   workerSummaryLines,
 } from './activity-text.js';
@@ -78,7 +77,7 @@ function workerDetail(worker: DelegationSnapshot): string {
     statusWord(worker),
     ...(worker.question === undefined ? [] : ['waiting for an answer']),
     formatElapsed(worker.elapsedMs),
-    workerCost(worker),
+    formatWorkerCost(worker).full,
     ...(worker.pendingMessages === 0 ? [] : [`${String(worker.pendingMessages)} queued`]),
   ].join(' · ');
 }
@@ -196,14 +195,17 @@ function openInline(
 }
 
 function agentRow(worker: DelegationSnapshot): PopupListRow {
+  const cost = formatWorkerCost(worker);
+  const task = worker.question ?? worker.task;
   const after =
-    worker.costMicrocents > 0 || worker.costComplete !== true
-      ? `${formatElapsed(worker.elapsedMs)} · ${workerCost(worker)}`
+    worker.costMicrocents > 0 && worker.costComplete === true
+      ? `${formatElapsed(worker.elapsedMs)} · ${cost.full}`
       : formatElapsed(worker.elapsedMs);
   return {
     id: `delegate:${worker.id}`,
     label: worker.name,
-    detail: worker.question ?? worker.task,
+    detail: cost.subtotal === undefined ? task : cost.subtotal + ' · ' + task,
+    tag: cost.tag,
     tail: {
       status: statusRole(worker),
       words: worker.question === undefined ? statusWord(worker) : 'waiting',

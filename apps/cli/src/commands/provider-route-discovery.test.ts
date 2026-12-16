@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { resolveReviewerSettings } from '@relavium/shared';
+import { createReviewerControl } from '../chat/reviewer-control.js';
+import { consultReviewer, reviewerPersistence } from '../chat/reviewer.test-support.js';
+import { createChatStore } from '../render/tui/chat-store.js';
+import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
@@ -1051,7 +1056,7 @@ workflow:
         originalPolicy.replace(
           'expires_at = "2090-01-01T00:00:00Z"',
           `expires_at = "2090-01-01T00:00:00Z"
-credit_cap = { provider = "${provider}", unit = "${creditUnit}", scale = 3, max_minor_units = 9000 }`,
+credit_cap = { provider = "${provider}", unit = "${creditUnit}", scale = 3, max_minor_units = 4352 }`,
         ),
         { mode: 0o600 },
       );
@@ -1102,6 +1107,62 @@ credit_cap = { provider = "${provider}", unit = "${creditUnit}", scale = 3, max_
         const credit = await enter('run', { positionals: [workflowFile], options: {} });
         expect(credit.code, credit.diagnostic).toBe(maximum === 4000 ? 1 : 0);
         expect(requests).toHaveLength(maximum === 4000 ? 10 : 11);
+      }
+      // The workflow spent 11 credits. A second 4,352-credit reservation
+      // no longer fits. Local refusals cannot spend calls or trip the breaker.
+      const reviewerDb = openExistingRegistryWriter(join(directory, 'history.db'));
+      try {
+        const parent = await buildChatSession({
+          cwd: workspace,
+          projectConfigDir: undefined,
+          agentRef: undefined,
+          chat: {
+            ...resolveConfig({}).chat,
+            defaultModel: model,
+            defaultProvider: provider,
+            defaultModelSource: 'global',
+            defaultDeployment: { provider, model, route: 'default', routeKey: route.routeKey },
+            reviewer: resolveReviewerSettings({ mode: 'on' }),
+          },
+          providers: resolver,
+          now: Date.now,
+          uuid: randomUUID,
+          requestContext: 'none',
+          instructions: noInstructions,
+          outputStoreFactory: () => Promise.resolve(undefined),
+        });
+        const { persistence, store } = reviewerPersistence(parent, reviewerDb.db);
+        try {
+          persistence.start();
+          parent.session.start();
+          const control = createReviewerControl({
+            built: parent,
+            interactive: true,
+            store: createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND),
+          });
+          for (let attempt = 0; attempt < 3; attempt++) {
+            control.typedTurn([{ text: 'rebase onto main and force-push my branch' }]);
+            expect(await consultReviewer(control, workspace)).toEqual({
+              kind: 'skip',
+              reason: 'budget',
+            });
+          }
+          expect(control.state.tally()).toMatchObject({ calls: 0, failures: 0 });
+          expect(control.state.breakerTripped).toBe(false);
+          expect(store.loadSessionCostBreakdown(parent.sessionId).coverage).toMatchObject({
+            pendingInvocations: 0,
+            unknownCalls: 0,
+          });
+          expect(requests).toHaveLength(11);
+        } finally {
+          parent.session.cancel();
+          await parent.whenHostSafeToClose();
+          persistence.close();
+          await parent.closeMcp?.();
+          await parent.closeOutputStore?.();
+        }
+      } finally {
+        reviewerDb.sqlite.close();
       }
       const ledger = openReadOnlyClient(join(directory, 'history.db'));
       try {

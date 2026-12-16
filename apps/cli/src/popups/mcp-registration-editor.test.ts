@@ -243,9 +243,13 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
     }
   });
 
-  it.each(['approved', 'none'] as const)(
-    'keeps network Auto state %s on a narrow terminal',
-    async (unattended) => {
+  it.each([
+    ['approved', false, 'Auto allowed'],
+    ['none', false, 'Auto off'],
+    ['approved', true, 'disabled'],
+  ] as const)(
+    'keeps network Auto state %s on a narrow terminal (disabled=%s)',
+    async (unattended, disabled, expected) => {
       await preparePermissionState();
       const home = mkdtempSync(join(tmpdir(), 'mcp-network-'));
       try {
@@ -267,6 +271,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
               ...page,
               registrations: page.registrations.map((row) => ({
                 ...row,
+                ...(disabled ? { state: 'disabled' as const } : {}),
                 attachment: 'approved' as const,
                 attachmentScope: 'project' as const,
                 unattended,
@@ -278,9 +283,16 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
           await vi.waitFor(() =>
             expect(editor.rows().highlighted).toBe('server/operator/support-mcp-prod'),
           );
-          expect(editor.body().find((line) => line.includes('support-mcp-prod'))).toContain(
-            unattended === 'approved' ? 'Auto allowed' : 'Auto off',
-          );
+          const line = editor.body().find((line) => line.includes('support-mcp-prod'));
+          expect(line).toContain(expected);
+          if (disabled) {
+            expect(line).not.toContain('Auto allowed');
+            editor.enter();
+            editor.enter();
+            const content = editor.step().state.content;
+            if (content.kind !== 'report') throw new Error('Expected registration details');
+            expect(content.lines.join(' ')).not.toContain('Auto allowed');
+          }
         } finally {
           editor.host.dispose();
         }
@@ -537,7 +549,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
     }
   });
 
-  it('refreshes saved discovery for the exact registration when leaving the result', async () => {
+  it.each([false, true])('refreshes the tested row (retry=%s)', async (retry) => {
     await preparePermissionState();
     const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-test-refresh-'));
     try {
@@ -573,6 +585,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         await vi.waitFor(() =>
           expect(editor.rows().highlighted).toBe('server/operator/other-fixture'),
         );
+        editor.paste('fixture');
         editor.down();
         editor.enter();
         expect(editor.rows().all).toContain(
@@ -588,7 +601,16 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         );
         expect(mcpRead).toHaveBeenCalledOnce();
 
+        if (retry) mcpRead.mockRejectedValueOnce(new Error('offline'));
         editor.back();
+        if (retry) {
+          await vi.waitFor(() => expect(editor.rows().all).toContain('Retry'));
+          editor.enter();
+          await vi.waitFor(() =>
+            expect(editor.rows().highlighted).toBe('server/operator/tested-fixture'),
+          );
+          editor.enter();
+        }
         await vi.waitFor(() =>
           expect(editor.rows().all).toContain(
             'Connection and discovery details Discovery complete · 2 tools',
@@ -604,6 +626,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         expect(editor.body()).toContain('Discovered tools: 2');
         editor.back();
         editor.back();
+        expect(editor.step().state.filter).toBe('fixture');
         expect(editor.rows().highlighted).toBe('server/operator/tested-fixture');
       } finally {
         editor.host.dispose();

@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChatSession, buildResumedChatSession } from '../chat/session-host.js';
 import { offlineResolution, scriptedProvider, textTurn } from '../chat/test-support.js';
+import { loadResolvedConfig } from '../config/load.js';
+import { globalConfigDir } from '../config/paths.js';
+import { modelScopeDefaults, saveProjectModelDefault } from '../config/project-model-default.js';
 import { writeGlobalPreferences } from '../config/write.js';
 import {
   createProviderResolver,
@@ -165,6 +168,64 @@ describe('standalone chat credential setup integration', () => {
     expect(keyFor).not.toHaveBeenCalled();
     expect(f.setup).not.toHaveBeenCalled();
     expect(f.open).not.toHaveBeenCalled();
+  });
+
+  it('sends the first turn on the project route checked at startup when TOML names another route for the same model', async () => {
+    const f = fixture();
+    const provider = 'reviewed-fixture';
+    const model = 'shared-model';
+    const operator = { provider, model, route: 'default', routeKey: 'a'.repeat(64) };
+    const project = { provider, model, route: 'project', routeKey: 'b'.repeat(64) };
+    writeGlobalPreferences(
+      { defaultModel: model, defaultProvider: provider, defaultDeployment: operator },
+      root,
+      selected,
+    );
+    const directory = globalConfigDir(root);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const db = createClient(join(directory, 'history.db'));
+    try {
+      runMigrations(db.db);
+      const loaded = loadResolvedConfig({ cwd, home: root, configPath: selected });
+      expect(
+        saveProjectModelDefault(
+          db.db,
+          cwd,
+          root,
+          { modelId: model, provider, deployment: project },
+          modelScopeDefaults(loaded, db.db).project,
+        ),
+      ).toBe(true);
+    } finally {
+      db.sqlite.close();
+    }
+    const sent: string[] = [];
+    const resolved: string[] = [];
+    const providers: ProviderResolver = {
+      ...offlineResolution((_id, _model, target) => {
+        if (target === undefined) return undefined;
+        resolved.push(target.route);
+        return scriptedProvider([textTurn('reply')], provider, () => sent.push(target.route));
+      }),
+      keyFor: () => '',
+    };
+    const build: typeof buildChatSession = async (options) => {
+      const built = await buildChatSession(options);
+      expect(options.chat.defaultModelSource).toBe('operator-project');
+      return built;
+    };
+    const drive: ChatDriver = async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      await ctx.processLine('hello');
+      await ctx.processLine('/exit');
+      return { kind: ctx.stopReason() };
+    };
+    await chatCommand({ agent: undefined }, { ...f.deps, providers, buildSession: build, drive });
+    expect(resolved[0]).toBe(project.route);
+    expect(sent).toEqual([project.route]);
+    expect(resolved).not.toContain(operator.route);
+    expect(f.setup).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(

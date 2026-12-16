@@ -269,7 +269,9 @@ function applyToThisChat(
     return;
   }
   if (!same) models.setEffort?.(tier);
-  port.announce(effortAnnouncement(tierLabel(choice.modelId, tier), same));
+  port.announce(
+    effortAnnouncement(tierLabel(choice.modelId, tier, chosen.entry.effortTiers), same),
+  );
 }
 
 /**
@@ -708,7 +710,7 @@ export function openModels(
             ...(entry.toolAttempt || entry.streamAttempt
               ? ['Chat can try unconfirmed support. Check the first reply.']
               : []),
-            effortOptionsDescription(entry.effortTiers, exact.reasoning),
+            effortOptionsDescription(entry.modelId, entry.effortTiers, exact.reasoning),
             ...(entry.providerFeatures ? describeFeatures(entry.providerFeatures) : []),
             ...(entry.providerFeatures && entry.maxOutputTokens === undefined
               ? ['Provider maximum unknown · Chat applies a local output limit.']
@@ -1330,10 +1332,12 @@ export function openModels(
 }
 
 function effortOptionsDescription(
-  tiers: readonly string[] | undefined,
+  model: string,
+  tiers: readonly ReasoningEffort[] | undefined,
   reasoning: boolean | undefined,
 ): string {
-  if (tiers !== undefined && tiers.length > 0) return `Reasoning effort ${tiers.join(', ')}`;
+  if (tiers !== undefined && tiers.length > 0)
+    return `Reasoning effort ${tiers.map((tier) => tierLabel(model, tier, tiers)).join(', ')}`;
   return reasoning === false
     ? 'Reasoning unsupported'
     : 'Reasoning effort unverified · provider default';

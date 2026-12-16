@@ -15,6 +15,8 @@ export function chatControls(
 ) {
   if (!facts || model.id !== facts.id || (model.route ?? 'default') !== facts.route)
     return { model, profile };
+  const reasoningAllowed =
+    facts.reasoning !== 'unsupported' && model.capabilities?.reasoning !== false;
   const evren =
     facts.provider === 'evren' &&
     profile.protocol === 'openai-chat' &&
@@ -40,11 +42,7 @@ export function chatControls(
         'us.zai.glm-5.4',
       ].includes(facts.id));
   const efforts =
-    chat &&
-    effortRoute &&
-    facts.effortValues?.length &&
-    caps?.reasoning !== false &&
-    facts.reasoning !== 'unsupported'
+    chat && effortRoute && facts.effortValues?.length && reasoningAllowed
       ? facts.effortValues
       : undefined;
   const json = chat && (evren || compatible) && facts.structuredOutput === true;
@@ -58,6 +56,13 @@ export function chatControls(
       ...(evren && caps?.reasoning === undefined ? { reasoning: facts.toggle === true } : {}),
       ...(efforts && caps?.reasoning === undefined ? { reasoning: true } : {}),
       ...(json && caps?.structured_output === undefined ? { structured_output: true } : {}),
+      ...(facts.tools === 'unsupported' ? { tools: false } : {}),
+      ...(facts.streaming === false ? { streaming: false } : {}),
+      ...(facts.vision === false ? { vision: false } : {}),
+      ...(facts.audioInput === false ? { audio_input: false } : {}),
+      ...(facts.structuredOutput === false ? { structured_output: false } : {}),
+      ...(facts.cache === 'unsupported' ? { prompt_cache: false } : {}),
+      ...(!reasoningAllowed ? { reasoning: false } : {}),
     },
   };
   const effective: EffectiveProviderProfile = {
@@ -73,7 +78,7 @@ export function chatControls(
       ...(json ? { structured_output: 'json_schema' as const } : {}),
       ...(evren
         ? {
-            reasoning_control: 'evren-thinking' as const,
+            reasoning_control: reasoningAllowed ? ('evren-thinking' as const) : ('omit' as const),
             reasoning_field: 'reasoning_content' as const,
             tool_choice: 'auto_required_named' as const,
           }
@@ -81,4 +86,12 @@ export function chatControls(
     },
   };
   return { model: enhanced, profile: effective };
+}
+
+/** A JSON request already covered by the saved protocol and model needs no
+ * interactive overlay. An overlay alone cannot qualify a workflow. */
+export function needsInteractiveJson(model: Model, profile: EffectiveProviderProfile): boolean {
+  return (
+    model.capabilities?.structured_output !== true || profile.compat.structured_output === 'omit'
+  );
 }

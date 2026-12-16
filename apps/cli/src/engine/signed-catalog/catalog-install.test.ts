@@ -196,82 +196,79 @@ function readPublisherFixtureRoots(assets: URL): readonly string[] {
 }
 
 describe('verified catalog install', () => {
-  it.skipIf(process.platform === 'win32')(
-    'admits exactly the four signed OpenRouter models through spend preparation',
-    async () => {
-      const provider = 'openrouter';
-      await withPackagedChat(provider, async ({ home, directory, opened }) => {
-        const stable = catalogProfile.catalogChannelProfile('stable');
-        if (!stable) throw new Error('Missing stable roots');
-        const policy = { ...stable, clientVersion: '0.1.1' };
-        const now = () => Date.parse('2026-12-16T00:00:00Z');
-        const local = {
-          directory: join(directory, 'catalog-objects'),
-          store: createSignedCatalogStore(opened.db),
-          policy,
-          now,
-          uptimeMs: catalogUptimeMs,
-          signal: new AbortController().signal,
-        };
-        await installOfflineCatalog(
-          local,
-          readFileSync(new URL('./fixtures/stable-1-3.exchange', import.meta.url)),
+  it('admits exactly the four signed OpenRouter models through spend preparation', async () => {
+    const provider = 'openrouter';
+    await withPackagedChat(provider, async ({ home, directory, opened }) => {
+      const stable = catalogProfile.catalogChannelProfile('stable');
+      if (!stable) throw new Error('Missing stable roots');
+      const policy = { ...stable, clientVersion: '0.1.1' };
+      const now = () => Date.parse('2026-12-16T00:00:00Z');
+      const local = {
+        directory: join(directory, 'catalog-objects'),
+        store: createSignedCatalogStore(opened.db),
+        policy,
+        now,
+        uptimeMs: catalogUptimeMs,
+        signal: new AbortController().signal,
+      };
+      await installOfflineCatalog(
+        local,
+        readFileSync(new URL('./fixtures/stable-1-3.exchange', import.meta.url)),
+      );
+      const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+      try {
+        const signed = readPublishedModelRoster(opened.db, directory, now()).definitions.find(
+          (entry) => entry.id === provider,
         );
-        const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
-        try {
-          const signed = readPublishedModelRoster(opened.db, directory, now()).definitions.find(
-            (entry) => entry.id === provider,
-          );
-          expect(signed?.models).toHaveLength(4);
-          const connection = admitProviderRoute(
-            {
-              home,
-              directory,
-              cwd: home,
-              provider,
-              route: 'default',
-              operation: 'generate',
-              env: {},
-            },
-            { catalogProfile: policy, now },
-          );
-          const models = connection.definition.models ?? [];
-          expect(models).toHaveLength(6);
-          for (const { id: model } of models) {
-            const facts = bundledFeatures(provider, 'default', model);
-            if (!facts) throw new Error('Missing model features');
-            const adapter = createGovernedRouteAdapter(connection, model, {
-              directory,
-              ownerScopeSha256: 'a'.repeat(64),
-              clock: now,
-              uptimeMs: catalogUptimeMs,
-              catalogProfile: policy,
-              facts,
-              chatOnly: 'all',
+        expect(signed?.models).toHaveLength(4);
+        const connection = admitProviderRoute(
+          {
+            home,
+            directory,
+            cwd: home,
+            provider,
+            route: 'default',
+            operation: 'generate',
+            env: {},
+          },
+          { catalogProfile: policy, now },
+        );
+        const models = connection.definition.models ?? [];
+        expect(models).toHaveLength(6);
+        for (const { id: model } of models) {
+          const facts = bundledFeatures(provider, 'default', model);
+          if (!facts) throw new Error('Missing model features');
+          const adapter = createGovernedRouteAdapter(connection, model, {
+            directory,
+            ownerScopeSha256: 'a'.repeat(64),
+            clock: now,
+            uptimeMs: catalogUptimeMs,
+            catalogProfile: policy,
+            facts,
+            chatOnly: 'all',
+          });
+          if (!adapter) throw new Error('Missing governed adapter');
+          const plan = prepareOutputCapPlan({
+            model,
+            provider,
+            endpoint: 'custom',
+            maxTokens: undefined,
+            providerOptions: undefined,
+          });
+          const owner = { kind: 'session' as const, id: 'fixture', chatTurn: true as const };
+          const open = () =>
+            prepareScopedSpend(adapter, { model, messages: [] }, plan, owner)?.quote.open({
+              owner,
             });
-            if (!adapter) throw new Error('Missing governed adapter');
-            const plan = prepareOutputCapPlan({
-              model,
-              provider,
-              endpoint: 'custom',
-              maxTokens: undefined,
-              providerOptions: undefined,
-            });
-            const owner = { kind: 'session' as const, id: 'fixture', chatTurn: true as const };
-            const open = () =>
-              prepareScopedSpend(adapter, { model, messages: [] }, plan, owner)?.quote.open({
-                owner,
-              });
-            if (signed?.models?.some((row) => row.id === model)) {
-              expect(open()?.finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
-            } else expect(open).toThrow();
-          }
-        } finally {
-          profile.mockRestore();
+          if (signed?.models?.some((row) => row.id === model)) {
+            expect(open()?.finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
+          } else expect(open).toThrow('Review the price and token limits');
         }
-      });
-    },
-  );
+      } finally {
+        profile.mockRestore();
+      }
+    });
+  });
 
   it('accepts the first stable release and preserves the exact reviewed chat and tool profiles', async () => {
     await withCatalog(async (ctx, _publisher, client) => {
@@ -296,7 +293,7 @@ describe('verified catalog install', () => {
         sequence: 3,
         manifestSha256: 'b1c26cfdbccdbbc6c9da0a58c418bbfce2e1241ececc54d39bc357a0a7616f6f',
       });
-      await expect(installOfflineCatalog(local, data)).rejects.toThrow();
+      await expect(installOfflineCatalog(local, data)).rejects.toThrow(/rollback/iu);
       expect((await readInstalledCatalog(local))?.bundle.prices).toEqual([]);
       const restarted = { ...local, now: () => at + 86_400_000, uptimeMs: () => 1 };
       expect(readCatalogExecutionAuthority(restarted)?.selected?.manifest.sequence).toBe(3);
@@ -340,13 +337,125 @@ describe('verified catalog install', () => {
     });
   });
 
+  it('drops cached EVREN media evidence after a signed vision denial', async () => {
+    const id = 'qwen3-vl-30b';
+    const provider = 'evren';
+    const original = bundledProviderSetup(provider);
+    if (!original) throw new Error('Missing EVREN fixture');
+    const publisher = stagingPublisher();
+    const policy = {
+      channel: 'staging' as const,
+      setupOnly: true as const,
+      base: 'https://catalog.example.test',
+      clientVersion: '0.2.0',
+      publicRoots: publisher.roots,
+    };
+    const narrowed = {
+      ...original,
+      models: original.models?.map((model) =>
+        model.id === id
+          ? { ...model, capabilities: { ...model.capabilities, vision: false } }
+          : model,
+      ),
+    };
+    const transfer = publisher.rehearsal(
+      Buffer.from(
+        JSON.stringify({
+          schemaVersion: 1,
+          channel: 'staging',
+          epoch: 1,
+          sequence: 1,
+          providers: [narrowed],
+          prices: [],
+          evidence: [],
+          changes: [],
+        }),
+      ),
+    );
+    await withPackagedChat(
+      provider,
+      async ({ home, directory, opened }) => {
+        const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+        try {
+          const resolve = () =>
+            createProviderResolver({}, undefined, {
+              credentialSurface: 'home',
+              reviewedRoutes: { home, cwd: home },
+            });
+          const resolver = resolve();
+          const previous = resolver.resolveProvider(provider, id);
+          if (!previous) throw new Error('Missing adapter');
+          expect(previous.supports.vision).toBe(true);
+          expect(resolver.resolveProvider(provider, id)).toBe(previous);
+          await installOfflineCatalog(
+            {
+              directory: join(directory, 'catalog-objects'),
+              store: createSignedCatalogStore(opened.db),
+              policy,
+              now: () => now,
+              signal: new AbortController().signal,
+            },
+            transfer.offline,
+          );
+          expect(chatConnectionCurrent(previous)?.()).toBe(false);
+          expect(resolver.resolveProvider(provider, id)).toBeUndefined();
+          expect(resolve().resolveProvider(provider, id)).toBeUndefined();
+        } finally {
+          clock.mockRestore();
+          profile.mockRestore();
+        }
+      },
+      true,
+    );
+  });
+
+  it('keeps the native picker in a portable-only setup and applies signed withdrawals', async () => {
+    await withCatalog(async (ctx, publisher, client) => {
+      const policy = {
+        ...ctx.policy,
+        setupOnly: true as const,
+        base: 'https://catalog.example.test',
+      };
+      const local = { ...ctx, policy };
+      const release = publisher.generation(
+        1,
+        [
+          { kind: 'model', id: 'openai/default/gpt-5.5', reason: 'security' },
+          { kind: 'provider', id: 'anthropic', reason: 'security' },
+        ],
+        '1',
+        [],
+      );
+      await installOfflineCatalog(local, release.offline);
+      const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+      try {
+        const roster = readPublishedModelRoster(client.db, dirname(ctx.directory), now);
+        expect(roster.definitions.map(({ id }) => id)).toEqual(['catalog-fixture']);
+        const picker = projectPublishedBuiltInModels({
+          roster,
+          observations: [],
+          providerSlug: (id) => id,
+          now,
+        });
+        expect(picker.some((row) => row.provider === 'openai')).toBe(true);
+        expect(picker.some((row) => row.provider === 'anthropic')).toBe(false);
+        expect(picker.some((row) => row.modelId === 'gpt-5.5')).toBe(false);
+      } finally {
+        profile.mockRestore();
+      }
+    });
+  });
+
   it('rejects a valid signed price on the setup channel and retains local setup after a failed first install', async () => {
     await withCatalog(async (ctx, publisher, client) => {
       const local = { ...ctx, policy: { ...ctx.policy, setupOnly: true as const } };
       await expect(installOfflineCatalog(local, publisher.generation(1).offline)).rejects.toThrow(
         'Setup catalog cannot supply prices',
       );
-      expect(ctx.store.snapshot('staging').active).toBeUndefined();
+      const snapshot = ctx.store.snapshot('staging');
+      expect(snapshot.latest?.sequence).toBe(1);
+      expect(snapshot.active).toBeUndefined();
       expect(readCatalogExecutionAuthority(local)).toBeUndefined();
       const offers = await readCatalogConnectionOffers(
         client.db,

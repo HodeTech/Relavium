@@ -11,7 +11,7 @@ import type { DelegationSnapshot, DelegationTranscriptEntry } from '@relavium/sh
 
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 
-import { formatElapsed, formatUsd } from '../render/notation.js';
+import { formatElapsed, formatUsd, formatWorkerCost } from '../render/notation.js';
 import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { wrapRows } from './frame-model.js';
@@ -316,18 +316,12 @@ export function inlineWorkflowReportLines(
   ]);
 }
 
-/** A zero subtotal on its own cannot establish that the worker ran for free. */
-export function workerCost(worker: DelegationSnapshot): string {
-  if (worker.costComplete === true) return formatUsd(worker.costMicrocents);
-  return worker.costMicrocents === 0
-    ? 'Cost unverified'
-    : `${formatUsd(worker.costMicrocents)} known · total unverified`;
-}
-
 /** The one-line state beside a worker's name: `status · elapsed · spend · tokens`. */
 function workerSummary(worker: DelegationSnapshot, status: string): string {
   const tokens = `${String(worker.tokens.input)} in / ${String(worker.tokens.output)} out`;
-  return [status, formatElapsed(worker.elapsedMs), workerCost(worker), tokens].join(' · ');
+  return [status, formatElapsed(worker.elapsedMs), formatWorkerCost(worker).full, tokens].join(
+    ' · ',
+  );
 }
 
 /** The worker's identity header, shared by its chat flow and its result so the two name the same state. */

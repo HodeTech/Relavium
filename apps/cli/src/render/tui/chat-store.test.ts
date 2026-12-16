@@ -175,6 +175,29 @@ describe('createChatStore', () => {
     expect(store.getSnapshot().state.turnCount).toBe(1);
   });
 
+  it('keeps delivery uncertainty alongside the pause when another message is queued', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    store.apply(started);
+    store.apply(turnStarted);
+    store.updateQueue((queue) => ({
+      ...queue,
+      items: [{ text: 'next', attachments: [], noteEligible: true, bytes: 4 }],
+    }));
+    store.apply({
+      type: 'session:turn_completed',
+      sessionId: 'sess-1',
+      sequenceNumber: 3,
+      timestamp: '2026-06-25T00:00:03.000Z',
+      stopReason: 'error',
+      tokensUsed: { input: 0, output: 0 },
+      deliveryUncertain: true,
+      error: { code: 'provider_unavailable', message: 'unknown', retryable: false },
+    });
+    expect(JSON.stringify(store.getSnapshot().state.transcript)).toContain(
+      'The request may have run. Waiting messages are paused.',
+    );
+  });
+
   it('leaves uncertain provider recovery to the visible turn summary', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     store.apply(started);

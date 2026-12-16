@@ -219,6 +219,9 @@ export function describeFeatures(row: CatalogFeatures): string[] {
       inputs.join(', ') +
       ' · Output text' +
       (row.structuredOutput ? ' / JSON' : ''),
+    ...(row.audioInput || row.videoInput || row.vision
+      ? ['Interactive chat input · Text only']
+      : []),
     'Provider tools ' + row.tools + ' · Cache ' + row.cache.replaceAll('_', ' '),
     'Reasoning ' + row.reasoning.replaceAll('_', ' ') + (effort ? ' · Effort ' + effort : ''),
     ...(row.contextLabel ? ['Provider context ' + row.contextLabel] : []),

@@ -416,6 +416,17 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
           assertCurrent: (signal, current, currentRoundTrip) => {
             connection.assertCurrent(signal);
             if (
+              packagedChat(published) !== packagedChat(current) ||
+              currentRoundTrip !== roundTrip ||
+              !isDeepStrictEqual(
+                current?.models?.find(
+                  (item) => item.id === model && (item.route ?? 'default') === route,
+                ),
+                entry,
+              )
+            )
+              throw new ProviderRouteAdmissionError('route_changed');
+            if (
               !isDeepStrictEqual(
                 readRegistry(directory, (db) =>
                   readRouteAccountLimits(db, approved, model, current !== undefined),

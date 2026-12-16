@@ -7,7 +7,7 @@ import { EmphText } from './emphasis-view.js';
 import { legendItems } from './legend.js';
 import { Text } from './text.js';
 
-import { formatElapsed, formatUsd } from '../notation.js';
+import { formatElapsed, formatWorkerCost } from '../notation.js';
 import { flowLine } from './flow-text.js';
 import { glyphOf, toneOf, wordOf, type StatusGlyphRole } from './glyphs.js';
 
@@ -98,8 +98,8 @@ function WorkerRow(
   const mark = glyphOf(role, !props.color);
   const word = props.worker.question === undefined ? wordOf(role) : 'waiting';
   const spend =
-    props.worker.costComplete === true && props.worker.costMicrocents > 0
-      ? formatUsd(props.worker.costMicrocents)
+    props.worker.costComplete !== true || props.worker.costMicrocents > 0
+      ? formatWorkerCost(props.worker).full
       : '';
   const tail = [formatElapsed(props.worker.elapsedMs), spend].filter((part) => part.length > 0);
   const pending =
@@ -117,7 +117,9 @@ function WorkerRow(
         </Text>
       </Box>
       <Box flexGrow={1} />
-      <Text dimColor>{tail.join(' · ')}</Text>
+      <Box flexShrink={0}>
+        <Text dimColor>{tail.join(' · ')}</Text>
+      </Box>
     </Box>
   );
 }

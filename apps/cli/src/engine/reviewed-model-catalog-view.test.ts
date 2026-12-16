@@ -110,7 +110,12 @@ it.each(['operator', 'catalog'] as const)(
         },
         current,
       );
-      const matching = origin === 'operator' ? undefined : roster([definition]);
+      const matching: PublishedModelRoster = {
+        ...(origin === 'operator'
+          ? { definitions: [], catalogProviderIds: new Set<string>() }
+          : roster([definition])),
+        packaged: true,
+      };
       expect(read(matching)).toMatchObject([
         {
           modelId: model.id,
@@ -213,7 +218,7 @@ it.each(['operator', 'catalog'] as const)(
             { inspectReviewedRoute: actual, inspectReviewedInventory: () => actual },
             now,
             true,
-            undefined,
+            matching,
             true,
             retained,
           )[0];
@@ -276,7 +281,16 @@ it.each(['operator', 'catalog'] as const)(
       expect(conflict[0]?.accountListing).toBeUndefined();
       expect(inspectReviewedRoute).not.toHaveBeenCalled();
       if (origin === 'catalog') expect(read(roster([]))).toEqual([]);
-      else expect(read(roster([]))).toMatchObject([{ modelId: model.id, available: false }]);
+      else {
+        expect(read(roster([]))).toMatchObject([{ modelId: model.id, available: false }]);
+        const unavailable: PublishedModelRoster = {
+          definitions: [],
+          catalogProviderIds: new Set(),
+          unavailable: true,
+        };
+        sqlite.exec('DROP TABLE signed_catalog_heads');
+        expect(cached(unavailable)?.modelId).toBe(model.id);
+      }
     } finally {
       sqlite.close();
     }

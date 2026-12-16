@@ -89,7 +89,9 @@ export function openMcpManagement(
   type Item = (typeof items)[number];
   let generation = 0;
   const currentFilter = () => host.getSnapshot().frame?.steps[LIST]?.filter;
-  let retrySaved: { selection: McpRegistrationSelection; filter: string | undefined } | undefined;
+  let retryTarget:
+    | { selection: McpRegistrationSelection; revealFilter: string | undefined }
+    | undefined;
   const idFor = (item: McpRegistrationSelection) => 'server/' + item.source + '/' + item.namespace;
   let selected = reopenAt === undefined ? undefined : idFor(reopenAt);
   let testSignal: AbortController | undefined;
@@ -113,16 +115,20 @@ export function openMcpManagement(
     if (auto.state === 'unverified') return 'check in built-in chat';
     return auto.state === 'paused' ? 'paused · Search inactive' : 'allowed';
   };
-  const summary = (item: Item) =>
-    item.unattended === 'approved'
-      ? 'Auto allowed'
-      : item.unattended === 'paused'
-        ? 'Auto paused'
-        : item.unattended === 'none'
-          ? 'Auto off'
-          : item.unattended === 'unverified'
-            ? 'Check Auto in built-in chat'
-            : 'Auto needs review';
+  const summary = (item: Item) => {
+    if (item.state === 'disabled') return 'registration disabled';
+    if (item.unattended === 'approved') return 'Auto allowed';
+    if (item.unattended === 'paused') return 'Auto paused';
+    if (item.unattended === 'none') return 'Auto off';
+    if (item.unattended === 'unverified') return 'Check Auto in built-in chat';
+    return 'Auto needs review';
+  };
+  const repairTag = (item: Item) =>
+    item.registrationCollision === 'ambiguous'
+      ? 'duplicate name'
+      : item.needsCredentialRepair
+        ? 'repair connection'
+        : undefined;
   const showActions = (context: PopupContext, item: Item) => {
     if (item.registrationCollision !== undefined) {
       const canRestrict =
@@ -230,7 +236,11 @@ export function openMcpManagement(
                 { id: 'remove', label: 'Remove registration' },
               ]),
           ...item.attachments.flatMap((att) => [
-            ...(att.auto && auto && item.networkAvailable && att.activeToolIds?.length
+            ...(item.state !== 'disabled' &&
+            att.auto &&
+            auto &&
+            item.networkAvailable &&
+            att.activeToolIds?.length
               ? [
                   {
                     id: 'auto/' + att.scope,
@@ -265,12 +275,17 @@ export function openMcpManagement(
   };
   const show = (
     context: PopupContext,
-    selection?: McpRegistrationSelection,
+    selection: McpRegistrationSelection | undefined = items.find(
+      (item) => idFor(item) === selected,
+    ),
     options: { refreshActions?: boolean; revealSaved?: boolean } = {},
   ) => {
     const { refreshActions, revealSaved } = options;
-    const saved = revealSaved && selection ? { selection, filter: currentFilter() } : undefined;
-    retrySaved = undefined;
+    // A retry must read the page containing the same registration. Only an
+    // explicit save can clear a filter that still hides that target.
+    const target = selection && { namespace: selection.namespace, source: selection.source };
+    const revealFilter = revealSaved ? currentFilter() : undefined;
+    retryTarget = undefined;
     const version = ++generation;
     const loading = { kind: 'loading' as const, what: 'Reading local MCP registrations' };
     context.setContent(LIST, loading, [], false);
@@ -283,7 +298,7 @@ export function openMcpManagement(
         if (context.signal.aborted || version !== generation) return;
         const result = await read(context.signal, {
           offset,
-          ...(selection === undefined ? {} : { selection }),
+          ...(target === undefined ? {} : { selection: target }),
         });
         if (context.signal.aborted || version !== generation) return;
         items = result.registrations;
@@ -316,7 +331,9 @@ export function openMcpManagement(
                 detail: [
                   item.source,
                   item.transport,
-                  item.state === 'disabled' ? 'disabled' : undefined,
+                  item.state === 'disabled' && (item.transport === 'stdio' || repairTag(item))
+                    ? 'disabled'
+                    : undefined,
                   item.attachment === 'detached' ? undefined : item.attachment.replaceAll('_', ' '),
                   item.attachmentScope === 'operator'
                     ? 'operator default'
@@ -327,14 +344,8 @@ export function openMcpManagement(
                 ]
                   .filter((part) => part !== undefined)
                   .join(' · '),
-                tag:
-                  item.registrationCollision === 'ambiguous'
-                    ? 'duplicate name'
-                    : item.needsCredentialRepair
-                      ? 'repair connection'
-                      : item.transport === 'stdio'
-                        ? undefined
-                        : summary(item),
+                match: item.state === 'disabled' ? 'disabled' : undefined,
+                tag: repairTag(item) ?? (item.transport === 'stdio' ? undefined : summary(item)),
               })),
               ...(parent && restore && port.operator?.mcpPrepare
                 ? [{ id: 'manage', label: 'Manage in /mcp', pinned: true as const }]
@@ -358,7 +369,7 @@ export function openMcpManagement(
       },
       () => {
         if (context.signal.aborted || version !== generation) return;
-        retrySaved = saved;
+        if (target) retryTarget = { selection: target, revealFilter };
         context.setContent(
           LIST,
           {
@@ -696,7 +707,12 @@ export function openMcpManagement(
                             : 'Network tools') +
                           ' · ' +
                           att.state.replaceAll('_', ' '),
-                        ...att.toolIds.map((id) => id + ' · Auto ' + toolAuto(att, id)),
+                        ...att.toolIds.map(
+                          (id) =>
+                            id +
+                            ' · Auto ' +
+                            (item.state === 'disabled' ? 'inactive' : toolAuto(att, id)),
+                        ),
                         'Attachment alone does not establish readiness in this chat.',
                       ]
                     : [
@@ -768,9 +784,11 @@ export function openMcpManagement(
           return;
         }
         if (row?.id === REFRESH)
-          return retrySaved
-            ? show(context, retrySaved.selection, {
-                revealSaved: retrySaved.filter === currentFilter(),
+          return retryTarget
+            ? show(context, retryTarget.selection, {
+                revealSaved:
+                  retryTarget.revealFilter !== undefined &&
+                  retryTarget.revealFilter === currentFilter(),
               })
             : show(context);
         const page =
