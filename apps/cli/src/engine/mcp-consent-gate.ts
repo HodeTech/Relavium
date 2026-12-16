@@ -585,11 +585,11 @@ function safe(text: string): string {
   const cleaned = clean(text);
   // Keep a literal escape distinguishable from an actual separator. Neither
   // clipping nor display escaping changes the argv used for approval or launch.
-  const escapeSlashes = /[\u2028\u2029]|\\u202[89]/.test(cleaned);
+  const escapeSlashes = /[\u2028\u2029]|\\u202[89]/.test(cleaned.normalize('NFKC'));
   let shown = '';
   for (const point of cleaned) {
     const visible =
-      escapeSlashes && point === '\\'
+      escapeSlashes && point.normalize('NFKC') === '\\'
         ? '\\\\'
         : point === '\u2028' || point === '\u2029'
           ? escapeOf(point)

@@ -25,6 +25,7 @@ import { dirname, join, sep } from 'node:path';
 import type { McpServerRef } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { consentCardText } from '../home/consent-card.js';
 import { createNativeConsentPrompter } from '../home/consent-card.js';
 import { createConsentPrompter } from '../mcp/consent-prompt.js';
 import { isCliError } from '../process/errors.js';
@@ -444,7 +445,14 @@ describe('what the prompt is given (ADR-0084 §7)', () => {
       [
         ref({
           id: 'fs',
-          args: ['\u001b[2Jwiped', '\u202edrowssap', 'a\u2028b\u2029c', 'a\\u2028b\\u2029c'],
+          args: [
+            '\u001b[2Jwiped',
+            '\u202edrowssap',
+            'x'.repeat(198) + '\u2029tail',
+            'a＼u２０２８b',
+            'a\u2028b\u2029c',
+            'a\\u2028b\\u2029c',
+          ],
         }),
       ],
       process.cwd(),
@@ -459,6 +467,11 @@ describe('what the prompt is given (ADR-0084 §7)', () => {
         },
       },
     );
+    if (!subject) throw new Error('missing consent');
+    expect(subject.args).toContain('x'.repeat(198) + '…');
+    const rows = consentCardText(subject).details;
+    expect(rows).toContain('argument    a\\\\u2028b');
+    expect(rows).toContain('argument    a\\u2028b\\u2029c');
     expect(subject?.args.slice(-2)).toEqual(['a\\u2028b\\u2029c', 'a\\\\u2028b\\\\u2029c']);
     const rendered = JSON.stringify(subject);
     expect(rendered).not.toContain('\\u001b');
