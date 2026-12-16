@@ -79,7 +79,10 @@ function scan(text: string, publicContact: PublicContact): Span[] {
       after !== at ||
       port ||
       !password ||
-      /^(?:\$\w+|\$\([^)]+\)|%[^%]+%|<[^<>]+>)$/.test(password);
+      // A port can combine digits and expansions, including PowerShell
+      // scopes and cmd.exe delayed expansion. Never settle the public path
+      // hidden by the password reading in those cases.
+      /\$|%[^%]+%|![^!]+!|<[^<>]+>/.test(password);
     // Coalesce overlaps before translating joined offsets back to source.
     const previous = spans.at(-1);
     if (previous && previous.end > start) {

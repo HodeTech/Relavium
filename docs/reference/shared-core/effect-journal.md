@@ -584,7 +584,9 @@ applies the same comparison to [additional URL masks](built-in-tools.md#finite-d
 A token-like username is owned by its URL. For an additional mask, ambiguity about
 an empty or placeholder port, a numeric prefix before a comma, an additional `@`,
 a nested scheme, a query, fragment or backslash before the split, or a mask
-crossing a line or tab makes the identity unsettled. The same applies when retaining a prior mask
+crossing a line or tab makes the identity unsettled. Port checks include composed
+expansions such as `8$PORT`, `$env:PORT`, `9%PORT%` and `!PORT!`.
+The same applies when retaining a prior mask
 would erase more than the additional username-aware reading.
 This includes a short host that could be part of a split password (`u:p@ss/word@host`). Refusal precedes
 prepare, so distinct public paths cannot replay under that ambiguous mask. Text a rule reads as part of a credential's value — such as the host, path and query a

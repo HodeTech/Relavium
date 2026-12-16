@@ -104,6 +104,10 @@ describe('additive userinfo masks (ADR-0237)', () => {
       'http://localhost:$PORT',
       'http://localhost:%PORT%',
       'http://localhost:$(PORT)',
+      'https://registry.example:$env:PORT',
+      'https://registry.example:8$PORT',
+      'https://registry.example:9%PORT%',
+      'https://registry.example:!PORT!',
       'https://app:<PORT>',
       'https://u:p@ss',
     ]) {
@@ -111,6 +115,7 @@ describe('additive userinfo masks (ADR-0237)', () => {
         const text = prefix + '/' + path + '@h';
         expect(redactSecretShapedText(text)).not.toContain(path);
         expect(projectSecretShapedValue(text).settled).toBe(false);
+        expect(projectSecretShapedValue({ content: text }).settled).toBe(false);
       }
     }
     for (const host of ['one.example', 'two.example']) {
