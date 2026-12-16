@@ -203,33 +203,32 @@ export function providerRequestNotice(value: number | string | undefined): strin
     : undefined;
 }
 
-/** Only host-authored response diagnostics can cross the chat boundary. */
+/** Closed, host-authored vocabulary shared by the wire decoders and chat renderers. */
+export const RESPONSE_PROTOCOL_NOTICES = /* @__PURE__ */ Object.freeze({
+  missingTerminal: 'The provider stream ended before the response was confirmed.',
+  unexpectedEnd: 'The provider sent an unexpected stream end marker.',
+  invalidResponse: 'The provider returned an invalid response.',
+  invalidId: 'The response had an invalid identifier.',
+  invalidStatus: 'The response had an invalid completion status.',
+  invalidModel: 'The response had an invalid model identifier.',
+  invalidOutput: 'The response had an invalid output item.',
+  invalidContent: 'The response had invalid message content.',
+  invalidReasoning: 'The response had invalid reasoning metadata.',
+  invalidFunction: 'The response had invalid function call metadata.',
+  responseIdentity: 'The provider returned an unverified response identity.',
+  streamEvent: 'The provider sent an invalid Responses stream event.',
+  eventIdentity: 'The provider changed or omitted a Responses event identity.',
+  afterCompletion: 'The provider sent an event after completing the response.',
+  textMismatch: 'The provider text disagrees with its completed response.',
+  malformed: 'The provider returned malformed response data.',
+  missingTool: 'The provider omitted the requested tool call.',
+  missingFinish: 'The provider omitted the finish reason.',
+  chatIdentity: 'The provider returned an unverified Chat Completions response.',
+  protocol: 'The response did not match the expected protocol.',
+});
+
 export function responseProtocolNotice(message: string | undefined): string | undefined {
-  switch (message) {
-    case 'The provider stream ended before the response was confirmed.':
-    case 'The provider sent an unexpected stream end marker.':
-    case 'The provider returned an invalid response.':
-    case 'The response had an invalid identifier.':
-    case 'The response had an invalid completion status.':
-    case 'The response had an invalid model identifier.':
-    case 'The response had an invalid output item.':
-    case 'The response had invalid message content.':
-    case 'The response had invalid reasoning metadata.':
-    case 'The response had invalid function call metadata.':
-    case 'The provider returned an unverified response identity.':
-    case 'The provider sent an invalid Responses stream event.':
-    case 'The provider changed or omitted a Responses event identity.':
-    case 'The provider sent an event after completing the response.':
-    case 'The provider text disagrees with its completed response.':
-    case 'The provider returned malformed response data.':
-    case 'The provider omitted the requested tool call.':
-    case 'The provider omitted the finish reason.':
-    case 'The provider returned an unverified Chat Completions response.':
-    case 'The response did not match the expected protocol.':
-      return message;
-    default:
-      return undefined;
-  }
+  return Object.values(RESPONSE_PROTOCOL_NOTICES).find((notice) => notice === message);
 }
 
 export function scopedRefusalNotice(message: string | undefined): string | undefined {
