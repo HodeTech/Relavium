@@ -99,6 +99,12 @@ describe('SDK output contracts (ADR-0238)', () => {
   }
 
   it.each([
+    ...['properties', 'definitions', '$defs'].map((field) => ({
+      type: 'object',
+      dependencies: { [field]: { patternProperties: { '^label$': { type: 'number' } } } },
+    })),
+    { type: 'object', $async: true },
+    { type: 'string', format: 'unsupported-server-format' },
     { type: 'string', pattern: 'abc' },
     { type: 'array', items: { type: 'string', format: 'regex' } },
     { type: 'object', patternProperties: { abc: { type: 'string' } } },
@@ -112,10 +118,40 @@ describe('SDK output contracts (ADR-0238)', () => {
     const connection = await openWithOutput({ type: 'object', properties: { value: nested } });
     const compile = vi.spyOn(AjvJsonSchemaValidator.prototype, 'getValidator');
     try {
-      await expect(connection.listTools()).rejects.toThrow(/MCP discovery stopped for this group/);
+      await expect(connection.listTools()).rejects.toThrow(
+        /MCP discovery stopped for this group.*fixture/,
+      );
       expect(compile).not.toHaveBeenCalled();
     } finally {
       compile.mockRestore();
+      await connection.close();
+    }
+  });
+
+  it('bounds SDK compilation across a listing and resets the count on refresh', async () => {
+    let count = 256;
+    const fixture = wire(({ message }) =>
+      Promise.resolve(
+        jsonReply(requestId(message), {
+          tools: Array.from({ length: count }, (_, index) => ({
+            name: `read${String(index)}`,
+            inputSchema: { type: 'object' },
+            outputSchema: { type: 'object' },
+          })),
+        }),
+      ),
+    );
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      expect(await connection.listTools()).toHaveLength(count);
+      count++;
+      await expect(connection.listTools()).rejects.toThrow(/MCP discovery stopped/);
+      count = 1;
+      expect(await connection.listTools()).toHaveLength(count);
+    } finally {
       await connection.close();
     }
   });

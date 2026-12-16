@@ -14,6 +14,8 @@ Use the SDK's public output validator provider hook in the shared client. Before
 
 Fail discovery for that server if a safe validator cannot be constructed. The SDK requests a validator before returning the page, without identifying the tool to the provider. A validator that always fails at call time would allow the external action first. Ignoring output constraints could silently weaken validation. Replacing the SDK protocol or implementing another complete schema interpreter would introduce a larger maintenance and compatibility burden.
 
+> Amended 2026-12-16 after implementation review. Bound validator creation across a discovery walk. Separate concurrent walks and refreshes. Reject asynchronous contracts, which the SDK cannot await, and unfamiliar formats, which the default validator logs verbatim. Recognize dependency maps alongside property and definition maps.
+
 ## Consequences
 
 ### Positive

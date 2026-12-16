@@ -31,6 +31,7 @@ import { INGRESS_BOUNDS, toolDefinitionBytes } from './ingress-bounds.js';
 import { shapeToolResult } from './result.js';
 import { SdkTransportOwner, type SdkRequestInvocation } from './sdk-work.js';
 import { McpLifetimeError, McpWorkScope, mcpWorkEntryFailure } from './work-scope.js';
+import { withOutputContracts } from './sdk-output-validator.js';
 import { OwnedSdkClient } from './sdk-client.js';
 
 /**
@@ -550,9 +551,11 @@ class SdkConnection implements McpConnection {
 
   async discoverTools(signal?: AbortSignalLike): Promise<McpToolListing> {
     const window = openWindow(MCP_DEADLINES.discoveryMs, requestNow);
-    return collectAllTools((cursor) =>
-      this.#request('discovery', window, signal, (options) =>
-        this.#client.listTools(cursor === undefined ? undefined : { cursor }, options),
+    return withOutputContracts(this.#serverId, () =>
+      collectAllTools((cursor) =>
+        this.#request('discovery', window, signal, (options) =>
+          this.#client.listTools(cursor === undefined ? undefined : { cursor }, options),
+        ),
       ),
     );
   }
