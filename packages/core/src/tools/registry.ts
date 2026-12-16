@@ -810,6 +810,10 @@ async function dispatch(
               { recoverable: false, retryable: false },
             );
           output = dispatched.value;
+          // A workflow can settle normally with failed nodes. Classify the host
+          // result before mapping or bounding can hide its status or reason.
+          if (def.source === 'builtin' && def.id === 'run_workflow' && isRecord(output))
+            failedResponse = output['status'] === 'failed' || output['status'] === 'refused';
           mediaAttachments = dispatched.media;
         } catch (cause) {
           if (

@@ -1682,7 +1682,7 @@ const delegationControlTool = defineBuiltin({
 /**
  * The workflow tools (2.6.O safe precursor). `author_workflow` is a delegate-backed reviewed WRITE: the model
  * supplies strict YAML, the host parses it as a generated workflow (read-only tools, no secrets, no MCP) and
- * publishes it once; `run_workflow` is only a request, queued for the operator's ordinary launch confirmation.
+ * publishes it once. `run_workflow` executes inline YAML or queues a saved workflow for confirmation.
  */
 const authorWorkflowTool = defineBuiltin({
   id: 'author_workflow',
@@ -1777,6 +1777,12 @@ const runWorkflowTool = defineBuiltin({
   },
   policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
   requiresDelegate: 'runWorkflow',
+  displaySummary: (result) => {
+    const parsed = z
+      .object({ status: z.enum(['completed', 'failed', 'refused', 'queued']) })
+      .safeParse(result);
+    return parsed.success ? 'Workflow ' + parsed.data.status : 'Workflow outcome unknown';
+  },
   dispatch: (args, _host, ctx) => {
     if (ctx.runWorkflow === undefined)
       throw new ToolUnavailableError('run_workflow', 'runWorkflow');

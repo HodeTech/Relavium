@@ -810,6 +810,8 @@ export type RunWorkflowResult =
       readonly workflowId: string;
       readonly outputs: Readonly<Record<string, unknown>>;
       readonly summary: readonly InlineWorkflowNodeStatus[];
+      /** False when the number covers only known charges. */
+      readonly costComplete?: boolean;
       readonly costMicrocents: number;
       readonly tokens: { readonly input: number; readonly output: number };
       readonly durationMs: number;
@@ -822,6 +824,8 @@ export type RunWorkflowResult =
       readonly cancelled?: true;
       readonly partialOutputs?: Readonly<Record<string, unknown>>;
       readonly summary?: readonly InlineWorkflowNodeStatus[];
+      /** False when the number covers only known charges. */
+      readonly costComplete?: boolean;
       readonly costMicrocents?: number;
     }
   | { readonly status: 'queued'; readonly workflow: string; readonly note: string }

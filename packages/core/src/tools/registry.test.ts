@@ -17,6 +17,7 @@ import {
 import { createToolRegistry, governedAction } from './registry.js';
 import { isUntrusted, unwrapUntrusted } from './untrusted.js';
 import type {
+  RunWorkflowResult,
   EgressRequest,
   EgressResponse,
   FsCapability,
@@ -2400,5 +2401,52 @@ describe('ToolRegistry — a process target with no argv', () => {
     await expect(run({ command: 'ls' }, ['ls'])).resolves.toBeDefined();
     const err = await rejectsWith<ToolPolicyError>(run({ command: 'ls' }, ['ls -la']));
     expect(err.reason).toBe('command_not_allowed');
+  });
+});
+
+describe('workflow outcome reporting', () => {
+  const results: RunWorkflowResult[] = [
+    {
+      status: 'completed',
+      workflowId: 'probe',
+      outputs: {},
+      summary: [],
+      costMicrocents: 0,
+      tokens: { input: 0, output: 0 },
+      durationMs: 1,
+      note: 'done',
+    },
+    { status: 'queued', workflow: 'probe', note: 'Awaiting confirmation' },
+    { status: 'failed', reason: 'Agent failed', partialOutputs: { result: 'private content' } },
+    { status: 'failed', reason: 'Stopped', cancelled: true },
+    { status: 'refused', reason: 'Invalid input type' },
+  ];
+  it.each(results)('preserves the $status result and reports its outcome', async (result) => {
+    const live = vi.fn();
+    const success = result.status === 'completed' || result.status === 'queued';
+    const out = await registry().dispatch(
+      call(
+        'run_workflow',
+        result.status === 'queued' ? { workflow: 'probe' } : { yaml: 'fixture' },
+      ),
+      ctx({ onToolLiveEvent: live, runWorkflow: () => Promise.resolve(result) }),
+    );
+    expect(unwrapUntrusted(out.toolResult)).toEqual({
+      type: 'tool_result',
+      toolCallId: 'c1',
+      result,
+      ...(!success ? { isError: true } : {}),
+    });
+    expect(out.events.result).toMatchObject({
+      success,
+      outputSummary: 'Workflow ' + result.status,
+    });
+    expect(live).toHaveBeenCalledWith(
+      expect.objectContaining({
+        phase: 'completed',
+        outcome: success ? 'success' : 'failure',
+        summary: 'Workflow ' + result.status,
+      }),
+    );
   });
 });
