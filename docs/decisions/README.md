@@ -282,6 +282,7 @@ flowchart TD
 | 0236 | [Keep authored defaults out of pattern matching](0236-keep-authored-defaults-out-of-pattern-matching.md) | Accepted | 2026-12-16 |
 | 0237 | [Add URL credential masks on original text](0237-add-url-credential-masks-on-original-text.md) | Accepted | 2026-12-16 |
 | 0238 | [Guard MCP output patterns before SDK compilation](0238-guard-mcp-output-patterns-before-sdk-compilation.md) | Accepted | 2026-12-16 |
+| 0239 | [Allow bounded catalog attempts in workflow agent nodes](0239-allow-bounded-catalog-attempts-in-workflows.md) | Accepted | 2026-12-16 |
 
 ## Creating a new ADR
 

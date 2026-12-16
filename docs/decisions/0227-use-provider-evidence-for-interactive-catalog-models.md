@@ -8,6 +8,8 @@
 > Interactive support includes delegated chat turns on the root chat's
 > exact reviewed deployment.
 
+> Amended 2026-12-16. [ADR-0239](0239-allow-bounded-catalog-attempts-in-workflows.md) allows workflow agent nodes to use independently approved catalog connections.
+
 ## Context
 
 The maintainer chose a zero-spend MVP qualification on 2026-12-15.
