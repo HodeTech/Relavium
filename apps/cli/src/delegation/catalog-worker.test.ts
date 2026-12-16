@@ -3,7 +3,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { createSessionStore, createSessionUsageStore, nodeEgressDeps } from '@relavium/db';
+import {
+  createProviderObservationStore,
+  createSessionStore,
+  createSessionUsageStore,
+  nodeEgressDeps,
+} from '@relavium/db';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -11,7 +16,7 @@ import { runInlineWorkflow } from '../chat/inline-workflow.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { executeCommand } from '../commands/dispatch.js';
-import { captureIo } from '../test-support.js';
+import { captureIo, parseNdjson } from '../test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { withPackagedChat } from '../home/packaged-chat.test-support.js';
@@ -23,7 +28,7 @@ const provider = 'subq';
 const model = 'subq-savant-1.4';
 const tools = ['list_directory', 'read_file', 'search_files'];
 
-function workerReply(first: boolean) {
+function workerReply(first: boolean, replyModel = model) {
   const calls = tools.map((name, index) => ({
     index,
     id: 'probe-' + String(index),
@@ -52,7 +57,9 @@ function workerReply(first: boolean) {
     },
   ];
   const body = frames
-    .map((frame) => 'data: ' + JSON.stringify({ id: 'probe', model, ...frame }) + '\n\n')
+    .map(
+      (frame) => 'data: ' + JSON.stringify({ id: 'probe', model: replyModel, ...frame }) + '\n\n',
+    )
     .join('');
   return Readable.from([Buffer.from(body + 'data: [DONE]\n\n')]);
 }
@@ -318,39 +325,134 @@ it.each([false, true])(
   },
 );
 
-it('runs a saved Savant workflow through the shell command with its own connection', async () => {
-  await withPackagedChat(provider, async ({ home }) => {
+it.each([false, true])(
+  'runs a saved Savant workflow with its own connection (gate=%s)',
+  async (gate) => {
+    await withPackagedChat(provider, async ({ home }) => {
+      const cwd = join(home, 'workspace');
+      mkdirSync(cwd);
+      const path = join(cwd, 'savant.relavium.yaml');
+      const yaml = savantWorkflow(false);
+      writeFileSync(
+        path,
+        gate
+          ? yaml
+              .replace(
+                '    - {id: summarize',
+                '    - {id: consent, type: human_gate, gate_type: approval}\n    - {id: summarize',
+              )
+              .replace(
+                '    - {from: start, to: summarize}',
+                '    - {from: start, to: consent}\n    - {from: consent, to: summarize}',
+              )
+          : yaml,
+      );
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() =>
+        Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+          location: undefined,
+          body: workerReply(false),
+          dispose: () => undefined,
+        }),
+      );
+      try {
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        const { io, out, err } = captureIo();
+        const ctx = {
+          io,
+          global: {
+            json: true,
+            color: false,
+            cwd,
+            configPath: undefined,
+            verbosity: 'normal' as const,
+          },
+        };
+        const code = await executeCommand('run', { positionals: [path], options: {} }, ctx);
+        expect(code, err() + out()).toBe(gate ? 3 : 0);
+        if (gate) {
+          expect(connect).not.toHaveBeenCalled();
+          const { runId } = z
+            .object({ type: z.literal('run:paused'), runId: z.string() })
+            .parse(parseNdjson(out()).at(-1));
+          const resumed = await executeCommand(
+            'gate',
+            { positionals: [runId], options: { approve: true } },
+            ctx,
+          );
+          expect(resumed, err() + out()).toBe(0);
+        }
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(out()).toContain('Checked.');
+      } finally {
+        vi.unstubAllEnvs();
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    });
+  },
+);
+
+it('bounds workflow tool requests by the narrower EVREN account context', async () => {
+  await withPackagedChat('evren', async ({ home, opened, providerUuid, approvalRevision }) => {
     const cwd = join(home, 'workspace');
     mkdirSync(cwd);
-    const path = join(cwd, 'savant.relavium.yaml');
-    writeFileSync(path, savantWorkflow(false));
+    const key = { providerUuid, approvalRevision, routeId: 'default', bindingRevision: 1 };
+    const accounts = createProviderObservationStore(opened.db);
+    accounts.record(
+      key,
+      {
+        start: accounts.start(key, () => undefined),
+        checkedAt: Date.now(),
+        status: 'complete',
+        models: [{ id: 'glm-5.3', contextTokens: 8192, capabilities: {} }],
+      },
+      () => undefined,
+    );
+    const providers = createProviderResolver({}, undefined, {
+      credentialSurface: 'home',
+      reviewedRoutes: { home, cwd },
+    });
     const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
-    const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() =>
-      Promise.resolve({
+    const requests: unknown[] = [];
+    const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation((request) => {
+      requests.push(JSON.parse(request.body ?? '{}'));
+      return Promise.resolve({
         status: 200,
         headers: { 'content-type': 'text/event-stream' },
         location: undefined,
-        body: workerReply(false),
+        body: workerReply(false, 'glm-5.3'),
         dispose: () => undefined,
-      }),
-    );
+      });
+    });
     try {
-      vi.stubEnv('HOME', home);
-      vi.stubEnv('USERPROFILE', home);
-      const { io, out, err } = captureIo();
-      const code = await executeCommand(
-        'run',
-        { positionals: [path], options: {} },
-        {
-          io,
-          global: { json: true, color: false, cwd, configPath: undefined, verbosity: 'normal' },
-        },
-      );
-      expect(code, err() + out()).toBe(0);
-      expect(connect).toHaveBeenCalledTimes(1);
-      expect(out()).toContain('Checked.');
+      for (const cap of ['', '      max_tokens: 12000\n', '      max_tokens: 512\n']) {
+        const result = await runInlineWorkflow({
+          yaml: savantWorkflow(true)
+            .replace('provider: subq', 'provider: evren')
+            .replace('model: subq-savant-1.4', 'model: glm-5.3')
+            .replace('      tools:', cap + '      tools:'),
+          providers,
+          workspaceDir: cwd,
+          fsScopeTier: 'sandboxed',
+          homeDir: home,
+          parentTools: tools,
+          parentSessionId: randomUUID(),
+          parentSpentMicrocents: () => 0,
+          onUsagePending: vi.fn(),
+          onCost: vi.fn(),
+        });
+        expect(result).toMatchObject({ status: 'completed' });
+      }
+      expect(requests).toMatchObject([
+        { max_tokens: 8192 },
+        { max_tokens: 8192 },
+        { max_tokens: 512 },
+      ]);
     } finally {
-      vi.unstubAllEnvs();
       connect.mockRestore();
       resolve.mockRestore();
     }

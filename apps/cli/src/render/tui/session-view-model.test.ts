@@ -3,7 +3,7 @@ import { contextWindowForModel } from '@relavium/llm';
 import type { ErrorCode, SessionStopReason } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import { entryLines } from './chat-projection.js';
+import { entryLines, toolCallText } from './chat-projection.js';
 import {
   appendUserMessage,
   approvalClosed,
@@ -330,6 +330,31 @@ describe('session-view-model', () => {
       { toolId: 'find_files', count: 1 },
     ]);
   });
+
+  it.each(['completed', 'queued', 'failed', 'refused'] as const)(
+    'shows the live workflow status %s',
+    (workflowStatus) => {
+      const e = events();
+      const call = { callId: 'run', toolId: 'run_workflow' };
+      const started = reduceToolLiveEvent(reduceAll([e.started(), e.turnStarted()]), {
+        ...call,
+        phase: 'started',
+      });
+      const state = reduceToolLiveEvent(started, {
+        ...call,
+        phase: 'completed',
+        workflowStatus,
+        outcome:
+          workflowStatus === 'completed' || workflowStatus === 'queued' ? 'success' : 'failure',
+      });
+      const row = state.liveToolCalls[0];
+      if (!row) throw new Error('Missing workflow request');
+      expect(toolCallText(row)).toContain(
+        workflowStatus === 'queued' ? 'queued for confirmation' : workflowStatus,
+      );
+      if (workflowStatus !== 'completed') expect(toolCallText(row)).not.toContain('completed');
+    },
+  );
 
   it.each(['search', 'page'] as const)(
     'explains a spent correction budget after a skipped %s',

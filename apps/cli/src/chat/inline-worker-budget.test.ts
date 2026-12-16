@@ -174,7 +174,13 @@ async function overlap(
     await firstTurn;
     expect(root.governor?.realizedCostMicrocents).toBe(total);
     expect(total).toBeLessThanOrEqual(capacity);
-    return { calls, charged, workerResults, inlineResults };
+    return {
+      calls,
+      charged,
+      workerResults,
+      inlineResults,
+      inlineRun: root.inlineWorkflows?.list()[0],
+    };
   } finally {
     finish.release();
     for (const built of sessions.reverse()) {
@@ -194,7 +200,9 @@ describe('the root session owns concurrent inline and delegated admissions (ADR-
       const result = await overlap('worker', 9_000_000, policy);
       expect(result.calls).toEqual(['worker']);
       expect(result.workerResults).toEqual(['stop']);
-      expect(result.inlineResults[0]).toMatch(/budget/i);
+      expect(result.inlineResults[0]).toBe('Workflow failed');
+      expect(result.inlineRun?.status).toBe('failed');
+      expect(result.inlineRun?.reason).toMatch(/budget/i);
       expect(result.charged).not.toContain('inline:review');
     },
   );

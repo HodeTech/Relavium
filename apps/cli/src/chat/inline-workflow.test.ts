@@ -61,6 +61,8 @@ describe('an inline generated workflow', () => {
     });
     expect(result.status).toBe('completed');
     if (result.status !== 'completed') return;
+    expect(result.costComplete).toBe(true);
+    expect(result.note).not.toContain('unverified');
     expect(started).toEqual(['inline-review']);
     expect(nodes).toEqual(expect.arrayContaining(['start', 'review', 'result']));
     expect(result.workflowId).toBe('inline-review');
@@ -233,6 +235,8 @@ workflow:
       if (result.status !== 'failed') return;
       expect(result.reason).toContain('time limit');
       expect(result.costMicrocents).toBeGreaterThan(0);
+      expect(result.tokens?.input).toBeGreaterThan(0);
+      expect(result.tokens?.output).toBeGreaterThan(0);
     } finally {
       vi.useRealTimers();
     }

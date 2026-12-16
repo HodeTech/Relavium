@@ -1346,6 +1346,19 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
   const name = blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)));
+  // History retains only success/error. A successful saved launch request
+  // can still be waiting for confirmation, so never infer execution there.
+  if (call.toolId === 'run_workflow') {
+    if (outcome === 'success' && call.workflowStatus !== 'completed')
+      return (
+        name +
+        ' ' +
+        glyph('completed') +
+        (call.workflowStatus === 'queued' ? ' queued for confirmation' : ' request accepted')
+      );
+    if (outcome === 'failure' && call.workflowStatus === 'refused')
+      return name + ' ' + glyph('failed') + ' refused';
+  }
   if (call.webLimit && outcome === 'denied')
     return (
       name +

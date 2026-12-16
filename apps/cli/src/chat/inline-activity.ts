@@ -221,6 +221,7 @@ export function createInlineWorkflowActivity(input: {
         // provider error that happens to contain "stop" or "cancel" must not be shown as an operator stop.
         run.status = result.cancelled === true ? 'cancelled' : 'failed';
         run.costMicrocents = result.costMicrocents ?? 0;
+        if (result.tokens) run.tokens = { ...result.tokens };
         run.reason = result.reason;
         if (result.partialOutputs !== undefined) run.outputs = result.partialOutputs;
         if (result.summary !== undefined)

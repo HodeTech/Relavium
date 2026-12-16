@@ -491,6 +491,7 @@ workflow:
       });
       built.session.start();
       await built.session.sendMessage('run the workflow');
+      expect(built.inlineWorkflows?.list()[0]?.costComplete).toBe(false);
       expect(commitments).toHaveLength(1);
       expect(commitments[0]?.model).toBe('claude-sonnet-4-6');
       expect(commitments[0]?.estimateMicrocents).toBeGreaterThan(0);
@@ -2600,6 +2601,62 @@ describe('buildResumedChatSession (2.N)', () => {
     const built = await resume([]);
     expect(built.nextSequenceNumber).toBe(0);
     expect(built.resumeState.turnCount).toBe(0);
+  });
+
+  it('keeps separate inline workflow activity identities across repeated resumes', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'relavium-inline-resume-'));
+    const yaml = `schema_version: '1.0'
+workflow:
+  id: check
+  nodes:
+    - { id: start, type: input }
+    - { id: result, type: output }
+  edges:
+    - { from: start, to: result }
+`;
+    const saved = record({ context: { workingDir: base, fsScopeTier: 'project' } });
+    const ids = new Set<string>();
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const built = await buildResumedChatSession({
+          record: saved,
+          messages: [],
+          operatorHomeDir: base,
+          requestContext: 'none',
+          instructions: noInstructions,
+          chat: EMPTY_CHAT,
+          now: () => Date.parse(ISO),
+          providers: scriptedResolver([
+            callWithArgs('call-inline', 'run_workflow', { yaml }),
+            textTurn('done'),
+          ]),
+          delegation: {
+            invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'no catalog' }),
+            listAgents: () => Promise.resolve([]),
+            delegateTask: (spec) => Promise.resolve({ status: 'refused', reason: spec.name }),
+            delegationStatus: () => Promise.resolve([]),
+            delegationControl: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+            saveAgent: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+          },
+        });
+        try {
+          await built.session.sendMessage('run the workflow');
+          const run = built.inlineWorkflows?.list()[0];
+          expect(run).toMatchObject({
+            workflowId: 'check',
+            status: 'completed',
+            costComplete: true,
+          });
+          if (run) ids.add(run.id);
+        } finally {
+          built.session.cancel();
+          await built.recordedEvents;
+        }
+      }
+      expect(ids.size).toBe(2);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it('the resumed session lands at idle and continues WITHOUT re-emitting session:started', async () => {

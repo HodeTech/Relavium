@@ -254,12 +254,18 @@ export function createGovernedRouteAdapter(
         assertDeployment?.(tx);
       }),
   };
+  // Discovery can narrow only the context (e.g. EVREN). Keep the wire
+  // output cap and the reservation within it even with a published maximum.
+  const accountOutputLimit =
+    account.context === undefined
+      ? account.output
+      : Math.min(account.output ?? account.context, account.context);
   const raw = buildProviderRouteAdapter(
     guarded,
     model,
     runtime.transport,
     Math.min(inputLimit, account.context ?? inputLimit),
-    account.output,
+    accountOutputLimit,
     account.context,
     account.capabilities,
     runtime.facts,
@@ -357,7 +363,11 @@ export function createGovernedRouteAdapter(
     };
     if (preparingOwner?.reviewer === true) checkTurn(preparingOwner);
     const now = clock();
-    const outputLimit = plan.effectiveCap ?? declaredOutputLimit;
+    const requestedOutput = plan.effectiveCap ?? declaredOutputLimit;
+    const outputLimit =
+      requestedOutput === undefined
+        ? undefined
+        : Math.min(requestedOutput, accountOutputLimit ?? requestedOutput);
     if (
       outputLimit === undefined ||
       (limits?.max_output_tokens === undefined &&

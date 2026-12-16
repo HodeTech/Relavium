@@ -1,6 +1,7 @@
 import { extractChatHttpAuthority } from '@relavium/shared';
 import { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 export { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { createNodeEgressCapability } from '../engine/tool-host/egress.js';
 import { authoredHttp, chatWebRecipients } from './http-review.js';
@@ -2432,7 +2433,6 @@ function workflowRuntime(
   if (opts.delegation === undefined) return {};
   const queue = createWorkflowRunQueue();
   const inlineActivity = createInlineWorkflowActivity({ now: opts.now });
-  let inlineSequence = 0;
   return {
     queue,
     inlineActivity,
@@ -2447,8 +2447,9 @@ function workflowRuntime(
       }),
       requestRun: async (request, signal) => {
         if (!('yaml' in request)) return queue.request(request);
-        inlineSequence += 1;
-        const id = `${sessionId}-inline-${String(inlineSequence)}`;
+        // Activity survives a resumed host. A host-local counter would replace
+        // the previous run under the journal's (session, kind, refId) key.
+        const id = randomUUID();
         const controller = new AbortController();
         const onAbort = (): void => controller.abort();
         if (signal?.aborted === true) controller.abort();

@@ -39,7 +39,7 @@ const WORKFLOW_AUTHORING = lines(
   '- **Inline, read-only:** `run_workflow { yaml, inputs? }` validates the document and runs it inside this turn on a read-only host. It saves nothing. The result carries outputs, node summary, spend, tokens and duration. Use it to try a generated workflow now.',
   "- **Saved project workflow:** `author_workflow { slug, yaml }` writes a reviewed project file (no overwrite) after the ordinary write approval. Then `run_workflow { workflow: '<slug>' }` queues the launch; the person confirms in the launch view. Use it when the workflow should persist.",
   '',
-  'Check the returned status. Only `completed` confirms execution. A saved run marked `queued` still needs launch confirmation. Report the reason for `failed` or `refused`. A false `costComplete` means the total is unknown even when the recorded amount is zero.',
+  'Check the returned status. Only `completed` confirms success. A failed run may have executed nodes and incurred charges. A saved run marked `queued` still needs launch confirmation. Report the reason for `failed` or `refused`. A false `costComplete` means the total is unknown even when the recorded amount is zero.',
   '',
   '## Minimal valid generated workflow',
   '',

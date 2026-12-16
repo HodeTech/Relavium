@@ -1429,8 +1429,10 @@ causes before it writes.
   spend, tokens and duration to the model, which can keep working with them.
   Each agent uses its [own approved model connection](../shared-core/provider-and-model-resolution.md#ordered-entries-and-saved-choices).
   Generated inputs accept `string`, `number`, `boolean` and `code_diff`.
-  A failed or refused run shows as a failed tool call. The model receives
-  the reason. When `costComplete` is false, the amount covers known charges
+  The live row distinguishes completed, queued, failed and refused requests.
+  A restored row distinguishes an accepted request from failure. The stored
+  success bit alone cannot confirm a saved launch ran. The model receives
+  the reason on failure and any recorded token totals. When `costComplete` is false, the amount covers known charges
   only and `/activity` marks the total unverified, including after resume.
   The generated policy forbids secrets, MCP, output writes and effect policies,
   and a `human_gate` is refused before the engine starts, so the run cannot

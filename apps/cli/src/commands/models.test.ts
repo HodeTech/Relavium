@@ -92,6 +92,42 @@ const REFRESHED: RefreshReport = {
 };
 
 describe('modelsCommand — list', () => {
+  it.each([false, true])('shows both supported attempt scopes (json=%s)', async (json) => {
+    const { io, out } = captureIo();
+    await modelsCommand(
+      { refresh: false },
+      {
+        ...deps(io, stubCatalog({ value: [] }), stubRefresh(REFRESHED), json),
+        reviewedModels: () => [
+          {
+            modelId: 'subq-savant-1.4',
+            provider: 'subq',
+            displayName: 'Savant',
+            deprecated: false,
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none',
+            streamAttempt: true,
+            toolAttempt: true,
+          },
+        ],
+      },
+    );
+    if (json) {
+      expect(parseNdjson(out())).toMatchObject([
+        {
+          streamAttempt: true,
+          toolAttempt: true,
+          attemptScope: 'interactive-chat',
+          attemptScopes: ['interactive-chat', 'workflow-agent'],
+        },
+      ]);
+    } else {
+      expect(out()).toContain('Streaming attempt in interactive chat and workflow agents');
+      expect(out()).toContain('Tool attempt in interactive chat and workflow agents');
+    }
+  });
+
   it('shows the published and native API separately on a built-in model', async () => {
     const { io, out } = captureIo();
     const refresh = stubRefresh(REFRESHED);

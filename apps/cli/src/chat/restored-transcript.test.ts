@@ -596,6 +596,22 @@ describe('ADR-0133 restored question records', () => {
   const texts = (entries: ReturnType<typeof restore>): string[] =>
     entries.map((entry) => (entry.role === 'tools' ? '[tools]' : entry.text));
 
+  it('restores workflow failures without treating an accepted launch as completed', () => {
+    const entries = restore(
+      turnWith([
+        { name: 'run_workflow', outcome: 'ok' },
+        { name: 'run_workflow', outcome: 'error' },
+      ]),
+    );
+    const rendered = entries
+      .flatMap((entry) => entryLines(entry))
+      .map((line) => line.text)
+      .join(' ');
+    expect(rendered).toContain('request accepted');
+    expect(rendered).toContain('failed');
+    expect(rendered).not.toContain('completed');
+  });
+
   it("rebuilds the card's transcript entry where the live one stood: after the tool row, before the answer", () => {
     const entries = restore(
       turnWith([{ name: 'ask_user', ask: answered }]),
