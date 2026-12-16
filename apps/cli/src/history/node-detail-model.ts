@@ -3,6 +3,7 @@ import type { RunEvent } from '@relavium/shared';
 
 import {
   MEMBER_MASK,
+  maskJsonText,
   maskText,
   maskThenCut,
   maskedAsMember,
@@ -55,7 +56,7 @@ import {
  * walked. The emitted text is scrubbed once more as a whole, and terminal controls are stripped. Every one of
  * those masks is the seam's (`render/output-masking.ts`), the same functions the final summary masks through, so the
  * page and the summary cannot disagree about what a value is (a test masks a seeded set through both); the walk
- * and its bounds are this page's own. The summary also reads the NAME of an output (the node's id) and masks a primitive
+ * and its bounds are this page's own. The summary also reads the NAME of an output (the node's id) and masks a credential
  * value whole when it labels a credential; the page is given the node's id and reads it the same way. The engine already masked secrets at the write boundary (ADR-0050).
  *
  * **Tokens follow the cost, and carry no cached count.** A node's tokens are the sum of the `inputTokens` and
@@ -159,6 +160,8 @@ function scrubKey(key: string, onMask: () => void): string {
  */
 class PreviewSink {
   private readonly parts: string[] = [];
+  readonly nullOffsets = new Set<number>();
+  private codeUnits = 0;
   private codePoints = 0;
   private newlines = 0;
   /** More than the bound can show has been emitted. */
@@ -171,6 +174,8 @@ class PreviewSink {
       this.dropped = true;
       return;
     }
+    if (text === 'null') this.nullOffsets.add(this.codeUnits);
+    this.codeUnits += text.length;
     this.parts.push(text);
     for (const point of text) {
       this.codePoints += 1;
@@ -284,10 +289,11 @@ export function buildOutputPreview(outputJson: string, nodeId?: string): OutputP
     masked = true;
   };
   let shown: string;
+  let nullOffsets: ReadonlySet<number> | undefined;
   let dropped = false;
   try {
     const value: unknown = JSON.parse(outputJson);
-    // The summary's rule for an output whose NAME labels a credential: a primitive value is masked whole. A string is shown as the mask
+    // The summary's rule for an output whose NAME labels a credential: a non-null credential value is masked whole. A string is shown as the mask
     // itself, any other primitive as the JSON string of it (the form the summary prints).
     const named = nodeId === undefined ? value : maskedAsMember(nodeId, value, onMask);
     if (named !== value) {
@@ -300,12 +306,14 @@ export function buildOutputPreview(outputJson: string, nodeId?: string): OutputP
       const sink = new PreviewSink();
       writePretty(value, 0, sink, onMask);
       shown = sink.text();
+      nullOffsets = sink.nullOffsets;
       dropped = sink.dropped;
     }
   } catch {
-    return { ...boundText('[the stored output could not be read]'), masked: false };
+    return { ...boundText('[the stored output could not be read]'), masked };
   }
-  const whole = maskText(shown, onMask);
+  const whole =
+    nullOffsets === undefined ? maskText(shown, onMask) : maskJsonText(shown, nullOffsets, onMask);
   const bounded = boundText(stripTerminalControls(whole));
   // A walk that stopped early cut the document even if masking left the emitted text under the bound.
   return { ...bounded, truncated: bounded.truncated || dropped, masked };
