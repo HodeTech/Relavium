@@ -114,6 +114,8 @@ list with titled dividers. Use **Auto mode risks** to review the current
 acceptance or withdraw it.
 
 **Reviewer** controls a separate model request for certain actions in Auto.
+Home shows the potential approval in `/mode` when the setting is On.
+A chat checks the actual connection and remaining allowance.
 Off skips the review. Shadow records what the reviewer would decide. On
 can approve an eligible action and falls back to your approval when the
 reviewer cannot approve it. Each review sends your eligible recent typed

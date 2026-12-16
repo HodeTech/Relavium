@@ -88,7 +88,8 @@ export function nextChatFacts(input: NextChatFactsInput): HomeStatusFacts {
     ...(named === undefined ? {} : { provider: named }),
     model,
     mode: input.mode,
-    ...(settings.reasoningEffort === undefined
+    ...(settings.reasoningEffort === undefined ||
+    input.effortTiers?.includes(settings.reasoningEffort) === false
       ? {}
       : { effort: effortRowLabel(model, settings.reasoningEffort, input.effortTiers).label }),
     directory: input.directory,

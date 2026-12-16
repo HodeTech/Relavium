@@ -95,6 +95,7 @@ function modeFacts(
           surface: 'home',
           startup,
           autoAccepted: member.autoRisks.accepted(),
+          reviewerOn: member.reviewerOn?.(),
           confinement:
             permissions?.confinement?.currentProject === undefined
               ? undefined

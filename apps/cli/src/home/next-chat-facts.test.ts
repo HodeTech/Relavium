@@ -234,3 +234,17 @@ it('uses the reviewed toggle label for the next chat', () => {
     }).effort,
   ).toBe('on');
 });
+
+it('does not advertise a saved effort no longer available to the selected account', () => {
+  for (const effortTiers of [[], ['off', 'high']] as const) {
+    expect(
+      nextChatFacts({
+        settings: settings({ defaultModel: 'reviewed', reasoningEffort: 'medium' }),
+        effortTiers,
+        mode: 'ask',
+        hasKey: none,
+        directory: '~/work',
+      }).effort,
+    ).toBeUndefined();
+  }
+});

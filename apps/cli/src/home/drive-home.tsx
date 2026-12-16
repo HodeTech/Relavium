@@ -3182,6 +3182,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         confinement: homeConfinement,
         startupMode: {
           read: () => readStartupDefault(startingModes, deps.global.cwd),
+          reviewerOn: () => {
+            try {
+              return startingModes.read(deps.global.cwd).config.chat.reviewer?.mode === 'on';
+            } catch {
+              // If the config changes between reads, avoid understating the risk.
+              return true;
+            }
+          },
           autoRisks: autoRisksMemberOf(
             startingModes,
             () => deps.global.cwd,
