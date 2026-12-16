@@ -488,10 +488,11 @@ describe('driveHome native provider setup', () => {
         popups.input('', { return: true });
         expect(popups.getSnapshot().open).toBe(false);
         // The file can be visible before Home finishes re-reading the effective
-        // preference and releases the input gate. Wait for the user's receipt.
+        // preference and releases the input gate. A save with unconfirmed
+        // directory sync has a different notification without the model name.
         await vi.waitFor(
           () => {
-            expect(p.notifications?.getSnapshot().current?.text).toContain(chosen);
+            expect(readFileSync(f.path, 'utf8')).toContain(chosen);
             expect(p.controller.getSnapshot().submitBusy).toBe(false);
           },
           { timeout: STEP_WAIT_MS },
@@ -535,10 +536,13 @@ describe('driveHome native provider setup', () => {
         { timeout: STEP_WAIT_MS },
       );
     } finally {
-      // A failed selection can leave a popup above Home. Release it before
-      // sending controller keys so teardown cannot hide the failed assertion.
-      p.popups?.input('', { escape: true });
-      ui.input('', { ...key, escape: true });
+      // A single Escape can leave a filtered list or a nested form open.
+      // Release both input owners before sending the Home shutdown keys.
+      p.popups?.closeAll('interrupt');
+      if (ui.getSnapshot().active) ui.input('c', { ...key, ctrl: true });
+      await vi.waitFor(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false), {
+        timeout: STEP_WAIT_MS,
+      });
       p.controller.handleKey('', { escape: true });
       p.controller.handleKey('', { escape: true });
       await f.end(p);
