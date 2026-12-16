@@ -1,5 +1,6 @@
 import {
   plainTextRefusal,
+  redactSecretShapedText,
   ASK_USER_BOUNDS,
   type AskUserAnswer,
   type AskUserRequest,
@@ -2220,7 +2221,8 @@ function denialAnswer(reason: string | undefined, unshowableCommand: boolean): A
  */
 function rowTarget(event: Extract<ToolLiveEvent, { phase: 'preview' }>): string | undefined {
   if (event.toolId !== 'run_command') return event.preview.target;
-  const program = event.preview.fields[0]?.value ?? event.preview.target;
+  const raw = event.preview.fields[0]?.value ?? event.preview.target;
+  const program = raw === undefined ? undefined : redactSecretShapedText(raw);
   const count = event.preview.fields.length - 1;
   if (program === undefined || count <= 0) return program;
   const noun = count === 1 ? 'argument' : 'arguments';

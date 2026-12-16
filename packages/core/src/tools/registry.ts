@@ -1415,7 +1415,7 @@ export function commandMaskPolicy(
   const joinedSpans = secretShapedRanges(joined);
   // Counting masks does not say WHICH text is masked: a secret split over two arguments (`api_key:` then `'S3cr3t'`) gives the joined
   // line one mask and the candidate one, on a different argument. So the joined line's masks are also located, and an argument one of
-  // them touches that the element-by-element scrub left as it was (neither the label nor the bare value is a secret on its own)
+  // them touches that is not fully covered by that argument’s own masks
   // falls back too. Only ever adds a mask: the fallback is the same output the count comparison already chooses.
   const hideArguments =
     argv.length > 1 &&
@@ -1433,18 +1433,35 @@ export function commandMaskPolicy(
   };
 }
 
-/** Whether a mask of the joined line touches an argument that scrubbing that argument alone changes nothing in. */
+// A different mask in the same argument proves nothing about the joined
+// span. Walk both sets of ordered ranges on the argument's own offsets.
 function joinedMasksLeaveAnArgument(
   argv: readonly string[],
   ranges: ReturnType<typeof secretShapedRanges>,
 ): boolean {
-  if (ranges.length === 0) return false;
+  if (!ranges.length) return false;
   let start = 0;
+  let cursor = 0;
   for (const element of argv) {
     const end = start + element.length;
-    const touched = ranges.some((range) => range.start < end && range.end > start);
-    if (touched && redactSecretShapedText(element) === element) return true;
-    start = end + 1; // the separating space
+    while (cursor < ranges.length && (ranges[cursor]?.end ?? 0) <= start) cursor++;
+    if ((ranges[cursor]?.start ?? end) < end) {
+      const own = secretShapedRanges(element);
+      let covered = 0;
+      for (let i = cursor; i < ranges.length; i++) {
+        const span = ranges[i];
+        if (!span || span.start >= end) break;
+        let pos = Math.max(start, span.start) - start;
+        const until = Math.min(end, span.end) - start;
+        while (pos < until) {
+          const range = own[covered];
+          if (!range || range.start > pos) return true;
+          pos = Math.max(pos, range.end);
+          if (range.end <= until) covered++;
+        }
+      }
+    }
+    start = end + 1;
   }
   return false;
 }

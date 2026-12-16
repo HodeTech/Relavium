@@ -69,6 +69,17 @@ const CASES: readonly (readonly [string, readonly string[], string])[] = [
   ],
   ["a password='<value>' element with an embedded quote", ['psql', `password='${SECRET}'`], SECRET],
   ['a quote elsewhere in the element', ['tool', `it's password='${SECRET}' ok`, 'second'], SECRET],
+  ['a sensitive program name', ['./password=' + SECRET, '--help'], SECRET],
+  [
+    'a split password beside two other masks',
+    ['tool', 'secret=aaaaaa password=', SECRET + ' token=bbbbbb'],
+    SECRET,
+  ],
+  [
+    'a split password beside a masked URL',
+    ['tool', 'Bearer Other936q password=', SECRET + ' https://u:p/AB@h'],
+    SECRET,
+  ],
   ['a split assignment with quotes', ['psql', 'PGPASSWORD', "=''" + SECRET + "'"], SECRET],
   [
     'a quoted split header between public arguments',
@@ -195,7 +206,9 @@ describe('a command card hides what the event preview of the command hides', () 
       const { store, frame, showList } = openStore();
       const preview = commandPreview(argv);
       store.applyToolLiveEvent({ phase: 'preview', callId: 'c1', toolId: 'run_command', preview });
-      const document = store.getSnapshot().toolDisplays.get('c1')?.document;
+      const display = store.getSnapshot().toolDisplays.get('c1');
+      expect(display?.target).not.toContain(secret);
+      const document = display?.document;
       expect(document?.valid).toBe(true);
       expect(readableDocument(document as ReviewDocument)).not.toContain(secret);
       if (summary !== undefined)

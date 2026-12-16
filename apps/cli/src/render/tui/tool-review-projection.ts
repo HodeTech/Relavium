@@ -239,25 +239,30 @@ export function createReviewDocument(
 }
 
 /**
- * Whether a command's title, which is the quoted line, hides what its argument rows hide. Quoting rewrites an embedded `'` as
- * `'"'"'`, which breaks the `key='value'` context a scan reads, so a secret that holds a quote cannot be located in the title and
- * a scan of the title alone can miss it; any other argument text appears in the title as it is, so it is hidden when none of it
- * is left outside the title's masks. When it is not hidden the whole title is masked ({@link analyseTitle}).
+ * Require full coverage at the actual quoted positions. A quoted argument
+ * may have several disjoint masks in the title even when its row was hidden
+ * whole. Searching for the whole argument would miss its visible pieces.
  */
 function titleHidesArguments(title: TextAnalysis, args: readonly TextAnalysis[]): boolean {
-  // Every masked span of the title becomes one character no secret holds, so what is left cannot join into one.
-  let shown = '',
-    cursor = 0;
-  for (const span of title.spans) {
-    shown += title.text.slice(cursor, span.start) + '\u0000';
-    cursor = span.end;
-  }
-  shown += title.text.slice(cursor);
+  let offset = 0;
+  let cursor = 0;
   for (const arg of args) {
-    for (const span of arg.spans) {
-      const secret = arg.text.slice(span.start, span.end);
-      if (secret.includes("'") || secret.includes('\u0000') || shown.includes(secret)) return false;
+    const quoted = quoteCommandLine([arg.text]);
+    if (arg.spans.length) {
+      if (!title.text.startsWith(quoted, offset) || arg.text.includes("'")) return false;
+      const base = offset + (quoted === arg.text ? 0 : 1);
+      for (const span of arg.spans) {
+        let pos = base + span.start;
+        const end = base + span.end;
+        while (pos < end) {
+          const mask = title.spans[cursor];
+          if (!mask || mask.start > pos) return false;
+          pos = Math.max(pos, mask.end);
+          if (mask.end <= end) cursor++;
+        }
+      }
     }
+    offset += quoted.length + 1;
   }
   return true;
 }
