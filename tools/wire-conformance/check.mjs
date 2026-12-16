@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { exportAcceptanceEvidence } from '../acceptance-evidence/export.mjs';
-import { captureWireProvenance } from './provenance.mjs';
+import { captureWireProvenance, wireSupportFiles } from './provenance.mjs';
 
 const repository = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -84,6 +84,11 @@ function run(label, shouldPass, mutation) {
   assert.equal(child.error, undefined, `${label}: runner failed`);
   assert.equal(child.signal, null, `${label}: runner did not settle`);
   const data = JSON.parse(readFileSync(report, 'utf8'));
+  assert.notEqual(
+    data.numTotalTests,
+    0,
+    `${label}: no wire cases collected. Check copied Vitest configuration, setup files and dependencies.`,
+  );
   assert.equal(data.numTotalTests, expectedTests, `${label}: canonical matrix changed`);
   assert.equal(data.numPendingTests, 0, `${label}: skipped canonical case`);
   assert.equal(data.numTodoTests, 0, `${label}: unfinished canonical case`);
@@ -150,8 +155,14 @@ try {
   ]) {
     cpSync(join(repository, 'packages/llm', name), join(workspace, name));
   }
-  for (const name of ['vitest.config.ts', 'tsconfig.base.json']) {
-    cpSync(join(repository, name), join(scratch, name));
+  for (const name of wireSupportFiles) {
+    const target = join(scratch, name);
+    cpSync(join(repository, name), target);
+    assert.equal(
+      digest(readFileSync(target)),
+      provenance.toolFiles.find(({ path }) => path === name)?.sha256,
+      'Wire support copy differs from its captured bytes',
+    );
   }
   // Installed dependencies are read from the same checkout; neither source nor dependencies are changed.
   const linkKind = process.platform === 'win32' ? 'junction' : 'dir';
