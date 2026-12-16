@@ -137,6 +137,14 @@ First let the user read what remains. When the original parent can still collect
 3. Revalidate identity, revision, destination, policy, permission and live ownership immediately before sending. Invalidate stale chips on a new result, session reset, owner loss, route change or restart. Keep unrelated draft text. No background send, queue merge, implied retry, automatic model change or paid override. Use normal user-turn admission, including token and monetary limits. For the entire turn initiated by the reviewed message, including subsequent model rounds and tool calls, cap authority at Ask, preserve Plan, ignore standing grants and require a fresh decision for each governed action. Apply this planned [ADR-0222](../../../decisions/0222-inspect-delegated-work-and-recover-without-replay.md) restriction only to that turn. A later independently submitted message uses its own effective policy. Before send and throughout the turn display **This message · Ask** or **This message · Plan** beside the unchanged chat setting. Restore the ordinary mode display after the turn.
 4. For earlier work show **Read recorded result** and explicit **Copy** when available. State which evidence was lost. Keep the journal display-only. If nothing remains, say so and let the user decide whether to request new work. Never re-run a worker, read a file or replay a tool merely because history is missing.
 
+When a result came from a [different worker model](worker-choice.md),
+verify the original return path and current recipient before offering
+reuse. A changed connection invalidates review even on the same model.
+An explicit attachment cannot widen a source restriction. Apply the
+[actual token and spending checks](usage-and-budgets.md) to the new user
+turn. If held, preserve the eligible chip for review and prevent automatic
+resend. A deletion or archive never creates a new attachment source.
+
 ## Acceptance and release evidence
 
 - [ ] Run the paired fixture through a scripted provider, real chat assembly, approval input, native publication and local database. Parameterize ignored and visible roots, existing and missing folders, option omitted, false and true, new file, overwrite, append and declined approval. Assert equal policy, exact bytes and permissions, a single publication, no early directory creation and no alternative destination. Verify undo and command-grant state.

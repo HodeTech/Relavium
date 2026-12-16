@@ -127,6 +127,13 @@ Offer **Enter a hostname**, **Paste an HTTPS link**, and **From recent results**
 
 Reuse `web-access-session.ts`, `search-session.ts` and `page-session.ts` with a shared return path. Preserve [MVP-7's execution boundaries](../mvp-7/web-execution.md) and the [live evidence decision](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md). Keep evolving code in MVP-7 authoritative for transport facts.
 
+**Adjacent routes.** Check [direct command preference](tool-choice.md)
+and [worker model selection](worker-choice.md) against these same
+decisions. A withdrawn or declined request cannot be rerouted to a
+command. A new worker choice cannot become a recipient for evidence
+shared under a different approval. Keep [model budgets](usage-and-budgets.md)
+separate from service fees and optional Web request limits.
+
 ## 7.4 Prove it
 
 - [ ] For each host start with zero network calls, walk all three entries and back, then deep-link `/settings web`. Check focus, filter, selection, no duplicated footer, one notice and no draft loss on resize, nested management, expiry, unknown and empty data.

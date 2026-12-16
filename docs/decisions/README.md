@@ -274,6 +274,9 @@ flowchart TD
 | 0228 | [Keep interactive model support on the chat deployment](0228-keep-interactive-model-support-on-the-chat-deployment.md) | Accepted, amended by 0230 | 2026-12-15 |
 | 0229 | [Publish signed setup metadata on request](0229-publish-signed-setup-metadata-on-request.md) | Accepted | 2026-12-15 |
 | 0230 | [Bind the reviewer to the selected chat connection](0230-bind-the-reviewer-to-the-selected-chat-connection.md) | Accepted | 2026-12-16 |
+| 0231 | [Offer reviewed model choices to the chat orchestrator](0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md) | Proposed | 2026-12-16 |
+| 0232 | [Delete selected chats with a recoverable record](0232-delete-selected-chats-with-a-recoverable-record.md) | Proposed | 2026-12-16 |
+| 0233 | [Check token budgets against recorded usage](0233-check-token-budgets-against-recorded-usage.md) | Proposed | 2026-12-16 |
 
 ## Creating a new ADR
 

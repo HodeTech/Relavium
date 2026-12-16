@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-15
+> Last updated: 2026-12-16
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -19,12 +19,13 @@ merged the [MVP-7](phases/mvp-7.md) implementation and review corrections
 into `main` as `859cc1df5`. The [merge checkpoint](phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
 records the scope, verified revisions and remaining production checks.
 
-**MVP-9 is complete locally on `development`.** [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
+**MVP-9 packaged scope is complete locally on `development`.** [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 delivered the provider, model, catalog and local MCP foundation. The
 [December 15 handover](phases/mvp-9/handover-2026-12-15.md) closes the
 packaged scope under [ADR-0227](../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
 The [manual stable release](phases/mvp-9/handover-2026-12-15.md#publication)
-is live. The CLI integration is on `development` for review. The full
+is live. Check the [worker, reviewer and manual setup follow-ups](phases/mvp-9/implementation-log.md)
+on the integrated branch before starting MVP-12 implementation. The full
 pricing seed and scheduled updates remain separate milestones.
 
 **In parallel · Web production qualification.** The [standard build](phases/mvp-7/qualification.md#try-the-standard-build)
@@ -35,9 +36,10 @@ the [production checks](phases/mvp-7/results.md#what-remains-to-qualify)
 before approving a profile.
 
 **Next under D106 · [MVP-12](phases/mvp-12.md), followed by MVP-10.** Collect the
-[CLI baseline](phases/mvp-12/verification.md) now. Readability, worker
-inspection and recovery follow the Web and management handover. MVP-10
-owns the v0.2.0 release.
+[CLI baseline](phases/mvp-12/verification.md) now and repeat it after the
+MVP-9 handover. The [December 16 review](phases/mvp-12.md#readiness-on-2026-12-16)
+separates ready work from the proposed worker, history and budget decisions.
+MVP-10 owns the v0.2.0 release.
 
 **Previous milestones.** MVP-5 merged in [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 as `670c2386`. [MVP-6](phases/mvp-6.md) is complete and on `main` through
@@ -733,7 +735,7 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
 
    **Live progress (2026-11-28, merged as PR #103):** units 1 to 10 were built on `development` (unit 10 is the close-out: the evidence record, the surface-language reference page, the owed ADR notes, the CHANGELOG entry and the pull request; unit 9, the chat's transcript grid, after six review rounds and security sittings: its last wave was verified by a differential against tmux and not by a seventh sitting, by the maintainer's ruling of 2026-11-28; its decisions, accepted limits and the autowrap-off question are in the log's "Unit 9" section; unit 8 — sheets with the wait clock (ADR-0147), the sheet-owned inspection popup, the Home's `/workflows`, `/agents`, `/permissions` and `/help` as popups with the run browser narrowed to a Runs screen (D83), and the one-list `/mode` (D84) — as one increment, after three review rounds (ten reviewers in rounds 1 and 2, three in the focused round 3) and a separate security sitting in each; the log is [phases/mvp-11/implementation-log.md](phases/mvp-11/implementation-log.md), its "Unit 8" section holds the decisions the maintainer is asked to confirm: the 12-row inspection body, the one-key widening in `/mode`, the missing blank row before popup legends); **unit 10 (close-out and the pull request) is built: [PR #103](https://github.com/HodeTech/Relavium/pull/103) (`development`→`main`) was opened on 2026-11-28 and was **merged the same day as `79479a62`**.** Its records are the [close-out evidence](phases/mvp-11/closeout-evidence.md) (the 17 acceptance criteria and the repository measures) and the new reference page [surface-language.md](../reference/cli/surface-language.md); the Windows runbook rows, the usability protocol and the maintainer decisions the log lists stay owed.
 
-12. **[MVP-12 — A readable CLI that keeps work in view](phases/mvp-12.md).** Planned 2026-12-14 under D106. Protect drafts and pending decisions, make a real local sample available, inspect worker assignments and results, resume safely after a tool failure, and separate Web and MCP setup from effective permissions. Include terminal colour and accessibility, truthful human output and [integrated usability checks](phases/mvp-12/verification.md). No service activation follows from this plan.
+12. **[MVP-12 — A readable CLI that keeps work in view](phases/mvp-12.md).** Planned 2026-12-14 under D106. Protect drafts and pending decisions, make a real local sample available, inspect worker assignments and results, resume safely after a tool failure, and separate Web and MCP setup from effective permissions. Include terminal colour and accessibility, truthful human output and [integrated usability checks](phases/mvp-12/verification.md). The [reviewed work](phases/mvp-12/findings.md#readiness-review--2026-12-16) covers command preference, Activity counts and navigation, worker choice, chat history and token budgets. No service activation follows from this plan.
 
 **Earlier execution order (D75 and D79, 2026-11-24)** ran from MVP-1 through MVP-10 in this sequence. MVP-1, MVP-2, MVP-3, MVP-4, **MVP-8**, **MVP-11**, MVP-5, MVP-6, MVP-7, MVP-9,
 MVP-10. The milestones keep their numbers, which are cited across the documents.
@@ -1035,7 +1037,7 @@ unanswered**; the remainder sit inline in their own phase-file bullet.
 | D103 | MVP-5 | What `auto` is | ✅ **Direction given 2026-12-03 (maintainer, after the unit 9 plan review):** `auto` must work like its name: given a task, it decides for itself, uses the tools it needs and finishes, without asking the person much; the product must not be security-obsessed against the mode's purpose; the risks are shown when the person chooses the mode and the acceptance is recorded; and every action needed for that belongs to unit 9, not only the reviewer. The drafting pass's reading is [ADR-0174](../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) (Accepted): a short list of hard stops in place of cards, a one-time versioned acceptance, the turn-enders that now return to the model, one-shot `auto` and the model's `auto` paragraph; [ADR-0158](../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) (Accepted 2026-12-03) is rewritten in place so the reviewer answers only the reviewable hard stops. Supersedes D101's C2 domain and the pending GR-11 and GR-12 rulings. **Ruled 2026-12-03 (maintainer), OD-U9-30 to OD-U9-39 in [unit 9](phases/mvp-5/unit-9-reviewer.md#9-risks-and-open-decisions):** Remember retires in every mode (reverses part of D78); a plain `git push` runs; the command time limit is 120 s within 10 to 600; one global acceptance; the reviewer stays in this unit; the cloud CLIs stop only on a write verb; `git branch -D` is not a stop; a one-shot run may accept per run with `--accept-auto-risks <version>`; a command that ran without a card keeps the ordinary row; in `auto` only verify commands run confined, where a profile is active (the escalation, toolchain and reactive offers and their codes go). ADR-0174 and ADR-0158 are accepted on 2026-12-03 conditional on the independent design review of unit 9's step 0. |
 | D104 | MVP-9 | End-to-end provider and model management | **Direction given 2026-12-04 (maintainer):** handle the full provider and model management lifecycle within MVP-9. Prioritize ease of use, terminal UI and UX, optimization and performance. [MVP-9 plan](phases/mvp-9.md) owns the scope, sequencing and acceptance, including the original MCP work. The proposed technical decisions have their own gates. |
 | D105 | MVP-7 | Web and MCP in Auto | **Direction given 2026-12-13 (maintainer)** · Run enabled searches, page reads and MCP tools without approval cards in Auto. Keep setup and withdrawal separate. [ADR-0216](../decisions/0216-run-enabled-web-and-mcp-tools-without-auto-prompts.md) records the interaction. D90 and ADR-0217 govern profile activation. [ADR-0224](../decisions/0224-review-built-in-web-requests-at-use.md) adds review for riskier research. ADR-0226 requires Auto version 6. |
-| D106 | MVP-12 | CLI experience and recovery before release | **Planned 2026-12-14 under delegated authority.** Add [MVP-12](phases/mvp-12.md) to M3.5 after the Web and management handover. ADR-0220 through ADR-0223 define the scope. D64, D90, D105 and the [single search route](../decisions/0215-offer-account-free-search-through-one-selected-route.md) remain in force. |
+| D106 | MVP-12 | CLI experience and recovery before release | **Planned 2026-12-14 under delegated authority.** Add [MVP-12](phases/mvp-12.md) to M3.5 after the Web and management handover. ADR-0220 through ADR-0223 define the initial scope. The [2026-12-16 review](phases/mvp-12.md#readiness-on-2026-12-16) adds proposed decisions for three specific changes. D64, D90, D105 and the [single search route](../decisions/0215-offer-account-free-search-through-one-selected-route.md) remain in force. |
 
 ### Departures from the phase files' own sequencing
 

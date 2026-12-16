@@ -1,17 +1,21 @@
 # MVP-12 — A readable CLI that keeps work in view
 
-> Planned · 2026-12-14 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
+> Planned · Reviewed 2026-12-16 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
 
 A developer asks nine workers to review a change. The chat shows **one launch line**. One worker has a question. The developer opens Activity, follows the branch to that worker, reads the assignment and checks which model actually ran. After the answers arrive, a report cannot be written. The developer can tell what was saved, what the next message can use and how to finish without repeating earlier work.
 
-That is the first demonstration. The second starts from a clean Home. Run a sample without an account, connect a model, enable an eligible search, inspect a server's tools, allow one, withdraw it, then return to the same draft. A person should be able to complete both journeys by keyboard in colour or monochrome. See the [design samples](mvp-12/palette.md) and [finding register](mvp-12/findings.md).
+That is the first demonstration. The second starts from a clean Home. Run a sample without an account, connect a model, enable an eligible search, inspect a server's tools, allow one, withdraw it, then return to the same draft.
+
+The third demonstration starts with thirteen saved chats. Reach the oldest using only arrows, resume it and ask about a pull request. Prefer an eligible command. Inspect two workers with different eligible efforts, return with Up, read usage without a price and set a token limit. Back on Home, remove two test chats and restore just one. Repeat with a changed account, a busy store and a denied command. [Q11–Q17](mvp-12/verification.md#repeatable-integration-journeys) cover the individual steps and the integrated sequence.
+
+Complete all three journeys by keyboard in colour and monochrome. See the [design samples](mvp-12/palette.md) and [finding register](mvp-12/findings.md).
 
 ## Scope and position
 
-MVP-12 follows [MVP-7](mvp-7.md) and the [MVP-9 handover](mvp-9/qualification-2026-12-13.md), before MVP-10 release work. Use the [PR #107 merge](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15) as the first integrated baseline. [Unit 0](mvp-12/verification.md#unit-0--capture-before-changing-behaviour) can start while production checks continue. Reconfirm all affected routes against the integrated revision before editing them. This plan does not declare any profile qualified, alter a current grant, close an older evidence obligation or release a product.
+MVP-12 follows [MVP-7](mvp-7.md), the [MVP-9 handover](mvp-9/handover-2026-12-15.md) and its [follow-ups](mvp-9/implementation-log.md). MVP-10 release work stays last. The [PR #107 merge](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15) predates the latest worker, reviewer and signed setup changes. Use the integrated `development` revision after MVP-9 for product acceptance. [Unit 0](mvp-12/verification.md#unit-0--capture-before-changing-behaviour) can start while production checks continue. Reconfirm all affected routes against the integrated revision before editing them. This plan does not declare any profile qualified, alter a current grant, close an older evidence obligation or release a product.
 
-- **In scope** are the two chat hosts, Home, interactive run and consent flows, human shell output, accessibility, the model and access journeys, plus bounded changes in the engine and storage needed to explain or recover a turn. Maintain existing scripting and network boundaries.
-- **Outside this increment** are a desktop or extension implementation, a shared UI package, full translation, general custom themes, durable worker execution, autonomous replay, broader child permissions, new search recipients without qualification and the paused Wave 3 compatibility launch. The [register](mvp-12/findings.md) names the destination for each remaining item.
+- **In scope** are the two chat hosts, Home, interactive run and consent flows, human shell output, accessibility, the model and access journeys, plus bounded changes in the engine and storage needed to explain or recover a turn, navigate and manage saved chats, select reviewed worker models and report usage. Maintain existing scripting and network boundaries.
+- **Outside this increment** are a desktop or extension implementation, a shared UI package, full translation, general custom themes, durable worker execution, autonomous replay, broader child tool grants, arbitrary model routes, irreversible history erasure, new search recipients without qualification and the paused Wave 3 compatibility launch. The [register](mvp-12/findings.md) names the destination for each remaining item.
 - Keep the [current CLI references](../../reference/cli/README.md) about the running build. Text frames here illustrate intended interactions. Record the actual contract and measured evidence in the implementation change. Where a drawing abbreviates a control, the written behaviour governs.
 
 ## Decisions
@@ -24,51 +28,91 @@ MVP-12 follows [MVP-7](mvp-7.md) and the [MVP-9 handover](mvp-9/qualification-20
 | [ADR-0223](../../decisions/0223-separate-configuration-from-effective-access-in-the-cli.md) | Settings configures Web. Permissions explains and withdraws effective access. MCP shows tool identities without an implicit connection. |
 | [Retain ADR-0215](../../decisions/0215-offer-account-free-search-through-one-selected-route.md) | [No two qualified anonymous backups](../../analysis/account-free-search-2026-12-14.md). Keep the reviewed recipient and expose the reason for a stop. A conditional plan protects future work. |
 
+### Readiness on 2026-12-16
+
+**Ready for unit 0.** The [review findings](mvp-12/findings.md#readiness-review--2026-12-16) and [focused checks](mvp-12/verification.md#planning-checks-on-2026-12-16) identify the current starting point. First capture the integrated build, command inventory, two hosts and failing controls. Follow the existing urgent protection work. These three proposed decisions affect only their dependent slices. No grant, deletion or new admission rule follows from planning.
+
+| Decision to settle before implementation | Work that can proceed under current decisions | Held scope |
+|---|---|---|
+| [ADR-0231](../../decisions/0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md) | Show inherited, catalog and actual attempt choices in Activity. | Exposing a choice of worker models or effort to the root, including new recipient consent. |
+| [ADR-0232](../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md) | Cross-page Resume and current archive/restore regression checks. | Selective chat removal and restoration under a separate operation. |
+| [ADR-0233](../../decisions/0233-check-token-budgets-against-recorded-usage.md) | Token-first reporting, existing budget editors and priced estimates with coverage. | Changing what happens at a token checkpoint with missing evidence. |
+
+At each decision record acceptance, revision or explicit deferral and its owner in the [finding register](mvp-12/findings.md). A held scenario stays open until implemented and tested or explicitly removed from scope by the maintainer. Never count an inherited-only, archive-only or display-only run as proof of the held feature.
+
 ## Delivery order
 
-The numbers identify work, not a requirement to finish a large unit before addressing a more consequential smaller change. Each row has a stopping point, a testable outcome and an owning document. **Start with 0. Then 1a, 1b, 2a, 6.2 and 6.3** alongside the ordinary-file reproduction in 4A. Complete a runnable slice through both hosts before migrating the next screen.
+**Start with 0.** Capture the stop, draft, card, input gate and file failure fixtures. Begin 1a–b, 2a and 6.2. Start 10.4a in parallel for the 2c footer. Bring the measured field from 1d into 6.3 before accepting a text answer. Reproduce 4A in parallel. Complete a runnable slice in both hosts before migrating the next screen. The diagram shows dependencies between deliverables. The numbers remain stable identifiers.
 
 ```mermaid
 flowchart TD
-    A["0 · baseline and fixtures"] --> B["1 · terminal primitives"]
-    A --> C["3C–F · grants, evidence and catalog"]
+    A["0 · integrated baseline"] --> B["1 · terminal primitives"]
+    A --> C["3C–D, 3F · grants and evidence"]
     A --> D["4A · pre-effect correction"]
-    A --> L["10.1 · terminology and section inventory"]
-    B --> E["2 · chat and draft protection"]
+    A --> L["10.1–2 · terms and inventory"]
+    A --> U["10.4a · usage evidence"]
+    U --> P["10.4b · usage presentation"]
+    P --> Y["10.4c · budget checkpoints"]
+    B --> P
+    L --> P
+    B --> E["2a · draft protection"]
+    E --> X["2b–e · transcript and status"]
+    U --> X
     B --> F["6 · reviews and gates"]
-    E --> G["3A–B · Activity"]
+    F --> Y
+    X --> G["3A–B · Activity"]
+    U --> G
     C --> G
+    C --> V["3E · workflow discovery and review"]
+    F --> V
+    C --> T["3G · command preference"]
+    F --> T
     D --> H["4B–D · continuity"]
     G --> H
     F --> H
-    E --> I["5 · Home and discovery"]
+    E --> I["5 · Home and Resume"]
     L --> I
     F --> J["7 · access"]
     L --> J
     J --> K["8 · MCP tools"]
+    K --> T
     I --> M["9 · human CLI output"]
-    K --> N["10 · management parity"]
+    X --> M
+    F --> M
+    P --> M
+    K --> N["10.3 · management parity"]
     I --> N
+    P --> N
+    G --> W["3H · worker choice"]
+    N --> W
+    I --> R["10.5 · chat history"]
+    F --> R
     H --> O["11 · qualification"]
+    V --> O
     M --> O
-    N --> O
+    T --> O
+    W --> O
+    R --> O
+    Y --> O
 ```
+
+**Handoffs.** Start the evidence and policy parts of 10.4 early. Integrate their presentation with 2c, 3B, 9 and 10.3. For 3C–F, land grant facts first and wait for 6 before publishing a new review surface. Check 3G with the effective offers from 7–8. Build 3H.1 with Activity and complete 3H.2–3 after the recipient and budget checks. For 10.5 prove storage and compatibility before enabling the action. The decision table above governs every gated path. Unit 11 checks the interaction of 9 with 10.5 and of 3H with 10.4c. A pending change to token admission does not delay existing budget checks.
 
 **Ownership** names the responsible implementation area. Each evidence row records the implementing and reviewing people or agents when assigned. The linked unit describes the work. For [D64](../current.md#next-work--the-cli-mvp), **Full** requires the rigor pass, a fresh cumulative review with no blocker, high or medium finding and a separate security sitting. **Milestone** covers the remaining changes. **Evidence** identifies baseline collection and **Integrated** checks the assembled result. Neither replaces review of a sensitive change.
 
 | Unit | Responsible area | Deliverable and exit proof | Review |
 |---|---|---|---|
-| 0 · [Baseline](mvp-12/verification.md) | CLI verification | Freeze build and command inventory. Capture the two journeys, failing examples, widths and delivery observations with controlled fixtures. | Evidence |
+| 0 · [Baseline](mvp-12/verification.md) | CLI verification | Freeze build and command inventory. Capture the three journeys, failing examples, widths and delivery observations with controlled fixtures. | Evidence |
 | 1 · [Terminal system](mvp-12/visual-system.md) and [palette](mvp-12/palette.md) | CLI renderer | Protect scrollback and terminal exit, paint all decision keys, bound geometry, share a real field editor and prove effective colours. | Full for fields, evidence and terminal sinks |
 | 2 · [Chat](mvp-12/transcript.md) | CLI chat | Save the draft on an accidental interrupt. Read a streamed answer, a tool failure and a copy result in either renderer. | Full for input and untrusted output |
-| 3 · [Delegation](mvp-12/delegation.md) | CLI delegation | Verify actual grants, glob scope and controlled workflow discovery. Replace nine starts with one row. Find a grandchild, its assignment, effort and status. | Full |
+| 3 · [Delegation](mvp-12/delegation.md) | CLI delegation | Verify actual grants, glob scope and controlled workflow discovery. Replace nine starts with one row. Find a grandchild, its assignment, effort and status. Reconcile counts and Up. Verify [command preference](mvp-12/tool-choice.md) and [worker choice](mvp-12/worker-choice.md). | Full |
 | 4 · [Recovery](mvp-12/recovery.md) | CLI session host and core | Compare ignored and visible siblings. Correct only a proven preparation failure. Show saved, available, sent and unknown separately. Attach a reviewed result once. | Full |
-| 5 · [Home and discovery](mvp-12/entry-and-discovery.md) | CLI Home | Run a local sample, find Help and Runs, review export, return to the right chat, survive setup and history errors. | Full for startup, export and approvals |
+| 5 · [Home and discovery](mvp-12/entry-and-discovery.md) | CLI Home | Run a local sample, find Help and Runs, review export, [resume beyond page one](mvp-12/chat-history.md), survive setup and history errors. | Full for startup, resume, export and approvals |
 | 6 · [Reviews and questions](mvp-12/reviews-and-questions.md) | CLI approvals | Read context without answering. Complete a parked input gate. Correct early-key messages and inspect or withdraw consent. | Full |
 | 7 · [Settings, permissions and Web](mvp-12/access.md) and [search continuity](mvp-12/search-continuity.md) | CLI Web and permissions | Configure and inspect separately. Demonstrate exact effective status, off, expiry, cancellation and return. Keep unqualified switching closed. | Full plus MVP-7 |
 | 8 · [MCP](mvp-12/mcp.md) | CLI MCP management and MCP client | Test, browse, reopen, compare granted subsets, repair, detach, disable and remove. No network on browse. | Full plus MVP-9 and applicable MVP-7 gates |
 | 9 · [Scripting](mvp-12/scripting.md) | CLI shell | Show what happened and what to do next. Compare plain, redirected, quiet and machine surfaces. Keep future parser work assigned. | Milestone unless D64 applies |
-| 10 · [Management and terminology](mvp-12/management.md) | CLI settings | One vocabulary and effective-state model across provider, model, mode, budgets, undo and settings. | Full for sensitive paths |
+| 10 · [Management and terminology](mvp-12/management.md) | CLI settings | One vocabulary across provider, model, mode, undo and settings. Prove [token and cost coverage](mvp-12/usage-and-budgets.md) and [chat removal and recovery](mvp-12/chat-history.md). | Full for budgets, history and sensitive paths |
 | 11 · [Qualification](mvp-12/verification.md) | CLI verification | Publish the evidence register, real frames and dissenting or unresolved outcomes. Compare the assembled user journeys against the baseline. | Integrated |
 
 ## Implementation boundaries
@@ -80,7 +124,8 @@ flowchart TD
 ## Phase acceptance
 
 - [ ] All four urgent decision and data-loss clusters and all six special-review P0 items have passing reproductions or a documented, tested correction of the premise. Every remaining [source group](mvp-12/findings.md) has a disposition and an owner.
-- [ ] The two demonstrations pass with real host wiring, controlled external services and explicit refusal paths. Read the results after interruption and restart. There are no unintended approvals, sends, data losses, duplicate effects or widened grants.
+- [ ] The three demonstrations pass with real host wiring, controlled external services and explicit refusal paths. Read the results after interruption and restart. There are no unintended approvals, sends, data losses, duplicate effects or widened grants.
+- [ ] [Q11–Q17](mvp-12/verification.md#repeatable-integration-journeys) cover command selection, Activity, model choice, history and budgets. An ambiguous result never triggers another effect. No price or usage gap becomes a false zero. No policy change silently weakens a limit.
 - [ ] Both pastel profiles and the terminal fallback are tested on light and dark samples. The same operations work in monochrome, inline, keyboard-only and assistive-technology trials. Report terminal-specific limitations.
 - [ ] Real users can locate a worker, explain a permission and recover from a failure within the [task thresholds](mvp-12/verification.md). Missing evidence remains open.
 - [ ] Each implementation unit has its tests, reference updates, review disposition, rollback proof and owner. MVP-7 activation, MVP-9 production qualification, release authorization and older platform obligations keep their own evidence. MVP-10 remains last.

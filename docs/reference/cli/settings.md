@@ -13,7 +13,8 @@ opens that section directly, for example `/settings limits`.
 | `delegation` | Set the live-worker ceiling and delegation depth, and optional USD or token budgets for the chat and each delegated worker. |
 | `context` | Configure automatic compaction, instruction and rule loading, Skills, Notes capture, and Undo. |
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
-| `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
+| `requests` | Set prompt caching. |
+| `catalog` | Manage catalog refresh on model listing and open [Signed catalog](provider-and-model-management.md#catalog-health-and-change-review) for local status, manual updates and import. |
 | `install` | On the Home, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Open local diagnostics with `Enter`. |
 | `maintenance` | On the Home, restore editable preferences, archive settled history for this project, and restore an archive. |
 
@@ -145,8 +146,8 @@ changed global Node confinement switch. Each eligible call prepares its
 own copy.
 [Current-project confinement](command-permissions.md#current-project-confinement)
 
-The proposed MVP-9 [catalog controls](provider-and-model-management.md#catalog-health-and-change-review)
-and [model preferences](provider-and-model-management.md#model-picker-and-preferences) extend these settings.
+See [catalog controls](provider-and-model-management.md#catalog-health-and-change-review)
+and [model preferences](provider-and-model-management.md#model-picker-and-preferences) for their scope and review steps.
 
 ## Installation and maintenance
 

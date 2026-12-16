@@ -24,7 +24,7 @@ These are illustrative layouts. The first line belongs in the transcript. The se
 
 ```text
   Started 9 workers · 1 needs attention · /activity
-  Activity   5 running · 1 waiting · 3 done                 ↓ open
+  Activity   5 running · 1 waiting · 3 finished      ↓ open
 ```
 
 1. At the host boundary correlate a launch to the session, originating parent turn, host call identity and accepted worker ID. Carry the link through the delegate and live observer. Use an explicit outcome for a refusal without a worker. Never match prose, adjacent lines, timestamps, names or model-supplied IDs. A successful tool dispatch can return a refused launch.
@@ -32,7 +32,7 @@ These are illustrative layouts. The first line belongs in the transcript. The se
 3. Suppress the matched routine notices and success rows in the interactive projection only. Keep the individual calls available in `/details` for their normal lifetime and every worker in Activity subject to retention. Preserve all structural pairs, model results, usage accounting and machine output. An uncorrelated call stays visible. Never collapse arbitrary assistant text that looks like host output.
 4. Preserve refusals, errors, cancellations, unanswered questions, dropped frames, uncertain delivery and grant omissions. Use one short count and next action for simultaneous identical notices, with every reason reachable from the selected group. A question demanding a response still uses the normal question flow. Do not hide an approval, failure or unrelated action behind a disclosure. A child build failure changes the group to attention even if the launch call succeeded.
 5. Replace routine delivery chatter with one provenance notice per dispatched batch immediately before its answer. Keep results and questions distinguishable in a mixed batch. Show a later failure or pause beside that notice. Never move the answer back to an earlier anchor. Preserve the operator's scroll position by identity on updates, including when new work arrives below the viewport.
-6. Use the existing recent-work window for the dock. Keep exact lifetime totals out of a dock filtered by time. Keep the launch group after the dock expires. A restored turn without reliable launch links shows its recorded calls under a compact `Delegation calls` label, without invented acceptance, worker counts or delivery. A model or a user typing that label creates no host record.
+6. Use the recent-work window only for visibility. While open or visible, the dock and the current Activity list use the [same worker counts](#counting-workers). Keep the launch group after the dock expires. A restored turn without reliable launch links shows its recorded calls under a compact `Delegation calls` label, without invented acceptance, worker counts or delivery. A model or a user typing that label creates no host record.
 
 Start in `apps/cli/src/delegation/host.ts`, `commands/chat.ts`, `render/tui/chat-store.ts`, `render/tui/chat-projection.ts`, `render/tui/agents-panel.tsx` and the transcript restoration path. Preserve current history and plain-output contracts. At 40 columns prefer `9 workers · 1 waiting · /activity`. At smaller widths preserve the attention state and the usable opener first. No spinner or per-token redraw is needed for a settled group.
 
@@ -51,22 +51,96 @@ Use **Activity** in the palette, help, heading and dock. Describe it as “Inspe
       Layout                  done                16s
     + Examples                done                 9s  1 failed
 
-  ← → tabs  ↑ ↓ move  Enter inspect  Space fold  r refresh  Esc back
+  ← → tabs  ↑ ↓ move  Enter inspect  Space fold  r refresh
+  Esc back  ↑ on first worker returns to chat
 ```
 
 The sixth worker in this drawing is folded under Examples. A lead can finish with a failed descendant. Show that fact separately from the lead's own status. The left edge belongs to the host. Treat every name and task as untrusted content.
 
 | Intent | Required interaction |
 |---|---|
-| Open | `/activity` and `Down` on an empty composer with work open the same view in Home chat and standalone chat. Preserve draft, cursor, queue, pending question and transcript anchor. A nonempty draft retains its normal navigation. With no work, explain what appears here. Without an interactive host, name the interactive route and identify `/workflows` as the project catalog only. |
+| Open | `/activity` and `Down` on an empty composer with work open the same view in Home chat and standalone chat. Preserve draft, cursor, queue, pending question and transcript anchor. A nonempty draft or attachment retains its normal navigation. Down uses the dock visibility rule below. With no work, `/activity` explains what appears here. Without an interactive host, name the interactive route and identify `/workflows` as the project catalog only. |
 | Scan | Default to the tab with work. Show waiting or failed roots first on initial open, expanding branches with attention. Sort siblings by start order with stable ID ties. Keep branches together even when some children settle. Freeze order while navigating. Refresh status in place and append arrivals without stealing selection. Remember selected ID, scroll and folds per tab. |
 | Navigate | `Left/Right` switches tabs, `Up/Down` moves between selectable visible rows, `Space` folds or unfolds a branch, `Enter` inspects, `r` refreshes the current view. A closed branch reports hidden count and highest-priority condition. At narrow widths replace indentation with a level and a readable parent breadcrumb. Show full names on detail and disambiguate collisions with short unique IDs. |
+| Return to chat | On the top-level list, an unmodified Up on the first selectable item at the logical top closes Activity. Apply to both tabs, whether opened by Down or `/activity`. Show **↑ return to chat** at that boundary. Keep Esc available everywhere. |
 | Inspect | Open a summary with model, effort and task extract immediately visible. Offer **Assignment**, **Chat flow**, **Result** and **Children** when applicable. Sections are steps in the existing child popup. Children returns to the selected subtree in the original list. Do not nest another popup for every level. `Esc` goes one level back, then restores the same row or closest surviving ancestor. |
 | Stop | Offer `s` only for live work the host can currently stop. For a lead show the number of active descendants affected and require an explicit confirmation with Cancel selected. Re-read session, ID, revision, descendants and status at action time. Reconfirm if the affected set changed. Stop the selected subtree through its owning host. Never stop siblings. A race reports “Already finished” or “Stop requested” until the host actually settles. |
 | Act on an answer | A waiting row shows who asked and who must relay it. Return to the pending chat question when available. Keep answer, skip, timeout and stop distinct. Only the parent relay can answer, and an answer grants no permission. A newly opened card pre-empts inspection and owns the keyboard. |
 | Inspect earlier work | Separate **Earlier in this session**. Show recorded details read-only with actual omissions, never a live marker, Stop or a fabricated chat flow. Make missing live data explicit after resume. Copy only on an explicit action, from the same current sanitized view. |
 
 Use the shared compact legend and overflow mechanics. On short terminals prioritize status, selected row, parent identity, Enter and Back. Preserve a route to all secondary actions in the worker menu, including fold and refresh when shortcuts do not fit. Test parity with plain glyphs, no colour, wide characters, long identifiers and reduced motion. No tree state may depend on colour or indentation alone.
+
+### Counting workers
+
+At `27e098343`, [visibleAgents](../../../../apps/cli/src/render/tui/agents-panel.tsx)
+filters the host's direct workers by age. Live includes starting and running.
+A live question counts as waiting instead of working. Settled counts only
+non-live rows with an end time in the last **60 seconds inclusive**.
+The panel's six-row drawing limit is applied later. The
+[inspector](../../../../apps/cli/src/popups/activity-session.ts) can also show
+older entries and restored summaries. The same label can therefore look
+wrong while both computations work as written.
+
+Use one immutable, revisioned projection for the dock, the opener and the
+inspector in both hosts. Separate three questions.
+
+| Question | Population | Rule |
+|---|---|---|
+| How many did this turn start? | Accepted direct launches in that parent turn | Keep the 3A anchor stable across settlement, delivery and follow-ups. |
+| What is happening now? | All tracked workers in this chat since opening or resuming, including descendants | Count each host-owned identity once at its latest revision. Use this same population for the dock and **Current** on Agents. |
+| What happened earlier? | Validated historical summaries outside the current set | Show **Earlier · N recorded** separately. Disclose pruning or missing data. Workflows have their own count and tab. |
+
+- Classify once. Starting and running with a pending question count as
+  **waiting**. Other live workers count as **running**, including a lead
+  still collecting children. **Finished** includes done, failed and stopped.
+  Expand the breakdown in Activity. Preserve explicit idle or unknown states
+  separately when present. Sum disjoint states to the current count. A
+  failure badge is a subset of finished. A folded branch, filter, viewport,
+  page, duplicate label, timeout callback or message delivery changes no
+  total. A reopened worker moves from finished to running once. Ignore an
+  older settlement for a superseded revision.
+- Show the dock while any work is live, while there is unresolved attention
+  or through 60 seconds after the latest current settlement. Preserve the
+  hosted and inline workflow indicators independently. Expiry removes the
+  hint and its Down binding together. Keep `/activity` available for older
+  work. No history-only session takes over ordinary composer recall. Never
+  close an open inspector on expiry. Use a cancellable expiry wake-up and
+  event updates, with no per-token tree scan or idle animation.
+- With nine running and five finished at ages 59,999, 60,000, 60,001,
+  70,000 and 80,000 ms, the old filter returns two finished. Require
+  **Activity · 9 running · 5 finished** before and after the boundary.
+  On narrow screens keep **Activity · 14 workers · ↓ open** and any
+  attention first. If storage has dropped current identities, retain
+  trustworthy aggregates with an omitted count or say **Partial**. Never
+  present a bounded page as the whole chat.
+
+**Workflow-only state.** If only a workflow is present, open Workflows.
+If both tabs have current work, prefer the one with an unanswered decision,
+then the last visited current tab, then Agents. Restored rows alone never
+outrank live work. Announce count and selected identity on entry, then
+state transitions only. Do not announce elapsed seconds. A historical
+question has no answer action.
+
+### Keyboard boundary
+
+In [Home chat](../../../../apps/cli/src/render/tui/home-controller.ts) and
+[standalone](../../../../apps/cli/src/render/tui/chat-ink.tsx) Down already
+opens the bottom inspector. Do not build a second expanded dock. Route
+the boundary through the [popup reducer](../../../../apps/cli/src/popups/popup-reducer.ts)
+and [popup host](../../../../apps/cli/src/popups/popup-host.ts) as an
+Activity-only action. Preserve the generic move behavior everywhere else. Skip dividers and disabled rows. If an earlier
+item or page exists, reach it first. From an empty tab with no selectable
+work, Up on Close returns. Inside a detail, scrolling body, field, menu or
+confirmation keep the existing owner. Never bind modified arrows, wheel
+events or a pasted escape sequence to dismissal.
+
+Consume the closing event and suppress its repeats across the focus handoff.
+Require fresh user input before queue recall, history movement or another
+open. Restore the exact composer, chips, queue, transcript position and live
+turn. A newly arriving question owns input first. Test focus loss, an
+arrival or reorder at the top, one item, a folded first root, the last
+item vanishing, a page boundary, held Up, and Down then Up during streaming.
+No turn stop, question answer, implicit send or new worker action.
 
 ### What the person can verify
 
@@ -78,7 +152,7 @@ Use the shared compact legend and overflow mechanics. On short terminals priorit
   Task        Compare the two labels in the approval view.
   Tools       2 granted · 1 omitted at depth limit
   Delivery    Question sent to Copy · answer pending
-  Usage       2 reads · 18s · cost unavailable
+  Usage       2 reads · 18s · 1,260 tokens · price unknown
 
   > Assignment       Task, role, context and files
     Chat flow        Tool calls and messages
@@ -87,7 +161,7 @@ Use the shared compact legend and overflow mechanics. On short terminals priorit
 
 - **Assignment** shows the actual normalized task sent to the worker, clearly separated from role, supplied context and workspace-relative file references. Preserve lines and wrap to terminal cells. Reveal longer content on request, with omitted lengths or an unavailable reason. Show labelled follow-ups separately with order and whether each is queued, received or discarded. Describe the absence of inherited instructions, skills, Notes and conversation. No raw system instructions, provider payload, hidden reasoning or credentials. A submitted assignment and a task actually sent are different when startup failed.
 - **Model and effort** capture the launch provider label, model and requested effort from the clamped definition. Respect explicit `off`, unset and catalog defaults. Show the producing model per completed turn from `tokensUsed.model` where present. For fallback or multiple turns show changes by turn. Only label an effort **sent** with evidence from the effective gate and selected adapter mapping for that attempt. Otherwise distinguish withheld, capped, unsupported, default and unknown. Never infer provider internals, or read a later parent footer as historical fact.
-- **Calls and usage** show observed call counts, successes, errors, refusals, missing evidence and elapsed time. Distinguish successful dispatch from task success. If only a partial count survives, label it. Show the worker's own spend and tokens with coverage status. [Root accounting](../../../decisions/0214-delegated-attempts-use-the-root-chat-ledger.md) already includes delegated attempts. Never sum a subtree into the total twice or present an unknown price as zero.
+- **Calls and usage** follow [unit 10.4](usage-and-budgets.md) and show observed call counts, successes, errors, refusals, missing evidence and elapsed time. Distinguish successful dispatch from task success. If only a partial count survives, label it. Show the worker's own spend and tokens with coverage status. [Root accounting](../../../decisions/0214-delegated-attempts-use-the-root-chat-ledger.md) already includes delegated attempts. Never sum a subtree into the total twice or present an unknown price as zero.
 - **Result** separates final, partial, stopped, empty and unavailable. State both capture and delivery truncation where known. Name the immediate recipient and show [delivery evidence](recovery.md#worker-results-after-a-stop). A parent's answer is separate from a child's report.
 
 ### Ownership and storage
@@ -131,9 +205,18 @@ The model can discover catalog agents, while the operator can browse project wor
 
 Link the package summary in the repository guides to [project structure](../../../project-structure.md). Confirm authoring and MCP are listed there and distinguish planned UI from packages with manifests. At the inspected revision all twelve tracked skill manifests matched across the two repository trees. Use `.agents/skills` as the editable source for shared procedures and generate or verify the compatibility copies required by the repository guide. Document the sync operation in the existing skills index. Test missing, extra and divergent manifests and helper files by relative path and content, with an explicit exception for the guide's index. Do not rely on timestamps, broad filesystem scans, linked folders or an extra runtime scan. Keep global, project and built-in discovery, consent and precedence unchanged.
 
+## 3G and 3H · Select an eligible tool and worker
+
+Apply the [command preference](tool-choice.md) to the built-in root after
+3C inventories effective tools. [Worker choice](worker-choice.md) uses
+that same inventory and [usage evidence](usage-and-budgets.md). Build
+inspection of inherited settings first. A requested alternative requires
+the proposed decision. Catalog agents keep their authored selection.
+
 ## Acceptance and evidence
 
 - [ ] Capture both chat hosts with one, nine and twenty parallel workers, mixed catalog and one-off launches, refusals, delayed failures, interleaved assistant text and two separate turns. Nine accepted launches occupy **one** transcript row before attention notices and at most **one** dock row. Individual details remain reachable. No tool-result count, sequence or cost changes.
+- [ ] Pass [Q11 and Q12](verification.md#repeatable-integration-journeys), including the age boundary and zero input leakage on Up. Count changes are announced once per meaningful transition. Both renderers keep a complete keyboard route.
 - [ ] Navigate a three-level tree while it updates. Fold an active branch, inspect a waiting grandchild, read its assignment and return to the same selection. Stop one lead during settlement. Verify sibling continuity, no duplicate delivery and release only after the underlying call ends. Test duplicate names, late callbacks, partial history and an unavailable parent.
 - [ ] Cover successful and failed startup, changed parent effort, explicit off, fallback, unavailable attempt data, multiple follow-ups and missing price evidence. Inspecting, scrolling, refreshing, copying and closing make **zero** provider calls and consume **zero** results. Validate sanitization before clipping and after restoration.
 - [ ] Capture normalized outgoing requests with an offline provider fixture for Home, standalone, one-shot, plain, JSON, nested, leaf and workflow execution. Vary skills, relay, mode, unwired delegates and resumed built-ins. Compare prompt guidance, visible schema, effective tool offer and dispatch outcomes. A disabled arm cannot run by name.

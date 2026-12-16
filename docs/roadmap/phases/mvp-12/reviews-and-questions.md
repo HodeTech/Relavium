@@ -28,6 +28,8 @@ This example assumes a fully disclosed, eligible write. Derive every control fro
 | Human approval or review gate | Approve | Reject continues the workflow along its authored path. Escape leaves it pending. |
 | Input gate | Send value | Reject continues the workflow. Escape leaves it pending. |
 | Budget gate | Approve the exact displayed allowance when eligible | Abort the run. Keep abort available with an unpriceable or legacy allowance. |
+| [Worker models](worker-choice.md) | Allow the reviewed options for this chat | Keep inheritance. List recipients, data, lifetime, revocation and possible charges. A worker question cannot approve this. |
+| [Chat history](chat-history.md) | Move the reviewed chat count to Deleted chats, or restore that count | Keep. Display project, retention, exclusions and the precise action. No effect until a fresh guarded confirmation. |
 | Turn checkpoint | Continue | Stop here. Separate stopping this turn from leaving the chat. |
 | Start, write or delete | Start run, Create file, Export, Delete, Withdraw, as applicable | Do not run, Keep, Skip, Back or Close according to the real result. Name loss in the exit guard. |
 | Agent question | Send answer or Continue to review | Skip all where supported. An agent's question never grants tool access. |

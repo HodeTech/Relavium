@@ -1559,7 +1559,10 @@ workstream named in its row and follows that workstream's ADR and security gates
 on 2026-11-08, when MVP-2 was re-planned around the Home
 ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md),
 [MVP-2 plan](#mvp-2-plan--home-first-2026-11-08)).
-MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14. The [evidence protocol](mvp-12/verification.md) covers all five.
+MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14.
+The [2026-12-16 review](mvp-12.md#readiness-on-2026-12-16) adds MVP-A36
+through MVP-A39. The [evidence protocol](mvp-12/verification.md) covers
+all nine. Proposed decisions remain open for the affected work.
 
 | ID | Workstream | Item and acceptance |
 |---|---|---|
@@ -1598,6 +1601,10 @@ MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14. The 
 | MVP-A33 | 2.6.E/G/J/K | [Discovery](mvp-12/entry-and-discovery.md) and [decisions](mvp-12/reviews-and-questions.md). Run the local sample, read earlier context and complete an eligible parked input. |
 | MVP-A34 | 2.6.I/L/Q | [Access](mvp-12/access.md), [MCP](mvp-12/mcp.md) and [management](mvp-12/management.md). Configure from Settings, inspect access, browse checked tools offline and verify withdrawal. |
 | MVP-A35 | 2.6.G/H | [Human output](mvp-12/scripting.md). Read the outcome and next action on a plain terminal. Preserve machine output and the paused compatibility boundaries. |
+| MVP-A36 | 2.6.I/M | [Tool choice](mvp-12/tool-choice.md). Prefer an eligible direct command for equivalent work, preserve explicit user choices and prevent duplicate effects after refusal or uncertainty. Q11. |
+| MVP-A37 | 2.6.N/O | [Activity](mvp-12/delegation.md#counting-workers) and [worker models](mvp-12/worker-choice.md). Reconcile counts, return with Up and prove the actual authorized recipient and effort. Q12–13. |
+| MVP-A38 | 2.6.E/G | [Chat history](mvp-12/chat-history.md). Reach older chats by arrow, remove only reviewed chats and restore one without affecting workflow runs. Q14–15. |
+| MVP-A39 | 2.6.N/Q | [Usage and budgets](mvp-12/usage-and-budgets.md). Display tokens without a price, qualify estimates and prove independent limit checks across restart. Q16–17. |
 
 **Done:** MVP-A1, MVP-A2, MVP-A3, MVP-A4 and MVP-A7 shipped with MVP-1, accepted 2026-11-06 and on `main` since
 PR #97 (merged 2026-11-07); the acceptance record is [current.md](../current.md#next-work--the-cli-mvp) item 1.

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Builds the README's images. See ../README.md for what is real in them and what is not.
 //
-//   node assets/readme/src/build.mjs stills                    the hero, the continuum and the architecture (PNG, 1.5x)
+//   node assets/readme/src/build.mjs site                      the README cover and team from the website
+//   node assets/readme/src/build.mjs stills                    the earlier hero, continuum and architecture (PNG, 1.5x)
 //   node assets/readme/src/build.mjs home-gif                  drives the built CLI in tmux, captures the Home, writes home-tour.gif
 //   node assets/readme/src/build.mjs home-gif --from-frames    the same GIF from the frames committed in src/frames (no CLI, no tmux)
 //   node assets/readme/src/build.mjs all
@@ -31,6 +32,12 @@ const profile =
 
 const mode = process.argv[2] ?? 'all';
 const fromFrames = process.argv.includes('--from-frames');
+
+async function site() {
+  const page = join(here, 'site.html');
+  await shoot(page, join(outDir, 'cover.jpg'), 950, 413, profile, 2500, 2);
+  await shoot(`${page}#team`, join(outDir, 'team.jpg'), 950, 254, profile, 2500, 2);
+}
 
 async function stills() {
   const work = mkdtempSync(join(tmpdir(), 'relavium-readme-stills-'));
@@ -186,9 +193,10 @@ async function homeGif() {
   );
 }
 
+if (mode === 'site' || mode === 'all') await site();
 if (mode === 'stills' || mode === 'all') await stills();
 if (mode === 'home-gif' || mode === 'all') await homeGif();
-if (!['stills', 'home-gif', 'all'].includes(mode)) {
-  console.error('usage: build.mjs stills | home-gif [--from-frames] | all');
+if (!['site', 'stills', 'home-gif', 'all'].includes(mode)) {
+  console.error('usage: build.mjs site | stills | home-gif [--from-frames] | all');
   process.exitCode = 2;
 }
