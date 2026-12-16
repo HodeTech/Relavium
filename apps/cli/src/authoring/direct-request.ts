@@ -1,4 +1,5 @@
 import type { AuthoredKind } from '@relavium/authoring';
+import { redactSourceExcerpt } from '../render/sanitize.js';
 import { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
 
 /** A literal user request, not a model response or permission to generate or run. */
@@ -95,21 +96,39 @@ function selectedCreation(
   };
 }
 
-/**
- * Recognize an explicit creation action, never a request to execute.
- * Preserve the complete original description for review.
- */
+const ENGLISH_RUN =
+  /^(?:(?:and|then|and then)\s+)?(?:please\s+)?(?:now\s+)?(?:run|execute|launch)\s+(?:it|(?:this|the)\s+workflow)(?:\s+(?:now|immediately|right away))?$/iu;
+const TURKISH_RUN =
+  /^(?:lütfen\s+)?(?:(?:workflow['’‘]?u|iş akışını|bunu|onu)\s+)?(?:(?:şimdi|hemen)\s+)?çalıştır(?:ın|ır\s+mısın(?:ız)?|abilir\s+misin(?:iz)?)?(?:\s+lütfen)?$/iu;
+
+/** Match a separate instruction, not a description of what the workflow does.
+ * Leave examples, quoted material and credential-shaped requests on the isolated path. */
+function requestsWorkflowRun(text: string): boolean {
+  if (/[:`"“”«»]|~~~|(?:^|\s)['‘]|(?:^|\n)\s*>/u.test(text)) return false;
+  const clauses = text.split(/[.!?;\n]/u);
+  const asksToRun = clauses.some((clause, index) => {
+    const action = clause.trim();
+    if (index > 0) return ENGLISH_RUN.test(action) || TURKISH_RUN.test(action);
+    // In a relative clause "it" may refer to a program the workflow builds.
+    if (/\b(?:that|which|to|how)\b/iu.test(action)) return false;
+    const conjunction = action.search(/\band\s+(?:then\s+)?(?:run|execute|launch)\s+/iu);
+    return conjunction >= 0 && ENGLISH_RUN.test(action.slice(conjunction));
+  });
+  return asksToRun && redactSourceExcerpt(text) === text;
+}
+
+/** Recognize draft preparation only. A mixed request stays in ordinary chat
+ * where tool selection, permissions and launch confirmation still apply. */
 export function directAuthoringRequest(text: string): DirectAuthoringRequest | undefined {
   if (text.length > MAX_AUTHORING_REQUEST_CHARS) return undefined;
   const selected = selectedCreation(text);
   if (selected === undefined) return undefined;
-  // Leave a one-off worker or an ambiguous request for immediate tool calls
-  // with the chat. Draft preparation can only produce a tool-free preview.
   if (
-    selected.kind === 'agent' &&
     !selected.project &&
     !explicitlyReplacesDraft(text) &&
-    (TEMPORARY_AGENT.test(creationClause(text)) || IMMEDIATE_TOOL_CALLS.test(text))
+    (selected.kind === 'workflow'
+      ? requestsWorkflowRun(text)
+      : TEMPORARY_AGENT.test(creationClause(text)) || IMMEDIATE_TOOL_CALLS.test(text))
   )
     return undefined;
   return { kind: selected.kind, description: text };

@@ -36,6 +36,8 @@ const REMEDY = {
   disabled: 'Enable this provider in /providers or choose another model in /models.',
   withdrawn: 'The catalog withdrew this connection or model. Choose another model in /models.',
   catalog: 'Review the current catalog definition or choose a qualified text model in /models.',
+  draft:
+    'This model lacks verified streaming or numeric token limits for isolated drafts. Choose another model in /models. Chat and workflow runs have separate requirements.',
   account:
     'This model is missing from the last complete account check. Refresh account models in /providers or choose another model.',
   changed: 'The selected connection changed. Review it in /providers and prepare the draft again.',
@@ -88,6 +90,9 @@ function readCatalogDraftBinding(route: DraftRoute, host: DraftHost): CatalogDra
           );
           if (withdrawn) return refusal('withdrawn');
         }
+        // A bounded chat attempt does not qualify an isolated draft (ADR-0209).
+        if (permitsPublishedRouteModel(roster, saved.draft.definition, routeId, model, now, true))
+          return refusal('draft');
         return refusal('catalog');
       }
       const connection = host.providers?.inspectReviewedRoute?.(provider, routeId);

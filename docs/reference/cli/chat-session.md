@@ -1272,6 +1272,13 @@ conservative (English and Turkish creation phrases); ordinary review and
 analysis requests stay in chat. A one-off worker request or an ambiguous
 agent creation request asking for immediate tool calls stays in chat,
 where the existing [delegation controls](#delegated-work-in-chat) apply.
+A request to create a workflow and run it immediately also stays in chat.
+For example, “Bir workflow oluştur. Workflow’u şimdi çalıştır.” lets the
+model request a read-only inline run with `run_workflow`. The words alone
+grant no tools and start no run. The chat's tool grants and budget still
+apply. Explicit project creation and draft replacement keep the draft
+review flow. Saving a project workflow and launching it need separate
+confirmation.
 No attachment expansion, queued batch,
 headless driver, assistant response or tool result becomes an authoring
 description. The existing isolated generator receives only the exact
@@ -1299,6 +1306,9 @@ same active binding must still qualify before sending, correcting and
 showing a draft. A streaming-only connection returns a bounded YAML preview
 through one isolated response per attempt. Account access is checked from
 existing observations, while quota and billing remain under the active policy.
+An isolated draft requires verified streaming and numeric context and
+output limits. A model with incomplete evidence may still support a
+[bounded workflow run](../../decisions/0239-allow-bounded-catalog-attempts-in-workflows.md).
 Available review actions follow the [artifact custody contract](artifact-custody.md#private-previews).
 
 A prepared draft is in memory, not executed or written to a project.
