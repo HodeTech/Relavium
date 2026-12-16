@@ -21,9 +21,23 @@ function scan(text: string, publicContact: PublicContact): Span[] {
   const scheme = /:\/\//g;
   // Every interval between separators is read at most twice, even on a miss.
   const boundary = /:\/\/|[\s"'}\]]/g;
+  let nextAt = -1;
   while (scheme.exec(text) !== null) {
     const start = scheme.lastIndex;
     const end = start - 3;
+    // Only the two nearest separators can reach an @. On dense misses
+    // skip directly to the earlier of them. Each backward search stops
+    // by the current separator and runs only once per new @.
+    if (nextAt < start) {
+      nextAt = text.indexOf('@', start);
+      if (nextAt < 0) break;
+      const last = text.lastIndexOf('://', nextAt);
+      const previous = last > end ? text.lastIndexOf('://', last - 1) : end;
+      if (previous > end) {
+        scheme.lastIndex = previous;
+        continue;
+      }
+    }
     if (!/[a-z][\w+.-]*$/i.test(text.slice(Math.max(0, end - 32), end))) continue;
     boundary.lastIndex = start;
     const stopAt = boundary.exec(text);
@@ -31,13 +45,24 @@ function scan(text: string, publicContact: PublicContact): Span[] {
     // In u:p://tail@host the first slash itself splits the password.
     // The older mask covered that spelling. Permit one overlapping interval,
     // but never follow a separate URL after a path or list delimiter.
-    const colon = token.indexOf(':');
+    // The password itself can start with //, as in app://secret@host
+    // immediately after the outer scheme. Keep list and path boundaries.
+    const inside = token.indexOf(':');
+    const colon =
+      inside < 0 && stopAt?.[0] === '://' && !/[,/;|?#]/.test(token) ? token.length : inside;
     if (colon < 0 || token.slice(0, colon).includes('/')) continue;
     const overlaps =
       stopAt?.[0] === '://' && !token.includes('@') && !/[,/]/.test(token.slice(colon + 1));
     if (overlaps) token = text.slice(start, boundary.exec(text)?.index ?? text.length);
     const firstAt = token.indexOf('@', colon + 1);
     if (firstAt < 0) continue;
+    // Explicitly protect an intact inner authority. A consumer may not
+    // recognize the inner scheme. Keep the public prefix on display but
+    // refuse either interpretation for replay.
+    const inner =
+      inside < 0 &&
+      /^[a-z][a-z\d+.-]*$/i.test(token.slice(0, colon)) &&
+      /^[^,/?#:@]+:[^,/?#@]+$/.test(token.slice(colon + 3, firstAt));
     // A comma can occur in the username, the password or both. If the
     // username alone caused the older authority scan to stop, start the
     // supplemental reading at the password and preserve the public path.
@@ -94,10 +119,10 @@ function scan(text: string, publicContact: PublicContact): Span[] {
       };
     } else
       spans.push({
-        start,
+        start: inner ? start + colon + 3 : start,
         end: start + at,
         ...(ambiguous && { ambiguous: true }),
-        ...(overlaps && { overlaps: true }),
+        ...(overlaps && !inner && { overlaps: true }),
       });
   }
   return spans;

@@ -27,6 +27,11 @@ describe('additive userinfo masks (ADR-0237)', () => {
     'https:\t//user:pw,Canary881@host',
     'git+ssh://git:pa/Canary881@repo.example/a',
     'postgres://app:/Canary881@db.example',
+    'postgres://app://Canary881@db.example',
+    'postgres://app://Canary881:part@db.example',
+    'postgres://app://user:Canary881@db.example',
+    'postgres://123://Canary881:part@db.example',
+    'https://user:////Canary881@service.example',
     'mysql://app:,Canary881@db.example',
     'redis://:a,b@Canary881@db.example',
     'mongodb+srv://user:p@ss/Canary881@db.example',
@@ -176,5 +181,22 @@ describe('additive userinfo masks (ADR-0237)', () => {
     expect(additionalUrlCredentials(text, () => false)).toEqual([
       { start: text.length - 10, end: text.length - 2 },
     ]);
+  });
+
+  it('keeps the two nearest separators across dense misses and advances past each host', () => {
+    const misses = 'https://u:p,'.repeat(500);
+    const first = 'postgres://app://Canary881@db.example';
+    const second = 'git+ssh://u:p/Canary882@host';
+    const text = misses + first + ' ' + misses + second;
+    expect(
+      additionalUrlCredentials(text, () => false).map(({ start, end }) => text.slice(start, end)),
+    ).toEqual(['app://Canary881', 'u:p/Canary882']);
+    for (const mask of [redactSecretShapedText, scrubSecrets])
+      expect(mask(text)).not.toMatch(/Canary88[12]/);
+    expect(projectSecretShapedValue(first).settled).toBe(false);
+    expect(projectSecretShapedValue('postgres://app://user:pw@host').settled).toBe(false);
+    expect(projectSecretShapedValue('https://host/path,https://public@host').value).toBe(
+      'https://host/path,https://public@host',
+    );
   });
 });
