@@ -2405,6 +2405,24 @@ describe('ToolRegistry — a process target with no argv', () => {
 });
 
 describe('workflow outcome reporting', () => {
+  it('retains a refused workflow save as an error on replay', async () => {
+    const reg = registry();
+    const authorWorkflow = vi.fn(() =>
+      Promise.resolve({ status: 'refused' as const, reason: 'Invalid input type' }),
+    );
+    const context = ctx({ authorWorkflow });
+    const request = call('author_workflow', { slug: 'probe', yaml: 'bad' });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const out = await reg.dispatch(request, context);
+      expect(unwrapUntrusted(out.toolResult).isError).toBe(true);
+      expect(out.events.result).toMatchObject({
+        success: false,
+        outputSummary: 'Workflow save refused',
+      });
+    }
+    expect(authorWorkflow).toHaveBeenCalledOnce();
+  });
+
   const results: RunWorkflowResult[] = [
     {
       status: 'completed',

@@ -814,6 +814,8 @@ export type RunWorkflowResult =
       readonly summary: readonly InlineWorkflowNodeStatus[];
       /** False when the number covers only known charges. */
       readonly costComplete?: boolean;
+      /** False for partial or missing usage, independently of price. */
+      readonly usageComplete?: boolean;
       readonly costMicrocents: number;
       readonly tokens: { readonly input: number; readonly output: number };
       readonly durationMs: number;
@@ -830,6 +832,8 @@ export type RunWorkflowResult =
       readonly summary?: readonly InlineWorkflowNodeStatus[];
       /** False when the number covers only known charges. */
       readonly costComplete?: boolean;
+      /** False for partial or missing usage, independently of price. */
+      readonly usageComplete?: boolean;
       readonly costMicrocents?: number;
     }
   | { readonly status: 'queued'; readonly workflow: string; readonly note: string }

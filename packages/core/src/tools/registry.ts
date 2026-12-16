@@ -81,6 +81,8 @@ import { journaledTier } from './effect-predicate.js';
  * result, and conflating the two would re-dispatch a genuinely-nothing-returning effect on every resume.
  */
 const NOT_REPLAYED: unique symbol = Symbol('not-replayed');
+// Truncation may leave only this closed, host-authored refusal label.
+const WORKFLOW_SAVE_REFUSED = 'Workflow save refused';
 
 interface ReplayEnvelope {
   readonly value: unknown;
@@ -822,6 +824,8 @@ async function dispatch(
                 : 'failed';
             failedResponse = workflowStatus === 'failed' || workflowStatus === 'refused';
           }
+          if (def.source === 'builtin' && def.id === 'author_workflow')
+            failedResponse = isRecord(output) && output['status'] === 'refused';
           mediaAttachments = dispatched.media;
         } catch (cause) {
           if (
@@ -874,6 +878,11 @@ async function dispatch(
         // value the model receives.
         if (def.displaySummary !== undefined && def.source === 'builtin')
           bounded = { ...bounded, summary: contentFreeSummary(def.displaySummary, output) };
+        if (def.source === 'builtin' && def.id === 'author_workflow')
+          bounded = {
+            ...bounded,
+            summary: failedResponse ? WORKFLOW_SAVE_REFUSED : 'Workflow saved',
+          };
         if (workflowStatus) bounded = { ...bounded, summary: 'Workflow ' + workflowStatus };
         // The person's own words are kept with the session (ADR-0133) — in the typed tool history only, never on an event.
         ask = questionRecord(def, args, output);
@@ -901,6 +910,10 @@ async function dispatch(
         if (!failedResponse && prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
       } else {
         const retained: ReplayEnvelope = replayed;
+        if (def.source === 'builtin' && def.id === 'author_workflow')
+          failedResponse =
+            (isRecord(retained.value) && retained.value['status'] === 'refused') ||
+            (retained.truncated && retained.summary === WORKFLOW_SAVE_REFUSED);
         outputMapped = retained.outputMapping === null ? retained.value : retained.mapped;
         bounded = {
           value: retained.value,
