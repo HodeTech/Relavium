@@ -58,8 +58,10 @@ describe('the session activity journal', () => {
   });
 
   it.each([false, true])('retains inline cost completeness (%s) across resume', (costComplete) => {
-    recordInlineActivity(client.db, 's1', { ...run, costComplete });
-    expect(loadSessionActivity(client.db, 's1').inline).toEqual([{ ...run, costComplete }]);
+    recordInlineActivity(client.db, 's1', { ...run, costComplete, usageComplete: false });
+    expect(loadSessionActivity(client.db, 's1').inline).toEqual([
+      { ...run, costComplete, usageComplete: false },
+    ]);
   });
 
   it('round-trips a settled worker and inline run for a resumed chat', () => {

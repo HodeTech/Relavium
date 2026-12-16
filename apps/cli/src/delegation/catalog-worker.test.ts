@@ -5,6 +5,9 @@ import { Readable } from 'node:stream';
 
 import {
   createProviderObservationStore,
+  createRoutePriceOverrideStore,
+  openReadOnlyClient,
+  type Db,
   createSessionStore,
   createSessionUsageStore,
   nodeEgressDeps,
@@ -64,51 +67,78 @@ function workerReply(first: boolean, replyModel = model) {
   return Readable.from([Buffer.from(body + 'data: [DONE]\n\n')]);
 }
 
+async function savantSession(home: string, db: Db, workflows: boolean) {
+  const cwd = join(home, 'workspace');
+  mkdirSync(cwd);
+  writeFileSync(join(cwd, 'probe.txt'), 'Savant');
+  const providers = createProviderResolver({}, undefined, {
+    credentialSurface: 'home',
+    reviewedRoutes: { home, cwd },
+  });
+  const deployment = providers.inspectModelDeployment?.(provider, model);
+  if (!deployment) throw new Error('Missing Savant deployment');
+  const common = {
+    cwd,
+    projectConfigDir: undefined,
+    chat: resolveConfig({}).chat,
+    providers,
+    now: Date.now,
+    uuid: randomUUID,
+  };
+  const parent = await buildChatSession({
+    ...common,
+    agent: {
+      id: 'parent',
+      provider,
+      model,
+      tools: workflows ? [...tools, 'run_workflow'] : tools,
+      system_prompt: 'Check the project.',
+    },
+    ...(workflows
+      ? {
+          delegation: {
+            invokeAgent: () =>
+              Promise.resolve({ status: 'refused' as const, reason: 'no catalog' }),
+            listAgents: () => Promise.resolve([]),
+            delegateTask: () =>
+              Promise.resolve({ status: 'refused' as const, reason: 'no workers' }),
+            delegationStatus: () => Promise.resolve([]),
+            delegationControl: () =>
+              Promise.resolve({ status: 'refused' as const, reason: 'none' }),
+            saveAgent: () => Promise.resolve({ status: 'refused' as const, reason: 'none' }),
+          },
+        }
+      : {}),
+    modelDeployment: deployment,
+    operatorHomeDir: home,
+    agentRef: undefined,
+    instructions: noInstructions,
+    requestContext: 'none',
+    outputStoreFactory: () => Promise.resolve(undefined),
+  });
+  const store = createSessionStore(db);
+  const persistence = createSessionPersister({
+    store,
+    usageStore: createSessionUsageStore(db),
+    mode: 'fresh',
+    sessionId: parent.sessionId,
+    agent: parent.agent,
+    context: parent.context,
+    handle: parent.handle,
+    governor: parent.governor,
+    attachUsageWriter: parent.attachUsageWriter,
+    attachDurabilityProbe: parent.attachDurabilityProbe,
+    attachEffectTurnAllocator: parent.attachEffectTurnAllocator,
+    now: Date.now,
+    uuid: randomUUID,
+  });
+
+  return { common, parent, store, persistence };
+}
+
 it('runs a Savant specialist through three reads and records both unpriced rounds on the root', async () => {
   await withPackagedChat(provider, async ({ home, opened, rotateKey }) => {
-    const cwd = join(home, 'workspace');
-    mkdirSync(cwd);
-    writeFileSync(join(cwd, 'probe.txt'), 'Savant');
-    const providers = createProviderResolver({}, undefined, {
-      credentialSurface: 'home',
-      reviewedRoutes: { home, cwd },
-    });
-    const deployment = providers.inspectModelDeployment?.(provider, model);
-    if (!deployment) throw new Error('Missing Savant deployment');
-    const common = {
-      cwd,
-      projectConfigDir: undefined,
-      chat: resolveConfig({}).chat,
-      providers,
-      now: Date.now,
-      uuid: randomUUID,
-    };
-    const parent = await buildChatSession({
-      ...common,
-      agent: { id: 'parent', provider, model, tools, system_prompt: 'Check the project.' },
-      modelDeployment: deployment,
-      operatorHomeDir: home,
-      agentRef: undefined,
-      instructions: noInstructions,
-      requestContext: 'none',
-      outputStoreFactory: () => Promise.resolve(undefined),
-    });
-    const store = createSessionStore(opened.db);
-    const persistence = createSessionPersister({
-      store,
-      usageStore: createSessionUsageStore(opened.db),
-      mode: 'fresh',
-      sessionId: parent.sessionId,
-      agent: parent.agent,
-      context: parent.context,
-      handle: parent.handle,
-      governor: parent.governor,
-      attachUsageWriter: parent.attachUsageWriter,
-      attachDurabilityProbe: parent.attachDurabilityProbe,
-      attachEffectTurnAllocator: parent.attachEffectTurnAllocator,
-      now: Date.now,
-      uuid: randomUUID,
-    });
+    const { common, parent, store, persistence } = await savantSession(home, opened.db, false);
     const host = new DelegationHost({
       ...common,
       homeDir: home,
@@ -282,6 +312,7 @@ it.each([false, true])(
         expect(result).toMatchObject({
           status: 'completed',
           costComplete: false,
+          usageComplete: true,
           summary: [
             { nodeId: 'start', status: 'completed' },
             { nodeId: 'summarize', status: 'completed' },
@@ -306,16 +337,32 @@ it.each([false, true])(
           .parse(requests[0]);
         expect(first.max_tokens).toBeLessThanOrEqual(4_000_000);
         if (withTools) {
+          const advertised = z
+            .object({ tools: z.array(z.object({ function: z.object({ name: z.string() }) })) })
+            .parse(requests[0]);
+          expect(advertised.tools.map((tool) => tool.function.name).sort()).toEqual(
+            [...tools].sort(),
+          );
           const { messages } = z
             .object({
               messages: z.array(
-                z.object({ role: z.string(), tool_call_id: z.string().optional() }),
+                z.object({
+                  role: z.string(),
+                  tool_call_id: z.string().optional(),
+                  content: z.unknown(),
+                }),
               ),
             })
             .parse(requests[1]);
-          expect(
-            messages.filter(({ role }) => role === 'tool').map(({ tool_call_id }) => tool_call_id),
-          ).toEqual(['probe-0', 'probe-1', 'probe-2']);
+          const results = messages.filter(({ role }) => role === 'tool');
+          expect(results.map(({ tool_call_id }) => tool_call_id)).toEqual([
+            'probe-0',
+            'probe-1',
+            'probe-2',
+          ]);
+          expect(JSON.stringify(results[0]?.content)).toContain('probe.txt');
+          expect(JSON.stringify(results[1]?.content)).toContain('Savant');
+          expect(JSON.stringify(results[2]?.content)).toContain('probe.txt');
         }
       } finally {
         connect.mockRestore();
@@ -457,4 +504,120 @@ it('bounds workflow tool requests by the narrower EVREN account context', async 
       resolve.mockRestore();
     }
   });
+});
+
+it('acknowledges the priced child invocation on the parent session ledger exactly once', async () => {
+  await withPackagedChat(
+    provider,
+    async ({ home, opened, directory, providerUuid, routeKey, approvalRevision }) => {
+      createRoutePriceOverrideStore(opened.db).replace(
+        {
+          providerUuid,
+          provider,
+          route: 'default',
+          model,
+          routeKey,
+          approvalRevision,
+          bindingRevision: 1,
+        },
+        {
+          provider,
+          route: 'default',
+          model,
+          unit: 'USD',
+          scale: 8,
+          effectiveFrom: '2026-01-01T00:00:00Z',
+          evidenceRef: 'fixture',
+          contextTiers: [],
+          rates: [
+            { meter: 'input_tokens', quantityUnit: 'tokens', amount: '1', per: 1000000 },
+            { meter: 'output_tokens', quantityUnit: 'tokens', amount: '2', per: 1000000 },
+          ],
+        },
+        undefined,
+        Date.now(),
+        () => undefined,
+      );
+
+      const { parent, store, persistence } = await savantSession(home, opened.db, true);
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      let rounds = 0;
+      const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() => {
+        const requestRun = ++rounds === 1;
+        const message = requestRun
+          ? {
+              role: 'assistant',
+              content: null,
+              tool_calls: [
+                {
+                  id: 'start-workflow',
+                  type: 'function',
+                  function: {
+                    name: 'run_workflow',
+                    arguments: JSON.stringify({ yaml: savantWorkflow(false) }),
+                  },
+                },
+              ],
+            }
+          : { role: 'assistant', content: 'Checked.' };
+        const payload = {
+          id: 'fixture',
+          model,
+          choices: [{ index: 0, message, finish_reason: requestRun ? 'tool_calls' : 'stop' }],
+          usage: {
+            prompt_tokens: 30,
+            completion_tokens: 12,
+            total_tokens: 42,
+            prompt_tokens_details: { cached_tokens: 3 },
+            completion_tokens_details: { reasoning_tokens: 0 },
+          },
+        };
+        return Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          location: undefined,
+          body: Readable.from([Buffer.from(JSON.stringify(payload))]),
+          dispose: () => undefined,
+        });
+      });
+      try {
+        persistence.start();
+        parent.session.start();
+        const input = 'Run the generated workflow with SubQ.';
+        persistence.beginUserTurn(input);
+        await parent.session.sendMessage(input);
+        expect(parent.inlineWorkflows?.list()).toMatchObject([
+          { status: 'completed', costComplete: true, usageComplete: true },
+        ]);
+        expect(connect).toHaveBeenCalledTimes(3);
+        expect(store.loadSessionCostBreakdown(parent.sessionId).coverage.pendingInvocations).toBe(
+          0,
+        );
+        const results = store
+          .loadMessages(parent.sessionId)
+          .flatMap((m) => m.content)
+          .filter((p) => p.type === 'tool_result');
+        expect(results).toMatchObject([{ outcome: 'ok' }]);
+        const read = openReadOnlyClient(join(directory, 'history.db'));
+        try {
+          const counts = read.sqlite
+            .prepare(
+              "SELECT COUNT(*) AS calls, COUNT(session_cost_acknowledged_at) AS acknowledged FROM route_spend_attempts WHERE status='settled' AND realized > 0",
+            )
+            .get();
+          expect(counts).toEqual({ calls: 3, acknowledged: 3 });
+        } finally {
+          read.sqlite.close();
+        }
+      } finally {
+        parent.session.cancel();
+        await parent.whenHostSafeToClose();
+        await parent.closeOutputStore?.();
+        await parent.closeMcp?.();
+        persistence.close();
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    },
+  );
 });

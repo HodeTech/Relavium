@@ -142,6 +142,7 @@ describe('activity text', () => {
     expect(lines[0]).toBe('inline-review');
     expect(lines[1]).toContain('completed · 1/1 nodes');
     expect(lines.join(' ')).toContain('Cost unverified');
+    expect(lines.join(' ')).toContain('token totals unverified');
     expect(lines).toContain('Reason');
     expect(lines).toContain('  a reason');
     expect(lines).toContain('Definition');

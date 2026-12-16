@@ -247,7 +247,15 @@ export function inlineWorkflowReportLines(
   width = WIDTH,
 ): readonly string[] {
   const done = run.summary.filter((node) => node.status === 'completed').length;
-  const tokens = `${String(run.tokens.input)} in / ${String(run.tokens.output)} out`;
+  const counts = `${String(run.tokens.input)} in / ${String(run.tokens.output)} out`;
+  const tokens =
+    run.status === 'running'
+      ? 'Usage pending'
+      : run.usageComplete === true
+        ? counts
+        : run.tokens.input === 0 && run.tokens.output === 0
+          ? 'Token usage unverified'
+          : counts + ' known · token totals unverified';
   const summary = [
     inlineWorkflowStatusWord(run),
     `${String(done)}/${String(run.summary.length)} nodes`,

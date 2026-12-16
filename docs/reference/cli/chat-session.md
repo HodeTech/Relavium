@@ -1432,7 +1432,9 @@ causes before it writes.
   The live row distinguishes completed, queued, failed and refused requests.
   A restored row distinguishes an accepted request from failure. The stored
   success bit alone cannot confirm a saved launch ran. The model receives
-  the reason on failure and any recorded token totals. When `costComplete` is false, the amount covers known charges
+  the reason on failure and any recorded token totals. When `usageComplete`
+  is false, token counts show only known usage. A late settlement replaces
+  the partial count for the same attempt. When `costComplete` is false, the amount covers known charges
   only and `/activity` marks the total unverified, including after resume.
   The generated policy forbids secrets, MCP, output writes and effect policies,
   and a `human_gate` is refused before the engine starts, so the run cannot

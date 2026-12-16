@@ -1580,7 +1580,6 @@ function buildSessionRuntime(
   const inlineUsageReceipts = new Map<string, UsageInvocation>();
   const inlineReceiptId = ({ producerId, ordinal }: UsageInvocation) =>
     JSON.stringify([producerId, ordinal]);
-  const inlineUsageByNode = new Map<string, UsageInvocation>();
   const recordInlineUsagePending = async (
     pending: import('./inline-workflow.js').InlineWorkflowUsagePending,
   ): Promise<void> => {
@@ -1595,7 +1594,6 @@ function buildSessionRuntime(
     });
     if (parent !== undefined) {
       inlineUsageReceipts.set(inlineReceiptId(pending.invocation), parent);
-      inlineUsageByNode.set(`inline:${pending.nodeId}`, parent);
     }
   };
   const recordInlineUsageDisposition = async (
@@ -1604,12 +1602,11 @@ function buildSessionRuntime(
     const nodeKey = `inline:${disposition.nodeId}`;
     const parent = inlineUsageReceipts.get(inlineReceiptId(disposition.invocation));
     if (parent === undefined) return;
-    // A pending receipt may still be settled by a late `cost:updated` carrying the same attempt. Keep both
-    // correlations until the receipt is final, so that late charge reaches the original parent invocation
+    // A pending receipt may still be settled by a late `cost:attempt_settled` carrying the same attempt. Keep the
+    // correlation until the receipt is final, so that late charge reaches the original parent invocation
     // instead of allocating a second one.
     if (disposition.receiptPending !== true) {
       inlineUsageReceipts.delete(inlineReceiptId(disposition.invocation));
-      if (inlineUsageByNode.get(nodeKey) === parent) inlineUsageByNode.delete(nodeKey);
     }
     moneyPort.usageDisposition?.({
       nodeId: nodeKey,
@@ -1622,21 +1619,13 @@ function buildSessionRuntime(
     // uses, so a failed disposition rejects this callback and the inline runner stops instead of completing.
     await observeAccounting(() => money.join());
   };
-  /** Drop every child-to-parent correlation for a settled parent invocation. */
-  const forgetInlineUsage = (invocation: UsageInvocation): void => {
-    for (const [child, parent] of inlineUsageReceipts)
-      if (parent === invocation) inlineUsageReceipts.delete(child);
-    for (const [nodeKey, parent] of inlineUsageByNode)
-      if (parent === invocation) inlineUsageByNode.delete(nodeKey);
-  };
+  /** A child and the parent it charges have separate ledger identities. */
   const recordInlineCost = async (
     cost: import('./inline-workflow.js').InlineWorkflowCost,
   ): Promise<void> => {
     if (usageWriter === undefined) return;
-    const mapped =
-      cost.invocation === undefined
-        ? inlineUsageByNode.get(`inline:${cost.nodeId}`)
-        : inlineUsageReceipts.get(inlineReceiptId(cost.invocation));
+    const child = cost.invocation === undefined ? undefined : inlineReceiptId(cost.invocation);
+    const mapped = child === undefined ? undefined : inlineUsageReceipts.get(child);
     const invocation =
       mapped ??
       (await observeAccounting(() =>
@@ -1674,7 +1663,7 @@ function buildSessionRuntime(
       usageCoverage?.complete(cost.model, invocation);
     });
     // The charge settles this attempt. A later event for the same node must not borrow the correlation.
-    forgetInlineUsage(invocation);
+    if (child !== undefined) inlineUsageReceipts.delete(child);
   };
   const joinMoney = async (): Promise<void> => {
     await observeAccounting(() => money.join());

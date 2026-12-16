@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { WorkflowEngine } from '@relavium/core';
 import { ownUsageEvidence, type LlmProvider, type StreamChunk } from '@relavium/llm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -239,6 +240,65 @@ workflow:
       expect(result.tokens?.output).toBeGreaterThan(0);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('preserves a partial receipt without claiming a known total', async () => {
+    const { cwd, home } = root();
+    const usage = ownUsageEvidence({
+      kind: 'partial',
+      reason: 'missing_fields',
+      known: { inputTokens: 37 },
+    });
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([
+        [
+          { type: 'text_delta', text: 'partial' },
+          { type: 'stop', stopReason: 'stop', usage },
+        ],
+      ]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+    });
+    expect(result).toMatchObject({
+      costComplete: false,
+      usageComplete: false,
+      tokens: { input: 37, output: 0 },
+    });
+  });
+
+  it('keeps outputs but reports uncertain money durability at host departure', async () => {
+    const { cwd, home } = root();
+    const spy = vi.spyOn(WorkflowEngine.prototype, 'start');
+    spy.mockImplementationOnce(function (this: WorkflowEngine, input) {
+      spy.mockRestore();
+      const handle = this.start(input);
+      return {
+        ...handle,
+        depart: async () => {
+          await handle.depart();
+          return { kind: 'closed', moneyDurability: 'uncertain', effectNeedsAttention: false };
+        },
+      };
+    });
+    try {
+      const result = await runInlineWorkflow({
+        yaml: WORKFLOW,
+        providers: scriptedResolver([textTurn('answer')]),
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+      });
+      expect(result).toMatchObject({ status: 'failed', costComplete: false });
+      if (result.status !== 'failed') throw new Error('Missing cost error');
+      expect(result.reason).toContain('could not verify the final cost record');
+      expect(result.partialOutputs).toBeDefined();
+    } finally {
+      spy.mockRestore();
     }
   });
 
