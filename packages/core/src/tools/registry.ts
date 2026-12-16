@@ -217,6 +217,7 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
           toolId: toolCall.name,
           outcome: result.events.result.success ? 'success' : 'failure',
           summary: result.events.result.outputSummary,
+          ...(result.workflowStatus ? { workflowStatus: result.workflowStatus } : {}),
         });
         return result;
       } catch (error) {
@@ -628,6 +629,7 @@ async function dispatch(
   let outputMapped: unknown;
   let bounded: Awaited<ReturnType<typeof boundForModel>>;
   let failedResponse = false;
+  let workflowStatus: ToolDispatchOutcome['workflowStatus'];
   let mediaAttachments: readonly DurableMediaPart[] = [];
   let ask: SessionAskRecord | undefined;
   const publish = (value: ToolPreview): ToolApprovalLiveContext => {
@@ -812,8 +814,14 @@ async function dispatch(
           output = dispatched.value;
           // A workflow can settle normally with failed nodes. Classify the host
           // result before mapping or bounding can hide its status or reason.
-          if (def.source === 'builtin' && def.id === 'run_workflow' && isRecord(output))
-            failedResponse = output['status'] === 'failed' || output['status'] === 'refused';
+          if (def.source === 'builtin' && def.id === 'run_workflow') {
+            const status = isRecord(output) ? output['status'] : undefined;
+            workflowStatus =
+              status === 'completed' || status === 'queued' || status === 'refused'
+                ? status
+                : 'failed';
+            failedResponse = workflowStatus === 'failed' || workflowStatus === 'refused';
+          }
           mediaAttachments = dispatched.media;
         } catch (cause) {
           if (
@@ -866,6 +874,7 @@ async function dispatch(
         // value the model receives.
         if (def.displaySummary !== undefined && def.source === 'builtin')
           bounded = { ...bounded, summary: contentFreeSummary(def.displaySummary, output) };
+        if (workflowStatus) bounded = { ...bounded, summary: 'Workflow ' + workflowStatus };
         // The person's own words are kept with the session (ADR-0133) — in the typed tool history only, never on an event.
         ask = questionRecord(def, args, output);
         if (
@@ -913,6 +922,7 @@ async function dispatch(
         mediaAttachments: markUntrusted(mediaAttachments),
         truncated: bounded.truncated,
         ...(ask === undefined ? {} : { ask }),
+        ...(workflowStatus ? { workflowStatus } : {}),
         events: {
           call: {
             toolId: def.id,

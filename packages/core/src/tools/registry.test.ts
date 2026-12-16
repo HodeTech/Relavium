@@ -2446,6 +2446,7 @@ describe('workflow outcome reporting', () => {
         phase: 'completed',
         outcome: success ? 'success' : 'failure',
         summary: 'Workflow ' + result.status,
+        workflowStatus: result.status,
       }),
     );
   });

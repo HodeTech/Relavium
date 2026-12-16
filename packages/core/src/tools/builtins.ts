@@ -1777,12 +1777,6 @@ const runWorkflowTool = defineBuiltin({
   },
   policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
   requiresDelegate: 'runWorkflow',
-  displaySummary: (result) => {
-    const parsed = z
-      .object({ status: z.enum(['completed', 'failed', 'refused', 'queued']) })
-      .safeParse(result);
-    return parsed.success ? 'Workflow ' + parsed.data.status : 'Workflow outcome unknown';
-  },
   dispatch: (args, _host, ctx) => {
     if (ctx.runWorkflow === undefined)
       throw new ToolUnavailableError('run_workflow', 'runWorkflow');
