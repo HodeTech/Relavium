@@ -1,4 +1,5 @@
 import {
+  DEFAULT_OUTPUT_TOKENS_ESTIMATE,
   acceptedTiers,
   restrictModelByAccount,
   LlmProviderError,
@@ -27,12 +28,29 @@ import { isProviderModelRetired } from './model-lifecycle.js';
 import { createProviderRouteTransport, ProviderRouteCapacityError } from './route-transport.js';
 import { prepareProviderRouteReview } from './route-preview.js';
 
+import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
+import { chatControls } from './catalog-chat-controls.js';
+
 type DeclaredModel = NonNullable<ProviderDefinitionV1['models']>[number];
 
 function qualifiedEfforts(
   model: DeclaredModel,
   settings: EffectiveProviderProfile['compat'],
+  facts?: CatalogFeatures,
 ): Readonly<Partial<Record<ReasoningEffort, string>>> {
+  if (
+    settings.reasoning_control === 'evren-thinking' &&
+    facts?.provider === 'evren' &&
+    facts.id === model.id &&
+    facts.route === (model.route ?? 'default') &&
+    facts.toggle &&
+    model.capabilities?.reasoning === true
+  ) {
+    // The gateway forwards these requests, mapping aliases itself. It publishes no closed list.
+    return facts.effortForwarded
+      ? { off: 'disabled', low: 'low', medium: 'medium', high: 'high', max: 'max' }
+      : { off: 'disabled', medium: 'enabled' };
+  }
   const reasoning = model.reasoning;
   if (reasoning === undefined || model.capabilities?.reasoning !== true) return {};
   const controls: ReasoningControls = {
@@ -44,6 +62,8 @@ function qualifiedEfforts(
     settings.reasoning_control === 'openai-effort' ||
     settings.reasoning_control === 'evren-thinking'
   ) {
+    if (facts?.provider === 'tencent-tokenhub' && controls.effortValues?.includes('no_think'))
+      result.off = 'no_think';
     for (const tier of acceptedTiers('openai', controls))
       result[tier] = openAiWireValue(tier, controls);
   }
@@ -64,8 +84,10 @@ function qualifiedEfforts(
 export function reviewedModelEffortTiers(
   model: DeclaredModel,
   profile: EffectiveProviderProfile,
+  facts?: CatalogFeatures,
 ): readonly ReasoningEffort[] {
-  const options = qualifiedEfforts(model, profile.compat);
+  const effective = chatControls(model, profile, facts);
+  const options = qualifiedEfforts(effective.model, effective.profile.compat, facts);
   return REASONING_EFFORTS.filter(
     (tier) => options[tier] !== undefined && (tier !== 'medium' || options.medium !== options.high),
   );
@@ -75,6 +97,7 @@ function qualifiedCapabilities(
   model: DeclaredModel,
   profile: EffectiveProviderProfile,
   textOnly: boolean,
+  facts?: CatalogFeatures,
 ): CapabilityFlags {
   const declared = model.capabilities;
   const chat = !textOnly && profile.protocol === 'openai-chat';
@@ -92,7 +115,7 @@ function qualifiedCapabilities(
       input: {
         image: vision,
         audio: chat && declared?.audio_input === true,
-        video: false,
+        video: vision && facts?.provider === 'evren' && facts.videoInput === true,
         document: false,
       },
       outputCombinations: [],
@@ -109,6 +132,7 @@ export function buildProviderRouteAdapter(
   accountOutputLimit?: number,
   accountContextLimit?: number,
   accountCapabilities?: DeclaredModel['capabilities'],
+  facts?: CatalogFeatures,
 ): LlmProvider | undefined {
   return connection.operation === 'generate'
     ? buildRouteAdapter(
@@ -119,6 +143,7 @@ export function buildProviderRouteAdapter(
           ? {}
           : {
               maxRequestBytes: maxInputTokens,
+              ...(facts === undefined ? {} : { facts }),
               reportedInputLimit: maxInputTokens,
               ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
               ...(accountContextLimit === undefined ? {} : { accountContextLimit }),
@@ -138,7 +163,9 @@ function buildRouteAdapter(
     accountOutputLimit,
     accountContextLimit,
     accountCapabilities,
+    facts,
   }: {
+    readonly facts?: CatalogFeatures;
     readonly maxRequestBytes?: number;
     readonly reportedInputLimit?: number;
     readonly accountOutputLimit?: number;
@@ -147,16 +174,16 @@ function buildRouteAdapter(
   } = {},
 ): LlmProvider | undefined {
   const { route, definition, limits } = connection;
-  const profile = resolveProviderProfile(definition, route.route, model);
+  const original = resolveProviderProfile(definition, route.route, model);
   const declared = definition.models?.find(
     (item) => item.id === model && (item.route ?? 'default') === route.route,
   );
-  const entry =
-    declared === undefined ? undefined : restrictModelByAccount(declared, accountCapabilities);
+  if (!declared || !original || (facts && facts.provider !== route.provider)) return undefined;
+  const { model: adjusted, profile } = chatControls(declared, original, facts);
+  const entry = restrictModelByAccount(adjusted, accountCapabilities);
   const review = prepareProviderRouteReview(definition, route.route);
   if (
-    profile === undefined ||
-    entry?.kind !== 'chat' ||
+    entry.kind !== 'chat' ||
     isProviderModelRetired(entry, Date.now()) ||
     review?.routeKey !== connection.routeKey
   )
@@ -214,9 +241,13 @@ function buildRouteAdapter(
     profile,
     fetchChecksBeforeDispatch: true,
     ...(route.authMode === 'none' ? { credentialMode: 'none' as const } : {}),
-    support: qualifiedCapabilities(entry, profile, maxRequestBytes !== undefined),
+    support: qualifiedCapabilities(entry, profile, maxRequestBytes !== undefined && !facts, facts),
+    ...(entry.capabilities?.parallel_tools === false ? { singleToolCallOnly: true as const } : {}),
     structuredOutput: entry.capabilities?.structured_output === true,
-    effortValues: qualifiedEfforts(entry, profile.compat),
+    ...(facts?.provider === 'openrouter' && facts.id === model && facts.route === route.route
+      ? { nestedReasoningEffort: true as const }
+      : {}),
+    effortValues: qualifiedEfforts(entry, profile.compat, facts),
     ...(entry.limits?.context_tokens === undefined
       ? {}
       : {
@@ -226,7 +257,9 @@ function buildRouteAdapter(
           ),
         }),
     ...(entry.limits?.max_output_tokens === undefined
-      ? {}
+      ? facts && reportedInputLimit !== undefined
+        ? { defaultChatOutput: Math.min(DEFAULT_OUTPUT_TOKENS_ESTIMATE, reportedInputLimit) }
+        : {}
       : { outputLimit: entry.limits.max_output_tokens }),
     ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),

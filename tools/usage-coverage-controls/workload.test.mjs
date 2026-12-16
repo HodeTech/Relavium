@@ -18,9 +18,12 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { mutations as secretControls } from '../secrets-controls/mutations.mjs';
 import { permanentFiles } from './mutations.mjs';
 import {
   aliases,
+  assertCliHomeHook,
+  cliHomeHook,
   captureSource,
   digest,
   instrument,
@@ -106,7 +109,9 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
   const output = join(scratch, 'collected.json');
   const config = join(scratch, 'vitest.config.mjs');
   try {
-    captureSource(repository, graph);
+    const manifest = captureSource(repository, graph);
+    const hook = manifest.files.find((file) => file.path === cliHomeHook);
+    assert.equal(hook?.sha256, digest(readFileSync(join(graph, cliHomeHook))));
     const homes = [
       '',
       ...new Set(
@@ -137,6 +142,7 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
       test: {
         environment: 'node',
         include: permanentFiles,
+        setupFiles: [join(graph, cliHomeHook)],
         passWithNoTests: false,
         fileParallelism: false,
         maxWorkers: 1,
@@ -194,15 +200,24 @@ test('the pinned permanent inventory matches actual installed Vitest collection'
       permanentWorkload.cases,
       'Permanent collected case inventory drift',
     );
+    const counts = new Map();
+    for (const item of collected) {
+      const file = relative(graph, realpathSync(item.file)).replaceAll('\\', '/');
+      counts.set(file, (counts.get(file) ?? 0) + 1);
+    }
     assert.deepEqual(
-      [
-        ...new Set(
-          collected.map((item) => relative(graph, realpathSync(item.file)).replaceAll('\\', '/')),
-        ),
-      ].sort(),
+      [...counts.keys()].sort(),
       [...permanentFiles].sort(),
       'Permanent collected file inventory drift',
     );
+    // Both live export controls run the same full chat file. Check overlapping
+    // cohorts against Vitest collection, independently of their declared pins.
+    for (const control of secretControls) {
+      if (control.files.every((file) => counts.has(file))) {
+        const total = control.files.reduce((n, file) => n + counts.get(file), 0);
+        assert.equal(total, control.expectedTests, control.id + ': collected inventory drift');
+      }
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -297,4 +312,19 @@ test('compiler reuse is state-local and never bypasses physical source or compil
     Module.prototype.require = original;
     rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+test('CLI controls require the copied isolation hook to run in the worker', () => {
+  const files = ['apps/cli/src/commands/chat.test.ts'];
+  const receipt = { relativePath: cliHomeHook, pid: 1, threadId: 0, stage: 'module-body-entry' };
+  const entry = { ...receipt, relativePath: files[0] };
+  assert.doesNotThrow(() => assertCliHomeHook([receipt, entry], files));
+  assert.throws(() => assertCliHomeHook([entry, receipt], files), /isolation setup/);
+  assert.throws(() => assertCliHomeHook([receipt, { ...entry, pid: 2 }], files), /isolation setup/);
+  assert.throws(() => assertCliHomeHook([receipt], files), /isolation setup/);
+  assert.throws(() => assertCliHomeHook([], files), /isolation setup/);
+  assert.throws(() => assertCliHomeHook([{ ...receipt, threadId: 1 }], files), /isolation setup/);
+  assert.doesNotThrow(() =>
+    assertCliHomeHook([], ['packages/core/src/engine/agent-session.test.ts']),
+  );
 });

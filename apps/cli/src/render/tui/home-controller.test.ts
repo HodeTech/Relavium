@@ -2965,7 +2965,7 @@ describe('the lines the controller writes into a chat itself follow `plainGlyphs
     await c.teardownActive();
   });
 
-  it('a reseat continues the conversation, so what the reviewer remembers of it moves to the new session (ADR-0158 §11)', async () => {
+  it('a reseat keeps the previous messages out of the new reviewer request (ADR-0230)', async () => {
     const sessionA = makeSession({ sessionId: 'sess-A', onSetEffort: vi.fn() });
     sessionA.session.store.reviewerState.beginTurn(['push my branch']);
     const sessionB = makeSession({ sessionId: 'sess-A' });
@@ -2997,7 +2997,7 @@ describe('the lines the controller writes into a chat itself follow `plainGlyphs
     c.handleKey('', ENTER);
     opened?.models?.switchModel?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
     await flush();
-    expect(sessionB.session.store.reviewerState.window()).toEqual(['push my branch']);
+    expect(sessionB.session.store.reviewerState.window()).toEqual([]);
     await c.teardownActive();
   });
 });

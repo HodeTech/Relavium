@@ -86,6 +86,14 @@ describe('the models offered', () => {
     expect(heading).toBeLessThan(rows.findIndex((row) => row.id === PRO));
   });
 
+  it('offers the session on a bound custom route without granting an independent model', () => {
+    const { rows } = pick({ endpointKind: 'custom', boundSession: true });
+    expect(rows.find((row) => row.id === REVIEWER_SESSION_ROW)?.detail).not.toContain(
+      'unavailable',
+    );
+    expect(rows.find((row) => row.id === FLASH_LITE)?.enabled).toBe(false);
+  });
+
   it('reports an unqualified recipient for both session and explicit models', () => {
     const { rows } = pick({ endpointKind: 'custom' });
     expect(rows.find((row) => row.id === FLASH_LITE)).toMatchObject({
@@ -156,9 +164,9 @@ describe('the session row', () => {
     expect(pick({ scope: 'home' }).rows[0]?.detail).toContain('the model new chats start on');
   });
 
-  it('says when the session’s own model cannot be the reviewer, and can still be chosen: it is the default', () => {
+  it('permits the selected session model even when it requires reasoning', () => {
     const row = pick({ sessionModel: PRO }).rows[0];
-    expect(row?.detail).toContain(`unavailable: ${REVIEWER_UNAVAILABLE_TEXT.reasoning_required}`);
+    expect(row?.detail).not.toContain('unavailable');
     expect(row?.enabled).not.toBe(false);
   });
 

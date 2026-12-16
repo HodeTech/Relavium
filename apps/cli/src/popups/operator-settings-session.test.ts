@@ -186,13 +186,15 @@ describe('operator Settings', () => {
     settings.key('', ENTER);
     await vi.waitFor(() => {
       const content = settings.step().state.content;
-      expect(content.kind === 'list' ? content.lead : undefined).toContain('Shipped model list');
+      expect(content.kind === 'list' ? content.lead : undefined).toContain(
+        'Bundled models · manual signed updates',
+      );
     });
     const content = settings.step().state.content;
     if (content.kind !== 'list') throw new Error('Expected catalog actions.');
-    expect(content.rows.map(({ id }) => id)).toEqual(['status']);
+    expect(content.rows.map(({ id }) => id)).toEqual(['status', 'update', 'import']);
     settings.key('', ENTER);
-    await vi.waitFor(() => expect(settings.lines().join(' ')).toContain('available offline'));
+    await vi.waitFor(() => expect(settings.lines().join(' ')).toContain('Updates are manual'));
     expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
     settings.key('', ESC);
     settings.key('', ESC);
@@ -218,13 +220,31 @@ describe('operator Settings', () => {
     expect(operations).toEqual(['status']);
     for (let index = 0; index < 3; index += 1) settings.key('', DOWN);
     settings.key('', ENTER);
-    expect(settings.lines().join(' ')).toContain('configured public publisher');
+    const disclosure = settings.lines().join(' ');
+    expect(disclosure).toContain('configured public publisher');
+    expect(disclosure).toContain('https://catalog.relavium.ai');
+    expect(disclosure).toContain('IP address');
+    expect(disclosure).toContain('relavium-catalog/1');
+    expect(disclosure).toContain('Automatic updates are off');
     expect(operations).toEqual(['status']);
     settings.key('', ENTER);
     expect(operations).toEqual(['status']);
     settings.answer();
     await vi.waitFor(() => expect(settings.lines().join(' ')).toBe('Generation 5'));
     expect(operations).toEqual(['status', 'update', 'status']);
+  });
+
+  it('refuses an update if the destination differs from the reviewed base', async () => {
+    const { port } = rig('catalog');
+    expect(port.catalogBase?.()).toBe('https://catalog.relavium.ai');
+    const result = await port.catalog?.(
+      'update',
+      undefined,
+      new AbortController().signal,
+      'https://reviewed.example.test',
+    );
+    expect(result?.record).toMatchObject({ status: 'refused', reason: 'origin_changed' });
+    expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
   });
 
   it('switches safeguard tabs and restores their selected setting', () => {

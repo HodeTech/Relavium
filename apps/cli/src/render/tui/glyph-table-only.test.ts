@@ -47,6 +47,11 @@ interface Allowance {
  */
 const ALLOWED: readonly Allowance[] = [
   {
+    characters: /≤/u,
+    files: ['engine/signed-catalog/setup-proposals.generated.ts'],
+    reason: 'a published input-token price boundary in the reviewed catalog data',
+  },
+  {
     characters: /[←↑→↓]/u,
     reason:
       'the arrow keys name a key (`↑/↓ select`, `↑in ↓out`) and the arrow of a sentence (`a → b`); neither is a status or a marker, and the scroll markers are `▲ ▼` of the table',

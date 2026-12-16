@@ -1,0 +1,36 @@
+# Command finder
+
+Type `relavium` to open Home. Type `/` to browse the available commands or `/help` to read the list. A word such as `/run` is entered inside Relavium. A line starting with `relavium` belongs in the shell.
+
+## On Home
+
+- **Set up** — `/providers` connects accounts. `/models` selects a model. `/pricing` changes built-in price overrides. `/mode` chooses a starting mode.
+- **Open work** — `/resume` finds a session. `/agents` lists agents. `/workflows` then `h` opens run history. `/run` starts a workflow from the picker.
+- **Build** — `/init` prepares a project. `/import` brings in a definition. `/create`, `/author` and `/library` provide [authoring paths](../agents/authoring.md).
+- **Check** — `/settings` opens preferences. `/doctor` checks setup. Review any live checks before confirming `/doctor --deep`.
+
+## Inside a chat
+
+- **Inspect** — `/agent` shows the current agent. `/activity` shows workers and workflows. `/details` shows tool activity. `/cost` shows spend.
+- **Control** — `/mode` changes behavior. `/permissions` reviews grants. `/undo` reviews reversible file changes. `/models` changes the model. `/effort` reports reasoning effort. `/thinking` toggles the display when available.
+- **Context** — `/context`, `/notes`, `/remember` and `/skills` manage guidance. `/compact` summarizes. `/trim` narrows context. `/clear` starts fresh.
+- **Keep work** — `/copy-last` copies the last reply. `/copy` copies the transcript. `/edit` opens a read-only transcript in an editor. `/scrollback` uses terminal history. `/export` prepares a workflow.
+- **Leave** — `/cancel` ends the session. `/exit` leaves chat. In Home, use `/exit` again to leave the program.
+
+Both Home and chat offer `/permissions`, `/models`, `/mode`, `/workflows`, `/notes`, `/skills`, `/mcp`, `/doctor`, `/create`, `/author`, `/library` and `/settings`. Actions depend on the current screen. For example, `/mode` on Home sets the starting mode. In chat, `/mode plan` switches the current conversation to Plan. Use `/resume` on Home or inside a chat started there.
+
+To search for a preference open [settings](../getting-started/settings.md) and press `/`. For keys see [Home](../getting-started/home.md) and [chat](../chat/chat.md).
+
+## From the shell
+
+```bash
+relavium --help
+relavium chat --help
+relavium provider --help
+relavium models --help
+relavium mcp --help
+relavium run --help
+relavium gate --help
+```
+
+See the [full command reference](../../../reference/cli/commands.md) for arguments, flags and exit codes.

@@ -134,10 +134,10 @@ export const mutations = [
   {
     id: 'omit-session-entry-taint',
     group: 6,
-    path: 'packages/db/src/session-usage-write.ts',
+    path: 'packages/db/src/session-usage-revision.ts',
     mode: 'session-roundtrip',
     marker: 'USAGE_SESSION_REVISION_TAINT_LOST',
-    before: `if (entry.revision !== entry.acknowledged) {\n    tx.update(agentSessions)\n      .set({ usageUnverified: true })\n      .where(eq(agentSessions.id, sessionId))\n      .run();\n  }`,
+    before: `if (entry.revision !== entry.acknowledged) {\n    const latched = tx\n      .update(agentSessions)\n      .set({ usageUnverified: true })\n      .where(eq(agentSessions.id, sessionId))\n      .run();\n    if (latched.changes !== 1) throw new SessionUsageError('history_invalid');\n  }`,
     after: 'void entry;',
   },
   {
@@ -218,8 +218,8 @@ mutations.push(
     path: receipt,
     files: [db('session-usage-query')],
     marker: 'USAGE_QUERY_NOT_EXACT_IDENTITY',
-    before: `tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();\n  const summary = held.selected ? totalsSummary(totals) : undefined;`,
-    after: `tx.delete(sessionUsageInvocations).where(eq(sessionUsageInvocations.sessionId, receipt.sessionId)).run();\n  const summary = held.selected ? totalsSummary(totals) : undefined;`,
+    before: `tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run().changes !== 1`,
+    after: `tx.delete(sessionUsageInvocations).where(eq(sessionUsageInvocations.sessionId, receipt.sessionId)).run().changes !== 1`,
   },
 );
 export const permanentFiles = [

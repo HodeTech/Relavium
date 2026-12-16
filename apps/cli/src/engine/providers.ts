@@ -955,7 +955,12 @@ export function createProviderResolver(
   const reviewed =
     options.reviewedRoutes === undefined
       ? undefined
-      : createReviewedModelResolver({ ...options.reviewedRoutes, env });
+      : createReviewedModelResolver({
+          ...options.reviewedRoutes,
+          env,
+          interactiveChat:
+            options.credentialSurface === 'home' || options.credentialSurface === 'standalone-chat',
+        });
   // Keyless adapters built once and reused; the key is injected per call via `keyFor`. The default provider→adapter
   // mapping lives in the seam package (`@relavium/llm`); a stored CUSTOM `base_url` (ADR-0065 §3) rebinds its
   // provider's adapter to a validated per-provider endpoint here.
@@ -1152,11 +1157,18 @@ export function createProviderResolver(
     bound.set(id, adapter);
     return adapter;
   };
+  const guardedNative: NonNullable<Parameters<typeof nativeCatalogProvider>[4]> = new Map();
   const resolveProvider: ProviderResolver['resolveProvider'] = (id, model, selected) => {
     if (!isBuiltInLlmProviderId(id)) return reviewed?.(id, model, selected);
     // A named route is never an instruction to use the built-in default.
     return selected === undefined
-      ? nativeCatalogProvider(options.reviewedRoutes?.home, id, model, () => resolveNative(id))
+      ? nativeCatalogProvider(
+          options.reviewedRoutes?.home,
+          id,
+          model,
+          () => resolveNative(id),
+          guardedNative,
+        )
       : undefined;
   };
   return {

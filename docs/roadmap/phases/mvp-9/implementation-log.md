@@ -2,6 +2,176 @@
 
 [MVP-9](../mvp-9.md) · [Plan and acceptance gates](provider-model-redesign.md#implementation-and-review-plan) · [Reproduction inputs](provider-model-evidence.md)
 
+## PR 108 corrections (2026-12-16)
+
+The [review](https://github.com/HodeTech/Relavium/pull/108)
+covered `fd2a00cd4`. At that revision the PR reported 47,641 passing
+workspace tests, 96 skipped and 1,226 acceptance-tool tests. The counts
+in the [handover](handover-2026-12-15.md) belong to earlier checkouts.
+The [CI run](https://github.com/HodeTech/Relavium/actions/runs/49682777001)
+lost its macOS arm64 job before runner assignment. Check the current
+[head](https://github.com/HodeTech/Relavium/pull/108/checks) before merging.
+
+- Keep the project deployment through standalone startup. A retained
+  plan cannot adopt a replacement credential. Check the reviewer
+  recipient and withdrawals again when a verdict returns. Keep pre-send
+  credit refusals out of the failure count.
+- Recheck cached capabilities after a signed update. A fixture narrows
+  EVREN vision support and compares fresh and retained resolution.
+  Preserve independently qualified JSON requests. Interactive privileges
+  follow the selected connection, including a worker on that connection.
+  A different fallback or an auxiliary operation such as compaction
+  still needs its own qualification. The [reviewer exception](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)
+  only covers the bound primary connection.
+- Preserve explicit account limits independently of temporary context
+  clamps. Already discarded evidence needs a fresh observation.
+  [Storage guards](../../../reference/shared-core/database-schema.md)
+  cover restrictions retained across an absent model. Exercise different
+  price waits and history expiry on the full-price test channel.
+  [Manual setup](../../../reference/shared-core/signed-model-catalog.md#current-stable-scope)
+  still refuses price installation.
+- Exercise protocol conflicts, interrupted reads and complete and partial
+  receipts offline. In the CLI, distinguish unknown costs, unavailable
+  connections, disabled MCP registrations and rejected requests.
+
+All 49 original test files passed together after correction (2,273 cases,
+one skipped), including the local reseat ratio check. All 1,227 acceptance
+tool tests and 21 reviewer evaluations passed. The packaged chat fixture
+simulates the portable key lock on Windows. It exercises account rotation
+and deployment checks without claiming OS key storage qualification.
+These tests make no new live provider or production quality claims.
+
+### Review follow-up
+
+Two rounds with independent reviewers included a dedicated review of
+connection authority. The first covered the Auto disclosure before the
+first authenticated turn, contradictory provider events, loss of the
+selection journal, per-process test isolation and corrections to a
+previous price while another meter changes. The second covered shifted
+price dates, identical reissues, stale effort labels, Home Auto disclosure
+and final text parts that disagree with the terminal response. A verified
+reviewer decision is still conditional on the connection at use.
+
+For a local comparison with `9ccd5bc99`, alternating two prices across
+1,000 half-hour periods and one open interval produced the same result on
+day 60. Four reads on macOS arm64 with Node 22.23.1 took 821–2,272 ms
+before coalescing equivalent billing references and 42–47 ms afterward.
+A separate comparison of 18 generated schedules at 17 points each agreed
+on all 306 results. These synthetic checks cover the full-price path.
+They do not predict live latency or measure every possible tariff.
+
+After the second round, the combined lint, typecheck, build, formatting
+and test run passed 29 tasks (47,739 tests passed and 96 skipped across
+seven workspaces). All 1,227 acceptance-tool tests passed with three
+concurrent test files. Compiled CLI smoke, migration sync, the 21 reviewer
+evaluations, isolated wire controls and the catalog contract passed.
+
+The local package check stopped at `INCOMPLETE` with only the development
+macOS ARM64 asset installed. Use the [CI package and consumer checks](https://github.com/HodeTech/Relavium/pull/108/checks)
+for the eight native target receipts. No release or merge was performed.
+
+## Session review and Responses compatibility (2026-12-16)
+
+[ADR-0230](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)
+covers an opt-in, isolated reviewer request on the selected connection.
+The [account test](../../../../apps/cli/src/chat/catalog-reviewer.test.ts)
+exercises Meta, SubQ, xAI and EVREN with controlled responses and a real
+temporary session store. It checks spending, tool isolation and key changes.
+The [Responses tests](../../../../packages/llm/src/adapters/openai-responses.test.ts)
+cover missing reasoning summaries, an optional trailing end marker, token
+subsets, contradictory receipts and interrupted streams. These fixtures
+cannot identify the exact bytes of an earlier live request.
+
+Two review rounds exercised account changes before and during a call,
+withdrawals on a retained route, timeouts during synchronous checks,
+reconnection, model origin after clearing a chat and ambiguous verdicts.
+Further checks covered Muse Ember 1.1 at maximum effort and Grok 4.7 at
+high effort. An unfinished function call or changed message ID must never
+release a tool. A rejected HTTP request carries a fixed diagnostic in both
+chat renderers, including when a spending reservation remains open.
+The [dispatch test](../../../../apps/cli/src/engine/signed-catalog/catalog-install.test.ts)
+admits all four historical OpenRouter models and excludes the two additions
+when the earlier signed catalog is selected.
+
+### Live protocol checks (2026-12-16)
+
+The operator authorized two synthetic requests per provider with at most
+128 requested output tokens each. These checks used the approved connections
+without sending project content or retaining response bodies.
+
+- Muse Ember 1.1 at maximum effort returned a completed stream with a
+  colon-delimited reasoning item ID and a trailing end marker. The prior
+  parser rejected that ID. The sanitized fixture reproduces the observed
+  counts of 462 input tokens, zero cached and 84 output including 73
+  reasoning tokens. A separate forced named choice returned HTTP 400.
+  [Meta documents automatic choice only](https://dev.meta.ai/docs/tool-calling).
+  The corrected tool selection path was exercised offline.
+- Both Grok 4.7 requests returned HTTP 400. The second response explicitly
+  rejected the saved API key. The parser now recognizes that bounded
+  authentication response and gives the user key repair guidance without
+  echoing server text. Successful generation on that account remains
+  unverified. [High effort is supported](https://docs.grok.com/developers/model-capabilities/text/reasoning).
+
+### Manual setup 1/4 (2026-12-16)
+
+[Catalog PR #8](https://github.com/HodeTech/relavium-catalog/pull/8)
+added OpenRouter Juice 1 and Qwen3.8 Flash Next. The
+[browser release](https://github.com/HodeTech/relavium-catalog/actions/runs/49673895655)
+and the separately signed [stable 1/4 record](https://github.com/HodeTech/relavium-catalog/pull/9)
+cover the same 138 deployments. The maintainer approved the transition using
+the new development client. Earlier builds with the same version string
+can lose access to four OpenRouter deployments after updating. Follow the
+[upgrade procedure](../../../runbooks/operate-the-model-catalog.md#check-the-manual-release).
+The new client recognizes the exact 136-deployment setup from 1/3 without
+extending that exception to other subsets.
+
+The pointer advanced on December 15 at 23:39 UTC. Both HTTPS reads matched
+the five wire assets. Isolated homes verified upgrade from 1/3, repeated
+installation, offline export, import and rollback rejection. All 138
+route-specific `models explain --json` results matched the packaged
+client both offline and after the live upgrade. The existing publisher
+authorization, four tool proofs and built-in price floor remain intact.
+The packaged TypeScript module now carries JSON text. Setup decodes it
+once before validation. The client, contract and native export hashes
+are unchanged.
+
+## Delegated chat follow-up (2026-12-15)
+
+On `development`, [ADR-0228](../../../decisions/0228-keep-interactive-model-support-on-the-chat-deployment.md)
+extends interactive model support to workers on the chat's retained connection.
+A Savant specialist had stopped before dispatch with a price and token warning.
+[The regression test](../../../../apps/cli/src/delegation/catalog-worker.test.ts)
+now exercises three read tools, two usage receipts and a key change. A separate
+[provider matrix](../../../../apps/cli/src/home/portable-provider-setup.test.ts)
+checks nine packaged providers with and without tools.
+
+A separate security review and two review rounds covered deployment
+identity, spending, tool grants and activity history. Workers retain the live
+connection. [Legacy one-use policies](../../../../apps/cli/src/commands/provider-route-discovery.test.ts)
+also check it before claiming the grant. A refused worker leaves the grant
+available. The activity view distinguishes incomplete costs from confirmed
+totals, including after resume. See the
+[delegation contract](../../../reference/contracts/delegation-io.md#the-read-only-floor-child-delegation-and-depth)
+for the resulting behavior.
+
+Additional local checks exercised a model-issued delegation, nested work,
+a resumed chat, missing usage and explicit limits. Simulated metered
+replies for SubQ and Meta produced matching worker and root totals.
+No paid provider calls or catalog changes were made.
+
+The final lint, type check and test run passed all 28 tasks, with 47,529
+tests passing and 96 skipped. All seven build tasks passed. The
+[intermittent Home picker timeout](../../deferred-tasks.md#pr-107-provider-label-timeout)
+occurred in two earlier runs and remains under investigation.
+
+## Packaged catalog handover (2026-12-15)
+
+The [local acceptance record](handover-2026-12-15.md) updates the
+post-merge list below. The packaged provider changes and local MCP work
+are complete on `development`. The next product increment is
+[MVP-12](../mvp-12.md). Keep the [earlier measurements](#final-terminal-comparison)
+and the rollout register as dated evidence.
+
 ## PR #106 merge checkpoint (2026-12-13)
 
 [PR #106](https://github.com/HodeTech/Relavium/pull/106) merged `development`
@@ -9,7 +179,7 @@ into `main` at 01:43:58 UTC on 2026-12-13. The [merge commit](https://github.com
 `7d0c44f0e` has parents `ee5514136` (PR #105) and `b9cd41a5f` (final PR head).
 The head and merge have the same Git tree, `a0e4b2128`. The 368 commits
 changed 875 files. This closes the implementation and review of the
-submitted changes. MVP-9 production qualification remains open.
+submitted changes. The [subsequent handover](#packaged-catalog-handover-2026-12-15) covers the local qualification that remained open at merge.
 
 ### Completed in the merge
 
@@ -48,6 +218,8 @@ and coverage reporting separately. The green checks do not certify the
 full Node matrix or interactive platform behavior.
 
 ### Work after the merge
+
+This list records the handoff on December 13. For current priorities see [the roadmap](../../current.md).
 
 1. Start [MVP-7 unit 0](../mvp-7.md#delivery-order) against this baseline.
    Check the network policy and review the integrated Web and MCP path
@@ -757,6 +929,13 @@ reproducible check. Identify which claims the available evidence supports.
 ```
 
 ## MVP-7 return to V6 and V7 · 2026-12-14
+
+**Update · 2026-12-15.** [PR #107](../mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+delivered the network implementation on `main`. Use `859cc1df5` as the
+integrated baseline. Start with the [V6 operator journey](../mvp-9.md#v6--complete-the-daily-workflow)
+and carry the [remaining qualification evidence](qualification-2026-12-13.md#remaining-evidence-to-collect)
+into V7. The network dependency is implemented. Its production approval
+remains open.
 
 The [controlled results](../mvp-7/results.md#activation-and-handover)
 exercise the built-in agent with an explicit network tool set, its

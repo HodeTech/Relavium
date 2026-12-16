@@ -311,6 +311,26 @@ export async function discoverRouteModels(
   if (input.discovery === undefined || input.discovery.enabled === false)
     return { kind: 'unsupported' };
   const config = input.discovery;
+  const { route } = input;
+  // Old EVREN approvals predate this field map. Only read restrictions on the exact gateway.
+  const fields =
+    config.field_map ??
+    (route.provider === 'evren' &&
+    route.route === 'default' &&
+    route.scheme === 'https' &&
+    route.host === 'evren-llmapi.ssyz.org.tr' &&
+    route.port === 443 &&
+    route.basePath === '/v1' &&
+    route.protocol === 'openai-chat' &&
+    (config.path ?? 'models').replace(/^\//u, '') === 'models'
+      ? {
+          context_tokens: '/context_length',
+          tools: '/capabilities/tools',
+          vision: '/capabilities/vision',
+          reasoning: '/capabilities/thinking',
+          structured_output: '/capabilities/response_format',
+        }
+      : undefined);
   const shape = config?.shape ?? DEFAULT_SHAPE[input.route.protocol];
   const path = '/' + (config?.path ?? 'models').replace(/^\//u, '');
   const cursorKey =
@@ -393,7 +413,7 @@ export async function discoverRouteModels(
       if (!Array.isArray(items)) throw new DiscoveryFailure('invalid_response');
       for (const item of items) {
         if (++totalModels > MAX_MODELS) throw new DiscoveryFailure('limit_reached');
-        const model = modelFromWire(item, shape, config?.field_map);
+        const model = modelFromWire(item, shape, fields);
         const leaksCredential =
           credential !== undefined && containsResolvedCredential(model, credential);
         if (model === undefined || leaksCredential || models.has(model.id)) incomplete = true;

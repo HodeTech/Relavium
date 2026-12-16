@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
-import { CostTracker, FallbackChain } from '@relavium/llm';
+import { CostTracker, FallbackChain, prepareOutputCapPlan, quoteScopedSpend } from '@relavium/llm';
+import { prepareScopedSpend, type ScopedSpendOwner } from '@relavium/llm/scoped-spending';
+import { createRoutePriceOverrideStore } from '@relavium/db';
 import { expect, it, vi } from 'vitest';
 
 import { loadResolvedConfig } from '../config/load.js';
@@ -16,6 +18,7 @@ import { createProviderResolver } from '../engine/providers.js';
 import { readPublishedModelRoster } from '../engine/published-model-roster.js';
 import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
 import { localCatalogDirectory } from '../engine/signed-catalog/public-directory.js';
+import * as proposals from '../engine/signed-catalog/setup-proposals.js';
 import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { openSessionStore } from '../history/session-open.js';
@@ -25,11 +28,12 @@ import * as registrySupport from '../providers/draft-registry.js';
 import { providerKeyRegistryScope } from '../providers/draft-registry.js';
 import * as routeDiscovery from '../providers/route-discovery.js';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
-import { reviewedModelRateReader } from '../providers/route-spending.js';
+import { chatConnectionId, reviewedModelRateReader } from '../providers/route-spending.js';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
 import { NATIVE_PROMPT_BACK } from '../render/tui/native-prompt-channel.js';
 import { KeychainUnavailableError } from '../secrets/keychain.js';
 import * as osKeychain from '../secrets/os-keychain.js';
+import { withPackagedChat } from './packaged-chat.test-support.js';
 import { changePortableProviderKey } from './portable-provider-key.js';
 import {
   ADD_LOCAL_PROVIDER,
@@ -740,6 +744,200 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+it.each([
+  ['evren', 'glm-5.3', ['off', 'low', 'medium', 'high', 'max']],
+  ['subq', 'subq-savant-1.4', ['low', 'high', 'max']],
+  ['meta', 'muse-spark-1.3', ['low', 'medium', 'high', 'max']],
+  ['xai', 'grok-4.7', ['low', 'medium', 'high', 'max']],
+  ['openrouter', 'qwen/qwen4-35b-a3b', ['off', 'low', 'high', 'max']],
+  ['zai', 'glm-5.4', ['low', 'high', 'max']],
+  ['tencent-tokenhub', 'hy4', ['off', 'high']],
+  ['nvidia', 'nvidia/nemotron-3-ultra-550b-a55b', ['off', 'medium', 'high']],
+  ['alibaba', 'qwen4-max', ['off', 'low', 'high', 'max']],
+] as const)(
+  'keeps %s selectable for personal chat and checks explicit budgets',
+  async (provider, model, tiers) => {
+    await withPackagedChat(provider, (fixture) => {
+      const { home, directory, opened, providerUuid, routeKey, approvalRevision } = fixture;
+      if (provider === 'zai') {
+        createRoutePriceOverrideStore(opened.db).replace(
+          {
+            providerUuid,
+            provider,
+            route: 'default',
+            model,
+            routeKey,
+            approvalRevision,
+            bindingRevision: 1,
+          },
+          {
+            provider,
+            route: 'default',
+            model,
+            unit: 'USD',
+            scale: 8,
+            effectiveFrom: '2026-01-01T00:00:00Z',
+            evidenceRef: 'fixture',
+            contextTiers: [],
+            rates: [
+              { meter: 'input_tokens', quantityUnit: 'tokens', amount: '1', per: 1000000 },
+              { meter: 'output_tokens', quantityUnit: 'tokens', amount: '2', per: 1000000 },
+            ],
+          },
+          undefined,
+          Date.now(),
+          () => undefined,
+        );
+      }
+      const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
+        reviewedRoutes: { home, cwd: home },
+      });
+      const now = Date.now();
+      const roster = readPublishedModelRoster(opened.db, directory, now);
+      const row = readReviewedModelChoices(opened.db, providers, now, true, roster).find(
+        (entry) => entry.modelId === model,
+      );
+      if (!row?.deployment)
+        throw new Error('Missing selection for ' + provider + ' ' + row?.connectionStatus);
+      const selected = row.deployment;
+      expect(row.effortTiers).toEqual(tiers);
+      expect(providers.inspectModelEffort?.(selected)).toEqual(tiers);
+      const price = providers.inspectModelPrice?.(selected);
+      expect(price).toMatchObject({ kind: 'unpriced', selectable: true });
+      if (provider === 'zai') expect(price?.label).toContain('Context size unverified');
+      const adapter = providers.resolveProvider(provider, model, selected);
+      if (!adapter) throw new Error('Missing provider adapter');
+      expect(adapter.supports.tools).toBe(true);
+      const plan = prepareOutputCapPlan({
+        model,
+        provider,
+        endpoint: 'custom',
+        maxTokens: undefined,
+        providerOptions: undefined,
+      });
+      const owner = { kind: 'session' as const, id: 'fixture', chatTurn: true as const };
+      const quote = (budget?: number) =>
+        quoteScopedSpend(adapter, { model, messages: [] }, plan, {
+          ...owner,
+          ...(budget === undefined ? {} : { sessionUsdMaximum: budget }),
+        });
+      expect(quote()).toMatchObject({ unit: 'UNPRICED', providerManaged: true });
+      expect(() => quote(1)).toThrow('Review the price and token limits');
+      // A quote alone never exercises the final admission of a worker attempt.
+      const connectionId = chatConnectionId(adapter);
+      if (!connectionId) throw new Error('Missing retained chat connection');
+      const reviewer = {
+        kind: 'session' as const,
+        id: owner.id,
+        reviewer: true as const,
+        rootChatDeployment: { ...selected, connectionId },
+      };
+      const reviewQuote = (scope: ScopedSpendOwner) =>
+        quoteScopedSpend(adapter, { model, messages: [], exactOneShot: true }, plan, scope);
+      expect(reviewQuote(reviewer)).toMatchObject({ unit: 'UNPRICED', providerManaged: true });
+      for (const scope of [
+        { ...reviewer, sessionUsdMaximum: 1 },
+        { ...reviewer, requiresVerifiedPricing: true as const },
+        { ...reviewer, inlineSessionId: 'worker' },
+        { ...reviewer, rootChatDeployment: { ...selected, connectionId: 'wrong-account' } },
+        { ...reviewer, rootChatDeployment: { ...selected, connectionId, model: 'other-model' } },
+      ])
+        expect(() => reviewQuote(scope)).toThrow();
+      const delegated = {
+        ...owner,
+        id: 'worker',
+        inlineSessionId: owner.id,
+        rootChatDeployment: { ...selected, connectionId },
+      };
+      const open = (scope: ScopedSpendOwner, tools = true) => {
+        const attempt = prepareScopedSpend(
+          adapter,
+          {
+            model,
+            messages: [],
+            ...(tools
+              ? { tools: [{ name: 'read_file', parameters: { type: 'object' as const } }] }
+              : {}),
+          },
+          plan,
+          scope,
+        );
+        if (!attempt) throw new Error('Missing governed worker attempt');
+        return attempt.quote.open({ owner: scope });
+      };
+      for (const scope of [owner, delegated]) {
+        for (const tools of [false, true]) {
+          expect(open(scope, tools).finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
+        }
+      }
+      expect(() => open({ ...delegated, sessionUsdMaximum: 1 })).toThrow(
+        'Review the price and token limits',
+      );
+      expect(() => open({ ...delegated, requiresVerifiedPricing: true })).toThrow(
+        'Review the price and token limits',
+      );
+      expect(() => open({ ...delegated, creditCaps: [] })).toThrow(
+        'Review the price and token limits',
+      );
+      if (provider === 'evren') {
+        // GLM has complete token bounds. Only its tools rely on interactive evidence.
+        const other = {
+          ...delegated,
+          rootChatDeployment: { ...delegated.rootChatDeployment, model: 'other' },
+        };
+        expect(open(other, false).finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
+        expect(() => open(other)).toThrow('selected model and connection');
+        const fallback = { ...owner, rootChatDeployment: other.rootChatDeployment };
+        expect(() => open(fallback)).toThrow('selected model and connection');
+        expect(open(fallback, false).finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
+      }
+      if (provider === 'subq') {
+        // Equivalent selections can come from saved JSON in another key order.
+        expect(
+          providers.resolveProvider(provider, model, {
+            routeKey: selected.routeKey,
+            route: selected.route,
+            model,
+            provider,
+          }),
+        ).toBe(adapter);
+        const replacement = createProviderResolver({}, undefined, {
+          credentialSurface: 'home',
+          reviewedRoutes: { home, cwd: home },
+        }).resolveProvider(provider, model, selected);
+        if (!replacement) throw new Error('Missing replacement connection');
+        // Equal registry revisions cannot attest the new adapter's unsampled account.
+        expect(replacement.attemptBinding).not.toBe(adapter.attemptBinding);
+        const replacementId = chatConnectionId(replacement);
+        if (!replacementId) throw new Error('Missing replacement ID');
+        expect(() =>
+          open({
+            ...delegated,
+            rootChatDeployment: { ...selected, connectionId: replacementId },
+          }),
+        ).toThrow('connection changed');
+        const { rootChatDeployment, ...noSelection } = delegated;
+        expect(() => open(noSelection)).toThrow('selected model and connection');
+        for (const change of [
+          { provider: 'other' },
+          { model: 'other' },
+          { route: 'other' },
+          { routeKey: 'a'.repeat(64) },
+        ]) {
+          expect(() =>
+            open({ ...delegated, rootChatDeployment: { ...rootChatDeployment, ...change } }),
+          ).toThrow('selected model and connection');
+        }
+        expect(() => open({ ...delegated, kind: 'run' })).toThrow('interactive chat');
+        expect(() =>
+          open({ kind: 'session', id: 'worker', inlineSessionId: owner.id, rootChatDeployment }),
+        ).toThrow('interactive chat');
+      }
+    });
+  },
+);
+
 it.skipIf(process.platform === 'win32')(
   'admits the newly qualified EVREN models after reviewing an existing catalog connection',
   async () => {
@@ -843,6 +1041,7 @@ it.skipIf(process.platform === 'win32')(
         revision: 1,
       });
       const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
         reviewedRoutes: { home, cwd: home },
       });
       expect(await providers.refreshReviewedModels?.(opened.db, Date.now, signal)).toEqual([
@@ -887,11 +1086,36 @@ it.skipIf(process.platform === 'win32')(
       expect(choices().map(({ deployment }) => deployment?.model)).toEqual(accountModelIds);
       for (const { deployment } of choices()) {
         if (deployment === undefined) throw new Error('Expected a selectable deployment.');
-        const toolSupport = deployment.model === 'glm-5.3' ? undefined : true;
-        expect(providers.inspectModelTools?.(deployment)).toBe(toolSupport);
+        expect(providers.inspectModelTools?.(deployment)).toBe(true);
+        const entry = choices().find((candidate) => candidate.modelId === deployment.model);
+        expect(entry?.toolsQualified === true).toBe(deployment.model !== 'glm-5.3');
+        const tiers =
+          deployment.model === 'qwen3-vl-30b'
+            ? []
+            : deployment.model === 'gemma-4-31b'
+              ? ['off', 'medium']
+              : ['off', 'low', 'medium', 'high', 'max'];
+        expect(entry?.effortTiers).toEqual(tiers);
+        expect(providers.inspectModelEffort?.(deployment)).toEqual(tiers);
+        expect(entry?.promptCacheSupported).toBe(true);
+        expect(
+          providers.resolveProvider('evren', deployment.model, deployment)?.supports,
+        ).toMatchObject({
+          promptCache: true,
+          reasoning: tiers.length > 0,
+          vision: deployment.model !== 'glm-5.3',
+        });
+        if (deployment.model === 'glm-5.3') {
+          const background = createProviderResolver({}, undefined, {
+            reviewedRoutes: { home, cwd: home },
+          });
+          expect(
+            background.resolveProvider('evren', deployment.model, deployment)?.supports.tools,
+          ).toBe(false);
+        }
         expect(
           providers.resolveProvider('evren', deployment.model, deployment)?.supports.tools,
-        ).toBe(toolSupport === true);
+        ).toBe(true);
       }
     } finally {
       keychain.mockRestore();
@@ -1112,6 +1336,10 @@ it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as con
   'restores the directory after %s from a pending offer and opens native setup',
   async (back) => {
     const home = mkdtempSync(join(tmpdir(), 'relavium-catalog-all-providers-'));
+    const loadDefinition = proposals.bundledProviderSetup;
+    const missing = vi
+      .spyOn(proposals, 'bundledProviderSetup')
+      .mockImplementation((id) => (id === 'openrouter' ? undefined : loadDefinition(id)));
     const opened = openSessionStore(home);
     const signal = new AbortController().signal;
     try {
@@ -1161,9 +1389,25 @@ it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as con
             'openai',
           ]);
           expect(listed.slice(0, ready.length)).toEqual(ready);
+          const attempts = listed.filter((row) => row.hint === 'Try chat · unconfirmed');
+          expect(attempts.map((row) => row.value).sort()).toEqual([
+            'alibaba',
+            'amazon-bedrock',
+            'deepinfra',
+            'fireworks-ai',
+            'meta',
+            'moonshotai',
+            'nvidia',
+            'subq',
+            'tencent-tokenhub',
+            'togetherai',
+            'xai',
+            'xiaomi',
+            'zai',
+          ]);
           expect(
             listed
-              .slice(ready.length)
+              .slice(ready.length + attempts.length)
               .every(
                 ({ hint, value }) =>
                   hint ===
@@ -1180,8 +1424,7 @@ it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as con
             }
             expect(definition?.name).toBe(name);
             expect(definition?.models?.length).toBe(
-              (entries.find((row) => row.id === id)?.publishedModels ?? 0) -
-                (id === 'amazon-bedrock' ? 2 : id === 'openai' ? 1 : 0),
+              entries.find((row) => row.id === id)?.publishedModels,
             );
             expect(definition?.base_url).toMatch(/^https:\/\//u);
           }
@@ -1208,6 +1451,7 @@ it.skipIf(process.platform === 'win32').each(['back', NATIVE_PROMPT_BACK] as con
         }),
       ).toMatchObject({ kind: 'built-in', provider: 'openai' });
     } finally {
+      missing.mockRestore();
       opened.close();
       rmSync(home, { recursive: true, force: true });
     }
@@ -1401,9 +1645,7 @@ it.skipIf(process.platform === 'win32').each([false, true])(
             options: [
               {
                 value: 'amazon-bedrock',
-                hint: legacy
-                  ? 'Finish removing saved keys'
-                  : 'Account setup · chat verification pending',
+                hint: legacy ? 'Finish removing saved keys' : 'Try chat · unconfirmed',
               },
             ],
           });

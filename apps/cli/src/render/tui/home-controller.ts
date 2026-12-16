@@ -800,6 +800,7 @@ export interface HomeControllerDeps {
   readonly startupMode?:
     | {
         readonly read: StartupDefaultMember['startup'];
+        readonly reviewerOn?: () => boolean;
         readonly save: StartupDefaultMember['saveStartupDefault'];
         /** The acceptance of `auto`'s risks (ADR-0174 §3), over the invocation's one runtime. */
         readonly autoRisks: StartupDefaultMember['autoRisks'];
@@ -4460,6 +4461,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             mode: {
               scope: 'home',
               startup: startupMode.read,
+              ...(startupMode.reviewerOn ? { reviewerOn: startupMode.reviewerOn } : {}),
               saveStartupDefault: saveStartupMode,
               autoRisks: startupMode.autoRisks,
             },

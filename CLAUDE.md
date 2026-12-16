@@ -40,7 +40,7 @@ A run executes in one of **three execution modes** behind the one `LLMProvider` 
 engine is identical across all three. See [ADR-0012](docs/decisions/0012-managed-inference-dual-mode.md) to [ADR-0015](docs/decisions/0015-managed-mode-data-handling-and-compliance.md)
 and [docs/architecture/managed-inference.md](docs/architecture/managed-inference.md).
 
-**Status (2026-12-15): the CLI MVP comes first.** Phase 1 (engine and LLM) is complete; Phase 2
+**Status (2026-12-16): the CLI MVP comes first.** Phase 1 (engine and LLM) is complete; Phase 2
 (CLI) is feature-complete and `relavium@0.1.1` is the published version; Phase 2.5 (CLI Consolidation) is
 complete (M2.5-4, PR #69, 2026-07-08); Phase 2.6.5 (Core reliability) is complete with approved deferrals
 (49/51, PR #92, 2026-10-11). Phase 2.5.5 (Hardening and Remediation): Waves 0–2 are merged (Wave 2: PR #94),
@@ -111,15 +111,21 @@ two-tier Node 22 verification (a targeted per-commit slice plus a nightly/on-dem
 model and catalog foundation and local MCP management into `main` on 2026-12-13
 (`7d0c44f0e`). Read the [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 and [review corrections](docs/roadmap/phases/mvp-9/pr-106-corrections.md) before changing these paths.
-[MVP-7](docs/roadmap/phases/mvp-7.md) is enabled for maintainer validation
-in the standard interactive development build under
-[ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md).
-Read the [integration results](docs/roadmap/phases/mvp-7/results.md)
-before changing Web or built-in network MCP. Production qualification,
-MVP-9 qualification, [MVP-12](docs/roadmap/phases/mvp-12.md) and the MVP-10 release remain open.
-[PR #107](https://github.com/HodeTech/Relavium/pull/107) covers development validation.
-D106 puts MVP-12 after Web and the MVP-9 handover, before release. Auto requires
-[version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md) for unattended research.
+[PR #107](https://github.com/HodeTech/Relavium/pull/107) merged the [MVP-7](docs/roadmap/phases/mvp-7.md)
+implementation into `main` on 2026-12-15 (`859cc1df5`). Read the
+[merge checkpoint](docs/roadmap/phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+and [integration results](docs/roadmap/phases/mvp-7/results.md) before changing Web or built-in network MCP.
+[ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md) governs interactive research.
+Auto requires [version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md)
+for unattended research. [MVP-9 handover](docs/roadmap/phases/mvp-9/handover-2026-12-15.md)
+is complete on `development` for the packaged scope under
+[ADR-0227](docs/decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
+[PR #108](https://github.com/HodeTech/Relavium/pull/108) remains open.
+The [CI run for `fd2a00cd4`](https://github.com/HodeTech/Relavium/actions/runs/49682777001)
+failed after cancellation of the macOS arm64 native job. See the
+[current roadmap](docs/roadmap/current.md) for review and verification status.
+[MVP-12](docs/roadmap/phases/mvp-12.md) comes next under D106, with Web
+production checks in parallel and the MVP-10 release afterward.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),

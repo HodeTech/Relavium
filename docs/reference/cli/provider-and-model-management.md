@@ -1,6 +1,6 @@
 # Provider and model management
 
-- **Status**: Implemented on `development` under [MVP-9](../../roadmap/phases/mvp-9.md). The shipped roster is available offline. Production signed updates are disabled pending qualification.
+- **Status**: Implemented on `development` under [MVP-9](../../roadmap/phases/mvp-9.md). The shipped roster is available offline. Stable signed setup updates are manual under [ADR-0229](../../decisions/0229-publish-signed-setup-metadata-on-request.md).
 - **Related**: [Home](home.md), [surface language](surface-language.md), [accessibility](accessibility.md), [settings](settings.md), [provider and model resolution](../shared-core/provider-and-model-resolution.md), [signed catalog](../shared-core/signed-model-catalog.md).
 
 ## Entry points
@@ -27,11 +27,12 @@ unsupported or unverified for the exact connection. A catalog tool round trip
 can qualify tools on a previously approved public connection when the model,
 recipient, authentication and request profile match. The existing connection
 and credential stay in place. Tool grants, mode, spending rules and approval
-checks still apply to each action. When no reasoning effort tier is verified,
+checks still apply to each action. If no supported effort control is known,
 chat uses the provider's default. In an active chat, `/doctor` reports the
 connection capabilities separately from [reviewer eligibility](../contracts/config-spec.md#reviewer).
-The CLI reviewer needs an official built-in endpoint. Custom routes and
-unconfirmed endpoints leave the approval decision with the operator.
+Use **Session model** under `/settings` to review on the selected chat
+connection, including catalog and local connections. A repository choice or
+an unconfirmed connection leaves the approval decision with the operator.
 
 If a connection recovers or its tool qualification changes while a chat is
 open, select the current model again in `/models` and apply it to **This
@@ -116,6 +117,8 @@ setup · chat verification pending** identifies a provider that can be
 configured while its models await chat qualification. Display-only
 entries say **Setup pending**. The shipped directory works offline. **Other connection
 options → Refresh the public catalog** explicitly reads the configured host.
+The default [public directory](https://catalog.relavium.ai/catalog/providers.json)
+provides display data only. A failed request keeps the local list.
 Pressing `Esc` during destination review returns to the catalog with the
 search and selected provider preserved.
 
@@ -492,9 +495,9 @@ that has disappeared, use [the shell cleanup commands](commands.md#mvp-9-provide
 
 A saved key can outlive a model's eligibility or the selection of a default.
 Home directs the operator to `/models` when a connection is available and
-a chat model still needs to be chosen, including on keyless local servers. The picker identifies connected
-credit-billed models that require tariff and usage verification. Their key
-does not need to be entered again to resolve that status.
+a chat model still needs to be chosen, including on keyless local servers. The picker identifies when a spending policy
+needs a verified rate. Replacing a working key cannot establish a price.
+See [choosing a model without a price](#choosing-a-model-without-a-price).
 
 **New chats** sets the operator default. **This project** keeps the default
 in local operator storage for the current project, identified by its canonical
@@ -514,15 +517,58 @@ strict pricing, a reviewed deployment must also have a verified USD price.
 **Keep current** preserves the provider’s implicit effort. Choosing **New chats**
 saves the displayed tier when one is available.
 
+## Choosing a model without a price
+
+A personal chat with an approved, authenticated catalog connection can use
+the provider's own billing rules. **Cost unverified** means the provider
+may charge you. A missing price never counts as zero. The picker can show
+an observed price even if the account, currency, service class or time
+window prevents Relavium from verifying that rate for this chat.
+
+1. From Home open `/providers` and choose the connected provider. Use
+   **Review catalog update** if offered. An update to the recipient or
+   credential requires review. **Refresh account models** checks the
+   models your current account can see.
+2. Open `/models`, select the exact model and review the scope. The
+   confirmation identifies unconfirmed streaming or tool support before
+   you save a new default. A supported interactive attempt can proceed
+   without a paid test. Account denials, withdrawals and tool permissions
+   still apply.
+3. In a chat use `/effort` to choose a supported level. For EVREN,
+   DeepSeek Flash, GLM and Qwen Flash Next support forwarding. Gemma
+   offers a switch and Qwen VL has no reasoning control. For the current
+   provider mappings and tariff detail run
+   `relavium models explain evren/deepseek-v4.1-flash`.
+
+A published input or output type describes the provider. The chat composer
+accepts text. A provider accepting video, for example, does not create a
+video upload action. Automatic cache handling stays with the provider.
+A cached-input count requires a provider usage report.
+
+A specialist started with `delegate_task` can use the same model and
+connection without separate setup. [Workers](../contracts/delegation-io.md#the-read-only-floor-child-delegation-and-depth)
+can incur additional charges. Monetary limits apply before each request.
+The host checks [worker token limits](../contracts/delegation-io.md#limits)
+between turns. If you change the key during a chat,
+reconnect in `/models` before starting a worker on the new account.
+A saved agent that uses a different connection still needs a model
+qualified for that use.
+
+When a reviewed model lacks a numeric output maximum, the interactive
+adapter bounds the request locally. A shorthand context label cannot
+support an exact monetary reservation. A USD budget or strict price
+policy still requires a usable USD tariff and numeric bounds. A credit
+cap requires applicable native-credit evidence. See
+[pricing an approved route](commands.md#pricing-an-approved-route).
+
 ## Catalog health and change review
 
 Open `/settings`, choose **Catalog**, then **Signed catalog**. The initial
-view reads local state. **Only status is available in this build**. The
-shipped model list works offline. A successful public directory refresh
-does not enable signed operations.
-
-On a build with a qualified signing profile, **Check for updates** verifies
-and installs a signed generation. **Review changes** and **Verify local
+view reads local state. A new home offers status, **Check for updates**
+and **Import signed bundle**. Review the HTTPS server and network disclosure,
+press Enter and confirm with Ctrl+Y. A changed destination requires fresh
+confirmation. The shipped list works offline. Signed updates preserve local
+pricing. The update action verifies and installs a signed generation. **Review changes** and **Verify local
 catalog** read local files. Use the full manifest digest to pin a locally
 available generation. Export needs a fresh file path. A newer installation
 can coexist with a pin. Review the active generation before clearing a pin.

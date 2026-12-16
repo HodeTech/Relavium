@@ -170,3 +170,21 @@ describe('the chat’s status line from the state', () => {
     ]);
   });
 });
+
+it('labels a reviewed on/off tier consistently in the footer', () => {
+  const state = fresh({ model: 'example-review' });
+  expect(
+    chatStatusLine(
+      state,
+      { mode: 'ask', reasoningEffort: 'medium', effortTiers: ['off', 'medium'] },
+      120,
+    ).text,
+  ).toContain('effort on');
+  expect(
+    chatStatusLine(
+      state,
+      { mode: 'ask', reasoningEffort: 'medium', effortTiers: ['medium', 'high'] },
+      120,
+    ).text,
+  ).toContain('effort medium');
+});

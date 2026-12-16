@@ -4,6 +4,72 @@ import { createModelSelectionStore, ModelSelectionError } from './model-selectio
 import { createClient, runMigrations } from './client.js';
 import { createModelPickerPreferenceStore } from './model-picker-preferences.js';
 
+it('distinguishes earlier project schemas from loss of a migrated default or effort', () => {
+  const client = createClient();
+  try {
+    const store = createModelPickerPreferenceStore(client.db);
+    const key = 'a'.repeat(64);
+    const { sqlite } = client;
+    expect(store.readProject(key)).toBeUndefined();
+    sqlite.exec(
+      'CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)',
+    );
+    expect(store.readProject(key)).toBeUndefined();
+    runMigrations(client.db);
+    const choice = { provider: 'openai', model: 'gpt-5' };
+    expect(store.setProject(key, choice)).toBe(true);
+    sqlite.exec('ALTER TABLE project_chat_model_defaults DROP COLUMN reasoning_effort');
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
+    sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796631142536');
+    // Truncating the journal cannot turn a post-0049 layout into a legacy one.
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
+    sqlite.exec('DROP TABLE project_chat_model_defaults');
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
+    sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796628934022');
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
+    sqlite.exec('DROP TABLE __drizzle_migrations');
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('still reads a genuine pre-effort project layout', () => {
+  const client = createClient();
+  try {
+    const key = 'a'.repeat(64);
+    client.sqlite.exec(`CREATE TABLE __drizzle_migrations(created_at INTEGER);
+      INSERT INTO __drizzle_migrations VALUES (1796628934022);
+      CREATE TABLE project_chat_model_defaults (project_key TEXT PRIMARY KEY, provider TEXT, model TEXT, route TEXT, route_key TEXT);
+      INSERT INTO project_chat_model_defaults VALUES ('${key}', 'openai', 'gpt-5', NULL, NULL);`);
+    expect(createModelPickerPreferenceStore(client.db).readProject(key)).toEqual({
+      provider: 'openai',
+      model: 'gpt-5',
+    });
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('does not report a saved or cleared project when storage ignores the write', () => {
+  const client = createClient();
+  try {
+    runMigrations(client.db);
+    const store = createModelPickerPreferenceStore(client.db);
+    const project = 'a'.repeat(64);
+    const choice = { provider: 'openai', model: 'gpt-5' };
+    expect(store.setProject(project, choice)).toBe(true);
+    for (const operation of ['UPDATE', 'DELETE'])
+      client.sqlite.exec(`CREATE TEMP TRIGGER skip_${operation} BEFORE ${operation}
+        ON project_chat_model_defaults BEGIN SELECT RAISE(IGNORE); END;`);
+    expect(store.setProject(project, { ...choice, model: 'other' })).toBe(false);
+    expect(store.clearProject(project)).toBe(false);
+    expect(store.readProject(project)).toEqual(choice);
+  } finally {
+    client.sqlite.close();
+  }
+});
+
 it('keeps presentation data route-scoped and project defaults isolated', () => {
   const client = createClient(':memory:');
   try {
@@ -91,5 +157,21 @@ it('rejects malformed saved choices as typed model selection failures', () => {
     expect(() => store.readProject(project)).toThrow(ModelSelectionError);
   } finally {
     client.sqlite.close();
+  }
+});
+
+it.each([
+  'ALTER TABLE __drizzle_migrations DROP COLUMN created_at',
+  'UPDATE __drizzle_migrations SET created_at=NULL WHERE created_at >= 1796631142536',
+])('rejects damaged migration evidence before reading a legacy project (%s)', (damage) => {
+  const { db, sqlite } = createClient();
+  try {
+    runMigrations(db);
+    const store = createModelPickerPreferenceStore(db);
+    sqlite.exec('ALTER TABLE project_chat_model_defaults DROP COLUMN reasoning_effort');
+    sqlite.exec(damage);
+    expect(() => store.readProject('a'.repeat(64))).toThrow(ModelSelectionError);
+  } finally {
+    sqlite.close();
   }
 });

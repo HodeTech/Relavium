@@ -45,6 +45,16 @@ class ServerEventDecoder {
     this.#append(decoded.slice(cursor));
   }
 
+  // Only a bare optional marker may be in progress when we stop draining a confirmed response.
+  get unfinishedMarker(): boolean {
+    if (this.#event !== undefined || this.#lineLength > 'data: [DONE]'.length) return false;
+    if (this.#data.length > 0)
+      return this.#data.length === 1 && this.#data[0] === '[DONE]' && this.#lineLength === 0;
+    if (this.#lineLength === 0) return false;
+    const prefix = this.#fragments.join('');
+    return 'data: [DONE]'.startsWith(prefix) || 'data:[DONE]'.startsWith(prefix);
+  }
+
   finish(): void {
     this.#text.decode();
     if (this.#lineLength !== 0 || this.#data.length !== 0 || this.#event !== undefined)
@@ -87,18 +97,29 @@ class ServerEventDecoder {
   }
 }
 
-async function closeReader(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  cancel: () => Promise<void>,
-  readFailed: boolean,
-) {
-  try {
-    await cancel();
-  } catch (error) {
-    if (!readFailed) throw error;
-  } finally {
-    reader.releaseLock();
-  }
+// Fetch cancellation alone need not unblock a pending body read. Join the
+// same cancellation before releasing the reader, even on an interrupted open.
+export function cancellableReader(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
+  const reader = body.getReader();
+  let cancellation: Promise<void> | undefined;
+  const cancel = () => (cancellation ??= reader.cancel());
+  const interrupt = () => {
+    void cancel().catch(() => undefined); // close joins and classifies this promise.
+  };
+  signal.addEventListener('abort', interrupt, { once: true });
+  return {
+    reader,
+    close: async (readFailed: boolean) => {
+      signal.removeEventListener('abort', interrupt);
+      try {
+        await cancel();
+      } catch (error) {
+        if (!readFailed) throw error;
+      } finally {
+        reader.releaseLock();
+      }
+    },
+  };
 }
 
 // Keep one owned operation per transport read. If a delivered buffer
@@ -114,8 +135,9 @@ export async function* providerServerEvents(
     checkTailOnly: boolean,
   ) => void,
   maxFrameChars = MAX_FRAME_CHARS,
+  optionalMarker?: () => boolean,
 ): AsyncGenerator<StreamChunk, void, unknown> {
-  const batches = serverBatches(open, terminal, work.signal, maxFrameChars);
+  const batches = serverBatches(open, terminal, work.signal, maxFrameChars, optionalMarker);
   // Fold frames already delivered together before control returns to the caller.
   // Preserve the visible prefix on a malformed tail. Bound queued output even
   // for a synthetic response containing thousands of deltas in one read.
@@ -168,6 +190,7 @@ async function* serverBatches(
   terminal: () => boolean,
   signal: AbortSignal,
   maxFrameChars = MAX_FRAME_CHARS,
+  optionalMarker?: () => boolean,
 ): AsyncGenerator<Iterable<ProviderServerEvent>, void, unknown> {
   // Own the iterator before dispatch. A late response must release its body
   // even when cancellation overtakes the opening request.
@@ -177,19 +200,11 @@ async function* serverBatches(
     await response.body?.cancel();
     throw new Error('The provider response is missing its event stream.');
   }
-  const reader = response.body.getReader();
+  const { reader, close } = cancellableReader(response.body, signal);
   const decoder = new ServerEventDecoder(maxFrameChars);
-  // A transport can hand back a stream whose pending read does not observe
-  // fetch cancellation. Unblock it and join the same close before releasing.
-  let cancellation: Promise<void> | undefined;
-  const cancel = () => (cancellation ??= reader.cancel());
-  const interrupt = () => {
-    void cancel().catch(() => undefined); // The finally block joins and classifies this promise.
-  };
   let trailingReads = 0;
   let readFailed = false;
   try {
-    signal.addEventListener('abort', interrupt, { once: true });
     signal.throwIfAborted();
     for (;;) {
       // Inspect already queued frames for conflicting receipts. A terminal frame
@@ -203,6 +218,9 @@ async function* serverBatches(
       // usage when cancellation arrives before this continuation runs.
       if (next === undefined || next.done === true) {
         signal.throwIfAborted();
+        // No queued bytes remain. The terminal event is authoritative.
+        // Never wait for more input or excuse a truncated frame at actual EOF.
+        if (next === undefined && optionalMarker?.() && decoder.unfinishedMarker) return;
         break;
       }
       const bytes: unknown = next.value;
@@ -215,7 +233,6 @@ async function* serverBatches(
     readFailed = true;
     throw error;
   } finally {
-    signal.removeEventListener('abort', interrupt);
-    await closeReader(reader, cancel, readFailed);
+    await close(readFailed);
   }
 }

@@ -1,10 +1,25 @@
 # README images
 
-The images of the root [README](../../README.md): a hero, two diagrams and a short tour of the Home. They share one soft pastel look
-and one rule: **what is drawn as the product is the product's own output, and nothing is drawn as the product that the product
-does not do.** This page says which part of each image is which, and how to make them again.
+The [project README](../../README.md) uses [the valley cover](cover.jpg) and
+[the playground team](team.jpg). Both are illustrations. The [layout](src/site.html)
+loads the [website stylesheet](../../site/styles.css), fonts, route and original artwork
+directly from [the site](../../site/README.md). The cover uses the site's title and
+sharing tagline. The team follows the Scout, Writer and Reviewer in the release notes demo.
 
-## What is real in each image
+To refresh both images, run the following from the repository root with Node.js and a
+Chromium browser. Set `RELAVIUM_ASSET_BROWSER` to the browser executable if needed.
+
+```bash
+node assets/readme/src/build.mjs site
+```
+
+The browser renders JPEGs at twice the layout dimensions. Check both at a narrow width
+and keep the descriptions in the README in sync with the illustrations.
+
+## Earlier diagrams and terminal tour
+
+The previous README used the following images. The capture commands and rendering notes
+below describe that set.
 
 | Image | What it is | What is the application's and what is ours |
 |---|---|---|
@@ -15,7 +30,7 @@ does not do.** This page says which part of each image is which, and how to make
 
 None of it is a recording of a person: the typing in the GIF is the real keys of a script, sent at a steady pace.
 
-## The look
+### Terminal theme
 
 - **Pastel, flat, calm.** A light lavender page, white windows with a hairline border, soft shadows, ink that is a muted violet-grey and
   never black, and accents from one family (lavender, mint, peach, sky, rose). No glow, no neon, no gradient on a window. Every image
@@ -27,7 +42,7 @@ None of it is a recording of a person: the typing in the GIF is the real keys of
 - **Every cell is on the grid.** A terminal cell is drawn on a box of one column wherever a font would draw it wider or narrower
   (the spinner's braille cell, for one), so the columns of a frame stay where the application put them.
 
-## Making them again
+### Rebuilding the earlier images
 
 Needs `node` and a Chromium-based browser (Brave, Chrome or Chromium; set `RELAVIUM_ASSET_BROWSER` to name one). Nothing is installed.
 
@@ -57,7 +72,7 @@ rectangle that changed, LZW. `src/gif-verify.mjs` is an independent reader that 
 screenshot it came from (`node src/gif-verify.mjs <gif> <directory of f0.png, f1.png, …>`); the GIF in this directory was also decoded
 frame by frame by a browser's own decoder.
 
-## What the tour does not show, on purpose
+### What the tour omits
 
 The `/workflows` popup is not a frame of the tour: with a run in the strip, the Home's dimmed backdrop leaves the tail of its hint
 (`wice)` of `exit (twice)`) beside the popup's box, which reads as a glitch in a still. It is a faithful frame of the application and is

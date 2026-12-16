@@ -99,7 +99,7 @@ import {
   type ApprovalPrompt,
   type ChatMode,
 } from '../../chat/chat-mode.js';
-import { formatSessionFooter } from './chat-projection.js';
+import { formatSessionFooter, hasUnconfirmedProviderOutcome } from './chat-projection.js';
 import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
 import { withGlyphForm } from './glyphs.js';
 import { ScreenStream, screenText } from './screen-text.js';
@@ -183,6 +183,7 @@ export interface ChatStoreSnapshot {
    * model has no controllable tier), so the footer never shows an inert effort. `undefined` ⇒ no tier / not capable.
    */
   readonly reasoningEffort: ReasoningEffort | undefined;
+  readonly effortTiers?: readonly ReasoningEffort[] | undefined;
   /** Whether the collapsible "thinking" panel is EXPANDED (2.5.H) — a session-scoped UI toggle (default collapsed),
    *  flipped by `/thinking` + `Ctrl+T`. Independent of whether the turn actually streamed reasoning (the panel is
    *  only rendered when `state.liveReasoning` is non-empty); this is purely the show/hide preference. */
@@ -334,7 +335,10 @@ export interface ChatStoreController extends ChatStore {
   /** Set the active reasoning-effort tier for the footer + the `/models`/`/effort` reads (ADR-0066) — `undefined`
    *  clears it (a non-reasoning model / no tier). The caller also pushes the session override via
    *  `AgentSession.setReasoningEffort`. Flushes immediately (an effort switch feels instant). */
-  setReasoningEffort: (effort: ReasoningEffort | undefined) => void;
+  setReasoningEffort: (
+    effort: ReasoningEffort | undefined,
+    tiers?: readonly ReasoningEffort[],
+  ) => void;
   /** Toggle the collapsible "thinking" panel's visibility (2.5.H — `/thinking` / `Ctrl+T`); flushes immediately (a
    *  toggle feels instant). A pure UI-view flip — no session/engine effect. */
   toggleReasoning: () => void;
@@ -487,6 +491,7 @@ export function createChatStore(
   const claimedEnter = createPickEnterLock();
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
+  let effortTiers: readonly ReasoningEffort[] | undefined;
   let reasoningVisible = false; // the "thinking" panel is collapsed by default (2.5.H); `/thinking` / Ctrl+T flips it
   // The delegated-agents dock (Phase 2.6.N): a collapsed one-line status by default; `Down` on an empty composer
   // expands it. `selected` is clamped to the live worker list on every key, because workers settle and leave.
@@ -672,6 +677,7 @@ export function createChatStore(
     state,
     mode,
     reasoningEffort,
+    effortTiers,
     reasoningVisible,
     agentsPanel,
     approval,
@@ -718,6 +724,7 @@ export function createChatStore(
       state,
       mode,
       reasoningEffort,
+      effortTiers,
       reasoningVisible,
       agentsPanel,
       approval,
@@ -1743,12 +1750,20 @@ export function createChatStore(
         );
       if (fresh && event.type === 'session:turn_completed') {
         if (event.deliveryUncertain === true) {
-          state = appendNotice(
-            state,
-            queue.items.length > 0
-              ? 'The request may have run. Waiting messages are paused. Check usage and the selected model before sending.'
-              : 'The request may have run. Check provider usage before sending it again.',
-          );
+          // The finalized turn already owns recovery advice for an uncertain provider response.
+          if (queue.items.length > 0)
+            state = appendNotice(
+              state,
+              (hasUnconfirmedProviderOutcome(event.error?.code, event.error?.message)
+                ? ''
+                : 'The request may have run. ') +
+                'Waiting messages are paused. Check usage and the selected model before sending.',
+            );
+          else if (!hasUnconfirmedProviderOutcome(event.error?.code, event.error?.message))
+            state = appendNotice(
+              state,
+              'The request may have run. Check provider usage before sending it again.',
+            );
         }
         const cap = readReachedCap?.();
         if (cap !== undefined) state = { ...state, sessionTurnCap: cap };
@@ -1796,7 +1811,8 @@ export function createChatStore(
       mode = next;
       flush();
     },
-    setReasoningEffort: (next) => {
+    setReasoningEffort: (next, tiers) => {
+      effortTiers = tiers;
       reasoningEffort = next;
       flush();
     },

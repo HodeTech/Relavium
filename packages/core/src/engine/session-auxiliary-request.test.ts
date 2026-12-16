@@ -595,6 +595,103 @@ function catalogRig(
   return { ...result, resolveProvider };
 }
 
+it.each(['root', 'worker', 'other-model'])(
+  'limits same-account reviewer spending to the root model (%s)',
+  async (role) => {
+    const provider = catalogProvider(() => streamOf([CATALOG_STOP]));
+    const prepare = vi.fn<Parameters<typeof protectScopedProvider>[1]>(() => {
+      throw new Error('Stop at the quote');
+    });
+    const scoped = protectScopedProvider(provider, prepare, () => undefined);
+    const root = {
+      provider: CATALOG_AGENT.provider,
+      model: CATALOG_AGENT.model,
+      route: 'default',
+      routeKey: 'a'.repeat(64),
+      connectionId: 'retained',
+    };
+    const { session } = catalogRig(scoped, {
+      scopedRootChatDeployment: root,
+      scopedUsdMaximum: 45,
+      scopedStrictPricing: true,
+      ...(role === 'worker' ? { scopedParentSessionId: 'root' } : {}),
+    });
+    session.start();
+    await session.runAuxiliaryRequest(
+      input(undefined, { model: role === 'other-model' ? 'other-model' : CATALOG_AGENT.model }),
+    );
+    const owner = prepare.mock.calls[0]?.[2];
+    if (role === 'root')
+      expect(owner).toMatchObject({
+        kind: 'session',
+        reviewer: true,
+        rootChatDeployment: root,
+        sessionUsdMaximum: 45,
+        requiresVerifiedPricing: true,
+      });
+    else {
+      expect(owner).toEqual({
+        kind: 'session',
+        id: 'sess-aux',
+        ...(role === 'worker' ? { inlineSessionId: 'root' } : {}),
+        sessionUsdMaximum: 45,
+        requiresVerifiedPricing: true,
+      });
+    }
+    expect(provider.generate).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['route_credit_cap', 'route_session_usd_cap'])(
+  'recognizes only a refusal bound to this auxiliary reservation (%s)',
+  async (code) => {
+    for (const trusted of [true, false]) {
+      const provider = catalogProvider(() => streamOf([]));
+      const scoped = protectScopedProvider(
+        provider,
+        () => ({
+          estimate: {
+            unit: code === 'route_credit_cap' ? 'fixture-credit' : 'USD',
+            scale: 8,
+            reserved: 10,
+            routeKey: 'fixture-route',
+            priceSha256: 'fixture-price',
+            inputLimit: 200,
+            outputLimit: 500,
+          },
+          open: ({ owner }) => {
+            throw new LlmProviderError(
+              makeLlmError({
+                provider: provider.id,
+                kind: 'bad_request',
+                code,
+                message: 'credit limit',
+                cause: trusted ? owner : { ...owner },
+              }),
+            );
+          },
+        }),
+        () => undefined,
+      );
+      const { session } = catalogRig(scoped, {
+        scopedRootChatDeployment: {
+          provider: provider.id,
+          model: CATALOG_AGENT.model,
+          route: 'default',
+          routeKey: 'a'.repeat(64),
+          connectionId: 'retained',
+        },
+      });
+      session.start();
+      const result = await session.runAuxiliaryRequest(
+        input(undefined, { model: CATALOG_AGENT.model }),
+      );
+      expect(result.kind).toBe(trusted ? 'budget' : 'failed');
+      expect(provider.generate).not.toHaveBeenCalled();
+    }
+  },
+);
+
 describe('catalog draft auxiliary request (ADR-0209)', () => {
   it('captures one tool-free stream on the exact bound model and reports only its settled cost', async () => {
     const provider = catalogProvider(() =>
@@ -684,7 +781,7 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
     },
   );
 
-  it('passes the session owner and strict maximum to both scoped and auxiliary spending admission', async () => {
+  it.each([false, true])('isolates auxiliary spend (worker=%s)', async (delegated) => {
     const provider = catalogProvider(() =>
       streamOf([
         {
@@ -715,6 +812,18 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
     const admission = { release: vi.fn(), settle: vi.fn(), settleAtReservedEstimate: vi.fn() };
     const preEgress = vi.fn<NonNullable<SessionDeps['preEgress']>>(() => admission);
     const { session } = catalogRig(scoped, {
+      ...(delegated
+        ? {
+            scopedParentSessionId: 'root',
+            scopedRootChatDeployment: {
+              connectionId: 'original',
+              provider: CATALOG_AGENT.provider,
+              model: CATALOG_AGENT.model,
+              route: 'default',
+              routeKey: 'a'.repeat(64),
+            },
+          }
+        : {}),
       scopedUsdMaximum: 45,
       scopedStrictPricing: true,
       preEgress,
@@ -726,6 +835,7 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
     const owner = {
       kind: 'session',
       id: 'sess-aux',
+      ...(delegated ? { inlineSessionId: 'root' } : {}),
       sessionUsdMaximum: 45,
       requiresVerifiedPricing: true,
     };
@@ -820,6 +930,10 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
   });
 
   it.each([
+    { status: 400, reason: 'outcome_unknown' },
+    { status: 409, reason: 'outcome_unknown' },
+    { status: 413, reason: 'outcome_unknown' },
+    { status: 422, reason: 'outcome_unknown' },
     { status: 401, reason: 'credential' },
     { status: 402, reason: 'quota' },
     { status: 403, reason: 'credential' },
@@ -879,6 +993,10 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
       await chat.session.sendMessage('test');
       const terminal = chat.events.find((event) => event.type === 'session:turn_completed');
       const hints = new Map([
+        [400, 'HTTP 400'],
+        [409, 'HTTP 409'],
+        [413, 'HTTP 413'],
+        [422, 'HTTP 422'],
         [401, 'credential'],
         [402, 'balance'],
         [403, 'permissions'],

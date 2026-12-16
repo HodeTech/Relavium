@@ -17,6 +17,7 @@ import {
 } from '@relavium/db/provider-drafts';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
 import { canonicalJson } from '@relavium/shared';
+import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 import {
   CustomProviderIdentitySchema,
   ProviderDefinitionV1Schema,
@@ -53,7 +54,7 @@ import {
   publishedRouteModelIds,
   readPublishedModelRoster,
 } from '../engine/published-model-roster.js';
-import { bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
+import { bundledProviderSetup, isBundledSetup } from '../engine/signed-catalog/setup-proposals.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import { approvalRegistryState } from '../providers/approval-registry.js';
 import {
@@ -229,19 +230,22 @@ export const REFRESH_CATALOG_DIRECTORY = '\u0000refresh-catalog-directory';
 export const PROVIDER_CONNECTION_OPTIONS = '\u0000provider-connection-options';
 export const MANAGE_PROVIDER_CONNECTIONS = '\u0000manage-provider-connections';
 
-type CatalogSetupState = 'chat' | 'account' | 'pending';
+type CatalogSetupState = 'attempt' | 'chat' | 'account' | 'pending';
 type ProviderModel = NonNullable<ProviderDefinitionV1['models']>[number];
 
 function hasPortableChatProfile(
   definition: ProviderDefinitionV1,
   model: ProviderModel,
   now: number,
+  interactive = false,
 ): boolean {
   if (
     model.kind !== 'chat' ||
-    model.capabilities?.streaming !== true ||
-    model.limits?.context_tokens === undefined ||
-    model.limits.max_output_tokens === undefined ||
+    (model.capabilities?.streaming !== true &&
+      (!interactive || model.capabilities?.streaming === false)) ||
+    (!interactive &&
+      (model.limits?.context_tokens === undefined ||
+        model.limits.max_output_tokens === undefined)) ||
     isProviderModelRetired(model, now)
   )
     return false;
@@ -296,7 +300,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       const chat = definition.models?.some((model) =>
         hasPortableChatProfile(definition, model, now),
       );
-      setup.set(definition.id, chat ? 'chat' : 'account');
+      const attempt =
+        !chat &&
+        publishedSetupIds.has(definition.id) &&
+        isBundledSetup(definition) &&
+        definition.models?.some((model) => hasPortableChatProfile(definition, model, now, true));
+      setup.set(definition.id, chat ? 'chat' : attempt ? 'attempt' : 'account');
     };
     for (const definition of offers.definitions) projectDefinition(definition);
     // The fixed native connections use their existing approval path. Signed withdrawals always win.
@@ -963,7 +972,12 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ...[...savedConnections.values()].filter(hasConnectedRoute).map(({ name }) => name),
     ]);
     const available = await catalogRows(ui.signal);
-    const rank: Readonly<Record<CatalogSetupState, number>> = { chat: 0, account: 1, pending: 2 };
+    const rank: Readonly<Record<CatalogSetupState, number>> = {
+      chat: 0,
+      attempt: 1,
+      account: 2,
+      pending: 3,
+    };
     const entries = available
       .filter(({ id }) => !connected.has(id))
       .sort((first, second) => rank[first.setup] - rank[second.setup]);
@@ -1002,13 +1016,17 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
                     ? 'Finish removing saved keys'
                     : saved?.state === 'disabled'
                       ? 'Reconnect'
-                      : setup === 'account'
+                      : setup === 'attempt'
                         ? saved?.state === 'enabled'
-                          ? 'Saved · chat verification pending'
-                          : 'Account setup · chat verification pending'
-                        : saved?.state === 'enabled'
-                          ? 'Saved connection'
-                          : 'Ready to connect',
+                          ? 'Saved · chat unconfirmed'
+                          : 'Try chat · unconfirmed'
+                        : setup === 'account'
+                          ? saved?.state === 'enabled'
+                            ? 'Saved · chat verification pending'
+                            : 'Account setup · chat verification pending'
+                          : saved?.state === 'enabled'
+                            ? 'Saved connection'
+                            : 'Ready to connect',
             };
           });
         const page = (offset: number, selection?: string) =>
@@ -1419,8 +1437,20 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
           confirmedIds?.has(model.id) === false ||
           publishedIds?.has(model.id) === false ||
           (accountModels !== undefined && !accountModels.has(model.id)) ||
-          !hasPortableChatProfile(draft.definition, model, now) ||
-          !permitsPublishedRouteModel(roster, draft.definition, route, model.id, now)
+          !hasPortableChatProfile(
+            draft.definition,
+            model,
+            now,
+            inspection.catalogToolQualification,
+          ) ||
+          !permitsPublishedRouteModel(
+            roster,
+            draft.definition,
+            route,
+            model.id,
+            now,
+            inspection.catalogToolQualification,
+          )
         )
           return false;
         const price = prices(model.id);
@@ -1511,9 +1541,22 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
       ui.flow.note('Review the model’s price and token limits before selecting it.');
       return undefined;
     }
+    const details = [`Their messages can be sent to ${provider} / ${route}.`];
+    if (inspection.catalogToolQualification) {
+      const roster = readPublishedModelRoster(ports.db, directory, ports.now());
+      const proof = roster.hasToolQualification?.(
+        catalogDeploymentId(provider, route, selected.id),
+      );
+      if (selected.capabilities?.streaming === undefined) details.push('Streaming unconfirmed');
+      const tools = ports.providers.inspectModelTools?.(deployment);
+      if (tools === false) details.push('No tool calls');
+      else if (!proof) details.push('Tools unconfirmed');
+      const price = ports.providers.inspectModelPrice?.(deployment);
+      if (price?.kind === 'unpriced') details.push(price.label);
+    }
     const approved = await ui.prompt.select({
       message: `Use ${provider} / ${selected.id} for new chats?`,
-      details: [`Their messages can be sent to ${provider} / ${route}.`],
+      details,
       initialValue: 'back',
       options: [
         { value: 'back', label: 'Back' },

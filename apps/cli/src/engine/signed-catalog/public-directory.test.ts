@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import type { EgressDeps, HopRequest, HopResponse } from '@relavium/db';
 import { GlobalConfigSchema, ProjectConfigSchema } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
+import { catalogChannelProfile } from './catalog-profile.js';
 
 import {
   localCatalogDirectory,
@@ -30,6 +31,22 @@ function fixture(value: unknown, status = 200, address = '93.184.215.14') {
   return { deps, dispose, openConnection };
 }
 
+it('uses the published directory without provisioning a signed channel', async () => {
+  const { deps, openConnection } = fixture(payload);
+  await expect(
+    refreshCatalogDirectory(undefined, new AbortController().signal, undefined, deps),
+  ).resolves.toEqual([provider]);
+  expect(openConnection).toHaveBeenCalledOnce();
+  expect(openConnection.mock.calls[0]?.[0]?.url).toBe(
+    'https://catalog.relavium.ai/catalog/providers.json',
+  );
+  expect(openConnection.mock.calls[0]?.[0]?.headers).toEqual({
+    accept: 'application/json',
+    'accept-encoding': 'identity',
+  });
+  expect(catalogChannelProfile('stable')?.setupOnly).toBe(true);
+});
+
 it('reads only the display directory on the configured HTTPS base', async () => {
   const { deps, dispose, openConnection } = fixture(payload);
   await expect(
@@ -52,15 +69,15 @@ it('reads only the display directory on the configured HTTPS base', async () => 
     expect.arrayContaining([
       expect.objectContaining({ id: 'openai', publishedModels: 13 }),
       expect.objectContaining({ id: 'evren', publishedModels: 5 }),
-      expect.objectContaining({ id: 'openrouter', publishedModels: 1 }),
+      expect.objectContaining({ id: 'openrouter', publishedModels: 6 }),
     ]),
   );
 });
 
 it('counts all source records while exposing just the reviewed browser selection', () => {
   const entries = localCatalogDirectory();
-  expect(entries.reduce((sum, row) => sum + row.modelCount, 0)).toBe(149);
-  expect(entries.reduce((sum, row) => sum + row.publishedModels, 0)).toBe(111);
+  expect(entries.reduce((sum, row) => sum + row.modelCount, 0)).toBe(176);
+  expect(entries.reduce((sum, row) => sum + row.publishedModels, 0)).toBe(138);
 });
 
 it('refuses redirects, private DNS results and unsigned route fields', async () => {

@@ -86,6 +86,9 @@ import {
   looksLikeContextOverflow,
   RelaviumError,
   SCOPED_REFUSAL_NOTICE,
+  PROVIDER_KEY_REJECTED,
+  providerRequestNotice,
+  responseProtocolNotice,
   SessionToolHistoryEntrySchema,
   TOOL_ACTIVITY_UNKNOWN_TOOL_ID,
   tighterTurnLimit,
@@ -477,7 +480,7 @@ export class AgentTurnError extends RelaviumError {
  *  errors through the SAME taxonomy as the chat path — one classification, never a second vocabulary. */
 export function codeForLlmError(error: LlmError): ErrorCode {
   const refusal = scopedChargeUncertainty(error)?.refusalStatus;
-  if (refusal === 401 || refusal === 403) return 'provider_auth';
+  if (refusal === 'invalid_key' || refusal === 401 || refusal === 403) return 'provider_auth';
   if (refusal === 404) return 'provider_unavailable';
   if (
     refusal === 402 ||
@@ -917,7 +920,9 @@ function catalogDraftRouteError(error: LlmError): CatalogDraftError {
     return new CatalogDraftError(code, CATALOG_DRAFT_CHANGED, 'connection_changed');
   if (
     error.code === 'outcome_unknown' ||
-    (error.code === 'route_spend_uncertain' && uncertainty?.refusalStatus === undefined)
+    (error.code === 'route_spend_uncertain' &&
+      (uncertainty?.refusalStatus === undefined ||
+        providerRequestNotice(uncertainty.refusalStatus) !== undefined))
   )
     return new CatalogDraftError(
       code,
@@ -932,7 +937,7 @@ function catalogDraftRouteError(error: LlmError): CatalogDraftError {
       'quota',
       chargeUnconfirmed,
     );
-  if (status === 401 || status === 403 || code === 'provider_auth')
+  if (status === 'invalid_key' || status === 401 || status === 403 || code === 'provider_auth')
     return new CatalogDraftError(
       code,
       'The provider refused the credential or its access. Review the connection in Providers.',
@@ -1074,6 +1079,17 @@ function throwMappedChainError(
   }
   if (mapped?.kind === 'original') throw cause;
   if (mapped?.kind === 'budget') throw new AgentTurnError('budget_exceeded', mapped.message, false);
+  // A scoped quote can refuse its reservation after the ordinary budget hook.
+  // The auxiliary owner is fresh for this call and never enters provider data.
+  // A provider code, or a copy of an earlier owner, cannot refund a review.
+  if (
+    params.singleResponse === true &&
+    !usage.engaged &&
+    params.scopedSpendOwner !== undefined &&
+    cause === params.scopedSpendOwner &&
+    (error.code === 'route_credit_cap' || error.code === 'route_session_usd_cap')
+  )
+    throw new AgentTurnError('budget_exceeded', 'The local spending limit was reached.', false);
   if (params.singleResponse !== undefined && params.singleResponse !== true)
     throw catalogDraftRouteError(error);
   if (error.kind === 'context_overflow') {
@@ -1142,8 +1158,17 @@ function throwMappedChainError(
     error.code === 'chat_tools_reasoning_conflict'
   ) {
     message = 'OpenAI Chat Completions rejected the combination of tools and reasoning.';
+  } else if (code === 'provider_auth' && error.status === 400 && error.code === 'invalid_key') {
+    message = PROVIDER_KEY_REJECTED;
+  } else if (code === 'validation' && error.code === 'route_request_rejected') {
+    message =
+      providerRequestNotice(error.status) ?? 'The model provider could not complete this request.';
   } else if (error.code === 'outcome_unknown' || error.code === 'protocol_invalid') {
-    message = 'The provider did not confirm the request outcome.';
+    message =
+      error.code === 'protocol_invalid'
+        ? (responseProtocolNotice(error.message) ??
+          'The response did not match the expected protocol.')
+        : 'The provider did not confirm the request outcome.';
   } else if (privateRequest)
     message =
       code === 'validation' && looksLikeContextOverflow(message)

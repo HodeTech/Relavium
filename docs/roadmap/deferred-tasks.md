@@ -4,8 +4,10 @@
 
 > Last updated: 2026-12-15 · [PR #106](phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 > closed MCP credential custody, local discovery and cancellation work.
-> The [MVP-7 profile register](phases/mvp-7/results.md#activation-and-handover)
-> records development validation and the remaining production gates.
+> [PR #107](phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+> delivered Web, keyed chat credential resolution and built-in network MCP.
+> The [profile register](phases/mvp-7/results.md#activation-and-handover)
+> keeps the remaining production gates open.
 
 > Earlier: 2026-11-29 — PR #103 is merged (`79479a62`); the section [MVP-11 PR #103 review follow-ups](#mvp-11-pr-103-review-follow-ups-2026-11-28) gained two entries from the last commits (the `/models` popup miss whose cause was not found, and the limits left alone on purpose), and nothing in it was closed by the merge. Earlier, 2026-11-28 — a new section, [MVP-11 PR #103 review follow-ups](#mvp-11-pr-103-review-follow-ups-2026-11-28), holds the maintainer decisions and the deferrals the external review of PR #103 left open. Earlier the same day: [MVP-11 close-out follow-ups](#mvp-11-close-out-follow-ups-2026-11-28), what the close-out audit left open on purpose. Earlier: 2026-11-27 — a new section, [MVP-11 unit 9 follow-ups](#mvp-11-unit-9-follow-ups-2026-11-27), holds what unit 9's six review rounds and security sittings left open on purpose. Earlier: 2026-11-27 — a new section, [MVP-11 unit 8 follow-ups](#mvp-11-unit-8-follow-ups-2026-11-27), holds what unit 8's three review rounds left open on purpose. Earlier: 2026-11-27 — a new section, [MVP-11 unit 7 follow-ups](#mvp-11-unit-7-follow-ups-2026-11-27), holds what unit 7's two review rounds and three focused sittings left open on purpose. Earlier: 2026-11-26 — a section, [MVP-11 unit 6 follow-ups](#mvp-11-unit-6-follow-ups-2026-11-26), holds what unit 6's two review rounds left open on purpose. Earlier: 2026-11-24 — a new section, [MVP-11 follow-ups](#mvp-11-follow-ups-2026-11-24), holds the open sub-questions and the spike evidence still owed. Also 2026-11-24 — [PR #102](https://github.com/HodeTech/Relavium/pull/102) is merged (`c17e9763`): the entries that listed the full gate and the build as owed are closed with the run that met them (the Windows runbook rows stay owed), the three stray fixture directories were removed, and one entry holds the 138 intentional SonarCloud smells that need a maintainer's mark on `main`. Also 2026-11-24 — five entries that named the "common-language increment" now name [MVP-11](phases/mvp-11.md) (the legend builder move, the legend rewording, the glyph-only node rows) or say that nothing owns them yet (the gate-notice rows, the agent strip row). Also 2026-11-24 — the PR #102 review and its three security sittings are in [their section](#pr-102-review-2026-11-24--findings-answered-refuted-and-deferred); four older entries are closed in place (the append-only files' symlink window, the cross-process gate-resolve TOCTOU, a symlinked destination file under `--force`, the pricing sentence), and three carry an update. Earlier: 2026-11-23 — the MVP-8 step 5 reviews are in [their section](#mvp-8-step-5-review-2026-11-23--what-the-reviews-closed-and-what-is-left-open). Earlier: the MVP-8 step 4 review round 1 is recorded in [its section](#mvp-8-step-4-review-2026-11-23--round-1-closed-by-the-fixes-and-what-is-left-open), and rounds 2 to 4 in [theirs](#mvp-8-step-4-review-2026-11-23--rounds-2-to-4-closed-by-the-fixes-and-what-is-left-open). 2026-11-22 — the 38 smells PR #101's own lines introduced are refactored (`c27a350c`) and 149 false positives are marked on `main`; see [SonarCloud gate on PR #101](#sonarcloud-gate-on-pr-101-2026-11-21) and the [Sonar cleanup before MVP-8](phases/phase-2.6-conversational-authoring.md#sonar-cleanup-before-mvp-8-2026-11-22). 2026-11-21 — PR #101 (MVP-4) is **merged to `main`** (`0a599a36`; the [merge checkpoint](phases/phase-2.6-conversational-authoring.md#pr-101-merge-checkpoint-2026-11-21) owns the evidence); its Sonar gate fix and the 47 smells left on purpose are in [SonarCloud gate on PR #101](#sonarcloud-gate-on-pr-101-2026-11-21). Earlier the same day PR #101 was opened and its review (three reports) answered: the new section [PR #101 review (2026-11-21)](#pr-101-review-2026-11-21--findings-answered-refuted-and-deferred) holds what stays open, and the entries it closed (the ADR-0117 protected-path split, the allowlist widening in `auto`, `reduceApprovalKey`) are marked below. 2026-11-19 — PR #100 (native adapter Inc 1, CI once per commit, the narrowed coverage run) is merged to `main`; the native adapter entry, the C4 entry and the PR #99 merge CI observations carry the update. 2026-11-18 — the register is now three files, every checklist entry carries one of three markers, and a stale-entry sweep reworded or closed the entries listed in [Sweep of 2026-11-18](deferred-tasks-history.md#sweep-of-2026-11-18). PR #99 (MVP-3) is merged to `main`; the CLI MVP still comes first (maintainer, 2026-10-26) and Wave 3 Steps 9c–19 stay pending, not declined. The header text that stood here before is kept in the [closed record](deferred-tasks-history.md#earlier-file-headers-verbatim).
 
@@ -233,7 +235,11 @@ Entries that matter most whatever file they sit in: every entry rated **High**, 
 
 - [~] **Opening the permissions sheet during a running turn.** A peer does; a card can then arrive and compete for the keyboard. *Trigger:* the maintainer asks for it, or the MVP-8 run view needs it.
 - [~] **A stored display line for a remembered command**, so two `npm, 1 argument` rows can be told apart. It changes ADR-0118 §2 ("never the command") and the scrub is heuristic. *Trigger:* a separate decision with its own security reading.
-- [~] **A repository `[chat]` allowlist section, and the domain, MCP and egress sections, in the permissions pane.** *Trigger:* MVP-8's `/permissions` tab and MVP-9.
+- [x] **Repository allowlist, Web access and MCP controls in `/permissions`.**
+  Home shows the repository allowlist. The [permission reference](../reference/cli/command-permissions.md)
+  covers the Web and MCP controls delivered through PR #107.
+- [ ] **Explain effective access across permission sources.** Track the
+  project, session and outbound access summary in [MVP-12 unit 7](phases/mvp-12/access.md#72-permissions-as-an-answer).
 - [~] **A withdraw-all key in the sheet** (`relavium permissions revoke --all` is the one place). *Trigger:* a maintainer request.
 - [x] **Moving `/models`, `/effort`, the palette, reverse search, mention and the session picker onto the shared frame and legend builder.** *Closed 2026-11-28 (MVP-11 close-out):* one hint builder (`render/tui/legend.ts`, 62 production importers; the hint ledger records 3 files and 5 prose literals outside it), `/models`, `/effort` and `/resume` are popups, the palette, reverse search and mention legends come from the builder. *Was, trigger:* [MVP-11](phases/mvp-11.md): [Step 3](phases/mvp-11.md#step-3--language-scaffolding) puts the hand-written hints of the palette, reverse search and mention behind the legend builder, and Steps 4c and 4d move `/models`, `/effort` and the session picker into the popup host (its ADRs take the next free numbers; 0135 was taken by the native adapter).
 - [~] **The sheet's intents on the desktop and the VS Code extension.** *Trigger:* those surfaces start.
@@ -1306,13 +1312,13 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
   has an integration test, but the ChatApp inline copy has no direct test (matching the existing no-ChatApp-integration
   boundary). Extracting the capture step to one pure reducer (like the mention/effort submodes) would let both
   surfaces test the same function. **Scheduled → 2.6.M** (with tool-render v2). **Not pulled into the CLI MVP (checked 2026-11-04):** MVP-3 takes only render v2's two named behaviours, and paused Step 14b owns the shared reducer's call-site swap. *(low · apps/cli/src/render/tui/chat-ink.tsx + home-controller.ts)*
-- [ ] **Live `web_search` credential resolution in chat.** Both hosts
-  exercise the [approved keyed operation](phases/mvp-7/implementation-log.md#unit-3b-controlled-implementation)
-  with isolated credentials. Before activation, qualify the native
-  noninteractive keychain backend and the service under the
-  [profile gates](phases/mvp-7/results.md#activation-and-handover).
-  Keep search credentials out of generic HTTP and MCP.
-  **Scheduled → 2.6.M** (pulled into MVP-7 on 2026-11-04). *(apps/cli/src/chat/session-host.ts)*
+- [x] **Live `web_search` credential resolution in chat.** PR #107 delivered
+  the [approved keyed operation](phases/mvp-7/implementation-log.md#unit-3b-controlled-implementation)
+  in both interactive hosts. Search credentials stay outside generic HTTP
+  and MCP. See the [live adapter checks](phases/mvp-7/results.md#live-adapter-checks).
+- [ ] **Qualify unattended personal search for production.** Verify native
+  noninteractive keychain behavior, service terms, billing and withdrawal
+  on installed builds under the [profile gates](phases/mvp-7/results.md#what-remains-to-qualify).
 - [ ] **Session-level budget pause/resume (rides the EA4 machine).** The EA4 pause/resume state landed for mid-turn
   abort + approval; the ADR-0028 session budget `pause_for_approval` can now ride the same machine (today a chat
   cost-cap trip settles the turn loudly as `budget_exceeded` — the REPL is the approval gate). See also the 1.V
@@ -2118,6 +2124,16 @@ model/provider/cost. If it's deliberately left out, that should be a stated deci
   reached the provider-label case timeout. Retry and focused local repetitions passed.
   Preserve the failure logs and compare runner load, timing and the last observed
   UI state before attributing a cause or changing a timeout.
+
+  On 2026-12-15, two local combined runs on macOS arm64, Node 22.23.1,
+  reached 60,015 and 60,007 ms in the first case of the
+  [parameterized provider test](../../apps/cli/src/home/drive-home-providers.test.ts#L355).
+  The second case took 10,001 and 10,003 ms. CLI lint and type checking ran
+  alongside the tests in both runs and in a passing run. The failing logs
+  did not identify the last UI state. The file passed alone. In three
+  concurrent instrumented picker checks the popup closed, the expected
+  session builder ran once and Home regained control in about 10.7 s.
+  The cause remains unconfirmed. The timeout and assertions are unchanged.
 
 ### PR #99 merge CI observations (2026-11-18)
 

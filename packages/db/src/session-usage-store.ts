@@ -98,14 +98,18 @@ export function createSessionUsageStore(db: Db): SessionUsageStore {
           ) {
             throw new SessionUsageError('not_fresh');
           }
-          tx.insert(agentSessions)
+          const owner = tx
+            .insert(agentSessions)
             .values(selection === undefined ? row : { ...row, agentSnapshot: null })
             .run();
+          if (owner.changes !== 1) throw new SessionUsageError('history_invalid');
           // The ONLY clearing write: this transaction just inserted a genuinely new, empty owner.
-          tx.update(agentSessions)
+          const cleared = tx
+            .update(agentSessions)
             .set({ usageUnverified: false })
             .where(eq(agentSessions.id, row.id))
             .run();
+          if (cleared.changes !== 1) throw new SessionUsageError('history_invalid');
         },
         undefined,
         selection === undefined

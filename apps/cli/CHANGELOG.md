@@ -10,12 +10,21 @@ publication guard are documented in
 The published version remains `0.1.1`. The Home and editing work, [MVP-5](../../docs/roadmap/phases/mvp-5/implementation-log.md),
 [MVP-6](../../docs/roadmap/phases/mvp-6/implementation-log.md) and the
 [MVP-9 foundation](../../docs/roadmap/phases/mvp-9/implementation-log.md) are on `main`
-through PR #106. [MVP-7](../../docs/roadmap/phases/mvp-7/results.md) is available for
-maintainer validation on `development`. Production qualification remains open.
+through PR #106. [PR #107](../../docs/roadmap/phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+added Web search, page reads and built-in network MCP on `main` for
+maintainer validation. [Production qualification](../../docs/roadmap/phases/mvp-7/results.md#what-remains-to-qualify) remains open.
 D59 still blocks publication.
 
 ### Added
 
+- [PR #108](https://github.com/HodeTech/Relavium/pull/108) adds
+  [manual signed setup updates](../../docs/reference/shared-core/signed-model-catalog.md#current-stable-scope).
+  Generation 1/4 covers 138 deployments. Use a current development build and
+  review changed connections again. Local prices still apply.
+- Auto can use the selected chat model for a separate, isolated review.
+  Check the recipient and availability in `/permissions` or `/doctor`.
+  A review can incur charges. A changed account or a withdrawn route
+  returns the decision to you.
 - In the standard development build, Home and standalone chat can
   [read public pages and search](../../docs/reference/cli/chat-session.md#interactive-web-access)
   on demand. Ask, Plan and Accept Edits review each built-in request.
@@ -88,6 +97,12 @@ D59 still blocks publication.
   the result contains very little text.
 
 ### Fixed
+
+- Standalone chat keeps the selected project connection. Model changes
+  preserve reviewer limits and clear the previous recipient's message window.
+- Chat distinguishes rejected requests from uncertain outcomes, including
+  queued turns. Agent and activity views flag incomplete costs. Meta tool
+  calls and token totals now use the corresponding Responses receipt.
 
 - Account-free search keeps later links visible when a long first
   result includes a publication date, author and highlights. Treat all

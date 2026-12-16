@@ -88,7 +88,11 @@ export async function realModeControl(options?: {
     agentRef: undefined,
     cwd: workspace,
     projectConfigDir: undefined,
-    providers: { ...scriptedResolver([]), endpointKind: () => 'official' },
+    providers: {
+      ...scriptedResolver([]),
+      endpointKind: () => 'official',
+      captureConnection: () => () => true,
+    },
     now: Date.now,
     uuid: randomUUID,
   });

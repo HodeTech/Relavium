@@ -4,6 +4,9 @@ import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
   looksLikeContextOverflow,
   scopedRefusalNotice,
+  PROVIDER_KEY_REJECTED,
+  providerRequestNotice,
+  responseProtocolNotice,
   type ManagedCommandProgress,
   type Memory,
 } from '@relavium/shared';
@@ -134,10 +137,19 @@ export function providerLimitNotice(message?: string): string {
   return 'The provider reported a usage limit.';
 }
 
-function hasUnconfirmedProviderOutcome(code: string | undefined, message?: string): boolean {
+export function providerRejectionNotice(
+  code: string | undefined,
+  message: string | undefined,
+): string | undefined {
+  if (code === 'provider_auth' && message === PROVIDER_KEY_REJECTED) return PROVIDER_KEY_REJECTED;
+  return code === 'validation' ? providerRequestNotice(message) : undefined;
+}
+
+export function hasUnconfirmedProviderOutcome(code: string | undefined, message?: string): boolean {
   return (
     (code === 'provider_unavailable' &&
-      message === 'The provider did not confirm the request outcome.') ||
+      (message === 'The provider did not confirm the request outcome.' ||
+        responseProtocolNotice(message) !== undefined)) ||
     (code === 'provider_rate_limit' &&
       message ===
         'The provider reported a request limit. The request outcome could not be confirmed.')
@@ -149,6 +161,7 @@ function hasUnconfirmedProviderOutcome(code: string | undefined, message?: strin
  * as mixed-origin text. The finite backstop does not promise arbitrary user content is nonsensitive.
  */
 export function formatTurnSummary(summary: TurnSummary): string {
+  const rejection = providerRejectionNotice(summary.errorCode, summary.errorMessage);
   const refusal = scopedRefusalNotice(summary.errorMessage);
   const unconfirmed =
     refusal !== undefined || hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
@@ -170,13 +183,17 @@ export function formatTurnSummary(summary: TurnSummary): string {
     summary.errorMessage === NETWORK_RESULT_WITHHELD
   ) {
     head = NETWORK_RESULT_WITHHELD;
+  } else if (rejection !== undefined) {
+    head = rejection;
   } else if (refusal !== undefined) {
     head = refusal;
   } else if (unconfirmed) {
     head =
       summary.errorCode === 'provider_rate_limit'
         ? 'Provider rate limit · request outcome unconfirmed'
-        : 'Provider request outcome unconfirmed';
+        : ['Provider request outcome unconfirmed', responseProtocolNotice(summary.errorMessage)]
+            .filter(Boolean)
+            .join(' · ');
   } else if (summary.errorCode === 'provider_rate_limit') {
     head = `error: provider_rate_limit — ${providerLimitNotice(summary.errorMessage)}`;
   } else if (
@@ -219,10 +236,13 @@ export function formatTurnSummary(summary: TurnSummary): string {
     // The producing model (2.5.H) — present ONLY on a within-turn failover (the view-model omits it when it equals
     // the bound model), so it surfaces exactly when attribution differs from the footer. Sanitized like every id.
     summary.model === undefined ? undefined : `via ${sanitizeInline(summary.model)}`,
-    unconfirmed && summary.tokensUsed.input === 0 && summary.tokensUsed.output === 0
+    (unconfirmed || rejection !== undefined) &&
+    summary.tokensUsed.input === 0 &&
+    summary.tokensUsed.output === 0
       ? 'token usage unconfirmed'
       : formatTokens(summary.tokensUsed),
-    unconfirmed && (summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
+    (unconfirmed || rejection !== undefined) &&
+    (summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
       ? 'usage incomplete'
       : undefined,
     // `↑` is net of cache, so a turn that reused a cached prefix would read as a tiny request; say what share came from it.
@@ -280,11 +300,28 @@ export function errorRecoveryHint(
     return 'The provider may have processed the request. Check its request history if available before sending again.';
   if (code === 'tool_failed' && context?.exhaustedWeb)
     return 'Review completed calls in /details before continuing. Repeating the request could repeat an action.';
+  const check = 'Check the target before continuing. Repeating the request could repeat an action.';
+  if (code === 'validation' && message !== undefined) {
+    const rejection = providerRequestNotice(message);
+    if (rejection !== undefined) {
+      const action =
+        rejection === providerRequestNotice(413)
+          ? 'Shorten the message or start a fresh chat with less context.'
+          : rejection === providerRequestNotice(409)
+            ? 'Check the provider’s request history for a conflicting operation.'
+            : rejection === providerRequestNotice(422)
+              ? 'Check the selected model’s supported request fields and effort in /models.'
+              : 'Check the selected model and available tools in /models.';
+      return context?.toolsRan ? action + ' ' + check : action;
+    }
+  }
   if (context?.toolsRan) {
-    const check =
-      'Check the target before continuing. Repeating the request could repeat an action.';
     if (code === 'provider_auth')
-      return 'Check the provider key in /providers on the Home or unlock the OS keychain. ' + check;
+      return (
+        (message === PROVIDER_KEY_REJECTED
+          ? 'Update the API key in Providers on the Home, then reconnect the model. '
+          : 'Check the key in Providers on the Home or unlock the OS keychain. ') + check
+      );
     if (code === 'content_filter') return 'The provider blocked the content. ' + check;
     if (code === 'tool_failed' || code === 'internal')
       return 'The turn stopped after a tool call. ' + check;
@@ -297,6 +334,8 @@ export function errorRecoveryHint(
     case 'provider_unavailable':
       return 'Check the provider connection or choose another model in /models. The session is still active.';
     case 'provider_auth':
+      if (message === PROVIDER_KEY_REJECTED)
+        return 'Update the API key in Providers on the Home, then reconnect the model.';
       return 'Provider authentication failed — check the API key, or unlock the OS keychain if it locked mid-session. The session is still active; fix the key from the Home (/providers) and resend.';
     case 'content_filter':
       return 'The provider blocked the content by its policy. The session is still active; rephrase and resend.';

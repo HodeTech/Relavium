@@ -8,13 +8,31 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { clearTimeout, setTimeout } from 'node:timers';
-import { buildRunPlan, parseWorkflow } from '../../packages/core/dist/index.js';
+import { buildRunPlan, parseAgent, parseWorkflow } from '../../packages/core/dist/index.js';
 
 const read = (path) => readFileSync(path, 'utf8');
 const hello = parseWorkflow(read('site/hello.relavium.yaml'));
 assert.deepEqual(buildRunPlan(hello).order, ['start', 'greet', 'out']);
 const quickStart = read('README.md').match(/\x60{3}yaml\n([\s\S]*?)\x60{3}/);
 assert.deepEqual(hello, parseWorkflow(quickStart[1]), 'README and downloadable workflow drifted');
+
+// build-docs.py checks that the two editions contain the same executable examples.
+function manualExample(path, index = 0) {
+  const source = read('docs/usermanuals/en/' + path + '.md');
+  return [...source.matchAll(/\x60{3}yaml\n([\s\S]*?)\x60{3}/g)][index][1];
+}
+assert.equal(parseAgent(manualExample('agents/agents')).id, 'editor');
+assert.deepEqual(parseWorkflow(manualExample('getting-started/first-run')), hello);
+for (const [topic, id, order, index] of [
+  ['workflows', 'release-note', ['start', 'draft', 'check', 'out']],
+  ['parallel', 'compare', ['start', 'split', 'regular', 'sale', 'both', 'result']],
+  ['parallel', 'pricing', ['start', 'check', 'discount', 'regular', 'result'], 1],
+  ['approvals', 'review-note', ['start', 'review', 'result']],
+]) {
+  const plan = buildRunPlan(parseWorkflow(manualExample('workflows/' + topic, index)));
+  assert.equal(plan.workflowId, id);
+  assert.deepEqual(plan.order, order);
+}
 
 // Exercise the shipped pages under their CSP, without enabling external scripts or connections.
 const caddy = read('infra/hetzner/website-preview.caddy');
@@ -36,7 +54,11 @@ for (const path of readdirSync('site', { recursive: true, withFileTypes: true })
 }
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://127.0.0.1');
-  const key = pathname === '/' ? '/index.html' : pathname;
+  const key = ['/docs', '/docs/'].includes(pathname)
+    ? '/docs/index.html'
+    : pathname === '/'
+      ? '/index.html'
+      : pathname;
   const file = site.has(key) ? key : '/404.html';
   res.writeHead(file === '/404.html' ? 404 : 200, {
     'Content-Type': types[extname(file)],
@@ -132,6 +154,11 @@ function exercise({ document, Event, localStorage }, pageText) {
     check(document.documentElement.lang === (code === 'zh' ? 'zh-Hans' : code), 'wrong language');
     check(document.documentElement.dir === (code === 'ar' ? 'rtl' : 'ltr'), 'wrong direction');
     check(localStorage.getItem('relavium.site.language') === code, 'selection not saved');
+    const docs = new URL(find('nav [data-i18n="docs"]').href);
+    check(
+      docs.pathname === '/docs' && docs.searchParams.get('lang') === code,
+      'docs language lost',
+    );
     for (const task of all('.tasks button')) {
       task.click();
       find('#run').click();
@@ -161,6 +188,56 @@ function exercise({ document, Event, localStorage }, pageText) {
   choose('#language', 'en');
   check(yaml !== find('#yaml').textContent, 'stale dialog');
   return examples;
+}
+
+function exerciseManual({ document, Event, localStorage, scrollY }) {
+  function check(ok, message) {
+    if (!ok) throw Error(message);
+  }
+  const find = (selector) => document.querySelector(selector);
+  const select = find('#language');
+  const note = find('#translation-note');
+  check(
+    select.value === 'ar' && !note.hidden && scrollY === 0,
+    'deep link skipped language notice',
+  );
+  check(localStorage.getItem('relavium.site.language') === 'en', 'shared docs link wrote storage');
+  for (const lang of ['en', 'de', 'fr', 'ar', 'zh', 'tr']) {
+    select.value = lang;
+    select.dispatchEvent(new Event('change'));
+    const locale = lang === 'tr' ? 'tr' : 'en';
+    const book = find('.edition:not([hidden])');
+    check(book.lang === locale && book.dir === 'ltr', 'wrong manual edition or direction');
+    check(note.hidden === (lang === locale), 'wrong fallback for ' + lang);
+    check(book.querySelectorAll('article:not([hidden])').length === 1, 'manual visibility');
+    check(book.querySelector('article:not([hidden])').dataset.page === 'first-run', 'topic lost');
+    check(
+      find('#source-link').href.endsWith('/' + locale + '/getting-started/first-run.md'),
+      'source',
+    );
+    check(new URL(find('.brand').href).searchParams.get('lang') === lang, 'return language lost');
+  }
+  const input = find('#lookup input');
+  find('#find').click();
+  check(find('#lookup').open && document.activeElement === input, 'search focus');
+  input.value = 'is akisi';
+  input.dispatchEvent(new Event('input'));
+  check(find('#matches a[href^="#first-run"]'), 'Turkish search');
+  input.value = '/undo';
+  input.dispatchEvent(new Event('input'));
+  check(find('#matches a[href^="#permissions"]'), 'command search');
+  input.value = 'zxq-empty-result';
+  input.dispatchEvent(new Event('input'));
+  check(
+    !find('#matches a') && find('#lookup p').textContent.includes('bulunamadı'),
+    'empty results',
+  );
+  find('#lookup button').click();
+  const topics = find('#topics-toggle');
+  topics.click();
+  check(topics.getAttribute('aria-expanded') === 'true', 'mobile topics');
+  find('.edition[lang="tr"] .topics a[href="#agents"]').click();
+  check(topics.getAttribute('aria-expanded') === 'false', 'mobile topics did not close');
 }
 
 async function run({ send, wait, errors }, directory, url) {
@@ -215,6 +292,24 @@ async function run({ send, wait, errors }, directory, url) {
   assert.equal(yaml, expected);
   assert.match(yaml, /gemini-4-neon/);
   buildRunPlan(parseWorkflow(yaml));
+  await page('Emulation.setDeviceMetricsOverride', {
+    width: 375,
+    height: 812,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  const docsLoaded = wait('Page.loadEventFired');
+  await page('Page.navigate', { url: url + '/docs?lang=ar#first-run' });
+  await docsLoaded;
+  await evaluate('(' + exerciseManual + ')(window)');
+  assert.equal(await evaluate('location.hash'), '#agents');
+  assert.equal(
+    await evaluate(
+      'document.querySelector(".edition[lang=tr] article:not([hidden])").dataset.page',
+    ),
+    'agents',
+  );
+  assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
   assert.deepEqual(errors, []);
 }
 
@@ -283,5 +378,5 @@ try {
 if (failures.length === 1) throw failures[0];
 if (failures.length > 1) throw new AggregateError(failures, 'Website checks and cleanup failed');
 console.log(
-  'Website smoke passed. 6 languages, 18 templates, approval, rejection, 404 recovery and download.',
+  'Website smoke passed. 6 languages, 18 templates, approval, rejection, 404 recovery, download, manual examples, search and mobile navigation.',
 );

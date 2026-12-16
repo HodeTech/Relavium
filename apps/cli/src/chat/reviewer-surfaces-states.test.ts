@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { REVIEWER_NOTICES } from './reviewer-port.js';
 import {
-  reviewerCanApprove,
+  showReviewerRisk,
   reviewerDoctorChecks,
   reviewerPermissionsBody,
   type ReviewerFacts,
@@ -65,7 +65,7 @@ describe('the four states a chat’s reviewer can be in, on /permissions', () =>
   });
 });
 
-describe('whether the reviewer can approve something now', () => {
+describe('whether Auto can use a reviewer on the next turn', () => {
   it.each([
     ['on and able', {}, true],
     ['in shadow: it approves nothing', { mode: 'shadow' as const }, false],
@@ -73,16 +73,24 @@ describe('whether the reviewer can approve something now', () => {
     ['used up', { capReached: true }, false],
     ['its model cannot serve', { availability: { ok: false, reason: 'no_key' } as const }, false],
   ])('%s', (_name, over, expected) => {
-    expect(reviewerCanApprove(facts(over))).toBe(expected);
+    expect(showReviewerRisk(facts(over))).toBe(expected);
   });
 
   it('is false while it is off', () => {
-    expect(reviewerCanApprove(undefined)).toBe(false);
+    expect(showReviewerRisk(undefined)).toBe(false);
+  });
+
+  it('discloses pending account approval only for an enabled reviewer with calls left', () => {
+    const availability = { ok: false, reason: 'connection_pending' } as const;
+    expect(showReviewerRisk(facts({ availability }))).toBe(true);
+    expect(showReviewerRisk(facts({ availability, mode: 'shadow' }))).toBe(false);
+    expect(showReviewerRisk(facts({ availability, paused: true }))).toBe(false);
+    expect(showReviewerRisk(facts({ availability, capReached: true }))).toBe(false);
   });
 
   it('is false for every reason a model cannot serve', () => {
     for (const reason of REVIEWER_UNAVAILABLE_REASONS)
-      expect(reviewerCanApprove(facts({ availability: { ok: false, reason } }))).toBe(false);
+      expect(showReviewerRisk(facts({ availability: { ok: false, reason } }))).toBe(false);
   });
 });
 

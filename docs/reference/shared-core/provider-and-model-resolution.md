@@ -10,9 +10,9 @@ fields, [config](../contracts/config-spec.md) owns persisted preference keys,
 owns event serialization.
 
 **Activation limits.** The CLI supports built-in connections, packaged
-catalog proposals and explicitly reviewed operator definitions. Production
-signed publication remains unconfigured. Clauses about installed signed
-generations apply to clients with a qualified profile. See
+catalog proposals and explicitly reviewed operator definitions. The stable manual profile adds
+signed setup metadata. The native inventory and price authorities remain
+local until full seed qualification. See
 [signed catalog commands](../cli/commands.md#signed-catalog-commands).
 A description of a wire format or local reader does not enable execution
 through an unqualified adapter.
@@ -254,6 +254,13 @@ credential witness. Leaving the connection discards this temporary list.
 Order durable refreshes by start within the same binding
 so a late result cannot overwrite a newer completed check. Apply the batch
 atomically and retain manual declarations, prices, visibility and aliases.
+For the same approval and credential revision, retain explicit capability
+denials and numeric limits when the next listing omits those fields. An
+excluded model remains unavailable. Migration 0060 stores its restrictions
+apart from the active inventory so a sparse reappearance cannot erase them.
+An explicit replacement value updates that field. A new binding has its own
+history. The store can retain 5,000 absent IDs per binding. An overflow
+rolls back the whole refresh.
 A prior filtered result can exclude only IDs it covered. A built-in listing
 can confirm a returned ID but leaves omitted IDs unverified. See the
 [native discovery contract](llm-provider-seam.md#model-discovery--the-listmodels-capability-adr-0064).
@@ -525,9 +532,9 @@ diagnostic before networking.
 
 The effective view distinguishes selected, available, priced, eligible and verified.
 It includes separate timestamps for signed metadata and account discovery.
-The [reviewer](../contracts/config-spec.md#reviewer) additionally requires the official
-endpoint of a built-in provider and an eligible operator choice on that
-same provider. A workflow, fallback or resume cannot infer
+The [reviewer](../contracts/config-spec.md#reviewer) uses the operator-selected
+chat connection by default when enabled. An explicit alternative requires
+independent eligibility on the same built-in provider's official endpoint. A workflow, fallback or resume cannot infer
 a new recipient from a stale alias. Conflicting values and missing data are
 inspectable through the same explanation service used by the GUI projection and CLI.
 
@@ -538,7 +545,7 @@ inspectable through the same explanation service used by the GUI projection and 
 | Authored workflow or `--agent` | Use the authored provider/model pair, or the next explicit entry under the existing fallback policy. Unavailable entries report the authored location and applicable repair. |
 | Reopen existing chat | Restore the recorded selection, then revalidate against the current admitted route and spending policies. Change it only through a successful reseat. An unavailable saved selection opens the repair flow. |
 | Fresh chat or one-shot | Use an explicit invocation selection first, then the operator’s local project choice, the resolved project/workspace `[chat]` default, the operator’s global preference, or a key-aware starter. A stale explicit preference presents a repair. Advancing to a different provider is a deliberate choice. |
-| Reviewer | Resolve the selected reviewer with the existing same-provider rule and independent route, price and feature eligibility. Where it is unavailable, follow the reviewer entry point's explicit recovery. |
+| Reviewer | Revalidate the exact chat connection for session review. Check route, price and features independently for an explicit alternative. Where it is unavailable, follow the reviewer entry point's explicit recovery. |
 
 Retain legacy chat flags and operator defaults where they identify one eligible
 pair. Try exact model matches first. A legacy case-insensitive spelling can
@@ -692,8 +699,8 @@ aggregates can enforce the input limit without inferring a cache split. Invalid,
 contradictory and interrupted evidence stays uncertain. A complete usage receipt
 is required for metered settlement.
 
-For a reviewed route, a 401, 402, 403 or 404 identifies a refusal and
-guides recovery. The status alone cannot establish whether the service
+For a reviewed route, HTTP 400, 401, 402, 403, 404, 409, 413 and 422
+identify a refusal and guide recovery. The status alone cannot establish whether the service
 charged a dispatched request. Retain unresolved exposure and keep a
 consumed single-use grant closed. A proven pre-dispatch failure releases
 the reservation. See [receipt review](../cli/chat-session.md) before

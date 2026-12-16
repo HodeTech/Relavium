@@ -8,6 +8,9 @@
 > **Accepted 2026-12-06.** Adopt the publication and migration policy below.
 > Activation requires the implementation and operational acceptance evidence.
 
+> **Activation order amended 2026-12-15 by [ADR-0229](0229-publish-signed-setup-metadata-on-request.md).**
+> Manual setup metadata can precede full seed migration.
+
 ## Context
 
 The current snapshot pins a shipped model's price and wire behavior to a

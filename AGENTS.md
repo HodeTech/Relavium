@@ -22,7 +22,7 @@ Turborepo + pnpm monorepo (`packages/shared`, `packages/llm`, `packages/core`, `
 **cloud** (BYOK-central, Phase 2), and **managed** (Relavium's own keys via a metered egress
 gateway; engine stays local, Phase 2) — split across build phase 5 (managed inference) and
 phase 6 (cloud execution + portal); the engine is identical across all three (ADR-0012..0015).
-**Status (2026-12-15): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
+**Status (2026-12-16): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
 published); Phase 2.6.5 is complete with approved deferrals (49/51, PR #92). Phase 2.5.5's Waves 0–2 and Wave 3
 Steps 1–8 are merged (PR #94, PR #95), and Steps 9a.1–9b.2 and NI are accepted and on `main` since the
 `development`→`main` checkpoint (PR #96, 2026-11-04). On 2026-10-26
@@ -60,15 +60,21 @@ two-tier Node 22 verification (a targeted per-commit slice plus a nightly/on-dem
 model and catalog foundation and local MCP management into `main` on 2026-12-13
 (`7d0c44f0e`). Read the [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 and [review corrections](docs/roadmap/phases/mvp-9/pr-106-corrections.md) before changing these paths.
-[MVP-7](docs/roadmap/phases/mvp-7.md) is enabled for maintainer validation
-in the standard interactive development build under
-[ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md).
-Read the [integration results](docs/roadmap/phases/mvp-7/results.md)
-before changing Web or built-in network MCP. Production qualification,
-MVP-9 qualification, [MVP-12](docs/roadmap/phases/mvp-12.md) and the MVP-10 release remain open.
-[PR #107](https://github.com/HodeTech/Relavium/pull/107) covers development validation.
-D106 puts MVP-12 after Web and the MVP-9 handover, before release. Auto requires
-[version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md) for unattended research.
+[PR #107](https://github.com/HodeTech/Relavium/pull/107) merged the [MVP-7](docs/roadmap/phases/mvp-7.md)
+implementation into `main` on 2026-12-15 (`859cc1df5`). Read the
+[merge checkpoint](docs/roadmap/phases/mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+and [integration results](docs/roadmap/phases/mvp-7/results.md) before changing Web or built-in network MCP.
+[ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md) governs interactive research.
+Auto requires [version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md)
+for unattended research. [MVP-9 handover](docs/roadmap/phases/mvp-9/handover-2026-12-15.md)
+is complete on `development` for the packaged scope under
+[ADR-0227](docs/decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
+[PR #108](https://github.com/HodeTech/Relavium/pull/108) remains open.
+The [CI run for `fd2a00cd4`](https://github.com/HodeTech/Relavium/actions/runs/49682777001)
+failed after cancellation of the macOS arm64 native job. See the
+[current roadmap](docs/roadmap/current.md) for review and verification status.
+[MVP-12](docs/roadmap/phases/mvp-12.md) comes next under D106, with Web
+production checks in parallel and the MVP-10 release afterward.
 
 The interim release guard blocks npm publication until the pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
 a separate security sitting. CLAUDE.md carries the full summary.

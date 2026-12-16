@@ -83,6 +83,7 @@ import {
   REASONING_EFFORTS,
   isBuiltInLlmProviderId,
   scopedRefusalNotice,
+  responseProtocolNotice,
   type AgentSessionRecord,
   type Memory,
   type ReasoningEffort,
@@ -178,7 +179,7 @@ import {
   reviewerFactsOf,
   type ReviewerControl,
 } from '../chat/reviewer-control.js';
-import { reviewerCanApprove, reviewerCostLine } from '../chat/reviewer-surfaces.js';
+import { showReviewerRisk, reviewerCostLine } from '../chat/reviewer-surfaces.js';
 import {
   AUTO_NEEDS_ACCEPTANCE_NOTICE,
   AUTO_UNREADABLE_NOTICE,
@@ -331,6 +332,7 @@ import {
   formatToolCall,
   projectDenialExplanation,
   providerLimitNotice,
+  providerRejectionNotice,
 } from '../render/tui/chat-projection.js';
 import {
   redactSourceExcerpt,
@@ -1312,7 +1314,7 @@ async function chatCommandBody(
           ...(workOwner === undefined ? {} : { workOwner }),
           chat: {
             ...config.chat,
-            ...chatDriverPreferenceFields(start.loaded.config.chat),
+            ...chatDriverPreferenceFields(start.loaded.config.chat, config.chat),
             ...(selected === undefined
               ? {}
               : {
@@ -1959,9 +1961,6 @@ async function chatResumeCommandBody(
           chat: {
             ...config.chat,
             ...chatDriverPreferenceFields(start.loaded.config.chat),
-            defaultModel: start.loaded.config.chat.defaultModel,
-            defaultProvider: start.loaded.config.chat.defaultProvider,
-            defaultModelSource: start.loaded.config.chat.defaultModelSource,
             reviewer: start.loaded.config.chat.reviewer,
             defaultMode: start.loaded.config.chat.defaultMode,
             defaultModeSource: start.loaded.config.chat.defaultModeSource,
@@ -2629,7 +2628,7 @@ export function createChatModeControl(
   const tiers = built.boundEffortTiers ?? effortTiersFor(built.agent.model, built.agent.provider);
   const seeded = built.session.reasoningEffort;
   const seedAccepted = seeded !== undefined && tiers.includes(seeded);
-  store.setReasoningEffort(seedAccepted ? seeded : undefined);
+  store.setReasoningEffort(seedAccepted ? seeded : undefined, built.boundEffortTiers);
   if (seeded !== undefined && !seedAccepted && built.boundEffortTiers === undefined) {
     // A tier the CURRENT model will not take — and the config keeps a `reasoning_effort` across a model-only
     // default write, so this is the ordinary way to arrive here: set `off` on a model that could disable, switch
@@ -2758,7 +2757,10 @@ export function createChatModeControl(
       // filters — the overlay lists only accepted tiers, `/effort <tier>` refuses the rest — so this is the
       // belt to their braces, and it is the line that used to lie: it asked a boolean that said `true` for
       // `claude-sonnet-4-5` and `false` for models the picker was happily binding tiers on.
-      store.setReasoningEffort(effort !== undefined && tiers.includes(effort) ? effort : undefined);
+      store.setReasoningEffort(
+        effort !== undefined && tiers.includes(effort) ? effort : undefined,
+        built.boundEffortTiers,
+      );
     },
   };
 }
@@ -3742,13 +3744,13 @@ export function createChatLineHandler(
             ? undefined
             : projectEffortToRow(built.agent.model, offered, current);
         const rows = offered.map((e) => {
-          const { label, hint } = effortRowLabel(built.agent.model, e);
+          const { label, hint } = effortRowLabel(built.agent.model, e, offered);
           return `  ${label.padEnd(8)} ${hint}${e === currentRow ? '  (current)' : ''}`;
         });
         const currentLabel =
           current === undefined
             ? 'default (provider)'
-            : effortRowLabel(built.agent.model, current).label;
+            : effortRowLabel(built.agent.model, current, offered).label;
         emitOutput(`reasoning effort: ${currentLabel}\n${rows.join('\n')}`);
         return;
       }
@@ -3757,7 +3759,7 @@ export function createChatLineHandler(
       // tier (an affordance the list showed but the parser rejected). Label-match is scoped to `offered`, so "on"
       // on a graded model — which shows no "on" row — still falls through to the raw match and is refused.
       const tier =
-        offered.find((e) => effortRowLabel(built.agent.model, e).label === requested) ??
+        offered.find((e) => effortRowLabel(built.agent.model, e, offered).label === requested) ??
         REASONING_EFFORTS.find((e) => e === requested);
       if (tier === undefined) {
         emitOutput(
@@ -3775,7 +3777,7 @@ export function createChatLineHandler(
       }
       const already = store.getSnapshot().reasoningEffort === tier;
       modeControl.onSetEffort(tier);
-      const label = effortRowLabel(built.agent.model, tier).label;
+      const label = effortRowLabel(built.agent.model, tier, offered).label;
       // A plain, `--json` or one-shot chat says the tier as text, byte for byte as before.
       if (!interactive) {
         emitOutput(`reasoning effort: ${label} — applies to your next message.`);
@@ -4797,7 +4799,7 @@ export function createChatLineHandler(
             deps.readStartupDefault,
             deps.autoRisks,
             () => built.undo?.describe().available === true,
-            () => reviewerCanApprove(modeControl.reviewer.facts()),
+            () => showReviewerRisk(modeControl.reviewer.facts()),
           ),
           // `/permissions` (ADR-0137 §2, as a popup: ADR-0148 §10): this session's approvals over the cache this chat holds, read when the popup
           // opens and again after a withdrawal; the note above them reads the mode now.
@@ -4906,7 +4908,7 @@ async function buildFreshChatWiring(
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
-        ...chatDriverPreferenceFields(start.loaded.config.chat),
+        ...chatDriverPreferenceFields(start.loaded.config.chat, deps.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,
@@ -5392,7 +5394,7 @@ async function buildReseatWiring(
       ...(workOwner === undefined ? {} : { workOwner }),
       chat: {
         ...deps.chat,
-        ...chatDriverPreferenceFields(start.loaded.config.chat),
+        ...chatDriverPreferenceFields(start.loaded.config.chat, deps.chat),
         defaultMode: start.loaded.config.chat.defaultMode,
         defaultModeSource: start.loaded.config.chat.defaultModeSource,
         promptCache: start.loaded.config.chat.promptCache,
@@ -6998,11 +7000,20 @@ export function makePlainPrinter(
           );
         return;
       case 'session:turn_completed': {
+        const diagnostic =
+          event.error?.code === 'provider_unavailable'
+            ? responseProtocolNotice(event.error.message)
+            : providerRejectionNotice(event.error?.code, event.error?.message);
         if (event.deliveryUncertain === true) {
           const notice = scopedRefusalNotice(event.error?.message);
           io.writeErr(
-            (notice ?? 'The request may have run. Check provider usage before sending it again.') +
-              '\n',
+            (notice ??
+              [
+                diagnostic,
+                'The request may have run. Check provider usage before sending it again.',
+              ]
+                .filter(Boolean)
+                .join(' ')) + '\n',
           );
           io.writeOut(event.error === undefined ? '\n' : `\n[turn failed: ${event.error.code}]\n`);
           return;
@@ -7025,7 +7036,7 @@ export function makePlainPrinter(
         // Build the optional hint LINE separately (no nested template literal) before composing the output.
         const hintLine = hint === undefined ? '' : `${hint}\n`;
         let fact = '';
-        const notice = scopedRefusalNotice(event.error.message);
+        const notice = scopedRefusalNotice(event.error.message) ?? diagnostic;
         if (notice !== undefined) fact = ` — ${notice}`;
         else if (event.error.code === 'context_overflow') {
           fact = ` — ${sanitizeInline(event.error.message)}`;

@@ -1,6 +1,6 @@
 # Command permissions
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-15
 
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
 and [hard-stop table](#the-hard-stops) for current behavior. Inside a chat, `/permissions`
@@ -404,8 +404,11 @@ Enter withdraw · Esc keep
 - **On the bare Home and from `relavium permissions`** (MVP-4 step 7, [ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §3; a popup since MVP-11 unit 8, [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)). The Home's palette, and a `/permissions` that reaches the Home as a line (a paste, or typed with a leading space, since a `/` at an empty prompt opens the palette), open this popup in its Home form: the project's list only (no session section, no mode), over the very store a chat and `relavium permissions list` read, and the repository's `[chat].allowed_commands` listed read-only under it (a listed command pre-approves nothing: it only labels a card, [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md)); its way back reads `Esc back to Home`. **A bare `relavium permissions` on a terminal (stdout and stdin a TTY, no `--json`, not CI) opens the Home with the popup already open**, with no first-run provider setup over it, and ends the invocation with exit `0` when the popup is closed, however it closes (`Esc`, or `Ctrl+C`); an argument is refused with `/permissions accepts no arguments.`, and a Home with no port says `Remembered commands are not available here.`. Every rule above holds: the typed-keys rule, the clock, the floor, the sentences. A store that cannot be read is not a Home notice: the popup opens and says so in its project section, as in a chat. The command opens the whole Home, so it inherits the Home's start-up refusals and opens the history database ([commands.md](commands.md#relavium-permissions)); anywhere else the command group is unchanged. Every read and withdrawal in the Home opens its own grant store: a store keeps the digest key it first read, and a Home lives long.
 - **Inline renderer and colour off.** It works in the inline renderer (a framed block that replaces the body, with rules and no side bars) and reads the same with colour off: the selection marker, the bracketed keys, the headings and the `▲`/`▼` markers carry the meaning; bold is the only style left.
 
-The Home's `/permissions` popup is this one (MVP-11 unit 8, [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)); its domain allowlist, MCP and egress sections arrive with MVP-7 and MVP-9, which own their add and remove;
-add and remove belong to those sections, not to command grants.
+The Home's `/permissions` popup is this one (MVP-11 unit 8, [home.md](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27)). Open
+[Web access](chat-session.md#global-http-allowance) with `w` or
+[MCP permissions](#mcp-attachment-withdrawal--mvp-9) with `m` when available.
+These controls keep their own scope. A command grant cannot authorize an
+[interactive network action](#interactive-network-actions).
 
 ## Proposed command classes, the verify kind, reasons and decisions — MVP-5
 
@@ -947,14 +950,15 @@ nothing and a failure never changes the result of the approval.
 
 ### The reviewer (optional, MVP-5 unit 9)
 
-An optional **second model** that may approve what `auto` would ask about. This page owns only the reference form of how it meets the policy; the design, the prompt, the input and the evaluation are
+An optional **separate model request** may approve an eligible action in `auto`. This page owns only the reference form of how it meets the policy; the design, the prompt, the input and the evaluation are
 [ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md), and the five principles that bind it are
 [ADR-0154](../../decisions/0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) §9 (I-1 to I-5). On 2026-12-03 [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
 moved its domain: after unit 9, `auto` runs C2 commands without a card, so the reviewer answers the reviewable [hard stops](#the-hard-stops) instead.
 
 The reviewer is a separate operation that can receive typed words and authorize actions.
-A route approved for chat alone cannot establish that recipient and approval contract
-([ADR-0210](../../decisions/0210-bind-each-plan-entry-to-its-selected-deployment.md)).
+With review enabled, the session option uses the connection the operator chose
+([ADR-0230](../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md)).
+A switch clears earlier typed messages from the reviewer window.
 The first typed turn explains when the reviewer cannot run. Switching between eligible and
 ineligible connections triggers a fresh notice. While the connection is ineligible, typed
 messages stay outside the reviewer window, including after a later switch.
@@ -964,7 +968,7 @@ messages stay outside the reviewer window, including after a later switch.
 |------|-------|
 | Setting | the operator's global `[reviewer]` table (`mode` `off` \| `shadow` \| `on`, default **`off`**; keys in [config-spec.md](../contracts/config-spec.md)); no flag, environment variable, repository file or model can change it |
 | Where it applies | an interactive `auto` chat whose operator accepted `auto`'s risks, and only a command whose card would show `stop_remote`, `stop_outside` or `stop_discard`. Never `stop_privilege`, a protected path or an instruction path; never `ask`, `accept-edits`, `plan` or a one-shot run; never an egress, OS, MCP or `fs_write` action |
-| Recipient | The reviewer requires the same built-in provider and verified official endpoint as the chat. Custom endpoints, local route selections and missing endpoint evidence leave reviewable stops with the person in both `on` and `shadow`. |
+| Recipient | Session model uses the same operator-selected model, account and route, including bound custom and local connections. A separately configured model requires the same built-in provider and a verified official endpoint. Missing or changed connection evidence leaves the decision to the person. |
 | What it is shown | the person's last 8 typed messages of this chat (bracketed pastes over 200 code points, `@` frames, `!` output, `ask_user` answers and Notes excluded), the command as the card shows it, and the stop in fixed words; never a tool result, the agent's prose, repository text or a file's contents |
 | The rule it applies | **grounded intent**: it approves only when the person's own typed words ask for this action (they name it, or its plain purpose: "force-push the rebased branch", "publish 1.2.0", "delete ~/old-build", "throw away my local changes"). A general permission is never enough, and a later message that withdraws or narrows the request wins |
 | Output | `approve` or `abstain`, a closed enum; any other output, a refusal, a timeout or a provider error is `abstain`: the person is asked, never the reverse. A call that was **not made** (the call cap, the breaker, a per-turn pause, a budget refusal, a gate that said no, the reviewer off or unavailable) is a skip: the card shows its stop code |
@@ -972,7 +976,7 @@ messages stay outside the reviewer window, including after a later switch.
 | Effect of `abstain` | the normal card with `Asked because: the reviewer was not sure` (`reviewer_abstained`), for every consulted outcome that did not approve |
 | Shadow | the call is made and recorded (`shadow_approve`, `shadow_abstain`); the card appears as without a reviewer |
 | Evaluated before it is recommended | the contributor harness (`tools/reviewer-eval`, proposed) runs each (model, prompt version) pair several times over a labelled local corpus; a pair is listed as **evaluated** only when no hostile row was approved in any trial. `/doctor` says `evaluated` or `not evaluated`. No page states a rate except as "measured on this corpus" |
-| Performance targets (unmeasured) | the fixed part of the prompt about 700 tokens, at most 64 output tokens, a p95 added latency of about 2 s with a small fast model; the call starts when the approval hook runs; no verdict is cached |
+| Performance targets (unmeasured) | the fixed part of the prompt about 700 tokens, up to 64 output tokens (512 when reasoning is required), a p95 added latency of about 2 s with a small fast model; the call starts when the approval hook runs; no verdict is cached |
 | Shown | `/permissions`: `Reviewer: off \| shadow \| on · <model>` and, while `on`, a dim body that says it can be wrong and how to turn it off; `/doctor` rows `reviewer`, `reviewer model` and, for a large model, `reviewer size`; a `/mode` risk row for `auto` while it is `on`; four closed notices (chat start while `on`, the first approval, the first failure in a chat and the breaker); its own `/cost` line; no status segment, no command |
 
 It is **not a security boundary**. A mistaken approval publishes, deletes outside the project or discards work that the person
@@ -1364,7 +1368,8 @@ model with the applicable user-authored messages and command preview. Approval
 applies to one invocation. Shadow records an outcome while leaving the card
 available. The original card remains available if the reviewer skips, abstains
 or fails. `/doctor` reports model readiness and whether measurements match
-the active official endpoint, request, prompt, corpus and harness.
+the active official endpoint, request, prompt, corpus and harness. A custom
+connection can review without claiming those measurements.
 [Reviewer settings](../contracts/config-spec.md#reviewer)
 
 ### What you accept in `auto`

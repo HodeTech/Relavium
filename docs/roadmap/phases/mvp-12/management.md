@@ -2,7 +2,7 @@
 
 > Planned · [Phase](../mvp-12.md) · [Settings navigation](access.md) · [First use](entry-and-discovery.md)
 
-S06–09, U02 IA-08, U05 T-01–30, U09 J-02/03/08/11/12. Land the vocabulary and section inventory before parallel surface work. Close the unit by following the same person through setup, a model change, a failed request and recovery. Read [PR #106 corrections](../mvp-9/pr-106-corrections.md) and [the merge checkpoint](../mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) first.
+S06–09, U02 IA-08, U05 T-01–30, U09 J-02/03/08/11/12. Agree on the vocabulary and section inventory before migrating settings surfaces. Close the unit by following the same person through setup, a model change, a failed request and recovery. Read [PR #106 corrections](../mvp-9/pr-106-corrections.md) and [the merge checkpoint](../mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) first.
 
 ## 10.1 Words that describe different actions
 
@@ -24,7 +24,7 @@ Use short verb-first task labels in the palette, plain nouns for section titles 
 
 ## 10.2 One inventory of settings
 
-[SETTINGS_SECTIONS](../../../../apps/cli/src/config/operator-settings.ts) currently has ten entries. The [reference](../../../reference/cli/settings.md) lists nine, omitting `catalog` in its leading table. Repair the omission as part of the registry change. Use the registry for labels, valid direct arguments, availability and Help. Keep the selected section's short ID visible in its heading or detail. A command may target a section by ID. Search also matches its visible title and common task words. Test each ID through both invocation paths and each host.
+[SETTINGS_SECTIONS](../../../../apps/cli/src/config/operator-settings.ts) has ten entries at the planning baseline. Compare the [reference](../../../reference/cli/settings.md) and the registry again at handover. Keep catalog refresh with `catalog` and prompt caching with `requests`. Use the registry for labels, valid direct arguments, availability and Help. Keep the selected section's short ID visible in its heading or detail. A command may target a section by ID. Search also matches its visible title and common task words. Test each ID through both invocation paths and each host.
 
 | ID or action | Target label and destination |
 |---|---|
@@ -33,24 +33,37 @@ Use short verb-first task labels in the palette, plain nouns for section titles 
 | Named actions | **Permissions** and **MCP servers** lead to their canonical views without adding another string preference or another slash command. |
 | `safeguards` | **Auto & safeguards**. Distinguish global acceptance, available isolation and optional reviewer. |
 | `limits` | **Turn limits**. Show pauses, timeouts and their units separately from spend. |
-| `delegation` | **Agents & budgets**. State live workers across the tree, depth, chat versus per-worker limits, units, and the meaning of zero or absence per field. |
+| `delegation` | **Agents & budgets**. State live workers across the tree, depth, [worker model choices](worker-choice.md), chat versus per-worker limits, units, and the meaning of zero or absence per field. |
 | `context` | **Context & memory**. Outline compaction, instructions, skills, Notes, undo and their independent storage rules. |
 | `terminal` | **Terminal & display**. Include [Colours](palette.md) and **Reduce motion** alongside screen, mouse, copy, banner and bell. |
 | `requests` | **Requests & data**. Explain cache hints and effects on outbound model requests. Link Web by task without adding a second editor. |
 | `catalog` | **Model catalog**. Distinguish the bundled list, retained generation and availability of signed updates. |
-| `install` and `maintenance` | **This install** and **Maintenance**, Home only. Explain this difference beside Help in chat. Never route a typed command to an unrelated row. |
+| `install` and `maintenance` | **This install** and **Maintenance**, Home only. Include [Chat history](chat-history.md) in Maintenance. Explain this difference beside Help in chat. Never route a typed command to an unrelated row. |
 
 For each editor show **Used now**, **Saved**, **Source**, **When it applies** and **Reset effect** as relevant. A project ceiling, invocation flag, restart requirement or unsupported backend can leave the effective value different. Mark that fact after saving. Use the one-row review in [ADR-0172](../../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md). Preserve the review on clearing values, stale settings refusal and [separate maintenance](../../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md). Reset previews must state colour and motion effects. Do not reset permissions, erase history, archive active records or change credential custody as a side effect of changing display preferences.
 
 ## 10.3 Provider, model and budget journeys
 
-1. In [provider setup](../../../../apps/cli/src/home/provider-setup.ts) keep connected and needs-attention rows with readable selected detail, plus Add and Manage. Give setup an honest step or stage name including branches. Distinguish provider catalog, local model server, custom address and imported connection. Name **Refresh public catalog** before the submenu only when applicable. Do not imply a production trust profile exists. Offer local catalog status and the real qualification limitation when refresh is unavailable.
+1. In [provider setup](../../../../apps/cli/src/home/provider-setup.ts) keep connected and needs-attention rows with readable selected detail, plus Add and Manage. Give setup an honest step or stage name including branches. Distinguish provider catalog, local model server, custom address and imported connection. Follow [ADR-0229](../../../decisions/0229-publish-signed-setup-metadata-on-request.md). Distinguish account refresh from **Signed catalog → Check for updates**, offline import, local verification and pinning. The manual signed setup channel preserves local prices. Scheduled installation and the full pricing seed remain separate. Show the actual active generation and explain any hold.
 2. A present environment key that still needs approval leads to **Review source**. A locked keychain says **Unlock the OS keychain, then choose this connection again**. Never direct the user back to the screen they are already in. Preserve the masked private input path. A saved key can still be unchecked. Separate listing models from a potentially paid model test. Preserve a cancelled or uncertain attempt's real outcome and the [paid check recovery](../../../decisions/0211-send-once-and-recover-by-operation-outcome.md).
 3. In `popups/models-popup.ts` keep filter, favorite, alias, selection, account and scroll across details and a failed refresh. Show model and connection together for repeated names. Display exact availability, tools, streaming, price basis, effective effort or **Provider default** and scope. Preserve an explicitly chosen off value. The selected row shows what pressing Enter does. Preserve independent choices for this chat, next chat, project inheritance and saving an operator default. Keeping the current choice writes nothing.
-4. Before applying to a live chat describe what will survive the model switch, including partial context, active mode, prior approvals, Web/MCP eligibility and pending messages. At completion announce what actually changed. On partial failure state which selection remains effective. Preserve a draft or give a specific refusal before switching. Preserve qualified route and pricing checks. Refreshing tools or selecting a model cannot silently raise permissions, resend a previous request or revive stale results. Follow [unit 2](transcript.md) for the transcript boundary.
+4. Before applying to a live chat describe what will survive the model switch, including partial context, active mode, prior approvals, Web/MCP eligibility and pending messages. At completion announce what actually changed. On a connection change invalidate worker choices and repeat the isolated reviewer checks in [ADR-0230](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md). Preserve unanswered composer text under unit 2a while clearing reviewer intent tied to the old recipient. On partial failure state which selection remains effective. Preserve a draft or give a specific refusal before switching. Preserve qualified route and pricing checks. Refreshing tools or selecting a model cannot silently raise permissions, resend a previous request or revive stale results. Follow [unit 2](transcript.md) for the transcript boundary.
 5. In `popups/mode-popup.ts` retain the one-list design. Show current chat and startup as distinct tags, active effect description under the highlighted row and the next Enter or save effect at the bottom. Enter on a current chat mode keeps it. Saving startup is a separate action. The Home has no current chat. A change into Auto requires current risk acceptance. Never use colour or a checkmark alone to communicate these differences.
 6. In `render/tui/chat-projection.ts` and settings resolve the actual budget owner. A chat preference can point to `/settings delegation`. Identify any lower project or session maximum and whether a new chat is necessary. A turn ceiling belongs in `/settings limits`. Account credit, a model route hold and an external service quota are separate remedies. Do not suggest increasing the wrong configuration layer or that raising a cap will restart work. Show **Usage unconfirmed** when appropriate.
 7. On removal default to Keep. Review the exact connection, current references, effect on defaults and keys, and what will be retained. Distinguish disabling from deletion and loss of a stored key from an environment key that still exists. A partial failure reports cleanup state. Reconnecting is a new setup, with no false undo.
+
+## 10.4 · Usage and budgets
+
+Follow [the usage plan](usage-and-budgets.md) for reconciliation, token-first
+reporting and independent limits. Keep a local budget distinct from the
+provider allowance, context window, effort and maximum output. Keep exact
+approval amounts visible even when human estimates use short notation.
+
+## 10.5 · Chat history
+
+Follow [the history plan](chat-history.md) for Home-only removal, individual
+restoration and preservation of existing archives. Require storage evidence
+before presenting a destructive action.
 
 ## Verification
 

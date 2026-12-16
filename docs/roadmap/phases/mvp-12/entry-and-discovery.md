@@ -4,7 +4,7 @@
 
 A person opening Relavium for the first time should see something run locally without supplying a key. A returning person should be able to tell which folder is in view, what needs attention and how to get back to a [chat or run](../../../glossary.md). Keep Home two pages deep. Reserve visual prominence for the next action and the result of the last one.
 
-Work in `apps/cli/src` unless a step says otherwise. Use unit 1's display widths, input, notice and legend controls and unit 2's unsent-work rules. Confirm the current [provider handover](../mvp-9/pr-106-corrections.md) and settings section IDs before touching those integrations. Keep project setup on Home, the placement rules of [ADR-0145](../../../decisions/0145-the-cli-has-one-surface-language.md) and the Runs entry in [D83](../../current.md#wave-gating-decisions). Land any required decision notes before altering [first-run behaviour](../../../decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md), confirmations or first-message routing. Apply the full D64 review tier to each affected increment.
+Work in `apps/cli/src` unless a step says otherwise. Use unit 1's display widths, input, notice and legend controls and unit 2's unsent-work rules. Confirm the current [provider handover](../mvp-9/implementation-log.md) and settings section IDs before touching those integrations. Keep project setup on Home, the placement rules of [ADR-0145](../../../decisions/0145-the-cli-has-one-surface-language.md) and the Runs entry in [D83](../../current.md#wave-gating-decisions). Land any required decision notes before altering [first-run behaviour](../../../decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md), confirmations or first-message routing. Apply the full D64 review tier to each affected increment.
 
 ## 5.1 A first useful minute
 
@@ -97,6 +97,13 @@ The successful-turn export hint already exists in `commands/chat.ts`. Keep that 
 **Palette and errors.** In `render/tui/palette-entries.ts`, `palette-reducer.ts` and `palette-view.tsx`, put the verb, consequence and necessary key before expendable details. Keep a distinct selection mark, exact disabled-name explanations, disabled rows skipped by arrows, group ordering, skill-name collision rules and `/exit` last. Name Home and End in Help. Mark destructive rows in words, including **Starts fresh** and **Reverts files**. A single Enter on `/clear` must open a review in interactive hosts. Use one guarded confirmation including pending losses, keep by default, and preserve the existing `/undo` review. No second prompt on top of an existing confirmation. No action from a description-only destructive match, a held Enter or an unseen focus change. Keep scripting command semantics.
 
 Unknown words and flags get one short explanation plus the closest safe repair, e.g. “Unknown command. Type / for commands.” or “/doctor accepts --deep.” Do not echo arbitrary arguments. Test host reachability, including an agent with no permission port, and route errors to the relevant section only when its setting actually controls the limit.
+
+## 5.4 · Find a saved conversation
+
+Use [the chat history plan](chat-history.md) for arrow movement, title
+filtering, scoped results, conflicts and a guarded return to work. Keep
+Resume focused on browsing and continuation. A hint can point to Home
+Settings for management. No deletion key in the picker.
 
 ## Completion evidence
 

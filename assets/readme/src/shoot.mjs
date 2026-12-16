@@ -3,6 +3,7 @@
 // Chromium may linger after writing it, and waiting for its exit would cost a minute a frame.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { extname } from 'node:path';
 
 const BROWSERS = [
   process.env.RELAVIUM_ASSET_BROWSER,
@@ -39,15 +40,15 @@ async function prime(profileDir) {
   child.kill('SIGKILL');
 }
 
-/** @param {string} html absolute path @param {string} png absolute path @param {number} width @param {number} height @param {string} profileDir */
-export async function shoot(html, png, width, height, profileDir, budgetMs = 2500, scale = 1) {
+/** @param {string} html absolute path @param {string} output absolute path @param {number} width @param {number} height @param {string} profileDir */
+export async function shoot(html, output, width, height, profileDir, budgetMs = 2500, scale = 1) {
   // A brand new profile gives no screenshot (measured: none in over six minutes) until the browser has been started in it once and
   // stopped: one start on a blank page, killed after a few seconds, makes the next screenshots take about a second.
   if (!existsSync(profileDir)) await prime(profileDir);
   const limitMs = 90_000;
   mkdirSync(profileDir, { recursive: true });
   // a fresh file name per shot: a stale file of the same name must not be mistaken for the new screenshot
-  const target = png.replace(/\.png$/u, `.${process.pid}-${Date.now()}.new.png`);
+  const target = `${output}.${process.pid}-${Date.now()}.new${extname(output)}`;
   const child = spawn(
     browserPath(),
     [
@@ -72,7 +73,7 @@ export async function shoot(html, png, width, height, profileDir, budgetMs = 250
       if (!existsSync(target)) continue;
       const size = statSync(target).size;
       if (size > 0 && size === last) {
-        renameSync(target, png);
+        renameSync(target, output);
         return;
       }
       last = size;

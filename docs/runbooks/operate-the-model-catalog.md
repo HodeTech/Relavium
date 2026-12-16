@@ -1,20 +1,58 @@
 # Operate the model catalog
 
-- **Status**: Runbook for the accepted ADR-0187 design. Stable activation and operating evidence are pending under [MVP-9](../roadmap/phases/mvp-9.md).
+- **Status**: [ADR-0229 manual stable setup](../decisions/0229-publish-signed-setup-metadata-on-request.md) is live. Full seed and scheduled refresh remain subject to ADR-0187.
 - **Related**: [Signed model catalog](../reference/shared-core/signed-model-catalog.md), [CLI catalog commands](../reference/cli/commands.md#mvp-9-provider-model-and-catalog-commands).
 
-The public display directory is available on the existing Pages origin.
-Compare the [published provider directory](https://hodetech.github.io/relavium-catalog/catalog/providers.json)
+The [public browser](https://catalog.relavium.ai/catalog/) serves the display directory.
+Compare the [published provider directory](https://catalog.relavium.ai/catalog/providers.json)
 to the reviewed site build after deployment. Relavium reads it for provider
 browsing. An operator can move the public origin by configuring `mirror_url`
 under `[catalog]` in the user configuration. Refresh the directory from Home
-to confirm the new origin serves the same path. The
+to confirm the new origin serves the same path. Supply the base origin only.
+The client appends `/catalog/providers.json` and refuses redirects. The
 [catalog reference](../reference/shared-core/signed-model-catalog.md) owns
 mirror trust and the signed protocol.
 
-Use staging and test trust roots until the stable environment passes the plan's
-qualification. Signed promotion and recovery below apply to an environment
-with provisioned signing custody and a compatible client trust profile.
+## Check the manual release
+
+Rebuild from `7ce5f5c2d` or a compatible successor before installing
+1/4. An earlier development build with the same version string can lose
+access to four existing OpenRouter deployments. From a source checkout
+use the same executable for all three checks.
+
+```sh
+node apps/cli/dist/index.js catalog update
+node apps/cli/dist/index.js catalog verify --json
+node apps/cli/dist/index.js catalog status
+```
+
+For an installed client use `relavium catalog` with the same subcommands.
+Check the manifest digest against the
+[release receipt](https://github.com/HodeTech/relavium-catalog/tree/development/releases/stable)
+and check the selected pin separately. Stable 1/4 has 20 providers, 138
+deployments and zero price rows. An explicit pin on 1/3 keeps its 136
+deployments selected after downloading 1/4. If you intend to follow the
+latest verified generation, check its digest first, run `catalog unpin`
+and verify the selected generation again.
+
+Existing catalog-managed OpenRouter connections retain their saved selection.
+To add the new models, choose **Home → Providers → OpenRouter → Review catalog update**
+and review **Update from catalog?** before saving. Saving the revision
+requires a fresh route approval. Complete the destination review, enter
+the API key again if prompted and check the account before starting chat.
+See [catalog connections](../reference/cli/provider-and-model-management.md#catalog-directory-and-manual-connection).
+
+`catalog export` writes to a new path.
+Verify disaster recovery by importing that exchange into a separate home.
+Use only the stable pins embedded in the client for this check.
+
+Before the manifest expires, review and sign a higher sequence with the
+current authorized publisher. Stage immutable files first, check their
+public bytes, check the keys pointer and move the manifest pointer last.
+Keep private material offline. Use separate roots for staging. The
+[release record](../roadmap/phases/mvp-9/handover-2026-12-15.md#publication)
+covers the restricted launch. The remaining operating and seed procedures
+also cover qualification for broader authority.
 
 ## Take custody
 
@@ -27,7 +65,7 @@ with provisioned signing custody and a compatible client trust profile.
    independent staging trust and protected publication.
 3. Run the staleness, mismatch, missing object and key loss exercises with
    fixture credentials and archived public metadata. Save the evidence in the
-   MVP-9 acceptance record.
+   signed-channel activation record.
 
 ## Add or correct a catalog entry
 

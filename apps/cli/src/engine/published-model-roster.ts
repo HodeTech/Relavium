@@ -27,6 +27,7 @@ import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 
 import { CLI_VERSION } from '../version.js';
 import { containsProviderCredentialText } from '../providers/definition-text-safety.js';
+import { isWithdrawn } from '../providers/catalog-route-scope.js';
 import { permitsCatalogDeployment } from '../providers/catalog-model-qualification.js';
 import { prepareProviderRouteReview, previewProviderRoute } from '../providers/route-preview.js';
 import { isProviderModelRetired } from '../providers/model-lifecycle.js';
@@ -42,6 +43,7 @@ import {
 import { catalogChannelProfile } from './signed-catalog/catalog-profile.js';
 import {
   bundledProviderDefinitions,
+  filterSetup,
   bundledToolQualification,
 } from './signed-catalog/setup-proposals.js';
 import { CatalogWireError } from './signed-catalog/wire-json.js';
@@ -54,6 +56,11 @@ type PublishedTariff = {
 };
 
 export interface PublishedModelRoster {
+  readonly packaged?: true;
+  readonly unavailable?: true;
+  readonly nativeDefinitions?: readonly ProviderDefinitionV1[];
+  readonly permitsNative?: (provider: string, model: string) => boolean;
+  readonly permitsSupplement?: (provider: string, route: string, model: string) => boolean;
   readonly hasToolQualification?: (deployment: string) => boolean;
   readonly tariff?: (
     definition: ProviderDefinitionV1,
@@ -75,6 +82,10 @@ function publishedRoster(
   const revoked = new Set(revocations.map(({ kind, id }) => kind + ':' + id));
   return {
     ...(hasToolQualification === undefined ? {} : { hasToolQualification }),
+    permitsNative: (provider, model) =>
+      !revoked.has('provider:' + provider) &&
+      !revoked.has('route:' + provider + '/default') &&
+      !revoked.has('model:' + catalogDeploymentId(provider, 'default', model)),
     recipients: [...packaged, ...source, ...activeProviders],
     // Keep identities that are withdrawn or missing from a current generation catalog-owned.
     catalogProviderIds: new Set([
@@ -88,18 +99,7 @@ function publishedRoster(
         (definition) =>
           !revoked.has('provider:' + definition.id) && !containsProviderCredentialText(definition),
       )
-      .map((definition) => ({
-        ...definition,
-        ...(definition.models === undefined
-          ? {}
-          : {
-              models: definition.models.filter(
-                ({ route = 'default', id }) =>
-                  !revoked.has('route:' + definition.id + '/' + route) &&
-                  !revoked.has('model:' + catalogDeploymentId(definition.id, route, id)),
-              ),
-            }),
-      })),
+      .map((definition) => filterSetup(definition, revoked)),
   };
 }
 
@@ -112,6 +112,7 @@ export function readPublishedModelRoster(
   const profile = catalogChannelProfile('stable');
   if (db === undefined)
     return {
+      ...(profile === undefined || profile.setupOnly ? { packaged: true as const } : {}),
       definitions: packaged,
       catalogProviderIds: new Set(packaged.map(({ id }) => id)),
       hasToolQualification: bundledToolQualification,
@@ -124,6 +125,7 @@ export function readPublishedModelRoster(
   }
   if (profile === undefined || directory === undefined)
     return {
+      packaged: true,
       definitions: packaged,
       hasToolQualification: bundledToolQualification,
       catalogProviderIds: new Set([...packaged.map(({ id }) => id), ...savedCatalogIds]),
@@ -137,14 +139,32 @@ export function readPublishedModelRoster(
       uptimeMs: catalogUptimeMs,
       signal: new AbortController().signal,
     });
+    if (trust === undefined && profile.setupOnly)
+      return {
+        packaged: true,
+        definitions: packaged,
+        hasToolQualification: bundledToolQualification,
+        catalogProviderIds: new Set([...packaged.map(({ id }) => id), ...savedCatalogIds]),
+      };
+    const local = trust === undefined || trust.useBundledSetup;
     const roster = publishedRoster(
       packaged,
-      trust === undefined ? packaged : (trust.selected?.providerDefinitions ?? []),
+      local ? packaged : (trust.selected?.providerDefinitions ?? []),
       trust?.revocations,
       trust?.active?.providerDefinitions,
       savedCatalogIds,
-      trust === undefined ? bundledToolQualification : trust.selected?.hasToolQualification,
+      local ? bundledToolQualification : trust.selected?.hasToolQualification,
     );
+    if (profile.setupOnly && trust !== undefined) {
+      if (trust.executionBlocked) return { ...roster, unavailable: true };
+      return {
+        ...roster,
+        // A setup-only generation cannot replace the native inventory. The
+        // verified withdrawals still apply to both default and named routes.
+        nativeDefinitions: publishedRoster(packaged, packaged, trust.revocations).definitions,
+        permitsSupplement: (provider, route, model) => !isWithdrawn(trust, provider, route, model),
+      };
+    }
     if (
       trust?.active === undefined ||
       trust.selected === undefined ||
@@ -189,7 +209,7 @@ export function readPublishedModelRoster(
       cause instanceof SignedCatalogStateError ||
       isOwnedStorageFailure(cause)
     )
-      return publishedRoster(packaged, [], [], [], savedCatalogIds);
+      return { ...publishedRoster(packaged, [], [], [], savedCatalogIds), unavailable: true };
     throw cause;
   }
 }
@@ -197,8 +217,10 @@ export function readPublishedModelRoster(
 /** Offline inspection of the same roster used by both model lists. */
 export function readInstalledModelRoster(directory: string, now: number): PublishedModelRoster {
   const path = join(directory, 'history.db');
-  if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true)
-    return readPublishedModelRoster(undefined, directory, now);
+  const state = lstatSync(path, { throwIfNoEntry: false });
+  if (state === undefined) return readPublishedModelRoster(undefined, directory, now);
+  if (!state.isFile())
+    return { ...publishedRoster(bundledProviderDefinitions(), []), unavailable: true };
   try {
     const reader = openReadOnlyClient(path);
     try {
@@ -207,7 +229,8 @@ export function readInstalledModelRoster(directory: string, now: number): Publis
       reader.sqlite.close();
     }
   } catch (cause) {
-    if (isOwnedStorageFailure(cause)) return publishedRoster(bundledProviderDefinitions(), []);
+    if (isOwnedStorageFailure(cause))
+      return { ...publishedRoster(bundledProviderDefinitions(), []), unavailable: true };
     throw cause;
   }
 }
@@ -239,10 +262,11 @@ export function permitsPublishedRouteModel(
   route: string,
   model: string,
   now: number = Date.now(),
+  interactive = false,
 ): boolean {
   if (!roster.catalogProviderIds.has(definition.id)) return true;
   const published = roster.definitions.find(({ id }) => id === definition.id);
-  return permitsCatalogDeployment(published, definition, route, model, now);
+  return permitsCatalogDeployment(published, definition, route, model, now, interactive);
 }
 
 interface PublishedBuiltInInput {
@@ -323,7 +347,7 @@ export function projectPublishedBuiltInModels(
 
   const entries: ModelPickerEntry[] = [];
   let collapsePins = false;
-  for (const definition of input.roster.definitions) {
+  for (const definition of input.roster.nativeDefinitions ?? input.roster.definitions) {
     const provider = definition.id;
     if (!isBuiltInLlmProviderId(provider)) continue;
     const keyed = input.keyedProviders?.has(provider) ?? true;
@@ -337,6 +361,8 @@ export function projectPublishedBuiltInModels(
     );
     for (const model of models) {
       const id = model.id;
+      // A named listing can still run through the native default adapter.
+      if (input.roster.permitsNative?.(provider, id) === false) continue;
       const identity = modelIdentity(provider, id);
       if (model.route !== undefined && model.route !== 'default' && nativeDefaults.has(id))
         continue;

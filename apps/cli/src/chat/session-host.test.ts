@@ -2423,6 +2423,7 @@ describe('buildResumedChatSession (2.N)', () => {
               resolveProvider: () => provider,
               keyFor: () => 'fixture',
               endpointKind: () => 'official',
+              captureConnection: () => () => true,
             },
             toolHost: {
               process: {

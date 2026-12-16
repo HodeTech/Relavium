@@ -1,0 +1,33 @@
+# Sohbeti iş akışına dönüştürme
+
+Önce neyi saklayacağınıza karar verin. Dışa aktarma konuşmayı başlangıç taslağına dönüştürür. Açıklamadan oluşturma yeni bir tanım üretir. Hazır bir yapıdan başlamak isterseniz kitaplıktaki şablonları kullanın.
+
+## Başarılı sohbeti dışa aktarın
+
+1. [Örnek sohbette](../chat/chat.md) iki değişiklikten bir sürüm notu hazırlatın. Geçerli oturumu ve yazdıklarınızı kontrol edin. Bu işlemden önce konuşmaya eklediğiniz özel bilgileri düşünün.
+2. Yanıt tamamlandığında `/export` yazın. Önerilen yolu okuyun. Yeni bir dosya mı oluşturulacak, aynı oturumdan önceki dışa aktarımın üzerine mi yazılacak? Elle yaptığınız düzenlemeleri korumak için gerekirse Esc ile çıkıp önce yedek alın.
+3. Kaydetmek istiyorsanız Ctrl+Y ile onaylayın. Sonuçtaki dosya yolunu not edin. Enter veya Esc ile kapatın. `.relavium/workflows/` altındaki dosyayı inceleyin.
+4. Home’da başlattığınız sohbette `/exit` ile Home’a dönün. `/workflows` içinde oluşan kaydı seçip Enter ile düğümlere bakın. Denemeye hazır olduğunuzda `r` ile çalıştırma formunu açın.
+
+Taslak konuşma metnini ve araç geçmişine ilişkin yapısal bilgileri içerir. Paylaşmadan önce özel içeriği kaldırın, tek seferlik değerleri girdiye dönüştürün, ajan başvurularını ve her istemin tek başına anlaşılabildiğini kontrol edin. Konuşmada bulunan bazı bilgiler yeni çalıştırmada bulunmayabilir. Farklı bir örnekle deneyin.
+
+## Açıklamadan taslak oluşturun
+
+Hazır örnek veya sihirbaz seçmek için `/create` açın. Yapılandırılmış modelle iş akışı tarif etmek için `/author` kullanın. Gereksinimlerin tamamını açıklamaya ekleyin. Özel taslak isteğine önceki sohbetiniz veya depo içeriği otomatik olarak eklenmez.
+
+> Kısa bir değişiklik listesi alıp müşteriler için iki cümle üreten iş akışı oluştur. Yalnızca verilen metni kullan. Araç kullanma veya dosyaya yazma.
+
+Önerilen girdileri, modelleri, araçları, hedefleri ve çıktıları inceleyin. Örnekle test sunuluyorsa özel bilgi içermeyen metin kullanın. Proje tanımını hedefi doğruladıktan sonra kaydedin. Çalıştırmayı ayrıca onaylayın. Desteklenen salt okunur bir iş akışı sohbet turu içinde de çalışabilir ve sonuçları modele iletilebilir. `/activity` ile tur içinde çalışan işleri kayıtlı çalıştırmalardan ayırt edin.
+
+## Şablon kullanın
+
+`/library` ile yerleşik, kişisel ve geçici tanımlara bakın. Yerleşik şablon seçilince özel bir kopya hazırlanır. **Keep a copy in library** ayrıca onay gerektirir. Kayıtlı proje öğeleri için Home'da `/workflows` veya `/agents` kullanın. [Taslak yönetimine](../../../reference/cli/artifact-custody.md) ve [iş akışı örneklerine](../workflows/workflows.md) bakın.
+
+## Kabuk komutlarıyla
+
+Kayıtlı bir oturumu ayrı dosyaya çıkarmak için `SESSION_ID` yerine tam kimliği yazın.
+
+```bash
+relavium chat list
+relavium chat export SESSION_ID --out ./draft.relavium.yaml
+```

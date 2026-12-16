@@ -30,3 +30,50 @@ tools/native-fs/probe.mjs text eol=lf
 tools/native-fs/profile-catalog.mjs text eol=lf
 tools/native-fs/profile.mjs text eol=lf
 tools/native-fs/stage.mjs text eol=lf
+
+# The catalog exporter compares the canonical generated source byte for byte.
+apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts text eol=lf
+
+# The wire control checks a multiline source anchor before mutating a copied adapter.
+packages/llm/src/adapters/native-usage.ts text eol=lf
+
+# Exact multiline targets from the secrets, filesystem and usage mutation controls.
+apps/cli/src/chat/doctor-host.ts text eol=lf
+apps/cli/src/chat/session-host.ts text eol=lf
+apps/cli/src/commands/chat-export.ts text eol=lf
+apps/cli/src/commands/chat.ts text eol=lf
+apps/cli/src/commands/create.ts text eol=lf
+apps/cli/src/commands/dispatch.ts text eol=lf
+apps/cli/src/commands/import.ts text eol=lf
+apps/cli/src/commands/inputs.ts text eol=lf
+apps/cli/src/commands/provider.ts text eol=lf
+apps/cli/src/commands/specs.ts text eol=lf
+apps/cli/src/config/write.ts text eol=lf
+apps/cli/src/engine/tool-host/fs-policy.ts text eol=lf
+apps/cli/src/engine/tool-host/fs.ts text eol=lf
+apps/cli/src/render/tui/format.ts text eol=lf
+apps/cli/src/run-core/prepare-run.ts text eol=lf
+apps/cli/src/secrets/read-secret.ts text eol=lf
+packages/core/src/engine/agent-turn.ts text eol=lf
+packages/core/src/engine/engine.ts text eol=lf
+packages/core/src/export/serializer.ts text eol=lf
+packages/core/src/tools/bounding.ts text eol=lf
+packages/db/src/fixtures/media-native-lifecycle-worker.ts text eol=lf
+packages/db/src/media-egress.ts text eol=lf
+packages/db/src/media-store-paths.ts text eol=lf
+packages/db/src/media-store-read.ts text eol=lf
+packages/db/src/media-store-temporaries.ts text eol=lf
+packages/db/src/media-store.ts text eol=lf
+packages/db/src/provider-store.ts text eol=lf
+packages/db/src/session-usage-receipt.ts text eol=lf
+packages/db/src/session-usage-revision.ts text eol=lf
+packages/llm/src/scrub-secrets.ts text eol=lf
+packages/llm/src/stream-grammar.ts text eol=lf
+packages/shared/src/declared-env.ts text eol=lf
+packages/shared/src/media-deinline.ts text eol=lf
+packages/shared/src/media-inspection-memory.ts text eol=lf
+packages/shared/src/media-iterator.ts text eol=lf
+packages/shared/src/media-verifier-ogg.ts text eol=lf
+packages/shared/src/media-verifier-webm.ts text eol=lf
+packages/shared/src/usage-coverage-fold.ts text eol=lf
+site/install.sh text eol=lf

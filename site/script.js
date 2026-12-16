@@ -101,6 +101,8 @@ const pageText = {
     status: 'CLI kullanıma hazır · Masaüstü uygulaması planlanıyor',
     install: 'Relavium’u kurun',
     copyRun: 'Örneği çalıştırma komutunu kopyala',
+    startHome: 'Geliştirme sürümünde {0} yazıp Home’da {1} seçin. {2}',
+    firstRunGuide: 'İlk iş akışınızı çalıştırın',
     downloadRun: '{0} dosyasını indirin ve komutu aynı klasörde çalıştırın',
     lookFor: 'Son JSON olayında {0} mesajını ve sayaç değeri olarak {1} görmelisiniz.',
     top: 'Başa dön',
@@ -193,6 +195,9 @@ const pageText = {
     status: 'CLI verfügbar · Desktop-App geplant',
     install: 'Relavium installieren',
     copyRun: 'Beispielbefehl kopieren',
+    startHome:
+      'In der Entwicklungsversion geben Sie {0} ein und wählen auf dem Startbildschirm {1}. {2}',
+    firstRunGuide: 'Ersten Workflow ausführen',
     downloadRun: 'Laden Sie {0} herunter und führen Sie den Befehl im selben Ordner aus',
     lookFor: 'Das letzte JSON-Ereignis sollte die Begrüßung {0} und den Zählerstand {1} enthalten.',
     top: 'Nach oben',
@@ -283,6 +288,9 @@ const pageText = {
     status: 'CLI disponible · Application de bureau prévue',
     install: 'Installer Relavium',
     copyRun: 'Copier la commande d’exécution de l’exemple',
+    startHome:
+      'Dans la version de développement, saisissez {0} et choisissez {1} sur l’écran d’accueil. {2}',
+    firstRunGuide: 'Lancer votre premier workflow',
     downloadRun: 'Téléchargez {0} et lancez la commande dans le même dossier',
     lookFor: 'Le dernier événement JSON doit contenir le message {0} et un compteur égal à {1}.',
     top: 'Retour en haut',
@@ -373,6 +381,8 @@ const pageText = {
     status: 'واجهة سطر الأوامر متاحة · تطبيق الحاسوب مخطط له',
     install: 'ثبّت Relavium',
     copyRun: 'انسخ أمر تشغيل المثال',
+    startHome: 'في إصدار التطوير، اكتب {0} ثم اختر {1} من الشاشة الرئيسية. {2}',
+    firstRunGuide: 'شغّل سير العمل الأول',
     downloadRun: 'نزّل ملف {0} ونفّذ الأمر من المجلد نفسه',
     lookFor: 'ابحث في آخر حدث بصيغة JSON عن الرسالة {0} والقيمة {1} للعدّاد.',
     top: 'العودة إلى الأعلى',
@@ -461,6 +471,8 @@ const pageText = {
     status: 'CLI 现已可用 · 桌面应用已在计划中',
     install: '安装 Relavium',
     copyRun: '复制示例运行命令',
+    startHome: '在开发版本中，运行 {0}，然后在主界面选择 {1}。{2}',
+    firstRunGuide: '运行第一个工作流',
     downloadRun: '下载 {0}，在文件所在的目录中运行以下命令',
     lookFor: '请在最后一条 JSON 事件中查找问候语 {0} 和计数值 {1}。',
     top: '返回顶部',
@@ -747,9 +759,16 @@ function setupCopy() {
       try {
         const text = code.textContent ?? '';
         await navigator.clipboard.writeText(
-          code.id === 'yaml' ? text : text.trim().replace(/\s+/g, ' '),
+          code.id === 'yaml' || code.closest('pre') ? text : text.trim().replace(/\s+/g, ' '),
         );
-        notice.textContent = code.id === 'yaml' ? words.copiedYaml : words.copied;
+        notice.textContent =
+          code.closest('pre') && document.body.classList.contains('manual')
+            ? language === 'tr'
+              ? 'Kod kopyalandı'
+              : 'Code copied'
+            : code.id === 'yaml'
+              ? words.copiedYaml
+              : words.copied;
       } catch {
         const range = document.createRange();
         range.selectNodeContents(code);
@@ -1134,7 +1153,9 @@ function enhance(/** @type {() => void} */ setup, /** @type {string} */ ready) {
 }
 
 enhance(bindPage, 'language-ready');
-if (!document.body.classList.contains('not-found')) {
+if (document.body.classList.contains('manual')) {
+  enhance(setupCopy, 'copy-ready');
+} else if (!document.body.classList.contains('not-found')) {
   enhance(setupNavigation, 'navigation-ready');
   enhance(setupCopy, 'copy-ready');
   enhance(setupExample, 'example-ready');

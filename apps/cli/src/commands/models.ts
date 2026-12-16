@@ -279,7 +279,9 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
       model.creditVerificationRequired === true
         ? 'Credit billing unverified'
         : status === 'reviewed'
-          ? 'Route reviewed'
+          ? 'Route reviewed' +
+            (model.streamAttempt ? ' · Streaming attempt in interactive chat only' : '') +
+            (model.toolAttempt ? ' · Tool attempt in interactive chat only' : '')
           : status.replaceAll('_', ' ');
     deps.io.writeOut(
       `${oneLine(model.provider)}/${oneLine(model.modelId)} · ${route} · ${details}\n`,
@@ -291,6 +293,10 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
 function publishedFacts(model: ModelPickerEntry) {
   return {
     ...(model.features === undefined ? {} : { features: model.features }),
+    ...(model.providerFeatures ? { providerFeatures: model.providerFeatures } : {}),
+    ...(model.toolAttempt ? { toolAttempt: true, attemptScope: 'interactive-chat' } : {}),
+    ...(model.streamAttempt ? { streamAttempt: true, attemptScope: 'interactive-chat' } : {}),
+    ...(model.toolsQualified ? { toolsQualified: true } : {}),
     ...(model.effortTiers === undefined ? {} : { effortTiers: model.effortTiers }),
     ...(model.promptCacheSupported === undefined
       ? {}

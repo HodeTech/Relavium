@@ -12,6 +12,11 @@ claim and which client can interpret it. The client determines what this
 operator can run, now, under the current budget. Account membership, balances,
 personal rates, preferences and credentials stay local.
 
+The [December 15 release](handover-2026-12-15.md#publication) updates
+the original review below. Manual setup metadata is live under
+[ADR-0229](../../../decisions/0229-publish-signed-setup-metadata-on-request.md).
+The full seed and price qualification track remains open.
+
 ## Coverage at the review cut
 
 This is the 2026-12-12 baseline. See the [2026-12-13 comparison](qualification-2026-12-13.md#coverage-by-provider)
@@ -85,7 +90,7 @@ a deployed origin or a production compression golden.
 |---|---|---|
 | [Public directory](../../../../apps/cli/src/engine/signed-catalog/public-directory.ts) | Display names, counts and discovery status. Allow a directory-only item with an explanation. | Generate from the publication selection, show the revision and availability of setup separately. Directory data cannot choose a request target, control, key or price. |
 | [Bundled setup](../../../../apps/cli/src/engine/signed-catalog/setup-proposals.ts) and [legacy metadata](../../../../packages/llm/src/catalog/lookup.ts) | Preserve current offline proposals, native behavior, applicable prices, overlay semantics and compatible command reports. Keep separate source labels. | Replace duplicated public data with a verified embedded generation after complete offline parity. Keep native protocol constraints, operator entries, overrides and history independently. |
-| [Verified installation](../../../../apps/cli/src/engine/signed-catalog/catalog-install.ts) | The [embedded channel map](../../../../apps/cli/src/engine/signed-catalog/catalog-profile.ts) is empty at this revision. Expose the unconfigured state. A mirror setting changes a base address only. | Use the admitted generation and current withdrawal state under [ADR-0187](../../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Keep selected, active and last known good evidence distinguishable. |
+| [Verified installation](../../../../apps/cli/src/engine/signed-catalog/catalog-install.ts) | The [embedded channel map](../../../../apps/cli/src/engine/signed-catalog/catalog-profile.ts) now pins stable for manual setup. Staging remains unconfigured. A mirror setting changes a base address only. | Use the admitted generation and current withdrawal state under [ADR-0187](../../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Keep selected, active and last known good evidence distinguishable. |
 
 A verified generation, its price decisions and its withdrawal state must
 remain coherent. An unreadable selected generation suspends affected

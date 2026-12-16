@@ -105,7 +105,7 @@ is separate from the content. A body row has no decorative box.
 
       › Add the supporting tests
       ────────────────────────────────────────────────────────────────────
-      example · model-a · ask mode · effort high · $0.12 · 18% used
+      demo · model-a · ask · high effort · 1.2k tokens · 18% window used
       Enter send · [Ctrl+C] review draft
 ```
 
@@ -132,11 +132,10 @@ new heading gaps against both screen positions and selection offsets.
 P1-2/P2-1. Use `chat-status.ts`, `status-line.ts` and the same width sent to
 the drawing box. Take the already-computed content budget as input rather
 than subtracting the margin a second time. Keep model and mode strong.
-Prioritize provider and model, mode and explicit effort, qualified cost,
-then model window used. Put optional facts about turns, instructions and
+Prioritize provider and model, mode and explicit effort, [usage and any active limit](usage-and-budgets.md), then model window used. Put optional facts about turns, instructions and
 notes in remaining space, with details reachable via `/cost`, `/context`
 and `/notes`. Keep incomplete instruction warnings outside the optional
-counts. Preserve the cost qualifier, `unavailable` and the protection for
+counts. Keep tokens first for unpriced models. Preserve the estimate or coverage qualifier, `unavailable` and the protection for
 mode and effort. No new `/status` command. Do not replace `used` with an
 ambiguous percentage.
 

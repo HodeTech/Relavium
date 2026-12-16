@@ -7,6 +7,7 @@ import {
 } from '@relavium/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Db, TxDb } from './client.js';
+import { migrationStamp } from './migration-stamp.js';
 import {
   agentSessions,
   sessionMessages,
@@ -16,6 +17,8 @@ import {
   projectChatModelDefaults,
 } from './schema.js';
 import { withOwnedSqlite } from './storage-failure-facts.js';
+
+import { latchEntryTaint, acknowledgeFinalRevision } from './session-usage-revision.js';
 
 type Scope = LocalModelSelection['scope'];
 type Owner = Readonly<{ scope: Scope; ownerId: string }>;
@@ -61,12 +64,14 @@ function read(db: Db | TxDb, owner: Owner): Choice {
       sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'local_model_selections'`,
     ) === undefined
   ) {
+    const latest = migrationStamp(db);
     if (
-      db.get(
-        sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'`,
-      ) !== undefined &&
-      db.get(sql`SELECT 1 FROM __drizzle_migrations WHERE created_at>=1797073575481 LIMIT 1`) !==
-        undefined
+      latest === 'invalid' ||
+      (typeof latest === 'number' && latest >= 1797073575481) ||
+      db.get(sql`SELECT 1 FROM sqlite_schema WHERE name IN (
+        'provider_discovery_order', 'model_diagnostics', 'provider_draft_origins',
+        'project_chat_model_defaults_admission_insert'
+      )`) !== undefined
     )
       throw new ModelSelectionError('unavailable');
     return { revision: 0, selection: null };
@@ -107,18 +112,18 @@ function persist(
   if (value !== null && Buffer.byteLength(value, 'utf8') > maxBytes)
     throw new ModelSelectionError('invalid');
   const revision = expected + 1;
-  if (expected === 0)
-    tx.insert(selections)
-      .values({ scope: owner.scope, ownerId: owner.ownerId, revision, value })
-      .run();
-  else if (
-    tx
-      .update(selections)
-      .set({ revision, value })
-      .where(and(key(owner), eq(selections.revision, expected)))
-      .run().changes !== 1
-  )
-    throw new ModelSelectionError('stale');
+  const result =
+    expected === 0
+      ? tx
+          .insert(selections)
+          .values({ scope: owner.scope, ownerId: owner.ownerId, revision, value })
+          .run()
+      : tx
+          .update(selections)
+          .set({ revision, value })
+          .where(and(key(owner), eq(selections.revision, expected)))
+          .run();
+  if (result.changes !== 1) throw new ModelSelectionError('stale');
   return { revision, selection };
 }
 
@@ -252,7 +257,8 @@ export function captureSessionAttempt(
   const selection = savedSelection('session', row.value);
   const entry = selection.entries[slot];
   if (entry === undefined || entry.model !== model) throw new ModelSelectionError('stale');
-  tx.insert(sessionModelAttempts)
+  const inserted = tx
+    .insert(sessionModelAttempts)
     .values({
       sessionId,
       ordinal,
@@ -264,6 +270,7 @@ export function captureSessionAttempt(
       state: 'pending',
     })
     .run();
+  if (inserted.changes !== 1) throw new ModelSelectionError('unavailable');
 }
 
 /** Storage mechanism only. Product writers remain off until each consumer is qualified. */
@@ -298,6 +305,8 @@ export function createModelSelectionStore(db: Db) {
         )
           throw new ModelSelectionError('stale');
         const owner = { scope: 'session', ownerId: sessionId } as const;
+        // Check the predecessor token before latching any inherited uncertainty.
+        latchEntryTaint(tx, sessionId);
         if (
           tx
             .update(agentSessions)
@@ -306,6 +315,7 @@ export function createModelSelectionStore(db: Db) {
             .run().changes !== 1
         )
           throw new ModelSelectionError('stale');
+        acknowledgeFinalRevision(tx, sessionId);
         return persist(tx, owner, 0, selection);
       }),
     compareAndSet: (owner: Owner, expected: number, input: LocalModelSelection | null) =>

@@ -174,8 +174,8 @@ A chat-only relaxation of any rule here is a security violation, not a feature â
 
 <a id="signed-catalog-egress"></a>
 
-**ADR-0187 signed catalog (accepted design, activation pending).** The legacy
-catalog path above remains the deployed behavior until cutover. The new path
+**ADR-0187 signed catalog and [ADR-0229 manual setup](../decisions/0229-publish-signed-setup-metadata-on-request.md).**
+The legacy catalog path above remains separate. Manual signed setup
 uses the fixed Relavium origin and host-derived object paths. An operator- or
 organization-admitted mirror is a non-constant destination and uses the same
 SSRF primitive as the paths below. Workspace, model and feed data supply no
@@ -184,7 +184,12 @@ credentials, user data or telemetry, and read bounded authenticated data.
 The CLI host owns I/O. The verifier and core take typed data or host ports.
 First-use disclosure, mirror admission, redirect/DNS/TLS enforcement,
 revocation and generation install require a separate D64 security review.
-Activation requires proof of local offline pricing, rejection and recovery.
+The [live manual profile](../runbooks/operate-the-model-catalog.md#check-the-manual-release)
+accepts setup metadata only on explicit update or offline import. It rejects
+signed price rows and keeps bundled rates and operator overrides. Scheduled
+downloads remain disabled. Full seed activation requires proof of local
+offline pricing, rejection and recovery. Automatic refresh requires separate
+qualification.
 See [ADR-0187](../decisions/0187-model-catalog-is-independently-published-and-verified.md) and the
 [catalog contract](../reference/shared-core/signed-model-catalog.md).
 

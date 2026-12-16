@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Relavium README</title>
+    <link rel="stylesheet" href="../../../site/styles.css" />
+    <style>
+      .cover {
+        background: url('../../../site/assets/valley.jpg') center / cover;
+        padding: 46px var(--gutter);
+        height: 100vh;
+      }
+      .cover .kicker {
+        display: flex;
+        font:
+          740 16px/1.4 'DM Sans',
+          sans-serif;
+        letter-spacing: 0.105em;
+      }
+      .cover h1 {
+        font-size: 101px;
+        margin-block: 8px 9px;
+      }
+      .cover p:last-child {
+        font-size: 27px;
+        font-weight: 520;
+        letter-spacing: -0.025em;
+      }
+      #team {
+        display: none;
+        margin: 0;
+        padding: 16px 25px;
+        text-align: center;
+      }
+      #team:target {
+        display: grid;
+      }
+      #team:target + .cover {
+        display: none;
+      }
+      #team .portrait {
+        width: 165px;
+      }
+      #team h3 {
+        font-size: 35px;
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <ol class="agents" id="team">
+      <li>
+        <img class="portrait" alt="" src="../../../site/assets/crew.jpg" />
+        <h3>Scout</h3>
+      </li>
+      <li>
+        <img class="portrait" alt="" src="../../../site/assets/crew.jpg" />
+        <h3>Writer</h3>
+      </li>
+      <li>
+        <img class="portrait" alt="" src="../../../site/assets/crew.jpg" />
+        <h3>Reviewer</h3>
+      </li>
+    </ol>
+    <div class="cover">
+      <p class="kicker">
+        <svg width="37" height="17" viewBox="0 0 37 17" aria-hidden="true">
+          <g fill="currentColor">
+            <circle cx="4" cy="12" r="3.5" />
+            <circle cx="18" cy="4" r="3.5" />
+            <circle cx="33" cy="12" r="3.5" />
+          </g>
+          <path d="m4 12 14-8 15 8" stroke="currentColor" stroke-width="1.8" fill="none" />
+        </svg>
+        Local-first AI agent platform
+      </p>
+      <h1>Relavium<span>.</span></h1>
+      <p>Many models. One team.</p>
+    </div>
+  </body>
+</html>

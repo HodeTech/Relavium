@@ -582,6 +582,15 @@ const SCOPE_NEXT = 'once';
 function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string): string {
   const ctx = formatContextWindow(entry.contextWindowTokens);
   const facts = [
+    ...(entry.streamAttempt || entry.toolAttempt
+      ? [
+          entry.toolAttempt && entry.streamAttempt
+            ? 'Streaming and tools unconfirmed'
+            : entry.streamAttempt
+              ? 'Streaming unconfirmed'
+              : 'Tools unconfirmed',
+        ]
+      : []),
     ...(entry.toolRestriction === undefined
       ? []
       : [entry.toolRestriction === MODEL_WITHOUT_TOOLS ? 'No tool calls' : 'Tools need Responses']),
@@ -607,7 +616,7 @@ function tiersField(facts: ScopeFacts): PopupForm['tabs'] {
     verb: 'effort',
     options: tiers.map((tier) => ({
       id: tier,
-      label: facts.entry.routeId === undefined ? effortRowLabel(model, tier).label : tier,
+      label: effortRowLabel(model, tier, tiers).label,
     })),
     initial:
       facts.entry.routeId === undefined
@@ -998,6 +1007,10 @@ export function alreadyDefaultAnnouncement(modelId: string): string {
 }
 
 /** The label of `tier` for `modelId` (`on` for a budget model's `medium`), for the tier announcement of `/effort` (`effortAnnouncement`). */
-export function tierLabel(modelId: string, tier: ReasoningEffort): string {
-  return effortRowLabel(modelId, tier).label;
+export function tierLabel(
+  modelId: string,
+  tier: ReasoningEffort,
+  tiers?: readonly ReasoningEffort[],
+): string {
+  return effortRowLabel(modelId, tier, tiers).label;
 }

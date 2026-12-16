@@ -1,3 +1,4 @@
+import { DEFAULT_OUTPUT_TOKENS_ESTIMATE } from '@relavium/llm';
 import type { RoutePriceRecord } from '@relavium/shared/route-price';
 import type { RoutePricingFacts } from './route-pricing.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -64,7 +65,9 @@ import {
   isWithdrawn,
 } from './catalog-route-scope.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
-import { permitsCatalogDeployment } from './catalog-model-qualification.js';
+import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
+import { needsInteractiveJson } from './catalog-chat-controls.js';
+import { packagedChat, permitsCatalogDeployment } from './catalog-model-qualification.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import {
   buildProviderRouteAdapter,
@@ -73,7 +76,7 @@ import {
   type ProbeSpendRefusal,
 } from './route-adapter.js';
 import { approvedPriceScope, routePriceScope, routeRateUnitMatches } from './route-pricing.js';
-import { PROVIDER_ROUTE_DEADLINE_MS } from './route-transport.js';
+import { MAX_ROUTE_REQUEST_BYTES, PROVIDER_ROUTE_DEADLINE_MS } from './route-transport.js';
 
 const PROBE_BILLING_WINDOW_MS = 30_000;
 const ROUTE_QUOTE_ADMISSION_WINDOW_MS = 30_000;
@@ -83,6 +86,8 @@ function fingerprint(data: unknown): string {
 }
 
 interface RuntimeSpending {
+  readonly facts?: CatalogFeatures;
+  readonly chatOnly?: 'tools' | 'all';
   readonly directory: string;
   readonly ownerScopeSha256: string;
   readonly clock?: () => number;
@@ -135,6 +140,19 @@ export function readRouteAccountLimits(
   };
 }
 
+// A new adapter can have identical registry revisions but a different
+// credential witness. Keep the live connection identity in this process.
+export type ChatConnectionCheck = () => boolean | 'pending';
+const chatConnections = new WeakMap<LlmProvider, { id: string; current: ChatConnectionCheck }>();
+
+export function chatConnectionCurrent(adapter: LlmProvider): ChatConnectionCheck | undefined {
+  return chatConnections.get(adapter)?.current;
+}
+
+export function chatConnectionId(adapter: LlmProvider): string | undefined {
+  return chatConnections.get(adapter)?.id;
+}
+
 /** Bind this normal engine adapter to an exact model and one reviewed price revision. */
 export function createGovernedRouteAdapter(
   connection: AdmittedProviderRoute,
@@ -183,12 +201,14 @@ export function createGovernedRouteAdapter(
     (grant !== undefined || connection.credentialSource === 'none') &&
     readPrice(clock()) === undefined;
   if (unpriced && grant === undefined) return undefined;
-  const refuse = (): never => {
+  const refuse = (
+    message = 'Review the price and token limits for this exact provider route.',
+  ): never => {
     throw new LlmProviderError(
       makeLlmError({
         provider,
         kind: 'bad_request',
-        message: 'Review the price and token limits for this exact provider route.',
+        message,
       }),
     );
   };
@@ -197,7 +217,10 @@ export function createGovernedRouteAdapter(
   );
   if (declaredModel === undefined) return undefined;
   const limits = declaredModel.limits;
-  const contextLimit = limits?.context_tokens;
+  // Missing catalog numbers are never prices or model limits. Bound the
+  // foreground BYOK attempt by the installed transport and its actual account.
+  const contextLimit =
+    limits?.context_tokens ?? (runtime.facts ? MAX_ROUTE_REQUEST_BYTES : undefined);
   if (contextLimit === undefined) return undefined;
   // Portable profiles have no trusted tokenizer. Keep the serialized input within
   // the reviewed charged-context bound before DNS, credential custody or native I/O.
@@ -222,6 +245,7 @@ export function createGovernedRouteAdapter(
             true,
             catalogProfile,
             uptimeMs,
+            runtime.facts !== undefined,
           )
         )
           throw new ProviderRouteAdmissionError('route_withdrawn');
@@ -237,30 +261,98 @@ export function createGovernedRouteAdapter(
     account.output,
     account.context,
     account.capabilities,
+    runtime.facts,
   );
   if (raw === undefined) return undefined;
-  const declaredOutputLimit = limits?.max_output_tokens;
+  const declaredOutputLimit =
+    limits?.max_output_tokens ??
+    (runtime.facts
+      ? Math.min(DEFAULT_OUTPUT_TOKENS_ESTIMATE, account.context ?? contextLimit, contextLimit)
+      : undefined);
   const deadline = Math.min(
     connection.limits?.request_timeout_ms ?? PROVIDER_ROUTE_DEADLINE_MS,
     PROVIDER_ROUTE_DEADLINE_MS,
   );
   const prepare: Parameters<typeof protectScopedProvider>[1] = (request, plan, preparingOwner) => {
     if (!readRegistry(accountCurrent)) return refuse();
+    const media = request.messages.some((message) =>
+      message.content.some(
+        (part) =>
+          part.type === 'media' || (part.type === 'tool_result' && (part.media?.length ?? 0) > 0),
+      ),
+    );
+    const chatOnly =
+      media ||
+      (runtime.facts &&
+        ((request.responseFormat?.type === 'json' &&
+          needsInteractiveJson(declaredModel, profile)) ||
+          (request.reasoningEffort !== undefined && profile.compat.reasoning_control === 'omit') ||
+          (request.toolChoice !== undefined &&
+            request.toolChoice !== 'auto' &&
+            profile.compat.tool_choice === 'omit'))) ||
+      runtime.chatOnly === 'all' ||
+      (runtime.chatOnly === 'tools' && (request.tools?.length ?? 0) > 0);
+    const checkTurn = (owner: typeof preparingOwner) => {
+      if (owner?.reviewer === true) {
+        const root = owner.rootChatDeployment;
+        if (
+          owner.kind !== 'session' ||
+          owner.inlineSessionId !== undefined ||
+          owner.chatTurn === true ||
+          root?.provider !== provider ||
+          root.model !== model ||
+          root.route !== route ||
+          root.routeKey !== connection.routeKey ||
+          root.connectionId !== connectionId ||
+          request.exactOneShot !== true ||
+          (request.tools?.length ?? 0) > 0 ||
+          grant !== undefined
+        )
+          refuse('Review requires the current chat connection and a separate tool-free request.');
+        return;
+      }
+      if (owner?.kind !== 'session' || owner.chatTurn !== true) {
+        if (chatOnly)
+          refuse(
+            'This request needs interactive chat support. Choose a model qualified for this operation.',
+          );
+        return;
+      }
+      if (owner.inlineSessionId === undefined && owner.rootChatDeployment === undefined) return;
+      // The root ledger also pays for other workers and fallbacks. Only the
+      // exact deployment selected in the chat inherits interactive support.
+      const root = owner.rootChatDeployment;
+      if (
+        root?.provider === provider &&
+        root.model === model &&
+        root.route === route &&
+        root.routeKey === connection.routeKey
+      ) {
+        if (root.connectionId !== connectionId)
+          refuse(
+            'The chat connection changed. Reconnect the chat in /models before starting this worker.',
+          );
+        return;
+      }
+      if (chatOnly)
+        refuse(
+          'Use the main chat’s selected model and connection for this worker, or choose a model qualified for independent use.',
+        );
+    };
+    if (preparingOwner?.reviewer === true) checkTurn(preparingOwner);
     const now = clock();
     const outputLimit = plan.effectiveCap ?? declaredOutputLimit;
     if (
       outputLimit === undefined ||
+      (limits?.max_output_tokens === undefined &&
+        outputLimit > Math.min(contextLimit, account.context ?? contextLimit)) ||
       request.model !== model ||
       request.outputModalities?.some((modality) => modality !== 'text') === true ||
-      request.messages.some((message) =>
-        message.content.some(
-          (part) =>
-            part.type === 'media' || (part.type === 'tool_result' && (part.media?.length ?? 0) > 0),
-        ),
-      )
+      (media && (!runtime.facts || grant !== undefined))
     )
       return refuse();
     const current = readPrice(now);
+    if (media && current !== undefined) return refuse();
     const blockedNow = (observed: number, preparedOnly: boolean) =>
       readRegistry((db) =>
         signedCatalogBlocksRoute(
@@ -272,6 +364,7 @@ export function createGovernedRouteAdapter(
           preparedOnly,
           catalogProfile,
           uptimeMs,
+          runtime.facts !== undefined,
         ),
       );
     if (current === undefined && unpriced && grant !== undefined) {
@@ -292,6 +385,7 @@ export function createGovernedRouteAdapter(
         deadline,
         runtime,
         clock,
+        checkTurn,
         (observed) => readPrice(observed, true) !== undefined || blockedNow(observed, true),
       );
     }
@@ -334,6 +428,7 @@ export function createGovernedRouteAdapter(
           outputLimit,
         },
         open({ owner }) {
+          checkTurn(owner);
           if (
             owner?.requiresVerifiedPricing === true ||
             (owner?.sessionUsdMaximum ?? 0) > 0 ||
@@ -358,6 +453,17 @@ export function createGovernedRouteAdapter(
         },
       };
     };
+    // A shorthand window cannot bound a metered reservation. Use the same
+    // provider-managed path as the picker for uncapped foreground chat only.
+    if (current !== undefined && limits?.context_tokens === undefined) {
+      checkTurn(preparingOwner);
+      if (
+        !runtime.facts ||
+        (preparingOwner?.chatTurn !== true && preparingOwner?.reviewer !== true)
+      )
+        return refuse();
+      return providerManagedQuote();
+    }
     if (current === undefined) return providerManagedQuote();
     if (request.cache?.enabled === true) return refuse();
     const viewScope = preparingOwner === undefined ? undefined : spendOwnerSha256(preparingOwner);
@@ -428,6 +534,7 @@ export function createGovernedRouteAdapter(
         outputLimit,
       },
       open: ({ owner, invocation }) => {
+        checkTurn(owner);
         if (
           (owner !== undefined && invocation === undefined) ||
           (owner === undefined ? undefined : spendOwnerSha256(owner)) !== viewScope
@@ -509,6 +616,8 @@ export function createGovernedRouteAdapter(
                 provider,
                 kind: 'bad_request',
                 code: 'route_session_usd_cap',
+                // Only this local reservation has the one-shot owner object.
+                cause: owner,
                 message:
                   'The conversation has reached its USD allowance. Review /cost before sending again.',
               }),
@@ -519,6 +628,7 @@ export function createGovernedRouteAdapter(
                 provider,
                 kind: 'bad_request',
                 code: 'route_credit_cap',
+                cause: owner,
                 message:
                   'The selected provider account or workflow has used its native credit allowance.',
               }),
@@ -571,8 +681,10 @@ export function createGovernedRouteAdapter(
       },
     };
   };
-  // The same target may be reapproved with different controls, economics
-  // or grants. A retained plan must not acquire the replacement authority.
+  // An external key replacement leaves every registry revision unchanged.
+  // A new keyed adapter owns a new credential witness, first sampled after
+  // DNS. A retained plan must never silently acquire that new account.
+  const connectionId = randomUUID();
   const attemptBinding = JSON.stringify([
     connection.providerUuid,
     connection.lifecycleRevision,
@@ -582,8 +694,9 @@ export function createGovernedRouteAdapter(
     connection.approvalRevision,
     connection.credentialSource,
     connection.keyBindingRevision,
+    ...(connection.credentialSource === 'none' ? [] : [connectionId]),
   ]);
-  return protectScopedProvider(
+  const adapter = protectScopedProvider(
     raw,
     prepare,
     () => {
@@ -593,6 +706,38 @@ export function createGovernedRouteAdapter(
     },
     attemptBinding,
   );
+  chatConnections.set(adapter, {
+    id: connectionId,
+    current: () => {
+      try {
+        connection.assertCurrent(new AbortController().signal);
+        const now = clock();
+        if (
+          isProviderModelRetired(declaredModel, now) ||
+          !readRegistry(
+            (db) =>
+              accountCurrent(db) &&
+              !signedCatalogBlocksRoute(
+                connection,
+                model,
+                db,
+                runtime.directory,
+                now,
+                false,
+                catalogProfile,
+                uptimeMs,
+                runtime.facts !== undefined,
+              ),
+          )
+        )
+          return false;
+        return connection.assertAccountCurrent?.() === 'pending' ? 'pending' : true;
+      } catch {
+        return false;
+      }
+    },
+  });
+  return adapter;
 }
 
 type EffectiveRoutePrice = Pick<RouteSpendBasis, 'price' | 'authority'>;
@@ -685,6 +830,7 @@ function blocksCatalogDependentRoute(
   model: string,
   scope: ReturnType<typeof pricingScope>,
   now: number,
+  interactive?: boolean,
 ): boolean {
   if (scope.kind === 'private') return false;
   const { authority } = scope;
@@ -696,7 +842,7 @@ function blocksCatalogDependentRoute(
   const { provider, route } = connection.route;
   const bundled = bundledProviderSetup(provider);
   const published =
-    authority === undefined
+    authority === undefined || authority.useBundledSetup
       ? bundled
       : authority.selected?.providerDefinitions.find(({ id }) => id === provider);
   const dependent =
@@ -710,12 +856,28 @@ function blocksCatalogDependentRoute(
     ) === true;
   if (authority?.executionBlocked === true && (authority.unknownProviderScope || dependent))
     return true;
+  // A retained adapter using the local capability overlay must still match
+  // the verified packaged definition, even for a tool-free request.
+  if (interactive && !packagedChat(published)) return true;
   // A probe has separately bounded spending and can collect missing conformance.
   // New sends through an already resolved adapter still need current qualification.
   return (
     connection.operation === 'generate' &&
     dependent &&
-    !permitsCatalogDeployment(published, connection.definition, route, model, now)
+    !permitsCatalogDeployment(
+      published,
+      connection.definition,
+      route,
+      model,
+      now,
+      // Pricing also projects Home choices without creating an adapter.
+      // Execution always supplies its own explicit qualification scope.
+      interactive ??
+        (connection.catalogManaged === true &&
+          connection.credentialSource === 'keychain' &&
+          connection.policyAuthority === undefined &&
+          packagedChat(published)),
+    )
   );
 }
 
@@ -728,6 +890,7 @@ function signedCatalogBlocksRoute(
   preparedOnly = false,
   profile = catalogChannelProfile('stable'),
   uptimeMs: (() => number) | null = catalogUptimeMs,
+  interactive = false,
 ): boolean {
   const authority = pricingScope(
     connection,
@@ -739,7 +902,7 @@ function signedCatalogBlocksRoute(
     profile,
     uptimeMs,
   );
-  return blocksCatalogDependentRoute(connection, model, authority, now);
+  return blocksCatalogDependentRoute(connection, model, authority, now, interactive);
 }
 
 function effectiveRoutePrice(
@@ -911,14 +1074,14 @@ export function reviewedModelRateReader(
     catalogUptimeMs,
   );
   const overrides = createRoutePriceOverrideStore(db).routeReader(routePriceScope(connection));
-  const declaredModels = new Set(
+  const declaredModels = new Map(
     connection.definition.models
       ?.filter(
         (entry) =>
           (entry.route ?? 'default') === connection.route.route &&
           !isProviderModelRetired(entry, now),
       )
-      .map(({ id }) => id),
+      .map((entry) => [entry.id, entry] as const),
   );
   const declared =
     connection.route.route === 'default'
@@ -945,8 +1108,10 @@ export function reviewedModelRateReader(
             ? undefined
             : Date.parse(dated.effectiveUntil) - horizon;
     const timing = boundary !== undefined && boundary > now ? { recheckAt: boundary } : {};
+    const missingContext = declaredModels.get(model)?.limits?.context_tokens === undefined;
     if (
       current !== undefined &&
+      !missingContext &&
       routePriceCoversWindow(current.price, { from: now, to: now + horizon })
     ) {
       const { price } = current;
@@ -999,8 +1164,14 @@ export function reviewedModelRateReader(
       label: allowed
         ? legacy
           ? 'One request approved without a rate'
-          : 'Cost unverified · Provider billing applies'
-        : 'Pricing evidence required',
+          : missingContext && current
+            ? 'Context size unverified · Provider billing applies'
+            : 'Cost unverified · Provider billing applies'
+        : connection.policyAuthority?.creditCap !== undefined
+          ? 'Your credit cap requires a verified rate'
+          : connection.credentialSource === 'none'
+            ? 'Review billing for this keyless connection'
+            : 'Check this model and its approved route',
     };
   };
 }
@@ -1014,6 +1185,7 @@ function unpricedQuote(
   deadline: number,
   runtime: RuntimeSpending,
   clock: () => number,
+  checkTurn: (owner: ScopedSpendOwner | undefined) => void,
   hasChanged: (observed: number) => boolean,
 ): ScopedSpendQuote {
   const { provider, route } = connection.route;
@@ -1045,6 +1217,7 @@ function unpricedQuote(
       outputLimit,
     },
     open({ owner }) {
+      checkTurn(owner);
       const invocationId = randomUUID();
       const claimedAt = clock();
       const claimed = registryWork(runtime.directory, (db) =>

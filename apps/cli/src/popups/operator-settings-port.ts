@@ -6,6 +6,7 @@ import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/st
 import { ConfigError } from '../config/errors.js';
 import type { LoadedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
+import { catalogPublicBase } from '../engine/signed-catalog/catalog-profile.js';
 import type { CatalogOperationAccess, runCatalogOperation } from '../commands/signed-catalog.js';
 import type { OperatorAutoRisksPort } from './auto-risks-settings.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
@@ -114,10 +115,12 @@ export interface OperatorSettingsPort {
   readonly prepare: (id: string, value: SettingValue | null) => PreparedOperatorSetting;
   readonly prepareRestore: () => PreparedPreferenceRestore;
   readonly history?: HistoryMaintenancePort | undefined;
+  readonly catalogBase?: () => string;
   readonly catalog?: (
     action: Parameters<typeof runCatalogOperation>[0],
     value: string | undefined,
     signal: AbortSignal,
+    reviewedBase?: string,
   ) => ReturnType<typeof runCatalogOperation>;
   readonly mcp?: (
     signal: AbortSignal,
@@ -474,7 +477,8 @@ export function createOperatorSettingsPort(
             );
           },
         }),
-    catalog: async (action, value, signal) => {
+    catalogBase: () => catalogPublicBase(runtime.read(cwd).globalConfig?.catalog?.mirror_url),
+    catalog: async (action, value, signal, reviewedBase) => {
       const [{ runCatalogOperation }, { catalogChannelProfile }] = await Promise.all([
         import('../commands/signed-catalog.js'),
         import('../engine/signed-catalog/catalog-profile.js'),
@@ -485,6 +489,13 @@ export function createOperatorSettingsPort(
         'stable',
         runtime.read(cwd).globalConfig?.catalog?.mirror_url,
       );
+      if (action === 'update' && (reviewedBase === undefined || profile?.base !== reviewedBase)) {
+        return {
+          exit: 2,
+          record: { status: 'refused', reason: 'origin_changed' },
+          message: 'The catalog destination changed. Review the update again.',
+        };
+      }
       return runCatalogOperation(action, value, {
         directory: globalConfigDir(runtime.homeDir),
         cwd,

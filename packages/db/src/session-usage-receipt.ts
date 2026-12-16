@@ -101,6 +101,10 @@ function identityWhere(receipt: SessionUsageReceipt) {
     eq(sessionUsageInvocations.ordinal, receipt.invocation.ordinal),
   );
 }
+function removeInvocation(tx: TxDb, receipt: SessionUsageReceipt) {
+  if (tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run().changes !== 1)
+    throw new SessionUsageError('history_invalid');
+}
 function state(tx: TxDb, receipt: SessionUsageReceipt): 'pending' | 'incomplete' {
   const row = tx.select().from(sessionUsageInvocations).where(identityWhere(receipt)).get();
   if (
@@ -198,13 +202,17 @@ export function beginSessionUsageInvocation(
         throw new SessionUsageError('revision_exhausted');
       const invocation = Object.freeze({ ...context, ordinal: owner.highWater + 1 });
       const result = Object.freeze({ sessionId: input.sessionId, model, invocation });
-      tx.update(agentSessions)
+      const advanced = tx
+        .update(agentSessions)
         .set({ usageInvocationHighWater: invocation.ordinal })
         .where(eq(agentSessions.id, input.sessionId))
         .run();
-      tx.insert(sessionUsageInvocations)
+      if (advanced.changes !== 1) throw new SessionUsageError('history_invalid');
+      const created = tx
+        .insert(sessionUsageInvocations)
         .values({ sessionId: input.sessionId, model, ...invocation })
         .run();
+      if (created.changes !== 1) throw new SessionUsageError('history_invalid');
       tx.insert(sessionUsageCoverage)
         .values({ sessionId: input.sessionId, model })
         .onConflictDoNothing()
@@ -260,11 +268,13 @@ export function disposeSessionUsageInvocation(
       if (held.selected) setDisposition(tx, receipt, disposition.kind);
       changeCoverage(tx, receipt, -1, disposition.kind === 'incomplete' ? 1 : 0);
       if (disposition.kind === 'incomplete') {
-        tx.update(sessionUsageInvocations)
+        const changed = tx
+          .update(sessionUsageInvocations)
           .set({ coverageState: 'incomplete' })
           .where(identityWhere(receipt))
           .run();
-      } else tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();
+        if (changed.changes !== 1) throw new SessionUsageError('history_invalid');
+      } else removeInvocation(tx, receipt);
       return true;
     },
     settlementGuard(db, receipt),
@@ -320,7 +330,7 @@ export function completeSessionUsageInvocation(
       priced: totals.priced,
     });
   changeCoverage(tx, receipt, current === 'pending' ? -1 : 0, current === 'incomplete' ? -1 : 0);
-  tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();
+  removeInvocation(tx, receipt);
   const summary = held.selected ? totalsSummary(totals) : undefined;
   // The caller invokes this only after both cost writes have committed.
   return () => {
@@ -337,7 +347,7 @@ export function retireSessionUsageInvocation(db: Db, receipt: SessionUsageReceip
     [receipt.sessionId],
     (tx) => {
       state(tx, receipt);
-      tx.delete(sessionUsageInvocations).where(identityWhere(receipt)).run();
+      removeInvocation(tx, receipt);
     },
     settlementGuard(db, receipt),
   );

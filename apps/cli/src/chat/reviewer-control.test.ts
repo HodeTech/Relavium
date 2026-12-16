@@ -1,6 +1,6 @@
 import type { AgentSession, AuxiliaryRequestResult } from '@relavium/core';
 import { resolveReviewerSettings, type ReviewerSettings } from '@relavium/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createChatStore, type ChatStoreController } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
@@ -8,6 +8,7 @@ import { enqueueDraft } from '../render/tui/type-ahead-queue.js';
 import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
 import { createReviewerControl, type ReviewerControlInput } from './reviewer-control.js';
 import type { ReviewerLive, ReviewerQuestion } from './reviewer-port.js';
+import { reviewerDoctorChecks } from './reviewer-surfaces.js';
 
 /**
  * The reviewer as one chat holds it ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
@@ -66,6 +67,7 @@ function control(
     readonly modelOrigin?: 'operator' | 'repository' | 'omitted';
     readonly hasKey?: boolean | 'omitted';
     readonly endpointKind?: 'official' | 'custom' | 'omitted';
+    readonly current?: (() => boolean) | 'omitted';
   } = {},
 ) {
   const real = store();
@@ -77,6 +79,10 @@ function control(
     session,
     agent,
     ...(settings === undefined ? {} : { reviewer: settings }),
+    ...(options.current === 'omitted' ||
+    (options.current === undefined && endpointKind !== 'official')
+      ? {}
+      : { reviewerConnectionCurrent: options.current ?? (() => true) }),
     ...(origin === 'omitted' ? {} : { modelOrigin: origin }),
     ...(hasKey === 'omitted' ? {} : { providerHasKey: () => hasKey }),
     ...(endpointKind === 'omitted' ? {} : { providerEndpointKind: () => endpointKind }),
@@ -110,8 +116,31 @@ describe('the port a chat holds', () => {
     expect(c.port?.mode).toBe('on');
   });
 
+  it('leaves even official review unavailable without live account evidence', () => {
+    for (const current of [
+      'omitted',
+      () => {
+        throw new Error('unavailable');
+      },
+    ] as const) {
+      const t = control(on, { current });
+      t.control.typedTurn([TYPED]);
+      expect(t.control.model).toEqual({ ok: false, reason: 'connection_changed' });
+      expect(t.control.state.window()).toEqual([]);
+      expect(t.notices[0]).toContain('Reconnect in /models');
+    }
+  });
   it('is there in shadow too', () => {
     expect(control(shadow).control.port?.mode).toBe('shadow');
+  });
+
+  it('describes a built-in provider on a custom endpoint as a local check only', () => {
+    const { control: c } = control(on, { endpointKind: 'custom', current: () => true });
+    expect(c.model.ok).toBe(true);
+    expect(c.facts()?.localCheckOnly).toBe(true);
+    expect(JSON.stringify(reviewerDoctorChecks(c.facts(), true))).toContain(
+      'local connection check only',
+    );
   });
 
   it.each(['custom', 'omitted'] as const)(
@@ -134,7 +163,7 @@ describe('the port a chat holds', () => {
       custom.control.typedTurn([TYPED]);
       custom.control.typedTurn([TYPED]);
       expect(custom.notices).toHaveLength(1);
-      expect(custom.notices[0]).toContain('Only a verified official endpoint');
+      expect(custom.notices[0]).toContain('Use Session model on a verified connection');
       expect(custom.control.state.window()).toEqual([]);
       const back = control(mode);
       back.control.state.adopt(custom.control.state);
@@ -206,6 +235,43 @@ describe('a message queued behind the turn', () => {
   };
   afterEach(() => {
     whileAsking.run = undefined;
+  });
+
+  it('rejects a late approval even when the final account check blocked the timer', async () => {
+    let now = 0;
+    let checking = false;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const t = control(on, {
+        current: () => {
+          if (checking) now += on.timeoutMs + 1;
+          return true;
+        },
+      });
+      t.control.typedTurn([TYPED]);
+      whileAsking.run = () => {
+        checking = true;
+      };
+      expect(await t.control.port?.consult(question, live, undefined)).toEqual({
+        kind: 'not_approved',
+        record: 'timeout',
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('discards an approval if the bound custom account changed while reviewing', async () => {
+    let current = true;
+    const t = control(on, { endpointKind: 'custom', current: () => current });
+    t.control.typedTurn([TYPED]);
+    whileAsking.run = () => {
+      current = false;
+    };
+    expect(await t.control.port?.consult(question, live, undefined)).toMatchObject({
+      kind: 'not_approved',
+    });
+    expect(current).toBe(false);
   });
 
   it('does not change the verdict when there is none (the control)', async () => {

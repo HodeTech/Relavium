@@ -189,6 +189,7 @@ export interface PopupStepState {
   /** The first line of a report that is shown. */
   readonly offset: number;
   readonly filter: string;
+  readonly editedWhileLoading?: boolean;
   readonly replaceEntry?: true | undefined;
   readonly entryBounds?: { readonly min: number; readonly max: number } | undefined;
   /**
@@ -918,6 +919,9 @@ function edited(frame: PopupFrame, state: PopupStepState, filter: string): Popup
   const next = {
     ...state,
     filter,
+    ...(state.content.kind === 'loading' && filter !== state.filter
+      ? { editedWhileLoading: true }
+      : {}),
     ...(filter !== state.filter && state.unpinnedContent !== undefined
       ? { content: state.unpinnedContent, unpinnedContent: undefined }
       : {}),
@@ -1411,8 +1415,21 @@ export function withContent(
       if (index !== stepIndex) return state;
       const refreshed = content;
       content = keepRenderedChoice(state, refreshed);
+      const initialRow = content.kind === 'list' ? content.initialRow : undefined;
+      const reveal =
+        state.content.kind === 'loading' &&
+        content.kind === 'list' &&
+        content.revealInitialRow &&
+        !state.editedWhileLoading &&
+        state.filter.length > 0 &&
+        content.rows.some((row) => row.id === initialRow && canAct(row)) &&
+        !filterListRows(content.rows, state.filter).some((row) => row.id === initialRow);
       const next = {
         ...state,
+        ...(state.editedWhileLoading && content.kind !== 'loading'
+          ? { editedWhileLoading: false }
+          : {}),
+        ...(reveal ? { filter: '' } : {}),
         content,
         unpinnedContent: content === refreshed ? undefined : refreshed,
         ...(frame.spec.steps[index]?.chordOnDemand === true ? { chordArmed: undefined } : {}),

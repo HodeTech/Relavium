@@ -2044,12 +2044,12 @@ owns the corresponding interactive flows. The descriptor registry owns
 discovery and supplied-argument checks. The built-in command forms above
 cover official endpoints and their existing compatibility paths.
 The accepted [signed catalog publication contract](../shared-core/signed-model-catalog.md)
-defines verification and installation. Production signed activation requires
-the release trust profile and qualification recorded in the MVP-9 plan.
+defines verification and installation. The current stable profile covers
+manual model and connection updates.
 
 | Operation | TTY and headless behavior |
 |---|---|
-| `provider add <id>` | Stage a connection-ready bundled offer in this build or a current signed offer on a qualified build. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Omitting `--auth-mode` uses the protocol default. Use `--auth-mode none` for a keyless loopback API. To use a legacy custom endpoint in the new registry, import a separate provider ID and supply its credential through the reviewed source. |
+| `provider add <id>` | Stage a current signed offer or a bundled offer before the first signed installation. Add `--base-url <url> --protocol <protocol> [--auth-mode <mode>]` to stage a custom definition. Omitting `--auth-mode` uses the protocol default. Use `--auth-mode none` for a keyless loopback API. To use a legacy custom endpoint in the new registry, import a separate provider ID and supply its credential through the reviewed source. |
 | `provider init <id> [--format toml\|yaml] [--output <file>]` | Generate an editable scaffold with a documentation-only example API base. |
 | `provider validate <file>` | Check one explicitly selected TOML or YAML definition offline. Syntax diagnostics include source positions when available. Schema diagnostics identify the field to repair. Successful validation reports separately whether the ID can be used for a custom local draft. |
 | `provider import <file> [--replace <revision:sha256>]` | Validate and save a local draft. An identical import returns the saved revision. A different definition replaces the saved draft only with its current version. Existing registered connections keep their record. The draft requires explicit route approval before it becomes a connection. |
@@ -2071,7 +2071,7 @@ the release trust profile and qualification recorded in the MVP-9 plan.
 | `models explain <qualified-model> [--route <id>]` | Inspect an exact catalog entry, built-in compatibility record or local model declaration offline. Multiple exact routes require an explicit choice. Alternatively pass the upstream model ID and `--provider <id>`. Missing token limits are unknown. |
 | `chat --provider <id> --model <id> --route <id>` | Choose an approved custom deployment for a fresh chat or a one-shot request. The model ID is opaque and case-sensitive. A persisted chat retains its reviewed route fingerprint. |
 | `models pricing <model> --provider <id>` | Use the [built-in USD flags](#relavium-models) or the [approved route form](#pricing-an-approved-route) according to provider identity. |
-| `catalog status` and other `catalog` subcommands | See [signed catalog commands](#signed-catalog-commands) for the shipped-only result and the operations that require a trust profile. |
+| `catalog status` and other `catalog` subcommands | See [signed catalog commands](#signed-catalog-commands) for local status, manual installation and recovery. |
 
 `--model <provider/model>` is qualified where supported by the entry grammar.
 With an explicit `--provider` the `--model` value is an opaque model id. Prefer
@@ -2223,16 +2223,21 @@ command writes immediately, including when `--if-revision` is omitted.
 
 ### Signed catalog commands
 
-This build has **no embedded signed channel profile**. `relavium catalog status --json`
-exits `0` with `status: "partial"`, `reason: "unconfigured"`,
-`channel: "stable"`, `source: "shipped_seed"` and `seedSha256`. The other
-valid `catalog` invocations below return `refused` with `unconfigured`
-and exit `2`. A mirror URL cannot enable verification. Neither the public
-provider directory nor `models refresh --catalog` installs a signed generation.
-The [configuration contract](../contracts/config-spec.md#local-catalog-policy-and-credit-caps)
-distinguishes proposed offline and lock options from accepted input.
+The development CLI embeds three stable public roots. A new home starts
+offline. `relavium catalog status --json` reports `partial`, `reason: "empty"`
+and `source: "shipped_seed"` with exit 0 until installation. A build without
+pins reports `unconfigured`. A mirror cannot supply trust roots.
 
-With a qualified trust profile, the commands have these additional behaviors.
+Run `relavium catalog update` to download model and connection metadata
+from the configured HTTPS origin. The server sees the network address and
+the generic client name `relavium-catalog/1`. Skip the command to stay
+offline or use `catalog import`. Scheduled updates are off. The public
+directory and `models refresh --catalog` are independent of installation.
+The [manual profile](../../decisions/0229-publish-signed-setup-metadata-on-request.md)
+reports `scope: "setup"`, `refresh: "manual"` and `deployments` on installed
+status and verification. It refuses bundles with price rows. Shipped rates
+and local overrides keep their existing authority. See the
+[configuration contract](../contracts/config-spec.md#local-catalog-policy-and-credit-caps).
 
 | Command | Result |
 |---|---|
@@ -2278,7 +2283,7 @@ In particular, an empty check history produces zero stdout lines.
 | `provider probe` | `evidence.text` gives the individual check verdict and usage or reason when available. A skipped check is a top-level refusal. |
 | `models favorite`, `hide`, `show`, `alias` | `provider`, `route`, `model` and the changed `favorite` or `hidden` boolean, or `alias` (string or `null`). Removing a favorite returns `favorite: false`. |
 | `models default` | The selected deployment and `scope`, or `scope: "project"` with `inherited: true` when clearing the project override. |
-| `models explain` | `reference`, `provider`, `model`, `route`, `source` and known limits, lifecycle or replacement. This offline inspection makes no claim about live access or cost. |
+| `models explain` | `reference`, `provider`, `model`, `route`, `source` and known limits, lifecycle or replacement. The optional `providerFeatures` includes reported inputs, tool and reasoning evidence, cache behavior, and published price observations. This offline inspection makes no claim about live access or cost. |
 | Route pricing | `preview`, deployment, `source` (`operator` or `cleared`), `previousRevision`, `revision`, `previous`, `proposed`, `effective.before` and `effective.after`. A set includes `unit`, `scale` and `evidenceRef`. |
 | `catalog` | `channel` and the [operation-specific fields](#signed-catalog-commands). A generation identity includes `channel`, `epoch`, `sequence` and `manifestSha256`. |
 
@@ -2298,18 +2303,28 @@ display, the result omits it and adds `removedRouteIdentifiersOmitted: true`.
 `textStreaming` reports `recorded` or `unverified` and `toolRoundTrip`
 reports `verified` or `unverified` for the displayed route. These fields
 describe catalog evidence. They do not determine account access or the
-native adapter's protocol. A `browser-only` source identifies an exact
-reviewed listing outside the setup package. It supplies published token
-limits and grants no connection, pricing or execution authority. For
-example, `relavium models explain openrouter/openai/gpt-6.3-astra` preserves
-the slash in the upstream ID. Private declarations retain precedence.
+native adapter's protocol. The reviewed OpenRouter listing is now
+packaged. `relavium models explain openrouter/openai/gpt-6.3-astra`
+preserves the slash in the upstream ID. A future `browser-only` listing
+outside the package grants no connection, pricing or execution authority.
+Private declarations retain precedence.
 
-Before a stable catalog channel is configured, `builtin-snapshot` identifies
+For packaged deployments, `providerFeatures.prices` retains the published
+scope, time window, input tier, meter, unit, denominator and evidence
+reference where available. `pricingIncomplete` identifies partial public
+coverage. Missing or observation-only prices cannot authorize spending.
+The models list can include `toolAttempt` or `streamAttempt` with
+`attemptScope` set to `interactive-chat`. These fields mark an available
+attempt without a recorded round trip. See
+[personal chat billing](provider-and-model-management.md#choosing-a-model-without-a-price).
+
+With bundled data or the manual setup profile, `builtin-snapshot` identifies
 an exact built-in pair absent from the published roster and browser listings.
 For example, `relavium models explain anthropic/claude-haiku-4-5` reads its
 bundled limits on `default`. These records omit lifecycle and catalog
 evidence. Inspection grants no execution or setup rights. A named listing
 for the same pair precludes this fallback, even with `--route default`.
+A signed withdrawal or unreadable local authority also prevents fallback.
 For published built-ins, JSON retains the published limits. Human output
 labels differing or additional snapshot bounds separately.
 

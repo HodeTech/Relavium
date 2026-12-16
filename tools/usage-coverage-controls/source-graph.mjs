@@ -68,7 +68,23 @@ const sourceRoots = [
   'tools/ci',
   'tools/budget-replay-compat',
 ];
+export const cliHomeHook = 'tools/test-isolation/cli-home.mjs';
+export function assertCliHomeHook(records, files) {
+  const selected = new Set(files.filter((file) => file.startsWith('apps/cli/')));
+  if (!selected.size) return;
+  const initialized = new Set();
+  const covered = new Set();
+  for (const { stage, threadId, relativePath, pid } of records) {
+    if (stage !== 'module-body-entry' || threadId !== 0 || !Number.isSafeInteger(pid)) continue;
+    if (relativePath === cliHomeHook) initialized.add(pid);
+    if (!selected.has(relativePath)) continue;
+    assert.ok(initialized.has(pid), 'Missing prior CLI isolation setup in test worker');
+    covered.add(relativePath);
+  }
+  assert.equal(covered.size, selected.size, 'Missing CLI isolation setup or test evidence');
+}
 const rootFiles = [
+  cliHomeHook,
   'package.json',
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',

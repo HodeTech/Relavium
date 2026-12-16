@@ -1,6 +1,6 @@
 # MVP-12 · Finding register
 
-> Planning inventory · 2026-12-14 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
+> Planning inventory · Updated 2026-12-16 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
 
 This register connects a reported observation to a work item and an observable outcome. **Assigned** means covered by a plan. Only a reviewed implementation with an evidence row can mark a finding resolved. Preserve the original source key when attaching a regression, correction of premise or explicit deferral. A single regression can cover multiple sources.
 
@@ -12,7 +12,28 @@ This register connects a reported observation to a work item and an observable o
 | U02–10 and S02–10, S12 | Assigned by cluster and priority below. Reproduce each premise before changing behaviour. | Responsible area of each linked unit |
 | F | Assigned for measured typography and layout tests | CLI renderer and chat, units 1–2 |
 | E and W | Assigned for reproduction, grant checks and delivery evidence | CLI delegation and session host, units 3–4 |
+| December 16 review | [Seven acceptance cases](verification.md#repeatable-integration-journeys) assigned below. Record held decisions separately. | Units 3, 5 and 10 |
 | Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
+
+## Readiness review · 2026-12-16
+
+Compared the December 14 plan with `development` at `27e098343`, the
+[Web handover](../mvp-7/results.md) and [MVP-9 follow-ups](../mvp-9/implementation-log.md).
+First check the premise against the producer, then trace the full interaction
+and its failure paths, then check dependencies and acceptance across units.
+[Planning evidence](verification.md#planning-checks-on-2026-12-16) covers
+existing behavior only. Severity here describes the risk of proceeding
+without the indicated change. Each row is assigned, with implementation open.
+
+| Priority and observation | Required action and exit case |
+|---|---|
+| High · [Worker choice](../../../../apps/cli/src/delegation/catalog.ts) currently inherits provider, model and effort. Catalog visibility alone cannot authorize a new recipient. | [3H](worker-choice.md) proves actual requests and gates the optional selection on [ADR-0231](../../../decisions/0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md). Q13 checks account changes, nested scope and unsupported choices. |
+| High · [Archive](../../../../packages/db/src/history-archive-store.ts) already uses the deletion marker and spans chats and runs. A generic delete could hide unrelated work or be reversed by the wrong restore. | [10.5](chat-history.md) isolates chat selection and recovery under [ADR-0232](../../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md). Q15 covers concurrent use, restoration and direct access. |
+| High · [Token admission](../../../../apps/cli/src/commands/chat.ts) and [usage presentation](../../../../apps/cli/src/chat/repl-info.ts) use different evidence. Missing counters can be mistaken for no use. | [10.4](usage-and-budgets.md) reconciles the counters, prioritizes tokens and preserves explicit financial limits. Q16–17 include the proposed missing-evidence rule in [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md). |
+| High · [Command guidance](../../../../apps/cli/src/chat/default-agent.ts) could conflict with Web review, command approval or a previously declined action. | [3G](tool-choice.md) prefers an eligible direct command at initial selection. Q11 proves no bypass or duplicate effect. |
+| Medium · [Dock](../../../../apps/cli/src/render/tui/agents-panel.tsx) hides older settlements without naming the window. Its host list and restored Activity also have different scopes. | [3A–B](delegation.md#counting-workers) aligns current counts and provides Up to return. Q12 verifies boundary timing, ancestry, focus and repeat handling. |
+| Medium · [Resume](../../../../apps/cli/src/render/tui/native-picker.ts) already pages. Arrow behavior and missing continuation cues can make the sixth row look like the end. | [5.4](chat-history.md) makes longer lists navigable. Q14 covers all three entry points, failure and stale selection. |
+| Medium · The original baseline predates [signed manual setup](../../../decisions/0229-publish-signed-setup-metadata-on-request.md) and [connection-bound review](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md). | Refresh unit 0 after MVP-9. [10.2–3](management.md) separates local prices, setup updates and live account checks. Q09 covers model changes. The Settings reference now lists the catalog section. |
 
 ## Input inventory
 

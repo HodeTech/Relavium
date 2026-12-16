@@ -1,4 +1,4 @@
-import type { LlmProviderId } from '@relavium/shared';
+import type { LlmProviderId, ReasoningEffort } from '@relavium/shared';
 
 import { defaultChatModel } from '../chat/agent-source.js';
 import { inferProviderFromModel } from '../chat/default-agent.js';
@@ -57,6 +57,7 @@ export function nextChatSettings(
 /** What {@link nextChatFacts} derives the facts from. */
 export interface NextChatFactsInput {
   readonly settings: NextChatSettings;
+  readonly effortTiers?: readonly ReasoningEffort[] | undefined;
   /** The starting mode a new chat opens in (`ChatModeSelection.mode`). */
   readonly mode: string;
   /**
@@ -87,9 +88,10 @@ export function nextChatFacts(input: NextChatFactsInput): HomeStatusFacts {
     ...(named === undefined ? {} : { provider: named }),
     model,
     mode: input.mode,
-    ...(settings.reasoningEffort === undefined
+    ...(settings.reasoningEffort === undefined ||
+    input.effortTiers?.includes(settings.reasoningEffort) === false
       ? {}
-      : { effort: effortRowLabel(model, settings.reasoningEffort).label }),
+      : { effort: effortRowLabel(model, settings.reasoningEffort, input.effortTiers).label }),
     directory: input.directory,
   };
 }

@@ -13,7 +13,8 @@ opens that section directly, for example `/settings limits`.
 | `delegation` | Set the live-worker ceiling and delegation depth, and optional USD or token budgets for the chat and each delegated worker. |
 | `context` | Configure automatic compaction, instruction and rule loading, Skills, Notes capture, and Undo. |
 | `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
-| `requests` | Set prompt caching and automatic catalog refresh when listing models from the shell. |
+| `requests` | Set prompt caching. |
+| `catalog` | Manage catalog refresh on model listing and open [Signed catalog](provider-and-model-management.md#catalog-health-and-change-review) for local status, manual updates and import. |
 | `install` | On the Home, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Open local diagnostics with `Enter`. |
 | `maintenance` | On the Home, restore editable preferences, archive settled history for this project, and restore an archive. |
 
@@ -112,15 +113,23 @@ its highlighted setting when you switch away. **All** presents the complete
 list with titled dividers. Use **Auto mode risks** to review the current
 acceptance or withdraw it.
 
-**Reviewer** controls a second model request for certain actions in Auto.
+**Reviewer** controls a separate model request for certain actions in Auto.
+Home shows the potential approval in `/mode` when the setting is On.
+A chat checks the actual connection and remaining allowance.
 Off skips the review. Shadow records what the reviewer would decide. On
 can approve an eligible action and falls back to your approval when the
 reviewer cannot approve it. Each review sends your eligible recent typed
 messages and the command as shown to the session’s model provider.
-**Reviewer model** chooses the model for that request. **Reviewer time limit**
+**Reviewer model** defaults to the selected session model, using the same
+operator-approved account and route. A different model needs its own
+qualification on the same official provider. Review can cost extra.
+A pending account, a withdrawal or an unmet spending requirement leaves
+the decision with you. **Reviewer time limit**
 sets how long it can take in milliseconds.
 **Reviewer calls per chat** limits the number of extra requests. New chats
-and model reseats check the saved model against the provider again.
+and model switches check the saved model against the provider again.
+Switching clears the previous typed messages sent for review and keeps
+prior refusals, counters and any pause.
 [Reviewer configuration](../contracts/config-spec.md#reviewer)
 
 **Confinement for Node tests** starts Off. Enable it for the next eligible
@@ -145,8 +154,8 @@ changed global Node confinement switch. Each eligible call prepares its
 own copy.
 [Current-project confinement](command-permissions.md#current-project-confinement)
 
-The proposed MVP-9 [catalog controls](provider-and-model-management.md#catalog-health-and-change-review)
-and [model preferences](provider-and-model-management.md#model-picker-and-preferences) extend these settings.
+See [catalog controls](provider-and-model-management.md#catalog-health-and-change-review)
+and [model preferences](provider-and-model-management.md#model-picker-and-preferences) for their scope and review steps.
 
 ## Installation and maintenance
 

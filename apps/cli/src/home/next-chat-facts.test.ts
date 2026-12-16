@@ -222,3 +222,29 @@ describe('statusDirectory: the working directory as the line names it', () => {
     );
   });
 });
+
+it('uses the reviewed toggle label for the next chat', () => {
+  expect(
+    nextChatFacts({
+      settings: settings({ defaultModel: 'reviewed', reasoningEffort: 'medium' }),
+      effortTiers: ['off', 'medium'],
+      mode: 'ask',
+      hasKey: none,
+      directory: '~/work',
+    }).effort,
+  ).toBe('on');
+});
+
+it('does not advertise a saved effort no longer available to the selected account', () => {
+  for (const effortTiers of [[], ['off', 'high']] as const) {
+    expect(
+      nextChatFacts({
+        settings: settings({ defaultModel: 'reviewed', reasoningEffort: 'medium' }),
+        effortTiers,
+        mode: 'ask',
+        hasKey: none,
+        directory: '~/work',
+      }).effort,
+    ).toBeUndefined();
+  }
+});

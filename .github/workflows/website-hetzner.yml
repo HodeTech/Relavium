@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'site/**'
+      - 'docs/usermanuals/**'
       - 'assets/brand/**'
       - 'docs/runbooks/deploy-website-to-hetzner.md'
       - 'README.md'
@@ -48,8 +49,12 @@ jobs:
         run: |
           node --check site/workflow.js
           node --check site/script.js
+          node --check site/docs.js
+          python3 tools/website/build-docs.py --check
+          bash -n site/install.sh
+          python3 -B tools/website/test-installer.py
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm exec tsc --noEmit --allowJs --checkJs --strict --target es2022 --lib es2022,dom,dom.iterable --skipLibCheck site/workflow.js site/script.js
+          pnpm exec tsc --noEmit --allowJs --checkJs --strict --target es2022 --lib es2022,dom,dom.iterable --skipLibCheck site/workflow.js site/script.js site/docs.js
           pnpm --filter @relavium/core... run build
           node tools/website/smoke.mjs
 
@@ -94,6 +99,8 @@ jobs:
           archive="$RUNNER_TEMP/relavium-website.tar"
           python3 infra/hetzner/website-deploy.py bundle > "$archive"
           tar -xOf "$archive" index.html | cmp - site/index.html
+          tar -xOf "$archive" docs/index.html | cmp - site/docs/index.html
+          tar -xOf "$archive" install.sh | cmp - site/install.sh
       - name: Keep the reviewed release archive
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -145,12 +152,17 @@ jobs:
             -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
             -o UserKnownHostsFile="$identity/known_hosts" \
             relavium-web-deploy@2.29.222.99 publish < "$RUNNER_TEMP/website-release/relavium-website.tar"
-      - name: Verify public HTTPS serves the reviewed index
+      - name: Verify public HTTPS serves the reviewed homepage, manual and installer
         if: inputs.verify_public
         run: |
           set -euo pipefail
           trap 'echo "::error::Public verification failed after activation. Check the current digest and follow the operator rollback procedure."' ERR
-          tar -xOf "$RUNNER_TEMP/website-release/relavium-website.tar" index.html > "$RUNNER_TEMP/website-index.html"
-          curl --fail --silent --show-error --max-time 20 --proto '=https' \
-            https://relavium.ai/ --output "$RUNNER_TEMP/website-public.html"
-          cmp "$RUNNER_TEMP/website-index.html" "$RUNNER_TEMP/website-public.html"
+          verify_file() {
+            tar -xOf "$RUNNER_TEMP/website-release/relavium-website.tar" "$1" > "$RUNNER_TEMP/website-expected"
+            curl --fail --silent --show-error --max-time 20 --proto '=https' \
+              "https://relavium.ai/$2" --output "$RUNNER_TEMP/website-public"
+            cmp "$RUNNER_TEMP/website-expected" "$RUNNER_TEMP/website-public"
+          }
+          verify_file index.html ''
+          verify_file docs/index.html docs
+          verify_file install.sh install.sh

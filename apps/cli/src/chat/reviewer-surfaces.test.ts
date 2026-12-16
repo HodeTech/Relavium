@@ -121,6 +121,12 @@ describe('/doctor', () => {
     );
   });
 
+  it('does not promise a deep probe of a portable deployment', () => {
+    for (const deep of [true, false])
+      expect(checks(facts({ localCheckOnly: true }), deep)[0]?.detail).toContain(
+        'local connection check only',
+      );
+  });
   it('warns when it is not running or paused', () => {
     expect(checks(facts({ availability: { ok: false, reason: 'unpriced' } }))[0]).toMatchObject({
       status: 'warn',

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RESPONSE_PROTOCOL_NOTICES } from '@relavium/shared';
 import type { ContentPart, ReasoningEffort } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
@@ -57,62 +58,101 @@ const nativeId = z
   .min(1)
   .max(256)
   .regex(/^[A-Za-z0-9_-]+$/u);
+// Meta uses colon-delimited item identifiers such as msg_abc123:456.
+// Compare the complete value verbatim, including its suffix, across events.
+const itemId = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(/^[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)*$/u);
 const nativeToolName = z
   .string()
   .min(1)
   .max(64)
   .regex(/^[A-Za-z0-9_-]+$/u);
+const nativeMessage = z.object({
+  type: z.literal('message'),
+  id: itemId.nullish(),
+  role: z.string().optional(),
+  status: z.string().optional(),
+  content: z
+    .array(
+      z.discriminatedUnion('type', [
+        z.object({ type: z.literal('output_text'), text: z.string().max(MAX_STREAM_TEXT) }),
+        z.object({ type: z.literal('refusal'), refusal: z.string().max(MAX_STREAM_TEXT) }),
+      ]),
+    )
+    .max(512),
+});
+const streamedMessage = nativeMessage.partial({ content: true });
 const outputItem = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('message'),
-    content: z
-      .array(
-        z.discriminatedUnion('type', [
-          z.object({ type: z.literal('output_text'), text: z.string().max(MAX_STREAM_TEXT) }),
-          z.object({ type: z.literal('refusal'), refusal: z.string().max(MAX_STREAM_TEXT) }),
-        ]),
-      )
-      .max(512),
-  }),
+  nativeMessage,
   z.object({
     type: z.literal('function_call'),
-    id: nativeId,
+    status: z.string().nullish(),
+    id: itemId,
     call_id: nativeId,
     name: nativeToolName,
     arguments: z.string().max(MAX_TOOL_ARGS),
   }),
   z.object({
     type: z.literal('reasoning'),
-    id: nativeId,
-    summary: z.array(z.object({ text: z.string().max(MAX_FRAME_REASONING_CHARS) })).max(128),
+    id: itemId,
+    status: z.string().nullish(),
+    summary: z
+      .array(z.object({ text: z.string().max(MAX_FRAME_REASONING_CHARS) }))
+      .max(128)
+      .nullish(),
     encrypted_content: z.string().max(MAX_TOOL_ARGS).nullish(),
   }),
 ]);
-const nativeResult = z.object({
-  id: nativeId,
-  model: z.string().refine((model) => UpstreamModelIdSchema.safeParse(model).success),
-  status: z.enum(['completed', 'incomplete', 'failed']),
-  output: z.array(outputItem).max(512),
-  usage: z.unknown(),
-  incomplete_details: z.object({ reason: z.string().max(128) }).nullish(),
-});
+const nativeResult = z
+  .object({
+    id: nativeId,
+    model: z.string().refine((model) => UpstreamModelIdSchema.safeParse(model).success),
+    status: z.enum(['completed', 'incomplete', 'failed']),
+    output: z.array(outputItem).max(512),
+    usage: z.unknown(),
+    incomplete_details: z.object({ reason: z.string().max(128) }).nullish(),
+    error: z.unknown(),
+  })
+  .refine(
+    (result) =>
+      result.status !== 'completed' ||
+      (result.error == null &&
+        result.incomplete_details == null &&
+        result.output.every(
+          (item) =>
+            (item.status == null || item.status === 'completed') &&
+            (item.type !== 'message' || item.role === undefined || item.role === 'assistant'),
+        )),
+    { path: ['status'] },
+  );
 const streamFrame = z.object({
   type: z.string().min(1).max(96),
   sequence_number: z.number().int().nonnegative(),
   delta: z.string().optional(),
-  item_id: nativeId.optional(),
+  text: z.string().max(MAX_STREAM_TEXT).optional(),
+  content_index: z.number().int().min(0).max(511).optional(),
+  item_id: itemId.optional(),
   output_index: z.number().int().min(0).max(511).optional(),
   name: nativeToolName.optional(),
   item: z.unknown(),
+  part: z.unknown(),
   arguments: z.string().max(MAX_TOOL_ARGS).optional(),
   response: z.unknown(),
 });
 const usageFrame = z.object({ usage: z.unknown() });
-const responseIdentity = z.object({ id: nativeId });
-const outputKind = z.object({ type: z.string().min(1).max(64) });
+const responseIdentity = z.object({ id: nativeId, model: z.string().optional() });
+const outputKind = z.object({
+  type: z.string().min(1).max(64),
+  id: itemId.nullish(),
+  status: z.string().nullish(),
+});
 const nativeFunction = z.object({
   type: z.literal('function_call'),
-  id: nativeId,
+  status: z.string().nullish(),
+  id: itemId,
   call_id: nativeId,
   name: nativeToolName,
   arguments: z.string().max(MAX_TOOL_ARGS),
@@ -133,15 +173,25 @@ class ResponsesCorrelation {
   readonly #functions = new Map<number, StreamedFunction>();
   readonly #itemIds = new Set<string>();
   readonly #calls = new Set<string>();
+  readonly #messages = new Map<number, string>();
+  readonly #unindexed = new Set<string>();
+  readonly #doneMessages = new Map<number, z.infer<typeof streamedMessage>>();
+  readonly #finalText = new Map<number | string | undefined, Map<number, string>>();
+  #unfinished = false;
+  #refused = false;
   #response: string | undefined;
 
   constructor(provider: ResponsesBinding['id']) {
     this.#provider = provider;
   }
 
-  response(value: unknown): void {
+  response(value: unknown, model?: string): void {
     const identity = responseIdentity.safeParse(value);
-    if (!identity.success || (this.#response !== undefined && this.#response !== identity.data.id))
+    if (
+      !identity.success ||
+      (model !== undefined && identity.data.model !== undefined && identity.data.model !== model) ||
+      (this.#response !== undefined && this.#response !== identity.data.id)
+    )
       this.#invalid();
     this.#response = identity.data.id;
   }
@@ -150,9 +200,59 @@ class ResponsesCorrelation {
     return this.#response === id;
   }
 
+  message(index: number | undefined, id: string | null | undefined): void {
+    if (id == null) return;
+    if (index === undefined) {
+      this.#unindexed.add(id);
+      if (this.#unindexed.size > 512) this.#invalid();
+      return;
+    }
+    const seen = this.#messages.get(index);
+    if (seen !== undefined && seen !== id) this.#invalid();
+    this.#messages.set(index, id);
+  }
+
+  messagePart(frame: ResponsesFrame): void {
+    this.message(frame.output_index, frame.item_id);
+    const part =
+      typeof frame.part === 'object' && frame.part !== null && 'type' in frame.part
+        ? frame.part
+        : undefined;
+    if (frame.type.startsWith('response.refusal.') || part?.type === 'refusal')
+      this.#refused = true;
+    if (frame.type === 'response.output_text.done' && frame.text !== undefined)
+      this.#recordText(frame, frame.text);
+    if (frame.type === 'response.content_part.done' && part?.type === 'output_text') {
+      if (!('text' in part) || typeof part.text !== 'string' || part.text.length > MAX_STREAM_TEXT)
+        this.#invalid();
+      this.#recordText(frame, part.text);
+    }
+  }
+
+  #recordText(frame: ResponsesFrame, text: string): void {
+    const key = frame.output_index ?? frame.item_id;
+    const parts = this.#finalText.get(key) ?? new Map<number, string>();
+    const index = frame.content_index ?? 0;
+    if (parts.has(index) && parts.get(index) !== text) this.#invalid();
+    parts.set(index, text);
+    this.#finalText.set(key, parts);
+  }
+
   item(frame: ResponsesFrame, complete: boolean): void {
     const kind = outputKind.safeParse(frame.item);
     if (!kind.success || frame.output_index === undefined) this.#invalid();
+    const status = kind.data.status;
+    if (status != null && status !== 'completed' && (complete || status !== 'in_progress'))
+      this.#unfinished = true;
+    if (kind.data.type === 'message') {
+      const parsed = streamedMessage.safeParse(frame.item);
+      if (!parsed.success || this.#doneMessages.has(frame.output_index)) this.#invalid();
+      const message = parsed.data;
+      this.message(frame.output_index, message.id);
+      if (message.role !== undefined && message.role !== 'assistant') this.#invalid();
+      if (message.content?.some((part) => part.type === 'refusal')) this.#refused = true;
+      if (complete) this.#doneMessages.set(frame.output_index, message);
+    }
     const previous = this.#functions.get(frame.output_index);
     if (kind.data.type !== 'function_call') {
       if (previous !== undefined) this.#invalid();
@@ -163,6 +263,7 @@ class ResponsesCorrelation {
     const item = checked.data;
     if (complete) {
       if (
+        (item.status != null && item.status !== 'completed') ||
         previous === undefined ||
         previous.itemDone === true ||
         previous.argumentsDone !== item.arguments ||
@@ -210,20 +311,87 @@ class ResponsesCorrelation {
 
   terminal(result: z.infer<typeof nativeResult>): void {
     this.response(result);
-    if (result.status !== 'completed') return;
+    if (result.status === 'failed') return;
+    if (result.status === 'completed' && this.#unfinished) this.#invalid();
+    if (this.#finalText.size > 0) this.#checkFinalText(result.output);
     let count = 0;
+    let unnamed = 0;
+    this.#checkMessages(result);
+    for (const [index, id] of this.#messages) {
+      const item = result.output[index];
+      if (item?.type !== 'message' || (item.id != null && item.id !== id)) this.#invalid();
+    }
     for (const [index, item] of result.output.entries()) {
+      if (item.type === 'message') {
+        const id = item.id ?? this.#messages.get(index);
+        if (id === undefined) unnamed++;
+        else this.#unindexed.delete(id);
+      }
       if (item.type !== 'function_call') continue;
-      count++;
       const current = this.#functions.get(index);
+      // An incomplete response can stop mid-call. Compare the identities already
+      // supplied without requiring finished arguments or authorizing execution.
+      if (current === undefined && result.status === 'incomplete') continue;
+      count++;
       if (
-        current?.itemDone !== true ||
-        current.argumentsDone !== item.arguments ||
-        !this.#same(current.item, item)
+        current === undefined ||
+        !this.#same(current.item, item) ||
+        (result.status === 'completed' &&
+          (current.itemDone !== true || current.argumentsDone !== item.arguments))
       )
         this.#invalid();
     }
-    if (count !== this.#functions.size) this.#invalid();
+    if (count !== this.#functions.size || this.#unindexed.size > unnamed) this.#invalid();
+  }
+
+  #checkFinalText(output: z.infer<typeof nativeResult>['output']): void {
+    const byId = new Map<string, number>();
+    const positions: number[] = [];
+    for (const [index, item] of output.entries()) {
+      if (item.type !== 'message') continue;
+      positions.push(index);
+      const id = item.id ?? this.#messages.get(index);
+      if (id !== undefined) byId.set(id, index);
+    }
+    for (const [key, parts] of this.#finalText) {
+      const index =
+        typeof key === 'number'
+          ? key
+          : ((key === undefined ? undefined : byId.get(key)) ??
+            (positions.length === 1 ? positions[0] : undefined));
+      const item = index === undefined ? undefined : output[index];
+      if (item?.type !== 'message') this.#invalid();
+      for (const [position, text] of parts) {
+        const part = item.content[position];
+        if (part?.type !== 'output_text' || part.text !== text) this.#invalid();
+      }
+    }
+  }
+
+  #checkMessages(result: z.infer<typeof nativeResult>): void {
+    if (
+      this.#refused &&
+      result.status === 'completed' &&
+      !result.output.some(
+        (item) => item.type === 'message' && item.content.some((part) => part.type === 'refusal'),
+      )
+    )
+      this.#invalid();
+    for (const [index, done] of this.#doneMessages) {
+      const item = result.output[index];
+      if (
+        item?.type !== 'message' ||
+        (done.content !== undefined &&
+          (done.content.length !== item.content.length ||
+            done.content.some((part, i) => {
+              const terminal = item.content[i];
+              return part.type === 'output_text'
+                ? terminal?.type !== part.type || terminal.text !== part.text
+                : terminal?.type !== part.type || terminal.refusal !== part.refusal;
+            })))
+      )
+        this.#invalid();
+    }
   }
 
   #same(left: NativeFunction, right: NativeFunction): boolean {
@@ -231,11 +399,7 @@ class ResponsesCorrelation {
   }
 
   #invalid(): never {
-    throw invalid(
-      this.#provider,
-      'protocol',
-      'The provider changed or omitted a Responses event identity.',
-    );
+    throw invalid(this.#provider, 'protocol', RESPONSE_PROTOCOL_NOTICES.eventIdentity);
   }
 }
 
@@ -389,7 +553,7 @@ function requestBody(
       'bad_request',
       'Use an explicit output limit and the qualified Responses controls.',
     );
-  const requestedCap = plan.mappedValue ?? binding.outputLimit;
+  const requestedCap = plan.mappedValue ?? binding.outputLimit ?? binding.defaultChatOutput;
   const compat = binding.profile.compat;
   if (
     req.model !== binding.model ||
@@ -432,8 +596,25 @@ function requestBody(
       'The selected Responses profile cannot use that media.',
     );
   if (stream) assertStreamable(binding.id, binding.support);
-  const toolChoice = choice(req.toolChoice, binding);
-  const tools = req.tools?.map((definition) => {
+  const requested = choice(req.toolChoice, binding);
+  // Meta accepts only automatic selection. Limit the tools offered to the requested
+  // set and keep the original requirement for validating the terminal response.
+  const automaticOnly = /^https:\/\/api\.meta\.ai(?::443)?\/v1\/?$/u.test(binding.baseUrl);
+  const toolChoice = automaticOnly ? undefined : requested;
+  const offered = !automaticOnly
+    ? req.tools
+    : requested === 'none'
+      ? undefined
+      : typeof requested === 'object'
+        ? req.tools?.filter((tool) => tool.name === requested.name)
+        : req.tools;
+  if (
+    automaticOnly &&
+    (requested === 'required' || typeof requested === 'object') &&
+    !offered?.length
+  )
+    throw invalid(binding.id, 'bad_request', 'The selected route needs a declared tool.');
+  const tools = offered?.map((definition) => {
     const normalized = toWire(definition, 'openai');
     if (!('function' in normalized))
       throw invalid(binding.id, 'bad_request', 'A local tool schema could not be normalized.');
@@ -504,6 +685,38 @@ function requestBody(
   };
 }
 
+// Use only field categories owned by this schema. Zod issue text, input and
+// paths can contain provider-controlled data and must not enter the transcript.
+function invalidResponseNotice(path: readonly PropertyKey[]): string {
+  switch (path[0]) {
+    case 'id':
+      return RESPONSE_PROTOCOL_NOTICES.invalidId;
+    case 'model':
+      return RESPONSE_PROTOCOL_NOTICES.invalidModel;
+    case 'status':
+    case 'incomplete_details':
+      return RESPONSE_PROTOCOL_NOTICES.invalidStatus;
+    case 'output':
+      switch (path[2]) {
+        case 'content':
+          return RESPONSE_PROTOCOL_NOTICES.invalidContent;
+        case 'summary':
+        case 'encrypted_content':
+          return RESPONSE_PROTOCOL_NOTICES.invalidReasoning;
+        case 'call_id':
+        case 'name':
+        case 'arguments':
+          return RESPONSE_PROTOCOL_NOTICES.invalidFunction;
+        case 'id':
+          return RESPONSE_PROTOCOL_NOTICES.invalidId;
+        default:
+          return RESPONSE_PROTOCOL_NOTICES.invalidOutput;
+      }
+    default:
+      return RESPONSE_PROTOCOL_NOTICES.invalidResponse;
+  }
+}
+
 function resultFromWire(
   value: unknown,
   req: LlmRequest,
@@ -514,7 +727,11 @@ function resultFromWire(
 ): LlmResult | { readonly failure: LlmProviderError; readonly usage: UsageEvidence } {
   const checked = nativeResult.safeParse(value);
   if (!checked.success)
-    throw invalid(binding.id, 'protocol', 'The provider returned an invalid response.');
+    throw invalid(
+      binding.id,
+      'protocol',
+      invalidResponseNotice(checked.error.issues[0]?.path ?? []),
+    );
   correlation?.terminal(checked.data);
   const {
     output,
@@ -524,7 +741,7 @@ function resultFromWire(
     usage: nativeUsage,
   } = checked.data;
   if (model !== binding.model || (statusHint !== undefined && status !== statusHint))
-    throw invalid(binding.id, 'protocol', 'The provider returned an unverified response identity.');
+    throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.responseIdentity);
   const usage = responsesUsage(
     nativeUsage,
     true,
@@ -594,7 +811,7 @@ function resultFromWire(
             });
       content.push({
         type: 'reasoning',
-        text: item.summary.map(({ text }) => text).join('\n'),
+        text: (item.summary ?? []).map(({ text }) => text).join('\n'),
         ...(signature === undefined ? {} : { signature }),
       });
     }
@@ -605,7 +822,7 @@ function resultFromWire(
     calls.size === 0 &&
     (req.toolChoice === 'required' || typeof req.toolChoice === 'object')
   )
-    throw invalid(binding.id, 'protocol', 'The provider omitted the requested tool call.');
+    throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.missingTool);
   if (req.exactOneShot === true && (status !== 'completed' || calls.size > 0 || refused))
     throw invalid(binding.id, 'protocol', 'The response did not complete the requested text call.');
   return {
@@ -947,6 +1164,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             work = active;
             setWork(active);
             let sequence = -1;
+            let sawDone = false;
             let textLength = 0;
             const textChunks: string[] = [];
             const correlation = new ResponsesCorrelation(binding.id);
@@ -957,6 +1175,14 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
               active,
               ({ event, data }, emit, checkTailOnly) => {
                 if (checkTailOnly && result.terminal === undefined) return;
+                // A Responses completion owns the result. Some servers also send
+                // a bare SSE marker. Keep inspecting queued frames for conflicts.
+                if (data === '[DONE]') {
+                  if (result.terminal === undefined || sawDone || event !== undefined)
+                    throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.unexpectedEnd);
+                  sawDone = true;
+                  return;
+                }
                 const frame = streamFrame.safeParse(decodeJson(data, binding.id));
                 if (result.terminal !== undefined) {
                   if (frame.success && (event === undefined || event === frame.data.type)) {
@@ -990,28 +1216,21 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                     }
                   }
                   if (checkTailOnly) return;
-                  throw invalid(
-                    binding.id,
-                    'protocol',
-                    'The provider sent an event after completing the response.',
-                  );
+                  throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.afterCompletion);
                 }
                 if (
                   !frame.success ||
                   (event !== undefined && event !== frame.data.type) ||
                   frame.data.sequence_number <= sequence
                 )
-                  throw invalid(
-                    binding.id,
-                    'protocol',
-                    'The provider sent an invalid Responses stream event.',
-                  );
+                  throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.streamEvent);
                 const value = frame.data;
                 sequence = value.sequence_number;
                 if (value.type === 'response.output_text.delta') {
                   if (active.signal.aborted) return;
                   if (value.delta === undefined)
                     throw invalid(binding.id, 'protocol', 'A text event is missing its delta.');
+                  correlation.message(value.output_index, value.item_id);
                   textLength += value.delta.length;
                   if (textLength > MAX_STREAM_TEXT)
                     throw invalid(binding.id, 'protocol', 'The provider text exceeded its limit.');
@@ -1019,10 +1238,19 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                   const text = output.chunk('text', value.delta);
                   if (text !== '') emit({ type: 'text_delta', text });
                 } else if (
+                  value.type === 'response.output_text.done' ||
+                  value.type === 'response.content_part.added' ||
+                  value.type === 'response.content_part.done' ||
+                  value.type === 'response.refusal.delta' ||
+                  value.type === 'response.refusal.done' ||
+                  value.type === 'response.output_text.annotation.added'
+                ) {
+                  correlation.messagePart(value);
+                } else if (
                   value.type === 'response.created' ||
                   value.type === 'response.in_progress'
                 ) {
-                  correlation.response(value.response);
+                  correlation.response(value.response, binding.model);
                 } else if (
                   value.type === 'response.output_item.added' ||
                   value.type === 'response.output_item.done'
@@ -1069,15 +1297,12 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                 }
               },
               MAX_RESPONSES_FRAME,
+              () => !sawDone,
             );
             active.assertActive();
             const { terminal } = result;
             if (terminal === undefined)
-              throw invalid(
-                binding.id,
-                'unknown',
-                'The provider stream ended before the response was confirmed.',
-              );
+              throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.missingTerminal);
             if ('failure' in terminal) throw terminal.failure;
             const text = terminal.content
               .filter((part) => part.type === 'text')
@@ -1085,11 +1310,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
               .join('');
             assertResultClean(terminal, output);
             if (textChunks.length > 0 && textChunks.join('') !== text)
-              throw invalid(
-                binding.id,
-                'protocol',
-                'The provider text disagrees with its completed response.',
-              );
+              throw invalid(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.textMismatch);
             if (textChunks.length === 0 && text.length > 0) yield { type: 'text_delta', text };
             const tail = output.finish('text');
             if (tail !== '') yield { type: 'text_delta', text: tail };

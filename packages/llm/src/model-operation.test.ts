@@ -65,6 +65,36 @@ const facts = {
 } as const satisfies ModelOperationFacts;
 
 describe('conditional model operation evidence (ADR-0210)', () => {
+  it('uses an installed output bound only for chat and never invents a model limit', () => {
+    const declared = { ...model, limits: { context_tokens: 4096 } };
+    const partial = {
+      ...facts,
+      model: declared,
+      target: { ...facts.target, declared },
+      measurement: { inputTokens: 20, outputTokens: 10 },
+    };
+    expect(evaluateModelOperation(partial).reason).toBe('limits_required');
+    const installed = { ...facts.installed, boundedChatOutput: true as const };
+    const chat = evaluateModelOperation({ ...partial, installed });
+    expect(chat.reasons).toEqual([]);
+    expect(chat.fit).toBe('unknown');
+    expect(chat.limits.output).toBeUndefined();
+    const over = evaluateModelOperation({
+      ...partial,
+      installed,
+      measurement: { inputTokens: 4096, outputTokens: 1 },
+    });
+    expect(over.reason).toBe('request_limit');
+    for (const consumer of ['workflow', 'draft', 'reviewer', 'probe'] as const) {
+      const other = evaluateModelOperation({
+        ...partial,
+        consumer,
+        installed: { ...installed, consumer },
+      });
+      expect(other.reason).toBe('limits_required');
+    }
+  });
+
   it('selects an approved occurrence before checking the key, account or price', () => {
     for (const kind of ['unbound', 'bound', 'generated'] as const) {
       const selection = { kind, approvedCount: 2 };

@@ -1,14 +1,16 @@
+import {
+  bundledFeatures,
+  isBundledSetup,
+  describeFeatures,
+  describePrices,
+  type CatalogFeatures,
+} from '../engine/signed-catalog/setup-proposals.js';
 import { compareCodeUnits } from '@relavium/shared';
 import { BuiltInProviderIdSchema, CATALOG_SNAPSHOT } from '@relavium/llm';
 import { deploymentIndex } from '../engine/deployment-index.js';
 import { browserListings } from '../engine/signed-catalog/browser-listings.js';
-import { catalogChannelProfile } from '../engine/signed-catalog/catalog-profile.js';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
-import {
-  nativeApiFacts,
-  readInstalledModelRoster,
-  readPublishedModelRoster,
-} from '../engine/published-model-roster.js';
+import { nativeApiFacts, readInstalledModelRoster } from '../engine/published-model-roster.js';
 import {
   parseQualifiedModelReference,
   ProviderRouteIdSchema,
@@ -60,6 +62,7 @@ interface ModelExplanation {
     | 'builtin-snapshot'
     | 'published-catalog'
     | 'browser-only';
+  readonly providerFeatures?: CatalogFeatures;
   readonly toolRoundTrip?: 'verified' | 'unverified';
   readonly textStreaming?: 'recorded' | 'unverified';
   readonly revision?: number;
@@ -173,6 +176,12 @@ function show(ctx: DispatchContext, explanation: ModelExplanation): ExitCode {
         explanation.toolRoundTrip +
         '\n',
     );
+  if (explanation.providerFeatures)
+    for (const line of [
+      ...describeFeatures(explanation.providerFeatures),
+      ...describePrices(explanation.providerFeatures),
+    ])
+      ctx.io.writeOut(line + '\n');
   showLimits(ctx, explanation);
   if (lifecycle !== undefined) ctx.io.writeOut('Lifecycle  ' + lifecycle + '\n');
   if (replacement !== undefined)
@@ -214,7 +223,6 @@ export async function modelExplainCommand(
   const route = checkedRoute?.data;
   const directory = globalConfigDir(resolveHomeDir({}));
   const builtin = BuiltInProviderIdSchema.safeParse(reference.provider).success;
-  const packaged = catalogChannelProfile('stable') === undefined;
   const inspected = builtin
     ? { kind: 'draft_not_found' as const }
     : await inspectProviderDraft(
@@ -225,33 +233,53 @@ export async function modelExplainCommand(
       );
   if (inspected.kind === 'stopped' || ctx.invocation?.registry.termination !== undefined)
     return EXIT_CODES.success;
-  // A history read failure cannot turn a published built-in into a legacy
-  // default. Bundled native inspection has no dependency on local storage.
-  const roster =
-    builtin && packaged
-      ? readPublishedModelRoster(undefined, directory, Date.now())
-      : readInstalledModelRoster(directory, Date.now());
-  const publication = roster.definitions.find(({ id }) => id === reference.provider);
+  if (inspected.kind !== 'found' && inspected.kind !== 'draft_not_found')
+    return refuse(
+      ctx,
+      inspected.kind,
+      'The local provider registry could not be read. Inspect its storage and retry.',
+      {},
+      EXIT_CODES.workflowFailed,
+    );
+
+  // Even built-in routes can have a signed withdrawal.
+  const local =
+    inspected.kind === 'found' &&
+    inspected.draft.origin === 'operator' &&
+    !inspected.draft.catalogManaged;
+  const roster = local ? undefined : readInstalledModelRoster(directory, Date.now());
+  if (roster?.unavailable)
+    return refuse(
+      ctx,
+      'registry_unavailable',
+      'The local catalog could not be verified. Check catalog status before retrying.',
+      {},
+      EXIT_CODES.workflowFailed,
+    );
+  const publication = roster?.definitions.find(({ id }) => id === reference.provider);
   const variants =
     publication === undefined
       ? undefined
       : deploymentIndex(publication).byModel.get(reference.model);
   // Only supplement an entirely absent model. A named route, private
-  // declaration or signed channel (even on read failure) owns its namespace.
+  // declaration or a signed withdrawal still owns its namespace.
   if (
-    packaged &&
     (inspected.kind === 'draft_not_found' ||
       (inspected.kind === 'found' && inspected.draft.origin === 'catalog')) &&
     variants === undefined
   ) {
     const extra = supplementalEntry(reference);
-    if (extra !== undefined) {
+    if (
+      extra !== undefined &&
+      (roster?.packaged === true ||
+        roster?.permitsSupplement?.(reference.provider, extra.route, reference.model) === true)
+    ) {
       if (route !== undefined && route !== extra.route) return wrongRoute(ctx, [extra.route]);
       return show(ctx, extra);
     }
   }
   if (
-    roster.catalogProviderIds.has(reference.provider) &&
+    roster?.catalogProviderIds.has(reference.provider) &&
     (inspected.kind === 'draft_not_found' ||
       (inspected.kind === 'found' && inspected.draft.origin !== 'operator'))
   ) {
@@ -271,9 +299,14 @@ export async function modelExplainCommand(
       );
     const found = variants.get(route ?? routes[0] ?? 'default');
     if (found === undefined) return wrongRoute(ctx, routes);
+    const facts =
+      publication !== undefined && isBundledSetup(publication)
+        ? bundledFeatures(reference.provider, found.route ?? 'default', found.id)
+        : undefined;
     return show(ctx, {
       reference,
       route: found.route ?? 'default',
+      ...(facts ? { providerFeatures: facts } : {}),
       toolRoundTrip: roster.hasToolQualification?.(
         catalogDeploymentId(reference.provider, found.route ?? 'default', found.id),
       )
@@ -292,21 +325,12 @@ export async function modelExplainCommand(
     });
   }
 
-  if (inspected.kind === 'draft_not_found')
+  if (inspected.kind !== 'found')
     return refuse(
       ctx,
       inspected.kind,
       'Import this provider before inspecting its declared models.',
     );
-  if (inspected.kind !== 'found')
-    return refuse(
-      ctx,
-      inspected.kind,
-      'The local provider registry could not be read. Inspect its storage and retry.',
-      {},
-      EXIT_CODES.workflowFailed,
-    );
-
   const { draft } = inspected;
   if (containsProviderCredentialText(draft.definition))
     return refuse(

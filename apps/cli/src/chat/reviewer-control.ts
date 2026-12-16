@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { REVIEWER_SYSTEM_PROMPT } from '@relavium/core';
 import {
   isReviewerChecked,
+  isBuiltInLlmProviderId,
   resolveReviewerSettings,
   REVIEWER_PROMPT_VERSION,
   type ReviewerSettings,
@@ -56,7 +57,17 @@ export type ReviewerControlInput = {
     | 'providerEndpointKind'
     | 'operatorHomeDir'
   > &
-    Partial<Pick<BuiltChatSession, 'context'>>;
+    Partial<
+      Pick<
+        BuiltChatSession,
+        | 'context'
+        | 'reviewerConnectionCurrent'
+        | 'reviewerPricingCurrent'
+        | 'boundEffortTiers'
+        | 'boundReasoning'
+        | 'delegatedUsage'
+      >
+    >;
   readonly store: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot' | 'notice'>;
   /** A person can answer a card on this surface. */
   readonly interactive: boolean;
@@ -71,10 +82,31 @@ function startNoticeOf(settings: ReviewerSettings, model: ReviewerModelResult): 
 
 type ReviewerBuilt = ReviewerControlInput['built'];
 
-/** The chat's reviewer settings and the model check of the moment: deterministic over the build, so every surface reads the same answer. */
+// Retain the original account check. Never rebind to a new credential on a status read.
+function liveModel(
+  built: ReviewerBuilt,
+  model: ReviewerModelResult,
+  onPending?: () => void,
+): ReviewerModelResult {
+  if (!model.ok) return model;
+  try {
+    if (built.reviewerPricingCurrent?.() === false) return { ok: false, reason: 'unpriced' };
+    const status = built.reviewerConnectionCurrent?.();
+    if (status === true) return model;
+    if (status === 'pending') {
+      if (!onPending) return { ok: false, reason: 'connection_pending' };
+      onPending();
+      return model;
+    }
+  } catch {
+    // A temporarily inaccessible registry or credential leaves the decision to the operator.
+  }
+  return { ok: false, reason: 'connection_changed' };
+}
 function reviewerModelOf(built: ReviewerBuilt): {
   readonly settings: ReviewerSettings;
   readonly model: ReviewerModelResult;
+  readonly localCheckOnly: boolean;
 } {
   const settings = built.reviewer ?? resolveReviewerSettings(undefined);
   let endpointKind;
@@ -83,16 +115,39 @@ function reviewerModelOf(built: ReviewerBuilt): {
   } catch {
     // An unavailable observation cannot authorize a reviewer request.
   }
+  const deployment = built.context?.modelDeployment;
+  const root = built.delegatedUsage?.rootChatDeployment;
+  const pinned =
+    built.reviewerConnectionCurrent !== undefined &&
+    (deployment === undefined
+      ? isBuiltInLlmProviderId(built.agent.provider)
+      : root !== undefined &&
+        root.provider === built.agent.provider &&
+        root.model === built.agent.model &&
+        root.route === deployment.route &&
+        root.routeKey === deployment.routeKey);
   const model = validateReviewerModel({
     configured: settings.model,
     session: { provider: built.agent.provider, model: built.agent.model },
     endpointKind,
-    reviewedRoute: built.context?.modelDeployment !== undefined,
+    reviewedRoute: deployment !== undefined,
+    ...(pinned
+      ? {
+          boundSession: {
+            efforts: built.boundEffortTiers ?? [],
+            reasoning: built.boundReasoning === true,
+          },
+        }
+      : {}),
     // A host that did not record where the model came from cannot show it was the operator's: the reviewer stays unavailable.
     origin: built.modelOrigin ?? 'repository',
     hasKey: built.providerHasKey ?? ((): boolean => false),
   });
-  return { settings, model };
+  return {
+    settings,
+    model,
+    localCheckOnly: endpointKind !== 'official' || !isBuiltInLlmProviderId(built.agent.provider),
+  };
 }
 
 let promptHash: string | undefined;
@@ -127,8 +182,10 @@ function factsOf(
   settings: ReviewerSettings,
   model: ReviewerModelResult,
   state: ReviewerState,
+  localCheckOnly: boolean,
 ): ReviewerFacts | undefined {
   if (settings.mode === 'off') return undefined;
+  const native = model.ok && model.nonNative !== true;
   return {
     mode: settings.mode,
     modelLabel: model.ok
@@ -140,8 +197,9 @@ function factsOf(
     paused: state.breakerTripped,
     cap: settings.maxCalls,
     capReached: state.capReached(settings.maxCalls),
-    large: model.ok && isLargeReviewerModel(model.model),
-    checked: model.ok && isChecked(model),
+    large: native && isLargeReviewerModel(model.model),
+    checked: native && isChecked(model),
+    localCheckOnly,
     tally: state.tally(),
   };
 }
@@ -154,23 +212,24 @@ export function reviewerFactsOf(
   built: ReviewerBuilt,
   state: ReviewerState,
 ): ReviewerFacts | undefined {
-  const { settings, model } = reviewerModelOf(built);
-  return factsOf(built, settings, model, state);
+  const { settings, model, localCheckOnly } = reviewerModelOf(built);
+  return factsOf(built, settings, liveModel(built, model), state, localCheckOnly);
 }
 
 export function createReviewerControl(input: ReviewerControlInput): ReviewerControl {
   const { built, store } = input;
-  const { settings, model } = reviewerModelOf(built);
+  const { settings, model, localCheckOnly } = reviewerModelOf(built);
   const state = store.reviewerState;
-  const unqualified = !model.ok && model.reason === 'route_unqualified';
+  const currentModel = () => liveModel(built, model);
   const port =
-    settings.mode === 'off' || !input.interactive || unqualified
+    settings.mode === 'off' || !input.interactive || !model.ok || !built.reviewerConnectionCurrent
       ? undefined
       : createReviewerPort(
           {
             settings,
-            model: () => model,
+            model: currentModel,
             session: () => built.session,
+
             state,
             personCanAnswer: () => input.interactive,
             // A message queued behind this turn is the person typing ahead: the words after the card are not yet in the window.
@@ -186,20 +245,33 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
   return {
     settings,
     state,
-    model,
+    get model() {
+      return currentModel();
+    },
     port,
     typedTurn: (sources) => {
       if (settings.mode === 'off') return;
-      // A later switch to an official recipient must not forward the words
+      // The route samples its first credential only after DNS. A previous unsent turn
+      // has no verified recipient, so do not carry its words into this turn.
+      let pending = false;
+      const current = liveModel(built, model, () => {
+        pending = true;
+      });
+      // A later switch to another recipient must not forward the words
       // submitted while this connection was ineligible for review.
       state.beginTurn(
-        unqualified ? [undefined] : sources.map((source) => typedReviewerText(source)),
+        !current.ok
+          ? [undefined]
+          : [
+              ...(pending ? [undefined] : []),
+              ...sources.map((source) => typedReviewerText(source)),
+            ],
       );
       // Said once for the chat, at its first turn: a `/models` reseat builds this control before it adopts the old state, so the notice waits
       // for the first turn, by which time the carried state already says it was heard.
-      if (input.interactive && state.announceStart(unqualified))
-        store.notice(startNoticeOf(settings, model));
+      if (input.interactive && state.announceStart(!current.ok))
+        store.notice(startNoticeOf(settings, current));
     },
-    facts: () => factsOf(built, settings, model, state),
+    facts: () => factsOf(built, settings, currentModel(), state, localCheckOnly),
   };
 }

@@ -772,9 +772,9 @@ ADR-0036 additively).
 
 **Merged 2026-12-13.** [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
 delivered provider and model management and the local MCP lifecycle on `main`.
-MVP-7 adds a controlled [network portion of MVP-A21](mvp-7/network-mcp.md)
-on `development`. [Qualification](mvp-7/results.md#activation-and-handover)
-remains open.
+[PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+delivered the [network portion of MVP-A21](mvp-7/network-mcp.md) on `main`.
+[Production qualification](mvp-7/results.md#what-remains-to-qualify) remains open.
 
 This workstream addressed two gaps in the original CLI, provider and key management
 outside the onboarding wizard and MCP registration through hand-edited `[[mcp_servers]]`
@@ -1000,9 +1000,10 @@ theming architecture.
 
 ### 2.6.M — The first-class toolbelt: breadth + rendering
 
-**MVP-7 · 2026-12-14.** The [integration results](mvp-7/results.md) cover
-the controlled search routes, bounded page reads and live source inspection
-on `development`. Each profile still needs qualification before activation.
+**MVP-7 · 2026-12-15.** [PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+delivered both search routes, bounded page reads and source inspection on
+`main`. The [integration results](mvp-7/results.md) identify the remaining
+production checks for each profile.
 
 **MVP-3 implementation checkpoint (2026-11-12):** its selected filesystem,
 rendering and startup-mode slice is independently accepted on `development`;
@@ -1039,11 +1040,14 @@ sensitive-read floors).
   race between streaming tokens and the overlay. A turn paused on `ask_user` shows
   `Waiting for your input…` in the transcript; a timeout (configurable, default 5min) auto-dismisses
   the overlay with a `timed_out` error the agent can handle.
-- **`web_search` activation** *(controlled implementation in MVP-7)*.
+- **`web_search` activation** *(interactive implementation complete in PR #107)*.
   [ADR-0215](../../decisions/0215-offer-account-free-search-through-one-selected-route.md) selects
-  [one project search choice](mvp-7/search.md). Account-free search uses
-  the gated MCP attachment. The existing built-in targets a separate,
-  optional keyed API. A known URL uses an independently authorized read.
+  [one project search choice](mvp-7/search.md#one-task-with-distinct-execution-paths).
+  Under [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
+  built-in account-free search uses the fixed Exa MCP endpoint on demand
+  without registration. An explicit guided attachment retains its own
+  permissions and Auto grant. A personal Exa API account requires explicit
+  selection. A known URL uses an independently authorized read.
   - The [original GET path](mvp-7/baseline.md#what-can-be-demonstrated-today)
     predates the controlled [typed POST and effect handling](mvp-7/web-execution.md#search-dispatch).
     Standalone and Home chat resolve the selected account for the approved
@@ -1555,7 +1559,10 @@ workstream named in its row and follows that workstream's ADR and security gates
 on 2026-11-08, when MVP-2 was re-planned around the Home
 ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md),
 [MVP-2 plan](#mvp-2-plan--home-first-2026-11-08)).
-MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14. The [evidence protocol](mvp-12/verification.md) covers all five.
+MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14.
+The [2026-12-16 review](mvp-12.md#readiness-on-2026-12-16) adds MVP-A36
+through MVP-A39. The [evidence protocol](mvp-12/verification.md) covers
+all nine. Proposed decisions remain open for the affected work.
 
 | ID | Workstream | Item and acceptance |
 |---|---|---|
@@ -1572,14 +1579,14 @@ MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14. The 
 | MVP-A11 | 2.6.M | **Configurable, finite ceilings.** Tool rounds, correction attempts and the session turn limit are configurable with conservative defaults and stay finite (ADR-0086). *(Refined 2026-11-19 by [ADR-0136](../../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md): on a surface with a person the round limit is a checkpoint that asks to continue (default every 32 rounds, an absolute backstop of 256); where nobody can answer it is a hard stop (default 16); a repository can only lower the limits.)* |
 | MVP-A12 | 2.6.E | **One keymap.** Ctrl+C interrupts the running turn, a second Ctrl+C ends the session, and Ctrl+C at a pending approval rejects it before anything else (keymap ADR, D68; supersedes the 2026-10-19 `/cancel` wording; approval-path sitting). |
 | MVP-A13 | 2.6.M | **`[chat].default_mode`.** The starting mode is configurable (default `ask`), with a one-time hint that Shift+Tab changes it (ADR-0057 amendment, D62). |
-| MVP-A14 | 2.6.M | **Default grant (D62).** The built-in agent gets the read, search and find tools, `write_file` and `edit_file` (hidden in ask/plan, per-call diff approval in accept-edits) and `run_command` under MVP-A15; egress stays opt-in. Lands only after the approval diff; ADR-0057 amendment and security review. *(Updated 2026-11-16 by [ADR-0130](../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md): the edit tools are offered in `ask` with a card on every call; `accept-edits` applies workspace file edits without a card; a repository config layer cannot choose `accept-edits`.)* |
+| MVP-A14 | 2.6.M | **Default grant (D62).** The built-in agent gets the read, search and find tools, `write_file` and `edit_file` (hidden in ask/plan, per-call diff approval in accept-edits) and `run_command` under MVP-A15. [PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15) adds [request-time review and Auto rules for built-in Web tools](../../reference/cli/command-permissions.md#interactive-network-actions). Lands only after the approval diff; ADR-0057 amendment and security review. *(Updated 2026-11-16 by [ADR-0130](../../decisions/0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md): the edit tools are offered in `ask` with a card on every call; `accept-edits` applies workspace file edits without a card; a repository config layer cannot choose `accept-edits`.)* |
 | MVP-A15 | 2.6.G | **`run_command` approval card (D63).** A non-allowlisted command prompts once / for the session / to remember; remembered grants live outside the repository, in an operator-owned append-only file keyed by project root ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md), 2026-11-19); accept-edits keeps prompting for allowlisted commands; headless paths stay fail-closed; `!` uses the same card. New ADR amending ADR-0029(a)/0061/0063, and a security sitting. |
 | MVP-A16 | 2.6.D | **Project instructions.** A project instructions file (`AGENTS.md`) and an environment block enter the system prompt under explicit provenance rules (new ADR; independent of ADR-0060's `{{ctx.*}}`). **Amended 2026-11-29 (D86, D87):** "enter the system prompt" is read as "enter the model-facing context under explicit provenance" — a labelled user-role region, never `system` ([ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md), [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md)); the scope grows to global and project layers, content-hash consent, scoped rules, skills and Notes (MVP-5 U3–U5, [plan](mvp-5.md)). |
 | MVP-A17 | 2.6.E | **Session entry flags.** `relavium chat --model/--provider` and a one-shot prompt mode; headless stays fail-closed; both follow ADR-0110's compatibility rules. **Planned 2026-11-29:** MVP-5 unit 7 ([plan](mvp-5/unit-7-input-and-entry.md)), together with the type-ahead queue ([ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md)). |
 | MVP-A18 | 2.6.B | **A minimal `relavium init`** scaffolds `.relavium/` instead of being a dead command. **Home-first (2026-11-08):** `/init` in the Home shares its core and shows what it will create before writing; the search for a project's `.relavium/` stops treating the global `~/.relavium` as a project folder ([MVP-2 plan](#mvp-2-plan--home-first-2026-11-08), decision 9). |
 | MVP-A19 | 2.6.B | **Starter content.** Two or three starter workflows and agents a new user can run unchanged. |
 | MVP-A20 | 2.6.I | **Complete in PR #106.** Masked `provider set-key` on a TTY. See the [provider checks](mvp-9.md#step-6-guided-setup-and-registration-correction--2026-12-07). |
-| MVP-A21 | 2.6.I | **Partially complete.** PR #106 delivered explicit local stdio tool attachments for the built-in agent under [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) and ADR-0084 consent. MVP-7 exercises [network attachment, execution and withdrawal](mvp-7/results.md) with controlled services. Production access remains closed. |
+| MVP-A21 | 2.6.I | **Implementation complete through PR #107.** PR #106 delivered explicit local stdio tool attachments for the built-in agent under [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) and ADR-0084 consent. PR #107 delivered [network attachment, execution and withdrawal](mvp-7/results.md#activation-and-handover). Production qualification remains open under MVP-9 V6 and V7. |
 | MVP-A22 | 2.6.F | **Upgrade from `0.1.1`.** A populated `0.1.1` home (history.db with migrations 0000–0004, config.toml, keychain entries) upgrades through v0.2.0, with a seeded-then-migrated test. |
 | MVP-A23 | 2.6.F | **Release prerequisites for v0.2.0.** The D59 release ADR and guard change; version and CHANGELOG including the Node ≥22 break; npm token, 2FA, provenance and the `v*` ruleset verified; the publish credential scoped to the release job, either npm trusted publishing (OIDC, no long-lived token) or the `release` deployment environment with a `v*`-tag deployment policy and a required reviewer holding `NPM_TOKEN`, with the repository-level secret deleted (PR #96 review, 2026-11-04; chosen in the D59 release ADR); the interactive Home and chat checked on a real Windows terminal; a manual three-provider end-to-end turn; first-read docs (README, npm README, tutorials, runbooks) describing what ships. |
 | MVP-A24 | 2.6.G | **Actionable Continue rows (first slice of the actionable strip).** At an empty Home prompt, Down moves focus into the recent sessions; Up and Down move, Enter resumes, Esc returns to the prompt. Run and gate rows stay display-only until the hub milestone. A row from another directory shows that directory and, on Enter, how to open it there. The focused row and the keyless row always stay on screen at 80×24, until MVP-3's row budget replaces this rule. Keyboard-first, inline parity ([ADR-0122](../../decisions/0122-the-home-is-the-interactive-product.md) §4). |
@@ -1594,6 +1601,10 @@ MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14. The 
 | MVP-A33 | 2.6.E/G/J/K | [Discovery](mvp-12/entry-and-discovery.md) and [decisions](mvp-12/reviews-and-questions.md). Run the local sample, read earlier context and complete an eligible parked input. |
 | MVP-A34 | 2.6.I/L/Q | [Access](mvp-12/access.md), [MCP](mvp-12/mcp.md) and [management](mvp-12/management.md). Configure from Settings, inspect access, browse checked tools offline and verify withdrawal. |
 | MVP-A35 | 2.6.G/H | [Human output](mvp-12/scripting.md). Read the outcome and next action on a plain terminal. Preserve machine output and the paused compatibility boundaries. |
+| MVP-A36 | 2.6.I/M | [Tool choice](mvp-12/tool-choice.md). Prefer an eligible direct command for equivalent work, preserve explicit user choices and prevent duplicate effects after refusal or uncertainty. Q11. |
+| MVP-A37 | 2.6.N/O | [Activity](mvp-12/delegation.md#counting-workers) and [worker models](mvp-12/worker-choice.md). Reconcile counts, return with Up and prove the actual authorized recipient and effort. Q12–13. |
+| MVP-A38 | 2.6.E/G | [Chat history](mvp-12/chat-history.md). Reach older chats by arrow, remove only reviewed chats and restore one without affecting workflow runs. Q14–15. |
+| MVP-A39 | 2.6.N/Q | [Usage and budgets](mvp-12/usage-and-budgets.md). Display tokens without a price, qualify estimates and prove independent limit checks across restart. Q16–17. |
 
 **Done:** MVP-A1, MVP-A2, MVP-A3, MVP-A4 and MVP-A7 shipped with MVP-1, accepted 2026-11-06 and on `main` since
 PR #97 (merged 2026-11-07); the acceptance record is [current.md](../current.md#next-work--the-cli-mvp) item 1.

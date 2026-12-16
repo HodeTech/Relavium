@@ -225,7 +225,7 @@ setup. A successful uncapped attempt can still have an unknown charge.
 | Account lists a new ID | Show it in account details with its source. Keep managed selection tied to the admitted roster. Offer a reviewed manual definition where permitted. Keep current legacy CLI eligibility behind an explicit compatibility path until a migration ruling. |
 | Listing omits an ID | Require [proven coverage](provider-model-journeys.md#account-evidence-and-refresh-order) for the current binding before inferring absence. Preserve manual entries, narrow legacy exceptions and the last admissible evidence after a failed refresh. |
 | Evidence changes mid-turn | Invalidate a withdrawn deployment or changed authority before the next send. For an existing stream retain its owner and settlement. A cosmetic edit only invalidates display. A narrower limit forces remeasurement. Changed evidence cannot silently reroute a request. Only a separately authorized fallback can advance before output is committed and when the failure policy permits it. |
-| Tools and reasoning | Evaluate the combination on each protocol. Distinguish provider default from explicitly mapped `off`. Required tools need a qualified round trip. Offer explicit text-only use when allowed, before opening tool hosts. Show a reason for any fallback-specific adaptation. |
+| Tools and reasoning | Evaluate the combination on each protocol. Distinguish provider default from explicitly mapped `off`. Distinguish recorded round trips from [interactive use](../../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md). Offer explicit text-only use when allowed, before opening tool hosts. Show a reason for any fallback-specific adaptation. |
 | Limits and compaction | Display declared, enforced and authoritative context separately. Keep [ADR-0099](../../../decisions/0099-compaction-has-an-idle-budget-outcome-and-an-unknown-window-policy.md) until exact evidence and an accepted decision permit a new class. Check every attemptable fallback. Retain bounded manual behavior for unknown windows. |
 | Chat, draft, worker and reviewer | Use one evaluator with different operation requirements. Preserve [draft isolation](../../../decisions/0209-chat-drafting-can-use-a-qualified-catalog-connection.md), [reviewer scope](../../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) and [worker budgets](../../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md). A chat success grants no other role. |
 | Money | [ADR-0208](../../../decisions/0208-provider-account-limits-govern-uncapped-byok.md) allows otherwise authorized uncapped BYOK with unverified costs. Strict or capped work needs enforceable evidence in the right unit. Keep the [basis and settlement rules](../../../reference/shared-core/provider-and-model-resolution.md#budget-and-billing-admission) for retries, media, nested work and resume. |
@@ -308,9 +308,8 @@ Cross-package work splits into package-scoped changes, in dependency order.
 - **P1** covers the fast local view and correct dispatch in parallel,
   followed by the first qualified official route (4–6).
 - **P2** completes the remaining families, catalog changeover and retirement
-  (7–9). These are required for close-out. Start production ownership and
-  trial preparation early because the four-week operating trial sets a
-  lower bound on qualification time.
+  (7–9). Qualify the signed channel independently of MVP-9 completion
+  under [ADR-0227](../../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
 
 ```mermaid
 flowchart LR

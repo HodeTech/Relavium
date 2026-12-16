@@ -10,6 +10,65 @@ start with [standard build validation](#standard-build-and-on-demand-research)
 and [optional Web limits](#optional-web-limits). Empty profile tables, private
 trials and Auto versions before 6 are historical.
 
+## PR #107 merge checkpoint (2026-12-15)
+
+[PR #107](https://github.com/HodeTech/Relavium/pull/107) merged `development`
+into `main` at 11:49:54 UTC. The [merge commit](https://github.com/HodeTech/Relavium/commit/859cc1df51f6ac3918d8611643311c3ab650eaa7)
+`859cc1df5` joins `7d0c44f0e` (PR #106) and `f8b6bb29c` (PR head).
+Both the head and the merge have tree `f927e7ace`. The PR covered 259
+commits and 466 files. **MVP-7 implementation is complete.** The merge includes the
+review corrections. [Production qualification](qualification.md#exit-checklist)
+and publication remain open.
+
+### Completed in PR #107
+
+- [x] Deliver G30 rows 13a–13c, operator HTTP policy, request review and
+  withdrawal in Home and standalone chat. See the [permission rules](../../../reference/cli/command-permissions.md#interactive-network-actions).
+- [x] Deliver account-free Exa MCP, optional personal Exa API search,
+  bounded page reads, source inspection and [optional limits](../../../reference/cli/settings.md#web-limits).
+  Both limits default to Off. Routine public research uses Auto acceptance
+  version 6. Higher-risk requests can require a one-time decision.
+- [x] Complete the network part of MVP-A21. Attachment, discovery, separate
+  Auto grants, dispatch and withdrawal join the local MCP lifecycle from
+  PR #106. Return the [integrated evidence](results.md#activation-and-handover)
+  to MVP-9 V6 and V7.
+- [x] Resolve the verified [review findings](pr-107-corrections.md) and
+  verify the installed package. The PR also delivered website and deployment
+  tooling changes and the [MVP-12 plan](../mvp-12.md).
+
+### Verification by revision
+
+| Revision | Evidence |
+|---|---|
+| `f8b6bb29c` | [CI](https://github.com/HodeTech/Relavium/actions/runs/49520664248) passed all 30 jobs on attempt two, including eight native profiles, four installed CLI consumers and source map controls. [Website validation](https://github.com/HodeTech/Relavium/actions/runs/49520669105) passed three jobs on attempt three and skipped publication. GitHub could not assign macOS arm64 runners on earlier attempts. |
+| `61cd45143` | [Full Node 22](https://github.com/HodeTech/Relavium/actions/runs/49519438460) passed all four shards. [Confinement](https://github.com/HodeTech/Relavium/actions/runs/49519444706) passed six jobs after runner retries. The [only subsequent change](https://github.com/HodeTech/Relavium/compare/61cd45143...f8b6bb29c) was one line in the website browser test. |
+| `859cc1df5` | The [SonarCloud gate](https://github.com/HodeTech/Relavium/runs/152509184467) passed. The [post-merge CI run](https://github.com/HodeTech/Relavium/actions/runs/49533270107) tracks this revision separately from the PR checks above. |
+
+On macOS arm64 the workspace passed 47,468 tests with 96 skips and the
+tools suite passed 1,225 tests during the `352d839ee` verification. The
+[remaining changes](https://github.com/HodeTech/Relavium/compare/352d839ee...f8b6bb29c)
+left CLI and package sources unchanged. A local installation of the GitHub
+tarball built at `f8b6bb29c` verified all 385 files, bootstrap, the installed
+command and ten smoke cases.
+The [SonarCloud check](https://github.com/HodeTech/Relavium/runs/152462750926)
+passed at the PR head with 319 maintainability findings, zero reported
+bugs and zero reported vulnerabilities. This analysis covers the PR.
+Existing dependency alerts and the [earlier provider label timeout](../../deferred-tasks.md#pr-107-provider-label-timeout)
+remain separate follow-ups.
+
+### Remaining work after PR #107
+
+1. The [MVP-9 packaged handover](../mvp-9/handover-2026-12-15.md)
+   is complete on `development`. Continue [Web qualification](results.md#what-remains-to-qualify).
+   Repeat the fixed search trials for each route and language. Preserve
+   the existing quality thresholds and the separate production gates.
+2. Collect the [MVP-12 baseline](../mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
+   independently. Follow [D106](../../current.md#next-work--the-cli-mvp)
+   for implementation and MVP-10 release work. The published CLI remains
+   `0.1.1`.
+3. Before the next website deployment, [upgrade the receiver and both Caddy configurations together](../../../runbooks/deploy-website-to-hetzner.md#upgrade-an-existing-host-to-staged-previews).
+   The merge did not deploy the site or publish an npm package.
+
 ## Independent search assessment · 2026-12-14
 
 The [account-free follow-up](../../../analysis/account-free-search-2026-12-14.md) checked the public Exa and Parallel tool lists against the existing admission code and sampled two public technical lookups through Tavily. These are external observations. No backup pair met the product criteria. The assessment adds no recipient, adapter, permission, live activation or claim of passing ordered integration tests. Preserve ADR-0215. [MVP-12](../mvp-12/search-continuity.md) owns the display and conditional test plan. Keep this finding independent of the ongoing Web implementation.

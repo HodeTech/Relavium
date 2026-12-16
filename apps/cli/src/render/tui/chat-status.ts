@@ -19,6 +19,7 @@ export function chatStatusLine(
   state: SessionViewState,
   facts: {
     readonly mode: ChatMode;
+    readonly effortTiers?: readonly ReasoningEffort[] | undefined;
     readonly reasoningEffort?: ReasoningEffort | undefined;
     readonly provider?: string | undefined;
   },
@@ -36,7 +37,7 @@ export function chatStatusLine(
       effort:
         facts.reasoningEffort === undefined
           ? undefined
-          : effortRowLabel(model, facts.reasoningEffort).label,
+          : effortRowLabel(model, facts.reasoningEffort, facts.effortTiers).label,
       turns: state.turnCount,
       cost: chatCostForms(state),
       contextPercent: context,

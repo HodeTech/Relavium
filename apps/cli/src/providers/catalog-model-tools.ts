@@ -4,6 +4,8 @@ import {
   type ProviderDefinitionV1,
 } from '@relavium/shared/provider-definition';
 
+import { bundledFeatures } from '../engine/signed-catalog/setup-proposals.js';
+import { packagedChat, permitsCatalogDeployment } from './catalog-model-qualification.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import { prepareProviderRouteReview } from './route-preview.js';
 
@@ -18,9 +20,21 @@ export function catalogModelTools(
   route: string,
   now: number,
   roundTripVerified: boolean,
+  interactive = false,
 ): boolean | undefined {
   if (declared?.capabilities?.tools === false || model?.capabilities?.tools === false) return false;
   if (published === undefined) return declared?.capabilities?.tools;
+  if (
+    packagedChat(published) &&
+    model &&
+    bundledFeatures(published.id, route, model.id)?.tools === 'unsupported'
+  )
+    return false;
+  const attempt =
+    interactive &&
+    packagedChat(published) &&
+    model !== undefined &&
+    permitsCatalogDeployment(published, saved, route, model.id, now, true);
   if (
     model?.kind !== 'chat' ||
     declared?.kind !== 'chat' ||
@@ -28,10 +42,11 @@ export function catalogModelTools(
     declared.id !== model.id ||
     (declared.route ?? 'default') !== route ||
     (model.route ?? 'default') !== route ||
-    model.capabilities?.tools !== true ||
-    !roundTripVerified ||
-    model.capabilities.streaming !== true ||
-    declared.capabilities?.streaming !== true ||
+    (!attempt &&
+      (model.capabilities?.tools !== true ||
+        !roundTripVerified ||
+        model.capabilities.streaming !== true ||
+        declared.capabilities?.streaming !== true)) ||
     isProviderModelRetired(model, now)
   )
     return undefined;

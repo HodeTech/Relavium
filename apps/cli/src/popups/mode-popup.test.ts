@@ -1014,3 +1014,16 @@ it.each(['alt', 'inline'] as const)(
     expect(screen).toContain('Esc close');
   },
 );
+
+it('discloses prospective Auto approvals on the Home before starting a chat', () => {
+  const r = settingsRig();
+  const fake = fakeModeMember({ scope: 'home', startup: 'auto' });
+  expect(r.open({ mode: { ...fake.member, reviewerOn: () => true } }, 'mode', 'home').opened).toBe(
+    true,
+  );
+  r.settle();
+  const frame = r.host.getSnapshot().frame;
+  if (!frame) throw new Error('Missing Home mode list');
+  const view = popupBoxOf(frame, { renderer: 'alt', color: false, size: { cols: 100, rows: 30 } });
+  expect(view.rows.join(' ')).toContain('the reviewer may approve some stops');
+});

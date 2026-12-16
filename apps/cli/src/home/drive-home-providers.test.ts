@@ -11,7 +11,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
-import { createClient, createProviderStore, createSessionStore, runMigrations } from '@relavium/db';
+import { createClient, createProviderStore, runMigrations } from '@relavium/db';
+import { openSessionStore } from '../history/session-open.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CliError } from '../process/cli-error.js';
 import { KNOWN_PROVIDERS } from '../engine/providers.js';
@@ -123,8 +124,10 @@ function setup(
       `[chat]\ndefault_model = "${projectModel}"\n`,
     );
   }
-  const db = createClient(':memory:');
-  runMigrations(db.db);
+  // Signed catalog approval reopens history.db to verify the same registry.
+  const homeDir = mkdtempSync(join(tmpdir(), 'relavium-operator-'));
+  paths.push(homeDir);
+  const db = openSessionStore(homeDir);
   if (custom)
     createProviderStore(db.db, { uuid: () => 'custom-id', now: () => 1 }).upsert({
       name: 'openai',
@@ -157,7 +160,7 @@ function setup(
   const exited = new Promise<void>((resolve) => {
     rendererExit = resolve;
   });
-  const close = vi.fn(() => db.sqlite.close());
+  const close = vi.fn(db.close);
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -182,9 +185,10 @@ function setup(
       },
       delete: (account) => storedKeys.delete(account),
     },
+    homeDir,
     openSessionStore: (_home, captureClose) => {
       captureClose?.(close);
-      return { store: createSessionStore(db.db), db: db.db, close };
+      return { ...db, close };
     },
     render: (captured) => {
       props = captured;
@@ -365,7 +369,7 @@ describe('driveHome native provider setup', () => {
       route: 'authoring',
       description: 'preserves the invocation-only model in both authoring templates',
     },
-  ] as const)('$description', async ({ route }) => {
+  ] as const)('$route · $description', async ({ route }) => {
     const f = setup(false, false, undefined, true);
     const p = await f.ready();
     const ui = p.nativePrompt;
@@ -483,9 +487,16 @@ describe('driveHome native provider setup', () => {
         await settleModelsForm(popups); // the form is a frame of its own, with its own settle
         popups.input('', { return: true });
         expect(popups.getSnapshot().open).toBe(false);
-        await vi.waitFor(() => expect(readFileSync(f.path, 'utf8')).toContain(chosen), {
-          timeout: STEP_WAIT_MS,
-        });
+        // The file can be visible before Home finishes re-reading the effective
+        // preference and releases the input gate. A save with unconfirmed
+        // directory sync has a different notification without the model name.
+        await vi.waitFor(
+          () => {
+            expect(readFileSync(f.path, 'utf8')).toContain(chosen);
+            expect(p.controller.getSnapshot().submitBusy).toBe(false);
+          },
+          { timeout: STEP_WAIT_MS },
+        );
       } else {
         // The old source is gone: this is a new first-usable-source setup,
         // rather than key maintenance that must preserve the current model.
@@ -511,15 +522,27 @@ describe('driveHome native provider setup', () => {
       const { state } = currentStep(frame);
       expect(visibleRows(state)[state.selected]?.label).toBe(chosen);
       reopened.input('', { escape: true });
+      expect(reopened.getSnapshot().open).toBe(false);
       for (const char of 'next chat') p.controller.handleKey(char, {});
       p.controller.handleKey('', { return: true });
       await vi.waitFor(() => expect(f.built).toHaveLength(1), { timeout: STEP_WAIT_MS });
       expect(f.built[0]?.model).toBe(chosen);
-      await vi.waitFor(() => expect(p.controller.getSnapshot().mode).toBe('home'), {
+      await vi.waitFor(
+        () => {
+          const home = p.controller.getSnapshot();
+          expect(home.mode).toBe('home');
+          expect(home.submitBusy).toBe(false);
+        },
+        { timeout: STEP_WAIT_MS },
+      );
+    } finally {
+      // A single Escape can leave a filtered list or a nested form open.
+      // Release both input owners before sending the Home shutdown keys.
+      p.popups?.closeAll('interrupt');
+      if (ui.getSnapshot().active) ui.input('c', { ...key, ctrl: true });
+      await vi.waitFor(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false), {
         timeout: STEP_WAIT_MS,
       });
-    } finally {
-      ui.input('', { ...key, escape: true });
       p.controller.handleKey('', { escape: true });
       p.controller.handleKey('', { escape: true });
       await f.end(p);

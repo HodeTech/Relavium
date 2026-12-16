@@ -1,6 +1,6 @@
 # MVP-7 integrated results
 
-**2026-12-15 · implemented for maintainer validation on `development` · production qualification and release evidence remain open.** The
+**2026-12-15 · Implementation complete on `main` through [PR #107](implementation-log.md#pr-107-merge-checkpoint-2026-12-15). Production qualification and release evidence remain open.** The
 [phase plan](../mvp-7.md), [qualification protocol](qualification.md)
 and [implementation history](implementation-log.md) separate the decision,
 the code and the evidence. The comparison starts at the pre-Web integration
@@ -698,20 +698,23 @@ corrections or qualify any production profile.
 
 ## Review handoff
 
+To repeat the review, use the fixed PR head below. For the delivered
+scope and checks, see the [merge checkpoint](implementation-log.md#pr-107-merge-checkpoint-2026-12-15).
+
 ```text
-Ask relavium-reviewer to review a7595b0a5..development for MVP-7 in Relavium.
+Ask relavium-reviewer to review a7595b0a5..f8b6bb29c for MVP-7 in Relavium.
 Read AGENTS.md, CLAUDE.md, ADRs 0112, 0174, 0193 and 0215–0219,
 the phase plan, results and implementation log. Set aside the MVP-12
 planning portions of 915823aab. Keep its search assessment in scope.
 Check the Home import boundary, installed table, SDK receive limit,
 two-process tests and tools/web-qualification against the protocol.
-For the current activation review 8e9fcbbcb..development with ADR-0224.
-For the limit correction review 6595c4919..development with ADR-0225.
+For the current activation review 8e9fcbbcb..f8b6bb29c with ADR-0224.
+For the limit correction review 6595c4919..f8b6bb29c with ADR-0225.
 Check batched and later overages, call pairing, recipient changes,
 service failures, withdrawal, live labels and the correction budget.
 Check public reads, anonymous discovery only after admission, previously
 restricted choices and the real account boundary.
-For optional Web limits review 3488883b9..development with ADR-0226.
+For optional Web limits review 3488883b9..f8b6bb29c with ADR-0226.
 Check Auto v6, earlier paid accounts, queue grouping, new and resumed
 chats, limit removal, operator-only storage and both settings readouts.
 Compare the model offer, once-only cards and paid versus free labels.

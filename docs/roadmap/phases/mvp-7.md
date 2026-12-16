@@ -1,6 +1,6 @@
 # MVP-7 — Web search, page reading and network MCP in chat
 
-> **2026-12-15 · Implemented for maintainer validation on `development`. Production qualification and release evidence remain open.** [Try it](mvp-7/qualification.md#try-the-standard-build) · [Production evidence](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
+> **2026-12-15 · Implementation complete on `main` through [PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15). Production qualification remains open.** [Try it](mvp-7/qualification.md#try-the-standard-build) · [Production evidence](mvp-7/results.md) · [Implementation log](mvp-7/implementation-log.md)
 
 [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md)
 amends the earlier setup journeys. Built-in interactive chat offers public
@@ -25,7 +25,9 @@ a stale connection and a second terminal withdrawing access. A clean install mak
 ## Selected search experience
 
 [ADR-0215](../../decisions/0215-offer-account-free-search-through-one-selected-route.md) selects **Search the web**
-as one project choice. Lead with **Without an account** through Exa MCP.
+as one project choice. Under [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md),
+**Without an account** uses the fixed Exa MCP endpoint on demand without
+server registration. An existing guided attachment keeps its own permissions.
 Use **With my search key** only by explicit selection through the Exa
 Search API. Keep **Read a page** independent. Key detection, quota exhaustion and model changes never select a paid account.
 
@@ -87,9 +89,8 @@ Provider management and local MCP moved ahead of Web. The
 [product sequence](../current.md#next-work--the-cli-mvp) still requires
 network qualification before MVP-9 completion. [MVP-12](mvp-12.md) follows that handover and precedes MVP-10 release work.
 [PR #106 merged](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13)
-on 2026-12-13. Start [unit 0](#delivery-order) from `7d0c44f0e` or its
-equivalent `development` tree at `b9cd41a5f`. Recheck later changes against
-this baseline. ADR-0215 and ADR-0216 were Accepted at the merge.
+on 2026-12-13. The [unit 0](#delivery-order) baseline was `7d0c44f0e` and its
+equivalent `development` tree at `b9cd41a5f`. ADR-0215 and ADR-0216 were Accepted at the merge.
 No Web capability was enabled by PR #106.
 
 | Existing obligation | MVP-7 deliverable | Limit |
@@ -225,6 +226,9 @@ model catalog publication or npm release. A user can still invoke an independent
 authorized command or use an authored server. “Web off” must never imply
 complete network isolation.
 
+- [x] Deliver the interactive implementation, integrated tests and review
+  corrections in [PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15).
+  The remaining unchecked items below govern production qualification.
 - [x] Controlled Ask and Auto turns can use [existing results](mvp-7/results.md#standard-build-validation)
   even if the model asks for more searches than the turn allows.
 - [ ] The [G30](mvp-7/web-execution.md#g30-and-the-invocation-lifetime),

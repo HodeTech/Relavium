@@ -4,6 +4,11 @@
 
 **Success means a person can answer “Which tools did this server offer, which did I allow here, and which can run without asking?”** They can do this after a test, again after reopening, and after disabling or removing access. They can see the difference between a server with no tools and one that has never been checked.
 
+Share the [3G command preference](tool-choice.md) fixtures with this
+unit. Registering a server never forces its use. Opening a tool browser
+must start neither the program nor an equivalent command. Test the
+operator's explicit server choice and withdrawal with both options present.
+
 ## 8.1 Evidence and first page
 
 The current [manager](../../../../apps/cli/src/popups/mcp-management-session.ts) can add, edit, test, provision, attach, withdraw and remove. The check result and connection report show a count. The [attachment editor](../../../../apps/cli/src/popups/mcp-attachment-editor.ts) can show live names during a grant. [Saved attachments](../../../../apps/cli/src/mcp/attachment-records.ts) contain selected identities. The [discovery cache](../../../../apps/cli/src/mcp/discovery-cache.ts) keeps digests for a complete check. None alone is a browsable record of the last complete list. Never reverse a digest, infer discovery from approved tools or require a fresh connection just to inspect.

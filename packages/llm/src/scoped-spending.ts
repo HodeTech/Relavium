@@ -1,5 +1,8 @@
-import type { UsageInvocation } from '@relavium/shared';
-import type { ProviderCreditCap } from '@relavium/shared/provider-definition';
+import type { SCOPED_REFUSAL_NOTICE, UsageInvocation } from '@relavium/shared';
+import type {
+  ProviderCreditCap,
+  ReviewedModelDeployment,
+} from '@relavium/shared/provider-definition';
 
 import {
   chatDispatchObserver,
@@ -45,6 +48,12 @@ export interface ScopedSpendOwner {
   readonly inlineSessionId?: string;
   readonly runStartedAt?: number;
   readonly sessionTurn?: number;
+  /** An agent session turn and its tool continuations. Absent on auxiliary producers. */
+  readonly chatTurn?: true;
+  /** One isolated, tool-free reviewer request on the root chat deployment (ADR-0230). */
+  readonly reviewer?: true;
+  /** Root selection and process-local connection identity for a delegated turn or review. */
+  readonly rootChatDeployment?: Readonly<ReviewedModelDeployment & { connectionId: string }>;
   readonly sessionUsdMaximum?: number;
   readonly requiresVerifiedPricing?: true;
   readonly creditCaps?: readonly ProviderCreditCap[];
@@ -78,7 +87,7 @@ export interface ScopedAttempt {
   refusalStatus?: ScopedRefusalStatus;
 }
 
-type ScopedRefusalStatus = 401 | 402 | 403 | 404;
+type ScopedRefusalStatus = keyof typeof SCOPED_REFUSAL_NOTICE;
 
 type Preparation = (
   request: LlmRequest,
@@ -111,7 +120,19 @@ function providerRefusalStatus(error: LlmError | undefined): ScopedRefusalStatus
   if (error === undefined) return undefined;
   try {
     const status: unknown = Object.getOwnPropertyDescriptor(error, 'status')?.value;
-    if (status === 401 || status === 402 || status === 403 || status === 404) return status;
+    if (status === 400 && Object.getOwnPropertyDescriptor(error, 'code')?.value === 'invalid_key')
+      return 'invalid_key';
+    if (
+      status === 400 ||
+      status === 401 ||
+      status === 402 ||
+      status === 403 ||
+      status === 404 ||
+      status === 409 ||
+      status === 413 ||
+      status === 422
+    )
+      return status;
   } catch {
     // The diagnostic is ancillary. A hostile status descriptor has no effect on settlement.
   }

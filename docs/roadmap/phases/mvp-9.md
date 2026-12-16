@@ -1,18 +1,28 @@
 # MVP-9 — Provider, model and MCP management
 
-- **Status**: Steps 1–6 and the four provider and model implementation steps merged into `main` in [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) on 2026-12-13 (`7d0c44f0e`). MVP-9 remains open for qualification and handover.
+- **Status**: Steps 1–6 and the four provider and model implementation steps merged into `main` in [PR #106](mvp-9/implementation-log.md#pr-106-merge-checkpoint-2026-12-13) on 2026-12-13 (`7d0c44f0e`). The [packaged scope and local handover](mvp-9/handover-2026-12-15.md) are complete on `development` as of 2026-12-15. The browser and [manual signed setup](mvp-9/handover-2026-12-15.md#publication) are live. Review and platform CI for these changes remain pending.
 - **Workstreams**: [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home), [2.6.Q](phase-2.6-conversational-authoring.md#phase-2-6-q).
 - **Related**: [Current state](../current.md#next-work--the-cli-mvp), [Home as the CLI](../../decisions/0122-the-home-is-the-interactive-product.md), [MVP-11](mvp-11.md), [release decision](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).
 
 The [provider and model target design](mvp-9/provider-model-redesign.md)
-of 2026-12-12 covers the remaining routing and catalog work across V1–V7.
+of 2026-12-12 covers routing and catalog work across V1–V7.
 Revision 2 records the [disposition of all 16 review findings](mvp-9/provider-model-redesign.md#review-disposition).
 The [review checkpoint](#provider-and-model-design-review-2026-12-12)
 separates the original evidence from implementation and release gates.
 The [review corrections](mvp-9/pr-106-corrections.md) and [rollout register](mvp-9/implementation-log.md#rollout-register)
-distinguish merged behavior from test-only paths. Track the [six publication holds](mvp-9/qualification-2026-12-13.md#publisher-comparison),
-[remaining evidence](mvp-9/qualification-2026-12-13.md#remaining-evidence-to-collect)
-and [network MCP dependency](mvp-7/network-mcp.md) before closing V7.
+distinguish merged behavior from test-only paths. The [December 13 comparison](mvp-9/qualification-2026-12-13.md#publisher-comparison)
+recorded six holds. Three remain for [full seed migration](mvp-9/handover-2026-12-15.md#publication).
+Keep [network MCP qualification](mvp-7/results.md#what-remains-to-qualify)
+under the corresponding production gate.
+
+**2026-12-15 · Maintainer decision.** [ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md)
+sets the current acceptance scope. Use public provider evidence, the
+reviewed packaged catalog and local integration and recovery checks.
+Post-release feedback is voluntary. Paid inference, a fixed participant
+count, production signing, recovery-seed custody and a four-week trial are
+outside the MVP-9 exit criteria. Retain the signed-channel requirements
+before any change of price authority or automatic distribution. Earlier
+checkpoints below record their original scope.
 
 ## Outcome
 
@@ -24,7 +34,7 @@ in the Relavium Catalog reaches compatible clients through a catalog publication
 
 The maintainer's scope direction brings the **complete provider and model
 management lifecycle into MVP-9**. MVP-9 owns its design, implementation,
-qualified production catalog, migrations, user evidence and operator handover.
+public directory, packaged catalog, migrations, local evidence and operator handover.
 MVP-10 still owns the publication of the CLI binary. The original MCP scope and
 its acceptance stay in 2.6.I. This plan owns the provider and model acceptance
 and the integration with MCP on the shared Home.
@@ -1067,7 +1077,8 @@ boundaries above.
 | **V4. Catalog publisher and verifier** | Canonical schema → separate catalog repo → import current model set with provenance → CI classifies changes → staging and static distribution. Shared catalog verification, atomic install, last known good, seed, key rotation/expiry, import/export and a signed corrective publication. | Schema decisions start the publisher track during V1–V3. V1 and V2 for consuming the artifact. Test parity, loss/recovery of one root, authorization of signing, revocation, expiry, restart during install and regional/host measurement. |
 | **V5. Pricing and run provenance** | Asymmetric catalog pricing, provider-specific credits, limit/uncertainty states, exact route quote and accepted basis, resume/reviewer/fallback integration, migrations and pricing UX operations. Drive the existing spent/reserved/uncertain accounting paths. | V1–V4. Matrices for strict and non-strict, missing meters, different units, rejected/discounted price changes, planned increases, time, replay, reservations and in-flight generations. Independent money-path review. |
 | **V6. Complete Home and shell** | First run, provider browser and forms, model search, aliases/defaults/reseat/favorites, catalog management, actionable diagnostics, headless/CI and org policies. Integrate Phase 2.6.I MCP through its normal entry points without multiplying secret input paths. | V2–V5 and [MVP-11 surface language](../../reference/cli/surface-language.md). Usability, accessibility and latency evidence from real terminal and scripted entry points. One integrated Home acceptance includes the original MCP scenario. |
-| **V7. Production and handover** | Operate the curated stable catalog for the built-in four and qualified additional providers. Publish seed and compatibility evidence, rehearse incidents, close old metadata-refresh routing and sync the canonical references. Verify publication commitments and document qualified/restricted providers. | V4–V6. Recorded operating trial, recovery and permission reviews, no externally blocked required gate represented as passed. MVP-9 exits before MVP-10's release check. |
+| **V7. Packaged catalog and handover** | Verify the public projection, packaged setup, compatibility, permissions and recovery using public reads and fixtures. Record supported providers and limitations. | V4–V6. See [ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md). Signed channel operations are a separate release decision. |
+
 
 Package boundary order is V1's order across all units. V4's publisher preparation
 can proceed in parallel with local experiments, with one accepted schema as the
@@ -1158,7 +1169,9 @@ settlement. Exercise the workflow resume and
 prior and newly admitted generations. Compare observed requests and
 accounting against an independent fixture ledger.
 
-**V6 · Complete the daily workflow.** Use the
+#### V6 · Complete the daily workflow
+
+Use the
 [command manifest](../../../apps/cli/src/commands/descriptors.ts),
 [chat model entry](../../../apps/cli/src/commands/chat-entry-model.ts)
 and [models popup controller](../../../apps/cli/src/popups/models-session.ts).
@@ -1170,18 +1183,17 @@ In the same Home acceptance, add and test an MCP server, attach it to the
 default agent, exercise its permission and credential paths, then edit
 and remove it under [2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home).
 
-**V7 · Hand over the stable system.** Run the operator procedures using
-the seeded checkout and candidate public artifacts. Compare every migrated
-official model, route, effective rate and exception with the check-in
-baseline. Show downgrade behavior for an unsupported schema, certify
-the oldest compatible update path and retain affected immutable artifacts.
-Run the stable signing, key-rotation, corrective-publication and offline
-restore rehearsals. Capture the owner, measured operating load, source
-qualification and open restrictions before marking the milestone complete.
+#### V7 · Hand over the packaged catalog
+
+Compare packaged routes, capabilities and the price floor with reviewed
+source data. Exercise upgrades, unsupported schemas, refresh and offline
+recovery using fixtures. Record any limits on the evidence. Stable signing,
+key rotation, corrective publication and operational trials belong to
+[signed activation](../../reference/shared-core/signed-model-catalog.md).
 
 ## Decisions and release gates
 
-The [MVP-7 network work](mvp-7/network-mcp.md) covers MVP-A21
+[PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15) delivered the [MVP-7 network work](mvp-7/network-mcp.md) for MVP-A21
 attachment, execution, withdrawal and [Auto execution without prompts](mvp-7/qualification.md#auto-interruption-test).
 The [controlled results](mvp-7/results.md#activation-and-handover)
 return to V6 and V7. The [D90 decision](../../decisions/0217-bind-chat-network-access-to-the-reviewed-request.md)
@@ -1194,13 +1206,13 @@ existing behavior until the corresponding cutover is qualified.
 | Decision | Disposition and gate |
 |---|---|
 | Identity, route authorization, protocol breadth and local access | [ADR-0186](../../decisions/0186-provider-identities-resolve-to-approved-routes.md). Accepted 2026-12-06. Qualify the provider registry, route authorization and migration before runtime cutover. Header custody remains subject to ADR-0108. |
-| Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accepted 2026-12-06. The ADR records refresh, the offline floor, operator authority and partial supersession. Verify trust, install and egress requirements before V4 changes catalog authority. Production origin, custody and live publisher qualification are V7 gates. |
+| Public catalog, trust and operating posture | [ADR-0187](../../decisions/0187-model-catalog-is-independently-published-and-verified.md). Accepted 2026-12-06. The ADR records refresh, the offline floor, operator authority and partial supersession. Verify trust, install and egress requirements before V4 changes catalog authority. Production origin, custody and live publisher qualification govern signed activation. |
 | Effective price, unknown cost and run pins | [ADR-0188](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md). Accepted 2026-12-06. Prove unknown-price and credit-cap behavior, safe repricing, and historical provenance before the money cutover. |
 | MCP management and built-in network access | [ADR-0193](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md) was accepted on 2026-12-07 and owns the management and typed config writer for [Phase 2.6.I](phase-2.6-conversational-authoring.md#26i--provider--mcp-management-from-the-home). The scoped attachment and separate unattended decision are the conditional floor. The [MVP-7/D90 checks](../current.md#wave-gating-decisions) govern production. [ADR-0224](../../decisions/0224-review-built-in-web-requests-at-use.md) permits scoped network MCP validation in the standard interactive development build. |
 | Evidence of current price defects | Exercise the custom-route estimate locally, including a collision, and verify the DeepSeek multiplier against eligible original evidence. Close both within V1/V5 with fixtures and compare the first catalog seed against an explicit list of approved corrections. |
 | Public operations | HodeTech selects a stable domain and publisher owners, confirms host access and retention, proves signer compatibility and chooses the licensed source policy before stable publication. The staging trial can use offline test roots and fixture data while those dependencies are resolved. |
 | Vendor-specific launch gates | Verify Evren's live account model list, terms, native credit policy and outcome-unknown behavior. Record an actual listing review before enabling it in the public catalog. Prove the general credit and recovery flow in MVP-9 with controlled fixtures even if any particular provider remains unqualified. |
-| Rollout | MVP-9 owns the stable, production-ready catalog and end-to-end implementation. MVP-10 owns the CLI binary release and the existing release guard under the [release ADR](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md). Existing interactive/headless configuration is migrated with its explicit preferences. |
+| Rollout | MVP-9 owns the packaged catalog and public browsing under ADR-0227. MVP-10 owns the CLI binary release and the existing release guard under the [release ADR](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md). Existing interactive/headless configuration is migrated with its explicit preferences. |
 
 The [nine redesign increments](mvp-9/provider-model-redesign.md#delivery-sequence)
 build on the original six implementation steps. Before changing behavior,
@@ -1211,7 +1223,7 @@ interactive refresh default after disclosure, refusal of unpriced capped
 work, operator-global MCP writes, and explicit unattended network MCP
 permission. HodeTech's production repository and stable origin, publisher
 owner and backup, offline root custodians, signing-store access, and
-authorized live test conditions determine V7 readiness. Obtain those
+authorized live test conditions determine signed-channel readiness. Obtain those
 operating inputs early. Use synthetic accounts and test trust for the
 initial characterization. Production access is unnecessary for it.
 
@@ -1227,13 +1239,13 @@ A price or routing fixture must fail on removal of the protective rule.
 
 | Area | Exit criterion |
 |---|---|
-| First use and daily use | From a fresh Home reach a first model with a curated provider, URL, local runtime and imported definition. Reopen, connect another provider, rotate a key, set a project default, switch in chat, restore a saved session and use a workflow fallback. Record task completion, errors and time with at least five representative participants. Target median under 60 seconds for curated setup with key ready, and under 10 minutes to author and validate a straightforward data-only definition. |
+| First use and daily use | From a fresh Home reach a first model with a curated provider, URL, local runtime and imported definition. Reopen, connect another provider, rotate a key, set a project default, switch in chat, restore a saved session and use a workflow fallback. Exercise with controlled accounts and record outcomes. Collect voluntary feedback after release. |
 | Discovery and UX recovery | Invalid/locked credentials, wrong route, unavailable model, terms, organization permission, unknown usage/pricing, disabled protocol, quota/429, transport failure, stale offline data, and budget refusal all give a local status plus the next action. All outstanding work has cancel or back with a defined outcome. Badge semantics survive monochrome, focus stays on a stable id, and the selected/default model changes only by explicit user action. |
 | Accessibility and presentation | Evidence at 80×24, 120×30, below the popup floor, resize while entering a secret, keyboard-only, monochrome and inline renderer. Include macOS, Linux and Windows terminals according to the [surface runbook](../../reference/cli/accessibility.md). Check long CJK/RTL names, opaque ids, paging, truncation, and focus after insert/remove. |
 | Performance | On one recorded reference machine and terminal, run ≥30 paired cold/warm trials against the pre-MVP-9 checkout. Compare p50/p95 process-to-first-usable-frame, open-to-ready, input-to-paint and resident memory. With 10,000 models and 300 providers in fixtures, target p95 ≤50 ms warm filter-to-paint, ≤150 ms warm local popup-to-rows and ≤100 ms cold Home regression. Render viewport rows, prepare/cache normalized search once per view, and prove network delay, 429 and one slow provider add zero synchronous waits to Home or selection. Repeat stress for rapid edits, cancel and concurrent refresh. |
 | Security and recovery | With fixtures and fakes, test validated destinations, credential precedence and rejection before egress, keychain/DB partial failures, URL changes, stale approval, protection against dangerous profile fields, signed stale/partial generations and rollback/rotation. Record exact local pre- and post-conditions and which entry performs the final request. |
 | Accounting and determinism | Establish independent expected estimates and receipts for same-named cross-route models, cache/peak rates, temporally valid quotes, media, missing meters, native credits and strict headless freshness. Run both the actual UI and headless execution paths. Resume, audit and rollback must honor the pinned basis and current revocations. |
-| Catalog operations | Publish a stable candidate and measure publication-to-visible latency on a sandbox client, dry-run incident recovery and key rotation, and test last-known-good/seed on cold offline startup. Record four weeks of drift/publish effort including alarms, one complete rotation rehearsal, and an owner plus backup or a documented limited operating mode. Target publisher response within 24 hours for supported launches and increases. Manual reviewed publication remains a valid operating mode if automation is unqualified. |
+| Catalog operations | Compare the public directory with the reviewed build, verify the offline listing and rehearse interruption, rollback and rotation with fixtures. Keep the [signed-channel trial](../../runbooks/operate-the-model-catalog.md#run-the-operating-trial) separate. |
 | Release compatibility | Current published CLI retains its historical data behavior. The candidate reads the agreed legacy fixtures and honors compatible commands, exit codes and NDJSON records. Build and verify product artifacts under the existing publication rules. Run the scope-appropriate CI gates and capture post-merge or manual-platform evidence using the phase practice. |
 
 Measurements stay in local, synthetic or consented usability evidence. The operator

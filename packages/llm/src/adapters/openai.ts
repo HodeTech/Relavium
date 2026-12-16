@@ -870,15 +870,46 @@ export function profiledChatMessages(
   provider: ProviderId,
   systemRole: 'system' | 'developer',
   textParts: boolean,
+  evren?: { readonly video: boolean },
 ): readonly object[] {
   assertToolResultMediaSupported(provider, request);
   const serialize = (message: OpenAI.ChatCompletionMessageParam): object =>
     textParts && 'content' in message && typeof message.content === 'string'
       ? { ...message, content: [{ type: 'text', text: message.content }] }
       : message;
-  const messages = request.messages.flatMap((message) =>
-    toOpenAiMessages(message, provider).map(serialize),
-  );
+  let images = 0;
+  let videos = 0;
+  const messages = request.messages.flatMap((message) => {
+    if (evren && message.content.some((part) => part.type === 'media')) {
+      if (message.role !== 'user')
+        throw openAiBadRequest(provider, 'EVREN media requires a user message.');
+      return [
+        {
+          role: 'user',
+          content: message.content.map((part) => {
+            if (part.type === 'text') return { type: 'text', text: part.text };
+            if (part.type !== 'media' || part.source.kind !== 'base64')
+              throw openAiBadRequest(provider, 'Use inline EVREN media.');
+            if (evren.video && part.mimeType === 'video/mp4') {
+              if (++videos > 1)
+                throw openAiBadRequest(provider, 'Only one EVREN video per request is supported.');
+              return {
+                type: 'video_url',
+                video_url: { url: 'data:video/mp4;base64,' + part.source.data },
+              };
+            }
+            if (++images > 8)
+              throw openAiBadRequest(
+                provider,
+                'Use at most eight images in the conversation to avoid dropping older images.',
+              );
+            return toOpenAiMediaPart(part, provider);
+          }),
+        },
+      ];
+    }
+    return toOpenAiMessages(message, provider).map(serialize);
+  });
   return request.system === undefined
     ? messages
     : [serialize({ role: systemRole, content: request.system }), ...messages];
@@ -1678,6 +1709,12 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         const unexpectedEnd =
           req.exactOneShot === true &&
           (completion.choices.length !== 1 ||
+            nativeFieldPresent(completion, 'error') ||
+            nativeFieldPresent(choice, 'error') ||
+            nativeFieldPresent(choice, 'delta') ||
+            nativeFieldPresent(choice?.message, 'error') ||
+            (endpoint === 'custom' &&
+              (completion.model !== req.model || choice?.message.role !== 'assistant')) ||
             choice?.finish_reason !== 'stop' ||
             typeof choice?.message.content !== 'string' ||
             choice.message.function_call != null ||

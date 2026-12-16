@@ -45,8 +45,33 @@ describe('chat-projection', () => {
   );
 
   describe('formatTurnSummary', () => {
+    it('directs a rejected key to Home without reporting zero usage', () => {
+      const errorMessage = 'The provider rejected the saved API key (HTTP 400).';
+      const summary = {
+        stopReason: 'error',
+        errorCode: 'provider_auth',
+        errorMessage,
+        tokensUsed: { input: 0, output: 0 },
+      } as const;
+      expect(formatTurnSummary(summary)).toBe(errorMessage + ' · token usage unconfirmed');
+      expect(errorRecoveryHint(summary.errorCode, errorMessage)).toContain('Providers on the Home');
+    });
+    it('shows a fixed HTTP rejection without reporting unknown token usage as zero', () => {
+      const errorMessage = 'The provider rejected the request (HTTP 400).';
+      const summary = {
+        stopReason: 'error',
+        errorCode: 'validation',
+        errorMessage,
+        tokensUsed: { input: 0, output: 0 },
+      } as const;
+      expect(formatTurnSummary(summary)).toBe(errorMessage + ' · token usage unconfirmed');
+      expect(
+        formatTurnSummary({ ...summary, errorMessage: errorMessage + ' PRIVATE' }),
+      ).not.toContain('HTTP 400');
+    });
     it.each([
       ['provider_unavailable', 'The provider did not confirm the request outcome.'],
+      ['provider_unavailable', 'The provider returned an invalid response.'],
       [
         'provider_rate_limit',
         'The provider reported a request limit. The request outcome could not be confirmed.',
@@ -63,7 +88,7 @@ describe('chat-projection', () => {
       expect(errorRecoveryHint(errorCode, errorMessage)).toContain('request history if available');
     });
 
-    it.each([401, 402, 403, 404] as const)(
+    it.each([400, 401, 402, 403, 404, 409, 413, 422] as const)(
       'keeps HTTP %i guidance and unconfirmed spend together',
       (status) => {
         const errorMessage = SCOPED_REFUSAL_NOTICE[status];
@@ -72,7 +97,9 @@ describe('chat-projection', () => {
             ? 'provider_rate_limit'
             : status === 404
               ? 'provider_unavailable'
-              : 'provider_auth';
+              : status === 401 || status === 403
+                ? 'provider_auth'
+                : 'validation';
         const text = formatTurnSummary({
           errorCode,
           errorMessage,
@@ -360,6 +387,19 @@ describe('chat-projection', () => {
         }
       }
       expect(errorRecoveryHint(undefined)).toBeUndefined(); // a successful/aborted turn carries no code
+    });
+
+    it.each([
+      ['The provider rejected the request (HTTP 400).', '/models'],
+      ['The provider reported a request conflict (HTTP 409).', 'conflicting operation'],
+      ['The provider rejected the request size (HTTP 413).', 'Shorten'],
+      ['The provider could not process the request fields (HTTP 422).', 'fields'],
+    ])('offers safe recovery for %s', (message, remedy) => {
+      expect(errorRecoveryHint('validation', message)).toContain(remedy);
+      expect(errorRecoveryHint('validation', message + ' PRIVATE')).toBeUndefined();
+      expect(errorRecoveryHint('validation', message, { toolsRan: true })).toContain(
+        'repeat an action',
+      );
     });
 
     it('names the Home’s /providers for a rejected key and no shell command in any hint (ADR-0146 §6)', () => {

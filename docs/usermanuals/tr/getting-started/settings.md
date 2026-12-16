@@ -1,0 +1,29 @@
+# Ayarları değiştirme
+
+Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin kaynağını, neyin değişeceğini ve değişikliğin ne zaman uygulanacağını gösterir. Kurulum bilgileri ve bakım için Home’u kullanın.
+
+## Bir terminal tercihini deneyin
+
+1. Home’da `/settings terminal` açın. Belirli bir ayarı bulmak için ayarlar penceresinde `/` tuşuna basıp ayarın adını veya açıklamasını arayın. Örneğin terminalde fareyle metin seçimini ayarlamak için `mouse` yazın.
+2. Yön tuşlarıyla bir satır seçin. Düzenleyeceğiniz dosyanın tam yolunu görmek için `f` tuşuna basın. Varsayılan dosya `~/.relavium/config.toml` konumundadır. Başlatırken farklı bir yapılandırma seçtiyseniz değişiklikler o dosyaya yazılır.
+3. Önce açıklamayı okuyun. Açma ve kapatma seçeneklerinde Enter değişikliği hemen kaydedebilir. Sayısal ayarlarda Enter geçerli aralığı gösteren bir alan açar. Değeri yazdıktan sonra Enter ile kaydedin veya Esc ile vazgeçin. İnceleme açılırsa Ctrl+Y ile onaylamadan önce okuyun.
+4. Sonucu aynı satırda kontrol edin. Kaydedilmiş bir değeri sıfırlamak için `d` tuşuna basın. Değişiklik bir sonraki başlangıçta uygulanacaksa Relavium’dan çıkıp tekrar açın.
+
+## Yapacağınız işe göre ayarı bulun
+
+- **Modeller ve hesaplar** — Model ve mod seçenekleri için `/settings models`, [katalog güncellemeleri](../providers/models.md) için `/settings catalog` kullanın. Kimlik bilgilerini yönetmek için Home’da `/providers` açın.
+- **Araçlar** — `/settings safeguards` bölümünde Auto onayını, yalıtımı ve değerlendiriciyi inceleyin. Geçerli sohbetin [izinlerini](../chat/permissions.md) ayrıca kontrol edin.
+- **Harcama** — [Bütçeler](../providers/costs.md) ve alt ajan sayısı için `/settings delegation` açın. Tur, araç, komut süresi ve [web sınırları](../integrations/web.md) için `/settings limits` kullanın.
+- **Sohbet** — [Talimatlar ve notlar](../chat/context.md), beceriler, otomatik özetleme ve geri alma için `/settings context` kullanın. İstemlerin önbelleğe alınmasıyla ilgili tercihleri `/settings requests` içinde bulabilirsiniz.
+
+## Hangi değerin uygulandığını kontrol edin
+
+Proje veya çalışma alanı kendi sınırlarını belirleyebilir. Kişisel bir sınırı kapattığınızda daha düşük bir proje sınırı geçerli kalabilir. Tur sınırını değiştirdikten sonra sohbeti yeniden açıp kaydedilen değer ile uygulanan değeri karşılaştırın. Bir seçenek kullanılamıyorsa nedenini görmek için onu seçin.
+
+Home’da `/settings install` ile çalışan CLI sürümünü, Node ortamını ve yerel dosyaları kontrol edin. Enter tanılamayı açar. Siz düzenlerken yapılandırma değiştiyse ayarları yeniden açın ve tekrar denemeden önce güncel değerleri inceleyin.
+
+## Tercihleri sıfırlamadan önce
+
+Desteklenen sistemlerde Home’dan `/settings maintenance` açıp **Restore editable preferences** seçin. Önerilen değişikliklerin tamamını okuyun. Hepsini uygulamak istiyorsanız Enter’a basıp Ctrl+Y ile onaylayın. Sonuçta görünen kurtarma dosyasının yolunu not alın. Windows’ta toplu sıfırlama kullanılamaz. Ayarları tek tek değiştirebilirsiniz.
+
+Sıfırlama kimlik bilgilerini, izinleri, başlangıç modeli ve modu tercihlerini ve depo dosyalarını korur. Çalıştırma ve sohbet kayıtları için [geçmiş bakımına](../reference/privacy.md), tek tek seçenekler için [ayarlar başvurusuna](../../../reference/cli/settings.md) bakın.

@@ -280,6 +280,7 @@ function ChatRegion(
     color,
     mode,
     reasoningEffort,
+    effortTiers,
     reasoningVisible,
     agentsPanel,
     review,
@@ -338,6 +339,7 @@ function ChatRegion(
         })}
         mode={mode}
         reasoningEffort={reasoningEffort}
+        effortTiers={effortTiers}
         reasoningVisible={reasoningVisible}
         workers={props.delegationHost?.list() ?? []}
         agentsPanel={agentsPanel}

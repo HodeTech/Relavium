@@ -80,6 +80,11 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   stream consumer. An absent receipt never triggers a second send. The
   [spending rules](provider-and-model-resolution.md#spending-state) govern
   incomplete evidence. Cache preferences do not establish a cache miss.
+- Reject an SSE error event even when it carries a valid Chat delta
+  or end marker. Reject a Chat reply or stream delta that mixes output with
+  errors, legacy function calls or audio the profile cannot represent.
+  TokenHub's `no_think` disables reasoning. A missing reasoning subtotal
+  alone cannot make that receipt partial.
 - A Chat `[DONE]` marker or a Responses terminal event ends the wait for
   network input. Check already buffered frames for conflicts and cancel
   the reader. The Responses frame limit accommodates escaped terminal
@@ -93,7 +98,25 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
   A mismatched identity cannot establish a charge for the approved model.
 
 - Responses maps text, function-call arguments and item identities from typed
-  SSE events. Process one terminal outcome. Use the qualified stateless
+  SSE events. Process one terminal outcome. A single bare `[DONE]` marker
+  may follow the terminal receipt. A marker alone cannot confirm usage.
+  Compare the supplied message and function item IDs in full, including
+  colon-delimited suffixes used in [Meta Responses](https://dev.meta.ai/docs/protocols/responses).
+  Check supplied message IDs even on an incomplete terminal event.
+  A later terminal envelope cannot override a streamed refusal or a
+  conflicting message role, completion state or final message body.
+  Reject a completed envelope with conflicting error or incomplete
+  metadata. Never authorize an unfinished call.
+  The [Meta Responses endpoint](https://dev.meta.ai/docs/tool-calling)
+  accepts only automatic selection. Apply that rule to the endpoint even
+  if the operator gives it another provider ID. Omit the selector, remove tools for
+  `none` or offer just the named function. Check required and named calls
+  against the completed result. A missing call fails without a second send.
+  A reasoning item can omit its summary or send null. Cached input and
+  reasoning output are subsets of the corresponding token totals.
+  Only fixed protocol diagnostics can reach chat. Keep response bodies,
+  payload identifiers and credentials out of error messages.
+  Use the qualified stateless
   request with encrypted reasoning items where supported. Keep opaque items
   in their original approved route and model. No conversation id is generated
   for implicit remote state. [Responses protocol guide](https://developers.openai.com/api/docs/guides/migrate-to-responses)
@@ -121,7 +144,15 @@ egress and preserves the authored schema. [DeepSeek thinking mode](https://api-d
 - Normalize bounded reasons `invalid_key`, `permission_denied`,
   `model_unavailable`, `feature_unsupported`, `terms_required`,
   `quota_exhausted`, `rate_limited`, `overloaded`, `network`,
-  `protocol_invalid` or `outcome_unknown`. Backoff requires existing
+  `route_request_rejected`, `protocol_invalid` or `outcome_unknown`.
+  For HTTP 400, 409, 413 and 422, report the status through fixed local
+  wording. For invalid Responses events, show at most a known field category.
+  At the xAI API endpoint, a 400 with the recognized invalid-key
+  envelope maps to `invalid_key`. Read at most 4 KiB for classification,
+  observe cancellation during the read and release the body on every exit.
+  Keep the HTTP status and leave any unresolved charge open.
+  Never display provider error bodies, item IDs or parser issue text.
+  Backoff requires existing
   retry authority and time. Limit `Retry-After` to the remaining deadline.
   Definitive auth, quota, terms and validation failures return a repair.
   An unconfirmed potentially billed outcome prevents automatic repeat
@@ -140,6 +171,28 @@ to `data[]`. Report completion explicitly, with incomplete and failed lists
 separate. Capabilities, account availability and rate authority stay distinct.
 [Anthropic models API](https://platform.claude.com/docs/en/api/models/list) ·
 [Gemini models API](https://aistudio.google.com/api-reference/models)
+
+### Interactive catalog controls
+
+[ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md)
+applies to a matching approved packaged route for the main chat,
+[delegated turns on that deployment](../contracts/delegation-io.md#the-read-only-floor-child-delegation-and-depth)
+and their tool continuations. Preserve the exact protocol. Use the request shape
+documented for that deployment, including nested `reasoning.effort` for
+[OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
+`reasoning_effort` on supported
+[Z.AI](https://docs.z.ai/api-reference/llm/chat-completion) and
+[Qwen](https://www.alibabacloud.com/help/en/model-studio/qwen4-max) Chat
+routes, and `no_think` for the off choice on
+[TokenHub HY4](https://cloud.tencent.com/document/product/1823/131208).
+Keep controls absent when the user accepts the provider default.
+
+For EVREN, send a boolean `thinking` to switch reasoning on or off and
+`reasoning_effort` for a forwarded level. The gateway resolves its own
+aliases. Do not send a fabricated effort level for the Gemma switch.
+Keep the [account and billing requirements](provider-and-model-resolution.md#budget-and-billing-admission)
+on every request. The [chooser guide](../cli/provider-and-model-management.md#choosing-a-model-without-a-price)
+distinguishes reported provider capabilities and installed operations.
 
 ### EVREN qualification
 

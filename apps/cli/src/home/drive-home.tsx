@@ -1252,8 +1252,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       read: () => {
         const start = startingModes.resolve(deps.global.cwd);
         const effective = effectiveLocalChat(start.loaded, nextModel);
+        const settings = nextChatSettings(effective, config.chat);
         return nextChatFacts({
-          settings: nextChatSettings(effective, config.chat),
+          settings,
+          effortTiers:
+            settings.defaultDeployment && settings.reasoningEffort
+              ? providers.inspectModelEffort?.(settings.defaultDeployment)
+              : undefined,
           mode: start.startingMode.mode,
           hasKey: (id) => keySample.some((entry) => entry.id === id && entry.usable),
           directory: statusLabel,
@@ -3177,6 +3182,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         confinement: homeConfinement,
         startupMode: {
           read: () => readStartupDefault(startingModes, deps.global.cwd),
+          reviewerOn: () => {
+            try {
+              return startingModes.read(deps.global.cwd).config.chat.reviewer?.mode === 'on';
+            } catch {
+              // If the config changes between reads, avoid understating the risk.
+              return true;
+            }
+          },
           autoRisks: autoRisksMemberOf(
             startingModes,
             () => deps.global.cwd,

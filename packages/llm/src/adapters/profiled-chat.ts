@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RESPONSE_PROTOCOL_NOTICES } from '@relavium/shared';
 import type { ContentPart, ReasoningEffort, StopReason } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
@@ -43,7 +44,8 @@ const identifier = z
   .string()
   .min(1)
   .max(256)
-  .regex(/^[A-Za-z0-9_-]+$/u);
+  // Opaque correlation token. Never parse the provider's namespace as a tool name.
+  .regex(/^[!-~]+$/u);
 const toolName = z
   .string()
   .min(1)
@@ -58,14 +60,18 @@ const deltaCall = z.object({
     .min(0)
     .max(MAX_TOOLS_PER_TURN - 1)
     .optional(),
-  type: z.literal('function').optional(),
-  id: identifier.optional(),
+  type: z.literal('function').nullish(),
+  id: identifier.nullish(),
   function: z.object({
-    name: toolName.optional(),
-    arguments: z.string().max(MAX_ARG_CHARS).optional(),
+    name: toolName.nullish(),
+    arguments: z.string().max(MAX_ARG_CHARS).nullish(),
   }),
 });
 const message = z.object({
+  // Reject mixed failure or unsupported output before projecting a delta or a JSON reply.
+  error: z.null().optional(),
+  function_call: z.null().optional(),
+  audio: z.null().optional(),
   role: z.literal('assistant').optional(),
   content: z.string().max(MAX_TEXT_CHARS).nullish(),
   refusal: z.string().max(MAX_TEXT_CHARS).nullish(),
@@ -74,12 +80,14 @@ const message = z.object({
   tool_calls: z.array(deltaCall).max(MAX_TOOLS_PER_TURN).nullish(),
 });
 const responseSchema = z.object({
+  error: z.null().optional(),
   id: z.string().min(1).max(256),
   model: z.string().refine((model) => UpstreamModelIdSchema.safeParse(model).success),
   choices: z
     .array(
       z.object({
         index: z.literal(0),
+        error: z.null().optional(),
         finish_reason: finishReason.nullish(),
         message: message.optional(),
         delta: message.optional(),
@@ -94,11 +102,7 @@ type Reply = z.infer<typeof responseSchema>;
 function completion(value: unknown, binding: ProfiledRouteBinding): Reply {
   const checked = responseSchema.safeParse(value);
   if (!checked.success || checked.data.model !== binding.model)
-    throw routeCallError(
-      binding.id,
-      'protocol',
-      'The provider returned an unverified Chat Completions response.',
-    );
+    throw routeCallError(binding.id, 'protocol', RESPONSE_PROTOCOL_NOTICES.chatIdentity);
   return checked.data;
 }
 
@@ -110,9 +114,14 @@ function reasoningSetting(
   const value = binding.effortValues?.[effort];
   if (binding.support.reasoning && value !== undefined) {
     switch (binding.profile.compat.reasoning_control) {
-      case 'openai-effort':
       case 'evren-thinking':
-        return { reasoning_effort: value };
+        return value === 'enabled' || value === 'disabled'
+          ? { thinking: value === 'enabled' }
+          : { reasoning_effort: value };
+      case 'openai-effort':
+        return binding.nestedReasoningEffort
+          ? { reasoning: { effort: value } }
+          : { reasoning_effort: value };
       case 'deepseek-thinking':
         if (value === 'disabled') return { thinking: { type: 'disabled' } };
         if (value === 'none' || value === 'low' || value === 'high' || value === 'max')
@@ -130,7 +139,7 @@ function reasoningSetting(
 function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stream: boolean) {
   const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
   const compat = binding.profile.compat;
-  const requestedCap = plan.mappedValue ?? binding.outputLimit;
+  const requestedCap = plan.mappedValue ?? binding.outputLimit ?? binding.defaultChatOutput;
   if (
     req.model !== binding.model ||
     requestedCap === undefined ||
@@ -246,6 +255,7 @@ function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stre
         binding.id,
         compat.system_role ?? 'system',
         compat.text_parts === 'parts',
+        compat.usage_layout === 'evren' ? { video: binding.support.media.input.video } : undefined,
       ),
       stream,
       [compat.output_field ?? 'max_tokens']: cap,
@@ -306,7 +316,8 @@ class ChatFold {
       field === 'reasoning'
         ? value.reasoning
         : field === 'reasoning_content'
-          ? value.reasoning_content
+          ? (value.reasoning_content ??
+            (this.#binding.profile.compat.usage_layout === 'evren' ? value.reasoning : undefined))
           : undefined;
     const text = value.content;
     this.#visible += (text?.length ?? 0) + (reasoning?.length ?? 0);
@@ -316,10 +327,9 @@ class ChatFold {
       const index = streamed ? call.index : position;
       if (index === undefined) this.#invalid('The streamed tool call has no index.');
       const current = this.#calls.get(index);
-      const {
-        id,
-        function: { name, arguments: args },
-      } = call;
+      const id = call.id ?? undefined;
+      const name = call.function.name ?? undefined;
+      const args = call.function.arguments ?? undefined;
       if (current === undefined) {
         if (id === undefined || name === undefined || !this.#tools.has(name) || this.#ids.has(id))
           this.#invalid('The provider returned an unknown or duplicate tool call.');
@@ -355,7 +365,14 @@ class ChatFold {
     this.stop = this.#refused ? 'content_filter' : mapStopReason(reason);
     if (
       this.stop === 'tool_use' &&
-      (this.#calls.size === 0 || (this.#calls.size > 1 && !this.#binding.support.parallelToolCalls))
+      (this.#calls.size === 0 ||
+        [...this.#calls.keys()].some((index) => index >= this.#calls.size) ||
+        // Respect an explicit parallel_tool_calls=false. An omitted control
+        // makes no such promise. Each call still goes through the engine.
+        (this.#calls.size > 1 &&
+          (this.#binding.singleToolCallOnly === true ||
+            (this.#binding.profile.compat.parallel_tools === 'boolean' &&
+              !this.#binding.support.parallelToolCalls))))
     )
       this.#invalid('The provider returned an unsupported tool result.');
     if (this.stop === 'stop' && this.#calls.size !== 0)
@@ -400,11 +417,10 @@ function chatUsage(
 ): UsageEvidence {
   guard.assertClean(raw);
   assertReportedUsageLimits(binding, raw, 'chat', outputLimit);
-  const effort =
-    req.reasoningEffort === undefined ? undefined : binding.effortValues?.[req.reasoningEffort];
+  // The request was already qualified. Off can have several wire spellings (e.g. no_think).
   const applicable = usageApplicability(
     req,
-    effort !== undefined && effort !== 'none' && effort !== 'disabled',
+    req.reasoningEffort !== undefined && req.reasoningEffort !== 'off',
   );
   const usage = openAiUsage(
     raw,
@@ -527,7 +543,13 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               () => postProfiledRoute(binding, '/chat/completions', body, active, output, options),
               () => sawDone,
               active,
-              ({ data }, emit, checkTailOnly) => {
+              ({ data, event }, emit, checkTailOnly) => {
+                if (event === 'error')
+                  throw routeCallError(
+                    binding.id,
+                    'protocol',
+                    RESPONSE_PROTOCOL_NOTICES.streamEvent,
+                  );
                 if (checkTailOnly && (finalUsage === undefined || data === '[DONE]')) return;
                 if (data === '[DONE]') {
                   if (sawDone || fold.stop === undefined)
@@ -536,7 +558,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                       'protocol',
                       sawDone
                         ? 'The provider repeated the end of the stream.'
-                        : 'The provider omitted the finish reason.',
+                        : RESPONSE_PROTOCOL_NOTICES.missingFinish,
                     );
                   sawDone = true;
                   return;

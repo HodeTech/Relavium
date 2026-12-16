@@ -33,6 +33,7 @@ export interface ReviewerModelPickerInput {
   readonly provider: LlmProviderId;
   readonly endpointKind: EndpointKind | undefined;
   readonly reviewedRoute?: boolean;
+  readonly boundSession?: boolean;
   /** The model the reviewer uses while `session` is chosen: the chat's, or the default of new chats. `undefined`: none is set. */
   readonly sessionModel: string | undefined;
   /** `[reviewer].model` as saved: `session` or a catalog id. */
@@ -70,6 +71,9 @@ export function reviewerModelPicker(input: ReviewerModelPickerInput): ReviewerMo
       session: { provider, model: session },
       endpointKind: input.endpointKind,
       reviewedRoute: input.reviewedRoute === true,
+      ...(input.boundSession === true && sessionModel !== undefined
+        ? { boundSession: { efforts: [] } }
+        : {}),
       // Settings is the operator's own surface: whether THIS chat's model is the operator's is decided when the chat is built.
       origin: 'operator',
       hasKey: () => keyed,

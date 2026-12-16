@@ -96,9 +96,9 @@ export interface ReviewerPort {
 /** The four closed notices and the start-of-chat one: fixed words, never a command, a verdict's text or anything a model wrote. */
 export const REVIEWER_NOTICES = {
   startOn:
-    "Reviewer is on: a second model may approve eligible remote changes, deletions outside the project or discarded local work you asked for. It reads your last messages and that command through your session's provider, and can be wrong · /permissions",
+    "Reviewer is on: a separate model request may approve eligible remote changes, deletions outside the project or discarded local work you asked for. It reads your last messages and that command through your session's provider, and can be wrong · /permissions",
   startShadow:
-    "Reviewer is in shadow: a second model reads the same stops (your last messages and the command go to your session's provider) and only records what it would do. It approves nothing · /permissions",
+    "Reviewer is in shadow: a separate model request reviews eligible stops (your last messages and the command go to your session's provider) and only records what it would do. It approves nothing · /permissions",
   firstApproval:
     'A command is running without asking because the reviewer approved it. The reviewer can be wrong · /permissions',
   firstFailure: 'The reviewer could not decide, so you were asked. Nothing was approved · /doctor',
@@ -229,10 +229,12 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     token: string,
     blocks: readonly string[],
     external: AbortSignalLike | undefined,
-  ): Call | undefined => {
+  ): Call | 'not_ready' | 'busy' => {
     const model = host.model();
-    if (!model.ok || !state.beginCall()) return undefined;
+    if (!model.ok) return 'not_ready';
+    if (!state.beginCall()) return 'busy';
     const controller = new AbortController();
+    const deadline = performance.now() + settings.timeoutMs;
     let timedOut = false;
     const onExternalAbort = (): void => controller.abort();
     external?.addEventListener('abort', onExternalAbort);
@@ -270,11 +272,16 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
             // A verdict that arrives after the timeout or the cancellation counts for nothing.
             if (timedOut) return { kind: 'timeout' };
             if (controller.signal.aborted) return { kind: 'cancelled' };
+            const current = host.model();
+            if (!current.ok || current.model !== model.model || current.provider !== model.provider)
+              return { kind: 'error' };
             const read = readReviewerResponse(
               { stopReason: result.stopReason, content: result.content },
               token,
               blocks,
             );
+            // A synchronous keychain or registry check can delay the timeout callback.
+            if (performance.now() >= deadline) return { kind: 'timeout' };
             return read.kind === 'invalid'
               ? { kind: 'error' }
               : { kind: 'verdict', verdict: read.kind };
@@ -309,7 +316,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     if (frame === undefined) return { kind: 'skip', reason: 'not_ready' };
     const shown = state.window();
     const call = start(frame.message, frame.token, frame.blocks, signal);
-    if (call === undefined) return { kind: 'skip', reason: 'busy' };
+    if (typeof call === 'string') return { kind: 'skip', reason: call };
     let end: CallEnd;
     try {
       end = await awaitEnd(call, signal);
@@ -380,7 +387,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
     const frame = frameFor(question, decision.stop);
     if (frame === undefined) return undefined;
     const call = start(frame.message, frame.token, frame.blocks, signal);
-    if (call === undefined) return undefined;
+    if (typeof call === 'string') return undefined;
     let cancelled = false;
     let seen: 'shadow_approve' | 'shadow_abstain' | undefined;
     const turnNumber = state.turnNumber;

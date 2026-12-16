@@ -421,6 +421,20 @@
       "when": 1797097097525,
       "tag": "0059_diagnostic_and_model_integrity",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1797348790178,
+      "tag": "0060_absent_model_restrictions",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1797396307596,
+      "tag": "0061_absent_model_restriction_guards",
+      "breakpoints": true
     }
   ]
 }

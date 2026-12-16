@@ -25,6 +25,11 @@ pass again before the next mutation. The pinned case count and zero pending/todo
 counts prevent an empty or silently reduced run from passing. Update the expected
 case count deliberately if the canonical matrix grows.
 
+The isolated workspace uses the repository Vitest configuration. Keep its
+root-relative setup modules in `wireSupportFiles` so the copied files and
+the provenance record agree. A missing setup module prevents all cases
+from loading, even when its hook only applies to the CLI.
+
 A successful run prints JSON containing the baseline, each rejected case, restored
 results and source SHA-256 digests. Provenance records the actually installed Anthropic, OpenAI
 and Gemini SDK package versions and complete package-byte digests, the Node/platform identity,

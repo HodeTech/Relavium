@@ -17,6 +17,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  assertCliHomeHook,
+  cliHomeHook,
   captureDependencies,
   captureSource,
   digest,
@@ -205,6 +207,7 @@ function auditRuntime(directory, graph, manifest, manifestSha256, mechanism, pha
     else if (name.endsWith('.loader-preparation.jsonl')) preparations.push(...records);
     else evaluations.push(...records);
   }
+  assertCliHomeHook(evaluations, mechanism.files ?? []);
   assert.ok(evaluations.length > 0, 'No actual module-body evaluation witnesses');
   for (const record of [...evaluations, ...preparations]) {
     const file = expected.get(record.relativePath);
@@ -323,7 +326,7 @@ async function runPhase(mechanism, graph, phase, nativeCapture) {
   const config = join(output, 'vitest.config.mjs');
   writeFileSync(
     config,
-    `import { sourcePlugin } from ${JSON.stringify(toUrl(join(graph, 'tools/usage-coverage-controls/source-graph.mjs')))};\nexport default { root: ${JSON.stringify(graph)}, cacheDir: ${JSON.stringify(join(output, 'cache'))}, plugins:[sourcePlugin()], test:{environment:'node',cache:false,pool:'forks',maxWorkers:1,fileParallelism:false,include:${JSON.stringify(mechanism.files ?? [])},passWithNoTests:false,testTimeout:20000,hookTimeout:20000} };\n`,
+    `import { sourcePlugin } from ${JSON.stringify(toUrl(join(graph, 'tools/usage-coverage-controls/source-graph.mjs')))};\nexport default { root: ${JSON.stringify(graph)}, cacheDir: ${JSON.stringify(join(output, 'cache'))}, plugins:[sourcePlugin()], test:{environment:'node',setupFiles:[${JSON.stringify(join(graph, cliHomeHook))}],cache:false,pool:'forks',maxWorkers:1,fileParallelism:false,include:${JSON.stringify(mechanism.files ?? [])},passWithNoTests:false,testTimeout:20000,hookTimeout:20000} };\n`,
   );
   const configBytes = readFileSync(config);
   const controlPath = join(output, 'runtime.json');

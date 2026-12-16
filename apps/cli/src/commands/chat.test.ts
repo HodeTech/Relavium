@@ -5535,6 +5535,30 @@ describe('makePlainPrinter', () => {
     expect(out()).toBe('');
   });
 
+  it.each([
+    ['validation', 'The provider rejected the request (HTTP 400).', false],
+    ['provider_unavailable', 'The response had invalid reasoning metadata.', true],
+  ] as const)(
+    'keeps a fixed %s diagnostic once in plain chat',
+    (code, message, deliveryUncertain) => {
+      const { io, err, out } = captureIo();
+      const print = makePlainPrinter(io);
+      const event = {
+        type: 'session:turn_completed',
+        ...STAMP,
+        stopReason: 'error',
+        tokensUsed: { input: 0, output: 0 },
+        ...(deliveryUncertain ? { deliveryUncertain } : {}),
+      } as const;
+      print({ ...event, error: { code, message, retryable: false } });
+      print({ ...event, error: { code, message: message + ' PRIVATE', retryable: false } });
+      const text = out() + err();
+      expect(text.split(message)).toHaveLength(2);
+      expect(text).not.toContain('PRIVATE');
+      if (deliveryUncertain) expect(err()).toContain('Check provider usage');
+    },
+  );
+
   it('warns plain readers before a retry when delivery is uncertain', () => {
     const { io, err, out } = captureIo();
     makePlainPrinter(io)({

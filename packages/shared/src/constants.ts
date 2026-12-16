@@ -166,10 +166,24 @@ export const ERROR_CODES = [
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
+export const PROVIDER_KEY_REJECTED = 'The provider rejected the saved API key (HTTP 400).';
+
+const REQUEST_NOTICES = /* @__PURE__ */ Object.freeze({
+  400: 'The provider rejected the request (HTTP 400).',
+  409: 'The provider reported a request conflict (HTTP 409).',
+  413: 'The provider rejected the request size (HTTP 413).',
+  422: 'The provider could not process the request fields (HTTP 422).',
+});
+
 /** Only these host-authored diagnostics can explain an HTTP refusal alongside unresolved spend. */
 function refusalNotices() {
   const CHARGE_REVIEW = ' The charge remains unconfirmed. Check the account before retrying.';
   return Object.freeze({
+    invalid_key: PROVIDER_KEY_REJECTED + CHARGE_REVIEW,
+    400: REQUEST_NOTICES[400] + CHARGE_REVIEW,
+    409: REQUEST_NOTICES[409] + CHARGE_REVIEW,
+    413: REQUEST_NOTICES[413] + CHARGE_REVIEW,
+    422: REQUEST_NOTICES[422] + CHARGE_REVIEW,
     401: 'Check the credential for this provider.' + CHARGE_REVIEW,
     402: 'Check the provider balance, account credits and usage limit.' + CHARGE_REVIEW,
     403: 'Check the account permissions for this model.' + CHARGE_REVIEW,
@@ -179,6 +193,43 @@ function refusalNotices() {
 
 // Allow consumers such as the published catalog validator to omit chat diagnostics.
 export const SCOPED_REFUSAL_NOTICE = /* @__PURE__ */ refusalNotices();
+
+/** Static request diagnostics. Neither the response body nor a provider-supplied field name is safe to display. */
+export function providerRequestNotice(value: number | string | undefined): string | undefined {
+  if (typeof value === 'string')
+    return Object.values(REQUEST_NOTICES).find((notice) => notice === value);
+  return value === 400 || value === 409 || value === 413 || value === 422
+    ? REQUEST_NOTICES[value]
+    : undefined;
+}
+
+/** Closed, host-authored vocabulary shared by the wire decoders and chat renderers. */
+export const RESPONSE_PROTOCOL_NOTICES = /* @__PURE__ */ Object.freeze({
+  missingTerminal: 'The provider stream ended before the response was confirmed.',
+  unexpectedEnd: 'The provider sent an unexpected stream end marker.',
+  invalidResponse: 'The provider returned an invalid response.',
+  invalidId: 'The response had an invalid identifier.',
+  invalidStatus: 'The response had an invalid completion status.',
+  invalidModel: 'The response had an invalid model identifier.',
+  invalidOutput: 'The response had an invalid output item.',
+  invalidContent: 'The response had invalid message content.',
+  invalidReasoning: 'The response had invalid reasoning metadata.',
+  invalidFunction: 'The response had invalid function call metadata.',
+  responseIdentity: 'The provider returned an unverified response identity.',
+  streamEvent: 'The provider sent an invalid Responses stream event.',
+  eventIdentity: 'The provider changed or omitted a Responses event identity.',
+  afterCompletion: 'The provider sent an event after completing the response.',
+  textMismatch: 'The provider text disagrees with its completed response.',
+  malformed: 'The provider returned malformed response data.',
+  missingTool: 'The provider omitted the requested tool call.',
+  missingFinish: 'The provider omitted the finish reason.',
+  chatIdentity: 'The provider returned an unverified Chat Completions response.',
+  protocol: 'The response did not match the expected protocol.',
+});
+
+export function responseProtocolNotice(message: string | undefined): string | undefined {
+  return Object.values(RESPONSE_PROTOCOL_NOTICES).find((notice) => notice === message);
+}
 
 export function scopedRefusalNotice(message: string | undefined): string | undefined {
   return Object.values(SCOPED_REFUSAL_NOTICE).find((notice) => notice === message);

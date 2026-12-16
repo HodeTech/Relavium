@@ -4,8 +4,10 @@ import {
   DELEGATION_DEFAULT_MAX_ACTIVE,
   DELEGATION_DEFAULT_MAX_DEPTH,
   DELEGATION_MAX_PENDING,
+  DELEGATION_NOTE_MAX_CHARS,
   DELEGATION_RESULT_MAX_CHARS,
   DELEGATION_WORKER_TIMEOUT_MS,
+  isUsageCoverageComplete,
   type Agent,
   type DelegatedAgentSummary,
   type DelegatedTaskInput,
@@ -230,6 +232,8 @@ interface Worker {
   truncated: boolean;
   error?: string;
   costMicrocents: number;
+  unpriced: boolean;
+  usageComplete: boolean;
   tokens: { input: number; output: number };
   readonly pending: string[];
   assistantText: string;
@@ -311,6 +315,22 @@ function boundedResult(text: string): { result: string; truncated: boolean } {
 function summaryOf(task: string): string {
   const oneLine = task.replace(/\s+/gu, ' ').trim();
   return oneLine.length <= 280 ? oneLine : `${oneLine.slice(0, 279)}…`;
+}
+
+function launchNote(source: DelegationSource, omitted: readonly string[]): string {
+  const prefix =
+    source === 'ephemeral'
+      ? 'The specialist inherits your primary provider and model.'
+      : 'The worker uses the catalog agent’s model.';
+  const summary = prefix + ' Results arrive automatically.';
+  if (omitted.length === 0) return summary;
+  const detail = summary + ' Omitted ' + omitted.join(', ') + '.';
+  return detail.length <= DELEGATION_NOTE_MAX_CHARS
+    ? detail
+    : summary +
+        ' Omitted ' +
+        String(omitted.length) +
+        (omitted.length === 1 ? ' tool.' : ' tools.');
 }
 
 /** A grandchild result delivered to the worker that owns it, labelled as data. */
@@ -551,10 +571,7 @@ export class DelegationHost {
         source: 'catalog',
         name: clamped.agent.name ?? clamped.agent.id,
         task,
-        note:
-          clamped.omittedTools.length === 0
-            ? 'The worker inherits the catalog agent’s read-only tools.'
-            : `The worker’s tools were clamped to the parent’s read-only grant; omitted: ${clamped.omittedTools.join(', ')}.`,
+        note: launchNote('catalog', clamped.omittedTools),
       });
     } catch (cause) {
       const reason = expectedReason(cause);
@@ -589,10 +606,7 @@ export class DelegationHost {
         name: built.agent.name ?? spec.name,
         task,
         ...(spec.role === undefined ? {} : { role: spec.role }),
-        note:
-          built.omittedTools.length === 0
-            ? 'A read-only specialist is running. Ask the operator later if it should be saved.'
-            : `Only read-only tools the parent already offers were granted; omitted: ${built.omittedTools.join(', ')}.`,
+        note: launchNote('ephemeral', built.omittedTools),
       });
     } catch (cause) {
       const reason = expectedReason(cause);
@@ -800,6 +814,8 @@ export class DelegationHost {
       startedAt: this.#options.now(),
       status: 'starting',
       costMicrocents: 0,
+      unpriced: false,
+      usageComplete: true,
       tokens: { input: 0, output: 0 },
       pending: [],
       assistantText: '',
@@ -1267,7 +1283,13 @@ export class DelegationHost {
           text: transcriptText(event.outputSummary),
         });
         return;
+      case 'cost:usage_pending':
+      case 'cost:usage_disposition':
       case 'cost:updated':
+        worker.usageComplete =
+          event.usageCoverage !== undefined && isUsageCoverageComplete(event.usageCoverage);
+        if (event.type !== 'cost:updated') return;
+        if (event.priced === false) worker.unpriced = true;
         if (
           Number.isSafeInteger(event.cumulativeCostMicrocents) &&
           event.cumulativeCostMicrocents >= 0
@@ -1508,6 +1530,7 @@ export class DelegationHost {
       ...(endedAt === undefined ? {} : { endedAt }),
       elapsedMs,
       costMicrocents: worker.costMicrocents,
+      costComplete: worker.usageComplete && !worker.unpriced,
       tokens: { ...worker.tokens },
       pendingMessages: worker.pending.length,
       resultAvailable: worker.settledOnce && worker.result !== undefined,

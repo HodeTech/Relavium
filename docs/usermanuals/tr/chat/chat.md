@@ -1,0 +1,30 @@
+# Sohbet başlatma
+
+[Sağlayıcı bağlayın](../providers/providers.md) ve [model seçin](../providers/models.md). Deneme klasöründe `relavium` açıp mesaj yazın.
+
+## Sonucunu kontrol edebileceğiniz bir görev verin
+
+Aşağıdaki mesajı deneyin. Mesaj hem dayanağı hem izin verilen işlemleri hem de beklediğiniz sonucu belirtir.
+
+> İki cümlelik bir sürüm notu yaz. CSV dışa aktarımı ekledik ve artık sayfa yenilendiğinde filtreler korunuyor. Yalnızca bu iki bilgiyi kullan. Dosya açma ve komut çalıştırma.
+
+İki değişikliğin de yer aldığını doğrulayın. Yanıtta dışa aktarmanın hızlandığı yazıyorsa bunu hangi bilginin desteklediğini sorun ve metni düzelttirin. Farklı yöntemleri daha sonra karşılaştırmak için [tekrar kullanılabilir bir ajan](../agents/agents.md) oluşturun.
+
+## Dosyayla çalışın
+
+1. Herkese açık kısa bir örneği mevcut klasöre `changes.txt` olarak kaydedin. Salt okunur başlamak için `/mode plan` kullanın.
+2. Sözcük başında `@` yazın. Listeyi filtreleyip Enter veya Tab ile dosyayı seçin. `@changes.txt` işaretini mesajda bırakıp dosyanın hangi ifadeleri desteklediğini sorun.
+3. Enter ile modele göndermeden önce seçimi kontrol edin. İşareti silerseniz ek kaldırılır. Tek başına bir dosya yolu yazmak modelin dosyayı okuduğunu göstermez.
+4. Değişiklik yapmak için `/mode ask` seçip tek ve açık bir düzeltme isteyin. [Onay kartını](permissions.md) inceleyin ve sonucu diskte doğrulayın.
+
+Etkileşimli sohbette baştaki `!` bir komut çalıştırma isteğidir. Örneğin Git deposunda `!git status` bir sonraki mesajınıza eklenecek bir çıktı hazırlayabilir. Göndermeden önce kontrol edin. Bu yolda kabuk boru hatları ve değişken açılımı kullanılamaz.
+
+## Yanıt hazırlanırken
+
+Yeni satır için Shift+Enter veya Ctrl+J kullanın. Giriş alanı etkinse takip mesajlarını sıraya alabilirsiniz. Bekleyen mesajlar tek bir yeni turda birlikte gönderilebilir. Yazı alanında Esc ile geçerli turu durdursanız da bekleyen mesajlar iletilebilir. Çıkmadan önce sırayı kontrol edin.
+
+Çağrılar için `/details`, son yanıtı kopyalamak için `/copy-last` ve kullanım için `/cost` yazın. `/exit` Home'a döner veya bağımsız sohbeti bitirir. [Oturum denetimlerine](sessions.md) bakın.
+
+## Kabuk komutlarıyla
+
+Bağımsız bir sohbet açmak için `relavium chat` çalıştırın. Çıktığınızda kabuğa dönersiniz.

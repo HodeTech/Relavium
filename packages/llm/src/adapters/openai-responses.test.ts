@@ -11,6 +11,7 @@ import { createOpenAiResponsesAdapter } from './openai-responses.js';
 
 const model = 'lab/model-v1';
 const baseUrl = 'https://relay.example.test/v1';
+const xai = { id: 'xai', baseUrl: 'https://api.x.ai/v1' };
 const supports: CapabilityFlags = {
   tools: true,
   streaming: true,
@@ -44,7 +45,11 @@ const completed = {
   usage: nativeUsage,
 };
 
-function adapter(fetch: ProviderFetch, reportedInputLimit?: number) {
+function adapter(
+  fetch: ProviderFetch,
+  reportedInputLimit?: number,
+  route = { id: 'laboratory', baseUrl },
+) {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
     id: 'laboratory',
@@ -57,9 +62,8 @@ function adapter(fetch: ProviderFetch, reportedInputLimit?: number) {
   const profile = resolveProviderProfile(definition, 'default', model);
   if (profile === undefined) throw new Error('Fixture profile is invalid.');
   return createOpenAiResponsesAdapter({
-    id: 'laboratory',
+    ...route,
     model,
-    baseUrl,
     profile,
     credentialMode: 'none',
     support: supports,
@@ -71,7 +75,7 @@ function adapter(fetch: ProviderFetch, reportedInputLimit?: number) {
 }
 
 const tool = {
-  id: 'fc_1',
+  id: 'fc_1:46',
   call_id: 'call_1',
   type: 'function_call',
   name: 'echo',
@@ -255,19 +259,19 @@ describe('route-bound stateless Responses', () => {
       {
         type: 'response.function_call_arguments.delta',
         output_index: 1,
-        item_id: 'fc_1',
+        item_id: tool.id,
         delta: '{"word":',
       },
       {
         type: 'response.function_call_arguments.delta',
         output_index: 1,
-        item_id: 'fc_1',
+        item_id: tool.id,
         delta: '"çiçek"}',
       },
       {
         type: 'response.function_call_arguments.done',
         output_index: 1,
-        item_id: 'fc_1',
+        item_id: tool.id,
         arguments: tool.arguments,
       },
       { type: 'response.output_item.done', output_index: 1, item: tool },
@@ -320,6 +324,24 @@ describe('route-bound stateless Responses', () => {
         { type: 'response.output_text.delta', delta: 'late' },
       ],
     ],
+    [
+      'changed item suffix',
+      [
+        responseStart,
+        toolStart,
+        {
+          type: 'response.function_call_arguments.done',
+          output_index: 1,
+          item_id: 'fc_1:47',
+          arguments: tool.arguments,
+        },
+        { type: 'response.output_item.done', output_index: 1, item: tool },
+        {
+          type: 'response.completed',
+          response: { ...completed, output: [...completed.output, tool] },
+        },
+      ],
+    ],
     ['unconfirmed stop', [{ type: 'response.output_text.delta', delta: 'pong' }]],
     ['mismatched status', [{ type: 'response.incomplete', response: completed }]],
     [
@@ -332,12 +354,12 @@ describe('route-bound stateless Responses', () => {
         {
           type: 'response.function_call_arguments.delta',
           output_index: 1,
-          item_id: 'fc_1',
+          item_id: tool.id,
           delta: '{}',
         },
         {
           type: 'response.function_call_arguments.done',
-          item_id: 'fc_1',
+          item_id: tool.id,
           arguments: '{"changed":true}',
         },
       ],
@@ -350,6 +372,271 @@ describe('route-bound stateless Responses', () => {
       type: 'error',
       error: { kind: 'unknown', retryable: false },
     });
+  });
+
+  it.each([
+    {
+      type: 'response.output_item.done',
+      item: { ...completed.output[0], id: 'msg_1', role: 'user' },
+    },
+    {
+      type: 'response.output_item.done',
+      item: { ...completed.output[0], id: 'msg_1', status: 'incomplete' },
+    },
+    {
+      type: 'response.output_item.done',
+      item: { type: 'message', id: 'msg_1', content: [{ type: 'refusal', refusal: 'denied' }] },
+    },
+    { type: 'response.output_text.done', content_index: 0, item_id: 'msg_1', text: 'different' },
+    {
+      type: 'response.content_part.done',
+      content_index: 0,
+      item_id: 'msg_1',
+      part: { type: 'output_text', text: 'different' },
+    },
+    {
+      type: 'response.output_item.added',
+      item: { ...completed.output[0], id: 'msg_1', status: 'incomplete' },
+    },
+    { type: 'response.in_progress', response: { id: completed.id, model: 'wrong' } },
+    { type: 'response.refusal.delta', item_id: 'msg_1', delta: 'denied' },
+    {
+      type: 'response.content_part.done',
+      item_id: 'msg_1',
+      part: { type: 'refusal', refusal: 'denied' },
+    },
+  ])('never lets a completed tool override earlier message evidence %#', async (frame) => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          responseStart,
+          { ...frame, output_index: 0 },
+          toolStart,
+          {
+            type: 'response.function_call_arguments.done',
+            item_id: tool.id,
+            output_index: 1,
+            arguments: tool.arguments,
+          },
+          { type: 'response.output_item.done', output_index: 1, item: tool },
+          {
+            type: 'response.completed',
+            response: { ...completed, output: [{ ...completed.output[0], id: 'msg_1' }, tool] },
+          },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+    expect(chunks.some((chunk) => chunk.type === 'tool_call_start' || chunk.type === 'stop')).toBe(
+      false,
+    );
+    expect(chunks.at(-1)).toMatchObject({ type: 'error', error: { code: 'protocol_invalid' } });
+  });
+
+  it.each([
+    ['completed', 'stop'],
+    ['incomplete', 'length'],
+    ['refusal', 'content_filter'],
+  ] as const)('preserves a consistent %s message item', async (outcome, stopReason) => {
+    const status = outcome === 'incomplete' ? 'incomplete' : 'completed';
+    const message = {
+      type: 'message',
+      id: 'msg_1',
+      role: 'assistant',
+      status,
+      content:
+        outcome === 'refusal'
+          ? [{ type: 'refusal', refusal: 'denied' }]
+          : [{ type: 'output_text', text: 'pong' }],
+    };
+    const response = {
+      ...completed,
+      status,
+      output: [message],
+      ...(status === 'incomplete' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}),
+    };
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          responseStart,
+          {
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { ...message, status: 'in_progress', content: [] },
+          },
+          ...(outcome === 'refusal'
+            ? []
+            : [
+                {
+                  type: 'response.output_text.done',
+                  item_id: 'msg_1',
+                  content_index: 0,
+                  text: 'pong',
+                },
+                {
+                  type: 'response.content_part.done',
+                  output_index: 0,
+                  content_index: 0,
+                  part: message.content[0],
+                },
+              ]),
+          { type: 'response.output_item.done', output_index: 0, item: message },
+          { type: 'response.' + status, response },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream(request, ''));
+    expect(chunks.at(-1)).toMatchObject({ type: 'stop', stopReason });
+  });
+
+  it.each(['done', 'terminal', 'error', 'details'])(
+    'never releases a conflicting function call at %s',
+    async (at) => {
+      const partial = { ...tool, status: 'incomplete' };
+      const terminal = {
+        ...completed,
+        output: [...completed.output, at === 'terminal' ? partial : tool],
+        ...(at === 'error' ? { error: { code: 'failure' } } : {}),
+        ...(at === 'details' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}),
+      };
+      const provider = adapter(() =>
+        Promise.resolve(
+          wireEvents([
+            responseStart,
+            toolStart,
+            {
+              type: 'response.function_call_arguments.done',
+              item_id: tool.id,
+              output_index: 1,
+              arguments: tool.arguments,
+            },
+            {
+              type: 'response.output_item.done',
+              output_index: 1,
+              item: at === 'done' ? partial : tool,
+            },
+            { type: 'response.completed', response: terminal },
+          ]),
+        ),
+      );
+      const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+      expect(
+        chunks.some((chunk) => chunk.type === 'tool_call_start' || chunk.type === 'stop'),
+      ).toBe(false);
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'protocol_invalid', retryable: false },
+      });
+      if (at !== 'done') {
+        const buffered = adapter(() => Promise.resolve(Response.json(terminal)));
+        await expect(
+          buffered.generate({ ...request, tools: definitions }, ''),
+        ).rejects.toMatchObject({ llmError: { code: 'protocol_invalid' } });
+      }
+    },
+  );
+
+  it.each([
+    ['completed', 0],
+    ['completed', undefined],
+    ['incomplete', 0],
+    ['incomplete', undefined],
+  ] as const)(
+    'rejects a changed message identity with matching text on %s at index %s',
+    async (status, output_index) => {
+      const provider = adapter(() =>
+        Promise.resolve(
+          wireEvents([
+            {
+              type: 'response.output_text.delta',
+              output_index,
+              item_id: 'msg_1:123',
+              delta: 'pong',
+            },
+            {
+              type: 'response.' + status,
+              response: {
+                ...completed,
+                status,
+                output: [{ ...completed.output[0], id: 'msg_1:456' }],
+              },
+            },
+          ]),
+        ),
+      );
+      expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'protocol_invalid' },
+      });
+    },
+  );
+
+  it.each([
+    [{}, 'stop'],
+    [{ id: 'fc_1:47' }, 'error'],
+    [{ call_id: 'call_2' }, 'error'],
+    [{ name: 'other' }, 'error'],
+  ] as const)(
+    'checks incomplete function identity without executing an unfinished call %#',
+    async (fields, end) => {
+      const response = {
+        ...completed,
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+        output: [...completed.output, { ...tool, status: 'incomplete', arguments: '{', ...fields }],
+      };
+      const provider = adapter(() =>
+        Promise.resolve(
+          wireEvents([responseStart, toolStart, { type: 'response.incomplete', response }]),
+        ),
+      );
+      const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+      expect(chunks.some((chunk) => chunk.type === 'tool_call_start')).toBe(false);
+      expect(chunks.at(-1)).toMatchObject(
+        end === 'stop'
+          ? { type: 'stop', stopReason: 'length', usage: { kind: 'complete' } }
+          : { type: 'error', error: { code: 'protocol_invalid', usage: { kind: 'partial' } } },
+      );
+    },
+  );
+
+  it.each([
+    'response.output_text.done',
+    'response.content_part.added',
+    'response.content_part.done',
+    'response.refusal.delta',
+    'response.refusal.done',
+    'response.output_text.annotation.added',
+  ])('blocks a tool after a message identity conflict on %s', async (type) => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          responseStart,
+          {
+            type: 'response.output_text.delta',
+            output_index: 0,
+            item_id: 'msg_1:123',
+            delta: 'pong',
+          },
+          { type, output_index: 0, item_id: 'msg_1:456', text: 'pong' },
+          toolStart,
+          {
+            type: 'response.function_call_arguments.done',
+            item_id: tool.id,
+            output_index: 1,
+            arguments: tool.arguments,
+          },
+          { type: 'response.output_item.done', output_index: 1, item: tool },
+          {
+            type: 'response.completed',
+            response: { ...completed, output: [{ ...completed.output[0], id: 'msg_1:123' }, tool] },
+          },
+        ]),
+      ),
+    );
+    const chunks = await collect(provider.stream({ ...request, tools: definitions }, ''));
+    expect(chunks.some((chunk) => chunk.type === 'tool_call_start')).toBe(false);
+    expect(chunks.at(-1)).toMatchObject({ type: 'error', error: { code: 'protocol_invalid' } });
   });
 
   it('refuses a changed response or function identity even when the final tool is allowed', async () => {
@@ -555,6 +842,435 @@ describe('route-bound stateless Responses', () => {
         error: { usage: { kind } },
       });
     }
+  });
+
+  it.each([false, true])(
+    'accepts a confirmed Responses stream with a final marker (split=%s)',
+    async (split) => {
+      const terminal = {
+        ...completed,
+        output: [{ type: 'reasoning', id: 'rs_1', summary: null }, ...completed.output],
+      };
+      const frames = [
+        { type: 'response.output_text.delta', delta: 'pong' },
+        { type: 'response.completed', response: terminal },
+      ]
+        .map(
+          (event, sequence_number) =>
+            'event: ' +
+            event.type +
+            '\ndata: ' +
+            JSON.stringify({ ...event, sequence_number }) +
+            '\n\n',
+        )
+        .join('');
+      const marker = 'data: [DONE]\n\n';
+      const provider = adapter(() =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (const piece of split ? [frames + 'data: [D', 'ONE]\n\n'] : [frames + marker])
+                  controller.enqueue(new TextEncoder().encode(piece));
+                controller.close();
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+        ),
+      );
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'stop',
+        usage: {
+          kind: 'complete',
+          usage: {
+            inputTokens: 13,
+            cacheReadTokens: 3,
+            outputTokens: 4,
+            reasoningTokens: 1,
+          },
+        },
+      });
+    },
+  );
+
+  it.each([
+    { incomplete_details: { reason: 'max_output_tokens' } },
+    { error: { code: 'internal_error' } },
+    { output: [{ ...completed.output[0], status: 'incomplete' }] },
+    { output: [{ type: 'reasoning', id: 'rs_1', status: 'incomplete' }, ...completed.output] },
+    { output: [{ ...completed.output[0], role: 'user' }] },
+  ])('refuses contradictory completed response metadata in JSON and SSE %#', async (override) => {
+    const response = { ...completed, ...override };
+    const provider = adapter(() => Promise.resolve(Response.json(response)));
+    const stream = adapter(() =>
+      Promise.resolve(wireEvents([{ type: 'response.completed', response }])),
+    );
+    const expected = { code: 'protocol_invalid', retryable: false, usage: { kind: 'partial' } };
+    await expect(provider.generate({ ...request, exactOneShot: true }, '')).rejects.toMatchObject({
+      llmError: expected,
+    });
+    await expect(provider.generate(request, '')).rejects.toMatchObject({ llmError: expected });
+    expect(await collect(stream.stream(request, ''))).toMatchObject([
+      { type: 'error', error: expected },
+    ]);
+  });
+
+  it('finishes a marker split across asynchronous transport reads', async () => {
+    const frame = JSON.stringify({
+      type: 'response.completed',
+      response: completed,
+      sequence_number: 1,
+    });
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: ' + frame + '\n\ndata: [D'));
+      },
+      async pull(controller) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+        controller.enqueue(new TextEncoder().encode('ONE]\n\n'));
+        controller.close();
+      },
+    });
+    const provider = adapter(() =>
+      Promise.resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } })),
+    );
+    expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+      type: 'stop',
+      usage: { kind: 'complete' },
+    });
+  });
+
+  it.each([
+    [
+      'xai',
+      'https://api.x.ai/v1',
+      'invalid-argument',
+      'Incorrect API key provided. PRIVATE',
+      'auth',
+    ],
+    [
+      'other',
+      'https://api.x.ai/v1',
+      'invalid-argument',
+      'Incorrect API key provided. PRIVATE',
+      'bad_request',
+    ],
+    [
+      'xai',
+      'https://other.example/v1',
+      'invalid-argument',
+      'Incorrect API key provided. PRIVATE',
+      'bad_request',
+    ],
+    ['xai', 'https://api.x.ai/v1', 'other', 'Incorrect API key provided. PRIVATE', 'bad_request'],
+    ['xai', 'https://api.x.ai/v1', 'invalid-argument', 'other PRIVATE', 'bad_request'],
+    [
+      'xai',
+      'https://api.x.ai/v1',
+      'invalid-argument',
+      'Incorrect API key provided. PRIVATE' + 'x'.repeat(4096),
+      'bad_request',
+    ],
+  ] as const)(
+    'narrows an xAI key refusal only at its verified origin %#',
+    async (id, baseUrl, code, error, kind) => {
+      const send = vi.fn<ProviderFetch>(() =>
+        Promise.resolve(Response.json({ code, error }, { status: 400 })),
+      );
+      const provider = adapter(send, undefined, { id, baseUrl });
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: {
+          kind,
+          status: 400,
+          code: kind === 'auth' ? 'invalid_key' : 'route_request_rejected',
+          retryable: false,
+        },
+      });
+      expect(JSON.stringify(chunks)).not.toContain('PRIVATE');
+      expect(send).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([true, false])(
+    'stops xAI classification at 4096 bytes and requires a closed envelope (closed=%s)',
+    async (closed) => {
+      const text = JSON.stringify({
+        code: 'invalid-argument',
+        error: 'Incorrect API key provided. PRIVATE',
+      });
+      const bytes = new TextEncoder().encode(text.padEnd(4096));
+      const cancel = vi.fn();
+      const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+        if (pull.mock.calls.length > 1) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(bytes);
+        if (closed) controller.close();
+      });
+      const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+      const provider = adapter(
+        () => Promise.resolve(new Response(body, { status: 400 })),
+        undefined,
+        xai,
+      );
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks).toMatchObject([
+        {
+          type: 'error',
+          error: { status: 400, code: closed ? 'invalid_key' : 'route_request_rejected' },
+        },
+      ]);
+      expect(pull).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledTimes(closed ? 0 : 1);
+      expect(body.locked).toBe(false);
+      expect(JSON.stringify(chunks)).not.toContain('PRIVATE');
+    },
+  );
+
+  it('cancels an xAI error body when abort wins before diagnostic work can start', async () => {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const provider = adapter(
+      () => {
+        controller.abort();
+        return Promise.resolve(new Response(body, { status: 400 }));
+      },
+      undefined,
+      xai,
+    );
+    await expect(
+      provider.generate({ ...request, signal: controller.signal }, ''),
+    ).rejects.toMatchObject({
+      llmError: { code: 'outcome_unknown', retryable: false },
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
+
+  it.each(['abort', 'return'] as const)(
+    'joins pending xAI diagnostic cleanup after %s without classifying a truncated envelope',
+    async (stop) => {
+      const controller = new AbortController();
+      let release = () => {};
+      const cancel = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          stream.enqueue(
+            new TextEncoder().encode(
+              JSON.stringify({
+                code: 'invalid-argument',
+                error: 'Incorrect API key provided. PRIVATE',
+              }),
+            ),
+          );
+        },
+        cancel,
+      });
+      const send = vi.fn<ProviderFetch>(() => Promise.resolve(new Response(body, { status: 400 })));
+      const provider = adapter(send, undefined, xai);
+      const iterator = provider
+        .stream({ ...request, signal: controller.signal }, '')
+        [Symbol.asyncIterator]();
+      const next = iterator.next();
+      await vi.waitFor(() => expect(body.locked).toBe(true));
+      const ending = stop === 'return' ? iterator.return?.() : controller.abort();
+      expect(cancel).toHaveBeenCalledOnce();
+      await Promise.resolve();
+      expect(body.locked).toBe(true);
+      release();
+      const [result] = await Promise.all([next, ending]);
+      expect(result.value).toMatchObject({
+        type: 'error',
+        error: { code: 'outcome_unknown', retryable: false },
+      });
+      expect(JSON.stringify(result)).not.toContain('PRIVATE');
+      await iterator.return?.();
+      expect(body.locked).toBe(false);
+      expect(send).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(['auto', 'none', 'required', { name: 'echo' }] as const)(
+    'uses only automatic Meta wire selection and enforces %j locally',
+    async (toolChoice) => {
+      const send = vi.fn<ProviderFetch>(() =>
+        Promise.resolve(
+          Response.json({
+            ...completed,
+            output: toolChoice === 'none' ? completed.output : [tool],
+          }),
+        ),
+      );
+      const provider = adapter(send, undefined, {
+        id: 'meta',
+        baseUrl: 'https://api.meta.ai:443/v1',
+      });
+      const tools = [...definitions, { name: 'other', parameters: { type: 'object' as const } }];
+      await provider.generate({ ...request, tools, toolChoice }, '');
+      const body = send.mock.calls[0]?.[1]?.body;
+      const wire: unknown = JSON.parse(typeof body === 'string' ? body : '');
+      expect(wire).not.toHaveProperty('tool_choice');
+      if (toolChoice === 'none') expect(wire).not.toHaveProperty('tools');
+      else expect(wire).toHaveProperty('tools.length', typeof toolChoice === 'object' ? 1 : 2);
+      if (typeof toolChoice === 'object') expect(wire).toHaveProperty('tools.0.name', 'echo');
+      expect(send).toHaveBeenCalledOnce();
+    },
+  );
+  it.each([
+    ['private-alias', 'https://api.meta.ai/v1/', true],
+    ['meta', 'https://api.meta.ai.example.test/v1', false],
+    ['meta', 'https://api.meta.ai:8443/v1', false],
+    ['meta', 'https://api.meta.ai/v1/other', false],
+  ] as const)(
+    'uses the Meta selector rule only at its reviewed endpoint %#',
+    async (id, baseUrl, automatic) => {
+      const send = vi.fn<ProviderFetch>(() =>
+        Promise.resolve(Response.json({ ...completed, output: [tool] })),
+      );
+      const provider = adapter(send, undefined, { id, baseUrl });
+      await provider.generate({ ...request, tools: definitions, toolChoice: 'required' }, '');
+      const body = send.mock.calls[0]?.[1]?.body;
+      const wire: unknown = JSON.parse(typeof body === 'string' ? body : '');
+      if (automatic) expect(wire).not.toHaveProperty('tool_choice');
+      else expect(wire).toHaveProperty('tool_choice', 'required');
+    },
+  );
+
+  it('rejects a missing named call from Meta without repeating the request', async () => {
+    const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(completed)));
+    const provider = adapter(send, undefined, {
+      id: 'meta',
+      baseUrl: 'https://api.meta.ai:443/v1',
+    });
+    await expect(
+      provider.generate({ ...request, tools: definitions, toolChoice: { name: 'echo' } }, ''),
+    ).rejects.toMatchObject({ llmError: { code: 'protocol_invalid' } });
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each([400, 409, 413, 422])(
+    'classifies HTTP %s without exposing the response body',
+    async (status) => {
+      const provider = adapter(() =>
+        Promise.resolve(Response.json({ error: 'PRIVATE' }, { status })),
+      );
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { status, code: 'route_request_rejected', retryable: false },
+      });
+      expect(JSON.stringify(chunks)).not.toContain('PRIVATE');
+    },
+  );
+
+  it.each([
+    [{ id: '?PRIVATE' }, 'The response had an invalid identifier.'],
+    [
+      { output: [{ type: 'reasoning', id: 'rs_1', summary: 'PRIVATE' }] },
+      'The response had invalid reasoning metadata.',
+    ],
+    [
+      { output: [{ type: 'message', content: [{ type: 'PRIVATE' }] }] },
+      'The response had invalid message content.',
+    ],
+    [{ output: [{ type: 'PRIVATE' }] }, 'The response had an invalid output item.'],
+  ] as const)(
+    'classifies invalid terminal data without exposing its value %#',
+    async (fields, message) => {
+      const provider = adapter(() =>
+        Promise.resolve(
+          wireEvents([{ type: 'response.completed', response: { ...completed, ...fields } }]),
+        ),
+      );
+      const chunks = await collect(provider.stream(request, ''));
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'protocol_invalid', message, retryable: false },
+      });
+      expect(JSON.stringify(chunks)).not.toContain('PRIVATE');
+    },
+  );
+
+  it('reports an incomplete stream without repeating the provider text', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(wireEvents([{ type: 'response.output_text.delta', delta: 'private-text' }])),
+    );
+    expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+      type: 'error',
+      error: {
+        code: 'protocol_invalid',
+        message: 'The provider stream ended before the response was confirmed.',
+        retryable: false,
+      },
+    });
+  });
+
+  it.each(['early', 'duplicate', 'named', 'changed', 'malformed', 'late'])(
+    'rejects a %s Responses marker or terminal',
+    async (kind) => {
+      const terminal =
+        'data: ' +
+        JSON.stringify({
+          type: 'response.completed',
+          sequence_number: 1,
+          response: {
+            ...completed,
+            ...(kind === 'changed' ? { model: 'other' } : {}),
+            ...(kind === 'malformed'
+              ? { output: [{ type: 'reasoning', id: 'rs_1', summary: {} }] }
+              : {}),
+          },
+        }) +
+        '\n\n';
+      const marker = 'data: [DONE]\n\n';
+      const body =
+        (kind === 'early' ? '' : terminal) +
+        (kind === 'named' ? 'event: error\n' : '') +
+        marker +
+        (kind === 'duplicate' ? marker : kind === 'late' ? terminal : '');
+      const provider = adapter(() =>
+        Promise.resolve(new Response(body, { headers: { 'content-type': 'text/event-stream' } })),
+      );
+      expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+        type: 'error',
+        error: {
+          code: 'protocol_invalid',
+          retryable: false,
+        },
+      });
+    },
+  );
+
+  it('does not promote missing cache counts to zero on a valid completion', async () => {
+    const provider = adapter(() =>
+      Promise.resolve(
+        wireEvents([
+          {
+            type: 'response.completed',
+            response: {
+              ...completed,
+              usage: { input_tokens: 16, output_tokens: 4, total_tokens: 20 },
+            },
+          },
+        ]),
+      ),
+    );
+    expect((await collect(provider.stream(request, ''))).at(-1)).toMatchObject({
+      type: 'stop',
+      usage: { kind: 'partial', reason: 'missing_fields', known: { outputTokens: 4 } },
+    });
   });
 
   it('retains a complete usage receipt when the trailing wire is malformed', async () => {

@@ -13,7 +13,10 @@ import { chatCommand, driveJson, drivePlain } from './chat.js';
 
 vi.mock('../config/load.js', { spy: true });
 const actualConfig = await vi.importActual<typeof import('../config/load.js')>('../config/load.js');
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 describe('actual headless chat partial readline custody', () => {
   for (const mode of ['plain', 'json'] as const) {
@@ -21,6 +24,8 @@ describe('actual headless chat partial readline custody', () => {
       `${mode} releases captured callbacks and session subscription after %s acquisition fails`,
       async (stage) => {
         const directory = mkdtempSync(join(tmpdir(), 'relavium-readline-custody-'));
+        vi.stubEnv('HOME', directory);
+        vi.stubEnv('USERPROFILE', directory);
         const client = createClient(':memory:');
         runMigrations(client.db);
         vi.spyOn(config, 'loadResolvedConfig').mockImplementation((options) =>

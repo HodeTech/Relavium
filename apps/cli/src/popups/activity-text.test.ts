@@ -1,5 +1,6 @@
 import type { DelegationSnapshot, DelegationTranscriptEntry } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
+import { formatWorkerCost } from '../render/notation.js';
 
 import {
   ACTIVITY_TEXT_WIDTH,
@@ -19,6 +20,7 @@ const worker: DelegationSnapshot = {
   endedAt: 2,
   elapsedMs: 1_000,
   costMicrocents: 12,
+  costComplete: true,
   tokens: { input: 10, output: 4 },
   pendingMessages: 0,
   resultAvailable: true,
@@ -84,6 +86,22 @@ describe('activity text', () => {
     expect(
       workerChatLines([{ role: 'tool_result', toolId: 'read_file', ok: false, text: 'failed' }]),
     ).toEqual(['← read_file failed']);
+  });
+
+  it('distinguishes confirmed zero from missing prices, partial amounts and legacy snapshots', () => {
+    const { costComplete, ...legacy } = worker;
+    expect(formatWorkerCost({ ...legacy, costMicrocents: 0, costComplete }).full).toBe('$0.0000');
+    expect(formatWorkerCost({ ...legacy, costMicrocents: 0 }).full).toBe('Cost unverified');
+    expect(
+      formatWorkerCost({ ...legacy, costMicrocents: 100_000_000, costComplete: false }).full,
+    ).toBe('$1.0000 known · total unverified');
+    const lines = workerReportLines(
+      { ...worker, costMicrocents: 0, costComplete: false },
+      'done',
+      'completed',
+    );
+    expect(lines.join(' ')).toContain('Cost unverified');
+    expect(lines.join(' ')).not.toContain('$0.0000');
   });
 
   it('separates the worker result into identity fields and full text sections', () => {

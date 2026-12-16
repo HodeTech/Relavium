@@ -53,7 +53,8 @@ const fixtures = [
 it('qualifies each exact packaged occurrence independently and keeps the live default on chat', () => {
   expect(llm.defaultProviders().openai.officialProtocol).toBe('openai-chat');
   const rows = setupProposals.bundledProviderSetup('openai')?.models ?? [];
-  expect(rows.map((row) => row.id)).toEqual(fixtures.map(([model]) => model));
+  // The packaged list includes Astra 6.3, which is outside the native pilot.
+  expect(rows.map((row) => row.id)).toEqual([...fixtures.map(([model]) => model), 'gpt-6.3-astra']);
   for (const [model, , , canDisable] of fixtures) {
     const choice = responsesPilotChoice(
       { ...agentFor(model), reasoning_effort: 'off' },

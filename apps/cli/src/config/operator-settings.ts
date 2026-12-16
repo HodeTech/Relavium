@@ -498,7 +498,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     name: 'mode',
     label: 'Reviewer mode',
     detail:
-      'Off skips the second model. Shadow records its recommendation. On lets it approve certain gated Auto commands.',
+      'Off skips review. Shadow records a separate recommendation. On allows approval of eligible Auto commands.',
     kind: 'choice',
     default: 'off',
     timing: 'chat',
@@ -514,7 +514,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     name: 'model',
     label: 'Reviewer model',
     detail:
-      'Choose the model for the extra review request. Session model uses the current chat’s model.',
+      'Session model reviews eligible commands on the current connection in a separate context. The extra review request can incur charges.',
     kind: 'model',
     default: REVIEWER_SESSION_MODEL,
     timing: 'chat',
@@ -672,7 +672,7 @@ export function settingEffect(
         : 'New file changes will lose Relavium Undo coverage.';
     case 'reviewer.mode':
       return after === 'on'
-        ? 'In Auto, a second model can approve eligible remote changes, deletions outside the project or discarded local work without asking you. It can be wrong. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
+        ? 'In Auto, the Reviewer can approve eligible remote changes, deletions outside the project or discarded local work without asking you. It can be wrong. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
         : after === 'shadow'
           ? 'In Auto, the Reviewer records what it would decide and leaves approval to you. A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
           : undefined;

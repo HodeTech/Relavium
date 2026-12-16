@@ -9,6 +9,14 @@ import {
   sourceState,
 } from '../usage-coverage-controls/source-graph.mjs';
 
+// Every root-relative support file used by the isolated matrix must be copied
+// and have its bytes checked along with the runner before and after the run.
+export const wireSupportFiles = Object.freeze([
+  'vitest.config.ts',
+  'tsconfig.base.json',
+  'tools/test-isolation/cli-home.mjs',
+]);
+
 export function packageEvidence(manifest, root) {
   const pkg = manifest.packages.find((item) => item.root === root);
   assert.ok(pkg, 'Installed SDK package is absent from the physical dependency inventory');
@@ -69,10 +77,15 @@ export function captureWireProvenance(repository) {
   visit(sharedRoot);
   sharedFiles.sort((a, b) => a.path.localeCompare(b.path));
   const toolFiles = [
+    ...wireSupportFiles,
     'tools/wire-conformance/check.mjs',
     'tools/wire-conformance/provenance.mjs',
     'tools/acceptance-evidence/export.mjs',
-  ].map((path) => ({ path, sha256: digest(readFileSync(join(repository, path))) }));
+  ].map((path) => {
+    const file = join(repository, path);
+    assert.ok(lstatSync(file).isFile(), 'Wire tooling must use physical files');
+    return { path, sha256: digest(readFileSync(file)) };
+  });
   return {
     node: process.version,
     platform: process.platform,

@@ -185,10 +185,12 @@ export function effortTiersFor(model: string, provider?: ProviderId): readonly R
 export function effortRowLabel(
   model: string,
   tier: ReasoningEffort,
+  tiers?: readonly ReasoningEffort[],
 ): { label: string; hint: string } {
   if (
     tier === CANONICAL_ON_TIER &&
-    reasoningControlShape(catalogModel(model)?.reasoning) === 'budget'
+    (reasoningControlShape(catalogModel(model)?.reasoning) === 'budget' ||
+      (tiers?.length === 2 && tiers.includes('off') && tiers.includes(CANONICAL_ON_TIER)))
   ) {
     return { label: 'on', hint: 'reasoning on' };
   }

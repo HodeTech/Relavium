@@ -1,3 +1,4 @@
+import { CATALOG_PUBLIC_BASE } from '../engine/signed-catalog/catalog-profile.js';
 import type { CatalogOperation } from '../commands/descriptors.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { wrapRows, type PopupContent, type PopupOrigin } from './frame-model.js';
@@ -22,7 +23,8 @@ const ACTIONS = [
   {
     id: 'update',
     label: 'Check for updates',
-    effect: 'Fetch and verify a signed bundle from the configured public publisher.',
+    effect:
+      'Download and install signed model and connection data from the configured public publisher. Local prices stay in effect.',
   },
   {
     id: 'import',
@@ -59,6 +61,7 @@ export function openCatalogSettings(
   origin: PopupOrigin,
   run: NonNullable<OperatorSettingsPort['catalog']>,
   owner: PopupWorkOwner | undefined,
+  readBase: () => string = () => CATALOG_PUBLIC_BASE,
 ): void {
   const menu = 0;
   const argument = 1;
@@ -67,7 +70,10 @@ export function openCatalogSettings(
   let active: AbortController | undefined;
   let status: string | undefined;
   let unconfigured = false;
-  let selection: { readonly action: Action; readonly value?: string } | undefined;
+  let empty = false;
+  let selection:
+    | { readonly action: Action; readonly value?: string; readonly base?: string }
+    | undefined;
   const stop = (): void => {
     active?.abort();
     active = undefined;
@@ -76,7 +82,10 @@ export function openCatalogSettings(
     context.setContent(menu, {
       kind: 'list',
       ...(status === undefined ? {} : { lead: status }),
-      rows: ACTIONS.filter(({ id }) => !unconfigured || id === 'status'),
+      rows: ACTIONS.filter(
+        ({ id }) =>
+          id === 'status' || (!unconfigured && (!empty || id === 'update' || id === 'import')),
+      ),
       initialRow: focus,
     });
   };
@@ -85,6 +94,7 @@ export function openCatalogSettings(
     action: Action,
     value?: string,
     initial = false,
+    reviewedBase?: string,
   ): void => {
     stop();
     const controller = new AbortController();
@@ -99,7 +109,10 @@ export function openCatalogSettings(
       async () => {
         await macrotask();
         if (signal.aborted) return;
-        const outcome = await run(action.id, value, signal);
+        const outcome =
+          reviewedBase === undefined
+            ? await run(action.id, value, signal)
+            : await run(action.id, value, signal, reviewedBase);
         if (signal.aborted || active !== controller) return;
         if (!initial) context.setContent(receipt, report(outcome.message), [], false);
         const changed =
@@ -113,9 +126,12 @@ export function openCatalogSettings(
         if (signal.aborted || active !== controller) return;
         if (current !== undefined) {
           unconfigured = current.record['reason'] === 'unconfigured';
-          status = unconfigured
-            ? 'Shipped model list · signed updates unavailable'
-            : current.message.split('\n')[0];
+          empty = current.record['reason'] === 'empty';
+          status = empty
+            ? 'Bundled models · manual signed updates'
+            : unconfigured
+              ? 'Shipped model list · signed updates unavailable'
+              : current.message.split('\n')[0];
         }
         showMenu(context, action.id);
       },
@@ -126,7 +142,7 @@ export function openCatalogSettings(
             {
               kind: 'error',
               what: 'Catalog operation could not finish.',
-              next: 'Check local storage and retry.',
+              next: 'Check local storage, then reopen Catalog in /settings.',
             },
             [],
             false,
@@ -135,11 +151,34 @@ export function openCatalogSettings(
     );
   };
   const review = (context: PopupContext, action: Action, value?: string): void => {
-    selection = { action, ...(value === undefined ? {} : { value }) };
+    const base = action.id === 'update' ? readBase() : undefined;
+    const origin = base === undefined ? undefined : URL.parse(base)?.origin;
+    if (base !== undefined && (!origin || !origin.startsWith('https://'))) {
+      context.notify('Check the catalog HTTPS destination in your configuration.');
+      return;
+    }
+    const disclosure =
+      origin === undefined
+        ? []
+        : [
+            'Server  ' + origin,
+            'The server sees your IP address and the client name relavium-catalog/1.',
+            'Automatic updates are off. Cancel to stay offline.',
+          ];
+    selection = {
+      action,
+      ...(base === undefined ? {} : { base }),
+      ...(value === undefined ? {} : { value }),
+    };
     context.setContent(
       confirm,
       report(
-        [action.label, action.effect, ...(value === undefined ? [] : pathLines(value))].join('\n'),
+        [
+          action.label,
+          action.effect,
+          ...disclosure,
+          ...(value === undefined ? [] : pathLines(value)),
+        ].join('\n'),
       ),
       [],
       'review',
@@ -218,7 +257,7 @@ export function openCatalogSettings(
         const choice = selection;
         selection = undefined;
         if (choice !== undefined && context.stepIndex() === confirm)
-          perform(context, choice.action, choice.value);
+          perform(context, choice.action, choice.value, false, choice.base);
       },
       stepChanged: (_context, from) => {
         if (from === receipt) stop();

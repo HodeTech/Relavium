@@ -222,8 +222,8 @@ export type AuxiliaryRequestInput = {
   readonly maxOutputTokens: number;
   /** Sent only where the caller knows the model accepts it. */
   readonly temperature?: number;
-  /** `off` where the caller knows the model reasons and the catalog says it can be disabled. */
-  readonly reasoningEffort?: 'off';
+  /** A supported tier. Reviewers prefer `off`, then the lowest verified effort. */
+  readonly reasoningEffort?: ReasoningEffort;
   /** The caller's cancellation signal, including any host-enforced timeout. */
   readonly signal: AbortSignalLike;
 } & (
@@ -528,6 +528,10 @@ export interface SessionDeps {
   readonly scopedUsdMaximum?: number;
   /** A delegated session owns its own turns, while the durable chat owns its receipts. */
   readonly scopedParentSessionId?: string;
+  /** Root selection for delegated chat turns and same-model review. Never derived from a worker's own plan. */
+  readonly scopedRootChatDeployment?: NonNullable<
+    AgentTurnParams['scopedSpendOwner']
+  >['rootChatDeployment'];
   readonly scopedStrictPricing?: true;
   readonly preEgress?: PreEgressHook;
   readonly maxTokensEstimate?: number;
@@ -2146,6 +2150,12 @@ export class AgentSession {
   ): AgentTurnParams {
     const deps = this.#deps;
     const catalogDraft = input.prompt === 'authoring' ? input.catalogDraft : undefined;
+    const reviewer =
+      input.prompt === 'reviewer' &&
+      input.model === this.#agent.model &&
+      deps.scopedParentSessionId === undefined
+        ? deps.scopedRootChatDeployment
+        : undefined;
     // The one-entry plan, one attempt: no fallback, no retry, no authentication-error callback, no per-attempt timeout of the chain (so this is
     // NOT `#chainCapabilities()`, which carries both).
     const capabilities: ChainCapabilities = {
@@ -2167,7 +2177,17 @@ export class AgentSession {
       nodeId: this.#agentRef,
       maxTokens: input.maxOutputTokens,
       singleResponse: catalogDraft ?? true,
-      ...(catalogDraft === undefined ? {} : { scopedSpendOwner: this.#scopedSpendOwner() }),
+      ...(reviewer !== undefined
+        ? {
+            scopedSpendOwner: {
+              ...this.#scopedSpendOwner(),
+              reviewer: true as const,
+              rootChatDeployment: reviewer,
+            },
+          }
+        : catalogDraft === undefined && input.prompt !== 'reviewer'
+          ? {}
+          : { scopedSpendOwner: this.#scopedSpendOwner() }),
       ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
       ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
       // Only the cost reaches the session's accounting; nothing else a request emits is forwarded.
@@ -2776,7 +2796,16 @@ export class AgentSession {
         : { refreshToolAdvertisement: this.#deps.refreshToolAdvertisement }),
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
-      scopedSpendOwner: this.#scopedSpendOwner(),
+      scopedSpendOwner: {
+        ...this.#scopedSpendOwner(),
+        // The root turn can also fall back. Do not extend its interactive
+        // privileges to an independent deployment in the same plan.
+        ...(this.#deps.scopedRootChatDeployment !== undefined
+          ? { chatTurn: true as const, rootChatDeployment: this.#deps.scopedRootChatDeployment }
+          : plan.entries.length === 1
+            ? { chatTurn: true as const }
+            : {}),
+      },
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),

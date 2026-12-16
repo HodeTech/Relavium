@@ -1,7 +1,8 @@
 import type { CatalogRevocation, SignedCatalogChannel } from '@relavium/shared/signed-catalog';
-import { and, asc, desc, eq, getTableColumns, isNotNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
+import { migrationStamp } from './migration-stamp.js';
 import {
   readCatalogPriceAdmission,
   recordCatalogPriceCandidates,
@@ -9,6 +10,8 @@ import {
 } from './catalog-price-admission-store.js';
 import { withBusyRetry } from './retry.js';
 import {
+  catalogPriceAdmissions,
+  catalogPriceHistory,
   catalogRetryWindows,
   signedCatalogHeads,
   signedCatalogKeySets,
@@ -27,8 +30,26 @@ export { SignedCatalogStateError } from './signed-catalog-state-error.js';
 
 const digestPattern = /^[a-f0-9]{64}$/u;
 
-function head(db: Db | TxDb, channel: SignedCatalogChannel): SignedCatalogHead | undefined {
-  return db.select().from(signedCatalogHeads).where(eq(signedCatalogHeads.channel, channel)).get();
+function queryHead(db: Db | TxDb, channel: SignedCatalogChannel): SignedCatalogHead | undefined {
+  // Keep an empty channel distinct from a lost trust anchor in one SQLite
+  // snapshot. An HTTP 429 may precede the first key download, so the
+  // channel's retry window alone is no evidence of prior trust.
+  const row = db
+    .select({
+      entry: getTableColumns(signedCatalogHeads),
+      orphaned: sql<number>`CASE WHEN ${signedCatalogHeads.channel} IS NULL THEN
+        EXISTS (SELECT 1 FROM ${signedCatalogKeySets} WHERE channel = ${channel})
+        OR EXISTS (SELECT 1 FROM ${signedCatalogReceipts} WHERE channel = ${channel})
+        OR EXISTS (SELECT 1 FROM ${signedCatalogWithdrawals} WHERE channel = ${channel})
+        OR EXISTS (SELECT 1 FROM ${catalogPriceAdmissions} WHERE channel = ${channel})
+        OR EXISTS (SELECT 1 FROM ${catalogPriceHistory} WHERE channel = ${channel})
+        ELSE 0 END`,
+    })
+    .from(sql`(SELECT 1) AS anchor`)
+    .leftJoin(signedCatalogHeads, eq(signedCatalogHeads.channel, channel))
+    .get();
+  if (row === undefined || row.orphaned !== 0) throw new SignedCatalogStateError('unavailable');
+  return row.entry?.channel == null ? undefined : row.entry;
 }
 
 const receiptColumns = {
@@ -67,6 +88,10 @@ function validateClock(prior: SignedCatalogHead | undefined, now: number): void 
     throw new SignedCatalogStateError('clock_changed');
 }
 
+function checkedWrite(result: { changes: number }) {
+  if (result.changes !== 1) throw new SignedCatalogStateError('concurrent_change');
+}
+
 function recordProviderScope(
   tx: TxDb,
   channel: SignedCatalogChannel,
@@ -76,17 +101,65 @@ function recordProviderScope(
   if (providers.length > 0) {
     // Retain withdrawal scope across offline reopens. A slug match is not
     // adoption and cannot change the origin of an existing draft (ADR-0212).
-    tx.insert(signedCatalogProviderIds)
+    const inserted = tx
+      .insert(signedCatalogProviderIds)
       .values(providers.map((providerId) => ({ providerId })))
       .onConflictDoNothing()
       .run();
+    if (inserted.changes !== providers.length) {
+      const ids = [...new Set(providers)];
+      const retained = tx
+        .select()
+        .from(signedCatalogProviderIds)
+        .where(inArray(signedCatalogProviderIds.providerId, ids))
+        .all();
+      if (retained.length !== ids.length) throw new SignedCatalogStateError('concurrent_change');
+    }
   }
-  tx.update(signedCatalogReceipts)
-    .set({ providerScopeRecorded: true })
-    .where(
-      and(eq(signedCatalogReceipts.channel, channel), eq(signedCatalogReceipts.sha256, digest)),
-    )
-    .run();
+  checkedWrite(
+    tx
+      .update(signedCatalogReceipts)
+      .set({ providerScopeRecorded: true })
+      .where(
+        and(eq(signedCatalogReceipts.channel, channel), eq(signedCatalogReceipts.sha256, digest)),
+      )
+      .run(),
+  );
+}
+
+// Read-only commands can open a registry from before migration 0037. Only
+// treat a missing head table as legacy when the journal and schema agree.
+// Writes always require the current migrations. Keep the warm path one query.
+function readTrustHead(
+  db: Db | TxDb,
+  channel: SignedCatalogChannel,
+): SignedCatalogHead | undefined | 'legacy';
+function readTrustHead(
+  db: TxDb,
+  channel: SignedCatalogChannel,
+  mode: 'write',
+): SignedCatalogHead | undefined;
+function readTrustHead(db: Db | TxDb, channel: SignedCatalogChannel, mode?: 'write') {
+  try {
+    return queryHead(db, channel);
+  } catch (cause) {
+    if (!(cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_ERROR')) throw cause;
+    if (mode !== 'write') {
+      const trace = db.get(sql`SELECT 1 FROM sqlite_schema
+        WHERE name GLOB 'signed_catalog_*' OR name GLOB 'catalog_price_*'
+           OR name = 'catalog_retry_windows' LIMIT 1`);
+      const latest = migrationStamp(db);
+      if (trace === undefined && typeof latest === 'number' && latest < 1796617124542)
+        return 'legacy' as const;
+    }
+    const error = new SignedCatalogStateError('unavailable');
+    // Keep the native diagnostic out of serialized errors and public messages.
+    throw Object.defineProperty(error, 'cause', {
+      value: cause,
+      configurable: true,
+      writable: true,
+    });
+  }
 }
 
 /** Share the retained trust read with routes inside their dispatch transaction. */
@@ -95,7 +168,16 @@ export function createSignedCatalogTrustReader(db: Db | TxDb) {
     snapshot(channel: SignedCatalogChannel) {
       return withOwnedSqlite(() =>
         db.transaction((tx) => {
-          const current = head(tx, channel);
+          const current = readTrustHead(tx, channel);
+          if (current === 'legacy')
+            return {
+              head: undefined,
+              withdrawals: [],
+              keys: [],
+              latest: undefined,
+              active: undefined,
+              pinned: undefined,
+            };
           const keys = tx
             .select()
             .from(signedCatalogKeySets)
@@ -130,7 +212,10 @@ export function createSignedCatalogTrustReader(db: Db | TxDb) {
       return withOwnedSqlite(() => receipt(db, channel, digest)?.providerScopeRecorded === true);
     },
     head(channel: SignedCatalogChannel) {
-      return withOwnedSqlite(() => head(db, channel));
+      return withOwnedSqlite(() => {
+        const current = readTrustHead(db, channel);
+        return current === 'legacy' ? undefined : current;
+      });
     },
   };
 }
@@ -178,13 +263,16 @@ export function createSignedCatalogStore(db: Db) {
         throw new SignedCatalogStateError('stale_candidate');
       write((tx) => {
         tx.delete(catalogRetryWindows).where(lte(catalogRetryWindows.retryAt, now)).run();
-        tx.insert(catalogRetryWindows)
-          .values({ channel, originSha256, retryAt })
-          .onConflictDoUpdate({
-            target: [catalogRetryWindows.channel, catalogRetryWindows.originSha256],
-            set: { retryAt: sql`MAX(${catalogRetryWindows.retryAt}, excluded.retry_at)` },
-          })
-          .run();
+        checkedWrite(
+          tx
+            .insert(catalogRetryWindows)
+            .values({ channel, originSha256, retryAt })
+            .onConflictDoUpdate({
+              target: [catalogRetryWindows.channel, catalogRetryWindows.originSha256],
+              set: { retryAt: sql`MAX(${catalogRetryWindows.retryAt}, excluded.retry_at)` },
+            })
+            .run(),
+        );
       });
     },
 
@@ -195,8 +283,9 @@ export function createSignedCatalogStore(db: Db) {
     price(channel: SignedCatalogChannel, deployment: string, routeKey: string, now: number) {
       return withOwnedSqlite(() =>
         db.transaction((tx) => {
-          const active = head(tx, channel);
-          if (active?.activeSha256 == null || now < active.observedAt) return undefined;
+          const active = readTrustHead(tx, channel);
+          if (active === 'legacy' || active?.activeSha256 == null || now < active.observedAt)
+            return undefined;
           return readCatalogPriceAdmission(
             tx,
             channel,
@@ -204,6 +293,7 @@ export function createSignedCatalogStore(db: Db) {
             active.activeSha256,
             routeKey,
             now,
+            active.observedAt,
           );
         }),
       );
@@ -234,7 +324,7 @@ export function createSignedCatalogStore(db: Db) {
       now: number,
     ) {
       return write((tx) => {
-        const prior = head(tx, channel);
+        const prior = readTrustHead(tx, channel, 'write');
         assertAnchor(prior, expected);
         validateClock(prior, now);
         const latest = keys.at(-1);
@@ -252,21 +342,24 @@ export function createSignedCatalogStore(db: Db) {
         )
           throw new SignedCatalogStateError('stale_candidate');
         for (const key of keys.slice(prior?.keySetVersion ?? 0))
-          tx.insert(signedCatalogKeySets).values(key).run();
+          checkedWrite(tx.insert(signedCatalogKeySets).values(key).run());
         const anchor = {
           keySetVersion: latest.version,
           keySetSha256: latest.sha256,
         };
-        tx.insert(signedCatalogHeads)
-          .values({ channel, ...anchor, observedAt: prior?.observedAt ?? 0 })
-          .onConflictDoUpdate({
-            target: signedCatalogHeads.channel,
-            set:
-              prior?.keySetSha256 === latest.sha256
-                ? anchor
-                : { ...anchor, etag: null, lastFullCheckAt: null },
-          })
-          .run();
+        checkedWrite(
+          tx
+            .insert(signedCatalogHeads)
+            .values({ channel, ...anchor, observedAt: prior?.observedAt ?? 0 })
+            .onConflictDoUpdate({
+              target: signedCatalogHeads.channel,
+              set:
+                prior?.keySetSha256 === latest.sha256
+                  ? anchor
+                  : { ...anchor, etag: null, lastFullCheckAt: null },
+            })
+            .run(),
+        );
         return { ...anchor, latestSha256: prior?.latestSha256 ?? null };
       });
     },
@@ -280,7 +373,7 @@ export function createSignedCatalogStore(db: Db) {
     ) {
       return write((tx) => {
         const { channel, sha256 } = candidate;
-        const prior = head(tx, channel);
+        const prior = readTrustHead(tx, channel, 'write');
         if (prior === undefined) throw new SignedCatalogStateError('concurrent_change');
         assertAnchor(prior, expected);
         validateClock(prior, candidate.admittedAt);
@@ -324,11 +417,29 @@ export function createSignedCatalogStore(db: Db) {
           )
             throw new SignedCatalogStateError('stale_candidate');
         }
-        for (const { kind, id, reason } of revocations)
-          tx.insert(signedCatalogWithdrawals)
+        for (const { kind, id, reason } of revocations) {
+          const stored = tx
+            .insert(signedCatalogWithdrawals)
             .values({ channel, epoch: candidate.epoch, kind, identity: id, reason })
             .onConflictDoNothing()
             .run();
+          if (
+            stored.changes !== 1 &&
+            !tx
+              .select()
+              .from(signedCatalogWithdrawals)
+              .where(
+                and(
+                  eq(signedCatalogWithdrawals.channel, channel),
+                  eq(signedCatalogWithdrawals.epoch, candidate.epoch),
+                  eq(signedCatalogWithdrawals.kind, kind),
+                  eq(signedCatalogWithdrawals.identity, id),
+                ),
+              )
+              .get()
+          )
+            throw new SignedCatalogStateError('concurrent_change');
+        }
         const changed = tx
           .update(signedCatalogHeads)
           .set({
@@ -359,7 +470,7 @@ export function createSignedCatalogStore(db: Db) {
       verifiedProviders?: readonly string[],
     ) {
       return write((tx) => {
-        const prior = head(tx, channel);
+        const prior = readTrustHead(tx, channel, 'write');
         assertAnchor(prior, expected);
         validateClock(prior, now);
         const digest = expected.latestSha256;
@@ -369,15 +480,18 @@ export function createSignedCatalogStore(db: Db) {
           prior?.latestVerifiedAgainstVersion !== expected.keySetVersion
         )
           throw new SignedCatalogStateError('stale_candidate');
-        tx.update(signedCatalogReceipts)
-          .set({ installedAt: candidate.installedAt ?? now })
-          .where(
-            and(
-              eq(signedCatalogReceipts.channel, channel),
-              eq(signedCatalogReceipts.sha256, candidate.sha256),
-            ),
-          )
-          .run();
+        checkedWrite(
+          tx
+            .update(signedCatalogReceipts)
+            .set({ installedAt: candidate.installedAt ?? now })
+            .where(
+              and(
+                eq(signedCatalogReceipts.channel, channel),
+                eq(signedCatalogReceipts.sha256, candidate.sha256),
+              ),
+            )
+            .run(),
+        );
         recordCatalogPriceCandidates(
           tx,
           channel,
@@ -388,6 +502,7 @@ export function createSignedCatalogStore(db: Db) {
           observation?.restartPriceDwell === true
             ? (observation.previousObservedAt ?? now)
             : undefined,
+          prior.observedAt,
         );
         if (verifiedProviders !== undefined)
           recordProviderScope(tx, channel, candidate.sha256, verifiedProviders);
@@ -399,16 +514,19 @@ export function createSignedCatalogStore(db: Db) {
             ),
           )
           .run();
-        tx.update(signedCatalogHeads)
-          .set({
-            activeSha256: candidate.sha256,
-            observedAt: now,
-            ...(observation === undefined
-              ? {}
-              : { clockWallAt: now, clockUptimeMs: observation.uptimeMs }),
-          })
-          .where(eq(signedCatalogHeads.channel, channel))
-          .run();
+        checkedWrite(
+          tx
+            .update(signedCatalogHeads)
+            .set({
+              activeSha256: candidate.sha256,
+              observedAt: now,
+              ...(observation === undefined
+                ? {}
+                : { clockWallAt: now, clockUptimeMs: observation.uptimeMs }),
+            })
+            .where(eq(signedCatalogHeads.channel, channel))
+            .run(),
+        );
       });
     },
 
@@ -420,7 +538,7 @@ export function createSignedCatalogStore(db: Db) {
       verifiedProviders: readonly string[],
     ): void {
       write((tx) => {
-        const current = head(tx, channel);
+        const current = readTrustHead(tx, channel, 'write');
         assertAnchor(current, expected);
         if (current?.activeSha256 !== digest && current?.pinnedSha256 !== digest)
           throw new SignedCatalogStateError('stale_candidate');
@@ -436,17 +554,20 @@ export function createSignedCatalogStore(db: Db) {
       verifiedProviders?: readonly string[],
     ) {
       write((tx) => {
-        assertAnchor(head(tx, channel), expected);
+        assertAnchor(readTrustHead(tx, channel, 'write'), expected);
         if (digest !== null) {
           const selected = receipt(tx, channel, digest);
           if (selected?.installedAt == null) throw new SignedCatalogStateError('unavailable');
           if (verifiedProviders !== undefined && !selected.providerScopeRecorded)
             recordProviderScope(tx, channel, digest, verifiedProviders);
         }
-        tx.update(signedCatalogHeads)
-          .set({ pinnedSha256: digest })
-          .where(eq(signedCatalogHeads.channel, channel))
-          .run();
+        checkedWrite(
+          tx
+            .update(signedCatalogHeads)
+            .set({ pinnedSha256: digest })
+            .where(eq(signedCatalogHeads.channel, channel))
+            .run(),
+        );
       });
     },
   };

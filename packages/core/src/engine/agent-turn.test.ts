@@ -3140,6 +3140,28 @@ it('does not infer local tool restrictions from upstream codes', async () => {
   });
 });
 
+it('preserves the reviewed route HTTP status without a private response echo', async () => {
+  const provider = scriptedProvider('openai', [
+    [
+      {
+        type: 'error',
+        error: makeLlmError({
+          provider: 'openai',
+          kind: 'bad_request',
+          code: 'route_request_rejected',
+          status: 422,
+          message: 'PRIVATE',
+        }),
+      },
+    ],
+  ]);
+  await expect(runAgentTurn(baseParams(provider, { privateContext: true }))).rejects.toMatchObject({
+    code: 'validation',
+    message: 'The provider could not process the request fields (HTTP 422).',
+    retryable: false,
+  });
+});
+
 it('keeps a fixed tools and reasoning diagnostic when the request carries private context', async () => {
   const provider = scriptedProvider('openai', [
     [

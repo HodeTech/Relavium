@@ -81,6 +81,58 @@ function request(input: unknown = providerInput) {
 }
 
 describe('reviewed account discovery dialects', () => {
+  it.each(['evren-llmapi.ssyz.org.tr', 'other.example.com'])(
+    'reads EVREN account restrictions only on its official deployment (%s)',
+    async (host) => {
+      const input = request({
+        ...providerInput,
+        id: 'evren',
+        protocol: 'openai-chat',
+        base_url: 'https://' + host + '/v1',
+        auth: { mode: 'bearer' },
+        discovery: { enabled: true },
+      });
+      const result = await discoverRouteModels(
+        input,
+        fixture([
+          {
+            data: [
+              {
+                id: 'glm-5.3',
+                context_length: 12345,
+                default_max_output_tokens: 512,
+                capabilities: {
+                  tools: false,
+                  thinking: true,
+                  vision: false,
+                  response_format: true,
+                },
+              },
+            ],
+          },
+        ]),
+      );
+      expect(result).toEqual({
+        kind: 'complete',
+        models: [
+          {
+            id: 'glm-5.3',
+            ...(host.startsWith('evren-')
+              ? {
+                  contextTokens: 12345,
+                  capabilities: {
+                    tools: false,
+                    reasoning: true,
+                    vision: false,
+                    structured_output: true,
+                  },
+                }
+              : { capabilities: {} }),
+          },
+        ],
+      });
+    },
+  );
   it.each([{ has_more: 'true' }, { next_cursor: 25 }, { nextPageToken: [] }, { has_more: true }])(
     'requires a complete terminal page from OpenAI-style listings (%j)',
     async (pagination) => {

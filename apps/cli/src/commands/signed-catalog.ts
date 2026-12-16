@@ -55,8 +55,7 @@ const readers: ReadonlySet<CatalogOperation> = new Set(['status', 'verify', 'dif
 const repair = {
   unconfigured:
     'This build has no signed catalog trust profile. The shipped model list is available offline.',
-  empty:
-    'There is no installed signed catalog. Install a verified update or import an offline package.',
+  empty: 'Using bundled models. Run catalog update or import a signed catalog. Updates are manual.',
   invalid_generation: 'Use the full manifest digest shown by catalog status.',
   invalid_file: 'Choose an existing readable input file or a new export path.',
   revoked:
@@ -283,6 +282,7 @@ async function useCatalog(
       };
     return refuse(profile.channel, 'empty', action === 'status');
   }
+  if (action === 'verify' && view.clockRewound) return refuse(profile.channel, 'clock_changed');
   if (action === 'verify' && !view.canExecute) return refuse(profile.channel, 'revoked');
   const generation = view.manifest.identity;
   const ageDays = Math.max(0, Math.floor((local.now() - view.admittedAt) / 86_400_000));
@@ -348,12 +348,22 @@ async function useCatalog(
       clockRewound: view.clockRewound,
       installedAt: view.installedAt,
       admittedAt: view.admittedAt,
+      ...(profile.setupOnly
+        ? {
+            scope: 'setup',
+            refresh: 'manual',
+            deployments: view.bundle.providers.reduce((sum, p) => sum + (p.models?.length ?? 0), 0),
+          }
+        : {}),
       providers: view.bundle.providers.length,
       prices: view.bundle.prices.length,
       withdrawals: view.revocations.length,
     },
     [
       'Generation ' + String(generation.epoch) + '/' + String(generation.sequence),
+      ...(profile.setupOnly
+        ? ['Signed model and connection data · manual updates · local pricing']
+        : []),
       'Digest ' + generation.manifestSha256,
       'Manifest accepted ' +
         String(ageDays) +

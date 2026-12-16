@@ -1,4 +1,9 @@
-import type { ReasoningEffort } from '@relavium/shared';
+import {
+  RESPONSE_PROTOCOL_NOTICES,
+  providerRequestNotice,
+  responseProtocolNotice,
+  type ReasoningEffort,
+} from '@relavium/shared';
 import type { EffectiveProviderProfile } from '@relavium/shared/provider-definition';
 import { stripTerminalControls } from '@relavium/shared/terminal-safe';
 
@@ -12,10 +17,15 @@ import type {
 } from '../types.js';
 import type { ProviderFetch, ProviderInvocationWork } from './invocation-work.js';
 import { interruptedUsage, reportedOpenAiTokenBounds } from './native-usage.js';
+import { cancellableReader } from './provider-event-stream.js';
 import { containsResolvedCredential } from '../scrub-secrets.js';
 import { readRetryAfter } from './shared.js';
 
 export interface ProfiledRouteBinding {
+  readonly singleToolCallOnly?: true;
+  /** Only for exact deployments that document reasoning.effort on Chat Completions. */
+  readonly nestedReasoningEffort?: true;
+  readonly defaultChatOutput?: number;
   readonly id: ProviderId;
   readonly model: string;
   readonly baseUrl: string;
@@ -139,7 +149,7 @@ export function decodeRouteJson(text: string, provider: ProviderId): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    throw routeCallError(provider, 'protocol', 'The provider returned malformed response data.');
+    throw routeCallError(provider, 'protocol', RESPONSE_PROTOCOL_NOTICES.malformed);
   }
 }
 
@@ -165,13 +175,69 @@ export function failedRouteCall(
             ? 'outcome_unknown'
             : 'route_preflight_failed',
       message: dispatched
-        ? 'The provider response outcome could not be confirmed.'
+        ? error instanceof LlmProviderError
+          ? (responseProtocolNotice(error.llmError.message) ?? RESPONSE_PROTOCOL_NOTICES.protocol)
+          : 'The provider response outcome could not be confirmed.'
         : stopped
           ? 'The provider call was stopped before it was sent.'
           : 'The approved route could not start this request.',
     }),
     ...(usage === undefined ? {} : { usage: interruptedUsage(usage, authoritative) }),
   });
+}
+
+// xAI uses HTTP 400 for rejected keys as well as malformed requests. Inspect
+// only its small JSON envelope. Neither provider text nor a parse error escapes.
+async function xaiRejectedKey(response: Response, work: ProviderInvocationWork): Promise<boolean> {
+  if (response.body === null) return false;
+  // Take cleanup responsibility before requesting work. The caller may have
+  // cancelled while the transport was returning its HTTP response.
+  const { reader, close } = cancellableReader(response.body, work.signal);
+  const bytes = new Uint8Array(4096);
+  let length = 0;
+  try {
+    while (length < bytes.length) {
+      const next = await work.retainWork(() => reader.read());
+      work.assertActive();
+      if (next.done) break;
+      const chunk: unknown = next.value;
+      if (
+        !(chunk instanceof Uint8Array) ||
+        !chunk.byteLength ||
+        chunk.byteLength > bytes.length - length
+      )
+        return false;
+      bytes.set(chunk, length);
+      length += chunk.byteLength;
+    }
+    // At the ceiling require an already closed body. Another read could
+    // consume an unbounded chunk or wait indefinitely for an EOF.
+    if (
+      length === bytes.length &&
+      (await Promise.race([reader.closed, Promise.resolve(false)])) === false
+    )
+      return false;
+    return matchesRejectedKey(bytes.subarray(0, length));
+  } finally {
+    await close(work.signal.aborted);
+  }
+}
+
+function matchesRejectedKey(bytes: Uint8Array): boolean {
+  try {
+    const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return (
+      typeof data === 'object' &&
+      data !== null &&
+      'code' in data &&
+      data.code === 'invalid-argument' &&
+      'error' in data &&
+      typeof data.error === 'string' &&
+      /^Incorrect API key provided(?:[.: ]|$)/u.test(data.error)
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function postProfiledRoute(
@@ -207,8 +273,15 @@ export async function postProfiledRoute(
     }
   }
   if (!response.ok) {
-    await response.body?.cancel();
     const { status } = response;
+    let rejectedKey = false;
+    if (
+      status === 400 &&
+      binding.id === 'xai' &&
+      /^https:\/\/api\.x\.ai(?::443)?\/v1\/?$/u.test(binding.baseUrl)
+    )
+      rejectedKey = await xaiRejectedKey(response, work);
+    else await response.body?.cancel();
     output.assertClean(status);
     const profile = binding.profile.compat.error_profile;
     const retryAfterMs = status === 429 ? readRetryAfter(response.headers) : undefined;
@@ -221,7 +294,7 @@ export async function postProfiledRoute(
           ? 'The approved provider reported an insufficient account balance.'
           : 'The approved provider declined the request because of its account quota.';
     const code =
-      status === 401
+      status === 401 || rejectedKey
         ? 'invalid_key'
         : status === 402
           ? 'quota_exhausted'
@@ -231,11 +304,13 @@ export async function postProfiledRoute(
               ? 'model_unavailable'
               : outcomeUnknown
                 ? 'outcome_unknown'
-                : undefined;
+                : providerRequestNotice(status) !== undefined
+                  ? 'route_request_rejected'
+                  : undefined;
     throw new LlmProviderError(
       makeLlmError({
         provider: binding.id,
-        kind: outcomeUnknown ? 'unknown' : kindFromHttpStatus(status),
+        kind: rejectedKey ? 'auth' : outcomeUnknown ? 'unknown' : kindFromHttpStatus(status),
         ...(code === undefined ? {} : { code }),
         message:
           status === 429

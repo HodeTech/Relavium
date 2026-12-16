@@ -15,7 +15,10 @@ import {
   type TxDb,
 } from '@relavium/db';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
-import { CostTracker, FallbackChain } from '@relavium/llm';
+import { CostTracker, FallbackChain, prepareOutputCapPlan } from '@relavium/llm';
+import { prepareScopedSpend } from '@relavium/llm/scoped-spending';
+import { withPackagedChat } from '../../home/packaged-chat.test-support.js';
+import { bundledFeatures } from './setup-proposals.js';
 import { canonicalJson, isBuiltInLlmProviderId } from '@relavium/shared';
 import { CatalogBundleV1Schema, type CatalogBundleV1 } from '@relavium/shared/signed-catalog';
 import {
@@ -35,6 +38,12 @@ import type { NativePromptFlow } from '../../render/tui/native-prompt-channel.js
 import * as osKeychain from '../../secrets/os-keychain.js';
 import { captureIo } from '../../test-support.js';
 import { executeLazyCommand } from '../../commands/lazy-dispatch.js';
+import {
+  readPublishedModelRoster,
+  permitsPublishedRouteModel,
+  projectPublishedBuiltInModels,
+} from '../published-model-roster.js';
+import { catalogModelTools } from '../../providers/catalog-model-tools.js';
 import { nativeCatalogProvider } from '../native-catalog.js';
 import { createProviderResolver } from '../providers.js';
 import * as routeDiscovery from '../../providers/route-discovery.js';
@@ -47,7 +56,10 @@ import { catalogRouteScope } from '../../providers/catalog-route-scope.js';
 import { readLocalConnectionInventory } from '../../providers/connection-inventory.js';
 import { prepareProviderRouteReview } from '../../providers/route-preview.js';
 import { approvedPriceScope } from '../../providers/route-pricing.js';
-import { createGovernedRouteAdapter } from '../../providers/route-spending.js';
+import {
+  chatConnectionCurrent,
+  createGovernedRouteAdapter,
+} from '../../providers/route-spending.js';
 import { MAX_EXPANDED_BYTES, sha256 } from './catalog-bundle.js';
 import { updateSignedCatalog } from './catalog-download.js';
 import {
@@ -65,7 +77,12 @@ import { stagingPublisher } from './fixtures/staging-publisher.js';
 import { openCatalogExchange, readExchangeTransfer } from './catalog-verifier.js';
 import { readCatalogConnectionOffers } from './connection-offers.js';
 import { projectCatalogDirectory } from './public-directory.js';
-import { bundledProviderDefinitions } from './setup-proposals.js';
+import {
+  bundledProviderDefinitions,
+  bundledProviderSetup,
+  isBundledSetup,
+  matchBundledSetup,
+} from './setup-proposals.js';
 import { browserDirectory, browserListings } from './browser-listings.js';
 
 const now = Date.parse('2026-12-07T12:00:00Z');
@@ -156,7 +173,7 @@ async function checkOfflineExplanations(bundle: CatalogBundleV1, packaged: Reado
         }
       }
     }
-    expect(counts).toEqual({ packaged: 107, browser: 4, excluded: 38 });
+    expect(counts).toEqual({ packaged: 138, browser: 0, excluded: 38 });
     expect(readdirSync(cwd)).toEqual([]);
   } finally {
     vi.unstubAllEnvs();
@@ -179,6 +196,382 @@ function readPublisherFixtureRoots(assets: URL): readonly string[] {
 }
 
 describe('verified catalog install', () => {
+  it('admits exactly the four signed OpenRouter models through spend preparation', async () => {
+    const provider = 'openrouter';
+    await withPackagedChat(provider, async ({ home, directory, opened }) => {
+      const stable = catalogProfile.catalogChannelProfile('stable');
+      if (!stable) throw new Error('Missing stable roots');
+      const policy = { ...stable, clientVersion: '0.1.1' };
+      const now = () => Date.parse('2026-12-16T00:00:00Z');
+      const local = {
+        directory: join(directory, 'catalog-objects'),
+        store: createSignedCatalogStore(opened.db),
+        policy,
+        now,
+        uptimeMs: catalogUptimeMs,
+        signal: new AbortController().signal,
+      };
+      await installOfflineCatalog(
+        local,
+        readFileSync(new URL('./fixtures/stable-1-3.exchange', import.meta.url)),
+      );
+      const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+      try {
+        const signed = readPublishedModelRoster(opened.db, directory, now()).definitions.find(
+          (entry) => entry.id === provider,
+        );
+        expect(signed?.models).toHaveLength(4);
+        const connection = admitProviderRoute(
+          {
+            home,
+            directory,
+            cwd: home,
+            provider,
+            route: 'default',
+            operation: 'generate',
+            env: {},
+          },
+          { catalogProfile: policy, now },
+        );
+        const models = connection.definition.models ?? [];
+        expect(models).toHaveLength(6);
+        for (const { id: model } of models) {
+          const facts = bundledFeatures(provider, 'default', model);
+          if (!facts) throw new Error('Missing model features');
+          const adapter = createGovernedRouteAdapter(connection, model, {
+            directory,
+            ownerScopeSha256: 'a'.repeat(64),
+            clock: now,
+            uptimeMs: catalogUptimeMs,
+            catalogProfile: policy,
+            facts,
+            chatOnly: 'all',
+          });
+          if (!adapter) throw new Error('Missing governed adapter');
+          const plan = prepareOutputCapPlan({
+            model,
+            provider,
+            endpoint: 'custom',
+            maxTokens: undefined,
+            providerOptions: undefined,
+          });
+          const owner = { kind: 'session' as const, id: 'fixture', chatTurn: true as const };
+          const open = () =>
+            prepareScopedSpend(adapter, { model, messages: [] }, plan, owner)?.quote.open({
+              owner,
+            });
+          if (signed?.models?.some((row) => row.id === model)) {
+            expect(open()?.finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
+          } else expect(open).toThrow('Review the price and token limits');
+        }
+      } finally {
+        profile.mockRestore();
+      }
+    });
+  });
+
+  it('accepts the first stable release and preserves the exact reviewed chat and tool profiles', async () => {
+    await withCatalog(async (ctx, _publisher, client) => {
+      const stable = catalogProfile.catalogChannelProfile('stable');
+      if (!stable) throw new Error('Missing stable roots');
+      const at = Date.parse('2026-12-16T00:00:00Z');
+      const local = {
+        ...ctx,
+        uptimeMs: catalogUptimeMs,
+        policy: { ...stable, clientVersion: '0.1.1' },
+        now: () => at,
+      };
+      const data = readFileSync(new URL('./fixtures/stable-1-1.exchange', import.meta.url));
+      expect(await installOfflineCatalog(local, data)).toMatchObject({
+        channel: 'stable',
+        epoch: 1,
+        sequence: 1,
+        manifestSha256: '91c47dabc06301056e1e334ac5928060febeff40af8f390f1e14b402ff6b8f3b',
+      });
+      const release = readFileSync(new URL('./fixtures/stable-1-3.exchange', import.meta.url));
+      expect(await installOfflineCatalog(local, release)).toMatchObject({
+        sequence: 3,
+        manifestSha256: 'b1c26cfdbccdbbc6c9da0a58c418bbfce2e1241ececc54d39bc357a0a7616f6f',
+      });
+      await expect(installOfflineCatalog(local, data)).rejects.toThrow(/rollback/iu);
+      expect((await readInstalledCatalog(local))?.bundle.prices).toEqual([]);
+      const restarted = { ...local, now: () => at + 86_400_000, uptimeMs: () => 1 };
+      expect(readCatalogExecutionAuthority(restarted)?.selected?.manifest.sequence).toBe(3);
+      expect((await readInstalledCatalog(restarted))?.clockRewound).toBe(false);
+      const rewound = { ...restarted, now: () => at - 1000 };
+      expect(readCatalogExecutionAuthority(rewound)?.executionBlocked).toBe(true);
+      expect((await readInstalledCatalog(rewound))?.clockRewound).toBe(true);
+      const profile = vi
+        .spyOn(catalogProfile, 'catalogChannelProfile')
+        .mockReturnValue(local.policy);
+      try {
+        const roster = readPublishedModelRoster(client.db, dirname(ctx.directory), at);
+        expect(roster.definitions).toHaveLength(20);
+        expect(roster.permitsSupplement?.('anthropic', 'default', 'claude-haiku-4-5')).toBe(true);
+        expect(roster.definitions.flatMap((p) => p.models ?? [])).toHaveLength(136);
+        for (const definition of roster.definitions) {
+          if (definition.id === 'openrouter') {
+            expect(isBundledSetup(definition)).toBe(true);
+            expect(definition.models).toHaveLength(4);
+            expect(bundledProviderSetup(definition.id)?.models).toHaveLength(6);
+            const subset = { ...definition, models: definition.models?.slice(1) ?? [] };
+            expect(isBundledSetup(matchBundledSetup(subset))).toBe(false);
+          } else expect(definition).toBe(bundledProviderSetup(definition.id));
+          const changed = { ...definition, name: definition.name + ' update' };
+          expect(matchBundledSetup(changed)).toBe(changed);
+        }
+        for (const [id, name] of [
+          ['subq', 'subq-savant-1.4'],
+          ['evren', 'deepseek-v4.1-flash'],
+        ] as const) {
+          const definition = roster.definitions.find((p) => p.id === id);
+          if (!definition) throw new Error('Missing chat definition');
+          const model = definition.models?.find((m) => m.id === name);
+          expect(
+            catalogModelTools(definition, definition, model, model, 'default', at, false, true),
+          ).toBe(true);
+        }
+      } finally {
+        profile.mockRestore();
+      }
+    });
+  });
+
+  it('drops cached EVREN media evidence after a signed vision denial', async () => {
+    const id = 'qwen3-vl-30b';
+    const provider = 'evren';
+    const original = bundledProviderSetup(provider);
+    if (!original) throw new Error('Missing EVREN fixture');
+    const publisher = stagingPublisher();
+    const policy = {
+      channel: 'staging' as const,
+      setupOnly: true as const,
+      base: 'https://catalog.example.test',
+      clientVersion: '0.2.0',
+      publicRoots: publisher.roots,
+    };
+    const narrowed = {
+      ...original,
+      models: original.models?.map((model) =>
+        model.id === id
+          ? { ...model, capabilities: { ...model.capabilities, vision: false } }
+          : model,
+      ),
+    };
+    const transfer = publisher.rehearsal(
+      Buffer.from(
+        JSON.stringify({
+          schemaVersion: 1,
+          channel: 'staging',
+          epoch: 1,
+          sequence: 1,
+          providers: [narrowed],
+          prices: [],
+          evidence: [],
+          changes: [],
+        }),
+      ),
+    );
+    await withPackagedChat(
+      provider,
+      async ({ home, directory, opened }) => {
+        const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+        try {
+          const resolve = () =>
+            createProviderResolver({}, undefined, {
+              credentialSurface: 'home',
+              reviewedRoutes: { home, cwd: home },
+            });
+          const resolver = resolve();
+          const previous = resolver.resolveProvider(provider, id);
+          if (!previous) throw new Error('Missing adapter');
+          expect(previous.supports.vision).toBe(true);
+          expect(resolver.resolveProvider(provider, id)).toBe(previous);
+          await installOfflineCatalog(
+            {
+              directory: join(directory, 'catalog-objects'),
+              store: createSignedCatalogStore(opened.db),
+              policy,
+              now: () => now,
+              signal: new AbortController().signal,
+            },
+            transfer.offline,
+          );
+          expect(chatConnectionCurrent(previous)?.()).toBe(false);
+          expect(resolver.resolveProvider(provider, id)).toBeUndefined();
+          expect(resolve().resolveProvider(provider, id)).toBeUndefined();
+        } finally {
+          clock.mockRestore();
+          profile.mockRestore();
+        }
+      },
+      true,
+    );
+  });
+
+  it('keeps the native picker in a portable-only setup and applies signed withdrawals', async () => {
+    await withCatalog(async (ctx, publisher, client) => {
+      const policy = {
+        ...ctx.policy,
+        setupOnly: true as const,
+        base: 'https://catalog.example.test',
+      };
+      const local = { ...ctx, policy };
+      const release = publisher.generation(
+        1,
+        [
+          { kind: 'model', id: 'openai/default/gpt-5.5', reason: 'security' },
+          { kind: 'provider', id: 'anthropic', reason: 'security' },
+        ],
+        '1',
+        [],
+      );
+      await installOfflineCatalog(local, release.offline);
+      const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+      try {
+        const roster = readPublishedModelRoster(client.db, dirname(ctx.directory), now);
+        expect(roster.definitions.map(({ id }) => id)).toEqual(['catalog-fixture']);
+        const picker = projectPublishedBuiltInModels({
+          roster,
+          observations: [],
+          providerSlug: (id) => id,
+          now,
+        });
+        expect(picker.some((row) => row.provider === 'openai')).toBe(true);
+        expect(picker.some((row) => row.provider === 'anthropic')).toBe(false);
+        expect(picker.some((row) => row.modelId === 'gpt-5.5')).toBe(false);
+      } finally {
+        profile.mockRestore();
+      }
+    });
+  });
+
+  it('rejects a valid signed price on the setup channel and retains local setup after a failed first install', async () => {
+    await withCatalog(async (ctx, publisher, client) => {
+      const local = { ...ctx, policy: { ...ctx.policy, setupOnly: true as const } };
+      await expect(installOfflineCatalog(local, publisher.generation(1).offline)).rejects.toThrow(
+        'Setup catalog cannot supply prices',
+      );
+      const snapshot = ctx.store.snapshot('staging');
+      expect(snapshot.latest?.sequence).toBe(1);
+      expect(snapshot.active).toBeUndefined();
+      expect(readCatalogExecutionAuthority(local)).toBeUndefined();
+      const offers = await readCatalogConnectionOffers(
+        client.db,
+        dirname(ctx.directory),
+        ctx.signal,
+        { ...local.policy, base: 'https://catalog.example.test' },
+      );
+      expect(offers.state).toBe('unconfigured');
+    });
+  });
+
+  it('keeps unrelated chat profiles after an interrupted first download with a withdrawal', async () => {
+    await withCatalog(async (ctx, publisher, client) => {
+      const policy = {
+        ...ctx.policy,
+        setupOnly: true as const,
+        base: 'https://catalog.example.test',
+      };
+      const local = { ...ctx, policy };
+      const withdrawal = {
+        kind: 'model',
+        id: 'anthropic/default/claude-haiku-4-5',
+        reason: 'security',
+      };
+      const transfer = publisher.generation(1, [
+        withdrawal,
+        { kind: 'model', id: 'alibaba/default/qwen3.8-flash', reason: 'security' },
+        { kind: 'model', id: 'openai/default/gpt-5.5', reason: 'security' },
+      ]);
+      const exchange = openCatalogExchange(transfer.offline);
+      await expect(
+        installCatalogParts(local, {
+          keySets: exchange.keySets,
+          manifest: () => Promise.resolve({ envelope: exchange.manifest }),
+          download: () => Promise.reject(new Error('Lost connection')),
+        }),
+      ).rejects.toThrow('Lost connection');
+      const profile = vi.spyOn(catalogProfile, 'catalogChannelProfile').mockReturnValue(policy);
+      try {
+        const roster = readPublishedModelRoster(client.db, dirname(ctx.directory), now);
+        expect(roster.permitsSupplement?.('anthropic', 'default', 'claude-haiku-4-5')).toBe(false);
+        const offers = await readCatalogConnectionOffers(
+          client.db,
+          dirname(ctx.directory),
+          ctx.signal,
+          policy,
+        );
+        const alibaba = bundledProviderSetup('alibaba');
+        if (!alibaba) throw new Error('Missing reviewed provider');
+        expect(
+          permitsPublishedRouteModel(roster, alibaba, 'default', 'qwen3.8-flash', now, true),
+        ).toBe(false);
+        expect(
+          permitsPublishedRouteModel(roster, alibaba, 'default', 'qwen3.8-max', now, true),
+        ).toBe(true);
+        const picker = projectPublishedBuiltInModels({
+          roster,
+          observations: [],
+          providerSlug: (id) => id,
+          now,
+        });
+        expect(picker.some((row) => row.modelId === 'gpt-5.5')).toBe(false);
+        expect(picker.some((row) => row.provider === 'openai')).toBe(true);
+        for (const id of ['evren', 'subq']) {
+          expect(roster.definitions.find((p) => p.id === id)).toBe(bundledProviderSetup(id));
+          expect(offers.definitions.find((p) => p.id === id)).toBe(bundledProviderSetup(id));
+        }
+      } finally {
+        profile.mockRestore();
+      }
+    });
+  });
+
+  it('never stores or sends a mirror tracking tag for manual setup updates', async () => {
+    await withCatalog(async (ctx) => {
+      const stable = catalogProfile.catalogChannelProfile('stable');
+      if (!stable) throw new Error('Missing stable roots');
+      const exchange = openCatalogExchange(
+        readFileSync(new URL('./fixtures/stable-1-3.exchange', import.meta.url)),
+      );
+      if (!Array.isArray(exchange.keySets)) throw new Error('Missing chain');
+      const keys = Buffer.from(JSON.stringify(exchange.keySets[0]));
+      const manifest = Buffer.from(JSON.stringify(exchange.manifest));
+      const object = Buffer.from(String(exchange.bundle), 'base64');
+      const transport: EgressDeps = {
+        resolveHost: () => Promise.resolve(['93.184.215.14']),
+        openConnection(request) {
+          expect(request.headers?.['if-none-match']).toBeUndefined();
+          const data = request.url.endsWith('latest.json')
+            ? keys
+            : request.url.endsWith('manifest.json')
+              ? manifest
+              : object;
+          return Promise.resolve({
+            status: 200,
+            headers: { etag: '"unique-id"' },
+            location: undefined,
+            dispose: () => undefined,
+            body: (async function* () {
+              yield await Promise.resolve(data);
+            })(),
+          });
+        },
+      };
+      const local = {
+        ...ctx,
+        policy: { ...stable, clientVersion: '0.1.1' },
+        now: () => Date.parse('2026-12-16T00:00:00Z'),
+      };
+      for (let i = 0; i < 2; i++) {
+        await updateSignedCatalog(local, { base: 'https://mirror.example.test', transport });
+        expect(ctx.store.head('stable')?.etag).toBeNull();
+      }
+    });
+  });
+
   it('records the verified admission instant even when trust expires before activation', async () => {
     await withCatalog(async (ctx, publisher) => {
       const expiry = Date.parse('2026-12-20T00:00:00Z');
@@ -227,7 +620,7 @@ describe('verified catalog install', () => {
       // Compare the parsed projection. Both stores receive the original bytes.
       if (path !== undefined) {
         expect(sha256(Buffer.from(JSON.stringify(value)))).toBe(
-          '3be1a920761bc80cf39f7cde6976e160f49b6b4609cc6b839698f065e8bb380a',
+          'd8f2e4c0b93775173cb05279784bee56067ea095d651473c1953698847719e78',
         );
       }
       const bundle = CatalogBundleV1Schema.parse(value);
@@ -237,7 +630,7 @@ describe('verified catalog install', () => {
         );
       const ids = new Set(deployed(bundle.providers));
       const packaged = deployed([...bundledProviderDefinitions()]);
-      expect(packaged).toHaveLength(107);
+      expect(packaged).toHaveLength(138);
       expect(packaged.filter((id) => !ids.has(id))).toEqual([]);
       if (path !== undefined) {
         expect(bundle.providers).toHaveLength(browserDirectory.length);
@@ -823,7 +1216,10 @@ describe('verified catalog install', () => {
         runtime,
       );
       if (!changedDuringAdmission) throw new Error('Missing guarded adapter');
+      const current = chatConnectionCurrent(changedDuringAdmission);
+      expect(current?.()).toBe(true);
       await expect(modelChain(changedDuringAdmission).generate(request)).rejects.toThrow();
+      expect(current?.()).toBe(false);
       expect(fenced).toBe(true);
       expect(calls).toBe(2);
       await expect(chain.generate(request)).rejects.toThrow();
@@ -1451,6 +1847,103 @@ describe('verified catalog install', () => {
       expect((await readInstalledCatalog(ctx))?.manifest.identity.sequence).toBe(1);
     });
   });
+
+  it('retains a corrected expired period through a signed installation', async () => {
+    await withCatalog(async (context, publisher) => {
+      const hour = 3_600_000;
+      let clock = now;
+      const ctx = { ...context, now: () => clock };
+      const boundary = new Date(now + hour).toISOString();
+      const transfer = (sequence: number, amount: string) =>
+        publisher.generation(sequence, [], '1', [
+          { amount, from: new Date(now).toISOString(), until: boundary },
+          { amount: '20', from: boundary },
+        ]);
+      const seed = transfer(1, '1');
+      await installOfflineCatalog(
+        {
+          ...ctx,
+          qualifiedSeedManifestSha256: sha256(Buffer.from(seed.manifest.payload, 'base64url')),
+        },
+        seed.offline,
+      );
+      const view = await readInstalledCatalog(ctx);
+      const provider = view?.bundle.providers[0];
+      const route = provider && prepareProviderRouteReview(provider, 'default');
+      if (!route) throw new Error('Missing fixture route');
+      const price = () =>
+        ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', route.routeKey, clock);
+      clock += hour;
+      expect(price()?.price?.rates[1]?.amount).toBe('20');
+      clock += hour;
+      await installOfflineCatalog(ctx, transfer(2, '100').offline);
+      expect(price()).toMatchObject({
+        kind: 'pending',
+        retryAt: now + 7 * 24 * hour,
+        price: { rates: [{ amount: '1' }, { amount: '100' }] },
+      });
+    });
+  });
+
+  it.each([false, true])(
+    'keeps reached rates across periods without a refresh (reverse %s)',
+    async (reverse) => {
+      await withCatalog(async (context, publisher) => {
+        let clock = now;
+        const ctx = { ...context, now: () => clock };
+        const bootstrap = publisher.generation(1);
+        await installOfflineCatalog(
+          {
+            ...ctx,
+            qualifiedSeedManifestSha256: sha256(
+              Buffer.from(bootstrap.manifest.payload, 'base64url'),
+            ),
+          },
+          bootstrap.offline,
+        );
+        const view = await readInstalledCatalog(ctx);
+        const provider = view?.bundle.providers[0];
+        const reviewed =
+          provider === undefined ? undefined : prepareProviderRouteReview(provider, 'default');
+        if (reviewed === undefined) throw new Error('Missing fixture route.');
+        const routeKey = reviewed.routeKey;
+        const price = () =>
+          ctx.store.price('staging', 'catalog-fixture/default/Lab/Model', routeKey, clock);
+        const highUntil = '2026-12-07T13:00:00Z';
+        const periods = [
+          { amount: '100', from: '2026-12-07T12:00:00Z', until: highUntil },
+          { amount: '50', from: highUntil, until: '2026-12-08T18:00:00Z' },
+          { amount: '30', from: '2026-12-08T18:00:00Z', until: '2026-12-09T18:00:00Z' },
+          { amount: '20', from: '2026-12-09T18:00:00Z' },
+        ];
+        await installOfflineCatalog(
+          ctx,
+          publisher.generation(2, [], '1', reverse ? periods.reverse() : periods).offline,
+        );
+        clock = Date.parse(highUntil);
+        expect(price()).toMatchObject({
+          kind: 'pending',
+          price: { rates: [{ amount: '1' }, { amount: '100' }] },
+        });
+        clock = now + 48 * 3_600_000;
+        expect(price()).toMatchObject({
+          kind: 'pending',
+          price: { rates: [{ amount: '1' }, { amount: '50' }] },
+        });
+        clock = now + 72 * 3_600_000;
+        expect(price()).toMatchObject({
+          kind: 'pending',
+          retryAt: now + 7 * 86400000,
+          price: { rates: [{ amount: '1' }, { amount: '50' }] },
+        });
+        clock = now + 7 * 86400000;
+        expect(price()).toMatchObject({
+          kind: 'applied',
+          price: { rates: [{ amount: '1' }, { amount: '20' }] },
+        });
+      });
+    },
+  );
 
   it.each([false, true])(
     'keeps reached rates in the 30-day rolling reference (reverse %s)',

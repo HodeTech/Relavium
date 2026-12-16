@@ -46,6 +46,7 @@ import {
 } from '@relavium/core';
 import {
   catalogModel,
+  catalogPricing,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   effortTiersFor,
   supportsRequest,
@@ -54,10 +55,12 @@ import {
   type PricingOverlay,
   type ProviderId,
 } from '@relavium/llm';
+import type { ScopedSpendOwner } from '@relavium/llm/scoped-spending';
 import type { ManagerSkippedTool, McpClient } from '@relavium/mcp';
 import {
   CHAT_LIMITS,
   COMMAND_TIMEOUT_SECONDS,
+  REVIEWER_SESSION_MODEL,
   UsageCoverageFold,
   isBuiltInLlmProviderId,
   type AbortSignalLike,
@@ -135,6 +138,11 @@ import {
   type FsPathPolicy,
 } from '../engine/tool-host/fs-policy.js';
 import { CliError } from '../process/errors.js';
+import {
+  chatConnectionId,
+  chatConnectionCurrent,
+  type ChatConnectionCheck,
+} from '../providers/route-spending.js';
 import { addRecoveredExposure } from '../providers/route-spend-replay.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import type { Surface } from '../render/surface.js';
@@ -419,6 +427,7 @@ export interface SessionUsageWriter {
 
 export interface DelegatedUsageWriter {
   readonly sessionId: string;
+  readonly rootChatDeployment?: ScopedSpendOwner['rootChatDeployment'];
   readonly usdMaximum?: number;
   readonly maxTokensEstimate?: number;
   readonly resolvePrice?: PricingOverlay;
@@ -442,6 +451,10 @@ export interface BuiltChatSession {
   /** Whether a provider has a usable key, as a boolean and never the key: the reviewer's model check reads it (ADR-0158 section 9). */
   readonly providerHasKey?: (provider: ProviderId) => boolean;
   readonly providerEndpointKind?: ProviderResolver['endpointKind'];
+  /** Process-local reviewer witness. Never serialized with the session. */
+  readonly reviewerConnectionCurrent?: ChatConnectionCheck;
+  /** Recheck the selected reviewer's price when the chat requires a verified tariff. */
+  readonly reviewerPricingCurrent?: () => boolean;
   /** A retained resume connection refusal, shown before an interactive submit can ask for a key. */
   readonly connectionNotice?: string;
   readonly longCacheTtlRequested?: boolean;
@@ -466,6 +479,7 @@ export interface BuiltChatSession {
   /** Host-authoritative base-model window; present undefined for custom/unknown metadata. */
   readonly contextWindowTokens?: number | undefined;
   readonly boundEffortTiers?: readonly ReasoningEffort[];
+  readonly boundReasoning?: boolean;
   readonly boundToolSupport?: boolean;
   /** Check the effective turn target on the session's own pinned resolver. */
   readonly hasTurnCredential?: () => boolean;
@@ -683,6 +697,7 @@ type SessionRuntimeOptions = Pick<
  */
 function buildSessionRuntime(
   opts: SessionRuntimeOptions & {
+    readonly rootChatDeployment: ScopedSpendOwner['rootChatDeployment'];
     readonly search: Awaited<ReturnType<typeof chatSearchRuntime>>;
     readonly builtInChat: boolean;
     readonly attachmentsPaused: boolean;
@@ -1494,6 +1509,7 @@ function buildSessionRuntime(
   const durableMaximum = parent === undefined ? maximum : parent.usdMaximum;
   const delegatedUsage: DelegatedUsageWriter = {
     sessionId,
+    rootChatDeployment: parent === undefined ? opts.rootChatDeployment : parent.rootChatDeployment,
     ...(maximum === undefined || maximum <= 0 ? {} : { usdMaximum: maximum }),
     ...(opts.maxTokensEstimate === undefined ? {} : { maxTokensEstimate: opts.maxTokensEstimate }),
     ...(opts.resolvePrice === undefined ? {} : { resolvePrice: opts.resolvePrice }),
@@ -1936,6 +1952,7 @@ function buildSessionRuntime(
       : { compactThreshold: opts.chat.compactThreshold }),
     ...(opts.chat.maxMessages === undefined ? {} : { maxMessages: opts.chat.maxMessages }),
     ...(parent === undefined ? {} : { scopedParentSessionId: parent.sessionId }),
+    scopedRootChatDeployment: delegatedUsage.rootChatDeployment,
     ...(durableMaximum === undefined || durableMaximum <= 0
       ? {}
       : { scopedUsdMaximum: durableMaximum }),
@@ -2635,7 +2652,8 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
   const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
-  const boundToolSupport = reviewedToolSupport(agent, providers);
+  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent } =
+    reviewedChatSupport(agent, providers, deployment, opts.delegationParent === undefined);
   const attachedMcp =
     opts.disableMcp !== true && builtInChat && boundToolSupport !== false
       ? await managedChatMcp(
@@ -2665,6 +2683,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        rootChatDeployment,
         builtInChat,
         attachmentsPaused: opts.disableMcp === true,
         search: await chatSearchRuntime(
@@ -2793,6 +2812,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       ...freshSessionFeatures(runtime),
       hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
+      ...(boundReasoning === undefined ? {} : { boundReasoning }),
       ...(runtime.boundEffortTiers === undefined
         ? {}
         : { boundEffortTiers: runtime.boundEffortTiers }),
@@ -2809,10 +2829,18 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      ...sessionBuildMetadata(opts, agent, hasKey, 'fresh', providers.endpointKind),
-      ...(opts.agent === undefined && artifact === undefined
-        ? {}
-        : { modelOrigin: opts.boundModelOrigin ?? 'repository' }),
+      ...sessionBuildMetadata(
+        opts,
+        agent,
+        hasKey,
+        'fresh',
+        providers,
+        deployment,
+        accountCurrent,
+        opts.agent === undefined && artifact === undefined
+          ? undefined
+          : (opts.boundModelOrigin ?? 'repository'),
+      ),
       contextWindowTokens,
       tools: deps.tools,
       emitSessionEvent: emit,
@@ -3018,12 +3046,29 @@ function withBuiltInChatGrants(
   };
 }
 
-function reviewedToolSupport(
+// Capture the already pinned primary, never a new selection from the worker's resolver.
+// The connection ID stays in memory and out of SessionContext and provider requests.
+function reviewedChatSupport(
   agent: AgentDefinition,
   providers: ProviderResolver,
-): boolean | undefined {
-  if (!isBuiltInChatAgent(agent) || isBuiltInLlmProviderId(agent.provider)) return undefined;
-  return providers.resolveProvider(agent.provider, agent.model)?.supports.tools;
+  deployment: SessionContext['modelDeployment'],
+  root: boolean,
+) {
+  const builtIn = isBuiltInChatAgent(agent);
+  const primary =
+    !isBuiltInLlmProviderId(agent.provider) && (builtIn || (root && deployment !== undefined))
+      ? providers.resolveProvider(agent.provider, agent.model)
+      : undefined;
+  const connectionId = root && primary ? chatConnectionId(primary) : undefined;
+  return {
+    boundToolSupport: builtIn ? primary?.supports.tools : undefined,
+    boundReasoning: primary?.supports.reasoning,
+    accountCurrent: root && primary ? chatConnectionCurrent(primary) : undefined,
+    rootChatDeployment:
+      deployment && connectionId !== undefined
+        ? Object.freeze({ ...deployment, connectionId })
+        : undefined,
+  };
 }
 
 function reviewedChatTools(
@@ -3439,7 +3484,8 @@ export async function buildResumedChatSession(
     opts.mcpArtifact ?? `resumed session ${record.id}`,
     context.workingDir,
   );
-  const boundToolSupport = reviewedToolSupport(agent, providers);
+  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent } =
+    reviewedChatSupport(agent, providers, deployment, true);
   const builtInChat = record.context.builtInChat === true && isBuiltInChatAgent(agent);
   const attachedMcp =
     !opts.pauseAttachments && unavailable === undefined && boundToolSupport !== false && builtInChat
@@ -3490,6 +3536,7 @@ export async function buildResumedChatSession(
         providers,
         ...(workflow.wiring === undefined ? {} : { workflows: workflow.wiring }),
         binding: agent,
+        rootChatDeployment,
         builtInChat,
         attachmentsPaused: opts.pauseAttachments === true,
         search: await chatSearchRuntime(
@@ -3616,12 +3663,15 @@ export async function buildResumedChatSession(
       ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
       hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
+      ...(boundReasoning === undefined ? {} : { boundReasoning }),
       ...sessionBuildMetadata(
         opts,
         agent,
         unavailable === undefined ? memoizedHasKey(providers) : () => false,
         opts.reseated === true ? 'reseat' : 'resumed',
-        providers.endpointKind,
+        providers,
+        deployment,
+        accountCurrent,
       ),
       contextWindowTokens,
       tools: deps.tools,
@@ -3947,13 +3997,16 @@ async function cleanupFailedSessionBuild(
 function sessionBuildMetadata(
   opts: Pick<
     BuildChatSessionOptions,
-    'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir' | 'chat'
+    'startingMode' | 'workOwner' | 'fsPolicy' | 'operatorHomeDir' | 'chat' | 'resolvePrice'
   >,
   agent: AgentDefinition,
   hasKey: (provider: ProviderId) => boolean,
   // Stated by each builder, never defaulted: a resumed chat's model origin is read by a stricter rule, a reseated one by a looser (ADR-0158 section 9).
   build: ModelBuild,
-  providerEndpointKind: ProviderResolver['endpointKind'],
+  providers: ProviderResolver,
+  deployment: SessionContext['modelDeployment'],
+  accountCurrent: ChatConnectionCheck | undefined,
+  retainedOrigin?: ModelOrigin,
 ): Pick<
   BuiltChatSession,
   | 'startingMode'
@@ -3966,11 +4019,51 @@ function sessionBuildMetadata(
   | 'modelOrigin'
   | 'providerHasKey'
   | 'providerEndpointKind'
+  | 'reviewerConnectionCurrent'
+  | 'reviewerPricingCurrent'
   | 'webTurnLimits'
 > {
+  const providerEndpointKind = providers.endpointKind;
+  const origin = isBuiltInChatAgent(agent)
+    ? (retainedOrigin ?? modelOriginOf(agent, opts.chat, build, deployment))
+    : 'repository';
+  let reviewerConnectionCurrent: ChatConnectionCheck | undefined;
+  let reviewerPricingCurrent: (() => boolean) | undefined;
+  if (
+    opts.chat.reviewer !== undefined &&
+    opts.chat.reviewer.mode !== 'off' &&
+    origin === 'operator'
+  ) {
+    const model =
+      opts.chat.reviewer.model === REVIEWER_SESSION_MODEL ? agent.model : opts.chat.reviewer.model;
+    if (requiresVerifiedChatPricing(opts.chat)) {
+      reviewerPricingCurrent = () => {
+        if (deployment !== undefined) return reviewedModelSatisfiesChatCap(providers, deployment);
+        const rate =
+          sessionAgentPricing(agent, opts.resolvePrice)?.get(model) ?? catalogPricing(model);
+        return rate?.provider === agent.provider;
+      };
+    }
+    try {
+      if (deployment === undefined) {
+        const account = providers.captureConnection?.(agent.provider);
+        // The key and endpoint can still match after a signed withdrawal.
+        // Re-resolve the exact reviewer, including a separately configured
+        // native model, both before dispatch and when its verdict arrives.
+        if (account !== undefined)
+          reviewerConnectionCurrent = () =>
+            account() && providers.resolveProvider(agent.provider, model)?.id === agent.provider;
+      } else reviewerConnectionCurrent = accountCurrent;
+    } catch {
+      // A missing connection witness must never prevent normal chat.
+      reviewerConnectionCurrent = undefined;
+    }
+  }
   return {
     webTurnLimits: opts.chat.webTurnLimits,
-    modelOrigin: isBuiltInChatAgent(agent) ? modelOriginOf(agent, opts.chat, build) : 'repository',
+    modelOrigin: origin,
+    ...(reviewerConnectionCurrent === undefined ? {} : { reviewerConnectionCurrent }),
+    ...(reviewerPricingCurrent === undefined ? {} : { reviewerPricingCurrent }),
     providerHasKey: hasKey,
     ...(providerEndpointKind === undefined ? {} : { providerEndpointKind }),
     ...(opts.chat.reviewer === undefined ? {} : { reviewer: opts.chat.reviewer }),

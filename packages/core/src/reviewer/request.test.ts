@@ -30,7 +30,23 @@ describe('the reviewer request parameters', () => {
     const none = reviewerRequestParams({ acceptsTemperature: false, reasoning: 'none' });
     expect(none.ok && 'reasoningEffort' in none.params).toBe(false);
   });
-  it('a model that reasons and cannot be told not to is unavailable', () => {
+  it('caps mandatory reasoning at the smaller of the model and reviewer limits', () => {
+    for (const [outputLimit, expected] of [
+      [128, 128],
+      [4096, 512],
+    ] as const)
+      expect(
+        reviewerRequestParams({
+          acceptsTemperature: true,
+          reasoning: 'required',
+          session: { effort: 'low', outputLimit },
+        }),
+      ).toEqual({
+        ok: true,
+        params: { reasoningEffort: 'low', maxOutputTokens: expected },
+      });
+  });
+  it('an independent model that reasons and cannot be told not to is unavailable', () => {
     expect(reviewerRequestParams({ acceptsTemperature: true, reasoning: 'required' })).toEqual({
       ok: false,
       reason: 'reasoning_required',

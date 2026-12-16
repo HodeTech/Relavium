@@ -43,10 +43,15 @@ function readStoredPrice(json: string): RoutePriceRecord {
   }
 }
 
-function classify(db: Db | TxDb, row: AdmissionRow, now: number) {
+interface Reached {
+  at: number;
+  price: RoutePriceRecord;
+}
+
+function references(db: Db | TxDb, row: AdmissionRow, now: number): Reached[] {
   const since = now - RATE_HISTORY_MS;
-  const reference = db
-    .select({ json: catalogPriceHistory.priceJson })
+  return db
+    .select({ at: catalogPriceHistory.lastEffectiveAt, json: catalogPriceHistory.priceJson })
     .from(catalogPriceHistory)
     .where(
       and(
@@ -57,23 +62,122 @@ function classify(db: Db | TxDb, row: AdmissionRow, now: number) {
       ),
     )
     .all()
-    .map(({ json }) => readStoredPrice(json));
+    .map(({ at, json }) => ({ at, price: readStoredPrice(json) }));
+}
+
+function evaluate(row: AdmissionRow, now: number, prior: readonly Reached[]) {
   const previous = row.baselineJson === null ? undefined : readStoredPrice(row.baselineJson);
   return admitCatalogRoutePrice({
     now,
     firstSeenAt: row.firstSeenAt,
     candidate: readStoredPrice(row.priceJson),
     ...(previous === undefined ? {} : { previous }),
-    reference,
+    reference: prior.filter(({ at }) => at > now - RATE_HISTORY_MS).map(({ price }) => price),
     meteredBuiltIn: row.meteredBuiltIn,
     bootstrapQualified: row.bootstrapQualified,
   });
 }
 
-function recordEffectivePrice(tx: TxDb, row: AdmissionRow, at: number): void {
-  const { price } = classify(tx, row, at);
-  if (price === undefined) return;
-  tx.insert(catalogPriceHistory)
+function classify(db: Db | TxDb, row: AdmissionRow, now: number) {
+  return evaluate(row, now, references(db, row, now));
+}
+
+// Admission reports the last pending retry across all meters and tiers.
+// A different cell can already switch at the ordinary 24-hour boundary.
+// Each vector belongs to the final millisecond it was in force.
+function sampleTimes(row: AdmissionRow, from: number, to: number, retryAt: number | undefined) {
+  const ordinary = row.firstSeenAt + 86_400_000;
+  const times: number[] = [];
+  if (retryAt !== undefined) {
+    if (from < ordinary && ordinary < retryAt && ordinary <= to) times.push(ordinary - 1);
+    if (from < retryAt && retryAt <= to) times.push(retryAt - 1);
+  }
+  times.push(to);
+  return times;
+}
+
+// Reading a later period must include earlier prices that could take effect
+// without another install. Keep the samples in memory so a read never writes.
+function samplePeriod(
+  row: AdmissionRow,
+  from: number,
+  to: number,
+  prior: readonly Reached[],
+  reached: Reached[],
+) {
+  if (from > to) return;
+  // A reference expiring can also release a held rate. Split at its
+  // expiry before checking the one- and seven-day waits in each interval.
+  const ends = new Set([to]);
+  for (const { at } of prior) {
+    const expiry = at + RATE_HISTORY_MS;
+    if (from < expiry && expiry <= to) ends.add(expiry - 1);
+  }
+  let last: RoutePriceRecord | undefined;
+  let start = from;
+  for (const end of [...ends].sort((a, b) => a - b)) {
+    const initial = evaluate(row, start, prior);
+    for (const at of sampleTimes(row, start, end, initial.retryAt)) {
+      last = (at === start ? initial : evaluate(row, at, prior)).price;
+      if (last !== undefined) reached.push({ at, price: last });
+    }
+    start = end + 1;
+  }
+  return last;
+}
+
+// Within one route, equal rate vectors compare identically. Only the
+// latest occurrence determines their expiry. Keep dates and evidence in
+// storage but do not replay an entire repeating schedule at every boundary.
+class RollingRates {
+  readonly #latest = new Map<string, Reached>();
+
+  constructor(initial: readonly Reached[]) {
+    for (const sample of initial) this.add(sample);
+  }
+
+  add(sample: Reached) {
+    const { unit, scale, rates, contextTiers, timeRules } = sample.price;
+    const key = canonicalJson([unit, scale, rates, contextTiers, timeRules ?? []]);
+    if ((this.#latest.get(key)?.at ?? -1) <= sample.at) this.#latest.set(key, sample);
+  }
+
+  at(time: number): Reached[] {
+    for (const [key, sample] of this.#latest) {
+      if (sample.at <= time - RATE_HISTORY_MS) this.#latest.delete(key);
+    }
+    return [...this.#latest.values()];
+  }
+}
+
+// Start at installation, where durable history ends. Even a period that has
+// since expired can explain why a later price remained high inside the window.
+function replayPeriods(
+  db: Db | TxDb,
+  periods: readonly AdmissionRow[],
+  installedAt: number,
+  through: number,
+  save?: (row: AdmissionRow, sample: Reached) => void,
+) {
+  let prior: RollingRates | undefined;
+  for (const row of periods) {
+    const from = Math.max(installedAt, row.effectiveFrom, row.firstSeenAt);
+    const to = Math.min(through, row.effectiveUntil === null ? through : row.effectiveUntil - 1);
+    if (from > to) continue;
+    prior ??= new RollingRates(references(db, row, from));
+    const samples: Reached[] = [];
+    samplePeriod(row, from, to, prior.at(from), samples);
+    for (const sample of samples) {
+      prior.add(sample);
+      if (sample.at > through - RATE_HISTORY_MS) save?.(row, sample);
+    }
+  }
+  return prior?.at(through);
+}
+
+function recordEffectivePrice(tx: TxDb, row: AdmissionRow, { at, price }: Reached): void {
+  const stored = tx
+    .insert(catalogPriceHistory)
     .values({
       channel: row.channel,
       deployment: row.deployment,
@@ -94,6 +198,7 @@ function recordEffectivePrice(tx: TxDb, row: AdmissionRow, at: number): void {
       },
     })
     .run();
+  if (stored.changes !== 1) throw new SignedCatalogStateError('concurrent_change');
 }
 
 function priceSeriesKey(row: Pick<AdmissionRow, 'deployment' | 'routeKey'>): string {
@@ -131,6 +236,15 @@ function pricePeriodAt(series: PriceSeries | undefined, at: number): AdmissionRo
   return rows[lower - 1];
 }
 
+// A correction for an elapsed period can tighten the current bound. Compare
+// at the end of that period with zero elapsed dwell so no newly published
+// discount can reach the active period. Never journal this comparison as
+// historical usage or backdate the correction's stored observation.
+function correctedBound(tx: TxDb, predecessor: AdmissionRow, activeFrom: number) {
+  const at = Math.min(activeFrom, predecessor.effectiveUntil ?? activeFrom) - 1;
+  return classify(tx, { ...predecessor, firstSeenAt: at }, at).price;
+}
+
 /** Called in the same immediate transaction that advances the verified bundle pointer. */
 export function recordCatalogPriceCandidates(
   tx: TxDb,
@@ -140,17 +254,10 @@ export function recordCatalogPriceCandidates(
   candidates: readonly SignedPriceCandidate[],
   now: number,
   previousObservedAt?: number,
+  installedAt = 0,
 ): void {
   const journalAt = Math.min(now, previousObservedAt ?? now);
   const oldest = journalAt - RATE_HISTORY_MS;
-  tx.delete(catalogPriceHistory)
-    .where(
-      and(
-        eq(catalogPriceHistory.channel, channel),
-        lte(catalogPriceHistory.lastEffectiveAt, oldest),
-      ),
-    )
-    .run();
   const previousRows =
     previousManifestSha256 === null
       ? []
@@ -166,23 +273,25 @@ export function recordCatalogPriceCandidates(
           .orderBy(asc(catalogPriceAdmissions.effectiveFrom))
           .all();
   const previousSeries = indexSeries(previousRows);
-  for (const row of previousRows) {
-    const from = Math.max(row.effectiveFrom, row.firstSeenAt, oldest + 1);
-    const to = Math.min(
-      journalAt,
-      row.effectiveUntil === null ? journalAt : row.effectiveUntil - 1,
+  for (const { timeline } of previousSeries.values())
+    replayPeriods(tx, timeline, installedAt, journalAt, (row, sample) =>
+      recordEffectivePrice(tx, row, sample),
     );
-    if (from > to) continue;
-    // Recover periods that took effect without a refresh or any model invocation.
-    const initial = classify(tx, row, from);
-    const lowerAt = Math.min(to, (initial.retryAt ?? from + 1) - 1);
-    recordEffectivePrice(tx, row, lowerAt);
-    if (to > lowerAt) recordEffectivePrice(tx, row, to);
-  }
+  // An expired reference may still have delayed a rate within the retained
+  // window. Only remove it after replaying the preceding generation.
+  tx.delete(catalogPriceHistory)
+    .where(
+      and(
+        eq(catalogPriceHistory.channel, channel),
+        lte(catalogPriceHistory.lastEffectiveAt, oldest),
+      ),
+    )
+    .run();
 
   // The manifest array does not define the schedule order. Only this generation
   // and the immutable preceding generation can supply a baseline.
   const observed = new Map<string, AdmissionRow>();
+  const reached = new Map<string, RollingRates>();
   const chronological = [...candidates].sort(
     (left, right) => Date.parse(left.price.effectiveFrom) - Date.parse(right.price.effectiveFrom),
   );
@@ -194,28 +303,55 @@ export function recordCatalogPriceCandidates(
     const effectiveFrom = Date.parse(price.effectiveFrom);
     const effectiveUntil =
       price.effectiveUntil === undefined ? null : Date.parse(price.effectiveUntil);
+    // Keep elapsed periods for future comparison only. The replay bounds
+    // exclude them from both bootstrap and effective price history.
     const existing = previous?.byStart.get(effectiveFrom);
     const unchanged =
       previousObservedAt === undefined && existing?.candidateSha256 === candidateSha256;
-    let baselineJson = unchanged ? existing.baselineJson : null;
-    if (!unchanged) {
+    const predecessor = observed.get(seriesKey);
+    const active =
+      effectiveFrom <= journalAt && (effectiveUntil === null || journalAt < effectiveUntil);
+    // A concurrent change to another meter resets dwell, but must not
+    // make the corrected preceding rate disappear as a bound.
+    const previousPeriod = pricePeriodAt(previous, journalAt);
+    const revisedPredecessor =
+      previousPeriod !== undefined &&
+      active &&
+      pricePeriodAt(previous, effectiveFrom - 1)?.candidateSha256 !== predecessor?.candidateSha256;
+    const retainBaseline = unchanged && effectiveFrom <= journalAt && !revisedPredecessor;
+    let baselineJson = retainBaseline ? existing.baselineJson : null;
+    // Replay even an unchanged predecessor, so subsequent changes see the
+    // high-water mark of every period in the new schedule.
+    {
       const compareAt = previousObservedAt === undefined ? Math.max(now, effectiveFrom) : journalAt;
-      const predecessor = observed.get(seriesKey);
-      const previousPeriod = pricePeriodAt(previous, compareAt);
+      // This generation supersedes the old one at journalAt. Its later
+      // candidates never took effect and cannot supply a cheaper baseline.
       const comparable =
         previousPeriod === undefined ||
         (predecessor !== undefined && predecessor.effectiveFrom >= previousPeriod.effectiveFrom)
           ? predecessor
           : previousPeriod;
-      if (comparable !== undefined) {
+      if (revisedPredecessor && predecessor !== undefined) {
+        const bound = correctedBound(tx, predecessor, effectiveFrom);
+        if (bound !== undefined) baselineJson = canonicalJson(bound);
+      } else if (comparable !== undefined && (!retainBaseline || comparable === predecessor)) {
         const sampleAt = Math.min(
-          compareAt,
+          comparable === predecessor ? compareAt : journalAt,
           comparable.effectiveUntil === null ? compareAt : comparable.effectiveUntil - 1,
         );
-        const effective = classify(tx, comparable, sampleAt).price;
-        if (effective !== undefined) baselineJson = canonicalJson(effective);
+        let effective: RoutePriceRecord | undefined;
+        if (comparable === predecessor) {
+          const start = Math.max(comparable.firstSeenAt, comparable.effectiveFrom, journalAt);
+          const prior =
+            reached.get(seriesKey) ?? new RollingRates(references(tx, comparable, start));
+          const samples: Reached[] = [];
+          effective = samplePeriod(comparable, start, sampleAt, prior.at(start), samples);
+          for (const sample of samples) prior.add(sample);
+          reached.set(seriesKey, prior);
+        } else effective = classify(tx, comparable, sampleAt).price;
+        if (!retainBaseline && effective !== undefined) baselineJson = canonicalJson(effective);
       }
-      if (baselineJson === null) {
+      if (!retainBaseline && baselineJson === null) {
         const retained = tx
           .select({ json: catalogPriceHistory.priceJson })
           .from(catalogPriceHistory)
@@ -247,7 +383,8 @@ export function recordCatalogPriceCandidates(
       meteredBuiltIn,
       bootstrapQualified: unchanged ? existing.bootstrapQualified : bootstrapQualified,
     };
-    tx.insert(catalogPriceAdmissions)
+    const stored = tx
+      .insert(catalogPriceAdmissions)
       .values(next)
       .onConflictDoUpdate({
         target: [
@@ -258,6 +395,7 @@ export function recordCatalogPriceCandidates(
         set: next,
       })
       .run();
+    if (stored.changes !== 1) throw new SignedCatalogStateError('concurrent_change');
     observed.set(seriesKey, next);
   }
 }
@@ -269,6 +407,7 @@ export function readCatalogPriceAdmission(
   manifestSha256: string,
   routeKey: string,
   now: number,
+  installedAt = 0,
 ) {
   const current = and(
     key(channel, deployment),
@@ -293,8 +432,23 @@ export function readCatalogPriceAdmission(
       .orderBy(asc(catalogPriceAdmissions.effectiveFrom))
       .get();
   if (row === undefined) return undefined;
+  const earlier = db
+    .select()
+    .from(catalogPriceAdmissions)
+    .where(
+      and(
+        key(channel, deployment),
+        eq(catalogPriceAdmissions.manifestSha256, manifestSha256),
+        eq(catalogPriceAdmissions.routeKey, routeKey),
+        gt(catalogPriceAdmissions.effectiveUntil, installedAt),
+        lte(catalogPriceAdmissions.effectiveUntil, now),
+      ),
+    )
+    .orderBy(asc(catalogPriceAdmissions.effectiveFrom))
+    .all();
+  const prior = replayPeriods(db, earlier, installedAt, now) ?? references(db, row, now);
   return {
-    ...classify(db, row, now),
+    ...evaluate(row, now, prior),
     candidateSha256: row.candidateSha256,
     manifestSha256,
     firstSeenAt: row.firstSeenAt,

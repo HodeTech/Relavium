@@ -447,13 +447,12 @@ describe('qualified model inspection', () => {
     }
   });
 
-  it('keeps the exact built-in listing without opening a local history database', async () => {
+  it('keeps the exact built-in listing in a fresh home without opening history', async () => {
     const reader = vi.spyOn(database, 'openReadOnlyClient').mockImplementation(() => {
       throw new Error('The bundled lookup unexpectedly opened history.');
     });
     try {
       mkdirSync(join(cwd, '.relavium'));
-      writeFileSync(join(cwd, '.relavium', 'history.db'), 'unreadable fixture');
       expect(JSON.parse((await explain('openai/gpt-5.5')).out)).toMatchObject({
         route: 'responses',
         source: 'builtin-catalog',
@@ -505,7 +504,7 @@ describe('qualified model inspection', () => {
     ['amazon-bedrock', 'responses', 'us.openai.gpt-6.3-astra', 130000],
     ['amazon-bedrock', 'responses', 'global.openai.gpt-6.3-astra', 130000],
   ] as const)(
-    'explains %s/%s/%s as a browser-only listing without opening setup',
+    'explains %s/%s/%s as packaged metadata without opening setup',
     async (provider, route, model, maxOutputTokens) => {
       const id = provider + '/' + model;
       const result = await explain(id);
@@ -514,7 +513,7 @@ describe('qualified model inspection', () => {
         provider,
         model,
         route,
-        source: 'browser-only',
+        source: provider === 'openai' ? 'builtin-catalog' : 'published-catalog',
         contextTokens: 1050000,
         maxOutputTokens,
         textStreaming: 'unverified',
@@ -522,20 +521,21 @@ describe('qualified model inspection', () => {
       });
       expect(await explain(model, { provider, route })).toEqual(result);
       const human = await explain(id, {}, false);
-      expect(human.out).toContain('Public listing only');
-      expect(human.out).not.toContain('Native API');
+      expect(human.out).not.toContain('Public listing only');
+      if (provider === 'openai') expect(human.out).toContain('Native API');
+      else expect(human.out).not.toContain('Native API');
       expect((await explain(id, { route: 'other' })).code).toBe(2);
       expect((await explain(provider + '/' + model.toUpperCase())).code).toBe(2);
       expect(existsSync(join(cwd, '.relavium'))).toBe(false);
     },
   );
 
-  it('keeps a private registration separate from matching browser listings', async () => {
+  it('keeps a private registration separate from matching packaged listings', async () => {
     writeFileSync(join(cwd, 'private.yaml'), yaml.replace('example-ai', 'openrouter'));
-    expect((await invoke('import', 'private.yaml')).code).toBe(0);
-    expect((await explain('openrouter/openai/gpt-6.3-astra')).code).toBe(2);
-    expect(JSON.parse((await explain('openrouter/Team/Model-1')).out)).toMatchObject({
-      source: 'operator-draft',
+    expect((await invoke('import', 'private.yaml')).code).toBe(2);
+    expect((await explain('openrouter/Team/Model-1')).code).toBe(2);
+    expect(JSON.parse((await explain('openrouter/openai/gpt-6.3-astra')).out)).toMatchObject({
+      source: 'published-catalog',
     });
   });
 
@@ -624,7 +624,9 @@ routes:
       status: 'failed',
       reason: 'registry_unavailable',
     });
-    expect((await explain('openai/gpt-5.5')).code).toBe(0);
+    const native = await explain('openai/gpt-5.5');
+    expect(native.code).toBe(1);
+    expect(JSON.parse(native.out)).toMatchObject({ reason: 'registry_unavailable' });
   });
 
   it('escapes Unicode line separators without changing the decoded model ID', async () => {
@@ -641,6 +643,17 @@ routes:
     const human = await explain('example-ai/' + model, {}, false);
     expect(human.out).not.toContain('\u2028');
     expect(human.out).toContain('Team/Model' + String.fromCharCode(92) + 'u2028Suffix');
+  });
+
+  it('reports unreadable local authority separately from missing built-in models', async () => {
+    mkdirSync(join(cwd, '.relavium'), { recursive: true });
+    writeFileSync(join(cwd, '.relavium', 'history.db'), 'unreadable fixture');
+    const result = await explain('openai/gpt-5.5');
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toMatchObject({
+      status: 'failed',
+      reason: 'registry_unavailable',
+    });
   });
 
   it('classifies an incomplete migration journal as saved registry damage', async () => {
