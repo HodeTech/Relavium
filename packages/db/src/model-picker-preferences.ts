@@ -58,9 +58,14 @@ function projectLayout(db: Db) {
     db.get(sql`SELECT 1 FROM sqlite_master WHERE type = 'table'
       AND name = 'project_chat_model_defaults'`) !== undefined;
   if (
-    !exists &&
-    db.get(sql`SELECT 1 FROM sqlite_master WHERE type='table'
-    AND name IN ('model_picker_preferences','local_model_selections')`) !== undefined
+    db.get(sql`SELECT 1 FROM sqlite_schema WHERE type='table' AND name IN (
+      'local_model_selections','signed_catalog_provider_ids','provider_discovery_order'
+    )`) !== undefined ||
+    db.get(sql`SELECT 1 FROM pragma_table_info('provider_definition_drafts')
+      WHERE name = 'catalog_managed'`) !== undefined ||
+    (!exists &&
+      db.get(sql`SELECT 1 FROM sqlite_schema WHERE type='table'
+      AND name='model_picker_preferences'`) !== undefined)
   )
     throw new ModelSelectionError('unavailable');
   const latest = migrationStamp(db);

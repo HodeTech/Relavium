@@ -298,6 +298,31 @@ it('reassesses an unchanged active price after a correction to its preceding per
   expect(priceAt(7 * 24 * hour)?.price?.rates[1]?.amount).toBe('20');
 });
 
+it('holds a corrected price when the active boundary also moves', () => {
+  const { period, activate, priceAt, now } = priceFixture();
+  const hour = 3_600_000;
+  activate('a', 1, 0, [{ ...period('1', 0, 1), bootstrapQualified: true }, period('20', 1)]);
+  activate('b', 2, 3 * hour, [period('100', 0, 2), period('20', 2)]);
+  expect(priceAt(3 * hour)).toMatchObject({
+    kind: 'pending',
+    retryAt: now + 171 * hour,
+    price: { rates: [{ amount: '1' }, { amount: '100' }] },
+  });
+});
+
+it('does not restart a seed on identical reissue with an elapsed predecessor', () => {
+  const { period, activate, priceAt } = priceFixture();
+  const hour = 3_600_000;
+  const schedule = [period('100', 0, 1), { ...period('20', 1), bootstrapQualified: true }];
+  activate('a', 1, 2 * hour, schedule);
+  expect(priceAt(2 * hour)?.price?.rates[1]?.amount).toBe('20');
+  activate('b', 2, 3 * hour, schedule);
+  expect(priceAt(3 * hour)).toMatchObject({
+    kind: 'applied',
+    price: { rates: [{ amount: '1' }, { amount: '20' }] },
+  });
+});
+
 it('keeps a corrected output bound when the active input changes at the same time', () => {
   const { period, activate, priceAt, now } = priceFixture();
   const hour = 3_600_000;

@@ -21,13 +21,31 @@ it('distinguishes earlier project schemas from loss of a migrated default or eff
     sqlite.exec('ALTER TABLE project_chat_model_defaults DROP COLUMN reasoning_effort');
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
     sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796631142536');
-    expect(store.readProject(key)).toEqual(choice);
+    // Truncating the journal cannot turn a post-0049 layout into a legacy one.
+    expect(() => store.readProject(key)).toThrow(ModelSelectionError);
     sqlite.exec('DROP TABLE project_chat_model_defaults');
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
     sqlite.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1796628934022');
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
     sqlite.exec('DROP TABLE __drizzle_migrations');
     expect(() => store.readProject(key)).toThrow(ModelSelectionError);
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('still reads a genuine pre-effort project layout', () => {
+  const client = createClient();
+  try {
+    const key = 'a'.repeat(64);
+    client.sqlite.exec(`CREATE TABLE __drizzle_migrations(created_at INTEGER);
+      INSERT INTO __drizzle_migrations VALUES (1796628934022);
+      CREATE TABLE project_chat_model_defaults (project_key TEXT PRIMARY KEY, provider TEXT, model TEXT, route TEXT, route_key TEXT);
+      INSERT INTO project_chat_model_defaults VALUES ('${key}', 'openai', 'gpt-5', NULL, NULL);`);
+    expect(createModelPickerPreferenceStore(client.db).readProject(key)).toEqual({
+      provider: 'openai',
+      model: 'gpt-5',
+    });
   } finally {
     client.sqlite.close();
   }
