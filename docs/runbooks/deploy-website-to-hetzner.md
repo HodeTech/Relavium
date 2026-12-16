@@ -26,7 +26,8 @@ top-level files require a reviewed update to `ROOT_FILES`, fixtures and the inst
 before publication. The packager and receiver require the same set and check static HTML and CSS
 file references. Keep the archive below 8 MiB and at most 128 files.
 
-Before the first release with the user manual and installer, follow the host upgrade below.
+The production host was upgraded for the manual and installer on 2026-12-16.
+Follow the host upgrade below when restoring an older installation.
 The installed receiver must accept `docs/index.html`, `docs.js`, `docs.css` and `install.sh`.
 The shared Caddy snippet must serve both `/docs` and `/docs/` and return `/install.sh` as plain text.
 Regenerate the page from the [manual sources](../usermanuals/README.md) before packaging.
@@ -34,7 +35,7 @@ Run `python3 tools/website/build-docs.py --check` and the [offline installer tes
 
 ## Upgrade an existing host to staged previews
 
-Do this before the next publication, in a maintainer-approved operator session. The receiver
+Use a maintainer-approved operator session for host upgrades. The receiver
 and **both** Caddy files form one upgrade. Mixing versions can expose staging publicly or
 compare against the old website. Leave `RELAVIUM_WEBSITE_ROOT` and `RELAVIUM_WEBSITE_PORT`
 unset on the host.
@@ -71,8 +72,10 @@ HTTPS endpoint available during DNS changes and rollback.
    and who requested any rerun.
 4. Check the deploy job output for the release digest. Caddy's loopback listener verifies every
    uploaded file byte for byte. When public HTTPS verification is enabled, the job also compares
-   the public homepage, `/docs` and `/install.sh` with the approved archive. A public check failure happens after
-   activation. Inspect the current digest and public routing, then use the operator rollback
+   the public homepage, `/docs` and `/install.sh` with the approved archive.
+   It checks the first response from [www](#verify-the-www-redirect).
+   A public check failure happens after activation. Inspect the current
+   digest and public routing, then use the operator rollback
    procedure if appropriate. The upload credential cannot roll back a release.
 5. A cleanup warning means activation succeeded. Inspect disk use and retained releases
    before another publication. Never remove the current or previous release.
@@ -101,6 +104,27 @@ After DNS propagates, compare the HTTPS homepage with the approved archive and c
 image and YAML requests in the browser. Caddy obtains the certificate for `relavium.ai` once
 the domain can reach its HTTP and HTTPS listeners. Restore the saved apex record if DNS cutover
 must be reverted.
+
+## Verify the www redirect
+
+The [public Caddy configuration](../../infra/hetzner/website-public.caddy)
+serves the apex and redirects both HTTP and HTTPS requests for
+`www.relavium.ai` directly to `https://relavium.ai`. Keep the existing www
+alias pointing at the apex. Caddy manages the certificate for each name.
+The website archive contains no host configuration. After a host change,
+validate the complete Caddyfile before reloading and keep the previous
+public file outside the import directory for rollback.
+
+Check both responses without following the redirect. Each should print
+`308 https://relavium.ai/docs?lang=tr`. Check the destination separately.
+
+```sh
+for scheme in http https; do
+  curl -sS --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}\n' \
+    "$scheme://www.relavium.ai/docs?lang=tr"
+done
+curl -fsSI 'https://relavium.ai/docs?lang=tr'
+```
 
 ## Host recovery
 

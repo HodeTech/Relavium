@@ -166,3 +166,8 @@ jobs:
           verify_file index.html ''
           verify_file docs/index.html docs
           verify_file install.sh install.sh
+          # Check the first response so a redirect loop or a dropped query fails verification.
+          redirect=$(curl --silent --show-error --max-time 20 --proto '=https' \
+            --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+            'https://www.relavium.ai/docs?lang=tr')
+          test "$redirect" = '308 https://relavium.ai/docs?lang=tr'

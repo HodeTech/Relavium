@@ -3,3 +3,7 @@ relavium.ai {
 	header Strict-Transport-Security "max-age=31536000"
 	import relavium-website-files
 }
+
+http://www.relavium.ai, https://www.relavium.ai {
+	redir https://relavium.ai{uri} 308
+}
