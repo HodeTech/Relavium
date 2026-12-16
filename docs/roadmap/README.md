@@ -22,14 +22,12 @@ critical path, and the cross-phase invariants that hold across every phase.
   work with an H1, a `> Status:` line, a goal, scope (in / explicitly out), an
   ordered work breakdown with per-workstream acceptance, in-phase milestones,
   dependencies, an exit gate, and risks.
-- **[deferred-tasks.md](deferred-tasks.md)** — the register of confirmed-but-deferred
-  findings: the decisions needed, a watch list of the highest-severity entries, and the
-  open entries. Its two companions are
-  [deferred-tasks-parked.md](deferred-tasks-parked.md) (review-round ledgers whose entries
-  mostly wait for a trigger; a few have an owner or a deadline instead) and
-  [deferred-tasks-history.md](deferred-tasks-history.md) (the closed record). Read its
-  "How to read the register" section for the `[ ]` / `[~]` / `[x]` markers; each entry's
-  marker, not the file it sits in, is authoritative for its status and timing.
+- **[deferred-tasks.md](deferred-tasks.md)** lists planned follow-ups (`[ ]`) and
+  identifies proposals awaiting review. [Parked work](deferred-tasks-parked.md)
+  (`[~]`) keeps unscheduled findings, later owners and triggers.
+  [History](deferred-tasks-history.md) (`[x]`) records fixes, superseding decisions
+  and declines. See [how to read the register](deferred-tasks.md#how-to-read-the-register)
+  for the current split.
 
 ## How this roadmap is organized
 
