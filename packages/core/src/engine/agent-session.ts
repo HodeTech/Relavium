@@ -222,7 +222,7 @@ export type AuxiliaryRequestInput = {
   readonly maxOutputTokens: number;
   /** Sent only where the caller knows the model accepts it. */
   readonly temperature?: number;
-  /** `off` where the caller knows the model reasons and the catalog says it can be disabled. */
+  /** A supported tier. Reviewers prefer `off`, then the lowest verified effort. */
   readonly reasoningEffort?: ReasoningEffort;
   /** The caller's cancellation signal, including any host-enforced timeout. */
   readonly signal: AbortSignalLike;
@@ -2185,7 +2185,7 @@ export class AgentSession {
               rootChatDeployment: reviewer,
             },
           }
-        : catalogDraft === undefined
+        : catalogDraft === undefined && input.prompt !== 'reviewer'
           ? {}
           : { scopedSpendOwner: this.#scopedSpendOwner() }),
       ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
@@ -2798,11 +2798,13 @@ export class AgentSession {
       chainCapabilities: this.#chainCapabilities(),
       scopedSpendOwner: {
         ...this.#scopedSpendOwner(),
-        chatTurn: true,
-        ...(this.#deps.scopedParentSessionId === undefined ||
-        this.#deps.scopedRootChatDeployment === undefined
-          ? {}
-          : { rootChatDeployment: this.#deps.scopedRootChatDeployment }),
+        // The root turn can also fall back. Do not extend its interactive
+        // privileges to an independent deployment in the same plan.
+        ...(this.#deps.scopedRootChatDeployment !== undefined
+          ? { chatTurn: true as const, rootChatDeployment: this.#deps.scopedRootChatDeployment }
+          : plan.entries.length === 1
+            ? { chatTurn: true as const }
+            : {}),
       },
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),

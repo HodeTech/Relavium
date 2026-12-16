@@ -629,8 +629,66 @@ it.each(['root', 'worker', 'other-model'])(
         sessionUsdMaximum: 45,
         requiresVerifiedPricing: true,
       });
-    else expect(owner?.reviewer).toBeUndefined();
+    else {
+      expect(owner).toEqual({
+        kind: 'session',
+        id: 'sess-aux',
+        ...(role === 'worker' ? { inlineSessionId: 'root' } : {}),
+        sessionUsdMaximum: 45,
+        requiresVerifiedPricing: true,
+      });
+    }
     expect(provider.generate).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['route_credit_cap', 'route_session_usd_cap'])(
+  'recognizes only a refusal bound to this auxiliary reservation (%s)',
+  async (code) => {
+    for (const trusted of [true, false]) {
+      const provider = catalogProvider(() => streamOf([]));
+      const scoped = protectScopedProvider(
+        provider,
+        () => ({
+          estimate: {
+            unit: code === 'route_credit_cap' ? 'fixture-credit' : 'USD',
+            scale: 8,
+            reserved: 10,
+            routeKey: 'fixture-route',
+            priceSha256: 'fixture-price',
+            inputLimit: 200,
+            outputLimit: 500,
+          },
+          open: ({ owner }) => {
+            throw new LlmProviderError(
+              makeLlmError({
+                provider: provider.id,
+                kind: 'bad_request',
+                code,
+                message: 'credit limit',
+                cause: trusted ? owner : { ...owner },
+              }),
+            );
+          },
+        }),
+        () => undefined,
+      );
+      const { session } = catalogRig(scoped, {
+        scopedRootChatDeployment: {
+          provider: provider.id,
+          model: CATALOG_AGENT.model,
+          route: 'default',
+          routeKey: 'a'.repeat(64),
+          connectionId: 'retained',
+        },
+      });
+      session.start();
+      const result = await session.runAuxiliaryRequest(
+        input(undefined, { model: CATALOG_AGENT.model }),
+      );
+      expect(result.kind).toBe(trusted ? 'budget' : 'failed');
+      expect(provider.generate).not.toHaveBeenCalled();
+    }
   },
 );
 

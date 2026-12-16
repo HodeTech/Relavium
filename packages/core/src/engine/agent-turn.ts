@@ -1079,6 +1079,17 @@ function throwMappedChainError(
   }
   if (mapped?.kind === 'original') throw cause;
   if (mapped?.kind === 'budget') throw new AgentTurnError('budget_exceeded', mapped.message, false);
+  // A scoped quote can refuse its reservation after the ordinary budget hook.
+  // The auxiliary owner is fresh for this call and never enters provider data.
+  // A provider code, or a copy of an earlier owner, cannot refund a review.
+  if (
+    params.singleResponse === true &&
+    !usage.engaged &&
+    params.scopedSpendOwner !== undefined &&
+    cause === params.scopedSpendOwner &&
+    (error.code === 'route_credit_cap' || error.code === 'route_session_usd_cap')
+  )
+    throw new AgentTurnError('budget_exceeded', 'The local spending limit was reached.', false);
   if (params.singleResponse !== undefined && params.singleResponse !== true)
     throw catalogDraftRouteError(error);
   if (error.kind === 'context_overflow') {
