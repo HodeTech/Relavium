@@ -369,7 +369,7 @@ describe('driveHome native provider setup', () => {
       route: 'authoring',
       description: 'preserves the invocation-only model in both authoring templates',
     },
-  ] as const)('$description', async ({ route }) => {
+  ] as const)('$route · $description', async ({ route }) => {
     const f = setup(false, false, undefined, true);
     const p = await f.ready();
     const ui = p.nativePrompt;
@@ -487,9 +487,15 @@ describe('driveHome native provider setup', () => {
         await settleModelsForm(popups); // the form is a frame of its own, with its own settle
         popups.input('', { return: true });
         expect(popups.getSnapshot().open).toBe(false);
-        await vi.waitFor(() => expect(readFileSync(f.path, 'utf8')).toContain(chosen), {
-          timeout: STEP_WAIT_MS,
-        });
+        // The file can be visible before Home finishes re-reading the effective
+        // preference and releases the input gate. Wait for the user's receipt.
+        await vi.waitFor(
+          () => {
+            expect(p.notifications?.getSnapshot().current?.text).toContain(chosen);
+            expect(p.controller.getSnapshot().submitBusy).toBe(false);
+          },
+          { timeout: STEP_WAIT_MS },
+        );
       } else {
         // The old source is gone: this is a new first-usable-source setup,
         // rather than key maintenance that must preserve the current model.
@@ -515,14 +521,23 @@ describe('driveHome native provider setup', () => {
       const { state } = currentStep(frame);
       expect(visibleRows(state)[state.selected]?.label).toBe(chosen);
       reopened.input('', { escape: true });
+      expect(reopened.getSnapshot().open).toBe(false);
       for (const char of 'next chat') p.controller.handleKey(char, {});
       p.controller.handleKey('', { return: true });
       await vi.waitFor(() => expect(f.built).toHaveLength(1), { timeout: STEP_WAIT_MS });
       expect(f.built[0]?.model).toBe(chosen);
-      await vi.waitFor(() => expect(p.controller.getSnapshot().mode).toBe('home'), {
-        timeout: STEP_WAIT_MS,
-      });
+      await vi.waitFor(
+        () => {
+          const home = p.controller.getSnapshot();
+          expect(home.mode).toBe('home');
+          expect(home.submitBusy).toBe(false);
+        },
+        { timeout: STEP_WAIT_MS },
+      );
     } finally {
+      // A failed selection can leave a popup above Home. Release it before
+      // sending controller keys so teardown cannot hide the failed assertion.
+      p.popups?.input('', { escape: true });
       ui.input('', { ...key, escape: true });
       p.controller.handleKey('', { escape: true });
       p.controller.handleKey('', { escape: true });
