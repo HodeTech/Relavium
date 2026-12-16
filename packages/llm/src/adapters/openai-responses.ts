@@ -132,6 +132,8 @@ const streamFrame = z.object({
   type: z.string().min(1).max(96),
   sequence_number: z.number().int().nonnegative(),
   delta: z.string().optional(),
+  text: z.string().max(MAX_STREAM_TEXT).optional(),
+  content_index: z.number().int().min(0).max(511).optional(),
   item_id: itemId.optional(),
   output_index: z.number().int().min(0).max(511).optional(),
   name: nativeToolName.optional(),
@@ -141,8 +143,12 @@ const streamFrame = z.object({
   response: z.unknown(),
 });
 const usageFrame = z.object({ usage: z.unknown() });
-const responseIdentity = z.object({ id: nativeId });
-const outputKind = z.object({ type: z.string().min(1).max(64), id: itemId.nullish() });
+const responseIdentity = z.object({ id: nativeId, model: z.string().optional() });
+const outputKind = z.object({
+  type: z.string().min(1).max(64),
+  id: itemId.nullish(),
+  status: z.string().nullish(),
+});
 const nativeFunction = z.object({
   type: z.literal('function_call'),
   status: z.string().nullish(),
@@ -170,6 +176,8 @@ class ResponsesCorrelation {
   readonly #messages = new Map<number, string>();
   readonly #unindexed = new Set<string>();
   readonly #doneMessages = new Map<number, z.infer<typeof streamedMessage>>();
+  readonly #finalText = new Map<number | string | undefined, Map<number, string>>();
+  #unfinished = false;
   #refused = false;
   #response: string | undefined;
 
@@ -177,9 +185,13 @@ class ResponsesCorrelation {
     this.#provider = provider;
   }
 
-  response(value: unknown): void {
+  response(value: unknown, model?: string): void {
     const identity = responseIdentity.safeParse(value);
-    if (!identity.success || (this.#response !== undefined && this.#response !== identity.data.id))
+    if (
+      !identity.success ||
+      (model !== undefined && identity.data.model !== undefined && identity.data.model !== model) ||
+      (this.#response !== undefined && this.#response !== identity.data.id)
+    )
       this.#invalid();
     this.#response = identity.data.id;
   }
@@ -202,19 +214,36 @@ class ResponsesCorrelation {
 
   messagePart(frame: ResponsesFrame): void {
     this.message(frame.output_index, frame.item_id);
-    if (
-      frame.type.startsWith('response.refusal.') ||
-      (typeof frame.part === 'object' &&
-        frame.part !== null &&
-        'type' in frame.part &&
-        frame.part.type === 'refusal')
-    )
+    const part =
+      typeof frame.part === 'object' && frame.part !== null && 'type' in frame.part
+        ? frame.part
+        : undefined;
+    if (frame.type.startsWith('response.refusal.') || part?.type === 'refusal')
       this.#refused = true;
+    if (frame.type === 'response.output_text.done' && frame.text !== undefined)
+      this.#recordText(frame, frame.text);
+    if (frame.type === 'response.content_part.done' && part?.type === 'output_text') {
+      if (!('text' in part) || typeof part.text !== 'string' || part.text.length > MAX_STREAM_TEXT)
+        this.#invalid();
+      this.#recordText(frame, part.text);
+    }
+  }
+
+  #recordText(frame: ResponsesFrame, text: string): void {
+    const key = frame.output_index ?? frame.item_id;
+    const parts = this.#finalText.get(key) ?? new Map<number, string>();
+    const index = frame.content_index ?? 0;
+    if (parts.has(index) && parts.get(index) !== text) this.#invalid();
+    parts.set(index, text);
+    this.#finalText.set(key, parts);
   }
 
   item(frame: ResponsesFrame, complete: boolean): void {
     const kind = outputKind.safeParse(frame.item);
     if (!kind.success || frame.output_index === undefined) this.#invalid();
+    const status = kind.data.status;
+    if (status != null && status !== 'completed' && (complete || status !== 'in_progress'))
+      this.#unfinished = true;
     if (kind.data.type === 'message') {
       const parsed = streamedMessage.safeParse(frame.item);
       if (!parsed.success || this.#doneMessages.has(frame.output_index)) this.#invalid();
@@ -283,6 +312,8 @@ class ResponsesCorrelation {
   terminal(result: z.infer<typeof nativeResult>): void {
     this.response(result);
     if (result.status === 'failed') return;
+    if (result.status === 'completed' && this.#unfinished) this.#invalid();
+    if (this.#finalText.size > 0) this.#checkFinalText(result.output);
     let count = 0;
     let unnamed = 0;
     this.#checkMessages(result);
@@ -313,6 +344,30 @@ class ResponsesCorrelation {
     if (count !== this.#functions.size || this.#unindexed.size > unnamed) this.#invalid();
   }
 
+  #checkFinalText(output: z.infer<typeof nativeResult>['output']): void {
+    const byId = new Map<string, number>();
+    const positions: number[] = [];
+    for (const [index, item] of output.entries()) {
+      if (item.type !== 'message') continue;
+      positions.push(index);
+      const id = item.id ?? this.#messages.get(index);
+      if (id !== undefined) byId.set(id, index);
+    }
+    for (const [key, parts] of this.#finalText) {
+      const index =
+        typeof key === 'number'
+          ? key
+          : ((key === undefined ? undefined : byId.get(key)) ??
+            (positions.length === 1 ? positions[0] : undefined));
+      const item = index === undefined ? undefined : output[index];
+      if (item?.type !== 'message') this.#invalid();
+      for (const [position, text] of parts) {
+        const part = item.content[position];
+        if (part?.type !== 'output_text' || part.text !== text) this.#invalid();
+      }
+    }
+  }
+
   #checkMessages(result: z.infer<typeof nativeResult>): void {
     if (
       this.#refused &&
@@ -326,9 +381,6 @@ class ResponsesCorrelation {
       const item = result.output[index];
       if (
         item?.type !== 'message' ||
-        (result.status === 'completed' &&
-          done.status !== undefined &&
-          done.status !== 'completed') ||
         (done.content !== undefined &&
           (done.content.length !== item.content.length ||
             done.content.some((part, i) => {
@@ -1198,7 +1250,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
                   value.type === 'response.created' ||
                   value.type === 'response.in_progress'
                 ) {
-                  correlation.response(value.response);
+                  correlation.response(value.response, binding.model);
                 } else if (
                   value.type === 'response.output_item.added' ||
                   value.type === 'response.output_item.done'

@@ -387,6 +387,18 @@ describe('route-bound stateless Responses', () => {
       type: 'response.output_item.done',
       item: { type: 'message', id: 'msg_1', content: [{ type: 'refusal', refusal: 'denied' }] },
     },
+    { type: 'response.output_text.done', content_index: 0, item_id: 'msg_1', text: 'different' },
+    {
+      type: 'response.content_part.done',
+      content_index: 0,
+      item_id: 'msg_1',
+      part: { type: 'output_text', text: 'different' },
+    },
+    {
+      type: 'response.output_item.added',
+      item: { ...completed.output[0], id: 'msg_1', status: 'incomplete' },
+    },
+    { type: 'response.in_progress', response: { id: completed.id, model: 'wrong' } },
     { type: 'response.refusal.delta', item_id: 'msg_1', delta: 'denied' },
     {
       type: 'response.content_part.done',
@@ -447,6 +459,27 @@ describe('route-bound stateless Responses', () => {
       Promise.resolve(
         wireEvents([
           responseStart,
+          {
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { ...message, status: 'in_progress', content: [] },
+          },
+          ...(outcome === 'refusal'
+            ? []
+            : [
+                {
+                  type: 'response.output_text.done',
+                  item_id: 'msg_1',
+                  content_index: 0,
+                  text: 'pong',
+                },
+                {
+                  type: 'response.content_part.done',
+                  output_index: 0,
+                  content_index: 0,
+                  part: message.content[0],
+                },
+              ]),
           { type: 'response.output_item.done', output_index: 0, item: message },
           { type: 'response.' + status, response },
         ]),
