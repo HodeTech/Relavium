@@ -914,7 +914,7 @@ export const mutations = [
     '  warnSnapshotLiterals(parsed.definition, {\n    writeErr: (text) => {\n      warnings.push(text);\n    },\n  });\n',
     '',
     ['apps/cli/src/commands/import.test.ts'],
-    11,
+    12,
     'warns value-free on imported metadata and defaults while preserving JSON stdout and the file',
     'SNAPSHOT_CAUSAL_IMPORT_CALLER',
   ),
