@@ -74,17 +74,13 @@ export class InlineUsageRunStore extends InMemoryRunStore {
           // wait for cost:attempt_settled, even if its tokens happen to be zero.
           const { nodeId, model, costMicrocents, inputTokens, outputTokens } = event;
           this.#observedCost = Math.max(this.#observedCost, event.cumulativeCostMicrocents);
-          const media = this.#media.get(nodeId);
-          if (
-            event.attemptNumber !== undefined ||
-            event.invocation !== undefined ||
-            media?.model !== model
-          )
-            break;
-          this.#media.delete(nodeId);
-          this.#mediaCost += costMicrocents;
+          if (event.attemptNumber !== undefined || event.invocation !== undefined) break;
           const priced = event.priced !== false;
           if (!priced) this.#unpriced = true;
+          const media = this.#media.get(nodeId);
+          if (media?.model !== model) break;
+          this.#media.delete(nodeId);
+          this.#mediaCost += costMicrocents;
           await this.#parent.onCost?.({
             invocation: media.invocation,
             nodeId,

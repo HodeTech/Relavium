@@ -105,27 +105,40 @@ function runInstruction(action: string): boolean {
   return ENGLISH_RUN.test(action) || TURKISH_RUN.test(action.toLocaleLowerCase('tr'));
 }
 
+const DEPENDENT = /\b(?:who|whose|where|can|could|should|must|will|would)\b/iu;
+const NESTED_DIRECTIVE =
+  /\b(?:(?:tell|ask|instruct|show|direct|prompt|guide|let)s?|teach(?:es)?)\b/iu;
+const OTHER_TARGET =
+  /\b(?:program|script|binary|command|executable|app|application|installer|tool)\b/iu;
+
 function coordinatedRun(action: string): boolean {
-  // A nested instruction or description can refer to another program.
-  if (
-    /:|\b(?:who|whose|where|how|can|could|should|must|will|would)\b/iu.test(
-      action.replace(/^(?:can|could|would|will)\s+you\s+/iu, ''),
-    )
-  )
-    return false;
-  const nested = /\b(?:that|which|to)\b/iu.test(action);
+  if (/:|\bhow\b/iu.test(action)) return false;
+  const dependent = DEPENDENT.test(action.replace(/^(?:can|could|would|will)\s+you\s+/iu, ''));
+  const nested = dependent || /\b(?:that|which|to)\b/iu.test(action);
   const wrap = action.lastIndexOf('\n');
-  // A complete description can end in a relative or purpose clause. Check
-  // the entire last line and keep the same nested-instruction guards below.
-  const standalone =
-    wrap >= 0 &&
-    !/\b(?:and|or|then|for|with|using|that|which|to|from|in|named|called|says?|prints?|outputs?|displays?|writes?)\s*$/iu.test(
-      action.slice(0, wrap),
-    ) &&
-    runInstruction(action.slice(wrap + 1).trim());
-  const conjunction = standalone
-    ? wrap
-    : action.search(/\b(?:and(?:\s+then)?|then)\s+(?:please\s+)?(?:run|execute|launch)\s+/iu);
+  if (wrap >= 0) {
+    // A complete purpose or relative clause may precede a new instruction.
+    // Match the whole last line so "Run it\ntomorrow" stays a description.
+    const first = action.slice(0, wrap).trimEnd();
+    const last = action.slice(wrap + 1).trim();
+    if (
+      runInstruction(last) &&
+      !/^(?:and|then)\b/iu.test(last) &&
+      !DEPENDENT.test(first.split(/\s+/u).at(-1) ?? '') &&
+      !/\b(?:and|or|then|for|with|using|that|which|to|from|in|named|called|says?|prints?|echo(?:es)?|outputs?|displays?|writes?)$/iu.test(
+        first,
+      )
+    )
+      return (
+        !nested ||
+        (!NESTED_DIRECTIVE.test(first) &&
+          (!OTHER_TARGET.test(first) || /\bworkflow\b/iu.test(last)))
+      );
+  }
+  if (dependent) return false;
+  const conjunction = action.search(
+    /\b(?:and(?:\s+then)?|then)\s+(?:please\s+)?(?:run|execute|launch)\s+/iu,
+  );
   if (conjunction < 0) return false;
   const tail = action.slice(conjunction);
   // Even "now" can belong to instructions for a user or refer to an app
@@ -133,15 +146,13 @@ function coordinatedRun(action: string): boolean {
   if (nested && !/\bworkflow\b/iu.test(tail)) {
     const description = action.slice(0, conjunction);
     if (
-      (!standalone && !/\b(?:now|immediately|right away)\b/iu.test(tail)) ||
-      /\b(?:program|script|binary|command|executable|app|application|installer|tool)\b/iu.test(
-        description,
-      ) ||
-      /\b(?:tell|ask|instruct|teach|show|direct|prompt|guide)s?\b/iu.test(description)
+      !/\b(?:now|immediately|right away)\b/iu.test(tail) ||
+      OTHER_TARGET.test(description) ||
+      NESTED_DIRECTIVE.test(description)
     )
       return false;
   }
-  return standalone || ENGLISH_RUN.test(tail);
+  return ENGLISH_RUN.test(tail);
 }
 
 // A labelled block may contain several sentences, including literal commands.

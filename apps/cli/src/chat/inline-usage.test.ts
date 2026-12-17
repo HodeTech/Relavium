@@ -277,12 +277,18 @@ it.each(['run:failed', 'run:cancelled'])(
   },
 );
 
-it('does not invent a parent receipt for an unidentified charge without a closing total', async () => {
-  const onCost = vi.fn();
-  const { store, append } = usageRun({ onCost });
-  await append({ type: 'cost:coverage_started', basis: 'complete' });
-  await append(mediaCost);
-  await append({ type: 'run:cancelled' });
-  expect(onCost).not.toHaveBeenCalled();
-  expect(store.summary()).toMatchObject({ costMicrocents: 0, costComplete: false });
-});
+it.each([
+  mediaCost,
+  { ...mediaCost, priced: false, costMicrocents: 0, cumulativeCostMicrocents: 0 },
+])(
+  'keeps an unidentified charge of $costMicrocents unverified without inventing a receipt',
+  async (event) => {
+    const onCost = vi.fn();
+    const { store, append } = usageRun({ onCost });
+    await append({ type: 'cost:coverage_started', basis: 'complete' });
+    await append(event);
+    await append({ type: 'run:cancelled' });
+    expect(onCost).not.toHaveBeenCalled();
+    expect(store.summary()).toMatchObject({ costMicrocents: 0, costComplete: false });
+  },
+);
