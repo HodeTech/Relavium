@@ -1047,6 +1047,11 @@ metadata and export code likewise receive none of those values. Curated new
 core exports and these additive capability signatures are part of the MVP-3
 plan's public-API approval; no LLM wire/seam schema change is proposed.
 
+**Missing parent.** The [file tool contract](built-in-tools.md#file-tool-inputs-results-and-resource-limits)
+also permits `missing_parent` for an admitted `write_file` before any effect.
+It requires a new call and never enables node retry. A protected destination,
+denied access or a write that already made a directory cannot use this route.
+
 **Correctable edit preconditions.** A closed typed preparation refusal identifies
 only `read_required`, `stale_file`, `match_not_found`, `match_not_unique`,
 `unobserved_match`, `unsupported_text` or `diff_limit`, with fixed content-free

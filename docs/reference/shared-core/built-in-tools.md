@@ -256,7 +256,10 @@ correction enabled, this consumes the ordinary no-progress allowance.
 A new call with `createDirs: true` needs fresh validation and approval
 under the current policy. No folder is created on refusal. The review
 uses the host's prepared folder count and distinguishes append from
-replacement. Git ignore rules affect discovery independently of direct
+replacement. The host checks proposed and resolved folder names and
+the existing ancestor before offering this correction. Each new folder
+must belong to this write. A failure after creating a directory requires
+attention even if the file was never published. Git ignore rules affect discovery independently of direct
 write scope. Never move the report to a different location implicitly.
 See [ADR-0222](../../decisions/0222-inspect-delegated-work-and-recover-without-replay.md).
 
