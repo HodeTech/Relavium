@@ -272,21 +272,25 @@ describe('a chosen file is queued exactly as in a chat', () => {
     expect(r.sources.at(-1)).toBeUndefined();
   });
 
-  it('drops a delayed file if the draft is erased before the next one', async () => {
-    const r = rig({ manualReads: true });
-    r.type('first ');
-    await openPicker(r);
-    r.c.handleKey('', DOWN);
-    r.c.handleKey('', ENTER);
-    expect(r.pending).toHaveLength(1);
-    r.c.handleKey('u', { ctrl: true });
-    expect(r.c.getSnapshot().input.text).toBe('');
-    r.type('second ');
-    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
-    await settle();
-    expect(r.c.getSnapshot().input.text).toBe('second ');
-    expect(r.c.getSnapshot().attachments).toHaveLength(0);
-  });
+  it.each(['erase', 'submit whitespace'])(
+    'drops a delayed file if the draft is cleared before the next one (%s)',
+    async (route) => {
+      const r = rig({ manualReads: true });
+      r.type(route === 'erase' ? 'first ' : ' ');
+      await openPicker(r);
+      r.c.handleKey('', DOWN);
+      r.c.handleKey('', route === 'erase' ? ENTER : { tab: true });
+      expect(r.pending).toHaveLength(1);
+      if (route === 'erase') r.c.handleKey('u', { ctrl: true });
+      else r.c.handleKey('', ENTER);
+      expect(r.c.getSnapshot().input.text).toBe('');
+      r.type('second ');
+      r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+      await settle();
+      expect(r.c.getSnapshot().input.text).toBe('second ');
+      expect(r.c.getSnapshot().attachments).toHaveLength(0);
+    },
+  );
 
   it('withholds a picked filename inserted inside a word after an asynchronous read', async () => {
     const r = rig({ manualReads: true });
@@ -833,6 +837,30 @@ describe.each(['the landing', 'the chat in front'] as const)(
       if (where === 'the chat in front') await inChat(r);
       return r;
     };
+
+    it.each(['loading', 'no match'])(
+      'keeps the restored filter and previous attachment on held Enter (%s)',
+      async (route) => {
+        const r = await begin();
+        const chats = r.startChat.mock.calls.length;
+        await pickNotes(r);
+        r.type('private draft @');
+        if (route === 'no match') await settle();
+        r.type('zzz');
+        r.c.handleKey('', ENTER);
+        await settle();
+        r.advance(300);
+        r.c.handleKey('', ENTER);
+        await settle();
+        expect(r.startChat).toHaveBeenCalledTimes(chats);
+        expect(r.sent).toEqual([]);
+        expect(r.c.getSnapshot().input.text).toBe('@notes.md private draft @zzz');
+        expect(r.c.getSnapshot().attachments).toHaveLength(1);
+        r.c.handleKey('', { return: true, eventType: 'press' });
+        await until(() => r.sent.length > 0);
+        expect(r.sent[0]?.line).toContain(CONTENT);
+      },
+    );
 
     it.each(HELD_GRID)(
       'first repeat after %i ms, then every %i ms, for twice the lockout: one file chosen, nothing sent, no chat started',

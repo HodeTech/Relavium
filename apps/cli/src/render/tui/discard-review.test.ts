@@ -143,6 +143,46 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
     const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
     return host === 'hosted' ? mountHostedChat(variant) : mountStandaloneChat(variant);
   };
+  it.each(['loading', 'no match'])(
+    'does not send a draft when a picker closes without a selection (%s)',
+    async (route) => {
+      const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+      const ports = {
+        mentionReader: {
+          list: () =>
+            route === 'loading'
+              ? new Promise<never>(() => {})
+              : Promise.resolve([{ type: 'file' as const, name: 'notes', path: 'notes' }]),
+          read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
+        },
+      };
+      const setup = { standalone: ports, hosted: { session: ports } };
+      const m =
+        host === 'hosted'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      try {
+        await m.settle();
+        m.key('private draft ');
+        await m.settle();
+        m.key('@');
+        await m.settle();
+        m.key('z');
+        await m.settle();
+        m.key('\r');
+        await m.settle();
+        m.key('\r');
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        expect(m.text()).toContain('private draft @z');
+        m.key('\x1b[13;1:1u');
+        await m.settle();
+        expect(m.submitted).toEqual(['private draft @z']);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
   it.each(['draft', 'queue', 'recall'])(
     'requires a new Enter after reverse search over %s',
     async (kind) => {

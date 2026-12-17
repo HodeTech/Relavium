@@ -4270,6 +4270,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     const trimmed = state.input.text.trim();
     if (trimmed.length === 0) {
+      // Erasing whitespace retires a real draft. Enter on a genuinely
+      // empty prompt only opens a view and keeps its outstanding pick.
+      if (state.input.text) dropLandingAttachments();
       set({ input: emptyEditor() });
       if (openRunView()) return; // the strip's run row: `Enter` brings back the view of the run that is executing
       if (state.keyless) openProviderSetup();
@@ -5214,6 +5217,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   ): boolean => {
     const open = state.mention;
     if (open === undefined) return false;
+    // The picker owns Enter even when the directory is loading or no
+    // row matches. Restoring a literal filter must not send the draft.
+    if (key.return) {
+      pickEnter.chosen(interruptNow());
+      state.session?.store.noteClaimedEnter();
+    }
     if (owner === undefined) {
       set({ mention: undefined });
       return true;
@@ -5232,11 +5241,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       loadMentions(owner, step.dir);
     } else if (step.kind === 'accept') {
       set({ mention: undefined });
-      // The `Enter` that chose: its auto-repeats must not send the draft the file lands in.
-      if (key.return === true) {
-        pickEnter.chosen(interruptNow());
-        state.session?.store.noteClaimedEnter();
-      }
       acceptMention(owner, step.path);
     } else {
       set({ mention: step.state });

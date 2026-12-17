@@ -3402,6 +3402,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // just-applied state. Checked FIRST — it is mutually exclusive with the palette/search (one submode at a time).
     const activeMention = mentionRef.current;
     if (activeMention !== undefined) {
+      // A loading or empty list can return a literal filter to the
+      // composer. Its Enter belongs to the picker just like a choice.
+      if (key.return) {
+        pickEnter.chosen(performance.now());
+        props.store.noteClaimedEnter();
+      }
       const step = foldMentionKey(char, key, activeMention);
       if (step.kind === 'close') {
         if (key.escape === true) props.store.noteQueueOverlayEscape();
@@ -3423,11 +3429,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       }
       if (step.kind === 'accept') {
         applyMention(undefined);
-        // The `Enter` that chose: its auto-repeats must not send the message the file lands in.
-        if (key.return) {
-          pickEnter.chosen(performance.now());
-          props.store.noteClaimedEnter();
-        }
         acceptMention(step.path);
         return;
       }
