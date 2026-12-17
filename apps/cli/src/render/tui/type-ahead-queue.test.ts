@@ -423,6 +423,11 @@ describe('type-ahead ownership', () => {
     expect(rows[1]).not.toContain('›');
     expect(rows[1]).not.toContain('[Ctrl+Y]');
     expect(rows.slice(2)).toEqual(['… 2 more', 'four']);
+    const actions = '[Ctrl+X] [q] Queue';
+    expect(queueStripRows(state, 68, true, false, actions)[0]).toBe(
+      '4 waiting · auto unasked · [Ctrl+X] [q] Queue',
+    );
+    expect(queueStripRows(state, 28, true, false, actions)[0]).toBe('4 waiting · auto unasked');
     expect(queueStripRows(state, 28, true)[0]).toBe('4 waiting · auto unasked');
     expect(queueStripRows(stopAndContinueQueue(state), 30, true)[0]).toBe(
       '4 waiting · auto unasked',

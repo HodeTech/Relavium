@@ -269,6 +269,8 @@ export interface ChatStoreController extends ChatStore {
   adoptReviewer: (from: Pick<ChatStoreController, 'reviewerState' | 'getSnapshot'>) => void;
   /** A command ran without a card because the reviewer approved it: its row says so (`· reviewed`). */
   markReviewed: (callId: string) => void;
+  /** A retired writer clears its transient queue without a user edit. */
+  readonly isSealed: () => boolean;
   sealToolPreviews: () => void;
   openDetails: (callId?: string) => void;
   closeDetails: () => void;
@@ -1153,6 +1155,7 @@ export function createChatStore(
         }
       });
     },
+    isSealed: () => sealed,
     sealToolPreviews: () => {
       unbindSources?.();
       unbindSources = undefined;

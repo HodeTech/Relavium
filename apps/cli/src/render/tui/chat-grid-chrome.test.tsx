@@ -889,7 +889,7 @@ describe.each(HOSTS)(
             state={{
               ...initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
               status: 'running',
-              liveTokens: 'x'.repeat(3000),
+              liveTokens: 'z'.repeat(3000),
             }}
             columns={80}
             color={false}
@@ -909,7 +909,8 @@ describe.each(HOSTS)(
         const frame = mounted.frame();
         const shown = frame.join('\n');
         const grid = chatGrid(80);
-        const drawn = frame.join('').split('x').length - 1;
+        // Count only the stream marker. Ordinary hint text can include an x in exit.
+        const drawn = frame.join('').split('z').length - 1;
         // `liveAnswerRowBudget(24)` is 8 rows of the content column's 68 columns: the line is cut to what they hold
         expect(drawn, shown).toBeLessThanOrEqual(8 * grid.content);
         expect(drawn, shown).toBeGreaterThan(8 * grid.content - 2 * grid.content);

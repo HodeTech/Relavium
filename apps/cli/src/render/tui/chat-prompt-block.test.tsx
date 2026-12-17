@@ -211,7 +211,9 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
       expect(rows[at - 2], shown).toContain('Working');
       expect(rows[at - 1], shown).toContain('reply to continue');
       expect(rows[at + 1], shown).toContain(' · ask mode · ');
-      expect(rows[at + 2], shown).toBe(indent(80, 'Enter queues the draft · Esc stops the turn'));
+      expect(rows[at + 2], shown).toBe(
+        indent(80, 'Enter queue · [Ctrl+C] stop & arm exit · Esc stops the turn'),
+      );
       expect(rows.length, 'the frame keeps its height').toBe(23);
     } finally {
       m.unmount();
@@ -312,8 +314,10 @@ describe('the hint of a state, as the builders write it', () => {
   });
 
   it('shows the running queue and stop actions until a second interrupt is armed', () => {
-    expect(runningHint(false)).toBe('Enter queues the draft · Esc stops the turn');
-    expect(runningHint(false, 'home-chat')).toBe('Enter queues the draft · Esc stops the turn');
+    expect(runningHint(false)).toBe('Enter queue · [Ctrl+C] stop & arm exit · Esc stops the turn');
+    expect(runningHint(false, 'home-chat')).toBe(
+      'Enter queue · [Ctrl+C] stop & arm exit · Esc stops the turn',
+    );
     expect(runningHint(true, 'home-chat')).toBe('[Ctrl+C] back to Home (again)');
     expect(runningHint(true, 'standalone-chat')).toBe('[Ctrl+C] end the session (again)');
     expect(runningHint(false, 'standalone-chat')).not.toContain('commands');

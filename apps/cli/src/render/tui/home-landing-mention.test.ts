@@ -503,6 +503,19 @@ describe('the attachments go with the draft', () => {
     expect(r.announce).not.toHaveBeenCalled();
   });
 
+  it('disarms the empty landing when a pending file arrives between interrupts', async () => {
+    const r = rig({ manualReads: true });
+    await pickNotes(r);
+    r.c.handleKey('c', CTRL);
+    expect(r.c.getSnapshot().interruptArmed).toBe(true);
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    expect(r.c.getSnapshot().interruptArmed).toBe(false);
+    r.c.handleKey('c', CTRL);
+    expect(r.onExit).not.toHaveBeenCalled();
+    expect(r.c.discard.getSnapshot()?.question).toBe('Discard this draft and 1 attachment?');
+  });
+
   it('the second Ctrl+C leaves the Home, and a read on its way lands nowhere', async () => {
     const r = rig({ manualReads: true });
     await openPicker(r);

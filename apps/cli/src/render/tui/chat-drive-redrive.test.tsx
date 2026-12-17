@@ -263,7 +263,9 @@ describe('a chat that ends the session keeps its last frame', () => {
       lines.filter((line) => new RegExp(`^ {${String(GAP)}}ask mode · `, 'u').test(line)),
     ).toHaveLength(1);
     expect(
-      lines.filter((line) => /Enter queues the draft · Esc stops the turn/u.test(line)),
+      lines.filter((line) =>
+        /Enter queue · \[Ctrl\+C\] stop & arm exit · Esc stops the turn/u.test(line),
+      ),
     ).toHaveLength(1);
   });
 });

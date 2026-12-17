@@ -143,58 +143,124 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
     const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
     return host === 'hosted' ? mountHostedChat(variant) : mountStandaloneChat(variant);
   };
-  it('retains a selected file when an ordinary turn is stopped', async () => {
-    const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
-    let stop = (): void => undefined;
-    let finish = (): void => undefined;
-    const read = vi.fn(
-      () =>
-        new Promise<{ content: string; sizeBytes: number }>((resolve) => {
-          finish = () => resolve({ content: 'x', sizeBytes: 1 });
-        }),
-    );
-    const ports = {
-      onAbort: vi.fn(() => stop()),
-      mentionReader: {
-        list: () => Promise.resolve([{ type: 'file' as const, name: 'notes', path: 'notes' }]),
-        read,
-      },
-    };
-    const setup = {
-      standalone: ports,
-      hosted: { session: ports },
-      afterSubmit: (line: string) =>
-        line === 'work'
-          ? new Promise<void>((resolve) => {
-              stop = resolve;
-            })
-          : Promise.resolve(),
-    };
-    const m =
-      host === 'hosted'
-        ? await mountHostedChat(variant, setup)
-        : mountStandaloneChat(variant, setup);
+  it.each(['draft', 'queue'])(
+    'does not send the %s on a reported Enter repeat after Keep',
+    async (kind) => {
+      const m = await mount();
+      try {
+        await m.settle();
+        if (kind === 'draft') m.key('unsent');
+        else {
+          queueDraft(m.store, 'waiting', [], false);
+          m.store.updateQueue(pauseQueue);
+        }
+        await m.settle();
+        m.key('\x03');
+        await m.settle();
+        expect(m.text()).toContain(
+          kind === 'draft' ? 'Discard this draft?' : 'Discard 1 waiting message?',
+        );
+        m.key('\x1b[13;1:1u');
+        m.key('\x0e');
+        await m.settle();
+        expect(m.text()).not.toContain('Discard ');
+        m.key('\x1b[13;1:2u');
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        if (kind === 'queue') expect(m.store.getSnapshot().queue.items).toHaveLength(1);
+        else expect(m.text()).toContain('unsent');
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+  it('withdraws a measured decision as soon as the waiting messages change', async () => {
+    const m = await mount();
     try {
       await m.settle();
-      await m.typeLine('work');
-      m.key('@');
+      queueDraft(m.store, 'waiting', [], false);
+      m.store.updateQueue(pauseQueue);
       await m.settle();
-      m.key('\r');
-      await m.settle();
-      expect(read).toHaveBeenCalledOnce();
       m.key('\x03');
       await m.settle();
-      expect(ports.onAbort).toHaveBeenCalledOnce();
-      finish();
+      expect(m.text()).toContain('Discard 1 waiting message?');
+      queueDraft(m.store, 'later', [], false);
       await m.settle();
-      expect(m.text()).toContain('@notes');
-      expect(m.text()).toContain('Esc review draft');
+      expect(m.text()).not.toContain('Discard 1 waiting message?');
+      expect(m.store.getSnapshot().queue.items).toHaveLength(2);
     } finally {
-      stop();
-      finish();
       m.unmount();
     }
   });
+  it.each(['keep', 'history', 'search'])(
+    'binds a selected file to the stopped draft on %s',
+    async (choice) => {
+      const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+      let stop = (): void => undefined;
+      let finish = (): void => undefined;
+      const read = vi.fn(
+        () =>
+          new Promise<{ content: string; sizeBytes: number }>((resolve) => {
+            finish = () => resolve({ content: 'x', sizeBytes: 1 });
+          }),
+      );
+      const ports = {
+        onAbort: vi.fn(() => stop()),
+        mentionReader: {
+          list: () => Promise.resolve([{ type: 'file' as const, name: 'notes', path: 'notes' }]),
+          read,
+        },
+      };
+      const setup = {
+        standalone: ports,
+        hosted: { session: ports },
+        afterSubmit: (line: string) =>
+          line === 'work'
+            ? new Promise<void>((resolve) => {
+                stop = resolve;
+              })
+            : Promise.resolve(),
+      };
+      const m =
+        host === 'hosted'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      try {
+        await m.settle();
+        await m.typeLine('work');
+        m.key('@');
+        await m.settle();
+        m.key('\r');
+        await m.settle();
+        expect(read).toHaveBeenCalledOnce();
+        m.key('\x03');
+        await m.settle();
+        expect(ports.onAbort).toHaveBeenCalledOnce();
+        if (choice === 'history') m.key('\x1b[A');
+        if (choice === 'search') {
+          m.key('\x12');
+          await m.settle();
+          m.key('w');
+          await m.settle();
+          m.key('\r');
+        }
+        await m.settle();
+        if (choice !== 'keep') {
+          expect(m.text()).toContain('work');
+          m.key('\x01');
+          await m.settle();
+        }
+        finish();
+        await m.settle();
+        expect(m.text().includes('@notes')).toBe(choice === 'keep');
+        expect(m.text().includes('Esc review draft')).toBe(choice === 'keep');
+      } finally {
+        stop();
+        finish();
+        m.unmount();
+      }
+    },
+  );
 
   it('keeps the paused queue distinct from the editor through two measured decisions', async () => {
     const m = await mount();

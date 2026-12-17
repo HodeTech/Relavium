@@ -670,7 +670,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
           expect(m.text()).toContain('@README.md');
           expect(m.text()).toContain('2 messages waiting');
           expect(m.text()).toContain('Esc stop & continue');
-          expect(m.text()).toContain('[Ctrl+C] pause');
+          expect(m.text()).toContain('[Ctrl+C] stop, pause & arm');
           expect(m.text()).not.toMatch(/1\s+first follow-up/u);
         });
         m.key(stop);
@@ -1151,7 +1151,9 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       m.key('d');
       await vi.waitFor(() => {
         expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['keep this']);
-        expect(m.text()).toContain('Removed the waiting message · Esc stop & continue');
+        expect(m.text()).toContain(
+          'Message removed · [Ctrl+C] stop, pause & arm · Esc stop & continue',
+        );
       });
       m.key('dd');
       await m.settle();
@@ -1548,7 +1550,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
       [
         'interrupt',
         'Ctrl+C',
-        'stop the turn and pause waiting messages. When idle, review the draft or paused queue. Press twice when empty to leave',
+        'stop and pause waiting messages. Press again within two seconds to leave and lose unsent work. Forced exit also loses it. When idle, review the draft or queue, or press twice when empty to leave',
       ],
     ]);
   });

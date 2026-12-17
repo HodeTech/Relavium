@@ -1,6 +1,7 @@
 import {
   createDiscardReview,
   sameWork,
+  recoveryCounts,
   navigationAction,
   type DiscardReview,
   type UnsentWork,
@@ -158,6 +159,7 @@ import {
 } from './queue-host.js';
 import {
   isQueueReleasing,
+  type QueueState,
   pauseQueue,
   settleQueueHostWork,
   startQueueWork,
@@ -404,6 +406,7 @@ export interface HomeControllerState {
   readonly snapshot: HomeSnapshot;
   readonly pendingMessage: string;
   readonly pendingFiles?: number;
+  readonly startupRecovery?: ReturnType<typeof recoveryCounts> | undefined;
   readonly recovery?: boolean;
   readonly input: EditorState;
   readonly session: HomeChatSession | undefined;
@@ -1696,6 +1699,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const noticeRevision = state.noticeRevision + ('notice' in patch ? 1 : 0);
     const before = state;
     state = { ...state, ...patch, noticeRevision };
+    if (state.exitGuard === undefined) exitScope = undefined;
     if (!noteMarkers.edit(before.input, state.input)) invalidateNoteInput();
     if (state.input.text === '') {
       noteEvidenceIneligible = false;
@@ -2578,10 +2582,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     exitGuardLock.sync(); // a card that no longer asks holds no key
   };
 
-  const recover = (id: string): void => {
+  const recover = (old: HomeChatSession, retained: QueueState | undefined): void => {
+    const id = old.sessionId;
     const work = pendingWork();
-    if (work.editor.text || work.attachments.length || work.queue?.items.length)
-      recovered.set(id, { ...work, owner: {}, queue: work.queue && pauseQueue(work.queue) });
+    // sealToolPreviews clears the old store at teardown. Its empty queue
+    // is not an edit or an instruction to discard the held group.
+    const queue = old.store.isSealed() ? retained : work.queue;
+    if (work.editor.text || work.attachments.length || queue?.items.length)
+      recovered.set(id, { ...work, owner: {}, queue: queue && pauseQueue(queue) });
   };
   const returnFromChat = (): void => {
     closing = undefined;
@@ -2814,6 +2822,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             old.store.notice('Draft changed. Switch with an empty prompt.');
             return;
           }
+          const retained = old.store.getSnapshot().queue;
           const carried = carryPausedQueue(old.store, next.store);
           next.store.adoptReviewer(old.store);
           const retire = (): Promise<void> => {
@@ -2869,7 +2878,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               disposeCandidate(next);
               if (!exiting && state.session === old) {
                 if (tearingDown === old) {
-                  recover(oldId);
+                  recover(old, retained);
                   returnFromChat();
                   deps.announce?.(
                     target.refreshTools !== undefined
@@ -3609,6 +3618,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       discard.open('resume', readUnsent, () => openResume(selectedId, leaving, true), true)
     )
       return;
+    if (state.input.text.trim() === '/resume') {
+      submitEpoch += 1;
+      set({ input: emptyEditor() });
+    }
     const resume = deps.resumeChat;
     const recoverable =
       state.session === undefined && state.snapshot.recentSessions.length === 0
@@ -3734,10 +3747,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       exiting ||
       state.session !== old ||
       result.buildCurrent?.() === false ||
-      !sameWork(reviewed, pendingWork())
+      !sameWork(
+        reviewed,
+        old?.store.isSealed() ? { ...pendingWork(), queue: reviewed.queue } : pendingWork(),
+      )
     ) {
       if (!exiting && old !== undefined && state.session === old) {
-        recover(old.sessionId);
+        recover(old, reviewed.queue);
         returnFromChat();
         deps.announce?.('Could not switch chats. Resume the previous chat from Home.');
       }
@@ -3745,7 +3761,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     submitEpoch += 1;
-    const discarded = old === undefined ? 0 : discardQueuedDrafts(old.store);
+    const discarded = old?.store.isSealed()
+      ? (reviewed.queue?.items.length ?? 0)
+      : old === undefined
+        ? 0
+        : discardQueuedDrafts(old.store);
     cancelFired = false;
     history = EMPTY_HISTORY;
     // Resumed from the Home (no chat was open): its draft was not sent, so it waits for the chat's end (`endChat`), unless it looks like a key.
@@ -3934,8 +3954,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    */
   const runHomeWord = (word: HomeWord, withArguments: boolean): void => {
     if (!withArguments && word === homeWords.get('resume')) {
-      // The command itself is consumed. A cancelled picker keeps the old draft.
-      if (state.input.text.trim() === '/resume') set({ input: emptyEditor() });
+      // Keep the typed command and cursor intact until its discard review ends.
       word.open();
       return;
     }
@@ -4263,6 +4282,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       notice: undefined,
       pendingMessage: display,
       pendingFiles: consumed.length,
+      startupRecovery: recovered.size ? recoveryCounts([...recovered.values()]) : undefined,
       mode: 'loading',
       palette: undefined,
       search: undefined,
@@ -4345,6 +4365,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       ...parkedPatch(),
       notice: undefined,
       pendingFiles: 0,
+      startupRecovery: recovered.size ? recoveryCounts([...recovered.values()]) : undefined,
       pendingMessage: '', // there is no typed message to echo while it builds
       mode: 'loading',
       palette: undefined,
@@ -4863,6 +4884,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         const clean = draftText(step.text);
         if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput = true;
+        submitEpoch += 1;
         set({ palette: undefined, input: editorFromText(clean), notice: undefined });
         return;
       }
@@ -4888,6 +4910,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           const line = `/${open.state.query.trim()}`;
           if (active === undefined) {
             if (open.state.unmarkedBulk === true) reviewerBulkInput = true;
+            submitEpoch += 1;
             set({ input: editorFromText(line) });
             submit();
             return;
@@ -4958,6 +4981,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           markerStarts: [offset],
           ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
+        if (state.mode === 'home') disarmInterrupt();
         set({ input, attachments: list });
         if (!noteMarkers.add(state.input.text, offset, marker)) invalidateNoteInput();
         if (dropped > 0) {
@@ -5115,6 +5139,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (step.kind === 'close') {
       set({ search: undefined });
     } else if (step.kind === 'accept') {
+      submitEpoch += 1;
       history = resetHistoryNav(history); // the accepted entry is the live buffer, not a nav result (Down mustn't clobber it)
       invalidateNoteInput();
       set({
@@ -5173,6 +5198,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const recall =
       action.motion === 'up' ? historyPrev(history, state.input.text) : historyNext(history);
     if (recall !== null) {
+      submitEpoch += 1;
       history = recall.history;
       invalidateNoteInput();
       set({
@@ -5859,6 +5885,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       exampleIsShown(state.homePage === 'start', state.input.text)
     ) {
       invalidateNoteInput();
+      submitEpoch += 1;
       set({ input: editorFromText(EXAMPLE_PROMPT), notice: undefined });
       return;
     }
@@ -6031,6 +6058,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (pasted.length === 0 || !pasteEditable(path !== undefined)) return;
     if (lossy) invalidateNoteInput();
     else if (ineligible) noteEvidenceIneligible = true;
+    if (path !== undefined) submitEpoch += 1;
     if (path !== undefined && state.palette?.state.unmarkedBulk === true) reviewerBulkInput = true;
     // An append clears a stale notice, like a typed edit.
     history = resetHistoryNav(history); // a paste is a real edit ⇒ end history nav (parity with append/backspace/kill)

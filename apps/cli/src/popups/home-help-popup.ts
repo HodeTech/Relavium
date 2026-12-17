@@ -79,7 +79,7 @@ export function homeHelpLines(keys: HomeHelpPort['keys']): readonly string[] {
     ...keys.flatMap((key, index) =>
       labelled(labels[index] ?? '', keyWidth, scrubPopupText(key.verb)),
     ),
-    '',
+    'Forced exit loses unsent work.',
     HEADINGS.commands,
     ...groups.flatMap((group) => labelled(group.label, groupWidth, group.names.join('  '))),
   ];

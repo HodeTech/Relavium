@@ -195,7 +195,7 @@ export const CHAT_KEYS = {
   },
   interrupt: {
     keys: 'Ctrl+C',
-    verb: 'stop the turn and pause waiting messages. When idle, review the draft or paused queue. Press twice when empty to leave',
+    verb: 'stop and pause waiting messages. Press again within two seconds to leave and lose unsent work. Forced exit also loses it. When idle, review the draft or queue, or press twice when empty to leave',
     presses: [{ input: 'c', key: { ctrl: true } }],
   },
 } as const satisfies Readonly<Record<string, ChatKeyDefinition>>;

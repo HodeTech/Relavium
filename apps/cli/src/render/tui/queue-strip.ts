@@ -46,6 +46,7 @@ export function queueStripRows(
   columns: number,
   auto: boolean,
   removing = false,
+  actions?: string,
 ): readonly string[] {
   const messages =
     queue.opening === undefined ? queue.items : [...queue.opening.messages, ...queue.items];
@@ -75,6 +76,9 @@ export function queueStripRows(
         ? `${count} waiting`
         : `${count} waiting · ${status}`;
   let title = base;
+  // Claim space for the running queue controls without clipping the Auto disclosure.
+  const suffix = actions === undefined ? '' : ' · ' + actions;
+  const available = columns - displayWidth(suffix);
   if (auto) {
     const paused = queue.paused && !queue.continueAfterStop && preparing === 0;
     const candidates = paused
@@ -84,9 +88,12 @@ export function queueStripRows(
           `${compact} · auto unasked`,
           `${count} waiting · auto unasked`,
         ];
-    title = candidates.find((candidate) => displayWidth(candidate) <= columns) ?? 'auto unasked';
+    title =
+      candidates.find((candidate) => displayWidth(candidate) <= available) ??
+      candidates.find((candidate) => displayWidth(candidate) <= columns) ??
+      'auto unasked';
   }
-  const rows = [clipLine(title, columns)];
+  const rows = [clipLine(displayWidth(title) <= available ? title + suffix : title, columns)];
   const preview = (index: number): string => {
     const message = messages[index];
     return message === undefined ? '' : queuePreview(message, columns).text;

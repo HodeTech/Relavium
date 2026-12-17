@@ -239,6 +239,55 @@ const residue = (m: ChatMount) => ({
       : undefined,
 });
 
+it('retains the selected file when a read finishes behind the standalone model picker', async () => {
+  const setup = chatSetup();
+  let finish = (): void => undefined;
+  const read = vi.fn(
+    () =>
+      new Promise<{ content: string; sizeBytes: number }>((resolve) => {
+        finish = () => resolve({ content: 'x', sizeBytes: 1 });
+      }),
+  );
+  const m = mountStandaloneChat(variantOf('alt'), {
+    settings: setup.port,
+    seed: { model: GRADED, transcript: [] },
+    standalone: {
+      ...setup.standalone,
+      mentionReader: {
+        list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+        read,
+      },
+    },
+  });
+  try {
+    await m.settle();
+    m.key('@');
+    await m.settle();
+    m.key(KEYS.enter);
+    await m.settle();
+    expect(read).toHaveBeenCalledOnce();
+    m.skip(3000);
+    await openModels(m, async () => {
+      for (const ch of '/models') {
+        m.key(ch);
+        await m.settle();
+      }
+      await m.settle();
+      m.key(KEYS.enter);
+      await m.settle();
+    });
+    finish();
+    await m.settle();
+    expect(popupId(m)).toBe('models');
+    m.key('\x1b');
+    await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false));
+    await m.settle();
+    expect(m.text()).toContain('@notes');
+  } finally {
+    finish();
+    m.unmount();
+  }
+});
 describe.each(HOSTS)('/models in the %s host', (host) => {
   describe.each(RENDERERS)('%s', (renderer) => {
     const variant = variantOf(renderer);

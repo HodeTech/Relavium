@@ -778,6 +778,64 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     },
   );
 
+  it('retains the typed resume command and its cursor on Keep without counting it as a draft', async () => {
+    const active = chatSession('fixture');
+    const pickSession = vi.fn(() => Promise.resolve('sess-B'));
+    const { c } = await inChat({ pickSession }, active.session);
+    queueDraft(active.store, 'paused', [], true);
+    c.handlePaste('/resume');
+    c.handleKey('', { leftArrow: true });
+    const before = c.getSnapshot().input;
+    c.handleKey('', ENTER);
+    expect(c.discard.getSnapshot()?.question).toBe('Switch chats and discard 1 waiting message?');
+    c.handleKey('n', { ctrl: true });
+    expect(c.getSnapshot().input).toBe(before);
+    expect(pickSession).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'carries a reviewed queue across the real writer seal (replacement valid %s)',
+    async (valid) => {
+      const active = chatSession('fixture');
+      const fresh = chatSession('fixture', 'sess-B');
+      let current = true;
+      let now = 0;
+      const { c, typeLine } = await inChat(
+        {
+          now: () => now,
+          pickSession: () => Promise.resolve('sess-B'),
+          resumeChat: () => Promise.resolve({ ...fresh.session, buildCurrent: () => current }),
+        },
+        {
+          ...active.session,
+          teardown: () => {
+            active.store.sealToolPreviews();
+            current = valid;
+            return Promise.resolve();
+          },
+        },
+      );
+      queueDraft(active.store, 'paused', [], true);
+      typeLine('/resume');
+      const frame = c.discard.getSnapshot();
+      if (!frame) throw new Error('missing review');
+      c.discard.shown(frame, () => true);
+      now = 3000;
+      c.handleKey('y', { ctrl: true });
+      await flush();
+      expect(active.store.getSnapshot().queue.items).toHaveLength(0);
+      if (valid) {
+        expect(c.getSnapshot().session?.sessionId).toBe('sess-B');
+        expect(fresh.store.getSnapshot().queue.items).toHaveLength(0);
+      } else {
+        expect(c.getSnapshot().mode).toBe('home');
+        expect(c.getSnapshot().recovery).toBe(true);
+        typeLine('next chat');
+        expect(c.getSnapshot().startupRecovery).toEqual({ drafts: 0, messages: 1, files: 0 });
+      }
+    },
+  );
+
   it.each(['writer-timeout', 'persistence-failure', 'interrupt'])(
     'recovers the paused queue after a failed switch (%s)',
     async (failure) => {
@@ -793,6 +851,10 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       };
       expect(queueDraft(active.store, 'Review @report.txt', [attachment], true)).toBe(true);
       const pending = active.store.getSnapshot().queue.items;
+      active.teardown.mockImplementation(() => {
+        active.store.sealToolPreviews();
+        return Promise.resolve();
+      });
       const timeout = failure === 'writer-timeout';
       if (timeout) active.teardown.mockReturnValue(new Promise<void>(() => {}));
       const started = vi.fn();

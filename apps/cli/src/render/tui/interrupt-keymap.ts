@@ -1,3 +1,5 @@
+import type { ChordKey } from './chord-guard.js';
+
 /**
  * The one interrupt keymap ([ADR-0115](../../../../../docs/decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md) §1):
  * what the FIRST `Ctrl+C` does in each state, whether it arms an exit, and that a SECOND `Ctrl+C` inside the arming window ends
@@ -22,7 +24,7 @@ export const INTERRUPT_ARM_WINDOW_MS = 2000;
  * - `prompt` — nothing is running; `hasText` says whether the composer holds a draft.
  * - `overlay` — a details view, palette, picker, `@` mention, reverse search or a confirmation card is open.
  * - `home` — the Home with no chat on screen; `loading` is true while the first message's chat is being built (nothing is loaded
- *   yet and nothing can be lost), false for the loaded Home.
+ *   yet, but the first message and recovered work can be lost), false for the loaded Home.
  *
  * The Home's run view is not a context here: it has its own rows ({@link pressRunViewInterrupt}), because its second press cancels a
  * run and never ends a session.
@@ -194,6 +196,21 @@ export function decideExit(leg: HostedLegState): ExitDecision {
   return leg === 'none' ? 'exit' : 'ask';
 }
 
+/** Only a fresh, unmodified affirmative can commit an irreversible exit.
+ * Type-only import avoids an interrupt / chord guard initialization cycle. */
+export function freshAffirmative(input: string, key: ChordKey): boolean {
+  return (
+    input === 'y' &&
+    key.ctrl === true &&
+    !key.meta &&
+    !key.shift &&
+    !key.super &&
+    !key.hyper &&
+    key.eventType !== 'repeat' &&
+    key.eventType !== 'release'
+  );
+}
+
 /** What a key means at the exit-guard card. */
 export type ExitGuardAnswer =
   /** `Ctrl+Y`: cancel the run and leave. */
@@ -207,15 +224,12 @@ export type ExitGuardAnswer =
  * The card's keys. The chord is the one the Home's other cards use (a Ctrl letter, the letter being the whole input, `meta` unset),
  * written out here because `chord-guard.ts` imports this module through the review model, so it cannot be imported back.
  */
-export function pressExitGuardKey(
-  input: string,
-  key: { readonly ctrl?: boolean; readonly meta?: boolean; readonly escape?: boolean },
-): ExitGuardAnswer {
+export function pressExitGuardKey(input: string, key: ChordKey): ExitGuardAnswer {
   if (key.escape === true) return 'stay';
   if (isInterruptKey(input, key)) return 'stay';
   if (key.ctrl !== true || key.meta === true) return 'ignore';
   if (input === 'n') return 'stay';
-  if (input === 'y') return 'confirm';
+  if (freshAffirmative(input, key)) return 'confirm';
   return 'ignore';
 }
 

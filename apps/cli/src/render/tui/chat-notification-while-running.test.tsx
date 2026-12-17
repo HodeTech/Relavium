@@ -93,15 +93,15 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
       const m = await mountIn(host, renderer);
       try {
         m.store.apply(turnStarted);
-        await m.until(() => hintRow(m).startsWith('Enter queues the draft'));
+        await m.until(() => hintRow(m).startsWith('Enter queue'));
         expect(hintRow(m), 'the running hint is the hint row before the notification').toMatch(
-          /^Enter queues the draft · Esc stops the turn$/u,
+          /^Enter queue · \[Ctrl\+C\] stop & arm exit · Esc stops the turn$/u,
         );
         expect(lastRow(m), 'the hint row starts at the content column').toMatch(/^ {8}Enter/u);
         m.notifications.notify(MODE_CHANGE_RUNNING_NOTICE, undefined, 'mode');
         const shown = await m.until(() => hintRow(m).includes('Mode changes apply between turns'));
         expect(shown, m.text()).toBe(true);
-        expect(hintRow(m)).toBe(MODE_CHANGE_RUNNING_NOTICE);
+        expect(hintRow(m)).toContain('[Ctrl+C] stop & arm · Esc stop');
         expect(
           m.notifications.getSnapshot().held,
           'the channel is not held by a turn that is running',
@@ -205,7 +205,9 @@ describe.each(HOSTS)(
           m.store.apply(turnStarted);
           await m.until(() => hintRow(m).startsWith('[Ctrl+C]'));
           m.key(SHIFT_TAB);
-          const shown = await m.until(() => hintRow(m) === MODE_CHANGE_RUNNING_NOTICE);
+          const shown = await m.until(() =>
+            hintRow(m).includes('Mode changes apply between turns'),
+          );
           expect(shown, m.text()).toBe(true);
           expect(m.store.getSnapshot().mode, 'record-first: the mode did not change').toBe('ask');
           m.store.apply(turnCompleted);

@@ -5,12 +5,12 @@ import {
   type ChordHistory,
   type ChordKey,
 } from './chord-guard.js';
-import { isInterruptKey } from './interrupt-keymap.js';
+import { freshAffirmative, isInterruptKey } from './interrupt-keymap.js';
 import { createChordCardGuard } from './native-prompt-guards.js';
 import type { ApprovalGuard } from './tool-review-model.js';
 import type { QueueState } from './type-ahead-queue.js';
 import type { EditorState } from './chat-input.js';
-import type { PendingAttachment } from './attachments.js';
+import { createPickEnterLock, type PendingAttachment } from './attachments.js';
 
 export type DiscardAction = 'draft' | 'queue' | 'exit' | 'cancel' | 'clear' | 'resume';
 export interface UnsentWork {
@@ -44,6 +44,19 @@ export function navigationAction(line: string): DiscardAction | undefined {
   }
 }
 
+export function recoveryCounts(groups: readonly UnsentWork[]) {
+  const drafts = groups.filter((group) => group.editor.text.length > 0).length;
+  const messages = groups.reduce((n, group) => n + (group.queue?.items.length ?? 0), 0);
+  const files = groups.reduce(
+    (n, group) =>
+      n +
+      group.attachments.length +
+      (group.queue?.items.reduce((m, item) => m + item.attachments.length, 0) ?? 0),
+    0,
+  );
+  return { drafts, messages, files };
+}
+
 function describe(
   action: DiscardAction,
   work: UnsentWork,
@@ -53,7 +66,11 @@ function describe(
   const waiting = queue?.items.length ?? 0;
   const losses: string[] = [];
   if (action !== 'queue') {
-    if (editor.text.length > 0 && navigationAction(editor.text) !== action)
+    if (
+      editor.text.length > 0 &&
+      navigationAction(editor.text) !== action &&
+      !(action === 'resume' && editor.text.trim() === '/resume')
+    )
       losses.push('this draft');
     if (attachments.length > 0) losses.push(count(attachments.length, 'attachment'));
   }
@@ -63,16 +80,7 @@ function describe(
     if (linked > 0) losses.push(count(linked, 'queued attachment'));
   }
   if (action === 'exit' && work.recovery?.length) {
-    const groups = work.recovery;
-    const drafts = groups.filter((group) => group.editor.text.length > 0).length;
-    const messages = groups.reduce((n, group) => n + (group.queue?.items.length ?? 0), 0);
-    const files = groups.reduce(
-      (n, group) =>
-        n +
-        group.attachments.length +
-        (group.queue?.items.reduce((m, item) => m + item.attachments.length, 0) ?? 0),
-      0,
-    );
+    const { drafts, messages, files } = recoveryCounts(work.recovery);
     if (drafts) losses.push(count(drafts, 'saved draft'));
     if (messages) losses.push(count(messages, 'paused message'));
     if (files) losses.push(count(files, 'saved attachment'));
@@ -126,6 +134,8 @@ export function createDiscardReview(options: {
   const now = options.now ?? (() => performance.now());
   const chord = createChordGuard({ history: options.history, now, guard: options.guard });
   const guard = createChordCardGuard({ now, chord });
+  const heldEnter = createPickEnterLock();
+  let reportedEnter = false;
   const listeners = new Set<() => void>();
   let pending:
     | { frame: DiscardPrompt; valid: () => boolean; commit: () => void; visible?: () => boolean }
@@ -174,6 +184,12 @@ export function createDiscardReview(options: {
       if (!work) return true;
       const frame = describe(action, work, home);
       if (!frame) return false;
+      // Navigation can open on Enter. Its repeats still belong to this
+      // sheet after dismissal, including when resize invalidates the frame.
+      if (action !== 'draft' && action !== 'queue') {
+        heldEnter.chosen(now());
+        reportedEnter = true;
+      }
       pending = { frame, valid: () => sameWork(work, read()), commit };
       chord.begin();
       guard.open(true);
@@ -187,13 +203,29 @@ export function createDiscardReview(options: {
     },
     input(input: string, key: ChordKey) {
       const decision = pending;
-      if (!decision) return false;
+      if (!decision) {
+        if (
+          key.return &&
+          ((key.eventType === 'repeat' && reportedEnter) ||
+            (key.eventType === undefined && heldEnter.holds(now())))
+        ) {
+          chord.foreign(chord.stamp());
+          return true;
+        }
+        if (key.return && key.eventType === 'press') reportedEnter = false;
+        heldEnter.typed();
+        return false;
+      }
+      if (key.return) {
+        heldEnter.chosen(now());
+        reportedEnter = true;
+      }
       const stamp = chord.stamp();
       const answer = reduceChordKey(input, key);
       if (!decision.valid() || key.escape || isInterruptKey(input, key) || answer === 'deny') {
         chord.foreign(stamp);
         keep();
-      } else if (answer === 'allow' && !key.shift && !key.hyper && !key.super) {
+      } else if (answer === 'allow' && freshAffirmative(input, key)) {
         if (guard.decide(stamp, answer, decision.visible?.() === true) === 'allow') {
           keep();
           if (decision.valid()) decision.commit();
@@ -203,7 +235,10 @@ export function createDiscardReview(options: {
       return true;
     },
     paste() {
-      if (!pending) return false;
+      if (!pending) {
+        heldEnter.typed();
+        return false;
+      }
       chord.foreign(chord.stamp());
       check();
       return true;

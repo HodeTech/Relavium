@@ -581,6 +581,14 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   );
   // Only the open/closed bit crosses into the root; normal streaming frames stay in ChatRegion.
   const reviewStore = state.mode === 'chat' ? state.session?.store : undefined;
+  // Queue changes normally stay inside ChatRegion. A visible decision
+  // needs immediate invalidation even if no other key arrives.
+  useEffect(() => {
+    if (!discardPrompt || !reviewStore) return;
+    const unbind = reviewStore.subscribe(controller.discard.check);
+    controller.discard.check();
+    return unbind;
+  }, [controller, discardPrompt, reviewStore]);
   const detailsOpen = useSyncExternalStore(
     reviewStore?.subscribe ?? noPopupSubscribe,
     () => reviewStore?.getSnapshot().review?.kind === 'details',
@@ -1550,6 +1558,11 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             // there, are explained by the one line that says what to do about it.
             <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
               {tooSmallMessage(size.cols, size.rows)}
+            </Text>
+          )}
+          {state.startupRecovery && (
+            <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+              {`Exit loses recovery · drafts ${state.startupRecovery.drafts} · waiting ${state.startupRecovery.messages} · attachments ${state.startupRecovery.files}`}
             </Text>
           )}
           {state.exitGuard === undefined ? (

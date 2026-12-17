@@ -19,7 +19,8 @@ describe('the page', () => {
     const lines = homeHelpLines(KEYS);
     expect(lines[0]).toBe('Keys');
     expect(lines.join('\n')).toMatch(/Enter\s+start a chat with what you typed/u);
-    expect(lines.join('\n')).toMatch(/Ctrl\+C\s+twice to exit/u);
+    expect(lines.join('\n')).toMatch(/Ctrl\+C\s+review work/u);
+    expect(lines).toContain('Forced exit loses unsent work.');
     const commands = lines.slice(lines.findIndex((line) => line.startsWith('Commands')) + 1);
     const setup = commands.findIndex((line) => /^ {2}Set up/u.test(line));
     expect(setup).toBeGreaterThan(0);

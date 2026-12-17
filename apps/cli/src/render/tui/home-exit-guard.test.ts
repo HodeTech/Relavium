@@ -178,6 +178,68 @@ function mount(
   return { controller, run, clock, log, onExit, pass, settingsRequests };
 }
 
+it('keeps a held legacy Enter out of the landing after Keep', async () => {
+  const startChat = vi.fn(() => new Promise<HomeChatSession>(() => {}));
+  const { controller: c, pass } = mount(RUNNING, { startChat });
+  c.handlePaste('typed');
+  ctrl(c, 'c');
+  expect(c.discard.getSnapshot()).toBeDefined();
+  c.handleKey('', ENTER);
+  ctrl(c, 'n');
+  c.handleKey('', ENTER);
+  expect(startChat).not.toHaveBeenCalled();
+  pass(3000);
+  c.handleKey('', ENTER);
+  await flush();
+  expect(startChat).toHaveBeenCalledOnce();
+});
+
+it('requires a fresh second affirmative when a reviewed exit would also stop a run', async () => {
+  let finish = (): void => undefined;
+  const {
+    controller: c,
+    pass,
+    run,
+  } = mount(RUNNING, {
+    mentionReader: {
+      list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+      read: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ content: 'x', sizeBytes: 1 });
+        }),
+    },
+  });
+  c.handleKey('@', {});
+  await flush();
+  c.handleKey('', ENTER);
+  type(c, '/exit');
+  finish();
+  await flush();
+  expect(c.getSnapshot().attachments).toHaveLength(1);
+  pass(3000);
+  c.handleKey('', ENTER);
+  const frame = c.discard.getSnapshot();
+  if (!frame) throw new Error('Expected a draft decision');
+  c.discard.shown(frame, () => true);
+  pass(3000);
+  ctrl(c, 'y');
+  expect(c.getSnapshot().exitGuard).toBe('confirm');
+  for (const key of [
+    { eventType: 'repeat' as const },
+    { eventType: 'release' as const },
+    { shift: true },
+    { super: true },
+    { hyper: true },
+  ]) {
+    pass(3000);
+    c.handleKey('y', { ctrl: true, ...key });
+    expect(run.host.cancel).not.toHaveBeenCalled();
+  }
+  pass(3000);
+  c.handleKey('y', { ctrl: true, eventType: 'press' });
+  expect(run.host.cancel).toHaveBeenCalledOnce();
+});
+
 it('a late selection invalidates the separate workflow exit decision', async () => {
   let finish = (): void => undefined;
   const {

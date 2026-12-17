@@ -67,6 +67,7 @@ import {
   emptyEditor,
   insertAtCursor,
   pasteIsEditable,
+  MODE_CHANGE_RUNNING_NOTICE,
   reduceChatKey,
   type EditorState,
 } from './chat-input.js';
@@ -699,7 +700,13 @@ export function idleHint(
 export function runningHint(interruptArmed: boolean, host: ChatHost = 'standalone-chat'): string {
   return interruptArmed
     ? legend([], leavesAgain(host))
-    : legend([{ keys: 'Enter', verb: 'queues the draft' }], STOP_THE_TURN);
+    : legend(
+        [
+          { keys: 'Enter', verb: 'queue' },
+          { keys: 'Ctrl+C', verb: 'stop & arm exit' },
+        ],
+        STOP_THE_TURN,
+      );
 }
 
 /** What is in flight behind a chat, as the host knows it. */
@@ -1021,8 +1028,8 @@ function hintFor(props: PromptBlockProps): string {
     const destination = props.host === 'home-chat' ? 'Home' : 'end';
     return legend([], exitKey.leave(`${destination} · drop ${props.queueCount} queued`, 'Ctrl+C'));
   }
-  if (props.notification !== undefined && !(props.running && hasQueue)) return props.notification;
-  if (props.running && !hasQueue) return runningHint(false, props.host);
+  if (props.notification !== undefined && !props.running) return props.notification;
+  if (props.running && !hasQueue && !props.notification) return runningHint(false, props.host);
   const empty = props.editor.text === '' && props.attachments.length === 0;
   if (!props.running && props.state.sessionTurnCap !== undefined) {
     const cap = { text: `Turn limit ${props.state.sessionTurnCap} reached` };
@@ -1049,23 +1056,33 @@ function hintFor(props: PromptBlockProps): string {
         : props.queuePaused
           ? exitKey.close('Ctrl+C', 'review queue')
           : leavesTwice(props.host);
+    const stop = { keys: 'Ctrl+C', verb: hasQueue ? 'stop, pause & arm' : 'stop & arm exit' };
     if (props.notification !== undefined) {
-      const exitHint = legend([], exit);
+      // Keep both live controls visible even when a transient message
+      // occupies the hint. The mode notice normally carries its own Esc.
+      const shortExit = hasQueue ? exit : exitKey.close('Esc', 'stop');
+      const compact = hasQueue ? stop : { keys: 'Ctrl+C', verb: 'stop & arm' };
+      const exitHint = legend([compact], shortExit);
       const space = props.grid.text - displayWidth(exitHint) - displayWidth(LEGEND_SEPARATOR);
+      const notice =
+        props.notification === MODE_CHANGE_RUNNING_NOTICE
+          ? 'Mode changes apply between turns'
+          : props.notification === QUEUE_REMOVED_NOTICE
+            ? 'Message removed'
+            : props.notification;
       return space > 0
-        ? legend([{ text: clipLine(inertLegendText(props.notification), space) }], exit)
+        ? legend([{ text: clipLine(inertLegendText(notice), space) }, compact], shortExit)
         : exitHint;
     }
     const required = [
       { keys: 'Enter', verb: props.running ? 'queue' : empty ? 'send waiting' : 'send draft' },
+      ...(props.running ? [stop] : []),
     ];
     if (displayWidth(legend(required, exit)) > props.grid.text) return legend([], exit);
     const optional: OptionalItem[] =
       empty && props.canTakeBack ? [{ item: { keys: '↑', verb: 'take back' }, priority: 1 }] : [];
-    if (props.queueActions)
+    if (props.queueActions && !props.running)
       optional.unshift({ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 2 });
-    if (props.queueContinuesOnStop)
-      optional.push({ item: { keys: 'Ctrl+C', verb: 'pause' }, priority: 3 });
     return legend(fitLegend(required, optional, exit, props.grid.text, displayWidth), exit);
   }
   return idleHint(props.interruptArmed, empty, props.host, props.grid.text);
@@ -1296,9 +1313,20 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
             chromeGrid.content,
             queueCanRunUnasked,
             queueControls?.kind === 'remove',
+            running && queueActions && queueControls === undefined
+              ? keyHint([{ keys: QUEUE_KEYS, verb: 'Queue' }])
+              : undefined,
           )
         : [],
-    [queueShown, queue, chromeGrid.content, queueCanRunUnasked, queueControls],
+    [
+      queueShown,
+      queue,
+      chromeGrid.content,
+      queueCanRunUnasked,
+      queueControls,
+      running,
+      queueActions,
+    ],
   );
   const baseEditorRows = chatEditorRows(props.viewport?.rows, props.terminalRows);
   // The agents dock and the queue strip are both part of the prompt block's budget: a long draft yields rows to
@@ -2403,6 +2431,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // read captures it at accept time and DROPS its inject if a submit has since happened — so a slow read that
   // resolves after Enter can never splice the file into the (now-empty) buffer meant for the NEXT message.
   const submitGenRef = useRef(0);
+  useEffect(
+    () => () => {
+      submitGenRef.current += 1;
+    },
+    [],
+  );
   const deliveryStop = useRef(0);
   // A `!`-shell command in flight (2.5.D step 5). `runUserCommand` makes the session busy (`#status: 'running'`)
   // but emits NO session event, so the store's `state.status` stays idle — WITHOUT this flag a plain message typed
@@ -2500,10 +2534,18 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!acceptsInput()) return;
     const reader = props.mentionReader;
     if (reader === undefined) return;
-    const gen = submitGenRef.current; // capture: a submit since accept ⇒ the buffer moved on (drop the marker/attachment)
+    // A picker temporarily owns input without replacing the draft that
+    // requested the read. Only the same live draft can receive its result.
+    const gen = submitGenRef.current;
+    const currentDraft = () =>
+      props.inputEnabled?.() !== false &&
+      !closing.current &&
+      !props.store.isSealed() &&
+      storeRef.current === props.store &&
+      submitGenRef.current === gen;
     void reader.read(path).then(
       ({ content, sizeBytes, canonicalTouch }) => {
-        if (!acceptsInput() || submitGenRef.current !== gen) return; // a sealed mount cannot publish late input
+        if (!currentDraft()) return;
         const offset = editorRef.current.cursor;
         const marker = mentionMarker(path);
         applyEditor((current) => {
@@ -2523,7 +2565,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         if (warn !== undefined) props.store.note(warn);
       },
       () => {
-        if (!acceptsInput() || submitGenRef.current !== gen) return;
+        if (!currentDraft()) return;
         props.store.note('@ mention could not read that file (refused, binary, or too large)');
       },
     );
@@ -2895,6 +2937,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (path !== undefined) {
       if (paletteRef.current?.state.unmarkedBulk === true) reviewerBulkInput.current = true;
       applyPalette(undefined);
+      submitGenRef.current += 1;
       applyEditor(() => editorFromText(path));
       return;
     }
@@ -3189,14 +3232,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     apply: applyScroll,
   });
   const readChatKey = (char: string, key: Key): void => {
-    if (closing.current) return;
-    if (discard.getSnapshot()) {
-      if (char === '\x1a' || (key.ctrl && !key.meta && char.toLowerCase() === 'z')) discard.keep();
-      else {
-        discard.input(char, key);
-        return;
-      }
+    if (closing.current) {
+      props.store.noteForeignInput(char, key);
+      return;
     }
+    if (char === '\x1a' || (key.ctrl && !key.meta && char.toLowerCase() === 'z')) discard.keep();
+    else if (discard.input(char, key)) return;
     if (!plainTypedSpace(char, key) || overlayOwnsKeyboard(liveOverlays())) doubleSpace.reset();
     if (popupReads()) {
       routePopupKey(char, key);
@@ -3359,6 +3400,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         return;
       }
       if (step.kind === 'accept') {
+        submitGenRef.current += 1;
         applySearch(undefined);
         applyEditor(() => {
           // The accepted entry becomes the live buffer, NOT a history-nav result — reset nav (idempotent) so a
@@ -3383,6 +3425,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput.current = true;
         applyPalette(undefined);
+        submitGenRef.current += 1;
         applyEditor(() => editorFromText(clean));
         return;
       }
@@ -3591,6 +3634,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
               ? historyPrev(historyRef.current, current.text)
               : historyNext(historyRef.current);
           if (recall === null) return current;
+          submitGenRef.current += 1;
           historyRef.current = recall.history;
           invalidateNoteInput();
           applyAttachments(attachmentsRef.current.filter((item) => item.kind === 'command'));
