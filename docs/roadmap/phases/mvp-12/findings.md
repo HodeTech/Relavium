@@ -27,6 +27,16 @@ This register connects a reported observation to a work item and an observable o
 | Whole-run repetition risks charges and ambiguous outcomes. | CLI session and spending · 3I.3 · Q23–24 |
 | The final narrative disagreed with the run history. | CLI and authoring · 3I.4 · Q24–25 |
 
+### Planning review · 2026-12-17
+
+Two independent reviews of `f333c1f58` identified gaps in the planner's
+authority, unknown charges versus uncertain execution, per-occurrence
+model binding, node questions, result reuse and fixture isolation.
+[3H](worker-choice.md#bind-a-choice-to-a-plan-entry),
+[3I](dynamic-workflows.md#keep-planning-inside-the-authorized-run),
+[4D](recovery.md#workflow-handoff) and [Q20–25](verification.md#repeatable-integration-journeys)
+address these in the plan. Runtime evidence remains open.
+
 ## Readiness review · 2026-12-16
 
 Compared the December 14 plan with `development` at `27e098343`, the

@@ -4,7 +4,7 @@
 
 The interactive root must be able to answer “which models can do this job
 right now?” before it creates a specialist **or** an agent node. Supply
-the same chooser when authoring a workflow for later use, previewing a
+the same chooser for interactive project authoring, previewing a
 plan, dispatching a new task or proposing a replacement. The CLI and
 the model see projections of the same decision. Only the operator sees
 private configuration. A local check cannot promise provider availability.
@@ -150,6 +150,28 @@ Never export references, recipient permissions or account bindings.
 - When withdrawing, cancel outstanding work where possible. Keep slots
   until settlement. Preserve usage and uncertain delivery. Do not deliver
   results to a changed or ineligible parent. Keep safe summaries readable.
+
+### Bind a choice to a plan entry
+
+Follow [ADR-0210](../../../decisions/0210-bind-each-plan-entry-to-its-selected-deployment.md)
+per occurrence. Keep an immutable host binding outside portable YAML for
+each run, revision, owning task or agent, primary or ordered fallback
+position and expected provider/model pair. A retry has its own admission.
+Reordering, overriding or changing the plan invalidates affected bindings.
+Rebind unchanged entries to a new revision only after proving equivalence
+and rechecking authorization. Never resolve siblings through a shared
+pair-only cache. No new fallback chain from model input.
+
+For generated YAML, resolve each catalog reference uniquely. A node's
+model override keeps the agent's provider. Use separate inline agent
+definitions for distinct providers or agent-level efforts. Refuse a
+fixed snapshot when a required distinction, such as two local accounts
+for one pair, cannot be expressed safely. Recheck at review, publication
+and confirmed launch. Keep [isolated preparation](../../../decisions/0209-chat-drafting-can-use-a-qualified-catalog-connection.md)
+tool-free and its private drafts on their selected model. In that path
+use host preflight only. An interactive root can compare eligible choices
+for a project definition. Never inject its chooser into a private drafting
+request or treat an account choice as portable.
 
 ## Exit proof
 

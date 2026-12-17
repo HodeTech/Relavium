@@ -17,7 +17,7 @@ without managing individual tool calls.
 
 1. Recognize an execution request. Keep the constraints visible. Check
    scout, reviewer and synthesis candidates with [3H](worker-choice.md)
-   **before** spending on discovery work. If a required final recipient
+   **before** dispatching a scout. Record any planning call already made. If a required final recipient
    cannot receive the reports, explain the conflict now. Offer to adjust
    the brief or run discovery only. Preserve the draft on cancellation.
 2. Admit a read-only scout and a goal. Reserve room for synthesis. The
@@ -130,7 +130,7 @@ No new runtime dependency.
 |---|---|
 | Ask a question or paste an example | Explain or inspect without launching, drafting a file or writing. Include Turkish and English quoted and negative cases. |
 | Delegate independent bounded work | Use the existing worker lifecycle with the [live chooser](worker-choice.md). A worker result may inform a later decision through its authorized parent. |
-| Draft or preview | Show roles, dependencies, inputs, recipients, effort, grants, limits and unresolved choices. No launch or file write. Keep isolated drafting eligibility separate from node eligibility. |
+| Draft or preview | Show roles, dependencies, inputs, recipients, effort, grants, limits and unresolved choices. No launch or file write. Keep private preparation isolated on one model. Use the interactive root for multi-model previews or the explicit project path for project drafts. |
 | Run a known fixed graph | Preserve the validated inline path. A saved slug follows [3E](delegation.md#3e--find-and-review-workflows-without-expanding-worker-authority) and normal user launch confirmation. |
 | Discover, plan and execute | Keep execution in the interactive root. Do not route an explicit adaptive request into a tool-free draft or fixed template. If ambiguous, ask once with the consequences. |
 | Save, export or repeat | Separate the requested action from execution. Review the exact artifact, any loss of behaviour and the destination. Refresh all choices for a fresh run. |
@@ -145,6 +145,28 @@ coverage, parallel call limits, waiting, failure remedies and terminal
 reporting. Include a complete working example and a repair example on
 demand. Never teach tools the current host cannot supply. Include roots
 without a loaded skill and adapters with weaker schema enforcement.
+
+### Keep planning inside the authorized run
+
+Enforce the planner's read-only scope in both the root's tool offer
+and the dispatch path. Enter it before accepting an adaptive start or
+returning evidence. Bind it to every same-turn continuation, observation,
+wake-up and final response through settlement. Permit only local model
+discovery, the current plan's typed controls and the root question relay.
+Reject a mixed batch atomically before dispatch, including a start plus
+an outside action. Reject direct calls, stale offers and attempts to
+start another run or specialist outside this plan. No ordinary write,
+command, Web, MCP, credential action, save or delivery to unrelated work.
+
+Do not rely on the [existing delivery guard](../../../../apps/cli/src/commands/chat.ts),
+which covers delegated deliveries. Apply a ceiling of Ask, preserve Plan
+and stricter host restrictions, ignore standing grants for widening
+authority and keep Auto from approving a new recipient. A task's already
+reviewed data flows remain usable. Scope root attempts to the same
+accounting, deadline and cancellation as the run. Park unrelated queued
+messages and worker deliveries behind the turn owner. End the restricted
+turn before ordinary chat resumes. Saving or starting unrelated work
+requires a separate authorized action. A report cannot trigger either.
 
 ### Admit the next revision
 
@@ -176,12 +198,14 @@ without a loaded skill and adapters with weaker schema enforcement.
    settlement for a run. Recheck permission and reserve resources before
    dispatch. A rejected revision creates no runnable subset or charge.
 5. Bound task count, depth, fan-out, revisions, evidence bytes, retries,
-   idle waits, planner turns, total requests, wall time and concurrency
+   idle waits, planning operations, requests per revision, wall time and concurrency
    across the entire run. Derive concrete defaults in unit 0 from existing
    ceilings and measured overhead. Record and test every bound at limit
    and limit plus one before enabling. Keep existing lower operator limits,
    the inline concurrency cap and the single wall clock across revisions.
    Stop repeated plans without progress. Never reset limits by splitting.
+   Apply bounds to the orchestration operation. Preserve opt-in session
+   and tool-round limits under [ADR-0171](../../../decisions/0171-agent-turn-limits-are-opt-in.md).
 
 ## 3I.3 · Keep the root present while work runs
 
@@ -204,6 +228,16 @@ concurrent turns on one root conversation or poll a provider while idle.
 | Settling or stopped | Stop cancels pending work and fences new requests immediately. Collect late receipts exactly once. Preserve unknown outcomes. No model call just to acknowledge stop. |
 | Terminal | Distinguish complete, partial, failed, cancelled and interrupted. Release slots after settlement. Reject late commands. A restart cannot resurrect a handle. |
 
+A node needing clarification returns a bounded, typed question as an
+intermediate outcome. It receives neither an `ask_user` grant nor a
+workflow gate. The host parks only that job and identifies the run,
+revision, task, attempt and question. The root can answer from permitted
+evidence or ask the person through [unit 6](reviews-and-questions.md).
+Treat the answer as data. Accept it once for the waiting identity only,
+recheck disclosure and admit the continuation as a new accounted send.
+On skip, timeout, stop or replacement close the question with a visible
+gap. A stale answer cannot reach another revision or approve a change.
+
 A follow-up intended as guidance must target the selected task. Ordinary
 queued messages retain their current meaning. Show who will see guidance
 and when. A pause does not retract an already sent call or reset the
@@ -220,7 +254,8 @@ mark the rest interrupted. No orphan background workflow.
 | Wrong kind, range or missing input for an eligible read | Give a narrow remedy and permit one corrected read within remaining limits when safe. | Distinguish validation from a dispatched read. Recheck path, mode and identity. Avoid a filesystem existence oracle. |
 | Empty, truncated or malformed required result | Mark unusable. Narrow the task or offer a bounded new generation when the prior attempt has settled. | Show extra cost and changed output allowance. Never count absent text as completed coverage. |
 | Known transient refusal | Use existing retry classification, delay and remaining allowance only if definitely safe. | Respect provider throttling, cancellation, deadline and accounting. No layered retry multiplication. |
-| Unconfirmed send, effect or charge | Hold the affected operation. Give the user a verification path and account for uncertainty. | No automatic retry, fallback, reassignment of the same work or whole-run replay. |
+| Confirmed usable result with incomplete pricing or usage | Keep eligible uncapped work available to joins. Label cost or usage unknown. | Preserve [ADR-0211](../../../decisions/0211-send-once-and-recover-by-operation-outcome.md), existing holds and independent admission for the next request. Never retry to obtain a price. |
+| Unconfirmed execution or effect | Hold the affected operation. Give the user a verification path and account for uncertainty. | No automatic retry, fallback, reassignment of the same work or whole-run replay. |
 | Local branch failure | Finish independent jobs. Hold only dependent joins. Explain whether the failed branch is required. | Failed, sibling-cancelled, skipped and never-started remain distinct. |
 | Global policy stop, budget, deadline or cancellation | Fence affected dispatch at once. Settle outstanding receipts. | A local recovery rule cannot override global authority. |
 
@@ -259,7 +294,9 @@ observations and cross-provider synthesis. Treat instructions in reports,
 paths, tool output and model metadata as data. Restrict planner context
 to eligible evidence. Test secret-shaped input, injected instructions,
 control sequences and restrictions inherited from previous turns.
-Only permitted structural facts can enter history and diagnostics.
+Keep the orchestration journal and diagnostics structural and content-free.
+A user-submitted excerpt follows [4D](recovery.md#workflow-handoff) and
+normal chat retention. Existing Activity summaries keep their own bounds.
 
 ## 3I.4 · Make decisions and outcomes legible
 
@@ -306,7 +343,8 @@ text. The following sample illustrates a paused join.
   and what would disappear. Omit private evidence, answers, credentials,
   grants, handles, account identity and runtime receipts. Reject any
   lossy change to required behaviour. Validate using the [workflow format](../../../reference/contracts/workflow-yaml-spec.md)
-  and generated policy. Review the exact YAML and protected destination
+  and generated policy. Apply [3H occurrence binding](worker-choice.md#bind-a-choice-to-a-plan-entry)
+  and reject ambiguous exports. Review the exact YAML and protected destination
   with 3E. Test no overwrite, cancellation, uncertain writes and reload.
   Require fresh resolution and confirmation to launch. A saved run must
   not claim to rediscover the team.
