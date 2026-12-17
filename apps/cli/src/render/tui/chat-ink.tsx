@@ -1147,7 +1147,9 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
       props.provider,
     ],
   );
-  const showsHint = props.promptShown || props.running;
+  // A picker can survive a checkpoint stop and the turn can settle
+  // before the armed exit expires. The loss warning still owns its row.
+  const showsHint = props.promptShown || props.running || props.interruptArmed;
   return (
     <Box flexDirection="column" flexShrink={0}>
       <ContentColumn grid={grid}>

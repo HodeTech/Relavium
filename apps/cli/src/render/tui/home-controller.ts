@@ -1498,7 +1498,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // The two pages' slide (MVP-11 unit 7): the timer of its next frame, the keys and pastes that arrived while it ran (applied in order once
   // the arrival is on screen), whether the arrival is waiting for that frame, and the bound on that wait.
   let cancelSlideFrame: (() => void) | undefined;
-  let slideQueue: readonly QueuedInput[] = [];
+  // A dropped Enter has no action. Its place among the edits matters:
+  // an older queued edit must not release a newer held key.
+  let slideQueue: readonly (QueuedInput | { readonly kind: 'hold-enter' })[] = [];
   let settlingSlide = false;
   let cancelSettleBound: (() => void) | undefined;
   // The Home's draft while a conversation resumed from the Home is in front (MVP-11 unit 7, round 1: SE74): it was not sent, so the chat
@@ -1995,7 +1997,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       const [entry, ...rest] = queued;
       queued = rest;
       if (entry === undefined) continue;
-      if (entry.kind === 'paste') pasteText(entry.text);
+      if (entry.kind === 'hold-enter') pickEnter.chosen(interruptNow());
+      else if (entry.kind === 'paste') pasteText(entry.text);
       else routeKey(entry.input, entry.key);
     }
   };
@@ -2009,6 +2012,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const answersUnseen = (input: QueuedInput): boolean =>
     input.kind === 'key' &&
     (input.key.return === true || chordOf(input.input, input.key) !== undefined);
+  const holdDroppedEnter = (): void => {
+    pickEnter.chosen(interruptNow());
+    if (slideQueue.length > 0 && slideQueue.at(-1)?.kind !== 'hold-enter')
+      slideQueue = [...slideQueue, { kind: 'hold-enter' }];
+  };
   /** Whether `input` waits for the slide (or its arrival); a `Ctrl+C` ends the slide and does not wait, and a key that answers is dropped. */
   const queuedForSlide = (input: QueuedInput): boolean => {
     if (state.slide === undefined && !settlingSlide) return false;
@@ -2017,6 +2025,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return false;
     }
     if (answersUnseen(input)) {
+      if (input.kind === 'key' && input.key.return) holdDroppedEnter();
       landingKeys.stamp();
       return true;
     }
@@ -6387,8 +6396,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       // `useInput`), so a pasted multi-line block never arrives here char-by-char and a pasted approval token can
       // never reach the approval reducer. Every real keystroke is dispatched by the open-overlay + mode router; while the
       // pages slide it waits in order (a `Ctrl+C` ends the slide and does not wait: MVP-11 unit 7).
-      if (key.return && (state.nativeActionBusy || state.slide !== undefined))
-        pickEnter.chosen(interruptNow());
+      if (key.return && state.nativeActionBusy) holdDroppedEnter();
       if (exiting || state.nativeActionBusy || queuedForSlide({ kind: 'key', input, key })) return;
       routeKey(input, key);
     },
@@ -6429,7 +6437,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     },
     discard,
     holdOverlayEnter: () => {
-      if (hasPendingInput()) pickEnter.chosen(interruptNow());
+      if (hasPendingInput() || slideQueue.length > 0) holdDroppedEnter();
     },
     promptRestored,
     exitGuardLock,

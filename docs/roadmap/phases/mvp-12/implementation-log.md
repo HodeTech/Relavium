@@ -296,3 +296,14 @@ Mounted the standalone root with a no-op suspend callback and a turn held open. 
 The staged source passed all 310 tests in 11 suites and type checking. The isolated type check needed the repository's shared media fixtures and core line-diff source in addition to the CLI files.
 
 The combined work with step 2b passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,758 passed and 84 skipped.
+
+### Preserve input order and the visible loss warning
+
+The independent security sitting on `47d02a402..4527ee145` found no safeguard deviation. Reproduced the cumulative reviewer's two medium findings in seven cases before changing the code.
+
+- On the slide from work to the landing, an earlier Left or paste ran after the Enter guard had been set. That edit released the guard. An unmarked repeat could send the draft. The same problem occurred while waiting for the arrival frame. Remember only the position of a dropped Enter among earlier edits. It has no action to replay. Coalesce adjacent markers. A later edit and fresh submission still work.
+- With a draft and a file picker open during a turn, stop a checkpoint with Ctrl+C. After settlement the picker hid the draft prompt. It also hid the still-active exit warning. Keep the warning on screen while armed. Mounted Home chat and standalone chat in both display modes. The same frame now shows the picker, the draft loss and the actual destination. The second interrupt still ends the chat.
+
+All seven reproductions passed after the change. The staged source passed type checking and 300 tests in nine suites including the positive edit control.
+
+The integrated run with step 2b passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,766 passed and 84 skipped. In the keyless PTY, Enter on a reduced screen and a repeat after restoring the size still kept the draft. A deliberate edit and submit opened setup.

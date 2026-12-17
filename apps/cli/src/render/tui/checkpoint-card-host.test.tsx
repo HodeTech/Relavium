@@ -64,7 +64,12 @@ function fixture(
   const errors: unknown[] = [];
   const submitted: string[] = [];
   const aborts = { count: 0 };
+  const mentionReader = {
+    list: () => Promise.resolve([{ type: 'file' as const, name: 'notes', path: 'notes' }]),
+    read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
+  };
   const session = {
+    mentionReader,
     store,
     sessionId: 's',
     processLine: (line: string) => {
@@ -97,6 +102,7 @@ function fixture(
   const tree =
     host === 'chat'
       ? createElement(ChatApp, {
+          mentionReader,
           store,
           onSubmit: (message: string) => {
             submitted.push(message);
@@ -306,6 +312,29 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     await pause();
     expect(f.submitted, 'Esc armed nothing, so this Ctrl+C ended nothing').toEqual([]);
   });
+
+  it.each([true, false])(
+    'keeps the armed loss warning with a file picker after the turn settles (alternate %s)',
+    async (alternate) => {
+      const f = fixture(host, alternate, false);
+      await f.ready();
+      f.store.apply(TURN_STARTED);
+      f.input.push('private ');
+      await pause();
+      f.input.push('@');
+      await vi.waitFor(() => expect(f.text()).toContain('notes'));
+      const answer = f.store.requestCheckpoint(INFO);
+      await vi.waitFor(() => expect(f.text()).toContain('Checkpoint'));
+      f.input.push(CTRL_C);
+      expect(await answer).toBe('stop');
+      f.output.frames.length = 0;
+      f.store.apply(TURN_ENDED);
+      await vi.waitFor(() => expect(f.lastFrameWith('notes')).toContain('Lose draft'));
+      expect(f.lastFrameWith('notes')).toContain(armedHint(host));
+      f.input.push(CTRL_C);
+      await vi.waitFor(() => expect(f.submitted).toContain('/cancel'));
+    },
+  );
 
   it('Ctrl+C stops the turn as an answer and starts the interrupt window; a second one inside it ends the session', async () => {
     const f = fixture(host, true, false);

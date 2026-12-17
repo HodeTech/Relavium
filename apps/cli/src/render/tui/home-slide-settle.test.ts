@@ -113,6 +113,47 @@ function rig() {
   };
 }
 
+it.each(['left', 'paste', 'settling'])(
+  'keeps a dropped Enter after an earlier %s during the return to the prompt',
+  (before) => {
+    const r = rig();
+    r.press(DOWN);
+    r.advance(ONE_SLIDE_MS);
+    r.type('private');
+    r.press(ESC);
+    expect(r.state().slide).toBeDefined();
+    if (before === 'paste') r.controller.handlePaste(' note');
+    else r.press({ leftArrow: true });
+    if (before === 'settling') {
+      r.controller.bindHomeFrame(() => false);
+      r.advance(ONE_SLIDE_MS);
+    }
+    r.press({ return: true });
+    if (before === 'settling') r.shown();
+    else r.advance(ONE_SLIDE_MS);
+    r.press({ return: true });
+    expect(r.state().mode).toBe('home');
+    expect(r.state().input.text).toBe(before === 'paste' ? 'private note' : 'private');
+    r.press({ return: true, eventType: 'press' });
+    expect(r.state().mode).toBe('loading');
+  },
+);
+
+it('does not suppress a fresh edit and submit after a dropped Enter', () => {
+  const r = rig();
+  r.press(DOWN);
+  r.advance(ONE_SLIDE_MS);
+  r.type('a');
+  r.press(ESC);
+  r.type('b');
+  r.press({ return: true });
+  r.type('c');
+  r.advance(ONE_SLIDE_MS);
+  expect(r.state().input.text).toBe('abc');
+  r.press({ return: true });
+  expect(r.state().mode).toBe('loading');
+});
+
 it.each(['arrival', 'interrupt'])(
   'rechecks the key owner as the slide drains on %s',
   async (phase) => {
