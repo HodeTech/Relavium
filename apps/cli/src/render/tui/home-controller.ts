@@ -1612,6 +1612,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // guard only catches a chat SWAP, not an in-chat submit that stays in the same session/mode).
   let submitEpoch = 0;
   let deliveryStop = 0;
+  // Between publication and dispatch the engine has no turn to abort.
+  // The first message belongs to this host until activation and skill lookup finish.
+  const waitingFirst = new WeakMap<HomeChatSession, () => void>();
   let closing: HomeChatSession | undefined;
   let exitScope: UnsentWork | undefined;
   // A held `Enter` that chose a file in the `@` picker must not go on to send (round 2 sitting #3): the landing's and the chat's
@@ -4349,6 +4352,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * that fails gives both back when the prompt is still empty.
    */
   const startChatWith = (trimmed: string, draft: string, startSkill: boolean): void => {
+    const editor = state.input;
     const taken = state.attachments;
     const { message, display, consumed } = outboundOf(trimmed, draft);
     // Preserve a literal landing description for the chat's direct-authoring
@@ -4357,6 +4361,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const submitted =
       consumed.length === 0 && directAuthoringRequest(draft) !== undefined ? draft : message;
     const draftSource = notesSource(draft);
+    const restoreProvenance = (): void => {
+      noteEvidenceIneligible = draftSource === undefined || draftSource.noteEligible === false;
+      literalEvidenceIneligible =
+        draftSource === undefined ||
+        (draftSource.noteEligible === false && draftSource.literalEligible !== true);
+      reviewerBulkInput =
+        draftSource?.reviewerEligible === false && draftSource.literalEligible !== true;
+    };
     const source = withSubmittedFileTouches(draftSource, consumed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // `palette: undefined` makes the loading-state invariant explicit (the palette is never open during a build)
@@ -4376,11 +4388,34 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     awaitBuild(
       deps.startChat(),
       (built) => {
+        waitingFirst.set(built, () => {
+          if (!waitingFirst.delete(built)) return;
+          if (
+            state.input.text ||
+            state.attachments.length ||
+            fileReads ||
+            overlayOwnsKeyboard(overlayFlags())
+          ) {
+            // Later type-ahead and a pending file read have their own owner.
+            keptDraft = { editor, attachments: taken };
+            built.store.note('First message not sent. Your draft is waiting on Home.');
+          } else {
+            set({ input: editor, attachments: taken, pendingMessage: '' });
+            restoreProvenance();
+            promptRestored();
+            built.store.note('First message not sent. Draft kept.');
+          }
+        });
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
         activateSession(built, () => {
+          if (!waitingFirst.has(built)) {
+            finishWithoutTurn(built);
+            return;
+          }
           // A failed build returns an unsent draft. It must not be
           // recallable after the person decides to discard it on Home.
           const send = () => {
+            if (!waitingFirst.delete(built)) return finishWithoutTurn(built);
             history = recordHistory(history, trimmed);
             set({ historyEntries: history.entries });
             return sendChatLine(built, submitted, display, source);
@@ -4393,16 +4428,19 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           void Promise.resolve(catalog.read())
             .then(async () => {
               if (!isCurrentChat(built)) return;
+              if (!waitingFirst.has(built)) return finishWithoutTurn(built);
               const open = overlayCommandFor(built, message);
               if (open === undefined) {
                 await send();
                 return;
               }
+              waitingFirst.delete(built);
               finishWithoutTurn(built);
               if (isCurrentChat(built)) open();
             })
             .catch((cause: unknown) => {
               if (!isCurrentChat(built)) return;
+              waitingFirst.delete(built);
               finishWithoutTurn(built);
               deps.onError(cause);
             });
@@ -4419,14 +4457,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           mode: 'home', // route a build failure back to Home
         });
         // The transition resets input provenance; restore it only for the returned draft.
-        if (restorable) {
-          noteEvidenceIneligible = draftSource === undefined || draftSource.noteEligible === false;
-          literalEvidenceIneligible =
-            draftSource === undefined ||
-            (draftSource.noteEligible === false && draftSource.literalEligible !== true);
-          reviewerBulkInput =
-            draftSource?.reviewerEligible === false && draftSource.literalEligible !== true;
-        }
+        if (restorable) restoreProvenance();
       },
     );
   };
@@ -5603,6 +5634,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         return;
     } else active.store.pauseQueueForStop();
     deliveryStop += 1;
+    const restore = waitingFirst.get(active);
+    if (restore) {
+      restore();
+      return;
+    }
     if (pendingSwap !== undefined) {
       abortSwap();
       return;

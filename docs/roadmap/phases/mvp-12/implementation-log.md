@@ -307,3 +307,13 @@ The independent security sitting on `47d02a402..4527ee145` found no safeguard de
 All seven reproductions passed after the change. The staged source passed type checking and 300 tests in nine suites including the positive edit control.
 
 The integrated run with step 2b passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,766 passed and 84 skipped. In the keyless PTY, Enter on a reduced screen and a repeat after restoring the size still kept the draft. A deliberate edit and submit opened setup.
+
+### A stop before Home sends the first message
+
+The independent security sitting on `47d02a402..50a010fad` found no safeguard deviation. The cumulative reviewer identified a gap in the first-message path. Home already told the user they could stop. The engine was still idle, waiting for the first disclosure to reach the terminal.
+
+Held that flush in the effect-journal fixture. Ctrl+C, Escape, a stop with later typing and a stop with a waiting message all dispatched the first message in the original four cases. Keep cancellation with the Home session until it hands off the message. Restore the editor and its attachments immediately on stop. If the user has already started another draft, keep the first on Home and say where it is. The disclosure can still settle. No stopped first message enters history. Check at the initial skill catalog read too, before opening an approval.
+
+Three suites passed 167 tests. Verified the return to Home and both branches of the delayed skill lookup. The staged code passed type checking and 328 tests across eight suites.
+
+The integrated run with step 2b passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,771 passed and 84 skipped.

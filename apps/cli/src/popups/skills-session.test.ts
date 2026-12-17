@@ -603,7 +603,7 @@ describe('Skills popup on the real host', () => {
     },
   );
 
-  it('waits for a new Home chat catalog before dispatching a skill typed with a request', async () => {
+  async function checkFirstSkill(stop: boolean) {
     manifest('Review the prepared checklist.');
     const loaded = inventory();
     const config = resolveConfig({});
@@ -694,7 +694,17 @@ describe('Skills popup on the real host', () => {
     );
     await vi.waitFor(() => expect(read).toHaveBeenCalled());
     expect(processLine).not.toHaveBeenCalled();
+    if (stop) controller.handleKey('c', { ctrl: true });
     ready();
+    if (stop) {
+      await vi.waitFor(() => expect(controller.getSnapshot().submitBusy).toBe(false));
+      expect(processLine).not.toHaveBeenCalled();
+      expect(controller.getSnapshot().input.text).toBe('/release review staging');
+      expect(controller.getSnapshot().historyEntries).not.toContain('/release review staging');
+      expect(rig.host.getSnapshot().depth).toBe(0);
+      await controller.teardownActive();
+      return;
+    }
     await vi.waitFor(() => expect(rig.host.getSnapshot().depth).toBe(2));
     const pages = rig.host.getSnapshot().frame?.spec.steps.length ?? 0;
     for (let page = 0; page < pages - 1; page++) {
@@ -709,7 +719,12 @@ describe('Skills popup on the real host', () => {
     await vi.waitFor(() => expect(processLine).toHaveBeenCalledOnce());
     expect(processLine.mock.calls[0]?.[0]).toBe('/release review staging');
     await controller.teardownActive();
-  });
+  }
+
+  it('waits for a new Home chat catalog before dispatching a skill typed with a request', () =>
+    checkFirstSkill(false));
+  it('stops the first message during catalog lookup without opening approval', () =>
+    checkFirstSkill(true));
 
   it('raises a newly loaded exact skill match above a fuzzy command match', () => {
     const operator = join(cwd, '.agents', 'skills', 'operator');
