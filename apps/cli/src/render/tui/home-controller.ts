@@ -6109,8 +6109,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!plainTypedSpace(input, key)) doubleSpace.reset();
     const focusDropped = focusJustDropped;
     focusJustDropped = false;
-    // Any key but `Enter` is the person typing: an `Enter` after it is theirs, never a repeat of the one that chose a file.
-    if (key.return !== true || key.eventType === 'press') pickEnter.typed();
+    // A directory can take Enter without closing the picker. Its
+    // navigation and cancellation keys do not edit the underlying draft.
+    if (key.return ? key.eventType === 'press' : state.mention === undefined) pickEnter.typed();
     // The exit-guard card (ADR-0139 §6) owns every key while it is open, `Ctrl+C` included: there it is a cancel, not the keymap's.
     if (state.exitGuard !== undefined) {
       routeExitGuardKey(state.exitGuard, input, key);
@@ -6178,7 +6179,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (discard.paste() || exiting || state.nativeActionBusy || swapOwnsInput('')) return;
     disarmInterrupt(); // a paste is a key too: it ends the armed state (ADR-0115 §1)
     focusJustDropped = false; // and the one ignored `Enter` after a dropped focus
-    pickEnter.typed(); // and the `Enter` held off after a file was chosen: the next `Enter` is the person's
+    if (state.mention === undefined) pickEnter.typed();
     if (state.exitGuard !== undefined) return; // the exit-guard card answers to keys only, never to a paste
     if (state.screen !== undefined) {
       // A screen answers to keys only: a paste reaches neither it nor the prompt behind it. A card counts it as typing, so a chord

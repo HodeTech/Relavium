@@ -902,6 +902,21 @@ describe.each(['the landing', 'the chat in front'] as const)(
       return r;
     };
 
+    it('keeps directory Enter out of the draft after the picker closes', async () => {
+      const r = await begin();
+      const chats = r.startChat.mock.calls.length;
+      r.type('private ');
+      await openPicker(r);
+      r.c.handleKey('', ENTER);
+      await settle();
+      expect(r.c.getSnapshot().mention?.dir).toBe('src');
+      r.c.handleKey('', { escape: true });
+      r.c.handleKey('', ENTER);
+      await settle();
+      expect(r.startChat).toHaveBeenCalledTimes(chats);
+      expect(r.c.getSnapshot().input.text).toBe('private @');
+    });
+
     it.each(['loading', 'no match'])(
       'keeps the restored filter and previous attachment on held Enter (%s)',
       async (route) => {

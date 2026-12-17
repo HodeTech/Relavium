@@ -2952,7 +2952,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const ineligible = oversizedNotePaste(text) || lossy;
     if (text.length === 0) return;
     disarmInterrupt();
-    pickEnter.typed(); // a paste is typing: the next `Enter` is the person's
+    if (mentionRef.current === undefined) pickEnter.typed();
     if (pasted.length === 0) return; // nothing but controls: a key that edits nothing
     const snap = props.store.getSnapshot();
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped — never the composer.
@@ -3355,8 +3355,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     }
     cancelSelectionDrag();
     if (!interrupt) disarmInterrupt();
-    // Any key but `Enter` is the person typing: an `Enter` after it is theirs, never a repeat of the one that chose a file.
-    if (!key.return || key.eventType === 'press') pickEnter.typed();
+    // A directory can take Enter without closing the picker. Its
+    // navigation and cancellation keys do not edit the underlying draft.
+    if (key.return ? key.eventType === 'press' : mentionRef.current === undefined)
+      pickEnter.typed();
     if (props.alternateScreen === true && decisionScroll.key(key)) return;
     const reviewAction = props.store.handleReviewInput(char, key);
     if (reviewAction === 'handled') {

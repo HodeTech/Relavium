@@ -52,11 +52,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function mount(host: Host): Promise<ChatMount> {
+async function mount(host: Host, reader: MentionReader = READER): Promise<ChatMount> {
   const m =
     host === 'chat'
-      ? await mountHostedChat(VARIANT, { hosted: { session: { mentionReader: READER } } })
-      : mountStandaloneChat(VARIANT, { standalone: { mentionReader: READER } });
+      ? await mountHostedChat(VARIANT, { hosted: { session: { mentionReader: reader } } })
+      : mountStandaloneChat(VARIANT, { standalone: { mentionReader: reader } });
   await m.settle();
   return m;
 }
@@ -76,6 +76,32 @@ async function pickNotes(m: ChatMount): Promise<void> {
 }
 
 describe.each(HOSTS)('in the %s host', (host) => {
+  it('keeps a directory Enter with the picker when Esc restores the literal draft', async () => {
+    const m = await mount(host, {
+      ...READER,
+      list: (dir) =>
+        dir
+          ? READER.list(dir)
+          : Promise.resolve([{ name: 'folder', type: 'directory', path: 'folder' }]),
+    });
+    try {
+      await press(m, paste('private '));
+      await press(m, '@');
+      await vi.waitFor(() => expect(m.text()).toContain('folder'), WAIT);
+      await press(m, KEYS.enter);
+      await vi.waitFor(() => expect(m.text()).toContain('notes.md'), WAIT);
+      await press(m, ESC);
+      await vi.waitFor(() => expect(m.text()).toContain('private @'), WAIT);
+      await press(m, KEYS.enter);
+      expect(m.submitted).toEqual([]);
+      await press(m, 'x');
+      await press(m, KEYS.enter);
+      await vi.waitFor(() => expect(m.submitted).toEqual(['private @x']), WAIT);
+    } finally {
+      m.unmount();
+    }
+  });
+
   it('atbschat: deleting the marker takes the chip away, and a marker pasted later sends plain text', async () => {
     const m = await mount(host);
     try {
