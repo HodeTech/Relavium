@@ -4,7 +4,7 @@ import {
   sanitizeApprovalReason,
 } from './chat-projection.js';
 import type { CommandCardFacts } from '../../chat/command-facts.js';
-import type { ChatKey } from './chat-input.js';
+import { isBareEnter, type ChatKey } from './chat-input.js';
 import type { ChordKey } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
 import {
@@ -353,7 +353,8 @@ export type ReviewKeyAction =
  */
 export type ReviewAnswer = 'allow' | 'always' | 'deny' | 'reason';
 export function reviewAnswerKey(input: string, key: ChordKey): ReviewAnswer | undefined {
-  if (key.ctrl !== true || key.meta === true) return undefined;
+  if (key.ctrl !== true || key.meta || key.shift || key.hyper || key.super || key.return)
+    return undefined;
   if (
     (input === 'y' || input === 'g') &&
     (key.eventType === 'repeat' || key.eventType === 'release')
@@ -472,17 +473,13 @@ export function isAffirmativeReviewKey(
  * selects. Enter answers nothing else: the confirmation also needs the question to be open (the store), so this is a
  * necessary condition, never a sufficient one.
  */
-export function isAlwaysConfirmKey(state: ToolReviewState, key: ChordKey): boolean {
+export function isAlwaysConfirmKey(state: ToolReviewState, key: ChordKey, input = ''): boolean {
   return (
     state.kind === 'approval' &&
     state.screen !== 'list' &&
     state.denial === undefined &&
     !state.searching &&
-    key.eventType !== 'repeat' &&
-    key.eventType !== 'release' &&
-    key.return === true &&
-    !key.ctrl &&
-    !key.meta
+    isBareEnter(input, key)
   );
 }
 

@@ -495,7 +495,13 @@ describe.each(['chat', 'home'] as const)(
         expect(f.text()).toContain('Release the key. Wait 2 seconds, then press again.'),
       );
       expect(f.store.getSnapshot().question).toBeDefined();
-      f.input.push('\x1b[13;1:1u'); // a reported fresh Enter confirms the question
+      for (const ambiguous of ['\x1b[13u', '\x1b[13;1:1u']) {
+        f.input.push(ambiguous);
+        await settle();
+        expect(f.store.getSnapshot().question?.heldChoice).toBe(true);
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 2050));
+      f.input.push('\x1b[13;1:1u');
       expect(await answer).toEqual({
         kind: 'answered',
         answers: [{ selected: ['two'], other: 'note' }],

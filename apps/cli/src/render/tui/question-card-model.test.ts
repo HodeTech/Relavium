@@ -173,6 +173,21 @@ describe('a deliberate answer', () => {
     expect(reduceQuestionKey(start, 'q', { ctrl: true }, true).kind).toBe('none');
     expect(press(start, '文字').state.field?.text).toBe('文字');
   });
+  it('only a bare Enter can confirm a choice, text or Skip', () => {
+    for (const state of [start, press(start, 'text').state, press(start, '', K.tab).state]) {
+      for (const modifier of [
+        K.ctrl,
+        { shift: true },
+        { super: true },
+        { hyper: true },
+        { meta: true },
+      ])
+        expect(press(state, '', { ...K.enter, ...modifier }).action.kind).toBe('none');
+      expect(press(state, 'text\r', K.enter).action.kind).toBe('none');
+      expect(press(state, 's', { ...K.enter, ...K.ctrl }).action.kind).toBe('none');
+      expect(press(state, '\r', K.enter).action.kind).toBe(state.skipFocused ? 'skip' : 'submit');
+    }
+  });
 });
 
 describe('Ctrl+S skips — and no bare letter ever does', () => {

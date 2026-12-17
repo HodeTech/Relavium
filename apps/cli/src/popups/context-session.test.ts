@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SessionActiveContextItem } from '@relavium/db';
@@ -99,6 +107,66 @@ describe('/context over the session’s real instruction and consent state', () 
       },
     };
   }
+
+  it('checks the log afresh for both instructions and managed guidance without reloading either', async () => {
+    const folder = join(cwd, '.agents', 'skills', 'release');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      '---\nname: release\ndescription: Review the release.\n---\nCheck fixtures.',
+    );
+    const rig = reportRig();
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const app = start(rig, ask, true);
+    await app.session.ready();
+    const log = join(home, '.relavium', 'instruction-consent.ndjson');
+    const saved = readFileSync(log);
+    writeFileSync(log, 'incomplete\n');
+    await app.open();
+    const warning = 'Saved approvals could not be checked.';
+    expect(rig.words()).toContain(warning);
+    expect(rig.controls()).not.toContain('t');
+    rig.press('', { return: true });
+    expect(rig.words()).toContain(warning);
+    expect(rig.words()).toContain('Model-bound text');
+    rig.press('', { escape: true });
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('', { downArrow: true });
+    rig.show();
+    rig.clock.advance(600);
+    rig.press('', { return: true });
+    expect(rig.words()).toContain('release/SKILL.md');
+    expect(rig.words()).toContain(warning);
+    expect(rig.controls()).not.toContain('t');
+    rig.press('', { escape: true });
+    rig.press('', { escape: true });
+    writeFileSync(log, saved);
+    await app.open();
+    expect(rig.words()).not.toContain(warning);
+    expect(rig.controls()).toContain('t');
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it.each(['full', 'unavailable'] as const)(
+    'reports the log status (%s) after a manual approval',
+    async (failure) => {
+      const rig = reportRig();
+      const app = start(rig, () => Promise.resolve('approve'));
+      await app.session.ready();
+      writeFileSync(file, UPDATED);
+      await app.session.reload();
+      vi.spyOn(app.port, 'approve').mockResolvedValueOnce(failure);
+      await app.open();
+      rig.press('a');
+      await vi.waitFor(() =>
+        expect(rig.host.getSnapshot().notice).toContain(
+          failure === 'full' ? 'log is full' : 'Approval unconfirmed',
+        ),
+      );
+      expect(app.publish).not.toHaveBeenCalled();
+    },
+  );
 
   it('shows held state and a numbered diff, and copies only report data', async () => {
     const rig = reportRig();

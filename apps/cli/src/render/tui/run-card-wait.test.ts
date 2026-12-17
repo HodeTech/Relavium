@@ -39,12 +39,13 @@ const BUDGET: RunBudgetGate = {
 const OPENED_AT = 10_000;
 
 /** A card on an injected clock, with the lock display's one-shot timers held by the test. */
-function rig(gates: readonly RunCardGate[] = [APPROVAL]) {
+function rig(gates: readonly RunCardGate[] = [APPROVAL], wallClock = () => 0) {
   let now = OPENED_AT;
   const timers: { at: number; run: () => void; cancelled: boolean }[] = [];
   const card = createRunCard({
     runId: RUN,
     gates,
+    wallClock,
     resume: vi.fn(() => Promise.resolve(STARTED)),
     now: () => now,
     history: createChordHistory(),
@@ -96,8 +97,46 @@ function rig(gates: readonly RunCardGate[] = [APPROVAL]) {
 }
 
 describe('the card says (wait) while its lockout holds a key', () => {
+  const input: RunGate = {
+    ...APPROVAL,
+    gateType: 'input',
+    accepts: ['input_provided', 'rejected'],
+  };
+
+  it('marks Reject as waiting after paging the question before opening its field', () => {
+    const r = rig([{ ...input, message: 'First\nSecond\nThird\nFourth\nLast' }]);
+    const at = OPENED_AT + APPROVAL_LOCKOUT_MS;
+    r.advanceTo(at);
+    expect(r.legend()).toContain('Reject ·');
+    expect(r.card.input('', { pageDown: true }).kind).toBe('moved');
+    r.card.shown(r.card.getSnapshot());
+    expect(r.legend()).toContain('Reject (wait)');
+    r.advanceTo(at + APPROVAL_TYPEAHEAD_MS);
+    expect(r.legend()).toContain('Reject ·');
+    expect(r.card.input('n', { ctrl: true }).kind).toBe('answered');
+  });
+
+  it('holds a rejection that arrived as the draft expired, including its delayed repeat', () => {
+    let wall = 0;
+    const r = rig([{ ...input, expiresAt: new Date(100).toISOString() }], () => wall);
+    r.card.input('', { return: true });
+    r.card.paste('west');
+    r.card.shown(r.card.getSnapshot());
+    const at = OPENED_AT + APPROVAL_LOCKOUT_MS;
+    r.advanceTo(at);
+    wall = 100;
+    expect(r.card.input('n', { ctrl: true }).kind).toBe('ignored');
+    expect(r.card.getSnapshot().field).toBeUndefined();
+    r.card.shown(r.card.getSnapshot());
+    r.advanceTo(at + 1800);
+    expect(r.legend()).toContain('Reject (wait)');
+    expect(r.card.input('n', { ctrl: true }).kind).toBe('refused');
+    r.advanceTo(at + 1800 + APPROVAL_LOCKOUT_MS);
+    expect(r.card.input('n', { ctrl: true }).kind).toBe('answered');
+  });
+
   it('shows when a field can be sent or rejected after typing, a bad paste and a quiet gap', () => {
-    const r = rig([{ ...APPROVAL, gateType: 'input', accepts: ['input_provided', 'rejected'] }]);
+    const r = rig([input]);
     const { card } = r;
     card.input('', { return: true });
     card.shown(card.getSnapshot());
@@ -157,6 +196,38 @@ describe('the card says (wait) while its lockout holds a key', () => {
     expect(r.legend()).toBe('[Ctrl+Y] Approve (wait) · [Ctrl+N] Abort · Esc leaves it pending');
     expect(r.card.input('n', { ctrl: true }).kind, 'an abort is never delayed').toBe('answered');
   });
+
+  it.each([true, false])(
+    'after a handoff a fresh Abort needs the new budget frame, painted=%s',
+    async (painted) => {
+      let now = OPENED_AT;
+      let visible = true;
+      const card = createRunCard({
+        runId: RUN,
+        gates: [APPROVAL],
+        now: () => now,
+        painted: () => visible,
+        resume: () => Promise.resolve({ kind: 'settled', message: 'Gate already answered.' }),
+        reread: () => [BUDGET],
+      });
+      card.shown(card.getSnapshot());
+      now += APPROVAL_LOCKOUT_MS;
+      expect(card.input('y', { ctrl: true }).kind).toBe('answered');
+      await vi.waitFor(() => expect(card.getSnapshot().gates).toEqual([BUDGET]));
+      visible = painted;
+      if (visible) card.shown(card.getSnapshot());
+      expect(card.input('n', { ctrl: true }).kind).toBe(painted ? 'answered' : 'refused');
+      if (!visible) {
+        visible = true;
+        card.shown(card.getSnapshot());
+        now += 1800;
+        expect(card.input('n', { ctrl: true }).kind).toBe('refused');
+        now += APPROVAL_LOCKOUT_MS;
+        expect(card.input('n', { ctrl: true }).kind).toBe('answered');
+      }
+      card.dispose();
+    },
+  );
 
   it('nothing is held once the card is no longer asking, and the lock is a display value: the snapshot is not touched', () => {
     const r = rig();

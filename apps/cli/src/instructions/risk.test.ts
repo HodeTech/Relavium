@@ -123,6 +123,24 @@ describe('the instruction consent signals', () => {
     ).toEqual({ kind: 'approved' });
   });
 
+  it('keeps renewal mandatory for a minor edit, a missing baseline and a moved target', () => {
+    const check = evidence(source(SOURCE_BODY), new Date(NOW - 91 * 86_400_000).toISOString());
+    const edited = source(SOURCE_BODY.replace('tests', 'files'));
+    expect(evaluateInstruction(edited, check)).toMatchObject({
+      kind: 'needs_consent',
+      reasons: ['age'],
+      diff: { kind: 'known', changed: 1 },
+    });
+    expect(evaluateInstruction(edited, { ...check, readBaseline: () => undefined })).toMatchObject({
+      kind: 'needs_consent',
+      reasons: ['age', 'baseline_missing'],
+    });
+    expect(evaluateInstruction(source(SOURCE_BODY, 'project', ROOT), check)).toMatchObject({
+      kind: 'needs_consent',
+      reasons: ['age', 'symlink'],
+    });
+  });
+
   it('requires another interactive consent over equal bytes at a new checked target', () => {
     const changed = source(SOURCE_BODY, 'project', ROOT);
     expect(evaluateInstruction(changed, evidence())).toMatchObject({

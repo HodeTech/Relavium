@@ -29,6 +29,7 @@ import { keyToken } from './legend.js';
 import {
   applyEditorAction,
   editorFromText,
+  isBareEnter,
   reduceEditorMotion,
   type ChatKey,
   type EditorState,
@@ -446,7 +447,7 @@ function reduceReviewKey(
 export function reduceQuestionKey(
   state: QuestionCardState,
   input: string,
-  key: ChatKey & { readonly eventType?: 'press' | 'repeat' | 'release' | undefined },
+  key: ChatKey,
   visible: boolean,
   reviewPages = 0,
 ): QuestionKeyAction {
@@ -460,16 +461,15 @@ export function reduceQuestionKey(
     return { kind: 'state', state: withEntry(state, { draft: undefined }, { field: undefined }) };
   }
   if (!visible) return { kind: 'none' };
+  if (key.return && !isBareEnter(input, key)) return { kind: 'none' };
   const digit = state.field === undefined && /^[0-9]$/u.test(input);
   if (
     key.eventType === 'repeat' &&
-    (key.return || digit || key.tab || key.ctrl || (input === ' ' && !state.field))
+    (digit || key.tab || key.ctrl || (input === ' ' && !state.field))
   )
     return { kind: 'none' };
-  if (key.meta || key.super || key.hyper || (key.shift && (key.return || digit)))
-    return { kind: 'none' };
+  if (key.meta || key.super || key.hyper || (key.shift && digit)) return { kind: 'none' };
   if (key.ctrl) return !key.shift && input === 's' ? { kind: 'skip' } : { kind: 'none' };
-  if (key.return && input !== '' && input !== '\r') return { kind: 'none' };
   if (state.skipFocused) {
     if (key.return) return { kind: 'skip' };
     return key.tab || key.leftArrow || key.upArrow

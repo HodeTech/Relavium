@@ -20,20 +20,6 @@ export function openGateInput(overdue: boolean): GateInput {
   return { editor: emptyEditor(), overdue };
 }
 
-export function isFieldEnter(input: string, key: ChordKey): boolean {
-  return (
-    key.return === true &&
-    (input === '' || input === '\r') &&
-    !key.shift &&
-    !key.ctrl &&
-    !key.meta &&
-    !key.hyper &&
-    !key.super &&
-    key.eventType !== 'repeat' &&
-    key.eventType !== 'release'
-  );
-}
-
 export function editGateInput(field: GateInput, input: string, key: ChordKey): GateInput {
   if (key.return || key.tab || key.meta || key.super || key.hyper || key.eventType === 'release')
     return field;

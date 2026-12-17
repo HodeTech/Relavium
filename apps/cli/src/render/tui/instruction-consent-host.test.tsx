@@ -333,7 +333,7 @@ it('requires a full review when a short file has more reasons than fit or a new 
     ...question(body),
     verdict: {
       kind: 'needs_consent',
-      reasons: ['url', 'command', 'drift', 'growth'],
+      reasons: ['age', 'url', 'command', 'drift', 'growth'],
       diff: diffInstructionLines('Prior text.', body, 20),
       newTargets: ['https://example.org/guide'],
     },
@@ -359,13 +359,16 @@ it('requires a full review when a short file has more reasons than fit or a new 
     expect(page.rows.join(' ')).toContain('new command');
     if (questions[0] === item)
       expect(page.rows.join(' ')).toContain('New address: https://example.org/guide');
-    expect(
-      projectInstructionCard(
-        { ...card, inspected: new Set(sheet.required) },
-        size,
-        false,
-      ).keys.join(' '),
-    ).toContain('Ctrl+Y');
+    const reviewed = projectInstructionCard(
+      { ...card, inspected: new Set(sheet.required) },
+      size,
+      false,
+    );
+    expect(reviewed.keys.join(' ')).toContain('Ctrl+Y');
+    if (questions.length === 1) {
+      expect(page.rows.join(' ')).toContain('approval needs renewal');
+      expect(reviewed.keys.join(' ')).toContain('Approve changed text');
+    }
   }
 });
 

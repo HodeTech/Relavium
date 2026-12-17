@@ -19,7 +19,13 @@ import {
   withdrawalNotice,
   withdrawalRefused,
 } from './context-popup.js';
-import type { ContextPort, ContextReading, ContextRow, ManagedContextRow } from './context-port.js';
+import {
+  approvalWriteNotice,
+  type ContextPort,
+  type ContextReading,
+  type ContextRow,
+  type ManagedContextRow,
+} from './context-port.js';
 import type { PopupListRow } from './frame-model.js';
 import { copyReport } from './popup-copy.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -101,7 +107,7 @@ export function openContextPopup(
         managed = item;
         context.setContent(
           CONTEXT_STEP.detail,
-          managedContextDetails(item),
+          managedContextDetails(item, read),
           managedContextControls(item),
         );
         context.goToStep(CONTEXT_STEP.detail);
@@ -187,7 +193,7 @@ export function openContextPopup(
             } else if (result === 'stale') {
               context.notify('The file changed. Reload before approving it.');
             } else if (result === 'full' || result === 'unavailable') {
-              context.notify('Instruction approval could not be saved.');
+              context.notify(approvalWriteNotice(result));
             }
           },
           () => {

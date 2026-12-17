@@ -10,7 +10,7 @@ On either surface use `w` for [Web access](chat-session.md#global-http-allowance
 [MCP permissions](mcp-management.md) when available.
 The [availability reference](#confinement-availability) describes the conditions for OS confinement.
 
-The current approval card labels its optional first step **Review access for this chat**. Press `Ctrl+G` to see whether the grant covers this exact command or verify commands. Only a guarded Enter confirms the displayed scope. Every other key cancels the question. Denying a command lets the model continue. Stopping the turn denies the command too. A command has no general undo. Withdrawing a grant governs future requests and cannot reverse completed work. Earlier drawings below that include Remember describe the retired control.
+The current approval card labels its optional first step **Review access for this chat**. Press `Ctrl+G` to see whether the grant covers this exact command or verify commands. Only plain Enter confirms the displayed scope after the guard clears. Every other key cancels that question. Ctrl+Y can still allow this command once and Ctrl+N denies it. Denying a command lets the model continue. Stopping the turn denies the command too. A command has no general undo. Withdrawing a grant governs future requests and cannot reverse completed work. Earlier drawings below that include Remember describe the retired control.
 
 ## Legacy grant cleanup
 
@@ -335,10 +335,9 @@ can also apply in `auto`. The card shows the repository allowlist as standing in
 again after a resume). *Remember* writes the grant at the moment of the answer — it is consent to the command, not to its
 outcome — and then behaves as *This session* too, so the same command does not ask again in this chat. A Remember that
 cannot be written approves this call only and the chat says why, in fixed words that never contain the command. An answer
-the card did not offer is narrowed to *Once* by the hook, whatever the prompt returned. The questions read `Press Enter to allow this
-exact command for this session` and `Press Enter to allow this exact command now and remember it for this project`, both with
-`Enter confirms · any other key cancels, allowing nothing`; an Enter that comes too early or too late says `Too early or too late
-for Enter — nothing was allowed.` A Remember written as the call is cancelled leaves the grant, and says so.
+the card did not offer is narrowed to *Once* by the hook, whatever the prompt returned. The scope question requires 0.8 seconds on screen and expires five seconds after Ctrl+G.
+After an early or late Enter the card says nothing was allowed and asks you to press Ctrl+G again.
+A Remember written as the call is cancelled leaves the grant, and says so.
 
 The session approval a *Remember* leaves is **linked to its grant**: withdrawing the grant from this chat's `/permissions` popup
 withdraws it too. A chat that is already open keeps its own session approval of a command revoked elsewhere (from

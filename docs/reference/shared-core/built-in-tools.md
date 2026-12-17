@@ -365,9 +365,9 @@ A session-ending cancel (`/cancel`, a second `Ctrl+C` inside the arming window, 
 has been acknowledged visible — the approval card's measured-frame acknowledgement, keyed on a **frame the store mints** when the card
 opens, moves to its next question, or is resized or resumed from suspend — **and has been on screen for 250 ms**, so a held or
 auto-repeating key cannot answer a question the person has not had time to read; the stop keys always work and never wait).
-On terminals without key event types, release Enter, the choice digit or `Ctrl+S` and
+Release Enter, the choice digit or `Ctrl+S` and
 wait two seconds before using the same key again. Each repeat extends the wait.
-A distinct key, an accepted paste or a reported fresh press breaks the sequence.
+A distinct key or an accepted paste breaks the sequence. Some terminals report auto-repeat as a fresh press.
 
 | Key | On a question | In the text field | On the Review tab |
 | --- | --- | --- | --- |

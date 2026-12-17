@@ -999,6 +999,8 @@ describe('the session-wide Ctrl+G is asked with Ctrl+G and granted only by Enter
       r.show();
       at(4000);
       r.chord('g');
+      expect(r.store.getSnapshot().alwaysConfirm).toBe(true);
+      expect(r.note()).toBe('');
       at(5000);
       r.show();
       at(5000 + APPROVAL_CONFIRM_MIN_MS - 1);
@@ -1014,6 +1016,36 @@ describe('the session-wide Ctrl+G is asked with Ctrl+G and granted only by Enter
       expect(await settled(r)).toEqual([{ outcome: 'approve', scope: 'always' }]);
     },
   );
+
+  it.each(['card', 'full'])('requires a plain Enter for a grant on %s', async (view) => {
+    for (const modified of [
+      { shift: true },
+      { super: true },
+      { hyper: true },
+      { ctrl: true },
+      { meta: true },
+      { chunk: 'extra' },
+    ]) {
+      const r = rig();
+      r.open('card');
+      r.show();
+      if (view === 'full') {
+        r.key('v');
+        r.show();
+      }
+      vi.advanceTimersByTime(1000);
+      r.chord('g');
+      r.show();
+      expect(r.store.getSnapshot().alwaysConfirm).toBe(true);
+      vi.advanceTimersByTime(1100);
+      r.key(modified.chunk ?? '', { return: true, ...modified });
+      expect(r.pending()).toBe(true);
+      expect(r.store.getSnapshot().alwaysConfirm).toBe(false);
+      vi.advanceTimersByTime(1500);
+      enter(r);
+      expect(await settled(r)).toEqual([]);
+    }
+  });
 
   it('the first Ctrl+G resolves nothing and asks; Enter grants always', async () => {
     const r = rig();

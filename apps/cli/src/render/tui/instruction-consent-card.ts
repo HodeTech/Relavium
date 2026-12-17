@@ -336,7 +336,10 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
           changes: diff === undefined ? undefined : instructionDiffCount(diff),
           approvedAt: verdict.approvedAt,
           previouslyApproved: !verdict.reasons.includes('new'),
-          renewal: verdict.reasons.includes('age'),
+          renewal:
+            verdict.reasons.includes('age') &&
+            verdict.diff === undefined &&
+            !verdict.reasons.includes('baseline_missing'),
           readText: prepareTextReview(name, () =>
             [...(decoded === undefined ? [] : [decoded.text]), instructionModelPreview(source)]
               .join('\n')

@@ -22,8 +22,12 @@ import {
   type HomeControllerState,
   type HomeGateCardsPort,
 } from './home-controller.js';
-import type { RunCard, RunCardDeps, RunCardSnapshot } from './run-card-model.js';
-import type { ApprovalGuard } from './tool-review-model.js';
+import type { RunCard, RunCardDeps } from './run-card-model.js';
+import {
+  APPROVAL_LOCKOUT_MS,
+  APPROVAL_TYPEAHEAD_MS,
+  type ApprovalGuard,
+} from './tool-review-model.js';
 
 afterEach(cleanup);
 
@@ -159,7 +163,7 @@ function mount(options: Options = {}) {
   });
   // The host's own evidence that a frame is on screen, as `RootApp` binds it: kept here so a test waits on THAT, not on a count of yields.
   let homeVisible: ((state: HomeControllerState) => boolean) | undefined;
-  let cardVisible: ((snapshot: RunCardSnapshot) => boolean) | undefined;
+  let cardVisible: RunCardDeps['painted'];
   const controller: HomeController = {
     ...real,
     bindHomeFrame: (visible) => {
@@ -171,7 +175,12 @@ function mount(options: Options = {}) {
       real.bindGateCardFrame(visible);
     },
   };
-  const size = options.size ?? { cols: 100, rows: 30 };
+  let size = options.size ?? { cols: 100, rows: 30 };
+  const resizeListeners = new Set<() => void>();
+  const resize = (cols: number, rows: number) => {
+    size = { cols, rows };
+    for (const notify of resizeListeners) notify();
+  };
   const harness = render(
     <RootApp
       controller={controller}
@@ -179,18 +188,26 @@ function mount(options: Options = {}) {
       nowMs={options.wallClock ?? (() => 0)}
       color={false}
       getSize={() => size}
-      subscribeResize={() => () => {}}
+      subscribeResize={(notify) => {
+        resizeListeners.add(notify);
+        return () => {
+          resizeListeners.delete(notify);
+        };
+      }}
     />,
   );
   const frame = (): string => withoutStyles(harness.lastFrame() ?? '');
   /** The landing's exact current state has been measured and flushed. */
   const homePainted = (): boolean => homeVisible?.(controller.getSnapshot()) === true;
   /** The open card's exact current snapshot has been measured and flushed. */
-  const cardPainted = (): boolean => {
+  const cardPainted = (requireUnlocked = false): boolean => {
     const screen = controller.getSnapshot().screen;
-    return screen?.kind === 'gate-card' && cardVisible?.(screen.card.getSnapshot()) === true;
+    return (
+      screen?.kind === 'gate-card' &&
+      cardVisible?.(screen.card.getSnapshot(), requireUnlocked) === true
+    );
   };
-  return { controller, harness, resume, list, frame, homePainted, cardPainted };
+  return { controller, harness, resume, list, frame, homePainted, cardPainted, resize };
 }
 
 type Mounted = ReturnType<typeof mount>;
@@ -1098,6 +1115,110 @@ describe('reading a fresh input gate frame', () => {
     await settleFrames();
     expect(m.resume).not.toHaveBeenCalled();
   });
+  it.each([
+    ['send', ENTER],
+    ['reject', '\x0e'],
+  ])('a held %s from below the terminal floor cannot answer on return', async (_, press) => {
+    let now = 0;
+    const m = mount({
+      run,
+      wallClock: () => 0,
+      now: () => now,
+      guard: { ...OFF, lockoutMs: APPROVAL_LOCKOUT_MS, typeaheadMs: APPROVAL_TYPEAHEAD_MS },
+    });
+    await fill(m);
+    const screen = m.controller.getSnapshot().screen;
+    if (screen?.kind !== 'gate-card') throw new Error('Expected gate card');
+    now = 3000;
+    screen.card.lock.sync();
+    await eventually(() => m.cardPainted(true));
+    m.resize(60, 20);
+    await eventually(() => m.frame().includes('Terminal too small'));
+    m.harness.stdin.write(press);
+    await settleFrames();
+    m.resize(80, 24);
+    await eventually(() => m.frame().includes('west') && m.cardPainted());
+    now += 1800;
+    screen.card.lock.sync();
+    await settleFrames();
+    m.harness.stdin.write(press);
+    await settleFrames();
+    expect(m.resume).not.toHaveBeenCalled();
+    expect(m.frame()).toContain('(wait)');
+    now += APPROVAL_LOCKOUT_MS;
+    screen.card.lock.sync();
+    await eventually(() => m.cardPainted(true));
+    m.harness.stdin.write(press);
+    await eventually(() => m.resume.mock.calls.length === 1);
+  });
+  it.each([
+    ['legacy', '\x0e'],
+    ['CSI-u', '\x1b[110;5u'],
+  ])('keeps a held %s rejection off the next budget after a long handoff', async (_, press) => {
+    let now = 0;
+    let current = run;
+    let handoff: ((end: HostedLegEnd) => void) | undefined;
+    const ended = new Promise<HostedLegEnd>((resolve) => {
+      handoff = resolve;
+    });
+    const m = mount({
+      read: () => current,
+      wallClock: () => 0,
+      now: () => now,
+      guard: { ...OFF, lockoutMs: APPROVAL_LOCKOUT_MS },
+      reply: { kind: 'started', leg: 'resume', runId: RUN, ended },
+    });
+    await fill(m);
+    const screen = m.controller.getSnapshot().screen;
+    if (screen?.kind !== 'gate-card') throw new Error('Expected gate card');
+    now += APPROVAL_LOCKOUT_MS;
+    screen.card.lock.sync();
+    await eventually(() => m.cardPainted(true));
+    m.harness.stdin.write(press);
+    await eventually(() => m.frame().includes('Response submitted'));
+    current = BUDGET_RUN;
+    now += 5000;
+    handoff?.(PAUSED_END);
+    await eventually(() => m.frame().includes('Abort') && m.cardPainted());
+    expect(m.resume).toHaveBeenCalledOnce();
+    for (const elapsed of [1800, 100, 100, 100]) {
+      now += elapsed;
+      m.harness.stdin.write(press);
+      await settleFrames();
+    }
+    expect(m.resume).toHaveBeenCalledOnce();
+    now += APPROVAL_LOCKOUT_MS;
+    m.resume.mockResolvedValueOnce(STARTED);
+    m.harness.stdin.write(press);
+    await settleFrames();
+    expect(m.resume).toHaveBeenCalledTimes(2);
+    expect(m.resume.mock.calls[1]?.[0]).toMatchObject({
+      gate: 'b1',
+      kind: 'budget',
+      decision: { decision: 'rejected' },
+    });
+  });
+  it.each(['run completed; nothing to resume', 'gate destination already resolved'])(
+    'keeps the verified no-op after the park disappears: %s',
+    async (message) => {
+      let current: RunGates | undefined = run;
+      const m = mount({
+        read: () => current,
+        wallClock: () => 0,
+        reply: { kind: 'settled', message },
+      });
+      await fill(m);
+      current = undefined;
+      m.harness.stdin.write(ENTER);
+      await eventually(() => m.resume.mock.calls.length === 1);
+      await settleFrames();
+      expect(m.frame()).toContain(message);
+      expect(m.frame()).not.toMatch(/send value|Type a value|west/u);
+      m.harness.stdin.write(ENTER);
+      await settleFrames();
+      expect(m.resume).toHaveBeenCalledOnce();
+    },
+  );
   it('treats a missing park as unverified, without offering the old field', async () => {
     let current: RunGates | undefined = run;
     const m = mount({

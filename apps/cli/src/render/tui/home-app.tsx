@@ -1214,7 +1214,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   const routeBelowFloor = (current: HomeControllerState, input: string, key: Key): void => {
     if (deliveredBelowMinimum(input, key, current.exitGuard !== undefined))
       controller.handleKey(input, key);
-    else if (current.screen?.kind === 'gate-card') current.screen.card.unseenInput();
+    else if (current.screen?.kind === 'gate-card') current.screen.card.unseenInput(input, key);
   };
 
   const routeHomeInput = (input: string, key: Key): boolean => {

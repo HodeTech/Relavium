@@ -516,7 +516,8 @@ export function createChatStore(
   // The open `ask_user` card and the settle pair of its pending promise (ADR-0132).
   let question: QuestionCardState | undefined;
   let questionTypingUntil = Number.NEGATIVE_INFINITY;
-  // A legacy terminal does not distinguish a new answer from a held key.
+  // Ink can report an unmarked CSI-u repeat as a press. No release
+  // reaches this store, so neither press nor an absent event proves one.
   // A new frame's settle alone is shorter than the first repeat delay.
   // Keep the key across requests, but only show feedback on the affected card.
   let lastChoice: { key: string; at: number } | undefined;
@@ -537,9 +538,7 @@ export function createChatStore(
     const same = lastChoice?.key === choice;
     const held =
       key.eventType === 'repeat' ||
-      (key.eventType === undefined &&
-        lastChoice?.key === choice &&
-        now - lastChoice.at < PICK_ENTER_LOCKOUT_MS);
+      (lastChoice?.key === choice && now - lastChoice.at < PICK_ENTER_LOCKOUT_MS);
     // A repeat between two requests extends the same hold, even when
     // another surface consumes it. Don't start a new one off the card.
     lastChoice = question || (same && held) ? { key: choice, at: now } : undefined;
@@ -1525,7 +1524,7 @@ export function createChatStore(
       const asked = alwaysAsk !== undefined && alwaysAsked(now) ? alwaysAsk : undefined;
       const mayConfirm =
         asked !== undefined &&
-        isAlwaysConfirmKey(review, key) &&
+        isAlwaysConfirmKey(review, key, input) &&
         acknowledgedReview === review &&
         now - acknowledgedAt >= APPROVAL_CONFIRM_MIN_MS;
       const grant = mayConfirm
@@ -1682,7 +1681,9 @@ export function createChatStore(
             // asks; ENTER, no other key between, grants.
             // The next frame discloses the scope. Only its own flush can
             // start the minimum reading time. Expiry still runs from Ctrl+G.
-            review = { ...review };
+            review = { ...review, message: '' };
+            reviewPage = undefined;
+            refusalNoted = false;
             alwaysAsk = { review, at: now, scope: action.scope };
             flush();
             break;

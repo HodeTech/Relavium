@@ -104,7 +104,12 @@ import { formatDoctorReport, runDoctorChecks, type DoctorProbes } from '../chat/
 import type { DoctorPort } from '../popups/doctor-port.js';
 import type { Announce } from '../popups/notifications.js';
 import type { ReportMembers, ReportsPort, WorkflowsReading } from '../popups/report-port.js';
-import { createContextPort, MEMORY_OFF_CONTEXT, skillWithdrawal } from '../popups/context-port.js';
+import {
+  approvalWriteNotice,
+  createContextPort,
+  MEMORY_OFF_CONTEXT,
+  skillWithdrawal,
+} from '../popups/context-port.js';
 import {
   createSkillImportPort,
   parseSkillInvocation,
@@ -4472,9 +4477,11 @@ export function createChatLineHandler(
         return {
           saved: false,
           text:
-            result === 'skipped'
-              ? 'Approval cancelled.'
-              : 'Approval could not be saved. Reopen Skills and review the current file.',
+            result === 'full' || result === 'unavailable'
+              ? approvalWriteNotice(result)
+              : result === 'skipped'
+                ? 'Approval cancelled.'
+                : 'Reopen Skills and review the current file.',
         };
       },
     };

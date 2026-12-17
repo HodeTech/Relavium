@@ -137,6 +137,7 @@ describe('requestQuestion (ADR-0132 §3, §4)', () => {
     settle();
     store.handleReviewInput('', { return: true });
     expect(store.getSnapshot().question).toBeDefined();
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('', { return: true, eventType: 'press' });
     expect(await pending).toEqual({ kind: 'skipped' });
   });
@@ -165,6 +166,7 @@ describe('requestQuestion (ADR-0132 §3, §4)', () => {
     settle();
     store.handleReviewInput('', { return: true });
     expect(store.getSnapshot().question).toBeDefined();
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('', { return: true, eventType: 'press' });
     expect(await pending).toMatchObject({
       answers: [{ selected: ['alpha.ts'] }, { selected: ['beta.ts'] }],
@@ -372,6 +374,7 @@ describe('a question must be on screen long enough to read before a key counts (
     store.handleReviewInput('1', {});
     expect(store.getSnapshot().question).toBeDefined();
     vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('1', { eventType: 'press' });
     expect(await outcome(pending)).toMatchObject({ ok: true });
   });
@@ -392,6 +395,7 @@ describe('a question must be on screen long enough to read before a key counts (
     store.handleReviewInput('1', {});
     expect(store.getSnapshot().question).toBeDefined();
     vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('1', { eventType: 'press' });
     expect(await outcome(pending)).toMatchObject({ ok: true });
   });
@@ -466,6 +470,10 @@ describe('a question must be on screen long enough to read before a key counts (
     store.handleReviewInput('', { return: true });
     expect(store.getSnapshot().question?.heldChoice).toBe(true);
     expect(store.getSnapshot().question?.entries[0]?.own).toBe('my text');
+    vi.advanceTimersByTime(1700);
+    store.handleReviewInput('', { return: true, eventType: 'press' });
+    expect(store.getSnapshot().question?.heldChoice).toBe(true);
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('', { return: true, eventType: 'press' });
     expect(await pending).toMatchObject({ answers: [{ other: 'my text' }] });
   });
@@ -482,15 +490,15 @@ describe('a question must be on screen long enough to read before a key counts (
     store.handleReviewInput('', { return: true });
     expect(store.getSnapshot().question?.index).toBe(1);
     expect(store.getSnapshot().question?.entries[1]?.ticked).toEqual([]);
-    settle();
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('', { return: true, eventType: 'press' });
     expect(store.getSnapshot().question?.index).toBe(2);
-    settle();
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('', { return: true, eventType: 'press' }); // answers question 3: the REVIEW tab shows, nothing is sent yet
     expect(store.getSnapshot().question?.index).toBe(3);
     store.handleReviewInput('', { return: true }); // held: the Review tab has not settled
     expect(store.getSnapshot().question).toBeDefined();
-    settle();
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('', { return: true, eventType: 'press' }); // the person reviewed it and sends
     expect(await outcome(pending)).toMatchObject({
       ok: true,
@@ -515,6 +523,7 @@ describe('a question must be on screen long enough to read before a key counts (
     expect(next).not.toBe(opening);
     store.handleReviewInput('s', { ctrl: true }); // ignored: the new frame has not settled
     settle();
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('s', { ctrl: true, eventType: 'press' });
     await pending;
     expect(store.getSnapshot().questionFrame).toBeUndefined();
@@ -531,6 +540,7 @@ describe('a question must be on screen long enough to read before a key counts (
     store.handleReviewInput('1', {}); // a key typed right after `fg`, before the repaint
     expect(store.getSnapshot().question).toBeDefined();
     settle();
+    vi.advanceTimersByTime(2000);
     store.handleReviewInput('1', { eventType: 'press' });
     expect(await outcome(pending)).toMatchObject({ ok: true });
   });

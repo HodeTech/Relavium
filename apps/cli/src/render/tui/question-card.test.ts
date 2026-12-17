@@ -585,7 +585,7 @@ describe('what the card says', () => {
     expect(first[1]).toBe('Esc / [Ctrl+C] stops the turn');
     const second = projectQuestionCard({ ...state, index: 1 }, COLUMNS).keys[0];
     expect(second).toBe(
-      '↑/↓ move · Space tick · Enter pick first · ←/→ questions · [Ctrl+S] skip all',
+      '↑/↓ move · Space toggle · pick one or more · ←/→ questions · [Ctrl+S] skip all',
     );
     const fieldKeys = projectQuestionCard(
       { ...state, field: { text: '', cursor: 0 } },
@@ -607,6 +607,22 @@ describe('what the card says', () => {
     const view = projectQuestionCard(initialQuestionCard(request), COLUMNS);
     const everything = [view.rule, ...view.body.map((row) => row.text), ...view.keys].join('\n');
     expect(everything).not.toMatch(/\[y\]|\[a\]|\[n\]|\[c\]|always|approve|deny/i);
+  });
+
+  it('offers Enter to submit a group only while it has an answer', () => {
+    let state = initialQuestionCard({ questions: request.questions.slice(1) });
+    const keys = () => projectQuestionCard(state, COLUMNS).keys[0];
+    const press = (input: string, key = {}) => {
+      const action = reduceQuestionKey(state, input, key, true);
+      if (action.kind === 'state') state = action.state;
+    };
+    expect(keys()).not.toContain('Enter');
+    press('', { return: true });
+    expect(state.hint).toContain('Pick at least one');
+    press(' ');
+    expect(keys()).toContain('Space toggle · Enter send');
+    press(' ');
+    expect(keys()).toContain('Space toggle · pick one or more');
   });
 
   it('round-trips with the reducer: a key that changes the highlight changes the projection', () => {
@@ -748,6 +764,36 @@ describe('the Review tab (ADR-0132 §3)', () => {
     const view = projectQuestionCard({ ...review, heldChoice: true }, COLUMNS);
     expect(view.body[0]?.text).toContain('Release the key. Wait 2 seconds, then press again.');
     expect(view.body.slice(1)).toEqual(projectQuestionCard(review, COLUMNS).body.slice(1));
+  });
+
+  it('distinguishes labels from a list of choices or quoted own text', () => {
+    const state = answered();
+    const questions = request.questions.map((q) =>
+      q.multiSelect
+        ? {
+            ...q,
+            options: [
+              ...q.options,
+              { label: 'one, two', description: 'Both' },
+              { label: '“one”', description: 'Quoted' },
+            ],
+          }
+        : q,
+    );
+    const summary = (ticked: number[]) =>
+      projectQuestionCard(
+        {
+          ...state,
+          request: { questions },
+          entries: state.entries.map((entry, index) =>
+            index === 1 ? { ...entry, ticked } : entry,
+          ),
+        },
+        COLUMNS,
+      ).body[2]?.text;
+    expect(summary([0, 1])).toContain('1. one, 2. two');
+    expect(summary([2])).toContain('3. one, two');
+    expect(summary([3])).toContain('4. “one”');
   });
 
   it('marks an unanswered question and shows the note the reducer left', () => {
@@ -924,6 +970,43 @@ describe('the Review tab shows the whole answer, or says how much it hides (ADR-
       answer: { answers: values.map((other) => ({ selected: [], other })) },
     });
   });
+
+  it.each(['ᄀ'.repeat(100), 'क्'.repeat(100) + 'क'])(
+    'wraps the code points of a single oversized grapheme and sends the original',
+    (value) => {
+      const open = reduceQuestionKey(initialQuestionCard(requestOf(2)), value, {}, true);
+      if (open.kind !== 'state') throw new Error('Expected an own answer');
+      const field = projectQuestionCard(open.state, COLUMNS).body.find(
+        (row) => row.tone === 'field',
+      );
+      expect(field?.text).toContain('<U+');
+      expect(displayWidth(field?.text ?? '')).toBeLessThanOrEqual(WIDTH);
+      let state = open.state;
+      for (const [input, key] of [
+        ['', { return: true }],
+        ['ok', {}],
+        ['', { return: true }],
+      ] as const) {
+        const next = reduceQuestionKey(state, input, key, true);
+        if (next.kind !== 'state') throw new Error('Expected a question or review');
+        state = next.state;
+      }
+      const overview = projectQuestionCard(state, COLUMNS);
+      expect(overview.keys[0]).toContain('↑/↓ full text');
+      expect(overview.body[1]?.text).toContain('<U+');
+      const all: string[] = [];
+      for (let reviewPage = 0; reviewPage <= (overview.reviewPages ?? 0); reviewPage++) {
+        const view = projectQuestionCard({ ...state, reviewPage }, COLUMNS);
+        for (const row of view.body) expect(displayWidth(row.text)).toBeLessThanOrEqual(WIDTH);
+        if (reviewPage > 0) all.push(...view.body.slice(1).map((row) => row.text.slice(2)));
+      }
+      expect(decodeTokens(all.join(''))).toContain(value);
+      expect(reduceQuestionKey(state, '', { return: true }, true)).toMatchObject({
+        kind: 'submit',
+        answer: { answers: [{ other: value }, { other: 'ok' }] },
+      });
+    },
+  );
 
   it('a short answer keeps one row and the long one takes the rows it leaves', () => {
     const rows = projectQuestionCard(reviewOf(['ok', 'fine', 'x'.repeat(500)]), COLUMNS).body;

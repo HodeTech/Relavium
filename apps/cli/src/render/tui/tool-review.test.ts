@@ -2133,6 +2133,11 @@ describe('isAffirmativeReviewKey — only the Ctrl+Y / Ctrl+G chords are affirma
       expect(isAffirmativeReviewKey(card(), input, {}), input).toBe(false);
     expect(isAffirmativeReviewKey(card(), 'y', { ctrl: true, meta: true })).toBe(false);
     expect(isAffirmativeReviewKey(card(), 'g', { ctrl: true, meta: true })).toBe(false);
+    for (const modifier of [{ shift: true }, { hyper: true }, { super: true }, { return: true }]) {
+      for (const input of ['y', 'g']) {
+        expect(isAffirmativeReviewKey(card(), input, { ctrl: true, ...modifier })).toBe(false);
+      }
+    }
     expect(isAffirmativeReviewKey(card(), 'n', CTRL)).toBe(false);
     expect(isAffirmativeReviewKey(card(), 'r', CTRL)).toBe(false);
   });

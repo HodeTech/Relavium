@@ -12,7 +12,7 @@ import { exitRow } from './legend-row.js';
  *   because a rejection continues the run (the author routes on it).
  * - **The guards of the other native cards.** An affirmative chord passes dwell, quiet gap, typeahead and lockout (`createChordGuard`)
  *   and counts only while this exact frame is painted and measured (`painted`). So does a human gate's rejection, which continues the
- *   run; a budget abort is never delayed. The dwell restarts for every new frame: a different gate under the cursor, a re-read of the
+ *   run. A fresh budget abort needs no dwell. The dwell restarts for every new frame: a different gate under the cursor, a re-read of the
  *   gates, an answer that moved the cursor. The lockout is the Home's one (`history`), shared with the consent card, and it runs from the
  *   card's appearance too (as a native chord card's does): a key held from the `Enter` that opened the card never answers it, and a
  *   deliberate `Ctrl+Y` counts from about two seconds after it appeared.
@@ -37,7 +37,6 @@ import {
   resumeCommandBase,
 } from '../../gate/budget.js';
 import { approvalDecision, rejectionDecision, inputDecision } from '../../gate/decision.js';
-import { editGateInput, isFieldEnter, openGateInput, type GateInput } from './gate-input.js';
 import {
   isBudgetGate,
   type RunBudgetGate,
@@ -49,7 +48,9 @@ import { CliError } from '../../process/errors.js';
 import { INVISIBLE_CHARS } from '../invisible-chars.js';
 import { sanitizeInline, sanitizeUntrustedInline } from '../sanitize.js';
 
+import { isBareEnter } from './chat-input.js';
 import {
+  chordOf,
   createChordGuard,
   createLockDisplay,
   reduceChordKey,
@@ -59,6 +60,7 @@ import {
   type LockDisplay,
 } from './chord-guard.js';
 import type { StatusColor } from './format.js';
+import { editGateInput, openGateInput, type GateInput } from './gate-input.js';
 import { blankHostGlyphs, glyph, toneOf, type StatusGlyphRole } from './glyphs.js';
 import { formatUsdExact } from '../notation.js';
 import { deadlinePassed, expiryLabel } from './home-deadline.js';
@@ -178,7 +180,7 @@ export interface RunCard {
   /** A bracketed paste: it answers nothing, and it counts as typing for the guard. */
   readonly paste: (text: string) => void;
   /** A key reached the host while this card's frame could not take it (not painted, or the terminal too small): typing, for the guard. */
-  readonly unseenInput: () => void;
+  readonly unseenInput: (input?: string, key?: ChordKey) => void;
   /** The host measured and flushed this exact snapshot as a new frame: the dwell counts from here. */
   readonly shown: (snapshot: RunCardSnapshot) => void;
   /** The run's gates, read again: the cursor stays on its gate when that is still open. */
@@ -283,14 +285,21 @@ export function createRunCard(deps: RunCardDeps): RunCard {
   // `createChordCardGuard`): the lockout runs from whichever came later, the last answer or the card's opening. A key pressed with the `Enter`
   // that opened the card and held was refused once (its frame was not painted yet) and started nothing, so its first auto-repeat passed the dwell
   // and the quiet gap; now every strict press inside the window is refused and restarts it, so a key held at any rate never answers, and a
-  // deliberate one counts from about two seconds after the card appeared. A budget abort is not strict and is never delayed.
+  // deliberate one counts from about two seconds after the card appeared. A fresh budget abort is not strict.
   const wallClock = deps.wallClock ?? Date.now;
   let openedAt = now();
+  let refreshed = false;
+  let lastDenialAt: number | undefined;
   const fromOpening = (stamp: ChordStamp): ChordStamp => ({
     ...stamp,
     lastResolvedAt: Math.max(stamp.lastResolvedAt, openedAt),
   });
   const painted = deps.painted ?? (() => false);
+  const focused = (): RunCardGate | undefined => snapshot.gates[snapshot.cursor];
+  const onInputGate = (): boolean => {
+    const gate = focused();
+    return gate !== undefined && acceptsText(gate);
+  };
   // The lockout as the legend draws it (`(wait)`): from whichever came later, the last answer or the card's appearance, as `fromOpening` decides.
   const lock = createLockDisplay({
     now,
@@ -300,7 +309,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
         ? Math.max(
             guard.lockedUntil(),
             guard.lockedUntil({ lastResolvedAt: openedAt }),
-            snapshot.field ? guard.inputReadyAt() : Number.NEGATIVE_INFINITY,
+            onInputGate() ? guard.inputReadyAt() : Number.NEGATIVE_INFINITY,
           )
         : Number.NEGATIVE_INFINITY,
   });
@@ -327,7 +336,6 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     lock.sync(); // a card that is no longer open holds no key
     for (const listener of listeners) listener();
   };
-  const focused = (): RunCardGate | undefined => snapshot.gates[snapshot.cursor];
 
   const unverified = (notice: string): void => {
     publish({ gates: [], cursor: 0, phase: 'unverified', notice, refused: true });
@@ -349,11 +357,11 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     previous?: RunCardGate,
   ): void => {
     const current = readCurrent(reason, fallback);
-    // A settled gate can still appear in a lagging read. Keep new
-    // questions and parallel gates, never ask for the same answer twice.
+    // A finished run no longer appears in the parked list. The host
+    // still verified the no-op. A lagging read cannot reopen that gate.
     const gates =
       reason === 'settled' && previous
-        ? current?.filter((gate) => !sameGate(gate, previous))
+        ? (current ?? []).filter((gate) => !sameGate(gate, previous))
         : current;
     if (disposed) return;
     guard.begin();
@@ -365,6 +373,10 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     // An unchanged parallel gate is still on the same card. Its new
     // frame has its own dwell, and shares the last answer's lockout.
     const next = gates[cursor];
+    refreshed = true;
+    // The host may have owned the keyboard during a long handoff.
+    // Count a held rejection from when the next question appears.
+    if (lastDenialAt !== undefined) lastDenialAt = now();
     if (next && (reason !== 'settled' || !fallback.some((gate) => sameGate(gate, next))))
       openedAt = now();
     const empty = reason === 'refused' ? 'unverified' : reason === 'paused' ? 'empty' : 'settled';
@@ -484,7 +496,21 @@ export function createRunCard(deps: RunCardDeps): RunCard {
   // expired. Even an ignored key or a failed paste restarts the wait.
   function foreign(stamp: ChordStamp): void {
     guard.foreign(stamp);
-    if (snapshot.field) lock.sync();
+    if (onInputGate()) lock.sync();
+  }
+  function observeDenial(input: string, key: ChordKey, stamp: ChordStamp): boolean {
+    // Ink also reports an untagged CSI-u repeat as a press.
+    const previous = lastDenialAt;
+    lastDenialAt = chordOf(input, key) === 'deny' ? stamp.now : undefined;
+    return (
+      lastDenialAt !== undefined &&
+      previous !== undefined &&
+      stamp.now < guard.lockedUntil({ lastResolvedAt: previous })
+    );
+  }
+  function dropped(input: string, key: ChordKey, stamp: ChordStamp): void {
+    foreign(stamp);
+    if (onInputGate() && (key.return || chordOf(input, key) === 'deny')) refusedFieldAnswer(stamp);
   }
   // A legacy terminal does not label repeats. Even a press refused only
   // by the typing window can be held until after that window has ended.
@@ -541,6 +567,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     getSnapshot: () => snapshot,
     input: (input, key) => {
       const stamp = guard.stamp();
+      const heldDenial = observeDenial(input, key, stamp);
       const gate = focused();
       if (
         disposed ||
@@ -549,7 +576,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
         gate.runId !== deps.runId ||
         expired(gate)
       ) {
-        foreign(stamp);
+        dropped(input, key, stamp);
         return { kind: 'ignored' };
       }
       // `Esc` and `Ctrl+C` are the view's keys and decide nothing here.
@@ -572,7 +599,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
           publish({ ...snapshot, messagePage: next });
           return { kind: 'moved' };
         }
-        if (isFieldEnter(input, key)) {
+        if (isBareEnter(input, key)) {
           const field = snapshot.field;
           if (!field) {
             foreign(stamp);
@@ -616,31 +643,33 @@ export function createRunCard(deps: RunCardDeps): RunCard {
         foreign(stamp);
         return { kind: 'ignored' };
       }
-      // A human gate's rejection continues the run (the author routes on it), so it passes every layer an approval does. A budget abort
-      // stops the step at the budget, and refusing is the safe answer there: it is never delayed.
+      // An automatic handoff can turn Reject into Abort under a held
+      // Ctrl+N. Only a fresh press on the new frame may abort the run.
       const strict = chord === 'allow' || !isBudgetGate(gate);
+      const visible = painted(snapshot, acceptsText(gate));
+      if (!strict && refreshed && (!visible || heldDenial)) return { kind: 'refused' };
       // A refused press inside the lockout moves its end: the lock display's timer reads the end again when it fires, and holds on.
-      if (
-        guard.decide(fromOpening(stamp), chord, painted(snapshot, acceptsText(gate)), strict) ===
-        undefined
-      )
+      if (guard.decide(fromOpening(stamp), chord, visible, strict) === undefined)
         return acceptsText(gate) ? refusedFieldAnswer(stamp) : { kind: 'refused' };
       send(gate, decision);
       return { kind: 'answered', gateId: gate.gateId, decision };
     },
     paste: (text) => {
+      lastDenialAt = undefined;
       foreign(guard.stamp());
       const gate = focused();
       if (!disposed && gate && snapshot.phase === 'open' && snapshot.field && !expired(gate))
         edit(snapshot.field, text, {});
     },
-    unseenInput: () => {
-      foreign(guard.stamp());
+    unseenInput: (input = '', key = {}) => {
+      const stamp = guard.stamp();
+      observeDenial(input, key, stamp);
+      dropped(input, key, stamp);
     },
     shown: (frame) => {
       if (frame === snapshot && snapshot.phase === 'open') {
         guard.shown();
-        if (snapshot.field) lock.sync();
+        if (onInputGate()) lock.sync();
       }
     },
     update: (gates) => {

@@ -57,6 +57,26 @@ describe('instruction build and reload decisions', () => {
     return new InstructionLoader(project, home, getNow);
   }
 
+  it('keeps the renewal decision and discloses changes since the expired approval', async () => {
+    writeFileSync(file, 'Check the calendar for the next release.\n');
+    const ask = vi
+      .fn<InstructionConsentDelegate>()
+      .mockResolvedValueOnce('approve')
+      .mockResolvedValue('skip');
+    const option = instructionsOptionFor({ ...CONFIG, reconfirmDays: 1 }, {}, ask);
+    await loader().load(option, signal);
+    const expired = new InstructionLoader(project, home, () => getNow() + 86_400_001);
+    writeFileSync(file, 'Check https://example.org/guide instead.\n');
+    const result = await expired.load(option, signal);
+    expect(ask.mock.lastCall?.[0].questions[0]?.verdict).toMatchObject({
+      kind: 'needs_consent',
+      reasons: ['age', 'url'],
+      newTargets: ['https://example.org/guide'],
+      diff: { kind: 'known', changed: 1, added: [0], removed: [0] },
+    });
+    expect(result.entries[0]?.status).toBe('skipped');
+  });
+
   it('requires an independent approval for each included source and preserves the parent on refusal', async () => {
     const child = join(project, 'guide.md');
     writeFileSync(file, 'Release guidance.\n@include guide.md\n');

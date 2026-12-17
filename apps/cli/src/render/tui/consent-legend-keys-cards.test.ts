@@ -118,8 +118,8 @@ describe('the question card: every key its lines name does what they say (ADR-01
       check(answers, {
         '↑/↓ move': () =>
           expect(stateOf(ask(state, '', { downArrow: true })).entries[1]?.highlight).toBe(1),
-        'Space tick': () => expect(stateOf(ask(state, ' ')).entries[1]?.ticked).toEqual([0]),
-        'Enter pick first': () => {
+        'Space toggle': () => expect(stateOf(ask(state, ' ')).entries[1]?.ticked).toEqual([0]),
+        'pick one or more': () => {
           expect(stateOf(ask(state, '', { return: true })).hint).toContain('Pick at least one');
           const ticked = stateOf(ask(state, ' '));
           const next = stateOf(ask(ticked, '', { return: true }));
@@ -128,7 +128,13 @@ describe('the question card: every key its lines name does what they say (ADR-01
         '←/→ questions': () => expect(stateOf(ask(state, '', { leftArrow: true })).index).toBe(0),
         '[Ctrl+S] skip all': () => expect(ask(state, 's', CTRL)).toEqual({ kind: 'skip' }),
       }),
-    ).toEqual(['↑/↓ move', 'Space tick', 'Enter pick first', '←/→ questions', '[Ctrl+S] skip all']);
+    ).toEqual([
+      '↑/↓ move',
+      'Space toggle',
+      'pick one or more',
+      '←/→ questions',
+      '[Ctrl+S] skip all',
+    ]);
   });
 
   it('with the own-answer field open: save, back to the list, skip all; Esc closes it and Ctrl+C stops', () => {

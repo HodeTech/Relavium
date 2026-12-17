@@ -72,6 +72,12 @@ export function skillWithdrawal(
 
 export const MEMORY_OFF_CONTEXT = 'Memory is off for this chat. No workspace context is sent.';
 
+export function approvalWriteNotice(result: 'full' | 'unavailable'): string {
+  return result === 'full'
+    ? 'Approval log is full. Approval was not saved.'
+    : 'Approval unconfirmed. Check log access and /context.';
+}
+
 export interface ContextRow {
   readonly entry: InstructionEntry;
   readonly changed: boolean;
@@ -91,6 +97,8 @@ export interface ContextRow {
 }
 
 export interface ContextReading {
+  /** The read for this report can differ from the held guidance snapshot. */
+  readonly ledgerUnreadable?: boolean;
   readonly undo?: ReturnType<import('../undo/session.js').ChatUndo['describe']> | undefined;
   readonly skills?:
     | ReturnType<import('../chat/request-context-port.js').ChatRequestContext['skillFacts']>
@@ -341,6 +349,7 @@ export function createContextPort(
       });
       const facts = session.facts();
       return {
+        ledgerUnreadable: option.mode === 'interactive' && consent.kind === 'unavailable',
         ...(notes === undefined ? {} : { notes: notes.facts() }),
         ...(skills === undefined ? {} : { skills: skills() }),
         undo: undo?.(),

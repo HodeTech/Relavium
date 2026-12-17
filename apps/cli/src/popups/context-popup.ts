@@ -36,6 +36,7 @@ export const CONTEXT_ENVIRONMENT = 'environment';
 const COPY = { key: 'c', verb: 'copy report' } as const;
 const APPROVE = { key: 'a', verb: 'approve this text', short: 'approve' } as const;
 const WITHDRAW = { key: 't', verb: 'withdraw approval', short: 'withdraw' } as const;
+const LEDGER_UNREADABLE = 'Saved approvals could not be checked.';
 const NUMBER = new Intl.NumberFormat('en-US');
 
 function managedStatus(item: ManagedContextRow): string {
@@ -54,13 +55,17 @@ export function managedContextControls(item: ManagedContextRow) {
   return [COPY, ...(item.mayWithdraw ? [WITHDRAW] : [])];
 }
 
-export function managedContextDetails(item: ManagedContextRow): PopupContent {
+export function managedContextDetails(
+  item: ManagedContextRow,
+  reading: ContextReading,
+): PopupContent {
   return {
     kind: 'report',
     page: true,
     lines: [
       instructionDisplayPath(item.source.path),
       managedStatus(item),
+      ...(reading.ledgerUnreadable ? [LEDGER_UNREADABLE] : []),
       ...(item.source.includedFrom === undefined
         ? []
         : ['Included from ' + instructionDisplayPath(item.source.includedFrom)]),
@@ -129,6 +134,8 @@ export function contextList(reading: ContextReading): PopupContent {
   )
     return { kind: 'report', lines: location === undefined ? [header] : [header, location] };
   const rows: PopupListRow[] = [{ id: 'header', label: header, section: true, enabled: false }];
+  if (reading.ledgerUnreadable)
+    rows.push({ id: 'ledger', label: LEDGER_UNREADABLE, section: true, enabled: false });
   if (location !== undefined)
     rows.push({ id: 'location', label: location, section: true, enabled: false });
   if (reading.snapshot?.chainCut === true)
@@ -251,6 +258,7 @@ export function contextDetailControls(row?: ContextRow) {
 export function contextCopy(reading: ContextReading): readonly string[] {
   return [
     contextHeading(reading),
+    ...(reading.ledgerUnreadable ? [LEDGER_UNREADABLE] : []),
     ...(reading.snapshot?.root?.via === 'none' ? ['This is not a project folder.'] : []),
     ...reading.rows.map((row) => {
       const { source } = row.entry;
@@ -306,8 +314,7 @@ export function contextDetail(row: ContextRow, reading: ContextReading): PopupCo
     }
     if (row.changed)
       lines.push('Changed on disk. Reload from the report to consider the new text.');
-    if (reading.snapshot?.ledger?.kind === 'unavailable')
-      lines.push('Saved approvals could not be checked.');
+    if (reading.ledgerUnreadable) lines.push(LEDGER_UNREADABLE);
     if (row.diff?.kind === 'known') {
       lines.push(
         `Drift ${instructionDiffCount(row.diff)} lines · limit ${NUMBER.format(reading.driftLimit ?? 0)}`,
@@ -354,7 +361,7 @@ export function contextApprovalSpec(
       'SHA-256',
       ...wrapPopupText(question.source.sha256, width),
     ]),
-    ...(request.ledgerUnreadable ? ['Saved approvals could not be checked.'] : []),
+    ...(request.ledgerUnreadable ? [LEDGER_UNREADABLE] : []),
   ];
   const steps: PopupStep[] = [];
   // These short pages fit both hosts at the terminal floor. The host verifies their actual fit.

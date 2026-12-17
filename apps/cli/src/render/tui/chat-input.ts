@@ -31,6 +31,22 @@ export interface ChatKey {
   readonly pageDown?: boolean;
 }
 
+/** Only one unmodified Enter may confirm a decision. A chunk of text
+ * ending in a return remains text, even if a key reader sets return. */
+export function isBareEnter(input: string, key: ChatKey): boolean {
+  return (
+    key.return === true &&
+    (input === '' || input === '\r') &&
+    !key.shift &&
+    !key.ctrl &&
+    !key.meta &&
+    !key.hyper &&
+    !key.super &&
+    key.eventType !== 'repeat' &&
+    key.eventType !== 'release'
+  );
+}
+
 /** A cursor MOVE (no text change). A modified arrow (Ctrl/Alt) or Alt+B/F is a word motion; Home/End (or
  *  Ctrl+A/Ctrl+E) go to the start/end of the CURRENT line (multiline-aware); `up`/`down` move a visual line
  *  within a multi-line buffer (a NO-OP at the top/bottom edge — the caller falls back to history recall there). */

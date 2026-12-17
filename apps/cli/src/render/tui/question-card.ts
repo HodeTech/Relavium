@@ -37,6 +37,7 @@ import {
   legendItems,
 } from './legend.js';
 import { blankHostMarks, glyph, plainFormInForce } from './glyphs.js';
+import { fieldFits } from './field-line.js';
 import { escapeScreenText, screenText } from './screen-text.js';
 import { sheetRule } from './sheet-frame.js';
 import { displayWidth, fitColumns, measuredClusters } from './viewport.js';
@@ -248,6 +249,16 @@ function optionRow(
   return { text, tone: focused ? 'highlight' : chosen ? 'chosen' : 'option' };
 }
 
+/** An own answer can contain a single grapheme wider than a row. Keep the
+ * answer intact and display code points that can wrap even in that case. */
+function wideAnswerTokens(text: string): string | undefined {
+  if (fieldFits(text)) return undefined;
+  return escapeScreenText(
+    text,
+    (character) => !ASCII_LINE.test(character) || isHostMark(character),
+  );
+}
+
 function ownRow(state: QuestionCardState, entry: QuestionEntry, width: number): QuestionCardRow {
   const question = currentQuestion(state);
   const index = question.options.length;
@@ -262,12 +273,13 @@ function ownRow(state: QuestionCardState, entry: QuestionEntry, width: number): 
         ? ` ${String([...state.field.text].length)}/${String(ASK_USER_BOUNDS.ownTextCodePoints)}`
         : '';
     const typed = tail(
-      `${state.field.text}${glyph('caret')}`,
+      `${wideAnswerTokens(state.field.text) ?? state.field.text}${glyph('caret')}`,
       Math.max(1, room - displayWidth(counter)),
     );
     return { text: `${prefix}${typed}${counter}`, tone: 'field' };
   }
-  const label = entry.own ?? OWN_PLACEHOLDER;
+  const label =
+    entry.own === undefined ? OWN_PLACEHOLDER : (wideAnswerTokens(entry.own) ?? entry.own);
   return {
     text: `${prefix}${head(label, room)}`,
     tone: focused ? 'highlight' : chosen ? 'chosen' : 'own',
@@ -279,13 +291,20 @@ function summaryOf(state: QuestionCardState, index: number, width: number): stri
   const question = state.request.questions[index];
   const entry = state.entries[index];
   if (question === undefined || entry === undefined) return '';
+  const drawn = drawnLabels(question, width);
+  // Keep option numbers when labels could read as multiple choices or as typed text.
+  const numbered = drawn.some(
+    (label) => label.includes('“') || (question.multiSelect && label.includes(',')),
+  );
   const labels = [...entry.ticked]
     .sort((a, b) => a - b)
     .flatMap((optionIndex) => {
-      const label = drawnLabels(question, width)[optionIndex];
-      return label === undefined ? [] : [label];
+      const label = drawn[optionIndex];
+      if (label === undefined) return [];
+      return [numbered ? String(optionIndex + 1) + '. ' + label : label];
     });
-  return [...labels, ...(entry.own === undefined ? [] : [`“${entry.own}”`])].join(', ');
+  if (entry.own !== undefined) labels.push(`“${wideAnswerTokens(entry.own) ?? entry.own}”`);
+  return labels.join(', ');
 }
 
 /**
@@ -357,11 +376,12 @@ function keyRows(
       const own = entry.highlight === question.options.length;
       const opens = opensOwnField(state);
       const digits = '1–' + String(question.options.length);
-      const choice = question.multiSelect && !own ? [{ keys: 'Space', verb: 'tick' }] : [];
+      const choice = question.multiSelect && !own ? [{ keys: 'Space', verb: 'toggle' }] : [];
       const select = opens ? 'edit text' : effect;
-      const pick = question.multiSelect
-        ? { keys: 'Enter', verb: !opens && !isAnswered(state, state.index) ? 'pick first' : select }
-        : { keys: own ? 'Enter' : ['Enter', digits], verb: select };
+      const pick =
+        question.multiSelect && !opens && !isAnswered(state, state.index)
+          ? { text: 'pick one or more' }
+          : { keys: own || question.multiSelect ? 'Enter' : ['Enter', digits], verb: select };
       const essentials: LegendItem[] = [{ keys: '↑/↓', verb: 'move' }, ...choice, pick];
       if (own && !question.multiSelect) essentials.push({ keys: digits, verb: effect });
       essentials.push(several ? questions : tab);
@@ -493,7 +513,8 @@ function projectReview(
           const label = q.options[k]?.label;
           return label === undefined ? [] : [String(k + 1) + '. ' + exact(label)];
         });
-      if (entry?.own !== undefined) selected.push('“' + exact(entry.own) + '”');
+      if (entry?.own !== undefined)
+        selected.push('“' + (wideAnswerTokens(entry.own) ?? exact(entry.own)) + '”');
       const values = selected.length ? selected : ['not answered yet'];
       for (const [index, value] of values.entries()) {
         const line = (index === 0 ? String(i + 1) + ' ' + exact(q.header) + ' → ' : '') + value;

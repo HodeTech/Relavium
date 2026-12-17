@@ -141,8 +141,10 @@ renderer.
 and not in colour: its standing, directory and warnings are plain rows (`⚠` plus
 the sentence; colour only emphasises), a locked answer is missing from the key row
 and the lock is explained in a sentence, the open two-step question is the card's
-plainest text and says that any other key cancels and allows nothing, a note says
-when an Enter came outside its window, and a control character or an empty argument
+plainest text. Only plain Enter confirms the wider grant. Other keys cancel
+that question. Ctrl+Y can still allow the current call once, and Ctrl+N
+denies it. A note explains how to retry after an early or late Enter.
+A control character or an empty argument
 shows as an escape or `(empty)` instead of nothing. The contract is
 [command-permissions.md](command-permissions.md#the-command-card).
 
