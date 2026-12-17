@@ -42,7 +42,7 @@ function uncertainPort(user: string, value: string): boolean {
 
 // A list separator may belong to a password. Only a public host or an
 // explicit HTTP path gives us a boundary after an ambiguous authority.
-function possiblePassword(part: string): boolean {
+function possiblePassword(part: string, publicContact: PublicContact): boolean {
   const list = /[,;|][a-z][\w+.-]*$/i.exec(part);
   const colon = part.indexOf(':');
   const slash = part.indexOf('/');
@@ -55,6 +55,10 @@ function possiblePassword(part: string): boolean {
     return !list || !hostShaped(prefix);
   }
   if (/[/?#]/.test(part.slice(0, colon))) return false;
+  // Apply the ordinary scanner's public query rule to this interval only.
+  // A later scheme can still introduce its own credentials.
+  const query = prefix.search(/[?#]/);
+  if (query >= 0 && publicContact(prefix, query)) return false;
   if (slash < 0) return true;
   if (/^\/https?$/i.test(part.slice(slash)) && !/[,@]/.test(prefix)) return false;
   return !isPort(prefix.slice(colon + 1));
@@ -63,7 +67,7 @@ function possiblePassword(part: string): boolean {
 // A password can contain :// fragments. Inspect each interval once
 // before the ordinary scan skips to the two nearest separators.
 // The final @ also covers passwords containing an earlier @.
-function splitBeforeScheme(text: string): boolean {
+function splitBeforeScheme(text: string, publicContact: PublicContact): boolean {
   for (const [token] of text.matchAll(/:\/\/[^\s"'}\]]*/g)) {
     const last = token.lastIndexOf('://', token.lastIndexOf('@'));
     for (let separator = 0; separator < last; ) {
@@ -74,7 +78,7 @@ function splitBeforeScheme(text: string): boolean {
       // with two slashes. Another separator before the final @ would
       // otherwise discard the username and expose that password.
       if (separator < last && !/[:/,;|?#@]/.test(part)) return true;
-      if (possiblePassword(part)) return true;
+      if (possiblePassword(part, publicContact)) return true;
     }
   }
   return false;
@@ -84,7 +88,7 @@ function scan(text: string, publicContact: PublicContact): Span[] {
   const spans: Span[] = [];
   const first = text.indexOf('://');
   if (first < 0) return spans;
-  if (text.includes('://', first + 3) && splitBeforeScheme(text))
+  if (text.includes('://', first + 3) && splitBeforeScheme(text, publicContact))
     return [{ start: 0, end: text.length, ambiguous: true, overlaps: true }];
   // Search for the literal separator first. A pattern starting with a
   // letter would retry a 32-character suffix at every byte of long prose.

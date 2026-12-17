@@ -107,6 +107,12 @@ describe('additive userinfo masks (ADR-0237)', () => {
     ]) {
       expect(read(text)).toEqual({ value: text, settled: true });
     }
+    for (const end of ['d@e', 'f@g']) {
+      const text = 'https://public.example:443?next=a://b?next=c://' + end;
+      expect(redactSecretShapedText(text)).toBe(text);
+      expect(scrubSecrets(text)).toBe(text);
+      expect(read(text)).toEqual({ value: text, settled: true });
+    }
   });
 
   it('refuses a password key whose extended mask consumes a public destination', () => {

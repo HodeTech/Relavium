@@ -1593,7 +1593,7 @@ export const mutations = [
   control(
     'url-nested-ambiguity',
     'packages/shared/src/url-credential-ranges.ts',
-    "  if (text.includes('://', first + 3) && splitBeforeScheme(text))",
+    "  if (text.includes('://', first + 3) && splitBeforeScheme(text, publicContact))",
     '  if (false)',
     ['packages/core/src/tools/url-credentials.test.ts'],
     45,
