@@ -292,9 +292,11 @@ stays open for the whole session, so a body cap would fire on a healthy one. The
 event boundary — a blank line, terminated by `\n`, `\r\n` or a lone `\r`.
 
 Every bound counts **UTF-8 bytes**, and a schema is measured as its canonical JSON serialization — the form
-that actually travels. An over-bound **tool** is dropped and reported through the same `SkippedTool` channel
-an unsupported `inputSchema` uses, so the server stays usable; an over-bound **result or message fails the
-call**, because half a tool result reaching the model is a wrong answer that looks like a right one. Once a
+that actually travels. An over-bound tool definition normally goes through the same
+`SkippedTool` channel as an unsupported `inputSchema`, so the server stays usable.
+The SDK checks output contracts first. An `outputSchema` containing a string over
+4 KiB stops the whole startup group (see [Tool discovery](#tool-discovery)).
+An over-bound **result or message fails the call** because a partial result could mislead the model. Once a
 server's aggregate budget is spent the remaining tools are refused too, in declaration order, so the same
 catalogue always yields the same tool set.
 
@@ -346,10 +348,15 @@ the ordinary call path. A successful result for a tool with an output contract
 must include `structuredContent`. The client validates any supplied structured
 content, including on a tool error, before projecting the result.
 
+Direct SDK connections require a successful `listTools` or `discoverTools` before
+the first call. The managed client performs discovery at startup. Repeating a
+tool name within or across pages fails discovery even when neither entry
+declares an output schema. Give each tool on the server a unique name.
+
 The connection blocks calls during discovery. A failure in any overlapping walk
 keeps calls blocked until a fresh walk succeeds. If discovery starts during a
-call, the connection rejects the result. The tool may already have acted, so
-check the outcome before retrying.
+call, the connection rejects the late result or error without invalidating the
+new listing. The tool may already have acted, so check the outcome before retrying.
 
 > **Not yet shipped (2.R):** tool-list **caching** (re-spawn avoidance via a `(command, args)` hash) is a tracked follow-up — 2.R re-runs `tools/list` on each connect. There is no curated catalog of "built-in" servers either; any server is declared explicitly (a `command: npx …` entry is fetched on first spawn by `npx` itself, not by Relavium). Common choices: `@modelcontextprotocol/server-filesystem`, `…-github`, `…-postgres`, `…-brave-search`, `…-puppeteer`.
 
