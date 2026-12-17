@@ -145,3 +145,13 @@ Keeping a decision consumes held Enter repeats before the composer can send a dr
 The first workspace run counted an extra character in two stream tests. Both counted every x on the screen including the new exit hint. Changing the fixture marker reproduced the original 544-cell ceiling in both hosts without changing the budget.
 
 A rerun spanning a laptop sleep was interrupted after timeout failures. The uninterrupted run on `ffcb19b83` passed all 28 tasks and seven builds (25 and six cached). The CLI passed 34,616 tests with 84 skipped. In an isolated keyless tmux PTY, Enter on the draft review followed by a resize from 80×24 to 100×30 and five further Enter presses kept the synthetic draft on Home. A second review followed by Enter, Ctrl+N and Enter also kept the draft and opened no provider flow.
+
+### Cumulative review and separate defensive check
+
+The independent reviewers of `47d02a402..bceef879f` identified two remaining loss and retention paths. In both mounted chats the old exit hint was still armed after a selected file reached an originally empty prompt. The new test failed in both. Distinguish an interrupt on an empty prompt from a stop. Only the latter keeps its armed exit after a late attachment.
+
+The controller also recorded the first message in recall before the chat could start. Reproduced a failed build followed by discard and a new chat. Two Up presses in that chat returned the discarded text. Record the first line only when the chat starts sending. Exercise recall and reverse search. The keyless journey deliberately rejects the build and now asserts that the returned draft has no history entry. The first run after this correction passed 34,617 CLI tests and failed that journey's previous expectation.
+
+The separate defensive review also traced a held Enter through two writers on the same key history. A count on the shared clock measured two records for one press in hosted chat and one in standalone. Route the held key to the dismissed decision before the hosted chat records it. Verify one record in each of the two draft and two paused-queue cases. Clarify Ctrl+D when Home holds recovery work.
+
+On `233382c6a` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,618 tests with 84 skipped.
