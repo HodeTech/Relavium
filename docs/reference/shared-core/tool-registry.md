@@ -59,7 +59,7 @@ interface ToolDef<Args = unknown, Result = unknown> {
   // The dispatch-context delegate this tool needs; a surface that wires none is never offered the tool (CR-73).
   readonly requiresDelegate?: 'invokeAgent' | 'mediaRead' | 'askUser';
   // A pure function of THIS tool's own result that replaces the derived `outputSummary` (built-ins only, ≤ 64 printable ASCII
-  // characters, else `completed`); `ask_user` is the one user, because its result carries the person's words (ADR-0132 §6).
+  // characters, else `completed`). See the registry-owned outcome summaries below for workflow delegates.
   readonly displaySummary?: (result: Result) => string;
   // A pure, total function of the VALIDATED args and THIS tool's own result that builds the question record the call leaves in the
   // session (built-ins only; the registry re-validates it against `SessionAskRecordSchema` and drops it on a throw or a refusal).
@@ -351,8 +351,8 @@ config-only VALUES and the `input_mapping` / `output_mapping` come from. `invoke
 the host's card for `ask_user`, which the tool awaits like the approval hook but which is **not governed** (no action class,
 approval, effect journal entry or cache). A `ToolDef` that dispatches through a delegate declares it in `requiresDelegate`
 (`invokeAgent` / `mediaRead` / `askUser`), and a surface that wires none never offers the tool. A tool may also declare
-`displaySummary`, a pure function of its own result that replaces the derived `outputSummary` (only `ask_user` does, because its
-result carries the person's words), and `askRecord`, a pure function of its validated arguments and its own result that builds the
+`displaySummary`, a pure function of its own result that replaces the derived `outputSummary` (used by `ask_user` because
+its result carries the person's words), and `askRecord`, a pure function of its validated arguments and its own result that builds the
 record of what the person was asked and answered ([ADR-0133](../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md)):
 built-ins only, re-validated by the registry, delivered on the optional `ToolDispatchOutcome.ask` and from there into the typed
 `SessionToolHistoryEntry` (never an event payload). The contract is [built-in-tools.md](built-in-tools.md#ask-the-user--mvp-3d).
@@ -457,7 +457,16 @@ ADR-0029(c) taint gate only covers *declared* `secret`-typed args — a model-pl
   span must be revealed before an approving answer counts — and the fs/egress floors, but real; surfacing "this was redacted" to the prompt
   is an open follow-up.
 
-`scrubbedCommandDisplay(argv)` (exported from `@relavium/core`, [ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §2) is the same scrub for an argv a host holds **without** a tool call: it returns the line the command card's title shows for that command (quoted, element-wise scrubbed, with the joined line as the oracle). The CLI's `/permissions` sheet uses it for the session approvals; it adds no behaviour, only the one function exported instead of copied.
+`scrubbedCommandDisplay(argv)` (exported from `@relavium/core`, [ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §2) is the same scrub for an argv a host holds **without** a tool call: it returns the line the command card's title shows for that command (quoted, element-wise scrubbed, with the joined line as the oracle). The CLI's `/permissions` sheet uses it for the session approvals; the command and the review card share one projection.
+
+`commandMaskPolicy(argv)` returns `display` (the scrubbed quoted line),
+`joinedSpans` (UTF-16 offsets in the original arguments joined with a
+single space, including credential-flag values) and `hideArguments`.
+The last flag requires the conservative display when element and joined
+readings cannot be reconciled. Never use it to reveal the original
+arguments. The [command card](../cli/command-permissions.md) applies
+the same masks to its detailed rows. This affects display and injected
+command labels only. The process receives the approved original argv.
 
 `secretShapedRanges(text)` (also exported from `@relavium/core`) says **where** that scrub's secret projection masks a text, as sorted, non-overlapping ranges of the *original* text (UTF-16 offsets): for a surface that shows the text itself and has to hide the same spans, which it cannot read back from the replacement text. The ranges are the projection's first pass and are exact only when that pass is the whole projection; a text whose split header labels the pass joins first, or one that needs a second pass, is one range over the whole text (over-masking is the safe direction). The command card uses it so that what the event preview hides, the card hides ([command-permissions.md](../cli/command-permissions.md), "The command card"). A `!` command's raw line never reaches the provider either: the `<command … cmd="…">` frame that carries its output names `scrubbedCommandDisplay`'s line, while the process is spawned with the typed argv.
 
@@ -878,6 +887,7 @@ type ToolLiveEvent =
       readonly preview: ToolPreview }
   | { readonly phase: 'completed'; readonly callId: string; readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      readonly workflowStatus?: RunWorkflowResult['status'];
       readonly networkNotSent?: true;
       readonly networkLimit?: 'search' | 'page'; // Display only, confirmed unsent at the local limit.
       readonly summary?: string;
@@ -913,6 +923,32 @@ read-only calls and auto/always writes. `preview` is optional declared display
 state. Completion carries the outcome and may include a bounded summary,
 the [confirmed absence of a network send](#interactive-web-projections)
 or an undo limitation. Omit raw arguments and result bodies.
+
+For the built-in `run_workflow`, the optional `workflowStatus` on
+`ToolDispatchOutcome` and the completed live event preserves the
+[run result](built-in-tools.md) before bounding or output mapping.
+`completed` and `queued` have a successful tool outcome. The latter
+only requests a confirmed saved launch. `failed` and `refused` set
+`toolResult.isError`, a failed live outcome and `success: false` on
+the tool-result event. An unrecognized status counts as failed. The
+summary is exactly `Workflow <status>`. Partial results stay available
+to the model within the usual bounds.
+
+For `author_workflow`, a saved receipt must match the requested slug and
+include a nonblank path, display name and note to earn `Workflow saved`.
+A typed refusal yields `Workflow save refused`.
+Invalid receipts yield `Workflow save unconfirmed` with a fixed reason
+to check the destination before retrying. Both failures use the same
+error signals as a failed run. On effect replay validate the structured
+receipt again or, for a truncated preview, use only the registry's
+retained outcome labels. A truncated success requires the internal label
+`Workflow saved (validated receipt)`. Older registries also used
+`Workflow saved` for malformed responses, so that label alone leaves a
+truncated result unconfirmed. Preserve the bounded preview and the separate
+mapped output even for an unconfirmed result. Replace malformed legacy
+evidence with the fixed unconfirmed result before mapping and bounding.
+A replay never repeats the write.
+
 The engine owns session call IDs. A registry may
 issue private ids for other in-process callers. Provider/model ids never become
 this authority. Consumers correlate by these ids, not tool names or durable

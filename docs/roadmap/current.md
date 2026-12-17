@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -13,6 +13,13 @@
 This page tracks what is active **right now** and the order of the next work. The full phase plan and the global
 milestone spine are in [README.md](README.md). Finished work keeps its record in the phase registers; this page
 links to those records instead of restating them ([History](#history)).
+
+**In review (2026-12-17).** [PR #109](https://github.com/HodeTech/Relavium/pull/109)
+covers the pre-MVP-12 corrections and the dynamic workflow plan.
+The [run at `2cd6d302b`](https://github.com/HodeTech/Relavium/actions/runs/50032742353)
+failed eight causal jobs and their aggregate check. The workspace job
+passed. [Local review evidence](deferred-tasks-history.md#pr-109-review)
+is separate from required CI on the submitted revision.
 
 **Last merge (2026-12-16).** [PR #108](https://github.com/HodeTech/Relavium/pull/108)
 merged into `main` as `6d7f4c291`. **MVP-9 is complete for the packaged scope**

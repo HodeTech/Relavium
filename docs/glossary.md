@@ -1,7 +1,7 @@
 # Glossary
 
 > Status: draft — to be expanded as reference specs are finalized.
-> Last updated: 2026-11-29
+> Last updated: 2026-12-17
 
 Domain terms used across the Relavium documentation. One canonical definition
 each; concrete specs live in their [reference/](reference/README.md) file, which
@@ -145,7 +145,7 @@ How a workflow run is initiated. Full spec in
 - **schedule** — fires on a cron expression. Declarable in YAML in Phase 1 (and
   honored on manual/watcher invocation); automatic cloud-hosted firing requires a
   cloud scheduler and is *(Phase 2)*.
-- **mcp_call** — a workflow invoked as / via an MCP tool. See *MCP*.
+- **mcp_call** — reserved trigger for a future inbound invocation. Relavium does not yet expose workflows as MCP tools.
 
 ## Execution & Runtime
 
@@ -226,8 +226,8 @@ How a workflow run is initiated. Full spec in
 - **Built-in tool** — a capability an agent can call (e.g. read/write file, run
   command, HTTP request). Catalog:
   [reference/shared-core/built-in-tools.md](reference/shared-core/built-in-tools.md).
-- **MCP (Model Context Protocol)** — the protocol Relavium uses to consume tools
-  from, and expose agents as, external tool servers. See
+- **MCP (Model Context Protocol)** — the protocol Relavium uses to consume
+  tools from external servers. Exposing agents as servers remains planned. See
   [reference/shared-core/mcp-integration.md](reference/shared-core/mcp-integration.md).
 - **MCP attachment** — an operator decision granting exact tools from a
   reviewed registration to the built-in chat agent within a local scope.

@@ -386,6 +386,9 @@ export interface RunTimeoutEvent extends BaseEvent {
 
 export interface CostAttemptSettledEvent extends BaseEvent {
   type: 'cost:attempt_settled';
+  invocation?: UsageInvocation; // producer, ordinal, dispatch, round and chain attempt
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   // RUN-ONLY: `runId` always, `sessionId` never — unlike its estimate twin and unlike cost:updated.
   nodeId: string;           // required — on the run path every attempt has an owning vertex
   model: string;            // canonical model id this attempt actually ran on
@@ -827,7 +830,7 @@ interface CostUpdatedEvent {
 - **Both envelopes, one durable home.** The event is dual-envelope and the fields are populated wherever the producer holds complete usage
   evidence, on a run and on a session. The durable counterpart is two additive columns on `session_costs` (`cache_read_tokens`,
   `cache_write_tokens`; DDL in the [database schema](../shared-core/database-schema.md)), accumulated per model like the net token columns.
-  `cost:attempt_settled` and the run cost tables are not changed by this design (`proposed — OD-SSE3`). The migration that adds the two
+  Settled attempts now allow both counters for late receipts. Run cost tables remain unchanged. The migration that adds the two
   columns takes the **next free number at landing** (0024 for whichever of units 1, 2 and 5 lands first) and is never shared with another unit's
   migration.
 - **No purpose field, no new column.** A side request made through a narrow engine entry (the reviewer call of
@@ -845,7 +848,7 @@ Each is a proposal of the drafting pass, not a maintainer ruling.
 |---|---|---|
 | OD-SSE1 | The `rules` group (the same shape as `instructions`) and the closed `consent` set (`none`, `ledger`, `trust_flag`, `declined`) | adopt; the set is the smallest that tells a consumer why a source did not load |
 | OD-SSE2 | What `totalTokens` counts | the estimated size of the whole region as sent, wrappers and the active skills and rules included, so it can exceed the sum of the group figures |
-| OD-SSE3 | Whether `cost:attempt_settled` and the run cost tables gain the cache fields | no: only `cost:updated` and `session_costs` do; recording the fields for workflow runs is a later decision |
+| OD-SSE3 | Whether `cost:attempt_settled` and the run cost tables gain the cache fields | Adopted for the event as optional counters. The run cost tables retain their existing columns. |
 
 ### Pins the units must carry
 

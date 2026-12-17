@@ -1614,7 +1614,7 @@ The [evidence protocol](mvp-12/verification.md) covers all twelve. Proposed deci
 | MVP-A34 | 2.6.I/L/Q | [Access](mvp-12/access.md), [MCP](mvp-12/mcp.md) and [management](mvp-12/management.md). Configure from Settings, inspect access, browse checked tools offline and verify withdrawal. |
 | MVP-A35 | 2.6.G/H | [Human output](mvp-12/scripting.md). Read the outcome and next action on a plain terminal. Preserve machine output and the paused compatibility boundaries. |
 | MVP-A36 | 2.6.I/M | [Tool choice](mvp-12/tool-choice.md). Prefer an eligible direct command for equivalent work, preserve explicit user choices and prevent duplicate effects after refusal or uncertainty. Q11. |
-| MVP-A37 | 2.6.N/O | [Activity](mvp-12/delegation.md#counting-workers) and [worker models](mvp-12/worker-choice.md). Reconcile counts, return with Up and prove the actual authorized recipient and effort. Q12–13. |
+| MVP-A37 | 2.6.N/O | [Activity](mvp-12/delegation.md#counting-workers) and [live model choice](mvp-12/worker-choice.md). Reconcile counts, return with Up and prove the actual authorized recipient and effort. Q12–13. |
 | MVP-A38 | 2.6.E/G | [Chat history](mvp-12/chat-history.md). Reach older chats by arrow, remove only reviewed chats and restore one without affecting workflow runs. Q14–15. |
 | MVP-A39 | 2.6.N/Q | [Usage and budgets](mvp-12/usage-and-budgets.md). Display tokens without a price, qualify estimates and prove independent limit checks across restart. Q16–17. |
 | MVP-A40 | 2.6.L | [Diagnose mode](mvp-12/diagnose-mode.md). Configure and stop local recording, prove privacy and save a reviewed incident without sending it. Q18–19. Require [manuals and website Docs](mvp-12/manuals.md) after this feature and across all MVP-12 work before closure. |

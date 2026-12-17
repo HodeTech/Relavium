@@ -321,7 +321,8 @@ Reuse that one captured boundary through lazy root creation and publication;
 protecting only payload identities does not protect the ownership evidence.
 
 Refuse a new allocation at 128 distinct nonces. Recovery can visit all entries
-in a bounded scan (up to 384 non-lock entries, 16 KiB per record and 2 MiB
+in a bounded scan (up to 385 entries including any lock, with a separate 384-nonce
+bound, 16 KiB per record and 2 MiB
 of record data in total). Allow eight immediate children per stage and no
 recursive descent. Check cancellation/yield and a two-second cooperative scan
 budget between OS operations, except the explicitly bounded cleanup completion

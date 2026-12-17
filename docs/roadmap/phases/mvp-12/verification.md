@@ -94,8 +94,10 @@ revision stayed fixed during these runs. The two commits since the earlier
 focused sample changed only the Home provider picker test. Its independent
 qualification remains with MVP-9.
 
-The new static history, worker choice and usage examples fit 64, 65 and 66
-display cells respectively using the CLI's `string-width` dependency.
+At that revision the static history, model choice and usage examples fit
+64, 65 and 66 display cells respectively using the CLI's `string-width`
+dependency. The revised [live model choice](worker-choice.md#review-and-withdrawal)
+example on 2026-12-17 spans 75 cells at its widest.
 The Activity example fits 63. These measurements check the drawings only.
 Keep the mounted, assistive and real terminal checks below.
 
@@ -124,7 +126,7 @@ Run the following against a built CLI and the two chat hosts where applicable. R
 | Q10 · Plain shell | Run success, pause, refusal, missing data and failure through a terminal, a pipe, quiet mode and machine paths. Capture exit code and stdout and stderr separately. | A human can identify the run and next action. [Unit 9](scripting.md) proves unchanged machine bytes where stable, otherwise the existing normalization and ordering assertions. No colour escapes in redirected output. |
 | Q11 · [Command or MCP](tool-choice.md) | Give the built-in root a synthetic repository, an eligible command and an equivalent MCP tool. Repeat with an explicit preference, no program, Plan, denied review and a timed-out write. | Check actual prompt and receiver. One intended effect, no command on browse, no secondary attempt after refusal or uncertainty. No shell or secret transfer. |
 | Q12 · [Activity](delegation.md#counting-workers) | Reproduce the nine plus five case. Change age, fold, reopen a worker and add a descendant. Open with Down, inspect, return to the first item and press Up during a turn. Repeat after resume. | Current totals agree across surfaces. Earlier records and workflows stay separate. One close, no key leakage, no lost draft, no turn abort. |
-| Q13 · [Worker models](worker-choice.md) | Compare inherited and catalog choices with an opted-in pair. Use distinct efforts. Rotate one key, revoke one choice and try a stale selection from a child. | Check actual requests, omissions, recipient and usage. No unauthorized fallback. Missing selection retains inheritance. One root receipt per attempt. |
+| Q13 · [Live model choice](worker-choice.md) | Compare inherited and catalog choices with an opted-in pair. Use distinct efforts. Rotate one key, revoke one choice and try a stale selection from a child. | Check actual requests, omissions, recipient and usage. No unauthorized fallback. Missing selection retains inheritance. One root receipt per attempt. |
 | Q14 · [Older chats](chat-history.md) | Open Home Resume, hosted Resume and standalone pre-chat picker. Use arrows alone from row 1 to 13 and back to 6. Filter, change folder scope and race restore with a removal. | Correct stable ID or fresh review. No hidden row accepted, unexpected project change or lost queue. Bound reads and memory. |
 | Q15 · [Chat removal](chat-history.md) | On idle Home review one, two across pages and all eligible chats. Keep a run and a busy chat. Cancel, race another process, commit, restart, restore a subset and retry the old restore. | Only the reviewed chats disappear. Verify every direct reader. No unrelated mutation, replay, false erasure claim or broken accounting. |
 | Q16 · [Usage](usage-and-budgets.md) | Use a known, tiny, unknown and mixed price set with cached tokens, reasoning, retries and nested workers. Compare live, copied, plain and resumed reports. | Match disjoint counts and each limit's actual counter. Keep unknowns explicit, estimates qualified and exact holds separate. No account request. |

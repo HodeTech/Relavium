@@ -1,6 +1,6 @@
 # ADR-0231: Offer reviewed model choices to the chat orchestrator
 
-- **Status**: Withdrawn
+- **Status**: Withdrawn 2026-12-17 in favor of [ADR-0240](0240-select-live-models-for-specialists-and-workflow-nodes.md), which includes both specialists and workflow nodes.
 - **Date**: 2026-12-16
 - **Related**: [ADR-0240](0240-select-live-models-for-specialists-and-workflow-nodes.md) (replacement, 2026-12-17), [ADR-0201](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) (would supersede only mandatory route and effort inheritance for an opted-in root launch), [ADR-0210](0210-bind-each-plan-entry-to-its-selected-deployment.md), [ADR-0214](0214-delegated-attempts-use-the-root-chat-ledger.md), [ADR-0228](0228-keep-interactive-model-support-on-the-chat-deployment.md), [ADR-0230](0230-bind-the-reviewer-to-the-selected-chat-connection.md), [local-first design](../standards/architectural-principles.md#3-local-first-by-default)
 

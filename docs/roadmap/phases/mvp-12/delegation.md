@@ -208,7 +208,7 @@ Link the package summary in the repository guides to [project structure](../../.
 ## 3G and 3H · Select an eligible tool and worker
 
 Apply the [command preference](tool-choice.md) to the built-in root after
-3C inventories effective tools. [Worker choice](worker-choice.md) uses
+3C inventories effective tools. [Live model choice](worker-choice.md) uses
 that same inventory and [usage evidence](usage-and-budgets.md). Build
 inspection of inherited settings first. Apply [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
 to explicit choices. Catalog agents keep their authored selection.

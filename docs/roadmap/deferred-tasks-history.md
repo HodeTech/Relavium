@@ -1,6 +1,6 @@
 # Deferred tasks — closed record
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
 Use [planned work](deferred-tasks.md) and [parked findings](deferred-tasks-parked.md)
 for outstanding work. This record preserves fixes, decisions and their evidence.
@@ -129,7 +129,9 @@ explain changes for operators. This is local evidence before PR review.
   available workflow slug and own-export replacement.
 - [x] **C10 · PR #96 R12b-09.** The [phase record](phases/phase-2.6-conversational-authoring.md)
   links CR-70 to the release observation. The original three bugs no longer
-  govern reconsideration.
+  govern reconsideration. This closes the remaining phase-document half
+  marked open in the [November sweep](#sweep-of-2026-11-18). The separate
+  implementation trigger remains [parked under CR-70](deferred-tasks-parked.md#phase-265-deferrals--cr-93-and-cr-95-long-half-recorded-2026-09-06-cr-70-cr-94-remainder-and-the-in-turn-overflow-continuation-recorded-2026-09-14-the-errored-or-aborted-turn-residual-the-pre-upgrade-free-page-bytes-and-the-estimators-calibration-recorded-2026-09-18).
 
 ### Implementation and verification
 
@@ -191,10 +193,60 @@ confirmed all 16 predecessor refusals and both positive controls offline.
 machine has only the macOS arm64 development asset. The release check requires
 all eight matching native assets in CI. These results do not qualify a release.
 
+### PR #109 review
+
+The counts above describe `0e87d8fcc` only. `484d67569` ended that
+documentation pass. Later changes include executable changes in
+`4d0fd22e0` despite its documentation title. Review the full range,
+including catalog admission, masking and the cost ledger. The [submitted
+revision](https://github.com/HodeTech/Relavium/actions/runs/50032742353)
+at `2cd6d302b` failed the causal checks. Local corrections and their
+verification cannot establish the result of a future hosted run.
+
+Local corrections through `539a2d212` address both review reports.
+Verification used the installed Turbo 2.11.13. The separate local Turbo
+update remains unchanged and outside the submitted PR. Earlier commit
+subjects and same-day ADR amendments remain in the history. ADR-0201
+still governs specialist ownership and bounds. The
+[decision index](../decisions/README.md) identifies the narrower change
+to model selection. The earlier R12b-09 item closed under C10 above.
+
+Two review rounds covered the revised code. Regression cases include
+a split credential in the program or a quoted argument, a legacy truncated
+save with a misleading success label, a wrapped prompt mistaken for a run
+instruction, a conflicting export and local MCP references that would
+otherwise select different data during inspection and compilation.
+The export path requires hard-link support for new files and retains the
+[directory race limitation](../reference/cli/chat-session.md).
+
+Local verification on macOS arm64 with Node 22.23.1 found the following.
+
+- All 29 workspace tasks passed without a cache hit, including lint, type
+  checks, build and formatting. Package tests passed 48,076 cases and skipped
+  96. Acceptance tooling passed 1,227 cases. The CLI bootstrap, CLI, media
+  packaging, overflow capture, budget replay and reviewer checks passed.
+- The five selected secret controls covered lazy startup, nested userinfo,
+  ambiguous journal paths, summary normalization and unsettled projections.
+  Each removed protection failed its named assertions and the restored
+  source passed. This was a targeted selection from the secrets suite.
+- All 23 usage controls passed across eight groups. The permanent suite
+  passed 631 cases with 71 native children and one readiness timeout control.
+- The enforced package coverage thresholds passed. LCOV line and branch
+  totals were 16,766/17,413 and 6,102/6,648 for LLM and 2,704/2,780 and
+  1,201/1,296 for MCP. The 13,605 passing package coverage cases overlap
+  the workspace tests above.
+- Workflow lint and six offline redirect cases passed. No deployment ran.
+  The package map check reported `INCOMPLETE` with only the host native
+  component present. Full package-consumer and map verification require
+  the other platform artifacts. No hosted checks were rerun.
+
 ## Sweep of 2026-12-16
 
 The audit started from `a6393fa48` after [PR #108](phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16).
-The 815 source entries included 109 already closed, ten whose reported behaviour
+The 815 source entries comprise 512 marked entries in the planned file
+and 293 marked entries plus nine explicit declines and one completed
+item without checkbox markers in the parked file. The two explanatory
+command-scope bullets are outside this count. The total included 109 already closed, ten whose reported behaviour
 had been resolved, and 14 settled by a decision or a superseding design.
 These 133 entries are [archived below](#entries-archived-on-2026-12-16).
 The [November sweep](#sweep-of-2026-11-18) remains intact.

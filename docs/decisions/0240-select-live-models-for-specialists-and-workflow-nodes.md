@@ -73,3 +73,9 @@ keeps the useful choices available without either cost.
   review of scope, enforce provenance on each hop and disclose unknowns.
 - Eligibility can change mid-run. Fence new sends immediately, surface
   stale choices and preserve settled usage and uncertain outcomes.
+
+> Scope clarification, 2026-12-17. The supersession above is partial.
+> It replaces mandatory route and effort inheritance when an eligible
+> selection is made in MVP-12. The other ADR-0201 requirements retained
+> in the decision continue to apply. Current inheritance stays in force
+> until that selection path ships.

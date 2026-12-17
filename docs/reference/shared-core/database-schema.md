@@ -1,6 +1,6 @@
 # Database Schema (Local SQLite)
 
-> Last updated: 2026-11-29
+> Last updated: 2026-12-17
 
 - **Status**: Reference
 - **Surface**: Shared — Desktop (Tauri v2, `tauri-plugin-sql`/SQLCipher), CLI (`better-sqlite3`, [ADR-0021](../../decisions/0021-node-sqlite-driver-better-sqlite3.md)/[ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)), and VS Code (a wasm SQLite build). One schema, three drivers — see [Concurrency & transaction behavior](#concurrency--transaction-behavior) and [Encryption at rest](#encryption-at-rest) for the per-surface divergences.
@@ -863,7 +863,7 @@ These columns exist in the DDL and **nothing writes them**; a row always holds t
 |--------|--------|------------------------------|
 | `step_executions.agent_id`, `agent_snapshot`, `model_id` | `NULL` | the model(s) actually used: the `cost:attempt_settled` events of the run; the authored agent and model: the run's frozen workflow snapshot |
 | `step_executions.input_json` | `'{}'` | nowhere, on purpose: a node's input is the rendered template, can be secret-derived ([ADR-0113](../../decisions/0113-secret-derived-context-keeps-provenance-at-public-sinks.md)), and is not recorded |
-| `step_executions.cached_tokens` | `0` | nowhere: neither `node:completed.tokensUsed` nor `cost:attempt_settled` carries a cached-token count |
+| `step_executions.cached_tokens` | `0` | No writer populates this column from the optional [settled attempt](../contracts/sse-event-schema.md) cache counters. Absence on an event means unknown. |
 | `run_costs.model_id` | `NULL` | the event's raw provider string cannot become a catalog id here; the `cost:attempt_settled` event carries the model |
 | `runs.workflow_path` | `NULL` | the run's frozen snapshot and `project_root` |
 

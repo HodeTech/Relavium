@@ -259,7 +259,7 @@ text, re-sent to the provider on every subsequent turn of the session.
 | --- | --- | --- |
 | Tools admitted per server (across all `tools/list` pages) | **256** | application |
 | One tool's `description` | **8 KiB** | application |
-| One server's whole discovery payload (names + descriptions + schemas) | **1 MiB** | application |
+| One server's whole discovery payload (names, descriptions, input and output schemas) | **1 MiB** | application |
 | One string literal or `enum` member inside a schema | **4 KiB** | application |
 | One schema property name | **256 B** | application |
 | One `tools/call` result's text, summed across parts | **1 MiB** | application |
@@ -309,12 +309,47 @@ catalogue always yields the same tool set.
 
 On typed schemas this includes nested `minimum` and `minItems`. Other assertions such as `exclusiveMinimum` and `multipleOf` are ignored even inside properties and arrays. The input compiler never executes a server's `inputSchema.pattern`. Servers remain responsible for their full contract. [ADR-0092](../../decisions/0092-output-schema-is-validated-by-the-compiler-we-already-own.md) keeps strict validation for authored output schemas separate.
 
-**SDK output contracts.** The SDK separately prepares validators for optional server `outputSchema` values before returning a discovery page. Under [ADR-0238](../../decisions/0238-guard-mcp-output-patterns-before-sdk-compilation.md) the owned client refuses discovery on that server for `pattern`, `patternProperties`, asynchronous validators, unknown formats, the `regex` format, `$id`, non-local references or an ambiguous or over-budget inspection. One discovery walk permits 256 output validators across all pages, with a fresh budget on refresh. The provider checks each contract before compilation. It allows at most 2,000 JSON entries, 32 levels of containers, 256 bytes per key, 4 KiB per string and 1 MiB of key and string text in total. Local JSON pointers stay within the inspected document. The SDK processes the page before host allowlists apply. A refusal aborts the MCP startup batch including sibling servers. Remove the unsupported contract or disable that server to retry. Ordinary fields named `pattern` can carry data. The SDK keeps its existing validation and pagination behaviour for accepted schemas.
+**SDK output contracts.** The SDK requests a validator for each optional
+`outputSchema` before returning the discovery page, even for a tool outside the
+host allowlist. Under [ADR-0238](../../decisions/0238-guard-mcp-output-patterns-before-sdk-compilation.md),
+the owned client's validator hook inspects the schema before compilation. It
+refuses the assertions `pattern` and `patternProperties`, asynchronous validators,
+unsupported formats (including `regex`), schema identifiers, non-local references
+and direct reference chains that cycle or exceed 32 links. A link to a
+boolean schema also counts. Discovery rejects reference cycles through
+combinators, conditionals or schema dependencies that revisit the same data.
+Recursion through a child property or array item remains possible.
+A second raw `#`, raw U+2028 or U+2029, or an isolated surrogate in a local
+reference can change the SDK's target and is refused. Spell a literal hash
+in a key as `%23` and percent-encode line separators.
+Two output contracts for the same tool name also stop discovery because
+the binding is ambiguous.
 
-The SDK rebuilds its output validators during discovery. The connection blocks tool
-calls while discovery runs and, after a failed listing, until a fresh listing succeeds.
-If discovery starts during a call, the connection rejects the result. The tool may
-already have acted, so check the outcome before retrying.
+The hook distinguishes assertion keywords from property names and literal data.
+For example, a field called `pattern` in a `properties` map or a key in an object
+under `const` can carry data. A local JSON pointer that selects such a map or
+literal as a schema subjects the target to the same checks. An unrelated pointer
+does not change how the map is interpreted.
+
+Each server's discovery walk has one budget across all pages. The hook allows
+256 validators, 2,000 JSON entries and 1 MiB of serialized output schemas in
+total. It counts literal data too. Each contract may contain up to 32 levels of
+containers, 256 UTF-8 bytes per key and 4 KiB per string. A refresh starts with a
+fresh budget. An unsafe, over-budget or uncompilable output contract stops the
+whole MCP startup group, including sibling servers. The diagnostic names the
+server and omits the schema and compiler details. Remove the unsupported contract
+or disable the server to retry.
+
+The connection retains the SDK validators and task requirements from every page
+of a successful walk. A tool requiring task-based execution cannot run through
+the ordinary call path. A successful result for a tool with an output contract
+must include `structuredContent`. The client validates any supplied structured
+content, including on a tool error, before projecting the result.
+
+The connection blocks calls during discovery. A failure in any overlapping walk
+keeps calls blocked until a fresh walk succeeds. If discovery starts during a
+call, the connection rejects the result. The tool may already have acted, so
+check the outcome before retrying.
 
 > **Not yet shipped (2.R):** tool-list **caching** (re-spawn avoidance via a `(command, args)` hash) is a tracked follow-up — 2.R re-runs `tools/list` on each connect. There is no curated catalog of "built-in" servers either; any server is declared explicitly (a `command: npx …` entry is fetched on first spawn by `npx` itself, not by Relavium). Common choices: `@modelcontextprotocol/server-filesystem`, `…-github`, `…-postgres`, `…-brave-search`, `…-puppeteer`.
 

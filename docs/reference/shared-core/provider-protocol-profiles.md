@@ -177,7 +177,9 @@ separate. Capabilities, account availability and rate authority stay distinct.
 [ADR-0227](../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md)
 applies to a matching approved packaged route for the main chat,
 [delegated turns on that deployment](../contracts/delegation-io.md#the-read-only-floor-child-delegation-and-depth)
-and their tool continuations. Preserve the exact protocol. Use the request shape
+and their tool continuations. [ADR-0239](../../decisions/0239-allow-bounded-catalog-attempts-in-workflows.md)
+permits separately checked attempts on approved workflow agent deployments,
+including inline nodes, fallback and budget resume. Preserve the exact protocol. Use the request shape
 documented for that deployment, including nested `reasoning.effort` for
 [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
 `reasoning_effort` on supported

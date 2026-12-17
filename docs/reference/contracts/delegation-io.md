@@ -196,7 +196,9 @@ An account change on the same route requires reconnection. Keep the
 binding out of model input, receipts and history.
 Other deployments, including fallbacks, need their own qualification.
 Sharing the root's usage ledger alone gives no interactive permissions.
-The same restriction applies to auxiliary requests and inline workflows.
+Auxiliary requests retain their own checks. Inline agent nodes use the
+[workflow-specific admission](../../decisions/0239-allow-bounded-catalog-attempts-in-workflows.md)
+for each deployment, including a fallback. A chat grant never qualifies a node.
 
 When the worker's depth is below `delegation_max_depth`, the allowed set also contains
 `DELEGATION_CHILD_TOOLS` — `list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`,

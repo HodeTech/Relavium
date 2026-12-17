@@ -22,8 +22,7 @@ critical path, and the cross-phase invariants that hold across every phase.
   work with an H1, a `> Status:` line, a goal, scope (in / explicitly out), an
   ordered work breakdown with per-workstream acceptance, in-phase milestones,
   dependencies, an exit gate, and risks.
-- **[deferred-tasks.md](deferred-tasks.md)** lists planned follow-ups (`[ ]`) and
-  identifies proposals awaiting review. [Parked work](deferred-tasks-parked.md)
+- **[deferred-tasks.md](deferred-tasks.md)** lists planned follow-ups (`[ ]`). [Parked work](deferred-tasks-parked.md)
   (`[~]`) keeps unscheduled findings, later owners and triggers.
   [History](deferred-tasks-history.md) (`[x]`) records fixes, superseding decisions
   and declines. See [how to read the register](deferred-tasks.md#how-to-read-the-register)

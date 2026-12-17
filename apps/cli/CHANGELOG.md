@@ -85,6 +85,13 @@ D59 still blocks publication.
 
 ### Changed
 
+- [`models --json`](../../docs/reference/cli/commands.md) includes
+  `attemptScopes` for eligible chat and workflow routes. Existing readers
+  can continue using `attemptScope` for interactive chat.
+- Workflow saves and runs report refusals and failures in chat. A queued
+  saved workflow still requires confirmation. Reviewed session exports
+  require a fresh preview if their target changes. New files use exclusive
+  hard-link publication and require filesystem support for hard links.
 - For a new run, a [workflow input](../../docs/reference/contracts/workflow-yaml-spec.md#inputs)
   cannot combine `default` and `validation.pattern`, even with a length limit.
   Remove the default and supply the value at launch, or replace the pattern

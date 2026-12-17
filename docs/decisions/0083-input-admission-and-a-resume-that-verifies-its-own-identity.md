@@ -419,3 +419,10 @@ historical-content limits. Earlier decision-acceptance notes do not claim this
 later implementation landing. Other Wave 3 decisions and increments remain
 staged; this note does not close ADR-0112 policy work, whole-wave publication or
 merge. No historical ADR body is rewritten.
+
+> Amended 2026-12-17 to clarify §8 under [ADR-0236](0236-keep-authored-defaults-out-of-pattern-matching.md).
+> Both paths share the input walk. Start enforces the full authored
+> contract and rejects a default combined with a validation pattern.
+> Resume verifies declared types for present recorded values only. It
+> never supplies a default, imposes new presence rules or re-runs
+> validation patterns. The separate workflow identity check still applies.
