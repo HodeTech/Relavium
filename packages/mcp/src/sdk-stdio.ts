@@ -592,6 +592,8 @@ class SdkConnection implements McpConnection {
     const discovery = this.#discovery;
     if (discovery.pending || discovery.failed)
       throw new McpDiscoveryStateError(this.#serverId, discovery.pending ? 'pending' : 'failed');
+    const { contracts } = discovery;
+    if (contracts === undefined) throw new McpDiscoveryStateError(this.#serverId, 'not_started');
     const window = openWindow(MCP_DEADLINES.callMs, requestNow);
     const result = await this.#request(
       'call',
@@ -599,12 +601,11 @@ class SdkConnection implements McpConnection {
       signal,
       (options) =>
         this.#client
-          .callListedTool(
-            { name, arguments: assertRecordArgs(name, args) },
-            options,
-            discovery.contracts,
-          )
+          .callListedTool({ name, arguments: assertRecordArgs(name, args) }, options, contracts)
           .catch((error: unknown) => {
+            // A stale validator must not invalidate its replacement.
+            if (discovery !== this.#discovery)
+              throw new McpDiscoveryStateError(this.#serverId, 'changed');
             this.#client.observeToolCallFailure(error);
             throw error;
           }),

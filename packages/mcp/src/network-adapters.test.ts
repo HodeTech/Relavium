@@ -436,6 +436,7 @@ describe('SdkConnection — the bound and the cancel actually reach the SDK requ
     const conn = await connectSdkTransport('hang', clientTransport, {
       timeoutMs: MCP_DEADLINES.networkConnectMs,
     });
+    await conn.listTools();
     return {
       conn,
       serverSawCancel: () => cancelled,

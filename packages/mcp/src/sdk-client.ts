@@ -54,16 +54,16 @@ export class OwnedSdkClient extends Client {
   async callListedTool(
     params: CallToolRequest['params'],
     options: RequestOptions,
-    contracts: OutputContracts | undefined,
+    contracts: OutputContracts,
   ) {
-    if (contracts?.requiredTasks.has(params.name))
+    if (contracts.requiredTasks.has(params.name))
       throw new McpError(ErrorCode.InvalidRequest, 'This tool requires task-based execution.');
     const result = await this.request(
       { method: 'tools/call', params },
       CallToolResultSchema,
       options,
     );
-    const validate = contracts?.validators.get(params.name);
+    const validate = contracts.validators.get(params.name);
     if (validate === undefined) return result;
     if (result.structuredContent === undefined) {
       if (!result.isError)

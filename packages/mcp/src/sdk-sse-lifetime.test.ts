@@ -91,6 +91,15 @@ function wire(onCall: (send: Send) => Promise<Response>, getNative = Promise.res
     }
     if (isJSONRPCNotification(message) && message.method === 'notifications/initialized')
       return Promise.resolve(new Response(null, { status: 202 }));
+    if (isJSONRPCRequest(message) && message.method === 'tools/list') {
+      reply(message.id, {
+        tools: ['lookup', 'hold-tail', 'sibling', 'echo'].map((name) => ({
+          name,
+          inputSchema: { type: 'object' },
+        })),
+      });
+      return Promise.resolve(new Response(null, { status: 202 }));
+    }
     return onCall({
       message,
       options,
@@ -278,6 +287,7 @@ describe('actual installed legacy SSE session lifetime', () => {
       setup.signal,
     );
     try {
+      await connection.listTools();
       setup.abort();
       expect(streamSignal?.aborted).toBe(false);
       expect(
@@ -339,6 +349,7 @@ describe('actual installed legacy SSE session lifetime', () => {
     });
     let complete = false;
     try {
+      await connection.listTools();
       expect(
         (
           await connection.callTool(
@@ -395,6 +406,7 @@ describe('actual installed legacy SSE session lifetime', () => {
     });
     let complete = false;
     try {
+      await connection.listTools();
       const call = connection.callTool('echo', {}, abort.signal, host.options);
       const outcome = call.catch((error: unknown) => error);
       abort.abort();

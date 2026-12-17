@@ -4,7 +4,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { ToolHostCallOptions } from '@relavium/core';
 import { describe, expect, it, vi } from 'vitest';
 import { connectSdkTransport } from './sdk-stdio.js';
-import { SdkTransportOwner } from './sdk-work.js';
+import { SdkTransportOwner, type SdkLaneFactory } from './sdk-work.js';
 import { McpWorkScope } from './work-scope.js';
 
 function deferred<T>() {
@@ -32,6 +32,31 @@ function parent() {
   return { admitted, options };
 }
 
+// The first lane publishes a real SDK listing. Only the subsequent
+// call should encounter the deliberately broken request target.
+function afterListing(call: SdkLaneFactory): SdkLaneFactory {
+  let listed = false;
+  return (lifetime) => {
+    if (listed) return call(lifetime);
+    const listing: Transport = {
+      start: () => Promise.resolve(),
+      close: () => Promise.resolve(),
+      send: (message) => {
+        if (!('method' in message) || message.method !== 'tools/list' || !('id' in message))
+          throw new Error('Expected discovery before tool entry');
+        listed = true;
+        listing.onmessage?.({
+          jsonrpc: '2.0',
+          id: message.id,
+          result: { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] },
+        });
+        return Promise.resolve();
+      },
+    };
+    return listing;
+  };
+}
+
 describe('MCP raw protocol ownership', () => {
   it('preserves an opaque trusted retainer getter refusal before SDK tool entry', async () => {
     const [transport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -43,6 +68,7 @@ describe('MCP raw protocol ownership', () => {
     });
     await server.connect(serverTransport);
     const connection = await connectSdkTransport('getter', transport, { timeoutMs: 1000 });
+    await connection.listTools();
     let reflected = 0;
     const opaque = new Proxy(new Error('opaque host refusal'), {
       get() {
@@ -81,6 +107,7 @@ describe('MCP raw protocol ownership', () => {
     server.registerTool('echo', { inputSchema: {} }, () => ({ content: [] }));
     await server.connect(serverTransport);
     const connection = await connectSdkTransport('receiver', transport, { timeoutMs: 1000 });
+    await connection.listTools();
     const admitted: Promise<unknown>[] = [];
     const options = {
       admitted,
@@ -112,6 +139,7 @@ describe('MCP raw protocol ownership', () => {
       });
       await server.connect(serverTransport);
       const conn = await connectSdkTransport('test', transport, { timeoutMs: 1000 });
+      await conn.listTools();
       let reflected = 0;
       const opaque = new Proxy(
         {},
@@ -165,6 +193,7 @@ describe('MCP raw protocol ownership', () => {
     }));
     await server.connect(serverTransport);
     const conn = await connectSdkTransport('test', transport, { timeoutMs: 1000 });
+    await conn.listTools();
     const host = parent();
     try {
       expect((await conn.callTool('echo', {}, undefined, host.options)).content).toEqual([
@@ -206,6 +235,7 @@ describe('MCP raw protocol ownership', () => {
     }));
     await server.connect(serverTransport);
     const conn = await connectSdkTransport('test', transport, { timeoutMs: 1000 });
+    await conn.listTools();
     const host = parent();
     const controller = new AbortController();
     try {
@@ -344,29 +374,35 @@ describe('MCP raw protocol ownership', () => {
     async (phase) => {
       const [transport, serverTransport] = InMemoryTransport.createLinkedPair();
       const server = new McpServer({ name: 'partial-entry', version: '1' });
+      server.registerTool('echo', { inputSchema: {} }, () => ({ content: [] }));
       await server.connect(serverTransport);
       const cleanup = deferred<void>();
       const fault = new Error('request target entry refused');
       let closes = 0;
-      const owner = new SdkTransportOwner(transport, undefined, () => ({
-        setProtocolVersion: () => {
-          if (phase === 'protocol') throw fault;
-        },
-        start: () => {
-          throw fault;
-        },
-        send: () => Promise.resolve(),
-        close: () => {
-          closes += 1;
-          return cleanup.promise;
-        },
-      }));
+      const owner = new SdkTransportOwner(
+        transport,
+        undefined,
+        afterListing(() => ({
+          setProtocolVersion: () => {
+            if (phase === 'protocol') throw fault;
+          },
+          start: () => {
+            throw fault;
+          },
+          send: () => Promise.resolve(),
+          close: () => {
+            closes += 1;
+            return cleanup.promise;
+          },
+        })),
+      );
       const connection = await connectSdkTransport(
         'partial',
         transport,
         { timeoutMs: 1000 },
         owner,
       );
+      await connection.listTools();
       const host = parent();
       let complete = false;
       try {
@@ -392,19 +428,25 @@ describe('MCP raw protocol ownership', () => {
   it('partial target cleanup rejection survives the original request error and reaches close', async () => {
     const [transport, serverTransport] = InMemoryTransport.createLinkedPair();
     const server = new McpServer({ name: 'partial-cleanup-fault', version: '1' });
+    server.registerTool('echo', { inputSchema: {} }, () => ({ content: [] }));
     await server.connect(serverTransport);
     const entryFault = new Error('entry refused');
     const cleanupFault = Object.freeze({ cleanup: 'refused' });
-    const owner = new SdkTransportOwner(transport, undefined, () => ({
-      setProtocolVersion: () => {
-        throw entryFault;
-      },
-      start: () => Promise.resolve(),
-      send: () => Promise.resolve(),
-      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- exercise an opaque cleanup fault, not a formatted diagnostic
-      close: () => Promise.reject(cleanupFault),
-    }));
+    const owner = new SdkTransportOwner(
+      transport,
+      undefined,
+      afterListing(() => ({
+        setProtocolVersion: () => {
+          throw entryFault;
+        },
+        start: () => Promise.resolve(),
+        send: () => Promise.resolve(),
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- exercise an opaque cleanup fault, not a formatted diagnostic
+        close: () => Promise.reject(cleanupFault),
+      })),
+    );
     const connection = await connectSdkTransport('partial', transport, { timeoutMs: 1000 }, owner);
+    await connection.listTools();
     try {
       await expect(connection.callTool('echo', {})).rejects.toBe(entryFault);
       await expect(connection.close()).rejects.toBe(cleanupFault);
@@ -490,6 +532,7 @@ describe('MCP raw protocol ownership', () => {
       const connection = await connectSdkTransport('transfer-cancel', transport, {
         timeoutMs: 1000,
       });
+      await connection.listTools();
       const controller = new AbortController();
       const primary = new Error('trusted synchronous transfer refused');
       const admitted: Promise<unknown>[] = [];

@@ -226,7 +226,11 @@ describe('SDK output contracts (ADR-0238)', () => {
       fetch: fixture.fetch,
     });
     try {
-      await expect(connection.listTools()).rejects.toMatchObject(refusal);
+      await expect(connection.listTools()).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'duplicate_tool',
+      });
     } finally {
       await connection.close();
     }
@@ -567,6 +571,113 @@ describe('SDK output contracts (ADR-0238)', () => {
     }
   });
 
+  it('requires initial discovery even for a tool with no output schema', async () => {
+    let calls = 0;
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list')
+        return Promise.resolve(
+          jsonReply(message.id, { tools: [{ name: 'read', inputSchema: read.inputSchema }] }),
+        );
+      calls++;
+      return Promise.resolve(jsonReply(message.id, textResult));
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await expect(connection.callTool('read', {})).rejects.toBeInstanceOf(McpDiscoveryStateError);
+      expect(calls).toBe(0);
+      await connection.listTools();
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+      expect(calls).toBe(1);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it.each(['schema', 'task', 'plain'])(
+    'rejects duplicate tool names across discovery pages (%s)',
+    async (kind) => {
+      const plain = { name: read.name, inputSchema: read.inputSchema };
+      const second =
+        kind === 'schema'
+          ? read
+          : kind === 'task'
+            ? { ...plain, execution: { taskSupport: 'required' } }
+            : plain;
+      const fixture = wire(({ message }) => {
+        if (!isJSONRPCRequest(message) || message.method !== 'tools/list')
+          throw new Error('expected listing');
+        return Promise.resolve(
+          jsonReply(
+            message.id,
+            message.params?.['cursor'] === 'next'
+              ? { tools: [second] }
+              : { tools: [plain], nextCursor: 'next' },
+          ),
+        );
+      });
+      const connection = await openHttpConnection('fixture', {
+        url: 'https://offline.example/mcp',
+        fetch: fixture.fetch,
+      });
+      try {
+        await expect(connection.listTools()).rejects.toMatchObject({
+          name: 'McpDiscoveryStateError',
+          reason: 'duplicate_tool',
+        });
+        await expect(connection.callTool('read', {})).rejects.toMatchObject({
+          name: 'McpDiscoveryStateError',
+          reason: 'failed',
+        });
+      } finally {
+        await connection.close();
+      }
+    },
+  );
+
+  it('does not invalidate a new listing when an older validator rejects a late reply', async () => {
+    const started = deferred<string | number>();
+    const reply = deferred<Response>();
+    let refreshed = false;
+    const result = { ...textResult, structuredContent: { count: 'one' } };
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list') {
+        const current = refreshed
+          ? { ...read, outputSchema: { type: 'object', properties: { count: { type: 'string' } } } }
+          : read;
+        return Promise.resolve(jsonReply(message.id, { tools: [current] }));
+      }
+      if (refreshed) return Promise.resolve(jsonReply(message.id, result));
+      started.resolve(message.id);
+      return reply.promise;
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await connection.listTools();
+      const old = connection.callTool('read', {});
+      const id = await started.promise;
+      refreshed = true;
+      await connection.listTools();
+      const identity = connection.discoveryIdentity?.();
+      reply.resolve(jsonReply(id, result));
+      await expect(old).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        reason: 'changed',
+      });
+      expect(connection.discoveryIdentity?.()).toEqual(identity);
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it('blocks calls during a refresh and discards results that crossed it', async () => {
     const started = deferred<string | number>();
     const reply = deferred<Response>();
@@ -621,6 +732,23 @@ describe('SDK output contracts (ADR-0238)', () => {
   });
 });
 
+// Lifetime fixtures exercise calls after an ordinary text-only listing.
+function callWire(onCall: (send: Send) => Promise<Response>) {
+  return wire((send) => {
+    const { message } = send;
+    if (isJSONRPCRequest(message) && message.method === 'tools/list')
+      return Promise.resolve(
+        jsonReply(message.id, {
+          tools: ['lookup', 'echo', 'hold'].map((name) => ({
+            name,
+            inputSchema: { type: 'object' },
+          })),
+        }),
+      );
+    return onCall(send);
+  });
+}
+
 describe('one initialized SDK HTTP session, independent request ownership', () => {
   it.each([true, false])(
     'withholds exact tools from an ordinary fetch (reviewed %s)',
@@ -662,7 +790,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
   it.each(['before', 'during', 'continuation'] as const)(
     'withholds a late dispatch %s admission without waiting for the timer',
     async (when) => {
-      const fixture = wire(() => {
+      const fixture = callWire(() => {
         throw new Error('unexpected unguarded call');
       });
       const controller = new AbortController();
@@ -691,6 +819,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
         fetch: Object.assign(fixture.fetch, { guarded }),
       });
       try {
+        await connection.listTools();
         expect(
           connection.installNetworkToolAdmission?.(() => {
             if (when === 'during') now += 60_001;
@@ -707,7 +836,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
   );
 
   it('never gives the envelope to a guarded fetch that skips admission', async () => {
-    const fixture = wire(() => {
+    const fixture = callWire(() => {
       throw new Error('unexpected unguarded call');
     });
     let late: (() => string | undefined) | undefined;
@@ -721,6 +850,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       fetch: Object.assign(fixture.fetch, { guarded }),
     });
     try {
+      await connection.listTools();
       expect(connection.installNetworkToolAdmission?.(() => {})).toBe(true);
       await expect(connection.callTool('lookup', {})).rejects.toThrow();
       expect(late).toBeDefined();
@@ -884,7 +1014,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
   it('success keeps an independently retained transport tail and reuses handshake/session', async () => {
     const native = deferred<void>();
     const host = parent();
-    const fixture = wire(({ message, options }) => {
+    const fixture = callWire(({ message, options }) => {
       if (options?.retainWork === undefined) throw new Error('missing HTTP scope');
       void options.retainWork(() => native.promise);
       return Promise.resolve(jsonReply(requestId(message), textResult));
@@ -899,6 +1029,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       setup.signal,
     );
     try {
+      await connection.listTools();
       setup.abort();
       expect(fixture.sent[0]?.options?.signal?.aborted).toBe(false);
       expect((await connection.callTool('echo', {}, undefined, host.options)).content).toEqual(
@@ -933,7 +1064,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
     const host = parent();
     const abort = new AbortController();
     let cancellationSignalAborted: boolean | undefined;
-    const fixture = wire(({ message, options }) => {
+    const fixture = callWire(({ message, options }) => {
       if (isJSONRPCNotification(message) && message.method === 'notifications/cancelled') {
         cancellationSignalAborted = options?.signal?.aborted;
         if (options?.retainWork === undefined) throw new Error('missing cancellation scope');
@@ -964,6 +1095,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       fetch: fixture.fetch,
     });
     try {
+      await connection.listTools();
       const call = connection.callTool('hold', {}, abort.signal, host.options);
       const outcome = call.catch((error: unknown) => error);
       await entered.promise;
@@ -996,7 +1128,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       const native = deferred<void>();
       const host = parent();
       let replies = 0;
-      const fixture = wire(({ message, options }) => {
+      const fixture = callWire(({ message, options }) => {
         if (!isJSONRPCRequest(message)) {
           replies += 1;
           if (options?.retainWork === undefined) throw new Error('missing server reply scope');
@@ -1028,6 +1160,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
         fetch: fixture.fetch,
       });
       try {
+        await connection.listTools();
         expect((await connection.callTool('echo', {}, undefined, host.options)).content).toEqual(
           textResult.content,
         );
@@ -1051,7 +1184,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
     const host = parent();
     const abort = new AbortController();
     const methods: string[] = [];
-    const fixture = wire(({ message }) => {
+    const fixture = callWire(({ message }) => {
       if ('method' in message) methods.push(message.method);
       return Promise.resolve(new Response(null, { status: 202 }));
     });
@@ -1060,6 +1193,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       fetch: fixture.fetch,
     });
     try {
+      await connection.listTools();
       const call = connection.callTool('echo', {}, abort.signal, host.options);
       const outcome = call.catch((error: unknown) => error);
       abort.abort();
@@ -1134,7 +1268,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       const host = parent();
       let replies = 0;
       let calls = 0;
-      const fixture = wire(({ message }) => {
+      const fixture = callWire(({ message }) => {
         if (!isJSONRPCRequest(message)) {
           replies += 1;
           return Promise.resolve(new Response(null, { status: 202 }));
@@ -1175,6 +1309,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
         fetch: fixture.fetch,
       });
       try {
+        await connection.listTools();
         expect((await connection.callTool('echo', {}, undefined, host.options)).content).toEqual(
           textResult.content,
         );

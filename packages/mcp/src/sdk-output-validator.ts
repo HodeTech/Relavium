@@ -36,14 +36,17 @@ export async function withOutputContracts<T>(
   const prepared = new WeakMap<object, JsonSchemaValidator<unknown>>();
   const validators = new Map<string, JsonSchemaValidator<unknown>>();
   const requiredTasks = new Set<string>();
+  const names = new Set<string>();
   const retain = (tools: readonly Tool[]) => {
     // The provider hook sees schema objects but no names. Bind by identity when
     // the SDK returns its page. Refuse a missing or ambiguous binding.
     for (const tool of tools) {
+      if (names.has(tool.name)) throw new McpDiscoveryStateError(server, 'duplicate_tool');
+      names.add(tool.name);
       if (tool.execution?.taskSupport === 'required') requiredTasks.add(tool.name);
       if (tool.outputSchema === undefined) continue;
       const validate = prepared.get(tool.outputSchema);
-      if (validate === undefined || validators.has(tool.name)) refuse();
+      if (validate === undefined) refuse();
       validators.set(tool.name, validate);
     }
   };

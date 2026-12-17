@@ -176,6 +176,7 @@ process.stdin.on('data',chunk=>{
   const i=buffered.indexOf('\n');const line=buffered.slice(0,i);buffered=buffered.slice(i+1);
   const m=JSON.parse(line);
   if(m.method==='initialize') result(m.id,{protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'native-fixture',version:'1'}});
+  else if(m.method==='tools/list') result(m.id,{tools:['arm','hold','echo'].map(name=>({name,inputSchema:{type:'object'}}))});
   else if(m.method==='tools/call'){
    if(m.params.name==='arm') process.stdin.pause();
    result(m.id,{content:[{type:'text',text:'ok'}]});
@@ -199,6 +200,7 @@ process.stdin.on('data',chunk=>{
       const abort = new AbortController();
       const pid = connection.childPid;
       try {
+        await connection.listTools();
         await connection.callTool('arm', {});
         const call = connection.callTool(
           'hold',
