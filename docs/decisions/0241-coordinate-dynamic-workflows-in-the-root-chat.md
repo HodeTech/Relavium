@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-17
-- **Related**: [Git-native workflows](0009-git-native-workflow-yaml.md), [resource governance](0028-workflow-resource-governance.md), [admission ceilings](0086-absolute-admission-ceilings-on-authored-values.md), [inline and saved runs](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md), [recovery](0222-inspect-delegated-work-and-recover-without-replay.md), [model selection](0240-select-live-models-for-specialists-and-workflow-nodes.md), [product constraints](../product-constraints.md)
+- **Related**: [Git-native workflows](0009-git-native-workflow-yaml.md), [resource governance](0028-workflow-resource-governance.md), [admission ceilings](0086-absolute-admission-ceilings-on-authored-values.md), [inline and saved runs](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md), [recovery](0222-inspect-delegated-work-and-recover-without-replay.md), [model selection](0240-select-live-models-for-specialists-and-workflow-nodes.md), [product constraints](../product-constraints.md), [conversational orchestration](../standards/architectural-principles.md#4a-a-conversational-agent-is-a-first-class-engine-entry-point)
 
 ## Context
 

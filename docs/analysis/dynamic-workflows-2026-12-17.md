@@ -197,8 +197,10 @@ The 13 searches and two file reads are consistent with the root looking
 for additional guidance. The record cannot prove the motive for each
 call. A user working in an unrelated repository should get the same
 quality of authoring guidance. Keep the instructions, live schemas,
-examples, preflight and dispatch policy in agreement. The [input declaration parser](../../packages/shared/src/workflow.ts)
-accepts string, number, boolean, file path, code diff and secret. Array
+examples, preflight and dispatch policy in agreement. The
+[workflow input contract](../reference/contracts/workflow-yaml-spec.md#inputs)
+and [input declaration parser](../../packages/shared/src/workflow.ts)
+allow string, number, boolean, file path, code diff and secret. Array
 and object are invalid at that boundary even if valid in a JSON schema.
 The generated policy further excludes file paths, secrets and authored
 validation patterns. The current skill correctly lists the four remaining

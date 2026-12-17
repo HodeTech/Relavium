@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-17
-- **Related**: [child sessions](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md), [worker limits](0202-delegation-limits-and-budgets-are-operator-controls.md), [child authority](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md), [send once](0211-send-once-and-recover-by-operation-outcome.md), [accounting](0214-delegated-attempts-use-the-root-chat-ledger.md), [result reuse](0222-inspect-delegated-work-and-recover-without-replay.md), [model selection](0240-select-live-models-for-specialists-and-workflow-nodes.md), [dynamic workflow](0241-coordinate-dynamic-workflows-in-the-root-chat.md), [local-first design](../standards/architectural-principles.md#3-local-first-by-default)
+- **Related**: [child sessions](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md), [worker limits](0202-delegation-limits-and-budgets-are-operator-controls.md), [child authority](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md), [send once](0211-send-once-and-recover-by-operation-outcome.md), [accounting](0214-delegated-attempts-use-the-root-chat-ledger.md), [result reuse](0222-inspect-delegated-work-and-recover-without-replay.md), [model selection](0240-select-live-models-for-specialists-and-workflow-nodes.md), [dynamic workflow](0241-coordinate-dynamic-workflows-in-the-root-chat.md), [local-first design](../standards/architectural-principles.md#3-local-first-by-default), [privacy in local execution](../product-constraints.md#privacy-is-a-permanently-supported-mode-not-the-universal-headline)
 
 ## Context
 

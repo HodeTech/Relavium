@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-17
-- **Related**: [ADR-0201](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) (supersedes), [ADR-0231](0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md) (replaces proposal), [deployment identity](0210-bind-each-plan-entry-to-its-selected-deployment.md), [worker accounting](0214-delegated-attempts-use-the-root-chat-ledger.md), [interactive scope](0228-keep-interactive-model-support-on-the-chat-deployment.md), [workflow admission](0239-allow-bounded-catalog-attempts-in-workflows.md), [local-first design](../standards/architectural-principles.md#3-local-first-by-default)
+- **Related**: [ADR-0201](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) (supersedes), [ADR-0231](0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md) (replaces proposal), [deployment identity](0210-bind-each-plan-entry-to-its-selected-deployment.md), [worker accounting](0214-delegated-attempts-use-the-root-chat-ledger.md), [interactive scope](0228-keep-interactive-model-support-on-the-chat-deployment.md), [workflow admission](0239-allow-bounded-catalog-attempts-in-workflows.md), [local-first design](../standards/architectural-principles.md#3-local-first-by-default), [local provider access](../product-constraints.md#local-first-in-phase-1)
 
 ## Context
 

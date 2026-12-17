@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-16
-- **Related**: [Account limits](0208-provider-account-limits-govern-uncapped-byok.md), [deployment identity](0210-bind-each-plan-entry-to-its-selected-deployment.md), [interactive attempts](0227-use-provider-evidence-for-interactive-catalog-models.md), [chat workers](0228-keep-interactive-model-support-on-the-chat-deployment.md), [product constraints](../product-constraints.md)
+- **Related**: [Account limits](0208-provider-account-limits-govern-uncapped-byok.md), [deployment identity](0210-bind-each-plan-entry-to-its-selected-deployment.md), [interactive attempts](0227-use-provider-evidence-for-interactive-catalog-models.md), [chat workers](0228-keep-interactive-model-support-on-the-chat-deployment.md), [product constraints](../product-constraints.md), [local-first routing](../standards/architectural-principles.md#3-local-first-by-default)
 
 ## Context
 
