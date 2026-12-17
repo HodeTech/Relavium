@@ -132,6 +132,9 @@ describe('additive userinfo masks (ADR-0237)', () => {
 
   it('refuses ambiguous nested credentials even when a fragment resembles a URL list', () => {
     for (const text of [
+      'https://svc.reader:443?pw@x=a://Canary881@host',
+      'https://svc.reader:443?pw,Canary881=ab://tail@host',
+      'https://svc.reader:443#pw,Canary881=ab://tail@host',
       'https://u:p@Canary881://tail@host',
       'https://u:pa,Canary881://u:v@host',
       'https://u:p@ss://user:Canary881@host',
@@ -150,6 +153,12 @@ describe('additive userinfo masks (ADR-0237)', () => {
       ).toEqual([{ start: 0, end: text.length, ambiguous: true, overlaps: true }]);
       expect(redactSecretShapedText(text)).toBe('[redacted]');
       expect(scrubSecrets(text)).toBe('[REDACTED]');
+      for (const ranges of [secretShapedRanges(text), secretMaskRanges(text)]) {
+        const start = text.indexOf('Canary881');
+        expect(ranges.some((r) => r.start <= start && r.end >= start + 'Canary881'.length)).toBe(
+          true,
+        );
+      }
       expect(projectSecretShapedValue(text)).toEqual({ value: '[redacted]', settled: false });
     }
   });

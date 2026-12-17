@@ -55,10 +55,12 @@ function possiblePassword(part: string, publicContact: PublicContact): boolean {
     return !list || !hostShaped(prefix);
   }
   if (/[/?#]/.test(part.slice(0, colon))) return false;
-  // Apply the ordinary scanner's public query rule to this interval only.
-  // A later scheme can still introduce its own credentials.
-  const query = prefix.search(/[?#]/);
-  if (query >= 0 && publicContact(prefix, query)) return false;
+  // A public assignment must precede the first possible password split
+  // or userinfo terminator. Never borrow '=' from a later field.
+  const boundary = prefix.search(/[,;|@]/);
+  const contact = boundary < 0 ? prefix : prefix.slice(0, boundary);
+  const query = contact.search(/[?#]/);
+  if (query >= 0 && publicContact(contact, query)) return false;
   if (slash < 0) return true;
   if (/^\/https?$/i.test(part.slice(slash)) && !/[,@]/.test(prefix)) return false;
   return !isPort(prefix.slice(colon + 1));
