@@ -199,6 +199,22 @@ describe('the Enter after a refresh dropped the focused row', () => {
     expect(r.controller.getSnapshot().screen).toMatchObject({ kind: 'run-view', runId: RUN });
   });
 
+  it('keeps the draft on the first unmarked repeat after the focused row disappears', async () => {
+    const r = rig({ snapshot: SESSION });
+    r.controller.handlePaste('private draft');
+    r.controller.handleKey('', DOWN);
+    expect(r.controller.getSnapshot().stripFocus?.id).toBe('s1');
+    r.anotherTerminalShows(EMPTY);
+    await r.time.advance(STRIP_REFRESH_MS);
+    expect(r.controller.getSnapshot().stripFocus).toBeUndefined();
+    r.controller.handleKey('', ENTER);
+    r.controller.handleKey('', ENTER);
+    expect(r.controller.getSnapshot().input.text).toBe('private draft');
+    expect(r.controller.getSnapshot().mode).toBe('home');
+    r.controller.handleKey('', { return: true, eventType: 'press' });
+    expect(r.controller.getSnapshot().mode).toBe('loading');
+  });
+
   it('is still ignored once when a refresh of what another terminal changed took the row away under the landing', async () => {
     const r = rig({ snapshot: SESSION, host: executing('hosted-run') });
     r.controller.handleKey('', DOWN);

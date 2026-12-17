@@ -523,6 +523,25 @@ describe('the attachments go with the draft', () => {
     expect(r.announce).not.toHaveBeenCalled();
   });
 
+  it('claims an empty Enter until its pending Tab selection can be reviewed', async () => {
+    const r = rig({ manualReads: true });
+    await openPicker(r);
+    r.c.handleKey('', DOWN);
+    r.c.handleKey('', { tab: true });
+    r.c.handleKey('', ENTER);
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    r.advance(250);
+    r.c.handleKey('', ENTER);
+    await settle();
+    expect(r.startChat).not.toHaveBeenCalled();
+    expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    r.c.handleKey('', { return: true, eventType: 'press' });
+    await until(() => r.sent.length > 0);
+    expect(r.sent[0]?.line).toContain(CONTENT);
+  });
+
   it('disarms the empty landing when a pending file arrives between interrupts', async () => {
     const r = rig({ manualReads: true });
     await pickNotes(r);

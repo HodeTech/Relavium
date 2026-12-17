@@ -444,6 +444,41 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     },
   );
 
+  it('pauses messages queued during activation when there is no first turn', async () => {
+    const a = chatSession('claude-opus-4-8');
+    const b = chatSession('gpt-5');
+    let finish = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const next = { ...b.session, onActivated: () => held };
+    const { c, opened, typeLine } = await inChat(
+      {
+        models: homeModels().port,
+        reseatChat: () => Promise.resolve(next),
+      },
+      a.session,
+    );
+    typeLine('/models');
+    membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+    await vi.waitFor(() => expect(c.getSnapshot().session).toBe(next));
+    expect(c.getSnapshot().submitBusy).toBe(true);
+    c.handlePaste('during activation');
+    c.handleKey('', { return: true });
+    expect(b.store.getSnapshot().queue.items).toHaveLength(1);
+    finish();
+    await flush();
+    expect(c.getSnapshot().submitBusy).toBe(false);
+    c.handleKey('c', { ctrl: true });
+    expect(c.discard.getSnapshot()?.question).toContain('1 waiting message');
+    expect(b.store.getSnapshot().queue.paused).toBe(true);
+    expect(b.lines).toEqual([]);
+    c.handleKey('c', { ctrl: true });
+    expect(c.getSnapshot().session).toBe(next);
+    expect(b.store.getSnapshot().queue.items).toHaveLength(1);
+    await c.teardownActive();
+  });
+
   it.each(['clear failed', 'clear cancelled', 'resume lost authority', 'resume late file'])(
     'keeps the selected draft after %s',
     async (event) => {

@@ -3846,14 +3846,18 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       .then(async () => {
         if (!mounted) return;
         await props.onActivated?.(flushVisible);
-        if (mounted) activationReady.current = true;
+        if (mounted) {
+          // The activation itself may outlast the mount-time Enter lock.
+          if (storeRef.current.getSnapshot().queue.items.length) discard.restored();
+          activationReady.current = true;
+        }
       })
       .catch(props.onError);
     return () => {
       mounted = false;
       activationReady.current = false;
     };
-  }, [flushVisible, props.onActivated, props.onError]);
+  }, [discard, flushVisible, props.onActivated, props.onError]);
 
   // A resize re-wraps the transcript, so every display-line index the live selection holds moves. Drop it rather than
   // highlight — and copy — the wrong text (2.6.F Step 6).

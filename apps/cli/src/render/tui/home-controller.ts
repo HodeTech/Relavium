@@ -1593,6 +1593,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (pending === undefined) finish();
     else void pending.then(finish, failed);
   };
+  // An activation that starts no turn has no turn-completed event to
+  // settle type-ahead. Pause the group before exposing the idle prompt.
+  const finishWithoutTurn = (session: HomeChatSession): void => {
+    session.store.updateQueue(settleQueueHostWork);
+    if (!isCurrentChat(session)) return;
+    set({ submitBusy: false, pendingMessage: '' });
+    promptRestored();
+  };
   // A monotonic submit generation: bumped when the compose buffer is submitted (cleared). An async mention read
   // captures it at accept time and drops its inject if a submit has since happened — so a slow read resolving after
   // Enter can never splice the file into the (now-empty) buffer meant for the NEXT message (the session-identity
@@ -2768,7 +2776,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         shellCommand: undefined,
         attachments: [], // pending `@`/`!` attachments must not leak into the fresh conversation
       });
-      activateSession(fresh, () => set({ submitBusy: false }));
+      activateSession(fresh, () => finishWithoutTurn(fresh));
       return undefined;
     }, keepPrior);
     trackSwap(settled);
@@ -2964,7 +2972,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             shellCommand: undefined,
             attachments: [], // pending `@`/`!` attachments must not leak into the reseated conversation
           });
-          activateSession(next, () => set({ submitBusy: false }));
+          activateSession(next, () => finishWithoutTurn(next));
         },
         (error: unknown) => {
           if (buildInFlight !== build) return;
@@ -3862,7 +3870,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       invalidateNoteInput();
       reviewerBulkInput = true;
     }
-    activateSession(result, () => set({ submitBusy: false }));
+    activateSession(result, () => finishWithoutTurn(result));
   };
 
   /**
@@ -4375,12 +4383,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                 await send();
                 return;
               }
-              set({ submitBusy: false, pendingMessage: '' });
-              open();
+              finishWithoutTurn(built);
+              if (isCurrentChat(built)) open();
             })
             .catch((cause: unknown) => {
               if (!isCurrentChat(built)) return;
-              set({ submitBusy: false, pendingMessage: '' });
+              finishWithoutTurn(built);
               deps.onError(cause);
             });
         });
@@ -4446,8 +4454,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
         activateSession(built, () => {
-          set({ submitBusy: false });
-          if (author) overlayCommandFor(built, '/author')?.();
+          finishWithoutTurn(built);
+          if (author && isCurrentChat(built)) overlayCommandFor(built, '/author')?.();
         });
       },
       (err) => {
@@ -5999,10 +6007,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     // The `Enter` that follows a refresh dropping the focused row was meant for that row, not for the empty prompt (which would show the
     // run view, or open provider setup when keyless): it is ignored once, with no notice, and the next one is the prompt's own.
-    if (focusDropped && key.return === true && state.stripFocus === undefined) return;
+    if (focusDropped && key.return === true && state.stripFocus === undefined) {
+      promptRestored();
+      return;
+    }
     const action = reduceHomeKey(input, key);
     if (state.mode === 'loading') return; // ignore edits/submit while a session builds (Ctrl+C bails, in `handleInterrupt`)
-    if (handlePageKey(input, key)) return;
+    if (handlePageKey(input, key)) {
+      if (key.return) promptRestored();
+      return;
+    }
     // `Tab` at the landing's empty prompt fills the example in (ADR-0146 §1), where the example is on screen (the landing, nothing typed): the
     // editor then holds the fixed example with the cursor at its end, and `Enter` sends it as any typed line. Any other `Tab` is what it was:
     // nothing (the work page's docked prompt shows no example).
@@ -6030,6 +6044,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'submit':
         // A repeat of the `Enter` that chose a file starts no chat (and, on an empty draft, opens nothing).
         if (pickEnter.holds(interruptNow())) return;
+        // An empty Enter can run before a Tab selection finishes. A
+        // repeat after the read must not submit the newly arrived file.
+        if (landingReads.epoch === submitEpoch && landingReads.count)
+          pickEnter.chosen(interruptNow());
         submit();
         return;
       case 'none':

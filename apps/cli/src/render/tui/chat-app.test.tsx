@@ -203,10 +203,17 @@ describe('ChatApp mounted disclosure surface (ADR-0098)', () => {
       await settleFrames();
       h.stdin.write('\x03');
       await settleFrames();
+      if (carried) {
+        h.stdin.write('\r');
+        await settleFrames();
+      }
       ready();
       await settleFrames();
       expect(submitted).toEqual(carried ? [] : ['/cancel']);
       if (carried) {
+        h.stdin.write('\r');
+        await settleFrames();
+        expect(submitted).toEqual([]);
         h.stdin.write('\x03');
         await waitFor(() => (h.lastFrame() ?? '').includes('Discard 1 waiting message?'));
         expect(h.lastFrame()).toContain('Discard 1 waiting message?');
