@@ -10,6 +10,8 @@ On either surface use `w` for [Web access](chat-session.md#global-http-allowance
 [MCP permissions](mcp-management.md) when available.
 The [availability reference](#confinement-availability) describes the conditions for OS confinement.
 
+The current approval card labels its optional first step **Review access for this chat**. Press `Ctrl+G` to see whether the grant covers this exact command or verify commands. Only a guarded Enter confirms the displayed scope. Every other key cancels the question. Denying a command lets the model continue. Stopping the turn denies the command too. A command has no general undo. Withdrawing a grant governs future requests and cannot reverse completed work. Earlier drawings below that include Remember describe the retired control.
+
 ## Legacy grant cleanup
 
 MVP-5 Unit 9 retired the Remember answer in every mode. New chats ignore the

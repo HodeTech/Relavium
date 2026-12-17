@@ -226,33 +226,18 @@ Extension-like TLDs (the list is closed and test-pinned): `md sh py rs ts js jsx
 
 A system-started question is a **sheet** ([ADR-0147](../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md)). It is wired like the continue checkpoint: a host-side promise port, custody in the chat store, a pure key reducer, and the view binds the **measured-frame acknowledgement** to the sheet's own frame. The session is built before its store on the resumed and re-driven paths, so the port exposes **`whenBound()`**: a request made before the bind **parks** until the store mounts (or the abort signal fires) and never rejects for "no store yet"; where no store will ever bind there is no hook and the headless rule of [§8](#8-headless-and-the-flags) applies. The sheet is requested **eagerly, when the chat opens**, when at least one source of any layer (skills and rules included) needs consent. It takes the place of the prompt block, **the first turn waits for the answer** (a message submitted before the sheet opened is held and sent when it closes) and no key typed while it is open reaches the composer. **Who can ask** is the strict four-signal `isInteractiveTerminal` (stdout and stdin are terminals, no `--json`, not CI) **and** a bound prompter, or a Home chat tab (a native sheet by construction). The standalone driver and the instruction port use the same terminal check, so piped input uses the headless rule. One sheet serves every source a build finds that needs consent, **all-or-nothing**, project skills and rules included ([skills.md](skills.md)); a source found **later** (a nested file) opens the same sheet in the middle of a turn like an approval card, and the turn waits.
 
-The frames are drawn in [unit 3, §2.2 to §2.4](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) (the first-load list, the hidden-character variant and the risky-change variant); **this table owns their strings**.
+The [sheet frame](surface-language.md) shows **Instruction files** and the wait clock. A single project file, a changed file with a known approval date and a project list have distinct questions. The title for mixed sources is **Read these instructions?** The list names the actual origin of each pending source. Instructions loaded by ownership are separate from this decision. An include can require review even when its parent needs none.
 
-| Part | Exact text |
-|---|---|
-| Rule label (with the wait clock) | `Instruction files` |
-| Title, several sources | `Read <n> instruction files from this project?` and, right-aligned, `~<t> tokens a turn` |
-| Title, one source | `Read this instruction file from this project?` |
-| Title, one changed source | `<path> changed since you approved it on <date>. Read it again?` |
-| Source row | `<path>  <size>  ~<tokens> tokens  <tag>` (`<size>` is `x.y KB`, below 1 KiB `214 bytes`); a scoped or manual rule shows `on a match` or `on request` in place of its tokens, and skills collapse to one row per layer ([skills.md](skills.md)) |
-| Row tags | `new` · `changed +<a> −<r>` · `link target changed` · `last approved <n> days ago` · `no copy to compare` |
-| Global file row (never asked about) | `~/.relavium/AGENTS.md  yours: loaded, never asked about` |
-| Link line (a source whose `real` path differs from its listed path: a symbolic link) | a second line under the row, `  resolves to <real>`: the resolved target, project-relative, scrubbed and cut with `…` (never dropped), so that Approve cannot hide a link to a configuration or production file (proposed — OD-I15). `<real>` is host-computed and always inside the work root, because a link out of it is `outside_root` and is not asked about |
-| Row cap | at most four source **lines** (a link source takes two), then `… and <n> more · [v] lists all` |
-| Finding rows, several sources (at most three, one scrubbed example each) | `⚠ <path>: <n> invisible characters (the model sees them as <U+200B>)` · `⚠ <path>: <n> hidden tag characters were removed. They spelled: "<text>"` · `⚠ <path>: adds a link to a new host (<host>)` · `⚠ <path>: adds a command line` |
-| Finding block, one source with hidden characters | `⚠ <n> hidden characters: U+200B (2), U+202E (1). The first is on line <k>:`, the scrubbed line (at most 50 columns), `The model is shown them as those codes, so you and it read the same text. Hidden text can carry an instruction your eyes cannot see.` |
-| Removed tag run (one line under the block above, or the block itself when tags are all there is; in the several-sources form the row above) | `<n> hidden tag characters were removed. They spelled: "<text>"` (`<text>` is the run decoded to ASCII by the sanitiser, scrubbed, at most 120 characters; the finding's `line` says where). It is the only class the model is **not** shown as codes, so "the model sees them as" is never said of it |
-| Reasons, one changed source (`It asks because:`, at most four rows, then `… and <n> more reasons · [v]`; proposed copy, OD-I12) | `<n> lines have changed in all since you approved it (the limit is <T>)` · `it has grown by <p>% since you approved it` · `it names a new address: <url>` · `it adds <n> command lines: <a>, <b>` · `it now resolves to another file` · `you approved it <n> days ago` · `there is no saved copy to compare` |
-| Statement | `The model reads them as advice from this repository, never as commands.` / `They cannot grant access, change the mode or approve anything.` |
-| Explanation | `Approving saves a fingerprint of each file here. A later change asks again only when it looks risky.` (the changed-source form: `Approving replaces the approved text; the change count starts again at 0.`) |
-| Legend | `[Ctrl+Y] Approve` and `[Ctrl+N] Skip this session · [v] read the text · Esc skips this session` (the hidden-character form: `[Ctrl+Y] Approve anyway`; the changed-source form: `[Ctrl+Y] Approve the new text` and `[v] read the changes`) |
+The sheet says **Files give advice to this chat. They grant no permissions.** It explains local fingerprint storage, when changes can prompt again and how to withdraw in `/context` with `t`. A new approval of changed text resets the change count. The unavailable-history notice takes precedence over any assurance of persistence.
+
+The summary shows up to four lines for sources, with room reserved for omissions and a review notice. Sizes and approximate tokens describe the source or catalog projection. A current limit, a scope match and delivery on request have separate labels. Open details with `v` to check origin, the local approval log, resolved paths, change reasons, warnings and code points. Use Tab to move through sources and the arrow keys to page. The text or changes can be inspected from details. A hidden character, shortened source or missing row can require reading the relevant pages. **Review details before approving** keeps the affirmative key off the card until the required evidence has been displayed.
 
 **Two answers.** There is no third.
 
 | Answer | Key | Effect | Writes |
 |---|---|---|---|
-| **Approve** | `Ctrl+Y` | load every listed source for this session; per source write the baseline copy, then one `approved` entry (`how: "sheet"`). There is no separate "once": approval is by content hash and persists; the only load without a ledger entry is `--trust-instructions` | baselines and ledger |
-| **Skip this session** | `Ctrl+N`, `Esc`, `Ctrl+C` (the last also arms the interrupt keymap) | load none of the listed sources; sources already approved still load; the status segment carries its warning marker ([surface-language.md](surface-language.md#4-the-status-line)). The skip is **remembered for the process**, so `/clear`, a model reseat and a second chat in the same process do not ask again; `/context` `[r]` and a new process do | nothing |
+| **Approve this text**, **Approve changed text** or **Approve anyway** for hidden characters | `Ctrl+Y` | load every listed source for this session; per source write the baseline copy, then one `approved` entry (`how: "sheet"`). There is no separate "once": approval is by content hash and persists; the only load without a ledger entry is `--trust-instructions` | baselines and ledger |
+| **Skip this chat** | `Ctrl+N`, `Esc`, `Ctrl+C` (the last also arms the interrupt keymap) | load none of the listed sources; sources already approved still load; the status segment carries its warning marker ([surface-language.md](surface-language.md#4-the-status-line)). The skip is **remembered for the process**, so `/clear`, a model reseat and a second chat in the same process do not ask again; `/context` `[r]` and a new process do | nothing |
 
 There is no session-wide or "always" scope (the approval is already persistent by fingerprint) and no remembered deny (ADR-0151, OD-I1). `Approve` is [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4's gate-family verb; `Skip` is not in that vocabulary and is a proposed addition to it, recorded by a dated note when it is accepted (OD-U3-12).
 
@@ -312,11 +297,13 @@ type InstructionLedgerLine =
 
 | Ledger problem | Text (interactive: a transcript notice; plain and `--json`: stderr) |
 |---|---|
-| unreadable | `Instruction approvals could not be read: ~/.relavium/instruction-consent.ndjson. Every instruction file will ask again. Delete the file or move it aside to start a new log.` |
-| full | `Instruction approval could not be remembered: the approval log is full.` |
-| not writable (a link at the path, a read-only home) | `Instruction approval could not be remembered: the approval log could not be written.` (proposed — OD-I13) |
+| unreadable | The host names the log and says the previous approvals could not be checked. Preserve it and check access. |
+| full | The host explains that approval may be needed again. Check the current guidance in `/context`. |
+| write failure | The host reports that remembering the decision failed. Check access to the operator directory and the log. |
 
-In the last two cases the approved sources **still load for this session** (the person answered) and the sheet asks again next time.
+The interactive choice still applies to the current load, subject to the context limit. A failed record is no promise about the next load. This includes instructions requested during a turn and files they include. In a chat, open `/context` to inspect the current projection. The host does not remove or reset a damaged log. Preserve a private copy before repairing the operator directory. Check ownership, access, free space and the size limit above. Restore a known good private backup only after reconciling withdrawals. An old approval may have been withdrawn since that backup. If the state is uncertain, leave it in place and review requests individually.
+
+The consent card groups the pending sources and distinguishes their origin from guidance already available. Its estimates describe file content. The current projection in `/context` shows what fits. Read all required preview pages before approving. Approval saves a local fingerprint and grants no command permissions. Withdraw a saved approval with `/context` then `[t]`. A successful `/init` reports automatic approval of AGENTS.md only after the ledger confirms the record.
 
 ### `~/.relavium/instruction-baselines-v1/<sha256>`
 

@@ -476,7 +476,7 @@ height; one summary row — the tool's id, the counts when the title line had no
 cut, `… N more lines (M bytes hidden)`; **only the warnings that apply** (the number of folders to create, a shortened target, masked
 values that require inspection, a non-LF or changed line-ending convention or a final newline added or removed, a lock with no
 other stated cause), each wrapped to the card's width; and two key rows —
-`[Ctrl+Y] Allow once · [Ctrl+G] Allow all <file writes|file edits|<tool> calls> this session` and
+`[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat` and
 `[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] diff · [Ctrl+C] / Esc stops the turn`. While Allow is locked behind an
 inspection the first key row says so (`(Allow is locked until you inspect the change)`) and the second still offers `[Ctrl+N] Deny`. The card's body opens on the first changed line with up to three lines of unchanged context above it, not on the top of the file;
 if any changed line is not drawn it adds `⚠ N changed lines not shown — press [v] for the full diff.` and withholds `[Ctrl+G]`. A session-wide
@@ -485,8 +485,7 @@ without a diff whose content is clipped shows `⚠ N lines of this call are not 
 (`[Ctrl+Y]` and `[Ctrl+N]` stay). **Every answer key is a Ctrl chord, never a bare letter** — a letter typed while a turn runs is typing, and "yes do it" would otherwise approve a write with its first character; the question card's `Ctrl+S` skip follows the same rule ([ADR-0132](../../decisions/0132-the-model-can-ask-the-user-a-structured-question.md)), and `Ctrl+A` is deliberately not an answer (the line-start key of every readline habit and the prefix of GNU screen). A bare `y`, `a`, `n` or `c` answers nothing and counts as typed text. An affirmative chord (`Ctrl+Y`, or the first `Ctrl+G`) counts only when it is a deliberate answer: the card has been on screen for at least 400 ms,
 the previous key of any kind is at least 300 ms old, no key that is not a card action (text typed into the composer while the turn ran, a key the card
 ignores, text typed into a search, a reason box or a question card's own answer) arrived in the previous 1.5 s, and no card was resolved by a key in the previous 2 s (a held
-key keeps extending that window). The session-wide `[Ctrl+G]` takes two steps: the first `Ctrl+G` shows
-`Press Enter to allow all … this session · any other key cancels` and Enter 0.8–5 s later with no other key between grants; a second `Ctrl+G`, typed text or a held key never does. On eligible commands `[Ctrl+G]` asks `Press Enter to allow this exact command for this session`. A refused chord is ignored
+key keeps extending that window). Where offered, `Ctrl+G` opens **Review access for this chat**. Read the proposed grant above `Enter confirm · any other key cancels`. Only Enter 0.8–5 s later with no intervening key grants access. An early or late Enter grants nothing and the card asks you to start again with Ctrl+G. A second `Ctrl+G`, typing or a held key cannot confirm. The question names the scope of the grant, including the distinction between an exact command and the verify kind. In full view, `Esc` or `b` returns to the card. The first Escape in search closes just the search. A refused chord is ignored
 without effect and the card says why, once. `[Ctrl+N]`, `[Ctrl+R]`, `[v]`, `Esc` and Ctrl+C are never delayed (`Ctrl+N` needs no visible frame, so a card that cannot be read can still be refused); all timing uses a monotonic clock. Typed text can never resolve a card; the one stray source left is a held chord, whose repeats the 2 s lockout refuses. A chord is not an answer inside the reason box, the full view's search box or the call list. The card opens with the amber heavy rule labelled `Approval needed`, which carries the wait clock,
 its answer keys are coloured, and the busy line `Waiting for your answer …` is gone (the rule says how long, the key row what `Esc` does);
 the wait is excluded from the turn's elapsed time and from the footer's duration, which shows `<active> · <wait> waiting for you`. `[Ctrl+N]` and `[Ctrl+R]` deny and
@@ -543,7 +542,7 @@ skips Auto until the current acceptance is on record. [Acceptance flow](command-
   change of convention), the body, a status rule (`64% · changed lines off this page: 2 above, 4 below`, plus `masked values
   revealed (view only)` and `Unicode code points` while on), a message row (always one row, blank when empty) and a search row while the search box is open, the navigation legend
   (`[key] words`, keys coloured; only keys that do something; movement and inspection on their own rows), the answer rows (the card's
-  grants row, and a second row with `[Ctrl+N] Deny · [b] back to the card · [Ctrl+C] stops the turn · Esc back`) and one closing note: the protected-path sentence on an approval,
+  grants row, and a second row with `[Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back`) and one closing note: the protected-path sentence on an approval,
   `[b] back to the list · viewing never executes a tool · Esc back` on details. One row stays empty.
 - **Keys** (none answers anything; one that acts is not typing evidence): `↑`/`↓` or `k`/`j` one listed line · `PgUp`/`PgDn` or
   `Space` a page (a page cut inside a long line continues there) · `Home`/`End` · `Tab`/`Shift+Tab` the next/previous change (a
@@ -979,7 +978,7 @@ key table, results) is canonical in [built-in-tools.md](../shared-core/built-in-
   person's time, not the turn's: the clock in the rule says how long, and the turn's active time
   excludes the wait ([ADR-0129](../../decisions/0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md) §6).
 - **It opens in every mode**, `auto` and `plan` included; no mode answers a question, and there is **no timeout**.
-- **`Ctrl+C` at the card stops the turn** (and arms the interrupt keymap), as at an approval card; **`Esc` steps back one level**: with the own-answer field open it closes the field, the typed text discarded and the call still pending, and with no field open it stops the turn. `Ctrl+S` skips the call (no bare letter is a command — typing starts your own answer). A session-ending cancel (`/cancel`,
+- **`Ctrl+C` at the card stops the turn** (and arms the interrupt keymap), as at an approval card; **`Esc` steps back one level**: with the own-answer field open it closes the field, the typed text discarded and the call still pending, and on the Skip control it returns to the question. Elsewhere it stops the turn. `Ctrl+S` skips the call (no bare letter is a command — typing starts your own answer). A session-ending cancel (`/cancel`,
   a second `Ctrl+C` inside the window) ends the session as everywhere else.
 - **It appears only on a surface with a person at it**: the standalone chat and the Home wire the delegate; a plain, `--json` or
   one-shot surface wires none, and the model is then never offered the tool.
@@ -993,12 +992,10 @@ key table, results) is canonical in [built-in-tools.md](../shared-core/built-in-
   later turn — live or after a resume — sees the question and the answer under the `ask_user` receipt
   ([built-in-tools.md](../shared-core/built-in-tools.md#ask-the-user--mvp-3d) owns the record, the session spec owns the request text). A
   resumed turn shows at most 16 such entries and counts the rest; each counts toward the restore budget.
-- **Several questions are tabs** (`←`/`→`, Tab / Shift+Tab) ending in a **Review** tab that lists every answer and sends them; one question has
-  neither. **Typing anywhere starts your own answer**; in a multi-select question `Enter` in the field *saves* the text and the question stays open
-  until the next `Enter` confirms it. The key table is in the [contract](../shared-core/built-in-tools.md#ask-the-user--mvp-3d).
-- **A paste goes into the own-answer field** — opening it if the list is showing (one line, cut nowhere: a paste that would pass 500 characters is
-  refused whole) — and is ignored on the Review tab; it never reaches the composer.
-  Unit 7 requires the own-answer field to be explicitly opened before pasting, and gates paste and answer keys by recent input and the question's acknowledged frame. [Type-ahead](#7-type-ahead-queue-messages-while-a-turn-runs)
+- **One question.** Enter or a valid digit sends a single choice immediately. With multiple selections, Space toggles the highlighted choice and Enter sends the group. Pick at least one choice or add text. Typing on the list opens your own answer. Enter on the own-answer row opens the editor. In a multi-select editor Enter saves extra text, leaving the list open. Clearing that field removes the extra text. Esc cancels the edit.
+- **Several questions.** Choosing an answer continues to the next question. Use the arrows or Tab and Shift+Tab between questions. In Review, Enter goes to the first missing answer or sends the complete set. A digit returns to its question. When the overview cannot show all the text, use Up and Down to read the full answers. These keys leave your answers unchanged.
+- **Skip without Ctrl+S.** Some terminals intercept that shortcut for flow control. On a single question or on Review, Tab focuses Skip. Read the new hint and press Enter to skip the whole set. Tab or Esc returns without skipping.
+- **Paste** inserts text into an explicitly opened field. The 500-character limit applies to the complete edit. Paste never submits, chooses a row or reaches the composer. [Input timing and ownership](#7-type-ahead-queue-messages-while-a-turn-runs)
 
 ## The interrupt keymap — MVP-4 ([ADR-0115](../../decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md))
 
