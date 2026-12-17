@@ -302,60 +302,72 @@ it.each(['standalone-chat', 'chat'] as const)(
 );
 
 describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard ownership', (host) => {
-  it('holds the same words in one long answer through consecutive reflows', async () => {
-    const text = Array.from(
-      { length: 6040 },
-      (_, i) => String(i).padStart(4, '0') + 'abcde'.repeat((i % 3) + 1),
-    ).join(' ');
-    const seed: SessionViewSeed = { transcript: [{ role: 'assistant', text }] };
-    let size = ALT.size;
-    let resized = () => {};
-    const m =
-      host === 'chat'
-        ? await mountHostedChat(ALT, {
-            seed,
-            hosted: {
-              home: {
-                getSize: () => size,
-                subscribeResize: (notify) => {
-                  resized = notify;
-                  return () => {
-                    resized = () => {};
-                  };
+  it.each(['prose', 'table'])(
+    'holds the same words in a long %s answer through consecutive reflows',
+    async (kind) => {
+      const table = kind === 'table';
+      const variant = { ...ALT, color: table };
+      const text = table
+        ? '| Index | First | Second | Third |\n|---|---|---|---|\n' +
+          Array.from(
+            { length: 100 },
+            (_, i) =>
+              '| ' + i + ' | ' + (String(i).padStart(3, '0') + 'x'.repeat(15) + ' | ').repeat(3),
+          ).join('\n')
+        : Array.from(
+            { length: 6040 },
+            (_, i) => String(i).padStart(4, '0') + 'abcde'.repeat((i % 3) + 1),
+          ).join(' ');
+      const seed: SessionViewSeed = { transcript: [{ role: 'assistant', text }] };
+      let size = ALT.size;
+      let resized = () => {};
+      const m =
+        host === 'chat'
+          ? await mountHostedChat(variant, {
+              seed,
+              hosted: {
+                home: {
+                  getSize: () => size,
+                  subscribeResize: (notify) => {
+                    resized = notify;
+                    return () => {
+                      resized = () => {};
+                    };
+                  },
                 },
               },
-            },
-          })
-        : mountStandaloneChat(ALT, { seed });
-    const stop = new AbortController();
-    const first = () => /\d{4}abcde/u.exec(m.text())?.[0];
-    try {
-      expect(await m.until(() => m.text().includes('6039abcde'))).toBe(true);
-      void m.store
-        .requestApproval(
-          { toolId: 'write_file', action: 'fs_write', preview: { path: 'notes.md' } },
-          false,
-          stop.signal,
-        )
-        .catch(() => undefined);
-      expect(await m.until(() => m.text().includes('Ctrl+Y'))).toBe(true);
-      pressAll(m, 'scroll', 0);
-      await m.settle();
-      const word = first();
-      if (!word) throw new Error('expected a numbered word');
-      for (const cols of [86, 80, 91, 100]) {
-        size = { cols, rows: 30 };
-        m.resize(cols, size.rows);
-        resized();
+            })
+          : mountStandaloneChat(variant, { seed });
+      const stop = new AbortController();
+      const first = () => (table ? /\d{3}xxxxx/u : /\d{4}abcde/u).exec(m.text())?.[0];
+      try {
+        expect(await m.until(() => m.text().includes(table ? '099xxxxx' : '6039abcde'))).toBe(true);
+        void m.store
+          .requestApproval(
+            { toolId: 'write_file', action: 'fs_write', preview: { path: 'notes.md' } },
+            false,
+            stop.signal,
+          )
+          .catch(() => undefined);
+        expect(await m.until(() => m.text().includes('Ctrl+Y'))).toBe(true);
+        pressAll(m, 'scroll', 0);
         await m.settle();
-        expect(m.text()).toContain(word);
+        const word = first();
+        if (!word) throw new Error('expected a numbered word');
+        for (const cols of [86, 80, 91, 100]) {
+          size = { cols, rows: 30 };
+          m.resize(cols, size.rows);
+          resized();
+          await m.settle();
+          expect(m.text()).toContain(word);
+        }
+        expect(first()).toBe(word);
+      } finally {
+        stop.abort();
+        m.unmount();
       }
-      expect(first()).toBe(word);
-    } finally {
-      stop.abort();
-      m.unmount();
-    }
-  });
+    },
+  );
 
   it('preserves the top turn over reflow, inspection and new messages', async () => {
     const seed: SessionViewSeed = {
@@ -383,7 +395,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard owners
             },
           })
         : mountStandaloneChat(ALT, { seed });
-    const first = () => /question (\d+) /u.exec(m.text())?.[1];
+    const first = () => /question (\d+) /u.exec(m.frame().slice(CHAT_HEADER_ROWS).join('\n'))?.[1];
     const stop = new AbortController();
     try {
       expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
@@ -405,6 +417,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard owners
       await m.settle();
       const turn = first();
       expect(turn).toBeDefined();
+      expect(turn).not.toBe('0');
       size = { cols: 80, rows: 30 };
       m.resize(size.cols, size.rows);
       resized();

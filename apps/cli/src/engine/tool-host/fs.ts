@@ -2675,6 +2675,7 @@ async function prepareWrite(
         if ((await realpath(dirname(directory)).catch(() => undefined)) !== expectedParent)
           throw new ToolPreparationError('stale_file');
         let witnessed: UndoIdentity;
+        let nativeInvoked = false;
         try {
           witnessed = await makeNativeDirectory(
             config,
@@ -2682,13 +2683,15 @@ async function prepareWrite(
             join(expectedParent, basename(directory)),
             parentIdentity,
             executeSignal,
+            () => {
+              nativeInvoked = true;
+            },
           );
           createdParent = true;
         } catch (error) {
-          // A concurrent mkdir does not belong to this operation. Its
-          // permissions and identity have never been reviewed.
-          const facts = nativeWriteFailureFacts(error);
-          if (facts === undefined || facts.primary === 'possibly_published') createdParent = true;
+          // As for make_directory, an unverified result after invocation
+          // cannot retire the undo record as if nothing had been created.
+          if (nativeInvoked && !nativeProvedNoEffect(error)) createdParent = true;
           throw error;
         }
         const actual = await realpath(directory);

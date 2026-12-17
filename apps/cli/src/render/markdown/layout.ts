@@ -191,6 +191,7 @@ function table(
   block: MarkdownBlock,
   columns: number,
   contentPrefixWidth: number,
+  markRow?: (at: number) => void,
 ): MarkdownDisplayLine[] | 'no-fit' | undefined {
   const rows = block.rows;
   if (!rows?.length) return undefined;
@@ -269,6 +270,7 @@ function table(
     line([{ text: left + widths.map((w) => '─'.repeat(w + 2)).join(mid) + right, dim: true }]);
   const output = [border('┌', '┬', '┐')];
   rendered.forEach((row, index) => {
+    if (index > 0) markRow?.(output.length);
     const spans: MarkdownSpan[] = [{ text: '│', dim: true }];
     row.forEach((cell, column) => {
       const width = displayWidth(cell.map((s) => s.text).join(''));
@@ -358,7 +360,11 @@ function stripLeadingSpace(spans: readonly MarkdownSpan[]): MarkdownSpan[] {
  * when the floors do not fit, which hands the table to records. A header-only table, a hard break in a cell, and a
  * width too narrow for any record value stay literal, as before.
  */
-function wrappedGrid(block: MarkdownBlock, columns: number): MarkdownDisplayLine[] | undefined {
+function wrappedGrid(
+  block: MarkdownBlock,
+  columns: number,
+  markRow?: (at: number) => void,
+): MarkdownDisplayLine[] | undefined {
   const rows = block.rows ?? [];
   if (rows.length < 2) return undefined;
   const cells = rows.map((row) => row.map((cell) => expandCell(parseInline(cell), 0)));
@@ -426,6 +432,7 @@ function wrappedGrid(block: MarkdownBlock, columns: number): MarkdownDisplayLine
     line([{ text: left + widths.map((w) => '─'.repeat(w + 2)).join(mid) + right, dim: true }]);
   const output: MarkdownDisplayLine[] = [border('┌', '┬', '┐')];
   wrapped.forEach((row, index) => {
+    if (index > 0) markRow?.(output.length);
     const height = Math.max(1, ...row.map((lines) => lines.length));
     for (let at = 0; at < height; at++) {
       const spans: MarkdownSpan[] = [{ text: '│', dim: true }];
@@ -465,7 +472,11 @@ function isBlankCell(spans: readonly MarkdownSpan[]): boolean {
  * stack bars. Alignment is not drawn. A header-only table, a hard cell break, or a width with no room past the
  * indent stays literal (`undefined`).
  */
-function records(block: MarkdownBlock, columns: number): MarkdownDisplayLine[] | undefined {
+function records(
+  block: MarkdownBlock,
+  columns: number,
+  markRow?: (at: number) => void,
+): MarkdownDisplayLine[] | undefined {
   const rows = block.rows ?? [];
   if (rows.length < 2 || columns <= displayWidth(RECORD_INDENT)) return undefined;
   const cells = rows.map((row) => row.map((cell) => parseInline(cell)));
@@ -493,6 +504,7 @@ function records(block: MarkdownBlock, columns: number): MarkdownDisplayLine[] |
     true,
   );
   for (const row of body) {
+    markRow?.(result.length);
     result.push(line([]));
     row.forEach((cell, column) => {
       result.push(
@@ -515,19 +527,25 @@ function records(block: MarkdownBlock, columns: number): MarkdownDisplayLine[] |
 export function layoutMarkdown(
   blocks: readonly MarkdownBlock[],
   columns: number,
+  // The transcript can follow one authored block or table record
+  // independently of grid rules, wrapping and repeated field labels.
+  mark?: (start: number, block: number, row: number) => void,
 ): readonly MarkdownDisplayLine[] {
   if (!Number.isFinite(columns) || columns < 1) return [];
   const result: MarkdownDisplayLine[] = [];
-  for (const block of blocks) {
+  for (const [blockIndex, block] of blocks.entries()) {
+    mark?.(result.length, blockIndex, 0);
     const containerPrefix = block.prefix ?? '';
     if (block.kind === 'table') {
       const continuationPrefix = block.continuation ?? containerPrefix;
       const contentColumns =
         columns - Math.max(displayWidth(containerPrefix), displayWidth(continuationPrefix));
-      const grid = table(block, contentColumns, displayWidth(continuationPrefix));
+      let logicalRow = 0;
+      const markRow = (at: number) => mark?.(result.length + at, blockIndex, ++logicalRow);
+      const grid = table(block, contentColumns, displayWidth(continuationPrefix), markRow);
       const rendered =
         grid === 'no-fit'
-          ? (wrappedGrid(block, contentColumns) ?? records(block, contentColumns))
+          ? (wrappedGrid(block, contentColumns, markRow) ?? records(block, contentColumns, markRow))
           : grid;
       if (rendered) {
         for (const [index, row] of rendered.entries())

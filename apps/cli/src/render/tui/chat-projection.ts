@@ -483,6 +483,7 @@ function replyBodyRows(
   source: string,
   cols: number,
   color: boolean,
+  mark: (start: number, block: number, row: number) => void,
 ): DisplayLine[] {
   if (!color) return hangingRows(source, 'assistant', cols);
   let blocks = entryParseCache.get(entry);
@@ -490,7 +491,9 @@ function replyBodyRows(
     blocks = parseMarkdown(screenText(source));
     entryParseCache.set(entry, blocks);
   }
-  return layoutMarkdown(blocks, cols).map((line): DisplayLine => ({ ...line, style: 'assistant' }));
+  return layoutMarkdown(blocks, cols, mark).map(
+    (line): DisplayLine => ({ ...line, style: 'assistant' }),
+  );
 }
 
 /** The screen's form of a reply's summary or hint line: the document's leading space is the content column's job on the grid (OQ8). */
@@ -636,6 +639,7 @@ function entryRows(
   cols: number,
   color: boolean,
   displays: ReadonlyMap<string, ToolDisplay> | undefined,
+  mark: (start: number, block: number, row: number) => void,
 ): DisplayLine[] {
   if (entry.role === 'tools') return toolCallRows(entry, cols, displays);
   const source = entryLines(entry, displays);
@@ -649,7 +653,8 @@ function entryRows(
   // A reply with no words of its own (a turn stopped or failed before its first token, a restored empty final) draws no body row: its summary is
   // its first row, and an entry with neither draws nothing (review round 1, C-2). Judged on the text as drawn: a reply of only the host's marker
   // glyphs, which the row blanks, is empty too (review round 2, M2-2).
-  const rows = screenModelText(first).trim() === '' ? [] : replyBodyRows(entry, first, cols, color);
+  const rows =
+    screenModelText(first).trim() === '' ? [] : replyBodyRows(entry, first, cols, color, mark);
   for (const line of source.slice(1))
     rows.push(...hangingRows(contentOfLine(line), line.style, cols));
   const head = rows[0];
@@ -731,12 +736,19 @@ function wrapEntry(
   color: boolean,
   displays?: ReadonlyMap<string, ToolDisplay>,
 ): DisplayLine[] {
-  const rows = withGlyphForm(!color, () => entryRows(entry, cols, color, displays));
+  const marks: SourceGroup[] = [];
+  const rows = withGlyphForm(!color, () =>
+    entryRows(entry, cols, color, displays, (start, block, row) => {
+      marks.push({ start, block, row });
+    }),
+  );
   const speaker = speakerOf(entry.role);
-  return rows.map((row) => {
+  const result = rows.map((row) => {
     const screened = screenRow(row);
     return speaker === undefined ? screened : speakerWord(screened, speaker);
   });
+  if (marks.length > 0) sourceGroups.set(result, marks);
+  return result;
 }
 
 /**
@@ -831,10 +843,17 @@ function* walkTranscript(
 // Record one row index per transcript entry when laying out a viewport.
 // A resize can then reuse the visible layout without wrapping the whole
 // conversation a second time or retaining a second width in the cache.
+interface SourceGroup {
+  readonly start: number;
+  readonly block: number;
+  readonly row: number;
+}
+const sourceGroups = new WeakMap<readonly DisplayLine[], readonly SourceGroup[]>();
 const entryStarts = new WeakMap<readonly DisplayLine[], readonly number[]>();
 
 export interface TranscriptAnchor {
   readonly entry: number;
+  readonly source?: SourceGroup | undefined;
   readonly position: number;
 }
 
@@ -860,9 +879,12 @@ export function transcriptAnchor(
   const entry = low - 1;
   const start = starts[entry];
   if (start === undefined) return undefined;
+  const groups = sourceGroups.get(rows);
+  const group = groups?.findLast((item) => item.start >= start && item.start <= offset);
   let position = 0;
-  for (let index = start; index < offset; index++) position += rowUnits(rows[index]);
-  return { entry, position };
+  for (let index = group?.start ?? start; index < offset; index++)
+    position += rowUnits(rows[index]);
+  return { entry, position, source: group };
 }
 
 export function reflowTranscriptOffset(
@@ -872,13 +894,29 @@ export function reflowTranscriptOffset(
   const starts = entryStarts.get(rows);
   const start = starts?.[anchor.entry];
   if (!starts || start === undefined) return undefined;
-  const end = starts[anchor.entry + 1] ?? rows.length;
+  let end = starts[anchor.entry + 1] ?? rows.length;
+  let first = start;
+  if (anchor.source) {
+    const source = anchor.source;
+    const groups = sourceGroups.get(rows);
+    const at = groups?.findIndex(
+      (group) =>
+        group.start >= start &&
+        group.start < end &&
+        group.block === source.block &&
+        group.row === source.row,
+    );
+    if (groups && at !== undefined && at >= 0) {
+      first = groups[at]?.start ?? start;
+      end = Math.min(end, groups[at + 1]?.start ?? end);
+    }
+  }
   let position = anchor.position;
-  for (let index = start; index < end; index++) {
+  for (let index = first; index < end; index++) {
     position -= rowUnits(rows[index]);
     if (position < 0) return index;
   }
-  return Math.max(start, end - 1);
+  return Math.max(first, end - 1);
 }
 
 /**
@@ -913,12 +951,16 @@ export function wrapTranscript(
   if (!Number.isFinite(cols) || cols < 1) return [];
   const out: DisplayLine[] = [];
   const starts: number[] = [];
+  const groups: SourceGroup[] = [];
   for (const step of walkTranscript(transcript, cols, color, displays, previous)) {
     starts.push(out.length);
     if (step.gap) out.push(GAP_ROW);
+    const marks = sourceGroups.get(step.rows);
+    if (marks) for (const mark of marks) groups.push({ ...mark, start: out.length + mark.start });
     for (const line of step.rows) out.push(line);
   }
   entryStarts.set(out, starts);
+  if (groups.length) sourceGroups.set(out, groups);
   return out;
 }
 
