@@ -13,8 +13,9 @@ import {
   nodeEgressDeps,
 } from '@relavium/db';
 import { makeLlmError, prepareOutputCapPlan, quoteScopedSpend } from '@relavium/llm';
+import * as scopedSpending from '@relavium/llm/scoped-spending';
 import { BudgetPausedEventSchema } from '@relavium/shared';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 
 import { offlineResolution, scriptedProvider } from '../chat/test-support.js';
@@ -653,7 +654,7 @@ it('freezes and resumes a priced catalog attempt at the approved account context
       const paused = await executeCommand('run', { positionals: [path], options: {} }, ctx);
       expect(paused, err() + out()).toBe(3);
       expect(connect).not.toHaveBeenCalled();
-      const { runId, allowanceQuote } = BudgetPausedEventSchema.parse(
+      const { runId, nodeId, allowanceQuote } = BudgetPausedEventSchema.parse(
         parseNdjson(out()).find((event) => event['type'] === 'budget:paused'),
       );
       if (allowanceQuote?.kind !== 'quoted' || allowanceQuote.quote.amount.kind !== 'representable')
@@ -670,6 +671,10 @@ it('freezes and resumes a priced catalog attempt at the approved account context
           },
         },
       ]);
+      const quote = vi.spyOn(scopedSpending, 'quoteScopedSpend');
+      onTestFinished(() => {
+        quote.mockRestore();
+      });
       const resumed = await executeCommand(
         'budget.resume',
         {
@@ -679,6 +684,7 @@ it('freezes and resumes a priced catalog attempt at the approved account context
         ctx,
       );
       expect(resumed, err() + out()).toBe(0);
+      expect(quote.mock.calls[0]?.[3]).toMatchObject({ kind: 'run', id: runId, runNodeId: nodeId });
       expect(connect).toHaveBeenCalledOnce();
       expect(out()).toContain('Checked.');
     } finally {

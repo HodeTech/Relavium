@@ -21,11 +21,15 @@ export class InlineUsageRunStore extends InMemoryRunStore {
   readonly #parent: Parent;
   readonly #coverage = new UsageCoverageFold();
   readonly #partial = new Map<string, { input: number; output: number }>();
+  readonly #media = new Map<string, { model: string; invocation?: UsageInvocation }>();
+  readonly #jobs = new Set<string>();
+  #mediaCost = 0;
   #cost = 0;
   #input = 0;
   #output = 0;
   #unpriced = false;
-  #unmatchedCost = false;
+  #closingGap?: number;
+  #observedCost = 0;
   #failure?: Error;
 
   constructor(parent: Parent) {
@@ -38,21 +42,63 @@ export class InlineUsageRunStore extends InMemoryRunStore {
     context?: Parameters<InMemoryRunStore['persistEvent']>[1],
   ): Promise<void> {
     await super.persistEvent(event, context);
+    await this.recordUsage(event);
+  }
+
+  /** Durable receipts arrive through the store, live costs through the run stream. */
+  async recordUsage(event: RunEvent): Promise<void> {
     try {
-      this.#coverage.apply(event);
+      if (event.type !== 'cost:updated') this.#coverage.apply(event);
       switch (event.type) {
-        // Compare at the terminal boundary. A later receipt can add to the
-        // subtotal, but cannot account for an earlier non-attempt charge.
+        // Freeze the gap at the terminal. The live reader may lag the store,
+        // but a later text receipt cannot explain an earlier missing charge.
         case 'run:completed':
-          this.#unmatchedCost = event.totalCostMicrocents !== this.#cost;
+          this.#closingGap = event.totalCostMicrocents - this.#cost;
           break;
         case 'run:cancelled':
         case 'run:failed':
-          this.#unmatchedCost =
-            event.cumulativeCostMicrocents !== undefined &&
-            event.cumulativeCostMicrocents !== this.#cost;
+          if (event.cumulativeCostMicrocents !== undefined)
+            this.#closingGap = event.cumulativeCostMicrocents - this.#cost;
           break;
+        case 'media_job:submitted':
+          // Submission closes usage coverage, but its reservation is not a bill.
+          this.#jobs.add(event.nodeId);
+          if (!this.#media.has(event.nodeId)) this.#media.set(event.nodeId, { model: event.model });
+          break;
+        case 'node:completed':
+        case 'node:failed':
+          this.#jobs.delete(event.nodeId);
+          break;
+        case 'cost:updated': {
+          // ADR-0045 media has no attempt receipt. A text observation must
+          // wait for cost:attempt_settled, even if its tokens happen to be zero.
+          const { nodeId, model, costMicrocents, inputTokens, outputTokens } = event;
+          this.#observedCost = Math.max(this.#observedCost, event.cumulativeCostMicrocents);
+          const media = this.#media.get(nodeId);
+          if (
+            event.attemptNumber !== undefined ||
+            event.invocation !== undefined ||
+            media?.model !== model
+          )
+            break;
+          this.#media.delete(nodeId);
+          this.#mediaCost += costMicrocents;
+          const priced = event.priced !== false;
+          if (!priced) this.#unpriced = true;
+          await this.#parent.onCost?.({
+            invocation: media.invocation,
+            nodeId,
+            model,
+            inputTokens,
+            outputTokens,
+            costMicrocents,
+            priced,
+          });
+          break;
+        }
         case 'cost:usage_pending':
+          if (event.mediaSubmission)
+            this.#media.set(event.nodeId, { model: event.model, invocation: event.invocation });
           if (event.providerManaged === true && this.#parent.onUsagePending === undefined)
             throw new Error('Durable usage for the inline request is unavailable.');
           await this.#parent.onUsagePending?.({
@@ -64,6 +110,9 @@ export class InlineUsageRunStore extends InMemoryRunStore {
           break;
         case 'cost:usage_disposition': {
           const { disposition, invocation, nodeId, model } = event;
+          const pending = this.#media.get(nodeId)?.invocation;
+          if (pending && inlineReceiptId(pending) === inlineReceiptId(invocation))
+            this.#media.delete(nodeId);
           if (disposition.kind === 'incomplete') {
             const known =
               disposition.evidence.kind === 'partial' ? disposition.evidence.known : undefined;
@@ -134,12 +183,20 @@ export class InlineUsageRunStore extends InMemoryRunStore {
       tokens.output += partial.output;
     }
     const usageComplete = isUsageCoverageComplete(this.#coverage.snapshot().coverage);
+    const costMicrocents = this.#cost + this.#mediaCost;
     return {
       tokens,
       usageComplete,
-      costMicrocents: this.#cost,
+      costMicrocents,
       failure: this.#failure,
-      costComplete: usageComplete && !this.#unpriced && !this.#unmatchedCost && !this.#failure,
+      costComplete:
+        usageComplete &&
+        !this.#unpriced &&
+        !this.#failure &&
+        this.#media.size === 0 &&
+        this.#jobs.size === 0 &&
+        this.#observedCost <= costMicrocents &&
+        (this.#closingGap === undefined || this.#closingGap === this.#mediaCost),
     };
   }
 }

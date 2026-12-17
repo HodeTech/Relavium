@@ -8,16 +8,16 @@ function usageRun(
 ) {
   const store = new InlineUsageRunStore(parent);
   let sequenceNumber = 0;
-  const append = (payload: Record<string, unknown>) =>
-    store.persistEvent(
-      RunEventSchema.parse({
-        runId: 'inline',
-        timestamp: '2026-12-16T00:00:00.000Z',
-        sequenceNumber: sequenceNumber++,
-        ...('invocation' in payload ? { nodeId: 'summarize', model: 'fixture' } : {}),
-        ...payload,
-      }),
-    );
+  const append = (payload: Record<string, unknown>) => {
+    const event = RunEventSchema.parse({
+      runId: 'inline',
+      timestamp: '2026-12-16T00:00:00.000Z',
+      sequenceNumber: sequenceNumber++,
+      ...('invocation' in payload ? { nodeId: 'summarize', model: 'fixture' } : {}),
+      ...payload,
+    });
+    return event.type === 'cost:updated' ? store.recordUsage(event) : store.persistEvent(event);
+  };
   const settle = (invocation: UsageInvocation, inputTokens: number, priced = true) =>
     append({
       type: 'cost:attempt_settled',
@@ -155,4 +155,134 @@ it('does not report a verified cost when a closing total includes charges outsid
     usageComplete: true,
     costComplete: false,
   });
+});
+
+const mediaCost = {
+  type: 'cost:updated',
+  nodeId: 'summarize',
+  model: 'fixture',
+  inputTokens: 0,
+  outputTokens: 0,
+  costMicrocents: 7,
+  cumulativeCostMicrocents: 7,
+};
+
+it.each([{}, { invocation: first }])(
+  'waits for the durable text receipt with live metadata %j',
+  async (metadata) => {
+    const onCost = vi.fn();
+    const { store, append, settle } = usageRun({ onCost });
+    await append({ type: 'cost:coverage_started', basis: 'complete' });
+    await append({ type: 'cost:usage_pending', invocation: first });
+    await append({
+      ...mediaCost,
+      ...metadata,
+      attemptNumber: 1,
+      inputTokens: 12,
+      outputTokens: 5,
+      costMicrocents: 10,
+      cumulativeCostMicrocents: 10,
+    });
+    expect(onCost).not.toHaveBeenCalled();
+    expect(store.summary().usageComplete).toBe(false);
+    await settle(first, 12);
+    expect(onCost).toHaveBeenCalledOnce();
+    expect(store.summary()).toMatchObject({
+      costMicrocents: 10,
+      costComplete: true,
+      tokens: { input: 12, output: 5 },
+    });
+  },
+);
+
+it.each([true, false])(
+  'attributes the media delta even if the live reader trails the terminal (priced %s)',
+  async (priced) => {
+    const onCost = vi.fn();
+    const { store, append, settle } = usageRun({ onCost });
+    await append({ type: 'cost:coverage_started', basis: 'complete' });
+    await append({ type: 'cost:usage_pending', invocation: first });
+    await settle(first, 12);
+    const invocation = { ...first, ordinal: 2, dispatchId: 'image' };
+    await append({ type: 'cost:usage_pending', invocation, mediaSubmission: true });
+    await append({
+      type: 'node:completed',
+      nodeId: 'summarize',
+      output: {},
+      tokensUsed: { input: 0, output: 0, model: 'fixture' },
+      durationMs: 1,
+    });
+    await append({
+      type: 'run:completed',
+      outputs: {},
+      totalTokensUsed: { input: 12, output: 5 },
+      totalCostMicrocents: 17,
+      durationMs: 5,
+    });
+    expect(store.summary().costComplete).toBe(false);
+    await append({
+      ...mediaCost,
+      cumulativeCostMicrocents: 17,
+      ...(priced ? {} : { priced: false }),
+    });
+    expect(onCost).toHaveBeenCalledTimes(2);
+    expect(onCost).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        invocation,
+        nodeId: 'summarize',
+        model: 'fixture',
+        costMicrocents: 7,
+        priced,
+      }),
+    );
+    expect(store.summary()).toMatchObject({
+      costMicrocents: 17,
+      costComplete: priced,
+      tokens: { input: 12, output: 5 },
+    });
+  },
+);
+
+it.each(['run:failed', 'run:cancelled'])(
+  'keeps an abandoned media estimate unverified at %s',
+  async (type) => {
+    const onCost = vi.fn();
+    const { store, append } = usageRun({ onCost });
+    await append({ type: 'cost:coverage_started', basis: 'complete' });
+    await append({ type: 'cost:usage_pending', invocation: first, mediaSubmission: true });
+    await append({
+      type: 'media_job:submitted',
+      nodeId: 'summarize',
+      model: 'fixture',
+      provider: 'openai',
+      jobId: 'job-1',
+      modality: 'video',
+      units: 1,
+      startedAt: '2026-12-16T00:00:00.000Z',
+      deadlineAt: '2026-12-16T00:30:00.000Z',
+      acceptedCostMicrocents: 7,
+    });
+    expect(store.summary()).toMatchObject({ costComplete: false, costMicrocents: 0 });
+    expect(onCost).not.toHaveBeenCalled();
+    await append(mediaCost);
+    await append({
+      type,
+      cumulativeCostMicrocents: 7,
+      ...(type === 'run:failed'
+        ? { error: { code: 'internal', message: 'boom', retryable: false }, partialOutputs: {} }
+        : {}),
+    });
+    expect(onCost).toHaveBeenCalledOnce();
+    expect(store.summary()).toMatchObject({ costMicrocents: 7, costComplete: false });
+  },
+);
+
+it('does not invent a parent receipt for an unidentified charge without a closing total', async () => {
+  const onCost = vi.fn();
+  const { store, append } = usageRun({ onCost });
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append(mediaCost);
+  await append({ type: 'run:cancelled' });
+  expect(onCost).not.toHaveBeenCalled();
+  expect(store.summary()).toMatchObject({ costMicrocents: 0, costComplete: false });
 });

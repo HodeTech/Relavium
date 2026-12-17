@@ -327,6 +327,14 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
           summary.set(event.nodeId, 'skipped');
           input.onNode?.(event.nodeId, 'skipped');
           break;
+        case 'cost:updated':
+          try {
+            await store.recordUsage(event);
+          } catch {
+            // The store retains the ledger error for the safe diagnostic below.
+            stop();
+          }
+          break;
         case 'budget:estimate_committed':
           if (input.onCommitment !== undefined) {
             try {
