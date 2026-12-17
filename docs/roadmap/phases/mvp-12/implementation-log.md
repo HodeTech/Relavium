@@ -169,3 +169,11 @@ The independent checks of `47d02a402..a57c6635a` found another route to each res
 Route Enter to the workflow guard before the frame-size check. It has no affirmative effect. Start repeat suppression when ownership of unsent work returns to a prompt, including a failed first build and a recovered paused group. Clear the typed resume command only on command dispatch. Extended the existing startup and queue checks. The focused run passed all 319 tests.
 
 On `c4306514b` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,627 tests with 84 skipped.
+
+### Returning from a picker or a chat transition
+
+On `47d02a402..51c2fdf6c` the two reviews traced Enter across a popup close, a carried queue and a failed or cancelled replacement. The initial tests failed in six cases. A repeated Enter after a refused model change sent a command attachment in both renderers of both hosts. The two other failures lost the retained draft after an unsuccessful clear. Handle terminal-reported repeat and release in the shared input contract. Guard legacy Enter when the popup closes and when unsent work returns to an editor. Include a paused queue present when a standalone chat mounts. Test repeated input after restoring a writer as well as returning to the existing one.
+
+A delayed file read also followed a completely erased draft. Reproduced on Home with Ctrl+U and in both chats with Ctrl+U and Backspace. A stop or partial edit still keeps the read. Retire it when the operator erases the last character. The focused rerun passed 366 tests before adding four independent reducer checks for repeat and release.
+
+The first integrated run passed 34,636 CLI tests with two keyless tests still assuming a held unmarked Enter could immediately submit after setup. Both now check reported and legacy repeats and a fresh press. On `39f926bb0` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,638 tests with 84 skipped.
