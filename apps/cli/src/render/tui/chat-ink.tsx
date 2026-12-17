@@ -2884,6 +2884,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   });
 
   const refreshDraftForSubmit = (line: string, source: SubmittedNoteSource | undefined): void => {
+    pickEnter.chosen(performance.now());
     const draft = editorRef.current;
     const pending = attachmentsRef.current;
     const gen = submitGenRef.current;
@@ -2898,8 +2899,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     void refreshAttachments(pending, props.mentionReader, current)
       .then((prepared) => {
         applySubmitBusy(false);
-        if (!current()) return;
-        if (prepared === undefined) {
+        // A file that arrived during the read needs a new send. Settle any
+        // type-ahead too, since no turn completes on this path.
+        const valid = current();
+        if (!valid || prepared === undefined) {
+          if (storeRef.current === props.store && !props.store.isSealed()) {
+            pickEnter.chosen(performance.now());
+            props.store.updateQueue(settleQueueHostWork);
+          }
+          if (!valid) return;
           props.store.note(QUEUE_FILE_REFUSED);
           return;
         }

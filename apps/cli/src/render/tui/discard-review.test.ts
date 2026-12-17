@@ -181,7 +181,7 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
     },
   );
 
-  it.each(['stop', 'refuse', 'send', 'change'])(
+  it.each(['stop', 'refuse', 'send', 'change', 'queue'])(
     'keeps pending file reads bound to the draft through a queued file check (%s)',
     async (outcome) => {
       const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
@@ -243,18 +243,52 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
         m.key('\r');
         await m.settle();
         expect(read).toHaveBeenCalledWith('first');
+        if (outcome === 'queue') {
+          m.key('\x1b[13;1:1u');
+          await m.settle();
+          checked();
+          await m.settle();
+          expect(m.store.getSnapshot().queue.items).toHaveLength(1);
+          expect(m.store.getSnapshot().queue.paused).toBe(true);
+          m.key('\x03');
+          await m.settle();
+          expect(m.text()).toContain('Discard 1 waiting message');
+          expect(m.submitted).toHaveLength(0);
+          return;
+        }
         if (outcome === 'stop') m.key('\x03');
-        if (outcome === 'change') finish();
+        if (outcome === 'change') {
+          finish();
+          await m.settle();
+          m.key('\r');
+          await m.settle();
+          expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+        }
         await m.settle();
         checked();
         await m.settle();
         finish();
         await m.settle();
+        if (outcome === 'change' || outcome === 'refuse') {
+          m.key('\r');
+          await m.settle();
+          checked();
+          await m.settle();
+          expect(read).toHaveBeenCalledTimes(2);
+        }
         expect(m.submitted).toHaveLength(outcome === 'send' ? 1 : 0);
         if (outcome === 'send') expect(m.text()).not.toContain('@second');
         else {
           expect(m.text()).toContain('@first');
           expect(m.text()).toContain('@second');
+          if (outcome === 'change') {
+            m.key('\x1b[13;1:1u');
+            await m.settle();
+            checked();
+            await m.settle();
+            expect(m.submitted).toHaveLength(1);
+            expect(m.submitted[0]).toContain('second');
+          }
         }
       } finally {
         checked();

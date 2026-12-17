@@ -5368,6 +5368,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       !isSlashCommandLine(trimmed) &&
       state.attachments.some((item) => item.kind === 'file' && item.needsRefresh === true)
     ) {
+      pickEnter.chosen(interruptNow());
       const draft = state.input;
       const pending = state.attachments;
       const epoch = submitEpoch;
@@ -5381,9 +5382,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ submitBusy: true });
       void refreshAttachments(pending, chatMentions(active)?.reader, current)
         .then((prepared) => {
-          if (isCurrentChat(active)) set({ submitBusy: false });
-          if (!current()) return;
-          if (prepared === undefined) {
+          if (!isCurrentChat(active)) return;
+          set({ submitBusy: false });
+          const valid = current();
+          if (!valid || prepared === undefined) {
+            pickEnter.chosen(interruptNow());
+            active.store.updateQueue(settleQueueHostWork);
+            if (!valid) return;
             active.store.note(QUEUE_FILE_REFUSED);
             return;
           }
