@@ -155,3 +155,9 @@ The controller also recorded the first message in recall before the chat could s
 The separate defensive review also traced a held Enter through two writers on the same key history. A count on the shared clock measured two records for one press in hosted chat and one in standalone. Route the held key to the dismissed decision before the hosted chat records it. Verify one record in each of the two draft and two paused-queue cases. Clarify Ctrl+D when Home holds recovery work.
 
 On `233382c6a` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,618 tests with 84 skipped.
+
+### Workflow exit with retained work
+
+On `47d02a402..50d8c5841` the fresh separate defensive sitting was clean by inspection. The full review traced Enter through the workflow exit guard after a discard review. Reproduced unintended chat startup in all four cases in [the exit guard tests](../../../../apps/cli/src/render/tui/home-exit-guard.test.ts). One route had an attached file when the guard opened. The other finished reading the file while the guard was open. Both reported and legacy repeats after choosing to stay sent the retained file to a new chat. Have the workflow guard own Enter through dismissal while recording each physical key once. The tests now assert no startup, no cancellation and the same draft and attachment. Updated the Home exit summary and the order of Escape on the work page. All 112 focused checks passed.
+
+On `072c4f9cb` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,622 tests with 84 skipped.
