@@ -48,6 +48,10 @@ Since Step 4b-3 the REPL **defaults on a TTY to the full-screen alternate-screen
 In full screen, Page Up and Page Down read earlier messages behind a docked
 tool approval, question or checkpoint. A wheel over the transcript also scrolls it.
 The decision stays open. End returns to the latest messages outside a text field.
+Inside a text field, use Page Down to reach the latest messages. New arrivals
+are marked while you read earlier messages. Returning from full inspection
+restores your reading position. Paging the transcript cannot satisfy an
+inspection requirement or confirm a session grant.
 The full inspection view keeps its own paging controls. Inline uses terminal scrollback.
 
 A chat also starts from the bare-invocation **Home** (2.5.B): typing a message at a bare `relavium` on a TTY graduates the Home into a chat in the **same** process — bound to the built-in default chat agent (the zero-config first run) — and returns to a freshly-read Home when the chat ends (the chat's exit code `4` is consumed by the Home loop, never leaked). The in-Home chat is the same REPL described here; see [home.md](home.md) for the Home shell, its TTY gate, and the signal/exit-code lifecycle.
@@ -466,14 +470,14 @@ legend); the full view (`[v]`) and the call list (`/details`) are the **inspecti
 owns ([below](#the-full-view-and-the-tool-details)). The card takes at most three fifths of the rows (twelve at 80×24) and never
 leaves fewer than eight for the transcript (nine at 80×24, the busy row having gone). It shows, in order: the heavy rule `━━ Approval needed ━━━ waiting 0:41 ━━`
 ([the frame](#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27)); the **title line**, the effect and
-target (`Create file merhaba.md`, `Edit src/app.ts`, `Replace file notes.txt`, `Append log.txt`) and, when the row has room, the counts `+3 -1 · 214 bytes` flush right; the **diff body**
+target (`Create file merhaba.md`, `Edit src/app.ts`, `Replace file notes.txt`, `Append log.txt`, `Delete file old.txt`) and, when the row has room, the counts `+3 -1 · 214 bytes` flush right; the **diff body**
 (`+n` additions, `-n` removals, context dimmed, coloured when colour is on) sized to the
 height; one summary row — the tool's id, the counts when the title line had no room for them, and, when the body is
-cut, `… N more lines (M bytes hidden)`; **only the warnings that apply** (a shortened target, masked
+cut, `… N more lines (M bytes hidden)`; **only the warnings that apply** (the number of folders to create, a shortened target, masked
 values that require inspection, a non-LF or changed line-ending convention or a final newline added or removed, a lock with no
 other stated cause), each wrapped to the card's width; and two key rows —
-`[Ctrl+Y] Allow · [Ctrl+G] Allow all <file writes|file edits|<tool> calls> this session` and
-`[Ctrl+N] Deny · [Ctrl+R] Deny + reason · [v] full diff · Esc stops the turn`. While Allow is locked behind an
+`[Ctrl+Y] Allow once · [Ctrl+G] Allow all <file writes|file edits|<tool> calls> this session` and
+`[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] diff · [Ctrl+C] / Esc stops the turn`. While Allow is locked behind an
 inspection the first key row says so (`(Allow is locked until you inspect the change)`) and the second still offers `[Ctrl+N] Deny`. The card's body opens on the first changed line with up to three lines of unchanged context above it, not on the top of the file;
 if any changed line is not drawn it adds `⚠ N changed lines not shown — press [v] for the full diff.` and withholds `[Ctrl+G]`. A session-wide
 grant is never offered on a partial view, on the card or in the full view: `[Ctrl+G]` appears only while the page drawn shows every changed line, and a call
@@ -497,7 +501,7 @@ masks, exact-frame acknowledgement and resource limits applies to the card and t
 
 - **The rule** is a heavy `━━ <label> ━━━━ waiting 0:41 ━━`, yellow for a decision and cyan for the agent's question. Its sides are open (a tray, not a box). Without colour the heavy glyph is `=` and the thin rule `-`, so a sheet's rule and a thin rule stay apart. The labels are fixed host text: `Approval needed`, `Question from the agent · not an approval` (with the `│ ` gutter on every row of model-written text, unchanged), `Checkpoint`, and on the Home `Waiting for you` and `Leaving the Home`. Under the rule come the title line (what it is on the left, the numbers on the right), the body and two key lines whose `Esc` effect is always written.
 - **The wait clock** is how long the sheet has waited for the person, and it is **display state that nothing reads**: it is in no snapshot, so the measured-frame acknowledgement and its dwell are untouched by a tick, and no guard counts from it (every guard keeps its own origin: a gate parked an hour ago shows `waiting 1h 07m` and still waits out its dwell). In the alternate screen it shows seconds for the first minute (`waiting 0:41`), then minutes (`waiting 2m`), then `1h 07m`, `1d 03h` and `99d+`. The store's tick is gated, so a pending sheet repaints nothing by itself (apart from a `Ctrl+G` confirmation on screen, which lapses after five seconds), and one `unref`'d timer owned by the sheet's host repaints the rule when the text changes (once a second, then once a minute). **Inline** the rule carries a static `waiting since 14:05` (with the day, `Nov 25 14:05`, when the wait began on an earlier day, and the year when it is not this one) and **nothing repaints on a timer**. The turn's time still excludes the wait.
-- **`(wait)`** marks the keys that are locked. While the answer lockout holds (2 s after the last key that answered a card, so a card that opens right after another one waits it out) the approval's and the command card's `Ctrl+Y` and `Ctrl+G`, and the checkpoint's `Ctrl+Y`, read dim with `(wait)`, and the row is whole again when it opens; when the marks make the row too wide, the wider grants are dropped from its end, never `Allow`. The question card has none: it has a 250 ms settle and no lockout.
+- **`(wait)`** marks the keys that are locked. While the answer lockout holds (2 s after the last key that answered a card, so a card that opens right after another one waits it out) the approval's and the command card's `Ctrl+Y` and `Ctrl+G`, and the checkpoint's `Ctrl+Y`, show `(wait)` at normal intensity. The whole row returns when it opens. When the marks make the row too wide, the wider grants are dropped from its end, never `Allow`. The question card has none: it has a 250 ms settle and no lockout.
 - **Unchanged:** every approval answer is a Ctrl chord (the agent's question is answered with `Enter` on a row or in its own-answer field, and `Ctrl+S` skips it: it grants nothing); `Esc` and `Ctrl+C` never approve; the guards and their constants; the measured-frame acknowledgement, now over the new frame; the locks (a partial view earns no session-wide grant); the question's label and gutter.
 
 ### The mode popup (MVP-11 unit 8, 2026-11-27)
