@@ -41,7 +41,7 @@ const NUMBER = new Intl.NumberFormat('en-US');
 
 function managedStatus(item: ManagedContextRow): string {
   return [
-    item.status,
+    item.status === 'not approved' ? 'not approved in this chat' : item.status,
     ...(item.omitted
       ? ['omitted from request']
       : item.tokens === undefined
@@ -90,16 +90,19 @@ export function contextHeading(reading: ContextReading): string {
 
 function sourceStatus(row: ContextRow): string {
   if (row.entry.status === 'skipped') {
-    return row.entry.reason === 'revoked'
-      ? 'withdrawn · asks next time'
-      : `skipped · ${INSTRUCTION_SKIP_LABEL[row.entry.reason]}`;
+    if (row.entry.reason === 'revoked') {
+      return row.exact === undefined
+        ? 'withdrawn from this chat'
+        : 'withdrawn from this chat · approved again';
+    }
+    return `skipped · ${INSTRUCTION_SKIP_LABEL[row.entry.reason]}`;
   }
   if (row.omitted) return 'skipped · no room in the budget';
   const { verdict } = row.entry;
   let base: string;
   switch (verdict.kind) {
     case 'approved':
-      base = 'approved';
+      base = row.exact === undefined ? 'approved at load' : 'approved';
       break;
     case 'notify_only':
       base = row.exact === undefined ? 'yours' : 'yours · approved for headless';

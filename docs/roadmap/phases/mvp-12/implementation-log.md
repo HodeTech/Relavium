@@ -393,3 +393,9 @@ A fresh reviewer inspected the complete change from `e8e20e0bd` through `7684a19
 - A Ctrl+N that started while the native wait owned the keyboard was invisible to the card. Its first repeat after a budget handoff aborted the run. Both untagged and CSI-u sequences produced two calls instead of one. Share only the denial key state from the native wait. Preserve immediate Abort on a fresh press. Five suites passed 177 tests.
 
 The corrected tree passed 28 of 28 lint, typecheck and test tasks (24 cached) with 34,841 CLI tests passed and 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative link checks passed.
+
+### Recheck of the report and question controls
+
+Two new reviewers inspected the cumulative change through `fd8e73f1d`, one in a separate defensive sitting. Both called out the reverse order of consent changes. A withdrawal in one chat could obscure later approval elsewhere. Three new cases reproduced the stale report. Keep the local withdrawal visible, state whether approval has been given again and avoid inferring a decision from an unreadable log. Keep a skill's load decision separate.
+
+The general review also found that reducing the terminal to 60×20 while focused on Skip or writing an answer advertised stopping the turn when Escape would go back. Four new cases failed across the two hosts. Use the same state-dependent exit wording in the narrow view. The focused run passed all 12 tests. All 28 tasks passed (24 cached) with 34,848 CLI tests passed and 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative link checks passed.

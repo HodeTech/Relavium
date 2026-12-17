@@ -403,7 +403,7 @@ function keyRows(
  * the note is the one thing that gives way, so in a narrow terminal it is the note that is dropped and the exit that stays whole (the old
  * order cut the exit and kept the note: `…Esc / [Ctrl…`). Written by {@link fitLegend}, the one fit-to-width rule.
  */
-function stopRow(state: QuestionCardState, guideNote: boolean, width: number): LegendRender {
+export function questionExit(state: QuestionCardState) {
   const inField = state.field !== undefined && !isReview(state);
   const exit = state.skipFocused
     ? exitKey.close('Esc', 'back')
@@ -411,6 +411,10 @@ function stopRow(state: QuestionCardState, guideNote: boolean, width: number): L
       ? FIELD_EXIT
       : QUESTION_STOP;
   const required = inField || state.skipFocused ? [FIELD_STOP_KEY] : [];
+  return { required, exit };
+}
+function stopRow(state: QuestionCardState, guideNote: boolean, width: number): LegendRender {
+  const { required, exit } = questionExit(state);
   const note: readonly OptionalItem[] = guideNote ? [{ item: GUIDE_NOTE, priority: 1 }] : [];
   return exitRow(fitLegend(required, note, exit, width, displayWidth), exit);
 }

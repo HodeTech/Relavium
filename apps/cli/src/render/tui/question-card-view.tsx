@@ -21,10 +21,10 @@ import { EmphText } from './emphasis-view.js';
 import { SELECTED_ROW, type EmphasisSet } from './emphasis.js';
 import { withGlyphForm } from './glyphs.js';
 import { colorProps } from './projection.js';
-import { legend, legendRows } from './legend.js';
+import { legendRows } from './legend.js';
 import { displayWidth } from './viewport.js';
 import {
-  QUESTION_STOP,
+  questionExit,
   projectQuestionCard,
   questionRule,
   type QuestionRowTone,
@@ -133,23 +133,17 @@ export function QuestionCardHost(
       setBlocked(shown);
   });
   if (card === undefined) return null;
-  if (!reviewTerminalFits(props.size))
+  if (!reviewTerminalFits(props.size) || blocked === shown) {
+    const { required, exit } = questionExit(card);
+    const text = reviewTerminalFits(props.size)
+      ? 'Question unavailable — enlarge the terminal'
+      : TERMINAL_TOO_SMALL_TEXT;
     return (
       <Text>
-        {legendRows(
-          [{ text: TERMINAL_TOO_SMALL_TEXT }],
-          QUESTION_STOP,
-          props.size.cols,
-          displayWidth,
-        ).join('\n')}
+        {legendRows([{ text }, ...required], exit, props.size.cols, displayWidth).join('\n')}
       </Text>
     );
-  if (blocked === shown)
-    return (
-      <Text>
-        {legend([{ text: 'Question unavailable — enlarge the terminal' }], QUESTION_STOP)}
-      </Text>
-    );
+  }
   const color = props.color === true;
   // The card's marks are the glyph table's; an absent `color` is the Unicode form (a view mounted without the prop draws as it always did).
   const view = withGlyphForm(props.color === false, () =>

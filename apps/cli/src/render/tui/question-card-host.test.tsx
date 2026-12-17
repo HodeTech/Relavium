@@ -275,6 +275,36 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
     expect(f.errors).toEqual([]);
   });
 
+  it.each(['back', 'close'])(
+    'shows the actual Escape action (%s) after shrinking an open question',
+    async (effect) => {
+      const f = fixture(host, true, false);
+      await f.ready();
+      const answer = f.store.requestQuestion(QUESTION);
+      await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
+      await settle();
+      if (effect === 'back') f.input.push('\t');
+      else {
+        f.input.push('\x1b[B');
+        f.input.push('\x1b[B');
+        await settle();
+        f.input.push('\r');
+      }
+      await vi.waitFor(() => expect(f.text()).toContain('Esc ' + effect));
+      f.resize(60, 20);
+      await vi.waitFor(() => expect(f.text()).toContain('Terminal too small'));
+      expect(f.lastFrameWith('Terminal too small')).toContain('Esc ' + effect);
+      expect(f.lastFrameWith('Terminal too small')).toContain('[Ctrl+C] stops the turn');
+      f.input.push('\x1b');
+      await vi.waitFor(() =>
+        expect(f.lastFrameWith('Terminal too small')).toMatch(/Esc \/\s+\[Ctrl\+C\]/u),
+      );
+      expect(f.store.getSnapshot().question).toBeDefined();
+      f.store.sealToolPreviews();
+      await expect(answer).rejects.toMatchObject({ name: 'AbortError' });
+    },
+  );
+
   it('draws the refusal on a terminal below 80×24, and no key chooses there', async () => {
     const f = fixture(host, true, false);
     f.resize(60, 20);

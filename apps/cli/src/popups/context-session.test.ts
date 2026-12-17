@@ -305,7 +305,7 @@ describe('/context over the session’s real instruction and consent state', () 
     rig.show();
     rig.clock.advance(900);
     rig.press('', { return: true });
-    await vi.waitFor(() => expect(rig.words()).toContain('withdrawn · asks next time'));
+    await vi.waitFor(() => expect(rig.words()).toContain('withdrawn from this chat'));
     expect(app.session.facts().instructions).toMatchObject({
       sources: 0,
       skipped: 1,
@@ -369,6 +369,33 @@ describe('/context over the session’s real instruction and consent state', () 
       const inspect = vi.fn<InstructionConsentDelegate>().mockResolvedValue('skip');
       await app.port.approve(held, inspect, new AbortController().signal);
       expect(inspect.mock.calls[0]?.[0].questions[0]?.verdict.diff).toMatchObject(expected);
+    },
+  );
+
+  it.each(['unchanged', 'other version', 'unreadable'])(
+    'separates a withdrawal in this chat from a later %s approval record',
+    async (mode) => {
+      const rig = reportRig();
+      const confirm = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+      const app = start(rig, confirm);
+      const initial = (await app.port.read()).rows[0];
+      if (initial?.entry.source.kind !== 'source' || !initial.withdrawalIds)
+        throw new Error('Expected a grant');
+      expect(app.port.withdraw(initial.entry.source, initial.withdrawalIds)).toBe(true);
+      if (mode === 'other version') writeFileSync(file, UPDATED);
+      if (mode === 'unreadable')
+        writeFileSync(join(home, '.relavium', 'instruction-consent.ndjson'), 'incomplete');
+      else await start(reportRig(), confirm).session.ready();
+      await app.open();
+      expect(app.session.facts().instructions.sources).toBe(0);
+      const current = (await app.port.read()).rows[0];
+      expect(current?.entry).toMatchObject({ status: 'skipped', reason: 'revoked' });
+      expect(rig.words()).not.toContain('asks next time');
+      expect(rig.words()).toContain('withdrawn from this chat');
+      if (mode === 'unchanged') expect(rig.words()).toContain('approved again');
+      else expect(rig.words()).not.toContain('approved again');
+      if (mode === 'unreadable') expect(rig.controls()).not.toContain('t');
+      else expect(rig.controls()).toContain('t');
     },
   );
 
