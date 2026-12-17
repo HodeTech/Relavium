@@ -828,46 +828,57 @@ function* walkTranscript(
   }
 }
 
-/**
- * Map the reader's first visible row through a resize. Match each entry by
- * occurrence, including repeated messages. Within that entry find the row
- * containing the prior text position. Never match on untrusted text.
- * Only a resize of a paused viewport pays for this walk.
- */
-export function reflowTranscriptOffset(
-  transcript: readonly TranscriptEntry[],
-  from: number,
-  to: number,
+// Record one row index per transcript entry when laying out a viewport.
+// A resize can then reuse the visible layout without wrapping the whole
+// conversation a second time or retaining a second width in the cache.
+const entryStarts = new WeakMap<readonly DisplayLine[], readonly number[]>();
+
+export interface TranscriptAnchor {
+  readonly entry: number;
+  readonly position: number;
+}
+
+// Soft wrapping consumes separators. Measure the content of each row
+// independently of omitted spaces and hanging indentation.
+function rowUnits(line: DisplayLine | undefined): number {
+  return Math.max(1, line?.text.replace(/\s/gu, '').length ?? 0);
+}
+
+export function transcriptAnchor(
+  rows: readonly DisplayLine[],
   offset: number,
-  color: boolean,
-  displays: ReadonlyMap<string, ToolDisplay>,
-): number {
-  if (from === to || from < 1 || to < 1 || offset === 0) return offset;
-  const next = walkTranscript(transcript, to, color, displays, undefined);
-  let oldStart = 0;
-  let newStart = 0;
-  for (const before of walkTranscript(transcript, from, color, displays, undefined)) {
-    const current = next.next();
-    if (current.done) break;
-    const after = current.value;
-    if (before.gap && offset === oldStart) return newStart;
-    if (before.gap) oldStart++;
-    if (after.gap) newStart++;
-    if (offset < oldStart + before.rows.length) {
-      const row = offset - oldStart;
-      if (row === 0) return newStart;
-      let position = 0;
-      for (let i = 0; i < row; i++) position += Math.max(1, before.rows[i]?.text.length ?? 0);
-      for (let i = 0; i < after.rows.length; i++) {
-        position -= Math.max(1, after.rows[i]?.text.length ?? 0);
-        if (position < 0) return newStart + i;
-      }
-      return newStart + Math.max(0, after.rows.length - 1);
-    }
-    oldStart += before.rows.length;
-    newStart += after.rows.length;
+): TranscriptAnchor | undefined {
+  const starts = entryStarts.get(rows);
+  if (!starts || offset < 0 || offset >= rows.length) return undefined;
+  let low = 0;
+  let high = starts.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if ((starts[middle] ?? rows.length) <= offset) low = middle + 1;
+    else high = middle;
   }
-  return offset;
+  const entry = low - 1;
+  const start = starts[entry];
+  if (start === undefined) return undefined;
+  let position = 0;
+  for (let index = start; index < offset; index++) position += rowUnits(rows[index]);
+  return { entry, position };
+}
+
+export function reflowTranscriptOffset(
+  rows: readonly DisplayLine[],
+  anchor: TranscriptAnchor,
+): number | undefined {
+  const starts = entryStarts.get(rows);
+  const start = starts?.[anchor.entry];
+  if (!starts || start === undefined) return undefined;
+  const end = starts[anchor.entry + 1] ?? rows.length;
+  let position = anchor.position;
+  for (let index = start; index < end; index++) {
+    position -= rowUnits(rows[index]);
+    if (position < 0) return index;
+  }
+  return Math.max(start, end - 1);
 }
 
 /**
@@ -901,10 +912,13 @@ export function wrapTranscript(
 ): DisplayLine[] {
   if (!Number.isFinite(cols) || cols < 1) return [];
   const out: DisplayLine[] = [];
+  const starts: number[] = [];
   for (const step of walkTranscript(transcript, cols, color, displays, previous)) {
+    starts.push(out.length);
     if (step.gap) out.push(GAP_ROW);
     for (const line of step.rows) out.push(line);
   }
+  entryStarts.set(out, starts);
   return out;
 }
 

@@ -869,7 +869,7 @@ function tokenAt(
     ? {
         token: escapeReviewCharacter(
           char,
-          (page.document.network === true && rowStart) ||
+          ((page.document.network === true || line.label === 'target') && rowStart) ||
             isTrailingCharacter(line, field, position),
           page.numeric,
           codePointBefore(field.text, position),
@@ -946,9 +946,9 @@ function projectReviewRow(
       }
     }
   }
-  // Ink trims trailing blanks. Keep a network field's wrap-boundary spaces
+  // Ink trims trailing blanks. Keep target and network wrap-boundary spaces
   // for the next row, where a leading space is drawn explicitly as <SP>.
-  if (page.document.network === true && parts.at(-1) === ' ') {
+  if ((page.document.network === true || line.label === 'target') && parts.at(-1) === ' ') {
     while (parts.at(-1) === ' ') {
       parts.pop();
       ends.pop();

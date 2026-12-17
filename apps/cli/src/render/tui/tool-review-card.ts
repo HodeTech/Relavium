@@ -325,6 +325,19 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
           ),
         ];
   const folders = directoryFacts(document);
+  if (input.denialOpen && folders.length > 0 && document !== undefined) {
+    // A reason field owns the keys. Keep the facts, drop instructions for
+    // inspection and grants until the reader returns to the decision.
+    const facts = [...folders];
+    if (input.shortenedTarget)
+      facts.push(`Target shortened (${input.targetHiddenBytes} bytes omitted)`);
+    if (document.masks.length > 0) facts.push(`${document.masks.length} masked`);
+    if (input.changesNotShown > 0) facts.push(`${input.changesNotShown} changed lines not shown`);
+    const diff = document.preview.diff;
+    const endings = diff && endingsWarning(diff);
+    if (endings) facts.push(endings);
+    return wrapWords(facts.join(' · '), input.columns);
+  }
   warnings.push(...folders);
   const factRows = warnings.length;
   // The lock sentence is the instruction for getting Allow back, so it is only true until the person has

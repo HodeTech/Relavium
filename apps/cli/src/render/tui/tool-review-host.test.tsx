@@ -642,6 +642,60 @@ function longChangePreview(): ToolPreview {
 describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (host) => {
   const settle = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 60));
 
+  it('keeps the denial field usable when the folder and diff need every warning row', async () => {
+    const f = fixture(host, true, false);
+    await f.ready();
+    const content = poemPreview(15);
+    if (content.diff === undefined) throw new Error('expected added lines');
+    const answer = f.store.requestApproval(
+      request,
+      false,
+      undefined,
+      {
+        callId: 'folder-denial',
+        preview: {
+          ...content,
+          target: 'a'.repeat(162) + '/notes.md',
+          foldersToCreate: 1,
+          diff: { ...content.diff, afterEndings: 'crlf' },
+        },
+      },
+      undefined,
+      { why: 'mode_ask', onShown: () => undefined },
+    );
+    await vi.waitFor(() => expect(f.text()).toContain('Deny + why'));
+    await settle();
+    f.input.push(CTRL_R);
+    await vi.waitFor(() => expect(f.text()).toContain('Enter deny and continue'));
+    const frame = f.lastFrameWith('Enter deny and continue') ?? '';
+    expect(frame).toContain('Creates 1 folder.');
+    expect(frame).toContain('CRLF');
+    expect(frame).not.toContain('[v]');
+    expect(frame.replace(/\s+/gu, ' ')).toContain('This is not a private note.');
+    await settle();
+    f.input.push('x');
+    await vi.waitFor(() => expect(f.store.getSnapshot().review?.denial).toBe('x'));
+    await settle();
+    f.input.push('\r');
+    expect(await answer).toEqual({ outcome: 'reject', reason: 'x' });
+  });
+
+  it.each(['', ' '])('shows a wrap-boundary space unambiguously for gap %j', async (gap) => {
+    const f = fixture(host, true, false);
+    await f.ready();
+    const target = 'a'.repeat(64) + gap + '界' + 'b'.repeat(58) + '.md';
+    const answer = f.store.requestApproval(request, false, undefined, {
+      callId: 'wrap-space',
+      preview: editedFilePreview(1, { 1: 'new' }, target),
+    });
+    await vi.waitFor(() => expect(f.lastFrameWith('Replace file')).toBeDefined());
+    const frame = f.lastFrameWith('Replace file') ?? '';
+    expect(frame.includes('<SP>界')).toBe(gap !== '');
+    expect(frame).toContain('界');
+    f.input.push(CTRL_N);
+    expect(await answer).toEqual({ outcome: 'reject' });
+  });
+
   it.each([
     ['delete_file', 'Delete file', prefixDiffPreview(['draft'], [], 'report.md')],
     ['delete_file', 'Delete file', { kind: 'operation', target: 'report.md', fields: [] }],

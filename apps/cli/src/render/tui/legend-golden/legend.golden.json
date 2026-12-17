@@ -814,8 +814,8 @@
     "a command card, no room for it colour=on [1]": "Review unavailable — enlarge terminal, narrow change, or [v] full view · [Ctrl+N] Deny · Esc stops the turn",
     "full view, no room for it colour=off [1]": "Review unavailable — enlarge terminal, narrow change, or [p] code points · [Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back",
     "full view, no room for it colour=on [1]": "Review unavailable — enlarge terminal, narrow change, or [p] code points · [Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back",
-    "denial box open, no room for it colour=off [1]": "Review unavailable — enlarge terminal, narrow change, or [v] full view · [Ctrl+C] stops the turn · Esc close the box",
-    "denial box open, no room for it colour=on [1]": "Review unavailable — enlarge terminal, narrow change, or [v] full view · [Ctrl+C] stops the turn · Esc close the box",
+    "denial box open, no room for it colour=off [1]": "Review unavailable — enlarge terminal · [Ctrl+C] stops the turn · Esc close the box",
+    "denial box open, no room for it colour=on [1]": "Review unavailable — enlarge terminal · [Ctrl+C] stops the turn · Esc close the box",
     "details list, below 80x24 colour=off [1]": "Terminal too small: enlarge to 80×24 · Esc close",
     "details list, below 80x24 colour=on [1]": "Terminal too small: enlarge to 80×24 · Esc close"
   },

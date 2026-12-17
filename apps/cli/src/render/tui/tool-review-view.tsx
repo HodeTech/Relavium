@@ -279,11 +279,13 @@ export function ToolReviewHost(
         columns={props.size.cols}
         text={reviewExitHint(
           review,
-          reviewUnavailableText({
-            identityInvalid: identity?.valid === false,
-            commandTooLarge: review.facts !== undefined && review.document?.valid === false,
-            onCard: review.screen === 'card',
-          }),
+          review.denial !== undefined || review.searching
+            ? 'Review unavailable — enlarge terminal.'
+            : reviewUnavailableText({
+                identityInvalid: identity?.valid === false,
+                commandTooLarge: review.facts !== undefined && review.document?.valid === false,
+                onCard: review.screen === 'card',
+              }),
           props.size.cols,
         )}
       />

@@ -1,7 +1,12 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { ChatKey } from './chat-input.js';
 import { chatGrid } from './chat-grid.js';
-import { reflowTranscriptOffset } from './chat-projection.js';
+import {
+  reflowTranscriptOffset,
+  transcriptAnchor,
+  transcriptRows,
+  type TranscriptAnchor,
+} from './chat-projection.js';
 import { groupToolCalls } from './tool-groups.js';
 import type { ChatStoreController, ChatStoreSnapshot } from './chat-store.js';
 import type { OverlayFlags } from './overlay-flags.js';
@@ -42,31 +47,47 @@ interface DecisionReader {
  * Full inspection, repository disclosures and picker pages keep their keys. */
 export function useDecisionScroll(reader: DecisionReader) {
   const { store, scroll, apply } = reader;
-  const previousWidth = useRef(reader.columns);
+  // Re-anchoring to a rounded row at each resize drifts backwards. A
+  // real navigation chooses a new anchor, a width change only projects it.
+  const anchor = useRef<{ point: TranscriptAnchor; columns: number; mapped: number } | undefined>(
+    undefined,
+  );
   useLayoutEffect(() => {
-    const from = previousWidth.current;
-    if (reader.columns < 1) return;
-    previousWidth.current = reader.columns;
-    if (!store || scroll.current.following || from === reader.columns) return;
+    if (!store || reader.columns < 1) return;
     const snapshot = store.getSnapshot();
-    if (!snapshot.approval && !snapshot.question && !snapshot.checkpoint) return;
-    const offset = reflowTranscriptOffset(
+    if (
+      scroll.current.following ||
+      (!snapshot.approval && !snapshot.question && !snapshot.checkpoint)
+    ) {
+      anchor.current = undefined;
+      return;
+    }
+    const current = anchor.current;
+    if (current?.mapped === scroll.current.offset && current.columns === reader.columns) return;
+    const rows = transcriptRows(
       groupToolCalls(snapshot.state.transcript, reader.expanded()),
-      chatGrid(from).content,
-      chatGrid(reader.columns).content,
-      scroll.current.offset,
+      chatGrid(reader.columns),
       snapshot.color,
       snapshot.toolDisplays,
     );
-    if (offset !== scroll.current.offset) apply({ offset, following: false });
-  }, [store, reader.columns]);
+    const point =
+      current?.mapped === scroll.current.offset
+        ? current.point
+        : transcriptAnchor(rows, scroll.current.offset);
+    if (!point) return;
+    const mapped = reflowTranscriptOffset(rows, point) ?? scroll.current.offset;
+    anchor.current = { point, columns: reader.columns, mapped };
+    if (mapped !== scroll.current.offset) apply({ offset: mapped, following: false });
+  });
   const returnToTail = useRef<boolean | undefined>(undefined);
   useLayoutEffect(() => {
     returnToTail.current = undefined;
+    anchor.current = undefined;
     return store?.subscribe(() => {
-      if (returnToTail.current === undefined) return;
+      if (returnToTail.current === undefined && anchor.current === undefined) return;
       const s = store.getSnapshot();
       if (s.approval || s.question || s.checkpoint) return;
+      anchor.current = undefined;
       const following = returnToTail.current;
       returnToTail.current = undefined;
       if (following) apply(INITIAL_SCROLL);
@@ -93,6 +114,7 @@ export function useDecisionScroll(reader: DecisionReader) {
     if (store === undefined || !accepts()) return false;
     // Do not send this key to the evidence reader or the answer reducer.
     // Navigation is foreign input, including for an armed session grant.
+    anchor.current = undefined;
     store.noteForeignInput();
     const geometry = reader.geometry();
     let state = scroll.current;

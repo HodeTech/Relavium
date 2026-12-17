@@ -302,6 +302,61 @@ it.each(['standalone-chat', 'chat'] as const)(
 );
 
 describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard ownership', (host) => {
+  it('holds the same words in one long answer through consecutive reflows', async () => {
+    const text = Array.from(
+      { length: 6040 },
+      (_, i) => String(i).padStart(4, '0') + 'abcde'.repeat((i % 3) + 1),
+    ).join(' ');
+    const seed: SessionViewSeed = { transcript: [{ role: 'assistant', text }] };
+    let size = ALT.size;
+    let resized = () => {};
+    const m =
+      host === 'chat'
+        ? await mountHostedChat(ALT, {
+            seed,
+            hosted: {
+              home: {
+                getSize: () => size,
+                subscribeResize: (notify) => {
+                  resized = notify;
+                  return () => {
+                    resized = () => {};
+                  };
+                },
+              },
+            },
+          })
+        : mountStandaloneChat(ALT, { seed });
+    const stop = new AbortController();
+    const first = () => /\d{4}abcde/u.exec(m.text())?.[0];
+    try {
+      expect(await m.until(() => m.text().includes('6039abcde'))).toBe(true);
+      void m.store
+        .requestApproval(
+          { toolId: 'write_file', action: 'fs_write', preview: { path: 'notes.md' } },
+          false,
+          stop.signal,
+        )
+        .catch(() => undefined);
+      expect(await m.until(() => m.text().includes('Ctrl+Y'))).toBe(true);
+      pressAll(m, 'scroll', 0);
+      await m.settle();
+      const word = first();
+      if (!word) throw new Error('expected a numbered word');
+      for (const cols of [86, 80, 91, 100]) {
+        size = { cols, rows: 30 };
+        m.resize(cols, size.rows);
+        resized();
+        await m.settle();
+        expect(m.text()).toContain(word);
+      }
+      expect(first()).toBe(word);
+    } finally {
+      stop.abort();
+      m.unmount();
+    }
+  });
+
   it('preserves the top turn over reflow, inspection and new messages', async () => {
     const seed: SessionViewSeed = {
       transcript: Array.from({ length: 40 }, (_, turn) => [
