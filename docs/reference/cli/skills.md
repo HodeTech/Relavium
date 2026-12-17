@@ -240,13 +240,13 @@ also adds skill suggestions to the `/` picker (built-ins are not added there).
 | `Enter` | In chat, use a ready skill or review one that needs approval. On the Home, inspect the source. In Import, review the selected copy. |
 | `[v]` | Show details when the skill's primary action is use or review. |
 | `[u]` | In chat, use a skill from its details or start an available rule. |
-| `[a]` | **chat only, approve**: the same letter and intent as `[a]` approve in `/context`; approve a project skill or rule, or explicitly approve the current global manifest for headless use (re-offers a source skipped at the sheet); a user-started popup step answered by the `Ctrl+Y` chord on an acknowledged frame, which writes an `approved` entry with `how: "trust_command"` ([instruction-files.md](instruction-files.md) §6); `Esc` and `Ctrl+C` never approve. `[t]` is withdraw in `/context` only and does nothing here |
+| `[a]` | **chat only, approve**: the same letter and intent as `[a]` approve in `/context`; approve a project skill or rule, or explicitly approve the current global manifest for headless use (re-offers a source skipped at the sheet); a user-started popup step answered by the `Ctrl+Y` chord on an acknowledged frame, which writes an `approved` entry with `how: "trust_command"` ([instruction-files.md](instruction-files.md) §6); `Esc` and `Ctrl+C` never approve. |
 | `[d]` | In chat, stop using the active skill or rule. Its saved approval remains. |
 | `[t]` | In an eligible chat detail, review withdrawal of the selected approval. Enter confirms on the settled review. Esc keeps it. |
 | `[c]` | copy the text |
 | `Esc` | close |
 
-The Home detail is read-only. In a chat, open `/context` or the live `/skills` detail to withdraw approval. The review names the source and explains when active use ends. The host checks the current source and the reviewed approval IDs before recording withdrawal. If another approval arrived while you were reading, reopen the detail to review the new state.
+The Home detail is read-only. In a chat, open `/context` or the live `/skills` detail to withdraw approval. The review names the source and explains when active use ends. The host checks the current source and the reviewed approval IDs before recording withdrawal. If another approval arrived while you were reading, reopen the detail to review the new state. If typing cancelled the review, use an arrow key before pressing `t` again. After an early or expired Enter, press `t` again and wait for the confirmation to unlock. Withdrawing a global approval changes headless use only. If the approval was withdrawn but the active list could not refresh, reload in `/context`.
 
 Select a skill in the `/` picker to put `/skill-name ` in the editor. Add a
 request and submit it, or submit the name to activate the skill for the next

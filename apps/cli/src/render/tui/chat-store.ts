@@ -12,7 +12,7 @@ import {
   type ToolRoundLimitDecision,
 } from '@relavium/core';
 
-import { createPickEnterLock } from './attachments.js';
+import { createPickEnterLock, PICK_ENTER_LOCKOUT_MS } from './attachments.js';
 import {
   createReviewDocument,
   maskedReviewTarget,
@@ -516,6 +516,35 @@ export function createChatStore(
   // The open `ask_user` card and the settle pair of its pending promise (ADR-0132).
   let question: QuestionCardState | undefined;
   let questionTypingUntil = Number.NEGATIVE_INFINITY;
+  // A legacy terminal does not distinguish a new answer from a held key.
+  // A new frame's settle alone is shorter than the first repeat delay.
+  // Keep the key across requests, but only show feedback on the affected card.
+  let lastChoice: { key: string; at: number } | undefined;
+  let questionChoiceHeld = false;
+  function observeQuestionChoice(input: string, key: ChordKey, now: number): boolean {
+    if (!question && !lastChoice) return false;
+    const choice = key.return
+      ? 'Enter'
+      : key.ctrl && input === 's'
+        ? 'Ctrl+S'
+        : !question?.field && /^[1-4]$/u.test(input)
+          ? input
+          : undefined;
+    if (!choice || key.eventType === 'release') {
+      lastChoice = undefined;
+      return false;
+    }
+    const same = lastChoice?.key === choice;
+    const held =
+      key.eventType === 'repeat' ||
+      (key.eventType === undefined &&
+        lastChoice?.key === choice &&
+        now - lastChoice.at < PICK_ENTER_LOCKOUT_MS);
+    // A repeat between two requests extends the same hold, even when
+    // another surface consumes it. Don't start a new one off the card.
+    lastChoice = question || (same && held) ? { key: choice, at: now } : undefined;
+    return held;
+  }
   let pendingQuestion:
     | {
         readonly resolve: (answer: AskUserAnswer) => void;
@@ -740,9 +769,11 @@ export function createChatStore(
       review,
       alwaysConfirm: alwaysAsked(performance.now()),
       question:
-        question !== undefined && questionTypingPending(performance.now())
-          ? { ...question, hint: 'Typed keys are ignored for a moment' }
-          : question,
+        question !== undefined && questionChoiceHeld
+          ? { ...question, heldChoice: true }
+          : question !== undefined && questionTypingPending(performance.now())
+            ? { ...question, hint: 'Typed keys are ignored for a moment' }
+            : question,
       questionFrame,
       checkpoint,
       checkpointFrame,
@@ -1285,6 +1316,7 @@ export function createChatStore(
       observeQueuedTurn?.();
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
+      const repeatedChoice = observeQuestionChoice(input, key, now);
       if (consumeHeldQueueInput(input, key, now, true)) return 'handled';
       // Enter can still be down when Esc or an asynchronous settlement
       // closes the sheet. Keep its repeats off the composer without
@@ -1371,11 +1403,14 @@ export function createChatStore(
       // once the card's exact frame has been acknowledged visible, and every other key is consumed.
       if (question !== undefined) {
         const waiting = questionTypingPending(now);
+        const heldChoice = repeatedChoice || heldEnter;
+        const feedbackChanged = questionChoiceHeld !== heldChoice;
+        questionChoiceHeld = heldChoice;
         const action = reduceQuestionKey(
           question,
           input,
           key,
-          !heldEnter && !waiting && questionAcceptsKeys(),
+          !heldChoice && !waiting && questionAcceptsKeys(),
           questionReviewPages?.(),
         );
         // Everything the question card takes — the characters of an own answer, the Enter that submits it, a choosing key, a
@@ -1383,12 +1418,13 @@ export function createChatStore(
         // the question opens its card a few milliseconds later: a key typed into the question is not an answer to THAT card
         // (PR #99 security sitting H3). Only the stop keys are exempt: they leave the turn, they do not type.
         if (action.kind !== 'stop') keyHistory.lastForeignKeyAt = now;
+        const waitEnded = !waiting && questionTypingUntil !== Number.NEGATIVE_INFINITY;
         if (waiting && action.kind === 'none') {
           questionTypingUntil = now + approvalGuard.typeaheadMs;
-        } else if (!waiting && questionTypingUntil !== Number.NEGATIVE_INFINITY) {
+        } else if (waitEnded) {
           questionTypingUntil = Number.NEGATIVE_INFINITY;
-          if (action.kind === 'none') flush();
         }
+        if (action.kind === 'none' && (feedbackChanged || waitEnded)) flush();
         switch (action.kind) {
           case 'stop': {
             reviewerState.personSpoke();
@@ -1490,7 +1526,8 @@ export function createChatStore(
       const mayConfirm =
         asked !== undefined &&
         isAlwaysConfirmKey(review, key) &&
-        now - asked.at >= APPROVAL_CONFIRM_MIN_MS;
+        acknowledgedReview === review &&
+        now - acknowledgedAt >= APPROVAL_CONFIRM_MIN_MS;
       const grant = mayConfirm
         ? reduceToolReviewKey(
             review,
@@ -1643,6 +1680,9 @@ export function createChatStore(
           if (action.scope !== 'once' && approvalGuard.confirmAlways) {
             // A grant that outlasts this call (the session-wide one) takes two presses: this one only
             // asks; ENTER, no other key between, grants.
+            // The next frame discloses the scope. Only its own flush can
+            // start the minimum reading time. Expiry still runs from Ctrl+G.
+            review = { ...review };
             alwaysAsk = { review, at: now, scope: action.scope };
             flush();
             break;
@@ -2045,6 +2085,7 @@ export function createChatStore(
           },
         };
         dismissDetails();
+        questionChoiceHeld = false;
         question = initialQuestionCard(request);
         questionTypingUntil = keyHistory.lastForeignKeyAt + approvalGuard.typeaheadMs;
         mintQuestionFrame();
@@ -2079,6 +2120,8 @@ export function createChatStore(
         ineligible,
       );
       if (next !== question) {
+        lastChoice = undefined;
+        questionChoiceHeld = false;
         question = next;
         flush();
       }

@@ -239,18 +239,20 @@ function optionRow(
   const question = currentQuestion(state);
   const option = question.options[index];
   const chosen = entry.ticked.includes(index);
-  const cursor = entry.highlight === index ? glyph('selection') : ' ';
+  const focused = !state.skipFocused && entry.highlight === index;
+  const cursor = focused ? glyph('selection') : ' ';
   const prefix = `${cursor} ${String(index + 1)} ${mark(question.multiSelect, chosen)} `;
   const label = option === undefined ? '' : (drawnLabels(question, width)[index] ?? '');
   // one row: a label the escapes made wider than the row is cut with an ellipsis, never silently
   const text = head(`${prefix}${label}`, width);
-  return { text, tone: entry.highlight === index ? 'highlight' : chosen ? 'chosen' : 'option' };
+  return { text, tone: focused ? 'highlight' : chosen ? 'chosen' : 'option' };
 }
 
 function ownRow(state: QuestionCardState, entry: QuestionEntry, width: number): QuestionCardRow {
   const question = currentQuestion(state);
   const index = question.options.length;
-  const cursor = entry.highlight === index ? glyph('selection') : ' ';
+  const focused = !state.skipFocused && entry.highlight === index;
+  const cursor = focused ? glyph('selection') : ' ';
   const chosen = entry.own !== undefined;
   const prefix = `${cursor}   ${mark(question.multiSelect, chosen)} ${glyph('pencil')} `;
   const room = Math.max(1, width - displayWidth(prefix));
@@ -268,7 +270,7 @@ function ownRow(state: QuestionCardState, entry: QuestionEntry, width: number): 
   const label = entry.own ?? OWN_PLACEHOLDER;
   return {
     text: `${prefix}${head(label, room)}`,
-    tone: entry.highlight === index ? 'highlight' : chosen ? 'chosen' : 'own',
+    tone: focused ? 'highlight' : chosen ? 'chosen' : 'own',
   };
 }
 
@@ -322,7 +324,7 @@ function keyRows(
         [],
         width,
       ),
-      exitRow([FIELD_STOP_KEY], exitKey.close('Esc', 'back')),
+      stopRow(state, guideNote, width),
     ];
   let first: LegendRender;
   if (isReview(state)) {
@@ -383,8 +385,12 @@ function keyRows(
  */
 function stopRow(state: QuestionCardState, guideNote: boolean, width: number): LegendRender {
   const inField = state.field !== undefined && !isReview(state);
-  const exit = inField ? FIELD_EXIT : QUESTION_STOP;
-  const required = inField ? [FIELD_STOP_KEY] : [];
+  const exit = state.skipFocused
+    ? exitKey.close('Esc', 'back')
+    : inField
+      ? FIELD_EXIT
+      : QUESTION_STOP;
+  const required = inField || state.skipFocused ? [FIELD_STOP_KEY] : [];
   const note: readonly OptionalItem[] = guideNote ? [{ item: GUIDE_NOTE, priority: 1 }] : [];
   return exitRow(fitLegend(required, note, exit, width, displayWidth), exit);
 }
@@ -535,6 +541,8 @@ function projectReview(
  * right, when both fit `width` with two columns between them; otherwise the strip follows the header as before, on the header's first row.
  */
 function headerRow(state: QuestionCardState, header: string, width: number): string {
+  // Full answer pages have no spare row for a hint. Keep every answer and the page count stable.
+  if (state.heldChoice && isReview(state)) header = RELEASE_KEY;
   const gutterWidth = displayWidth(GUTTER);
   if (!hasReview(state)) return `${GUTTER}${hardWrap(header, width - gutterWidth)[0] ?? ''}`;
   const strip = tabs(state);
@@ -543,6 +551,8 @@ function headerRow(state: QuestionCardState, header: string, width: number): str
   if (gap >= 2) return `${left}${' '.repeat(gap)}${strip}`;
   return `${GUTTER}${hardWrap(`${header}  ${strip}`, width - gutterWidth)[0] ?? ''}`;
 }
+
+const RELEASE_KEY = 'Release the key. Wait 2 seconds, then press again.';
 
 /** Project the card. `columns` is the terminal width; the drawable width is two less (the card's own margin). */
 export function projectQuestionCard(
@@ -571,7 +581,11 @@ export function projectQuestionCard(
   ];
   const ownIndex = question.options.length;
   const highlighted = question.options[entry.highlight];
-  if (state.hint !== undefined) {
+  if (state.heldChoice) {
+    body.push({ text: `  ${head(RELEASE_KEY, Math.max(1, width - 2))}`, tone: 'hint' });
+  } else if (state.skipFocused) {
+    body.push({ text: '  Skip all questions and discard any answers?', tone: 'highlight' });
+  } else if (state.hint !== undefined) {
     body.push({ text: `  ${head(state.hint, Math.max(1, width - 2))}`, tone: 'hint' });
   } else if (entry.highlight === ownIndex || highlighted === undefined) {
     body.push({ text: `  ${head(OWN_DESCRIPTION, Math.max(1, width - 2))}`, tone: 'description' });

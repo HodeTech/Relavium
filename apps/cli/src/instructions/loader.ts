@@ -61,6 +61,8 @@ export interface InstructionQuestion {
 }
 
 export interface InstructionConsentRequest {
+  /** Already eligible for this load, independent of the answer and before context limits. */
+  readonly available?: { readonly owned: number; readonly approved: number };
   readonly questions: readonly InstructionQuestion[];
   readonly purpose: 'load' | 'approve_current';
   readonly ledgerUnreadable: boolean;
@@ -784,11 +786,18 @@ export class InstructionLoader {
         shed?.has(index) === true ? 0 : part.bodyTokens,
       ]),
     );
+    const available = { owned: 0, approved: included.allowed.size };
+    for (const slot of slots) {
+      if (!('status' in slot) || slot.status !== 'loaded') continue;
+      if (slot.verdict.kind === 'notify_only') available.owned++;
+      else available.approved++;
+    }
     const choice =
       questions.length === 0 || option.mode !== 'interactive'
         ? 'skip'
         : await option.confirm(
             {
+              available,
               questions: questions.map((question) => {
                 const header = skillHeaders.get(question.source);
                 const ruleMode = ruleModes.get(question.source);

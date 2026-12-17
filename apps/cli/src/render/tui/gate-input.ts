@@ -1,3 +1,4 @@
+import { fieldFits } from './field-line.js';
 import { fieldEdit, insertField } from './single-line-editor.js';
 import {
   applyEditorAction,
@@ -43,17 +44,18 @@ export function editGateInput(field: GateInput, input: string, key: ChordKey): G
     if (fieldRefuses(input) || /[\r\n\t]/u.test(input))
       return problem('Use one line of visible text. The last edit was refused.');
   }
+  const accept = (editor: EditorState): GateInput => {
+    if (editor.text === field.editor.text) return { ...field, editor };
+    if (!fieldFits(editor.text)) return problem('Character too wide. The last edit was refused.');
+    return { editor, overdue: field.overdue };
+  };
   const moved = fieldEdit(field.editor, key);
-  if (moved)
-    return moved.text === field.editor.text
-      ? { ...field, editor: moved }
-      : { editor: moved, overdue: field.overdue };
+  if (moved) return accept(moved);
   const action = reduceEditorMotion(input, key);
   if (!action || action.kind === 'newline') return field;
   const editor =
     action.kind === 'append'
       ? insertField(field.editor, action.char)
       : insertField(applyEditorAction(field.editor, action), '');
-  if (editor.text === field.editor.text) return { ...field, editor };
-  return { editor, overdue: field.overdue };
+  return accept(editor);
 }

@@ -783,7 +783,7 @@ describe('Skills popup on the real host', () => {
     rig.press('', { return: true });
     await vi.waitFor(() => expect(rig.controls()).toContain('t'));
     expect(rig.controls()).toContain('d');
-    for (const action of ['escape', 'early', 'confirm']) {
+    for (const action of ['escape', 'typed', 'expired', 'early', 'confirm']) {
       rig.show();
       rig.clock.advance(2100);
       rig.press('t');
@@ -793,7 +793,21 @@ describe('Skills popup on the real host', () => {
         rig.show();
         rig.clock.advance(2100);
       }
-      rig.press('', action === 'escape' ? { escape: true } : { return: true });
+      if (action === 'typed') {
+        rig.press('x');
+        rig.show();
+        rig.clock.advance(2100);
+        rig.press('t');
+        expect(rig.host.getSnapshot().notice).toContain('arrow');
+        rig.press('', { downArrow: true });
+      } else if (action === 'expired') {
+        rig.show();
+        rig.clock.advance(10001);
+        expect(rig.host.getSnapshot().notice).toContain('wait');
+      } else {
+        rig.press('', action === 'escape' ? { escape: true } : { return: true });
+        if (action === 'early') expect(rig.host.getSnapshot().notice).toContain('wait');
+      }
       if (action !== 'confirm') expect(withdraw).not.toHaveBeenCalled();
     }
     await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));

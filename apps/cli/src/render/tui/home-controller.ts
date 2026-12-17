@@ -285,6 +285,7 @@ import {
   type ChordKey,
   type LockDisplay,
 } from './chord-guard.js';
+import { createFieldCancel } from './native-prompt-guards.js';
 import { exitKey, keyHint, keyToken, legend } from './legend.js';
 import { resolveApprovalGuard, type ApprovalGuard } from './tool-review-model.js';
 import { looksLikeProviderKey } from '../provider-key-shape.js';
@@ -1148,7 +1149,7 @@ export interface HomeController {
    * takes an affirmative chord only while this says so; with none bound, or `undefined`, it never does. `RootApp` binds it on mount.
    */
   readonly bindGateCardFrame: (
-    visible: ((snapshot: RunCardSnapshot) => boolean) | undefined,
+    visible: ((snapshot: RunCardSnapshot, requireUnlocked?: boolean) => boolean) | undefined,
   ) => void;
   /**
    * The host's evidence that the landing's exact state (the exit-guard card among it) is on screen, measured and flushed at 80×24. The
@@ -2296,10 +2297,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   // ---- The gate and budget cards (ADR-0139 §4) -------------------------------------------------------------------------------
   // A card is a screen of the slot, opened from an Attention row (`Enter` on the row `↓` moved onto) or from the run view of a run that
-  // ended parked (`Enter`). It reads the run's gates from its log at that moment and holds them; it never re-reads them, because a
-  // re-read after an answer would find the gate still pending (the next leg has not claimed it yet) and offer it a second time. An answer
-  // that arrives after another process decided the gate is answered by the host with what the log holds, and the card says so.
-  let gateCardVisible: ((snapshot: RunCardSnapshot) => boolean) | undefined;
+  // ended parked (`Enter`). The card reads the gates at opening and again after a refusal, settlement or lease handoff.
+  // Reading while the next leg is claiming the gate would risk offering the same question twice.
+  const fieldCancel = createFieldCancel();
+  let gateCardVisible:
+    | ((snapshot: RunCardSnapshot, requireUnlocked?: boolean) => boolean)
+    | undefined;
   /** The one chord history of every card this controller opens and of the exit guard (see {@link HomeControllerDeps.chordHistory}). */
   const chordHistory = deps.chordHistory ?? createChordHistory();
   const discard = createDiscardReview({
@@ -2470,19 +2473,19 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         );
       return false;
     }
-    const card = createRunCard({
+    const card: RunCard = createRunCard({
       runId: run.runId,
       // The title names the workflow by the slug the Home's row showed (the gate read knows only its record's id), scrubbed as that row draws it.
       workflow: workflowOfRow(state.parkedRuns, run.runId),
       gates,
       resume: answerGate,
       ...(deps.epochNow ? { wallClock: deps.epochNow } : {}),
-      reread: () => {
-        if (exiting || state.screen?.kind !== 'gate-card' || state.screen.runId !== runId)
-          return undefined;
+      reread: (outcome) => {
+        const screen = state.screen;
+        if (exiting || screen?.kind !== 'gate-card' || screen.card !== card) return undefined;
         const current = port.read(runId);
-        if (!current) return [];
         if (
+          !current ||
           current.runId !== runId ||
           current.degraded ||
           current.dispatchHold ||
@@ -2490,12 +2493,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             deps.hostedRuns?.canReadParkedMedia?.(runId) !== true)
         )
           return undefined;
+        // The display clock belongs to this park, never to the answer guard.
+        const parkedAt = Date.parse(current.parkedSince ?? '');
+        if (exiting || state.screen !== screen) return undefined;
+        const waitingSinceMs = Number.isFinite(parkedAt)
+          ? parkedAt
+          : outcome === 'paused'
+            ? (deps.epochNow ?? Date.now)()
+            : screen.waitingSinceMs;
+        if (screen.waitingSinceMs !== waitingSinceMs)
+          set({ screen: { ...screen, waitingSinceMs } });
         return cardGatesOf(current);
       },
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(port.guard === undefined ? {} : { guard: port.guard }),
       history: chordHistory,
-      painted: (snapshot) => gateCardVisible?.(snapshot) === true,
+      painted: (snapshot, requireUnlocked) => gateCardVisible?.(snapshot, requireUnlocked) === true,
     });
     // The Attention rows are read again as the card opens: what put the person here may be a moment old.
     // The wait clock's origin (display only, ADR-0147 §2): when the run parked, else now.
@@ -2542,7 +2555,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           openGateCard(screen.runId, 'run-view', screen.from);
         return;
       case 'gate-card':
-        if (key.escape === true) closeGateCard(screen);
+        if (key.escape === true || fieldCancel(screen.card.getSnapshot().field, input, key))
+          closeGateCard(screen);
         else screen.card.input(input, key);
         return;
       case 'tab-host':

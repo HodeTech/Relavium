@@ -470,6 +470,27 @@ describe('what the card says', () => {
     ],
   };
 
+  it('shows only the Skip action after saving an extra answer until Escape returns', () => {
+    let state = initialQuestionCard({ questions: request.questions.slice(1) });
+    const press = (input: string, key = {}) => {
+      const action = reduceQuestionKey(state, input, key, true);
+      if (action.kind === 'state') state = action.state;
+      return action.kind;
+    };
+    press('extra');
+    press('', { return: true });
+    press('', { tab: true });
+    const skip = projectQuestionCard(state, COLUMNS, { guideNote: true });
+    expect(skip.body.map((row) => row.text).join(' ')).not.toContain('to send');
+    expect(skip.keys[0]).toContain('Enter skip all questions');
+    expect(skip.keys[1]).toContain('not a veto');
+    expect(displayWidth(skip.keys[1])).toBeLessThanOrEqual(WIDTH);
+    expect(reduceQuestionKey(state, '', { return: true }, true).kind).toBe('skip');
+    press('', { escape: true });
+    expect(projectQuestionCard(state, COLUMNS).keys[0]).toContain('Enter send');
+    expect(press('', { return: true })).toBe('submit');
+  });
+
   it('opens with the fixed rule: a question from the agent, not an approval', () => {
     const view = projectQuestionCard(initialQuestionCard(request), COLUMNS);
     expect(view.rule).toBe(questionRule(COLUMNS));
@@ -720,6 +741,13 @@ describe('the Review tab (ADR-0132 §3)', () => {
     expect(rows).toHaveLength(4);
     expect(rows.join('\n')).not.toMatch(/send them|change one|\[1-3\]/u);
     expect(view.keys[0]).toBe('Enter send answers · ← questions · Tab skip… · [Ctrl+S] skip all');
+  });
+
+  it('explains a held Enter on Review without displacing an answer', () => {
+    const review = answered();
+    const view = projectQuestionCard({ ...review, heldChoice: true }, COLUMNS);
+    expect(view.body[0]?.text).toContain('Release the key. Wait 2 seconds, then press again.');
+    expect(view.body.slice(1)).toEqual(projectQuestionCard(review, COLUMNS).body.slice(1));
   });
 
   it('marks an unanswered question and shows the note the reducer left', () => {

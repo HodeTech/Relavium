@@ -30,6 +30,7 @@ import { keyToken } from '../render/tui/legend.js';
 import { placeForDisplay } from '../render/tui/place-label.js';
 import {
   NATIVE_PROMPT_BACK,
+  type OrdinaryDraft,
   type NativeChordPort,
   type NativePromptFlow,
 } from '../render/tui/native-prompt-channel.js';
@@ -1383,6 +1384,7 @@ function runSession(options: {
   let loaded: WorkflowDefinition | undefined;
   let selected: LoadedWorkflow | undefined;
   const visited = new Set<string>();
+  const drafts = new Map<string, OrdinaryDraft>();
   /** Where that same read found the file (`File: …`), for the confirmation's first row; none from a catalog that reports none. */
   let loadedPlace: string | undefined;
   let loadedAdvisory: string | undefined;
@@ -1455,6 +1457,7 @@ function runSession(options: {
       case 'forget':
         if (effect.names === 'all') {
           visited.clear();
+          drafts.clear();
           loaded = undefined;
           selected = undefined;
           loadedPlace = undefined;
@@ -1595,7 +1598,11 @@ function runSession(options: {
     visited.add(field.name);
     if (field.secret) hold.forget([field.name]);
     const message = field.secret && revisiting ? 'Retype secret · ' + field.label : field.label;
-    const initialValue = effect.form.values[field.name];
+    const draft = drafts.get(field.name);
+    const initialValue = draft?.value ?? effect.form.values[field.name];
+    const onBack = (value: OrdinaryDraft): void => {
+      drafts.set(field.name, value);
+    };
     const validate = (value: string): string | undefined => fieldIssue(def, field, value);
     // Every input is asked on the popup's second step; a masked one keeps the channel's own field (its private editor, a resize that clears it).
     // `Esc` on the FIRST field of a launch started from `/workflows` goes back to that popup (its frame's origin says so, and the legend's `Esc back`
@@ -1605,6 +1612,7 @@ function runSession(options: {
     if (field.type === 'boolean') {
       answer = await inputs.select({
         message,
+        onBack,
         ...(revisiting ? { initialValue: initialValue ?? (field.required ? 'true' : '') } : {}),
         options: [
           { value: 'true', label: 'true' },
@@ -1616,7 +1624,14 @@ function runSession(options: {
     } else if (field.secret) {
       answer = await inputs.password({ message, validate, escape: FIELD_PROMPT_ESCAPE });
     } else {
-      answer = await inputs.text({ message, validate, initialValue, escape: FIELD_PROMPT_ESCAPE });
+      answer = await inputs.text({
+        message,
+        validate,
+        initialValue,
+        onBack,
+        needsEdit: draft?.needsEdit ?? false,
+        escape: FIELD_PROMPT_ESCAPE,
+      });
     }
     if (answer === NATIVE_PROMPT_BACK) {
       dispatch({ kind: 'back', turn });
@@ -1632,6 +1647,7 @@ function runSession(options: {
       dispatch({ kind: 'answered', turn, value: undefined });
       return;
     }
+    drafts.delete(field.name);
     dispatch({ kind: 'answered', turn, value: answer });
   }
 

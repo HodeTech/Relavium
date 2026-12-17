@@ -11,11 +11,7 @@ import type { RunBudgetGate, RunCardGate, RunGate } from '../../home/run-gates.j
 import type { HostedLaunch } from '../../home/run-host.js';
 import { createChordHistory } from './chord-guard.js';
 import { createRunCard, projectRunCard } from './run-card-model.js';
-import {
-  APPROVAL_LOCKOUT_MS,
-  APPROVAL_TYPEAHEAD_MS,
-  APPROVAL_QUIET_MS,
-} from './tool-review-model.js';
+import { APPROVAL_LOCKOUT_MS, APPROVAL_TYPEAHEAD_MS } from './tool-review-model.js';
 import { displayWidth } from './viewport.js';
 
 const RUN = 'run-0001';
@@ -122,7 +118,7 @@ describe('the card says (wait) while its lockout holds a key', () => {
     expect(card.input('n', { ctrl: true }).kind).toBe('refused');
     r.advanceTo(ready);
     expect(r.legend()).toContain('Reject (wait)');
-    r.advanceTo(ready - 1 + APPROVAL_QUIET_MS);
+    r.advanceTo(ready - 1 + APPROVAL_LOCKOUT_MS);
     expect(r.legend()).toContain('Reject ·');
     expect(card.input('n', { ctrl: true }).kind).toBe('answered');
   });
@@ -375,4 +371,27 @@ describe('the waiting card says "waiting" once in its rule and once in its clock
       expect(row).toMatch(/^‖ x+… {2}· {2}gate 1 of 2 {2}· {2}run run-0001$/u);
     });
   });
+});
+
+describe('a fresh key after the unlocked field has been drawn', () => {
+  const gate: RunGate = { ...APPROVAL, gateType: 'input', accepts: ['input_provided', 'rejected'] };
+  it.each(['send', 'reject'])(
+    'a held %s during typing needs a fresh press even after the longest initial repeat delay',
+    (action) => {
+      const r = rig([gate]);
+      const { card } = r;
+      const press = () =>
+        action === 'send' ? card.input('', { return: true }) : card.input('n', { ctrl: true });
+      card.input('', { return: true });
+      r.advanceTo(OPENED_AT + 3000);
+      card.paste('north');
+      card.shown(card.getSnapshot());
+      r.advanceTo(OPENED_AT + 3100);
+      expect(press().kind).toBe('refused');
+      r.advanceTo(OPENED_AT + 4900);
+      expect(press().kind).toBe('refused');
+      r.advanceTo(OPENED_AT + 4900 + APPROVAL_LOCKOUT_MS);
+      expect(press().kind).toBe('answered');
+    },
+  );
 });

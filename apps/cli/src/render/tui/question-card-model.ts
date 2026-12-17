@@ -47,6 +47,8 @@ export interface QuestionEntry {
 }
 
 export interface QuestionCardState {
+  /** The store refused a repeated choice. Keep recovery visible until the next action. */
+  readonly heldChoice?: true;
   /** A terminal with software flow control can reserve Ctrl+S. Tab on
    * the final page focuses Skip so a deliberate Enter can do the same. */
   readonly skipFocused?: boolean;

@@ -1,7 +1,7 @@
 import type { SkillPopupRow, SkillWithdrawal } from './skills-port.js';
-import type { InstructionSession } from '../chat/instruction-session.js';
+import type { InstructionSession, WithdrawalOutcome } from '../chat/instruction-session.js';
 import type { InstructionSource, InstructionSubject } from '../instructions/discover.js';
-import { savedInstructionConsent } from '../instructions/ledger.js';
+import { savedInstructionConsent, type InstructionLedgerRead } from '../instructions/ledger.js';
 import type { InstructionApproval } from '../instructions/ledger-records.js';
 import type { InstructionLineDiff } from '../instructions/line-diff.js';
 import {
@@ -11,6 +11,22 @@ import {
   type InstructionSnapshot,
 } from '../instructions/loader.js';
 import { activeKey, activeSource, sameActiveVersion } from '../skills/active.js';
+
+function completeWithdrawal(
+  session: InstructionSession,
+  source: InstructionSubject,
+  reviewed: readonly string[],
+  publish?: () => void,
+): WithdrawalOutcome {
+  const outcome = session.withdraw(source, reviewed);
+  if (outcome !== true) return outcome;
+  try {
+    publish?.();
+    return true;
+  } catch {
+    return 'refresh_failed';
+  }
+}
 
 // Resolve only the visible detail. Rendering a catalog must never scan the
 // ledger for each row. Revalidate the selected version and the approval IDs
@@ -28,10 +44,12 @@ export function skillWithdrawal(
   )
     return;
   const source = activeSource(entry);
-  const ledger = session.loader.readConsent();
-  if (ledger.kind !== 'ready') return;
-  const ids = savedInstructionConsent(ledger, source)?.withdrawableIds ?? [];
-  if (!ids.length && !session.loader.withdrawalPending(source)) return;
+  const { withdrawalIds: ids, mayWithdraw } = withdrawalEvidence(
+    session,
+    session.loader.readConsent(),
+    source,
+  );
+  if (!mayWithdraw) return;
   return {
     source,
     withdraw: () => {
@@ -47,9 +65,7 @@ export function skillWithdrawal(
         !sameActiveVersion(source, observed)
       )
         return false;
-      const confirmed = session.withdraw(source, ids);
-      if (confirmed) publish?.();
-      return confirmed;
+      return completeWithdrawal(session, source, ids, publish);
     },
   };
 }
@@ -62,6 +78,7 @@ export interface ContextRow {
   readonly cut: boolean;
   readonly omitted: boolean;
   readonly mayApprove: boolean;
+  readonly withdrawalIds?: readonly string[];
   readonly mayWithdraw: boolean;
   readonly withdrawalPending?: true | undefined;
   readonly exact?: InstructionApproval | undefined;
@@ -97,6 +114,7 @@ export interface ManagedContextRow {
   readonly status: 'active' | 'on request' | 'on a match' | 'not approved';
   readonly tokens: number | undefined;
   readonly changed: boolean;
+  readonly withdrawalIds?: readonly string[];
   readonly mayWithdraw: boolean;
   readonly omitted: boolean;
 }
@@ -109,7 +127,22 @@ export interface ContextPort {
     confirm: InstructionConsentDelegate,
     signal: AbortSignal,
   ) => ReturnType<InstructionSession['approveCurrent']>;
-  readonly withdraw: (source: InstructionSubject) => boolean;
+  readonly withdraw: (source: InstructionSubject, reviewed: readonly string[]) => WithdrawalOutcome;
+}
+
+function withdrawalEvidence(
+  session: InstructionSession,
+  consent: InstructionLedgerRead,
+  source: InstructionSubject,
+) {
+  const withdrawalIds = savedInstructionConsent(consent, source)?.withdrawableIds ?? [];
+  return {
+    withdrawalIds,
+    mayWithdraw:
+      session.option.mode === 'interactive' &&
+      consent.kind === 'ready' &&
+      (withdrawalIds.length > 0 || session.loader.withdrawalPending(source)),
+  };
 }
 
 function managedSources(
@@ -117,15 +150,12 @@ function managedSources(
   snapshot: InstructionSnapshot | undefined,
   disk: ReadonlyMap<string, InstructionSource>,
   omitted: ReadonlySet<string>,
+  consent: InstructionLedgerRead,
 ): readonly ManagedContextRow[] {
   if (snapshot?.skills === undefined) return [];
   const active = session.activeSources();
   const byPath = new Map(active.map((item) => [item.path, item]));
-  const consent = session.loader.readConsent();
-  const mayWithdraw = (source: InstructionSubject) =>
-    session.option.mode === 'interactive' &&
-    ((savedInstructionConsent(consent, source)?.withdrawableIds.length ?? 0) > 0 ||
-      session.loader.withdrawalPending(source));
+
   const rows: ManagedContextRow[] = [];
   for (const item of [...snapshot.skills.skills, ...snapshot.skills.rules]) {
     if (!('manifest' in item) && (!('file' in item) || item.header.mode === 'always')) continue;
@@ -145,7 +175,7 @@ function managedSources(
       tokens: held?.tokens,
       omitted: held !== undefined && omitted.has(activeKey(held)),
       changed: observed === undefined || !sameActiveVersion(source, observed),
-      mayWithdraw: mayWithdraw(source),
+      ...withdrawalEvidence(session, consent, source),
     });
   }
   for (const item of active) {
@@ -157,7 +187,7 @@ function managedSources(
         tokens: item.tokens,
         omitted: omitted.has(activeKey(item)),
         changed: observed === undefined || !sameActiveVersion(item, observed),
-        mayWithdraw: mayWithdraw(item),
+        ...withdrawalEvidence(session, consent, item),
       });
     }
     for (const fragment of item.included) {
@@ -171,7 +201,7 @@ function managedSources(
           observed === undefined ||
           observed.sha256 !== fragment.sha256 ||
           observed.realDigest !== fragment.realDigest,
-        mayWithdraw: mayWithdraw(fragment.subject),
+        ...withdrawalEvidence(session, consent, fragment.subject),
       });
     }
   }
@@ -199,7 +229,7 @@ function managedSources(
         observed === undefined ||
         observed.sha256 !== source.sha256 ||
         observed.realDigest !== source.realDigest,
-      mayWithdraw: mayWithdraw(source),
+      ...withdrawalEvidence(session, consent, source),
       omitted: false,
     });
   }
@@ -238,6 +268,10 @@ export function createContextPort(
     read: async () => {
       await session.ready();
       const snapshot = loader.current();
+      const consent: InstructionLedgerRead =
+        option.mode === 'interactive'
+          ? loader.readConsent()
+          : (snapshot?.ledger ?? { kind: 'unavailable' });
       const included = new Map(snapshot?.budget?.parts.map((part) => [part.source, part]) ?? []);
       const nested = session.activeSources().flatMap((entry) => {
         if (entry.kind !== 'nested_instruction') return [];
@@ -262,10 +296,7 @@ export function createContextPort(
         const part = included.get(source);
         const shed = session.wasShed(source);
         const changed = loader.changedOnDisk(source, disk);
-        const saved =
-          snapshot?.ledger === undefined
-            ? undefined
-            : savedInstructionConsent(snapshot.ledger, source);
+        const saved = savedInstructionConsent(consent, source);
         const exact = saved?.approvals.findLast(
           ({ sha256, real }) => sha256 === source.sha256 && real === source.realDigest,
         );
@@ -292,9 +323,7 @@ export function createContextPort(
             exact === undefined &&
             entry.status === 'loaded' &&
             (entry.verdict.kind === 'auto_accepted' || entry.verdict.kind === 'notify_only'),
-          mayWithdraw:
-            option.mode === 'interactive' &&
-            (withdrawalPending || (saved?.withdrawableIds.length ?? 0) !== 0),
+          ...withdrawalEvidence(session, consent, source),
           ...(withdrawalPending ? { withdrawalPending: true } : {}),
           exact,
           baseline,
@@ -322,7 +351,7 @@ export function createContextPort(
         driftLimit: option.mode === 'off' ? undefined : option.config.silentDriftLines,
         reconfirmDays: option.mode === 'off' ? 0 : option.config.reconfirmDays,
         totals: facts.instructions,
-        managed: managedSources(session, snapshot, disk, facts.skills.activeOmitted),
+        managed: managedSources(session, snapshot, disk, facts.skills.activeOmitted, consent),
       };
     },
     reload: async (beforeConsent) => {
@@ -336,10 +365,6 @@ export function createContextPort(
       if (result === 'saved') publish?.();
       return result;
     },
-    withdraw: (source) => {
-      const confirmed = session.withdraw(source);
-      if (confirmed) publish?.();
-      return confirmed;
-    },
+    withdraw: (source, reviewed) => completeWithdrawal(session, source, reviewed, publish),
   };
 }

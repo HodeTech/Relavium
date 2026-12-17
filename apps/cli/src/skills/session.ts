@@ -14,7 +14,7 @@ import type {
 import { SKILL_BOUNDS, sanitizeModelBoundText } from '@relavium/shared';
 
 import type { ResolvedInstructionsConfig } from '../config/resolve.js';
-import type { InstructionSource } from '../instructions/discover.js';
+import type { InstructionSource, InstructionSubject } from '../instructions/discover.js';
 import type { IncludeParent } from '../instructions/includes.js';
 import type { InstructionLoader } from '../instructions/loader.js';
 
@@ -105,11 +105,12 @@ export class ChatSkills implements SkillSessionPort {
     restoreNested?: (item: SessionActiveContextItem) => InstructionSource | undefined,
     projectIncludes?: ActiveIncludeProjector,
     revalidate = false,
+    withdrawn?: InstructionSubject,
   ): void {
     this.#restoreNested = restoreNested;
     this.#includeProjection = projectIncludes;
     if (inventory === this.#inventory) {
-      if (inventory !== undefined && revalidate) this.#restoreSafely();
+      if (inventory !== undefined && revalidate) this.#restoreSafely(withdrawn);
       return;
     }
     this.#inventory = inventory;
@@ -129,7 +130,7 @@ export class ChatSkills implements SkillSessionPort {
     for (const entry of inventory?.rules ?? []) {
       if ('file' in entry) this.#sources.set(activeKey(activeSource(entry)), entry);
     }
-    this.#restoreSafely();
+    this.#restoreSafely(withdrawn);
   }
 
   bindStore(store: ActiveStore): void {
@@ -137,9 +138,9 @@ export class ChatSkills implements SkillSessionPort {
     if (!this.#hydrated) this.#restoreSafely();
   }
 
-  #restoreSafely(): void {
+  #restoreSafely(withdrawn?: InstructionSubject): void {
     try {
-      this.#restore();
+      this.#restore(withdrawn);
     } catch (cause) {
       this.#hydrated = false;
       this.#inventory = undefined;
@@ -155,7 +156,7 @@ export class ChatSkills implements SkillSessionPort {
     }
   }
 
-  #restore(): void {
+  #restore(withdrawn?: InstructionSubject): void {
     const store = this.#store;
     if (store === undefined || this.#inventory === undefined) return;
     const expected = this.#hydrated ? this.#rows : store.load(this.sessionId);
@@ -177,14 +178,18 @@ export class ChatSkills implements SkillSessionPort {
             ? undefined
             : this.#read(entry);
       if (body === undefined || tokens + body.totalTokens > this.#config.maxTokens) {
-        dropped.push(entry === undefined ? item.relPath : activeSource(entry).label);
+        // Deliberate withdrawal has its own result. Only unexpected drops
+        // should tell the operator that a source changed on disk.
+        if (withdrawn?.rootKey !== item.rootKey || withdrawn.ledgerPath !== item.relPath)
+          dropped.push(entry === undefined ? item.relPath : activeSource(entry).label);
         continue;
       }
       tokens += body.totalTokens;
       next.push(item);
       bodies.set(key, body);
     }
-    if (dropped.length > 0) store.commitIdle({ sessionId: this.sessionId, expected, next });
+    if (next.length !== expected.length)
+      store.commitIdle({ sessionId: this.sessionId, expected, next });
     this.#rows = next;
     this.#bodies = bodies;
     this.#hydrated = true;

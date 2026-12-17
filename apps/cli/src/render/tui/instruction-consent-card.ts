@@ -58,6 +58,7 @@ interface InstructionCardQuestion {
   readonly changes: string | undefined;
   readonly approvedAt: string | undefined;
   readonly previouslyApproved: boolean;
+  readonly renewal: boolean;
   readonly catalogGroup?: string;
   readonly detailLines?: readonly string[];
   readonly onDemand?: 'manual' | 'scoped';
@@ -67,6 +68,7 @@ interface InstructionCardQuestion {
 }
 
 export interface InstructionCardRequest {
+  readonly available?: InstructionConsentRequest['available'];
   readonly questions: readonly InstructionCardQuestion[];
   readonly ledgerUnreadable: boolean;
 }
@@ -267,6 +269,7 @@ function pathFindings(source: InstructionSource): readonly string[] {
 /** Project the card's display fields and defer scrubbed review document creation until inspection. */
 export function prepareInstructionCard(request: InstructionConsentRequest): InstructionCardRequest {
   return {
+    available: request.available,
     ledgerUnreadable: request.ledgerUnreadable,
     questions: request.questions.map(
       ({ source, verdict, tokensRead, catalog, onDemand, files }) => {
@@ -333,6 +336,7 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
           changes: diff === undefined ? undefined : instructionDiffCount(diff),
           approvedAt: verdict.approvedAt,
           previouslyApproved: !verdict.reasons.includes('new'),
+          renewal: verdict.reasons.includes('age'),
           readText: prepareTextReview(name, () =>
             [...(decoded === undefined ? [] : [decoded.text]), instructionModelPreview(source)]
               .join('\n')
@@ -460,9 +464,11 @@ export function projectInstructionCard(
     : only === undefined
       ? `Read ${COUNT.format(questions.length)} instruction files from this project?`
       : previouslyApproved
-        ? only.approvedAt === undefined
-          ? 'Read this instruction file again?'
-          : `File changed since approval on ${only.approvedAt.slice(0, 10)}. Read it again?`
+        ? only.renewal
+          ? 'Approval is due for renewal. Read this file again?'
+          : only.approvedAt === undefined
+            ? 'Read this instruction file again?'
+            : `File changed since approval on ${only.approvedAt.slice(0, 10)}. Read it again?`
         : 'Read this instruction file from this project?';
   const rows = [
     ...wrapWords(title, width),
@@ -475,6 +481,11 @@ export function projectInstructionCard(
       : 'Approving saves a fingerprint locally. Risky changes can prompt again.',
     'Withdraw later · /context then [t]',
   ];
+  const available = card.request.available;
+  if (available && available.owned + available.approved > 0)
+    rows.push(
+      `${COUNT.format(questions.length)} pending · ${COUNT.format(available.approved)} already approved · ${COUNT.format(available.owned)} global by ownership`,
+    );
   // Reserve the legend, omitted count and mandatory review instruction even
   // when every source needs disclosure. The detail pages preserve full names.
   const hidden = questions.some((question) => question.hidden);
@@ -491,6 +502,7 @@ export function projectInstructionCard(
     group.push(index);
     groups.set(question.catalogGroup, group);
   }
+  let reasonLine: string | undefined;
   for (const [index, question] of questions.entries()) {
     const { name, size, tokens, tokensRead, changes, reasons } = question;
     const group =
@@ -535,8 +547,20 @@ export function projectInstructionCard(
       rows.push(clip(summaryLine, width));
       if (link !== undefined) rows.push(clip(link, width));
     } else omitted += 1;
+    // Changed counts and the first tag alone can hide why the host is asking.
+    // Show every reason here or require the page containing it and any destinations.
+    if (previouslyApproved && reasons.length > 0) {
+      const line = `It asks because: ${reasons.join(', ')}`;
+      if (
+        displayWidth(line) <= width &&
+        rows.length + Number(!shown) < MAX_SHEET_ROWS - 3 - Number(hidden)
+      )
+        reasonLine = line;
+    }
     if (
       !shown ||
+      question.targets.length > 0 ||
+      (reasonLine === undefined && reasons.length > (changes === undefined ? 1 : 0)) ||
       question.hidden ||
       displayWidth(summaryLine) > width ||
       (link !== undefined && displayWidth(link) > width)
@@ -545,13 +569,7 @@ export function projectInstructionCard(
     }
   }
   if (omitted !== 0) rows.push(`${COUNT.format(omitted)} more in the preview`);
-  if (
-    previouslyApproved &&
-    only.reasons.length > 0 &&
-    rows.length < MAX_SHEET_ROWS - 3 - Number(hidden) &&
-    displayWidth(only.reasons.join(', ')) + 16 <= width
-  )
-    rows.push(clip(`It asks because: ${only.reasons.join(', ')}`, width));
+  if (reasonLine !== undefined) rows.push(reasonLine);
   if (hidden) rows.push('Hidden characters are listed in the preview.');
   const pending = required.some((item) => !card.inspected.has(item));
   if (pending) rows.push('Review details before approving.');
@@ -566,9 +584,11 @@ export function projectInstructionCard(
           role: 'ok',
           verb: hidden
             ? 'Approve anyway'
-            : previouslyApproved
-              ? 'Approve changed text'
-              : 'Approve this text',
+            : only?.renewal
+              ? 'Renew approval'
+              : previouslyApproved
+                ? 'Approve changed text'
+                : 'Approve this text',
           ...waitMark(locked),
         },
       ]),

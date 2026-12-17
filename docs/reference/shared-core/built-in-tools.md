@@ -347,9 +347,9 @@ satisfies this by requiring an answer on every question's own acknowledged frame
 | Case | Model-facing result |
 | --- | --- |
 | Answered | `{ "status": "answered", "answers": [{ "header", "selected": [<labels>], "other"? }] }` — one entry per question in order; `selected` is empty when only text of the person's own was given; `other` is present only when given, one line, secret-shaped runs masked |
-| Skipped (`Ctrl+S`) | `{ "status": "skipped", "message": "The user chose to skip this question. Continue with your best judgment, or ask in your reply. Do not ask again this turn." }` |
+| Skipped (`Ctrl+S`, or `Enter` on Skip) | `{ "status": "skipped", "message": "The user chose to skip this question. Continue with your best judgment, or ask in your reply. Do not ask again this turn." }` |
 | After a skip, same turn | `{ "status": "not_asked", "reason": "skipped_earlier", "message": "The user already skipped a question in this turn, so no question was shown. Continue with your best judgment, or ask in your reply." }` |
-| Stopped (`Esc`, `Ctrl+C`; `Esc` first closes an open own-answer field) | no result: the call is recorded `cancelled` and the turn ends ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) |
+| Stopped (`Esc`, `Ctrl+C`; `Esc` first leaves Skip or closes an open own-answer field) | no result: the call is recorded `cancelled` and the turn ends ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) |
 | No delegate | the typed `tool_unavailable` (a throw, not a result; the tool is not offered in that case) |
 
 A skip closes questions for the rest of the turn. That is enforced inside the tool from per-turn state (`skipped`) on the dispatch
@@ -364,20 +364,28 @@ A session-ending cancel (`/cancel`, a second `Ctrl+C` inside the arming window, 
 **Keys** (the card is routed before the composer and before `Shift+Tab`, and ignores choosing keys until its exact frame
 has been acknowledged visible — the approval card's measured-frame acknowledgement, keyed on a **frame the store mints** when the card
 opens, moves to its next question, or is resized or resumed from suspend — **and has been on screen for 250 ms**, so a held or
-auto-repeating key cannot answer a question the person has not had time to read; the stop keys always work and never wait):
+auto-repeating key cannot answer a question the person has not had time to read; the stop keys always work and never wait).
+On terminals without key event types, release Enter, the choice digit or `Ctrl+S` and
+wait two seconds before using the same key again. Each repeat extends the wait.
+A distinct key, an accepted paste or a reported fresh press breaks the sequence.
 
 | Key | On a question | In the text field | On the Review tab |
 | --- | --- | --- | --- |
-| `↑` / `↓` | move the highlight (no wrap; it starts on the first option, and nothing is pre-chosen) | `↑` returns to the list, keeping the text as a draft | — |
-| `←` / `→` (`Shift+Tab` / `Tab`) | previous / next question **without answering**; `→` from the last question opens Review; ignored when the call has one question | `←` / `→` move the cursor | `←` back to the last question |
+| `↑` / `↓` | move the highlight (no wrap; it starts on the first option, and nothing is pre-chosen) | `↑` returns to the list, keeping the text as a draft | page through answers |
+| `←` / `→` (`Shift+Tab` / `Tab`) | previous / next question **without answering**; `→` from the last question opens Review; on a single question, `Tab` focuses Skip | `←` / `→` move the cursor | `←` back to the last question. `Tab` focuses Skip |
 | `1`–`4` | single-select: choose that option and move on; multi-select: toggle it; a digit with no such option is ignored | typed as text | `1`–`n` jump to that question |
 | `Space` | multi-select: toggle the highlighted option; single-select and the `✎` row: ignored | typed as text | — |
-| **any other printable key** (letters, punctuation, a pasted or fast-typed chunk) | **starts the person's own answer**: the field opens on the `✎` row with that text, wherever the highlight was | typed as text | — |
+| **any other printable key** (letters, punctuation or a fast-typed chunk) | **starts the person's own answer**: the field opens on the `✎` row with that text, wherever the highlight was | typed as text | — |
 | `Enter` | single-select: choose the highlighted option and move on; multi-select: **confirm** the question (needs a tick or text; otherwise a hint) and move on; on the `✎` row: open the field — except in a multi-select question whose text is already saved, where it confirms | non-empty: **save** the text. Single-select: it is the answer, move on. Multi-select: it is **saved and counts, but the question stays open** (a note says so) — the person may keep picking, and the next `Enter` confirms. Empty: back to the list and **clear** any saved text and draft | all answered: **send**. Otherwise: go to the first unanswered question with a note — a hole is never sent |
 | `Backspace` | on the `✎` row with saved text: reopen the field to edit it | deletes | — |
 | `Ctrl+S` | **skip the whole call**; answers given so far are discarded | skip | skip |
 | `Esc` | **stop the turn** | **close the field** (the typed text discarded, the call still pending); a second `Esc` stops the turn | **stop the turn** |
 | `Ctrl+C` | **stop the turn** (and arm the interrupt keymap) | **stop the turn** | **stop the turn** |
+
+When Skip has focus, `Enter` skips the entire call. `Esc`, `Tab`, `←` or `↑`
+returns without skipping. Use this route if the terminal intercepts `Ctrl+S`.
+`Ctrl+Q` never answers a question. A bracketed paste inserts text only when
+the own-answer field is open.
 
 No bare letter is a command, so typing — including an `s` — never skips. A one-question call sends from the question itself (there is no
 Review tab); a call with several questions sends only from Review, so every answer can be seen and changed first.

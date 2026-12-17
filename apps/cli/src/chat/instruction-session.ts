@@ -111,7 +111,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   const named = new Set<string>();
   if (option.mode === 'off') context.fitInstructions(undefined, undefined);
 
-  function project(snapshot: InstructionSnapshot): void {
+  function project(snapshot: InstructionSnapshot, withdrawn?: InstructionSubject): void {
     context.skills?.setInventory(
       snapshot.skills,
       (item) => {
@@ -140,6 +140,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       },
       (source, body, skill) => loader.projectActiveIncludes(source, body, option, skill),
       projectedSnapshot !== snapshot,
+      withdrawn,
     );
     projectedSnapshot = snapshot;
     fit = context.fitInstructions(snapshot.budget, window, snapshot.root);
@@ -403,7 +404,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       if (result === 'saved' && snapshot !== undefined) project(snapshot);
       return result;
     },
-    withdraw: (source: InstructionSubject, reviewed?: readonly string[]): boolean => {
+    withdraw: (source: InstructionSubject, reviewed: readonly string[]): WithdrawalOutcome => {
       const belongs = (item: InstructionSubject) =>
         item.rootKey === source.rootKey && item.ledgerPath === source.ledgerPath;
       const active =
@@ -414,7 +415,14 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
           ) === true;
       if (signal.aborted || !loader.withdraw(source, option, active, reviewed)) return false;
       const next = loader.current();
-      if (next !== undefined) project(next);
+      try {
+        if (next !== undefined) project(next, source);
+      } catch {
+        // The ledger withdrawal was already verified. Never reuse an earlier
+        // projection if the active-context store could not settle the update.
+        fit = context.fitInstructions(undefined, window);
+        return 'refresh_failed';
+      }
       return true;
     },
     wasShed: (source: InstructionSource): boolean =>
@@ -425,6 +433,8 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
         ) ?? false,
   };
 }
+
+export type WithdrawalOutcome = boolean | 'refresh_failed';
 
 export type InstructionSession = ReturnType<typeof createInstructionSession>;
 

@@ -153,8 +153,10 @@ function instructionResultText(result: PublishInstructionInit | 'skipped'): stri
   switch (result) {
     case 'saved':
       return 'Created and approved AGENTS.md as advice. In chat, withdraw in /context with [t].';
-    case 'session_only':
-      return 'Created AGENTS.md. Approval was not saved. Your next chat may ask to read it.';
+    case 'full':
+      return 'Created AGENTS.md. The approval log is full. In chat, check /context.';
+    case 'unconfirmed':
+      return 'Created AGENTS.md. Approval unconfirmed. In chat, check /context.';
     case 'exists':
       return 'AGENTS.md already exists, so nothing was written to it.';
     case 'changed':

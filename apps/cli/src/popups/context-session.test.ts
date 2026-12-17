@@ -9,6 +9,11 @@ import { createChatRequestContext } from '../chat/request-context-port.js';
 import { resolveConfig } from '../config/resolve.js';
 import { checkInstructions } from '../instructions/doctor.js';
 import type { InstructionConsentDelegate } from '../instructions/loader.js';
+import {
+  InstructionLedger,
+  sourceConsentKey,
+  savedInstructionConsent,
+} from '../instructions/ledger.js';
 import { instructionsOptionFor } from '../instructions/options.js';
 import type { ClipboardWriter } from '../render/clipboard.js';
 import { ChatSkills } from '../skills/session.js';
@@ -252,6 +257,26 @@ describe('/context over the session’s real instruction and consent state', () 
     expect(app.publish).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a replacement approval if another chat changes it after the review opens', async () => {
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    await app.open();
+    const source = (await app.port.read()).rows[0]?.entry.source;
+    if (source?.kind !== 'source') throw new Error('Missing source');
+    rig.press('t');
+    expect(rig.step()).toBe(CONTEXT_STEP.withdraw);
+    rig.show();
+    const other = new InstructionLedger(home, now);
+    expect(other.withdraw(sourceConsentKey(source))).toBe('withdrawn');
+    expect(other.approve([source], 'sheet')).toBe('saved');
+    const ids = savedInstructionConsent(other.read(), source)?.withdrawableIds;
+    rig.clock.advance(2100);
+    rig.press('', { return: true });
+    await settleWork();
+    expect(savedInstructionConsent(other.read(), source)?.withdrawableIds).toEqual(ids);
+    expect(app.publish).not.toHaveBeenCalled();
+  });
+
   it('withdraws the exact live skill in both the active context and future uses', async () => {
     unlinkSync(file);
     const folder = join(cwd, '.agents', 'skills', 'release');
@@ -271,6 +296,7 @@ describe('/context over the session’s real instruction and consent state', () 
     const offer = skillWithdrawal(app.session, entry, app.publish);
     expect(offer?.source.path).toContain('release/SKILL.md');
     expect(offer?.withdraw()).toBe(true);
+    expect(app.actor.claimChanged()).toEqual([]);
     expect(app.session.activeSources()).toEqual([]);
     expect((await app.port.read()).managed).toMatchObject([
       { status: 'not approved', mayWithdraw: false },
@@ -279,6 +305,38 @@ describe('/context over the session’s real instruction and consent state', () 
     const next = start(reportRig(), () => Promise.resolve('skip'), true);
     await next.session.ready();
     expect(next.actor?.stageSkill('release', true)).not.toBe('active');
+  });
+
+  it('reports a confirmed withdrawal even if saving the active context fails', async () => {
+    unlinkSync(file);
+    const folder = join(cwd, '.agents', 'skills', 'release');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      '---\nname: release\ndescription: Review the release.\n---\nUse the fixtures.',
+    );
+    const app = start(reportRig(), () => Promise.resolve('approve'), true);
+    await app.session.ready();
+    if (!app.actor) throw new Error('Missing skill actor');
+    app.actor.prepareTurn();
+    expect(app.actor.stageSkill('release', true)).toBe('active');
+    app.actor.commitIdle(0);
+    const entry = app.actor.inventory?.skills[0];
+    if (!entry) throw new Error('Missing release');
+    app.actor.bindStore({
+      load: () => [],
+      commitIdle: () => {
+        throw new Error('Fixture store unavailable');
+      },
+    });
+    const offer = skillWithdrawal(app.session, entry, app.publish);
+    expect(offer?.withdraw()).toBe('refresh_failed');
+    expect(app.session.activeSources()).toEqual([]);
+    expect(new InstructionLedger(home).read()).toMatchObject({
+      kind: 'ready',
+      state: { withdrawableCount: 0 },
+    });
+    expect(app.publish).not.toHaveBeenCalled();
   });
 
   it('lets the user withdraw an active skill after its file is removed and copies only its status', async () => {

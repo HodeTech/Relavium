@@ -16,6 +16,8 @@ import {
   managedContextControls,
   managedContextDetails,
   withdrawInstructionLine,
+  withdrawalNotice,
+  withdrawalRefused,
 } from './context-popup.js';
 import type { ContextPort, ContextReading, ContextRow, ManagedContextRow } from './context-port.js';
 import type { PopupListRow } from './frame-model.js';
@@ -33,7 +35,7 @@ export function openContextPopup(
   let read: ContextReading | undefined;
   let detailed: ContextRow | undefined;
   let managed: ManagedContextRow | undefined;
-  let armed: InstructionSubject | undefined;
+  let armed: { source: InstructionSubject; ids: readonly string[] } | undefined;
   let loading = false;
   const find = (row: PopupListRow | undefined): ContextRow | undefined =>
     row === undefined ? undefined : read?.rows[Number(row.id)];
@@ -143,8 +145,8 @@ export function openContextPopup(
       }
       const active = step === CONTEXT_STEP.detail ? managed : findManaged(row);
       if (key === 't' && active?.mayWithdraw === true) {
-        armed = active.source;
-        context.setContent(CONTEXT_STEP.withdraw, withdrawInstructionLine(armed));
+        armed = { source: active.source, ids: active.withdrawalIds ?? [] };
+        context.setContent(CONTEXT_STEP.withdraw, withdrawInstructionLine(armed.source));
         context.goToStep(CONTEXT_STEP.withdraw);
         return;
       }
@@ -152,7 +154,7 @@ export function openContextPopup(
       const source = selected?.entry.source;
       if (source?.kind !== 'source') return;
       if (key === 't' && selected?.mayWithdraw === true) {
-        armed = source;
+        armed = { source, ids: selected.withdrawalIds ?? [] };
         context.setContent(CONTEXT_STEP.withdraw, withdrawInstructionLine(source));
         context.goToStep(CONTEXT_STEP.withdraw);
       }
@@ -196,19 +198,17 @@ export function openContextPopup(
       }
     },
     chord: (context) => {
-      const source = armed;
+      const review = armed;
       armed = undefined;
-      if (source === undefined || turnInFlight()) return;
-      const confirmed = contextPort.withdraw(source);
+      if (review === undefined || turnInFlight()) return;
+      const confirmed = contextPort.withdraw(review.source, review.ids);
       context.goToStep(CONTEXT_STEP.list);
       refresh(context, undefined, false);
-      context.notify(
-        confirmed ? 'Instruction approval withdrawn.' : 'Withdrawal could not be verified.',
-      );
+      context.notify(withdrawalNotice(confirmed));
     },
-    chordRefused: (context) => {
+    chordRefused: (context, reason) => {
       armed = undefined;
-      context.notify('Instruction approval remains in place.');
+      context.notify(withdrawalRefused(reason));
     },
     stepChanged: (_context, from) => {
       if (from === CONTEXT_STEP.withdraw) armed = undefined;

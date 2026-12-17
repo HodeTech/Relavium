@@ -83,7 +83,7 @@ export const APPROVAL_LOCKOUT_MS = 2000;
 /**
  * The wider grant is a TWO-step answer, and the second step is a DIFFERENT key: the first `Ctrl+G` (this tool, command or verify kind for the
  * session) asks, and only ENTER — no other key between, and pressed
- * at least {@link APPROVAL_CONFIRM_MIN_MS} and at most {@link APPROVAL_CONFIRM_MAX_MS} after the chord — grants. A second press of
+ * at least {@link APPROVAL_CONFIRM_MIN_MS} after the scope is shown and at most {@link APPROVAL_CONFIRM_MAX_MS} after the chord — grants. A second press of
  * the same chord can never be the confirmation: the same key twice is what a held key and its auto-repeat produce, whatever the
  * gap between them (PR #99 security sitting H1, when the grant was still a bare `a`, measured a gap-based second `a` granting at
  * 350 ms per key, and a held `a` granting at its first auto-repeat for initial delays of 375 ms to 1 s; the chord keeps that rule,

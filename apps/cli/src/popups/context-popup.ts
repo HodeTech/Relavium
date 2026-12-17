@@ -1,6 +1,9 @@
+import type { WithdrawalOutcome } from '../chat/instruction-session.js';
+import type { ChordRefusal } from './popup-host.js';
 import { UNDO_SCOPE } from '../undo/session.js';
 import { INSTRUCTION_SKIP_LABEL, type InstructionSubject } from '../instructions/discover.js';
 import type { InstructionConsentRequest } from '../instructions/loader.js';
+import { keyToken } from '../render/tui/legend.js';
 import { formatTokensCompact } from '../render/notation.js';
 import {
   instructionApprovalDisclosure,
@@ -393,6 +396,17 @@ export function contextApprovalSpec(
   };
 }
 
+export function withdrawalNotice(outcome: WithdrawalOutcome): string {
+  if (outcome === 'refresh_failed') return 'Withdrawn. Refresh failed. Reload in /context.';
+  return outcome ? 'Instruction approval withdrawn.' : 'Withdrawal unverified. Check /context.';
+}
+
+export function withdrawalRefused(reason: ChordRefusal): string {
+  return reason === 'typed'
+    ? 'Kept. Press an arrow, then ' + keyToken('t') + ' to retry.'
+    : 'Kept. Press ' + keyToken('t') + ', wait, then ' + keyToken('Enter') + '.';
+}
+
 export function withdrawInstructionLine(source: InstructionSubject): PopupContent {
   const width = popupInnerWidth(POPUP_FLOOR.columns, 'standard');
   return {
@@ -400,7 +414,7 @@ export function withdrawInstructionLine(source: InstructionSubject): PopupConten
     lines: [
       instructionDisplayPath(source.path),
       source.layer === 'global' && source.includedFrom === undefined
-        ? 'Future headless runs will ask for a fresh approval. Interactive chats still use your global instructions.'
+        ? 'Headless runs skip this file without approval or explicit trust. Interactive chats still use it.'
         : 'This chat will drop the file before its next turn. A new load will ask for approval.',
     ].flatMap((line) => wrapPopupText(line, width)),
   };

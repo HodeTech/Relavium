@@ -132,7 +132,13 @@ function hasProjectInstructions(root: WorkRoot): boolean {
   );
 }
 
-export type PublishInstructionInit = 'saved' | 'session_only' | 'exists' | 'changed' | 'failed';
+export type PublishInstructionInit =
+  | 'saved'
+  | 'full'
+  | 'unconfirmed'
+  | 'exists'
+  | 'changed'
+  | 'failed';
 
 export interface PreparedInstructionInit {
   readonly content: string;
@@ -205,9 +211,9 @@ export function prepareInstructionInit(
       } catch {
         return 'changed';
       }
-      return new InstructionLedger(home, now).approve([captured], 'init') === 'saved'
-        ? 'saved'
-        : 'session_only';
+      const approval = new InstructionLedger(home, now).approve([captured], 'init');
+      // Only capacity refusal is known to precede appending this record.
+      return approval === 'saved' || approval === 'full' ? approval : 'unconfirmed';
     },
   };
 }

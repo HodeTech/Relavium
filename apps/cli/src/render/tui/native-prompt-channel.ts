@@ -1,4 +1,5 @@
 import type { Key } from 'ink';
+import { fieldFits } from './field-line.js';
 import { fieldEdit, insertField, maskedField } from './single-line-editor.js';
 import type { PopupOrigin } from '../../popups/frame-model.js';
 import type { Schedule } from '../../popups/notifications.js';
@@ -14,11 +15,12 @@ import {
   type ChordStamp,
 } from './chord-guard.js';
 import { createHeldOpener, type HeldOpener } from './held-opener.js';
-import { exitKey, legend, type LegendExit, type LegendItem } from './legend.js';
+import { exitKey, keyToken, legend, type LegendExit, type LegendItem } from './legend.js';
 import {
   cancelsPrompt,
   ignoredFieldChord,
   createChordCardGuard,
+  createFieldCancel,
   createGuardedSelect,
   createOpeningAdmission,
   firstBoundary,
@@ -45,6 +47,13 @@ export const NATIVE_PROMPT_BACK = Symbol('native prompt stepped back');
  * the prompt with {@link NATIVE_PROMPT_BACK} and leaves the flow open; `Ctrl+C` still leaves the flow entirely in both modes.
  */
 export type NativePromptEscape = 'cancel' | 'back';
+
+/** In-memory draft passed to the owner of an ordinary field on a deliberate
+ * step back. A refused paste stays refused until the person edits again. */
+export interface OrdinaryDraft {
+  readonly value: string;
+  readonly needsEdit: boolean;
+}
 
 /**
  * What the keys that leave a native card say they do ([ADR-0145](../../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §2),
@@ -318,6 +327,7 @@ export interface NativePromptFlow {
     message: string;
     options: readonly NativePromptOption[];
     initialValue?: string;
+    onBack?: (draft: OrdinaryDraft) => void;
     escape?: NativePromptEscape;
     /** Rows of body above the options (a Done step's lines); each sanitized. Absent ⇒ none. */
     details?: readonly string[];
@@ -333,6 +343,8 @@ export interface NativePromptFlow {
     message: string;
     /** Ordinary form text only. A password always starts empty. */
     initialValue?: string | undefined;
+    needsEdit?: boolean;
+    onBack?: (draft: OrdinaryDraft) => void;
     validate?: (value: string) => string | undefined;
     escape?: NativePromptEscape;
   }) => Promise<string | symbol>;
@@ -513,28 +525,17 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
    */
   let heldOpener: HeldOpener = createHeldOpener(undefined);
   let snapshot = initial;
-  // Ink emits ESC + a text suffix as a Meta keystroke followed by
-  // ordinary text in the same dispatch. Keep only the field identity
-  // for that dispatch, never any part of the suffix.
-  let metaField: NativePromptSnapshot | undefined;
+  const fieldCancel = createFieldCancel();
   const coalescedCancel = (input?: string, key?: Key): boolean => {
-    const preceding = metaField;
-    metaField = undefined;
-    if (!input || !key) return false;
-    if (key.meta && ignoredFieldChord(snapshot, input, key)) {
-      metaField = snapshot;
-      queueMicrotask(() => {
-        metaField = undefined;
-      });
-    } else if (preceding === snapshot && !key.meta && !key.ctrl && !key.return && !key.escape) {
-      cancel();
-      return true;
-    }
-    return false;
+    const field = snapshot.kind === 'text' || snapshot.kind === 'password' ? snapshot : undefined;
+    if (!fieldCancel(field, input, key)) return false;
+    cancel();
+    return true;
   };
   let secret = '';
   let cursor = 0;
   let invalid = false;
+  let saveDraft: ((draft: OrdinaryDraft) => void) | undefined;
   let abort: AbortController | undefined;
   let settle: ((answer: string | symbol) => void) | undefined;
   let validate: ((value: string) => string | undefined) | undefined;
@@ -592,6 +593,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     cursor = 0;
     fieldLimit = NATIVE_PROMPT_INPUT_LIMIT;
     validate = undefined;
+    saveDraft = undefined;
     invalid = false;
   };
   const finish = (answer: string | symbol): void => {
@@ -652,8 +654,16 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       backHeldUntil = at + STEP_BACK_HOLD_MS;
       return;
     }
-    if (settle !== undefined) finish(NATIVE_PROMPT_BACK);
-    else stepBackOutOfWait(at);
+    if (settle === undefined) {
+      stepBackOutOfWait(at);
+      return;
+    }
+    if (snapshot.kind === 'text') saveDraft?.({ value: secret, needsEdit: invalid });
+    if (snapshot.kind === 'select') {
+      const option = snapshot.options[snapshot.selected];
+      if (option) saveDraft?.({ value: option.value, needsEdit: false });
+    }
+    finish(NATIVE_PROMPT_BACK);
   };
   /** A lone `Esc` on a wait that steps back ({@link NativeBusyOptions}): its step back, once; a later one while it lasts is dropped. */
   const stepBackOutOfWait = (at: number): void => {
@@ -671,6 +681,8 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     check?: (value: string) => string | undefined,
     extras?: {
       readonly escape?: NativePromptEscape;
+      readonly onBack?: ((draft: OrdinaryDraft) => void) | undefined;
+      readonly needsEdit?: boolean | undefined;
       readonly details?: readonly string[];
       readonly final?: NativeFinalTone;
     },
@@ -684,8 +696,14 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     chordCard.open(kind === 'chord');
     guarded.open(kind === 'select' && options.some((option) => option.guarded === true));
     validate = check;
+    saveDraft = extras?.onBack;
+    invalid = kind === 'text' && extras?.needsEdit === true;
     if (kind === 'text' && initialValue !== undefined) {
-      if (initialValue.length > fieldLimit || fieldRefuses(initialValue))
+      if (
+        initialValue.length > fieldLimit ||
+        fieldRefuses(initialValue) ||
+        !fieldFits(initialValue)
+      )
         throw new Error('The previous field value cannot be restored.');
       secret = initialValue;
       cursor = initialValue.length;
@@ -711,7 +729,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       selected,
       display: kind === 'text' ? secret : '',
       fieldCursor: cursor,
-      error: '',
+      error: invalid ? 'Previous edit refused. Press ' + keyToken('Backspace') + ' to edit.' : '',
       escape: extras?.escape ?? 'cancel',
       details: extras?.details === undefined ? NO_DETAILS : extras.details.map(sanitizeInline),
       ...(extras?.final === undefined ? {} : { final: extras.final }),
@@ -744,6 +762,15 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     const verdict = heldOpener.observe(input, key, at);
     if (verdict === 'retract') takeBackOpenerCharacter(character);
     return verdict !== 'type';
+  };
+  const tooWide = (value: string): boolean => {
+    if (snapshot.kind !== 'text' || fieldFits(value)) return false;
+    invalid = true;
+    publish({
+      ...snapshot,
+      error: 'Character too wide. Press ' + keyToken('Backspace') + ' to edit.',
+    });
+    return true;
   };
   const append = (text: string): void => {
     if (snapshot.kind === 'picker') {
@@ -785,6 +812,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       return;
     }
     const next = insertField({ text: secret, cursor }, text);
+    if (tooWide(next.text)) return;
     secret = next.text;
     cursor = next.cursor;
     publish({ ...snapshot, ...shownField(), error: '' });
@@ -895,6 +923,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     const next = fieldEdit({ text: secret, cursor }, key);
     if (next) {
       const correcting = key.backspace || key.delete;
+      if (correcting && tooWide(next.text)) return;
       if (!correcting && next.cursor === cursor) return;
       cursor = next.cursor;
       secret = next.text;
@@ -1193,6 +1222,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     },
     select: (options) =>
       prompt('select', options.message, options.options, options.initialValue, undefined, {
+        onBack: options.onBack,
         escape: options.escape ?? 'cancel',
         ...(options.details === undefined ? {} : { details: options.details }),
         ...(options.final === undefined ? {} : { final: options.final }),
@@ -1213,6 +1243,8 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     },
     text: (options) =>
       prompt('text', options.message, [], options.initialValue, options.validate, {
+        onBack: options.onBack,
+        needsEdit: options.needsEdit,
         escape: options.escape ?? 'cancel',
       }),
     password: (options) => {

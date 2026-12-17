@@ -326,6 +326,71 @@ it('returns from a plain inspection without entering its keystrokes into chat', 
   expect(f.onSubmit).not.toHaveBeenCalled();
 });
 
+it('requires a full review when a short file has more reasons than fit or a new target', () => {
+  const size = { cols: 80, rows: 24 };
+  const body = 'Use https://example.org/guide for the fixture.';
+  const item: InstructionQuestion = {
+    ...question(body),
+    verdict: {
+      kind: 'needs_consent',
+      reasons: ['url', 'command', 'drift', 'growth'],
+      diff: diffInstructionLines('Prior text.', body, 20),
+      newTargets: ['https://example.org/guide'],
+    },
+  };
+  const command: InstructionQuestion = {
+    ...question('Run the fixture.'),
+    verdict: {
+      kind: 'needs_consent',
+      reasons: ['command'],
+      diff: diffInstructionLines('Prior text.', 'Run the fixture.', 20),
+    },
+  };
+  const more = question('More.', 'guide.md');
+  for (const questions of [[item], [item, more], [command, more]]) {
+    const card = openInstructionCard(
+      prepareInstructionCard({ purpose: 'load', questions, ledgerUnreadable: false }),
+    );
+    const sheet = projectInstructionCard(card, size, false);
+    expect(sheet.rows).toContain('Review details before approving.');
+    expect(sheet.keys.join(' ')).not.toContain('Ctrl+Y');
+    expect(sheet.required).toContain('0/0');
+    const page = projectInstructionCard({ ...card, screen: 'disclosure' }, size, false);
+    expect(page.rows.join(' ')).toContain('new command');
+    if (questions[0] === item)
+      expect(page.rows.join(' ')).toContain('New address: https://example.org/guide');
+    expect(
+      projectInstructionCard(
+        { ...card, inspected: new Set(sheet.required) },
+        size,
+        false,
+      ).keys.join(' '),
+    ).toContain('Ctrl+Y');
+  }
+});
+
+it('distinguishes a scheduled renewal from a content change and counts existing guidance separately', () => {
+  const card = openInstructionCard(
+    prepareInstructionCard({
+      purpose: 'load',
+      ledgerUnreadable: false,
+      available: { owned: 1, approved: 2 },
+      questions: [
+        {
+          ...question('Read the fixture.'),
+          verdict: { kind: 'needs_consent', reasons: ['age'], approvedAt: '2026-11-30T09:00:00Z' },
+        },
+      ],
+    }),
+  );
+  const sheet = projectInstructionCard(card, { cols: 80, rows: 24 }, false);
+  expect(sheet.rows.join(' ')).toContain('1 global by ownership');
+  expect(sheet.rows.join(' ')).toContain('2 already approved');
+  expect(sheet.rows.join(' ')).toContain('1 pending');
+  expect(sheet.rows.join(' ')).not.toContain('File changed');
+  expect(sheet.keys.join(' ')).toContain('Renew approval');
+});
+
 it('names each layer and reserves the review requirement on a full mixed sheet', () => {
   const layers = ['global', 'extra', 'project', 'local', 'nested', 'skill'] as const;
   const fixture = question('safe\u200btext');

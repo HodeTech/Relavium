@@ -1662,7 +1662,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             flush={() => app.waitUntilRenderFlush()}
             columns={size.cols}
             rows={size.rows}
-            nowMs={props.nowMs()}
+            nowMs={props.nowMs}
             color={color}
             waitClock={waitClockForm(props.alternateScreen)}
           />
@@ -1777,7 +1777,7 @@ function GateCardScreenView(
     flush: () => Promise<void>;
     columns: number;
     rows: number;
-    nowMs: number;
+    nowMs: () => number;
     color: boolean;
     /** The sheet's wait clock: ticking in the alternate screen, static inline (ADR-0147 §2). */
     waitClock: WaitClockForm;
@@ -1798,12 +1798,12 @@ function GateCardScreenView(
       snapshot={snapshot}
       columns={props.columns}
       rows={props.rows}
-      nowMs={props.nowMs}
+      nowMs={props.nowMs()}
       clock={clock}
       locked={locked}
       color={props.color}
       onFrame={(node) => {
-        props.frame.commit(snapshot, node, props.flush);
+        props.frame.commit(snapshot, node, props.flush, locked);
       }}
     />
   );

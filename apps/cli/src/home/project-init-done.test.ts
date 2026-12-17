@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import type { Key } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { PublishInstructionInit } from '../instructions/init.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
 import {
   INIT_CREATED,
@@ -55,7 +56,7 @@ afterEach(() => {
 });
 
 /** `/init` run to its Done step in a fresh folder; the step as the channel published it. */
-async function doneStepOfInit() {
+async function doneStepOfInit(instructions?: PublishInstructionInit) {
   let clock = SHOWN_AT;
   const channel = createNativePromptChannel({ now: () => clock });
   channel.ui.bindVisibility(() => true);
@@ -71,6 +72,9 @@ async function doneStepOfInit() {
     ui: channel.ui,
     flushVisible: () => Promise.resolve(),
     assertAdmitting: () => {},
+    ...(instructions === undefined
+      ? {}
+      : { prepareInstructions: () => ({ content: '# Fixture\n', publish: () => instructions }) }),
   });
   await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('chord'), {
     timeout: WAIT_MS,
@@ -79,6 +83,12 @@ async function doneStepOfInit() {
   channel.ui.shown(channel.ui.getSnapshot());
   clock += PAST_THE_GUARDS_MS;
   channel.ui.input('y', CTRL);
+  if (instructions !== undefined) {
+    await vi.waitFor(() => expect(channel.ui.getSnapshot().message).toBe('Create AGENTS.md?'));
+    channel.ui.shown(channel.ui.getSnapshot());
+    clock += PAST_THE_GUARDS_MS;
+    channel.ui.input('y', CTRL);
+  }
   await vi.waitFor(() => expect(channel.ui.getSnapshot().final).toBeDefined(), {
     timeout: WAIT_MS,
     interval: 2,
@@ -108,6 +118,22 @@ describe('the last step of /init says each directory once', () => {
       'the target is no option hint either',
     ).toEqual([undefined]);
   });
+
+  it.each(['saved', 'full', 'unconfirmed'] as const)(
+    'discloses a %s instruction approval',
+    async (outcome) => {
+      const { step } = await doneStepOfInit(outcome);
+      const text = step.details.join(' ');
+      if (outcome === 'saved') {
+        expect(text).toContain('Created and approved AGENTS.md');
+        expect(text).toContain('/context with [t]');
+      } else {
+        expect(text).not.toContain('Created and approved');
+        expect(text).toContain(outcome === 'full' ? 'log is full' : 'Approval unconfirmed');
+        expect(text).toContain('In chat, check /context.');
+      }
+    },
+  );
 
   it('lists what was created, then what was not written and what to type next', async () => {
     const { step } = await doneStepOfInit();

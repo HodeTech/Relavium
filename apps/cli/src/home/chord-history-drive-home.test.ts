@@ -244,6 +244,9 @@ describe('driveHome shares one chord history between the prompt channel and the 
       return screen?.kind === 'gate-card' && screen.card.getSnapshot().phase === 'open';
     }, 'the card open on its second gate');
     h.showCard();
+    const current = h.props.controller.getSnapshot().screen;
+    if (current?.kind !== 'gate-card') throw new Error('Expected a second gate');
+    expect(current.card.getSnapshot().gates.map((gate) => gate.gateId)).toEqual(['g2']);
 
     // t = 4000 ms: the answer's two seconds are over (2000 -> 4000) and so are the card's own, but the typed key is 1.4 s old.
     vi.advanceTimersByTime(1_400);

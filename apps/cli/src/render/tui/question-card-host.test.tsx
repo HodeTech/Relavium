@@ -490,7 +490,12 @@ describe.each(['chat', 'home'] as const)(
       expect(f.store.getSnapshot().question).toBeDefined();
       await vi.waitFor(() => expect(f.lastFrameWith('Saved.') ?? '').toContain('[x] e note'));
       await settle();
-      f.input.push('\r'); // the second Enter confirms the question
+      f.input.push('\r'); // a repeat after settling still belongs to Save
+      await vi.waitFor(() =>
+        expect(f.text()).toContain('Release the key. Wait 2 seconds, then press again.'),
+      );
+      expect(f.store.getSnapshot().question).toBeDefined();
+      f.input.push('\x1b[13;1:1u'); // a reported fresh Enter confirms the question
       expect(await answer).toEqual({
         kind: 'answered',
         answers: [{ selected: ['two'], other: 'note' }],

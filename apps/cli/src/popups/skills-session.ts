@@ -11,7 +11,12 @@ import {
   type SkillImportReview,
 } from '../skills/import-candidates.js';
 import type { SkillsInventory } from '../skills/inventory.js';
-import { contextApprovalSpec, withdrawInstructionLine } from './context-popup.js';
+import {
+  contextApprovalSpec,
+  withdrawInstructionLine,
+  withdrawalNotice,
+  withdrawalRefused,
+} from './context-popup.js';
 import { copyReport } from './popup-copy.js';
 import type { PopupListRow, PopupRowControl } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -686,16 +691,15 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         }
         const confirmed = offer.withdraw();
         context.goToStep(LIST);
+        context.notify(withdrawalNotice(confirmed));
         work(context, async () => {
           inventory = await skills.read();
           if (context.signal.aborted) return;
           render(context);
-          context.notify(
-            confirmed
-              ? 'Instruction approval withdrawn.'
-              : 'Withdrawal could not be verified. Check /context.',
-          );
         });
+      },
+      chordRefused: (context, reason) => {
+        if (context.stepIndex() === DETAIL && withdrawal) context.notify(withdrawalRefused(reason));
       },
       stepChanged: (context, from, to) => {
         if (from === IMPORT_REVIEW) {

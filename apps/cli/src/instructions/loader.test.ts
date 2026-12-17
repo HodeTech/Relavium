@@ -227,6 +227,24 @@ describe('instruction build and reload decisions', () => {
     expect(existsSync(state)).toBe(false);
   });
 
+  it('keeps owned and already approved sources separate from the consent group', async () => {
+    mkdirSync(state, { mode: 0o700 });
+    writeFileSync(join(state, 'AGENTS.md'), 'Global advice.\n');
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const option = instructionsOptionFor(CONFIG, {}, ask);
+    await loader().load(option, signal);
+    expect(ask).not.toHaveBeenCalled();
+    writeFileSync(file, 'Use this fixture.\n');
+    await loader().load(option, signal);
+    writeFileSync(join(project, 'AGENTS.local.md'), 'More guidance.\n');
+    ask.mockResolvedValue('skip');
+    const snapshot = await loader().load(option, signal);
+    const request = ask.mock.lastCall?.[0];
+    expect(request?.available).toEqual({ owned: 1, approved: 1 });
+    expect(request?.questions.map((q) => q.source.path)).toEqual(['AGENTS.local.md']);
+    expect(snapshot.entries.filter((entry) => entry.status === 'loaded')).toHaveLength(2);
+  });
+
   it('removes a withdrawn project file immediately and still loads a withdrawn global file interactively', async () => {
     const global = join(state, 'AGENTS.md');
     writeFileSync(file, 'Read the test guide.\n');

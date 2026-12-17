@@ -1,6 +1,21 @@
+import { POPUP_FLOOR, popupInnerWidth } from '../../popups/geometry.js';
 import { sanitizeInline } from '../sanitize.js';
 import type { SheetLine } from './sheet-frame.js';
 import { displayWidth, measuredClusters } from './viewport.js';
+
+const prefix = '> ';
+// The longest position for a 4,096-unit value, with a continuation on each side.
+const maxCell =
+  popupInnerWidth(POPUP_FLOOR.columns, 'standard') - prefix.length - '……  4097/4097'.length;
+
+/** Admission for ordinary text only. A single indivisible grapheme can
+ * exceed even a whole terminal row. Test the resulting edit because a
+ * joiner can connect text on either side. Never measure a password. */
+export function fieldFits(text: string): boolean {
+  if (!/[^\x20-\x7e]/u.test(text)) return true;
+  for (const part of measuredClusters(text)) if (part.width > maxCell) return false;
+  return true;
+}
 
 /** One visible line around a grapheme caret. Masked fields supply only
  * the bounded display and its relative cursor. The masked buffer never
@@ -19,13 +34,19 @@ export function fieldLine(
   const found = parts.findIndex((part) => part.index >= cursor);
   const at = found < 0 ? parts.length : found;
   const cell = parts[at];
-  const caret = cell?.width ? cell.segment : ' ';
-  const prefix = '> ';
+  // Below the supported size keep the cell bounded even if the host
+  // asks for a projection during a resize.
+  if (width < prefix.length + 3) return { kind: 'row', text: width > 0 ? '?' : '' };
   const available = width - prefix.length;
   const position =
     field.kind === 'text' && available > 22 && displayWidth(text) + 1 > available
       ? '  ' + String(at + 1) + '/' + String(parts.length + 1)
       : '';
+  const caret = cell?.width
+    ? cell.width > available - position.length - 2
+      ? '?'
+      : cell.segment
+    : ' ';
   let room = available - position.length - displayWidth(caret);
   let start = at,
     end = at + 1;

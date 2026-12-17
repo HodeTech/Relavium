@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { RunGates } from '../../home/run-gates.js';
 import type { HostedLaunch, HostedLegEnd, RunHostSnapshot } from '../../home/run-host.js';
-import { flush, settleFrames, withoutStyles } from './harness-util.js';
+import { bracketed, flush, settleFrames, withoutStyles } from './harness-util.js';
 import { RootApp } from './home-app.js';
 import type { ParkedRunRow } from './home-attention.js';
 import {
@@ -114,12 +114,15 @@ const STARTED: HostedLaunch = {
 };
 
 interface Options {
+  readonly alternateScreen?: boolean;
   readonly rows?: readonly ParkedRunRow[];
   /** What the log says when the card opens: `undefined` is a run that is not parked here. */
   readonly run?: RunGates | undefined;
   readonly guard?: ApprovalGuard;
   /** The controller's monotonic clock, which the card's guard runs on (default the real one): a test of a dwell moves it by hand. */
   readonly now?: () => number;
+  readonly wallClock?: () => number;
+  readonly read?: HomeGateCardsPort['read'];
   readonly host?: RunHostSnapshot;
   readonly size?: { cols: number; rows: number };
   readonly snapshot?: HomeSnapshot;
@@ -133,7 +136,7 @@ function mount(options: Options = {}) {
   const list = vi.fn((): readonly ParkedRunRow[] => rows);
   const gateCards: HomeGateCardsPort = {
     list,
-    read: (runId) => (runId === RUN ? run : undefined),
+    read: options.read ?? ((runId) => (runId === RUN ? run : undefined)),
     resume,
     guard: options.guard ?? OFF,
   };
@@ -148,6 +151,7 @@ function mount(options: Options = {}) {
       close: () => Promise.resolve(),
     },
     gateCards,
+    ...(options.wallClock ? { epochNow: options.wallClock } : {}),
     ...(options.now === undefined ? {} : { now: options.now }),
     schedule: () => () => {},
     onExit: vi.fn(),
@@ -171,7 +175,8 @@ function mount(options: Options = {}) {
   const harness = render(
     <RootApp
       controller={controller}
-      nowMs={() => 0}
+      alternateScreen={options.alternateScreen ?? false}
+      nowMs={options.wallClock ?? (() => 0)}
       color={false}
       getSize={() => size}
       subscribeResize={() => () => {}}
@@ -877,6 +882,44 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
     expect(m.resume).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])(
+    'keeps Meta separate from coalesced Escape in a gate field, alternate=%s',
+    async (alternateScreen) => {
+      const m = mount({
+        alternateScreen,
+        size: { cols: 80, rows: 24 },
+        rows: [{ runId: RUN, kind: 'input', gates: 1 }],
+        run: {
+          ...APPROVAL_RUN,
+          gates: [
+            {
+              runId: RUN,
+              gateId: 'region',
+              nodeId: 'ask',
+              gateType: 'input',
+              message: 'Which region?',
+              accepts: ['input_provided', 'rejected'],
+            },
+          ],
+        },
+      });
+      await openCard(m);
+      await eventually(m.cardPainted, 'gate prompt');
+      m.harness.stdin.write(ENTER);
+      await eventually(() => m.frame().includes('Type a value') && m.cardPainted(), 'input field');
+      m.harness.stdin.write('\x1bs');
+      await settleFrames();
+      expect(m.frame()).toContain('Type a value');
+      m.harness.stdin.write(bracketed('east'));
+      await eventually(() => m.frame().includes('east') && m.cardPainted(), 'ordinary paste');
+      m.harness.stdin.write('\x1bsuffix');
+      await settleFrames();
+      expect(m.controller.getSnapshot().screen).toBeUndefined();
+      expect(m.controller.getSnapshot().input.text).toBe('');
+      expect(m.resume).not.toHaveBeenCalled();
+    },
+  );
+
   it('answers an input gate only through the measured raw-text field at the terminal floor', async () => {
     const m = mount({
       size: { cols: 80, rows: 24 },
@@ -990,5 +1033,120 @@ describe('what an Attention row says of the run it names', () => {
     });
     await toWorkPagePrompt(m);
     expect(m.frame()).toContain('|| deploy · approval · expired · run-0001');
+  });
+});
+
+describe('reading a fresh input gate frame', () => {
+  const run: RunGates = {
+    ...APPROVAL_RUN,
+    parkedSince: new Date(1).toISOString(),
+    gates: [
+      {
+        gateType: 'input',
+        accepts: ['input_provided', 'rejected'],
+        gateId: 'destination',
+        runId: RUN,
+        nodeId: 'choose',
+        message: 'Choose a region',
+        expiresAt: new Date(1000).toISOString(),
+        timeoutAction: 'reject',
+      },
+    ],
+  };
+  async function fill(m: Mounted) {
+    await openCard(m);
+    await eventually(m.cardPainted);
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.frame().includes('Type a value') && m.cardPainted());
+    m.controller.handlePaste('west');
+    await eventually(() => m.frame().includes('west') && m.cardPainted());
+  }
+  it.each([false, true])(
+    'retires expired text and reopens with the expired deadline, alternate=%s',
+    async (alternateScreen) => {
+      let wall = 100;
+      const m = mount({
+        alternateScreen,
+        run,
+        wallClock: () => wall,
+        size: { cols: 80, rows: 24 },
+      });
+      await fill(m);
+      wall = 1000;
+      m.harness.stdin.write(ENTER);
+      await eventually(() => m.frame().includes('Deadline passed') && m.cardPainted());
+      expect(m.frame()).not.toContain('west');
+      expect(m.frame()).toContain('Deadline expired');
+      m.harness.stdin.write(ENTER);
+      await eventually(() => m.frame().includes('Type a value'));
+      expect(m.frame()).toContain('Deadline expired');
+      expect(m.resume).not.toHaveBeenCalled();
+    },
+  );
+  it('does not accept Enter while the unlocked legend has not been painted', async () => {
+    let now = 100;
+    const m = mount({
+      run,
+      wallClock: () => 0,
+      guard: { ...OFF, typeaheadMs: 1500 },
+      now: () => now,
+    });
+    await fill(m);
+    expect(m.frame()).toContain('send value (wait)');
+    now += 1501;
+    m.harness.stdin.write(ENTER);
+    await settleFrames();
+    expect(m.resume).not.toHaveBeenCalled();
+  });
+  it('treats a missing park as unverified, without offering the old field', async () => {
+    let current: RunGates | undefined = run;
+    const m = mount({
+      read: () => current,
+      wallClock: () => 0,
+      reply: { kind: 'started', leg: 'resume', runId: RUN, ended: Promise.resolve(PAUSED_END) },
+    });
+    await fill(m);
+    current = undefined;
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.frame().includes('unverified'));
+    expect(m.frame()).not.toMatch(/Run paused|already decided|west/u);
+    expect(m.frame()).toContain('/workflows');
+    expect(m.resume).toHaveBeenCalledOnce();
+  });
+  it('does not restore a card closed while its next park is being read', async () => {
+    let read = (): RunGates => run;
+    const m = mount({
+      read: () => read(),
+      wallClock: () => 0,
+      reply: { kind: 'started', leg: 'resume', runId: RUN, ended: Promise.resolve(PAUSED_END) },
+    });
+    await fill(m);
+    read = () => {
+      m.controller.handleKey('', { escape: true });
+      return { ...APPROVAL_RUN, parkedSince: new Date(2000).toISOString() };
+    };
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.resume.mock.calls.length > 0);
+    await settleFrames();
+    expect(m.controller.getSnapshot().screen).toBeUndefined();
+    expect(m.resume).toHaveBeenCalledOnce();
+  });
+  it('uses the new park and question without carrying over the answer', async () => {
+    let current = run;
+    const m = mount({
+      read: () => current,
+      wallClock: () => 0,
+      reply: { kind: 'started', leg: 'resume', runId: RUN, ended: Promise.resolve(PAUSED_END) },
+    });
+    await fill(m);
+    current = { ...APPROVAL_RUN, parkedSince: new Date(2000).toISOString() };
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.frame().includes('Ship the release?'));
+    expect(m.frame()).not.toContain('west');
+    expect(m.controller.getSnapshot().screen).toMatchObject({
+      kind: 'gate-card',
+      waitingSinceMs: 2000,
+    });
+    expect(m.resume).toHaveBeenCalledOnce();
   });
 });

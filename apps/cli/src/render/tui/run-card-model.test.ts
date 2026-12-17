@@ -8,9 +8,10 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import { INVISIBLE_CHARS } from '../invisible-chars.js';
 import { approvalDecision } from '../../gate/decision.js';
 import type { RunBudgetGate, RunCardGate, RunGate } from '../../home/run-gates.js';
-import type { HostedLaunch, HostedResumeRequest } from '../../home/run-host.js';
+import type { HostedLaunch, HostedLegEnd, HostedResumeRequest } from '../../home/run-host.js';
 import {
   createGateResumer,
   createRunCard,
@@ -767,7 +768,7 @@ describe('ordinary text at a parked gate', () => {
     });
     expect(JSON.stringify(state(card))).not.toContain('0042');
   });
-  it.each(['', '  ', 'one\ntwo', 'bad\x1b', 'x'.repeat(4097)])(
+  it.each(['', '  ', '\u200d', ' \u200c\ufe0f ', 'one\ntwo', 'bad\x1b', 'x'.repeat(4097)])(
     'refuses empty, invalid and over-limit text as a whole (%#)',
     (value) => {
       const { card, resume } = rig([input]);
@@ -776,7 +777,7 @@ describe('ordinary text at a parked gate', () => {
       card.input('', enter);
       expect(resume).not.toHaveBeenCalled();
       expect(state(card).notice).toBeDefined();
-      expect(state(card).field?.editor.text.trim()).toBe('');
+      expect(state(card).field?.editor.text.replace(INVISIBLE_CHARS, '').trim()).toBe('');
     },
   );
   it('joins inserted text with the next grapheme and ignores modified editing keys', () => {
@@ -849,7 +850,12 @@ describe('ordinary text at a parked gate', () => {
       await vi.waitFor(() => expect(state(card).phase).not.toBe('answering'));
       expect(state(card).field).toBeUndefined();
       expect(state(card).gates).toEqual(outcome === 'unreadable' ? [] : [next]);
-      if (outcome === 'unreadable') expect(state(card).notice).toContain('Could not verify');
+      if (outcome === 'unreadable') {
+        expect(state(card).notice).toContain('Could not verify');
+        expect(projectRunCard(state(card), { columns: 80, rows: 24, nowMs: 0 }).word).toBe(
+          'unverified',
+        );
+      }
       expect(resume).toHaveBeenCalledOnce();
     },
   );
@@ -860,7 +866,7 @@ describe('ordinary text at a parked gate', () => {
     card.input('', enter);
     card.update([]);
     pending[0]?.reply({ kind: 'refused', reason: 'rejected', message: 'Gate changed.' });
-    await vi.waitFor(() => expect(state(card).phase).toBe('settled'));
+    await vi.waitFor(() => expect(state(card).phase).toBe('unverified'));
     expect(state(card).gates).toEqual([]);
   });
   it('expires a draft across the deadline and leaves the overdue question available for fresh review', () => {
@@ -901,5 +907,82 @@ describe('ordinary text at a parked gate', () => {
     card.update([gate('a')]);
     expect(state(card).field).toBeUndefined();
     expect(resume).not.toHaveBeenCalled();
+  });
+});
+
+describe('the run after a submitted value', () => {
+  const input = gate('typed', { gateType: 'input', accepts: ['input_provided', 'rejected'] });
+  const words = (card: RunCard, nowMs = 0) =>
+    projectRunCard(state(card), { columns: 80, rows: 24, nowMs })
+      .rows.map((row) => row.text)
+      .join(' ');
+  it.each(['taken_over', 'uncertain', 'retained', 'completed', 'paused'] as const)(
+    'uses the verified %s outcome',
+    async (status) => {
+      const next = gate('next');
+      const resume = vi.fn<RunCardDeps['resume']>(() =>
+        Promise.resolve<HostedLaunch>({
+          kind: 'started',
+          leg: 'resume',
+          runId: RUN,
+          ended: Promise.resolve<HostedLegEnd>({
+            runId: RUN,
+            leg: 'resume',
+            retirement: status === 'retained' ? 'retained' : 'retired',
+            terminal: {
+              disposition: status === 'retained' ? 'completed' : status,
+              headline: 'Run ' + status,
+              remedy: undefined,
+              safety: undefined,
+            },
+            handedOff: status === 'paused',
+            fault: undefined,
+          }),
+        }),
+      );
+      const reread = vi.fn(() => (status === 'paused' ? [next] : undefined));
+      const card = createRunCard({
+        runId: RUN,
+        gates: [input],
+        resume,
+        painted: () => true,
+        guard: OFF,
+        reread,
+      });
+      card.input('', { return: true });
+      card.paste('🍉\u200d🥝');
+      card.input('', { return: true });
+      await flush();
+      expect(resume.mock.calls[0]?.[0].decision.payload).toBe('🍉\u200d🥝');
+      expect(words(card)).not.toMatch(/already decided|🍉/u);
+      if (status === 'paused') {
+        expect(words(card)).toContain('Approve next?');
+        expect(state(card).field).toBeUndefined();
+        expect(reread).toHaveBeenCalledOnce();
+      } else if (status === 'completed') expect(words(card)).toContain('Run completed');
+      else {
+        expect(words(card)).toContain('unverified');
+        if (status === 'taken_over') expect(words(card)).toContain('another process');
+      }
+      expect(resume).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('shows the deadline beside a long node and offers the entire identity through paging', () => {
+    const at = '2026-12-18T00:01:00.000Z';
+    const { card } = rig([
+      {
+        ...input,
+        nodeId: 'node-' + 'x'.repeat(410) + '-tail',
+        expiresAt: at,
+        timeoutAction: 'reject',
+      },
+    ]);
+    const now = Date.parse(at) - 1;
+    expect(words(card, now)).toContain(at);
+    expect(words(card, now)).toContain('PgDn');
+    card.input('', { pageDown: true });
+    expect(words(card, now)).toContain('-tail');
+    expect(words(card, now)).toContain('On timeout');
   });
 });

@@ -846,7 +846,7 @@
     "state=one question, skip focused columns=80 guideNote=false [1]": "Enter skip all questions · Tab back",
     "state=one question, skip focused columns=80 guideNote=false [2]": "[Ctrl+C] stops the turn · Esc back",
     "state=one question, skip focused columns=80 guideNote=true [1]": "Enter skip all questions · Tab back",
-    "state=one question, skip focused columns=80 guideNote=true [2]": "[Ctrl+C] stops the turn · Esc back",
+    "state=one question, skip focused columns=80 guideNote=true [2]": "[Ctrl+C] stops the turn · an answer is guidance, not a veto · Esc back",
     "state=one question, skip focused columns=50 guideNote=false [1]": "Enter skip all questions · Tab back",
     "state=one question, skip focused columns=50 guideNote=false [2]": "[Ctrl+C] stops the turn · Esc back",
     "state=one question, skip focused columns=50 guideNote=true [1]": "Enter skip all questions · Tab back",

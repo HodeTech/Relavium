@@ -1,3 +1,4 @@
+import type { WithdrawalOutcome } from '../chat/instruction-session.js';
 import { isBuiltInSlashName } from '../commands/repl-commands.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import type { InstructionSubject } from '../instructions/discover.js';
@@ -78,7 +79,7 @@ export function skillInvocationFromLine(
 
 export interface SkillWithdrawal {
   readonly source: InstructionSubject;
-  readonly withdraw: () => boolean;
+  readonly withdraw: () => WithdrawalOutcome;
 }
 
 export interface SkillsPort {

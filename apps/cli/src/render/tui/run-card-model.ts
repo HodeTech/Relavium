@@ -87,6 +87,9 @@ export type RunCardPhase =
   | 'open'
   /** An answer is out: no other is taken until the host replies. */
   | 'answering'
+  | 'submitted'
+  | 'unverified'
+  | 'finished'
   /** The host started the leg that carries the answer. */
   | 'answered'
   /** The host found nothing to answer: the gate was decided, or the run ended, and the notice says which. */
@@ -111,7 +114,7 @@ export interface RunCardSnapshot {
   readonly messagePage?: number | undefined;
   /** The host's words for the last answer (an outcome or a refusal), or `undefined`. Plain text: the projection cleans it. */
   readonly notice: string | undefined;
-  /** `notice` is a refusal: nothing was answered and the gate is still open. */
+  /** The notice is a refusal or the result could not be verified. */
   readonly refused: boolean;
 }
 
@@ -126,11 +129,13 @@ export type RunCardKeyOutcome =
   /** An answer was sent for this gate. */
   | { readonly kind: 'answered'; readonly gateId: string; readonly decision: GateDecision };
 
+type RereadReason = 'paused' | 'refused' | 'settled' | 'uncertain';
+
 export interface RunCardDeps {
   /** Deadline comparison only. The quiet interval and lockout use the monotonic clock. */
   readonly wallClock?: () => number;
   /** Refresh after the host releases its lease. Undefined means unreadable. */
-  readonly reread?: () => readonly RunCardGate[] | undefined;
+  readonly reread?: (reason: RereadReason) => readonly RunCardGate[] | undefined;
   readonly runId: string;
   /** The run's workflow by its slug, for the title (see {@link RunCardSnapshot.workflow}). */
   readonly workflow?: string | undefined;
@@ -151,7 +156,7 @@ export interface RunCardDeps {
    * Whether this exact snapshot is on screen right now, measured and flushed at 80×24. The default is `false`: a host that has not
    * said so can never approve anything.
    */
-  readonly painted?: (snapshot: RunCardSnapshot) => boolean;
+  readonly painted?: (snapshot: RunCardSnapshot, requireUnlocked?: boolean) => boolean;
   /** The one-shot timer the lock's display opens on (`setTimeout`-shaped, returning its cancel); default an unref'd `setTimeout`. */
   readonly schedule?: ((callback: () => void, ms: number) => () => void) | undefined;
 }
@@ -324,37 +329,54 @@ export function createRunCard(deps: RunCardDeps): RunCard {
   };
   const focused = (): RunCardGate | undefined => snapshot.gates[snapshot.cursor];
 
+  const unverified = (notice: string): void => {
+    publish({ gates: [], cursor: 0, phase: 'unverified', notice, refused: true });
+  };
+
+  function readCurrent(reason: RereadReason, fallback?: readonly RunCardGate[]) {
+    try {
+      const gates = deps.reread ? deps.reread(reason) : fallback;
+      return gates?.every((gate) => gate.runId === deps.runId) ? gates : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   const refresh = (
+    reason: Exclude<RereadReason, 'uncertain'>,
     fallback: readonly RunCardGate[],
     message: string,
-    refused: boolean,
     previous?: RunCardGate,
   ): void => {
-    let gates: readonly RunCardGate[] | undefined;
-    try {
-      gates = deps.reread ? deps.reread() : fallback;
-    } catch {
-      gates = undefined;
-    }
+    const current = readCurrent(reason, fallback);
+    // A settled gate can still appear in a lagging read. Keep new
+    // questions and parallel gates, never ask for the same answer twice.
+    const gates =
+      reason === 'settled' && previous
+        ? current?.filter((gate) => !sameGate(gate, previous))
+        : current;
     if (disposed) return;
     guard.begin();
-    if (!gates || gates.some((gate) => gate.runId !== deps.runId)) {
-      publish({
-        gates: [],
-        cursor: 0,
-        phase: 'settled',
-        notice: 'Could not verify the gate. Check the run in /workflows.',
-        refused: true,
-      });
+    if (!gates) {
+      unverified('Could not verify the gate. Check the run in /workflows.');
       return;
     }
     const cursor = cursorAfter(gates, previous?.gateId, 0);
+    // An unchanged parallel gate is still on the same card. Its new
+    // frame has its own dwell, and shares the last answer's lockout.
+    const next = gates[cursor];
+    if (next && (reason !== 'settled' || !fallback.some((gate) => sameGate(gate, next))))
+      openedAt = now();
+    const empty = reason === 'refused' ? 'unverified' : reason === 'paused' ? 'empty' : 'settled';
     publish({
       gates,
       cursor,
-      phase: gates.length ? 'open' : 'settled',
-      notice: plain(message),
-      refused,
+      phase: gates.length ? 'open' : empty,
+      notice:
+        !gates.length && reason === 'paused'
+          ? 'Run paused. Check /workflows for the next step.'
+          : plain(message),
+      refused: reason === 'refused',
     });
   };
 
@@ -366,7 +388,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     message: string,
   ): void => {
     // A re-read that landed meanwhile saw the gate still pending (the answer had not been recorded): keep what it read.
-    refresh(snapshot === submittedFrame ? before.gates : snapshot.gates, message, true, gate);
+    refresh('refused', snapshot === submittedFrame ? before.gates : snapshot.gates, message, gate);
   };
 
   /** The host took the answer: the leg started, or there was nothing to answer and the host says what the log holds. */
@@ -380,35 +402,49 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     const base = { gates, cursor: cursorAfter(gates, undefined, 0), refused: false };
     if (launch.kind === 'settled') {
       // Nothing ran: the gate was decided, or the run ended, before this answer arrived. The gates that remain are still answerable.
-      refresh(gates, launch.message, false);
+      refresh('settled', gates, launch.message, gate);
       return;
     }
     const notice = acceptsText(gate)
       ? 'Response submitted. Checking run status.'
       : answeredNotice(gates.length, gate, decision);
-    publish({ ...base, phase: 'answered', notice });
+    publish({ ...base, phase: acceptsText(gate) ? 'submitted' : 'answered', notice });
     if (!deps.reread) return;
     const started = snapshot;
     void launch.ended.then((end) => {
       if (disposed || snapshot !== started) return;
       if (end.runId !== deps.runId || end.retirement === 'retained') {
-        publish({
-          ...started,
-          notice: 'Run ownership is uncertain. Check /workflows before retrying.',
-          refused: true,
-        });
+        unverified('Run ownership is uncertain. Check /workflows before retrying.');
         return;
       }
-      if (end.handedOff || end.fault || acceptsText(gate))
-        refresh(
-          [],
-          end.handedOff
-            ? 'Run paused. Review the current gate.'
-            : end.fault
-              ? 'Run interrupted. Check /workflows.'
-              : 'Check /workflows for the run outcome.',
-          Boolean(end.fault),
+      const { disposition, headline } = end.terminal;
+      if (disposition === 'taken_over' || disposition === 'uncertain' || end.fault !== undefined) {
+        // Read again after a takeover, but never turn an uncertain outcome into another actionable prompt.
+        const current = readCurrent('uncertain');
+        if (disposed || snapshot !== started) return;
+        const cause =
+          disposition === 'taken_over'
+            ? 'Run taken over by another process.'
+            : 'Run outcome unverified.';
+        unverified(
+          cause +
+            (current?.length
+              ? ' Review pending gates in /workflows.'
+              : ' Check /workflows before retrying.'),
         );
+        return;
+      }
+      if (end.handedOff) {
+        refresh('paused', [], 'Run paused. Review the current gate.');
+        return;
+      }
+      publish({
+        gates: [],
+        cursor: 0,
+        phase: disposition === 'settled' ? 'settled' : 'finished',
+        notice: plain(headline),
+        refused: false,
+      });
     });
   };
 
@@ -449,6 +485,13 @@ export function createRunCard(deps: RunCardDeps): RunCard {
   function foreign(stamp: ChordStamp): void {
     guard.foreign(stamp);
     if (snapshot.field) lock.sync();
+  }
+  // A legacy terminal does not label repeats. Even a press refused only
+  // by the typing window can be held until after that window has ended.
+  function refusedFieldAnswer(stamp: ChordStamp): RunCardKeyOutcome {
+    guard.resolved(stamp);
+    lock.sync();
+    return { kind: 'refused' };
   }
   function edit(field: GateInput, input: string, key: ChordKey) {
     const next = editGateInput(field, input, key);
@@ -498,7 +541,6 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     getSnapshot: () => snapshot,
     input: (input, key) => {
       const stamp = guard.stamp();
-      if (snapshot.field) lock.sync();
       const gate = focused();
       if (
         disposed ||
@@ -545,7 +587,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
             });
             return { kind: 'moved' };
           }
-          if (field.problem || !field.editor.text.trim()) {
+          if (field.problem || !hasVisibleValue(field)) {
             foreign(stamp);
             publish({
               ...snapshot,
@@ -554,8 +596,8 @@ export function createRunCard(deps: RunCardDeps): RunCard {
             });
             return { kind: 'refused' };
           }
-          if (guard.decide(fromOpening(stamp), 'allow', painted(snapshot), true) !== 'allow')
-            return { kind: 'refused' };
+          if (guard.decide(fromOpening(stamp), 'allow', painted(snapshot, true), true) !== 'allow')
+            return refusedFieldAnswer(stamp);
           const decision = inputDecision(field.editor.text);
           send(gate, decision);
           return { kind: 'answered', gateId: gate.gateId, decision };
@@ -578,8 +620,11 @@ export function createRunCard(deps: RunCardDeps): RunCard {
       // stops the step at the budget, and refusing is the safe answer there: it is never delayed.
       const strict = chord === 'allow' || !isBudgetGate(gate);
       // A refused press inside the lockout moves its end: the lock display's timer reads the end again when it fires, and holds on.
-      if (guard.decide(fromOpening(stamp), chord, painted(snapshot), strict) === undefined)
-        return { kind: 'refused' };
+      if (
+        guard.decide(fromOpening(stamp), chord, painted(snapshot, acceptsText(gate)), strict) ===
+        undefined
+      )
+        return acceptsText(gate) ? refusedFieldAnswer(stamp) : { kind: 'refused' };
       send(gate, decision);
       return { kind: 'answered', gateId: gate.gateId, decision };
     },
@@ -748,6 +793,9 @@ export type RunCardState =
   | 'answering'
   | 'answered'
   | 'decided'
+  | 'submitted'
+  | 'unverified'
+  | 'finished'
   | 'not-answered'
   | 'none';
 
@@ -764,6 +812,9 @@ export const RUN_CARD_APPEARANCE: Readonly<Record<RunCardState, Appearance>> = {
   overdue: { role: 'warning', word: 'expired', tone: 'red' },
   answering: { role: 'starting', word: 'answering', tone: toneOf('starting') },
   answered: { role: 'completed', word: 'answered', tone: toneOf('completed') },
+  submitted: { role: 'starting', word: 'submitted', tone: toneOf('starting') },
+  unverified: { role: 'warning', word: 'unverified', tone: 'yellow' },
+  finished: { role: 'ended', word: 'run ended', tone: toneOf('ended') },
   decided: { role: 'ended', word: 'already decided', tone: toneOf('ended') },
   'not-answered': { role: 'failed', word: 'not answered', tone: toneOf('failed') },
   none: { role: 'ended', word: 'no open gate', tone: toneOf('ended') },
@@ -996,7 +1047,10 @@ function stateOf(
     case 'answering':
       return 'answering';
     case 'answered':
-      return 'answered';
+    case 'submitted':
+    case 'unverified':
+    case 'finished':
+      return snapshot.phase;
     case 'settled':
       return 'decided';
     case 'empty':
@@ -1028,6 +1082,9 @@ function keysFor(
     case 'answering':
       return exitRow([{ text: 'Answering…' }], exitKey.leave('leaves the view'));
     case 'answered':
+    case 'submitted':
+    case 'unverified':
+    case 'finished':
     case 'settled':
     case 'empty':
       return exitRow([], exitKey.close());
@@ -1040,7 +1097,7 @@ function keysFor(
           ? { keys: 'Enter', verb: 'type value' }
           : snapshot.field.problem
             ? { text: 'Correct the value' }
-            : !snapshot.field.editor.text.trim()
+            : !hasVisibleValue(snapshot.field)
               ? { text: 'Type a value' }
               : { keys: 'Enter', verb: 'send value', ...waitMark(locked) };
         const items = [value, ...answerItems(gate, locked)];
@@ -1110,6 +1167,12 @@ function factRows(lines: readonly string[], width: number): readonly RunCardRow[
   return lines.map((text): RunCardRow => ({ role: 'fact', text: clipLine(text, width) }));
 }
 
+// Preserve legitimate joiners and selectors in the raw payload. They
+// cannot by themselves constitute a visible answer.
+function hasVisibleValue(field: GateInput): boolean {
+  return displayWidth(field.editor.text.replace(INVISIBLE_CHARS, '').trim()) > 0;
+}
+
 function acceptsText(gate: RunCardGate): gate is RunGate & { gateType: 'input' } {
   return (
     !isBudgetGate(gate) && gate.gateType === 'input' && gate.accepts.includes('input_provided')
@@ -1121,7 +1184,15 @@ const inputPages = new WeakMap<RunGate, readonly string[]>();
 function inputMessage(gate: RunGate): readonly string[] {
   const cached = inputPages.get(gate);
   if (cached) return cached;
-  const rows = wrappedMessage(gate.message, 76);
+  // Long identities share the message's bounded pager. The deadline
+  // and timeout policy remain visible on every page.
+  const node = scrubConsentText(gate.nodeId);
+  const id = scrubConsentText(gate.gateId);
+  const rows = [
+    ...(displayWidth('node ' + node + ' · input gate') > 78 ? wrapText('Node ' + node, 76) : []),
+    ...(displayWidth('Gate ' + id) > 78 ? wrapText('Gate ' + id, 76) : []),
+    ...wrappedMessage(gate.message, 76),
+  ];
   inputPages.set(gate, rows);
   return rows;
 }
@@ -1141,12 +1212,17 @@ function inputRows(gate: RunGate, snapshot: RunCardSnapshot): RunCardRow[] {
   return rows;
 }
 
-function humanGateNotes(gate: RunGate, width: number): readonly RunCardRow[] {
+function humanGateNotes(gate: RunGate, width: number, overdue: boolean): readonly RunCardRow[] {
   if (!acceptsText(gate)) return factRows([REJECTION_CONTINUES], width);
   const rows = factRows(
     [
       'Gate ' + scrubConsentText(gate.gateId),
-      ...(gate.expiresAt ? [policyWords(gate)] : ['No deadline.']),
+      ...(gate.expiresAt
+        ? [
+            (overdue ? 'Deadline expired · ' : 'Deadline · ') + sanitizeInline(gate.expiresAt),
+            policyWords(gate),
+          ]
+        : ['No deadline.']),
       REJECTION_CONTINUES,
     ],
     width,
@@ -1242,8 +1318,8 @@ function gateFacts(
   overdue: boolean,
   nowMs: number,
 ): readonly RunCardRow[] {
-  // The deadline in the words the row and page 1 use (`expires in 5m`, `expired`), never the stored timestamp.
-  const deadline = expiryLabel(gate.expiresAt, nowMs);
+  // The input editor reserves a separate row for the full deadline, even for a long node ID.
+  const deadline = acceptsText(gate) ? undefined : expiryLabel(gate.expiresAt, nowMs);
   const rows: RunCardRow[] = [
     {
       role: 'fact',
@@ -1255,7 +1331,11 @@ function gateFacts(
     },
   ];
   if (overdue && !acceptsText(gate)) rows.push(...overdueRows(gate, width));
-  rows.push(...(isBudgetGate(gate) ? budgetRows(gate, width) : humanGateNotes(gate, width)));
+  rows.push(
+    ...(isBudgetGate(gate)
+      ? budgetRows(gate, width)
+      : humanGateNotes(gate, width, deadlinePassed(gate.expiresAt, nowMs))),
+  );
   return rows;
 }
 
