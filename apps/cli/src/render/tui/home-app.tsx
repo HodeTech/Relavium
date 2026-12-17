@@ -1345,7 +1345,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       controller.disarmInterrupt();
       return;
     }
-    if (routeKeyThroughCards(controller, chatStore, input, key)) return;
+    if (routeKeyThroughCards(controller, chatStore, input, key)) {
+      // Closing a sheet returns Enter to a possibly nonempty composer.
+      if (key.return && !Object.values(cardFlagsFrom(chatStore?.getSnapshot())).some(Boolean))
+        controller.discard.restored();
+      return;
+    }
     if (routeHomeInput(input, key)) return;
     if (altChat) {
       // Esc DISMISSES a live selection. Gated on an IDLE chat: while a turn streams, Esc is the mid-turn ABORT that

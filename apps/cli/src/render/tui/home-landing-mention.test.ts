@@ -555,6 +555,68 @@ describe('the attachments go with the draft', () => {
     expect(r.c.getSnapshot().attachments).toEqual([]);
   });
 
+  it('keeps a file that finishes in the palette before a command can replace its marker', async () => {
+    const r = rig({ manualReads: true });
+    await openPicker(r);
+    r.c.handleKey('', DOWN);
+    r.c.handleKey('', { tab: true });
+    r.c.handleKey('/', {});
+    r.type('agents');
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    r.c.handleKey('', ENTER);
+    r.c.handleKey('', ENTER);
+    expect(r.startChat).not.toHaveBeenCalled();
+    expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+  });
+
+  it('keeps a file that finishes while choosing an agent on the Home draft', async () => {
+    let stopped = false;
+    const r = rig({
+      manualReads: true,
+      startChat: () =>
+        Promise.resolve({
+          store: createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND),
+          sessionId: 'agent',
+          processLine: (line) => {
+            stopped = line === '/exit';
+            return Promise.resolve();
+          },
+          shouldStop: () => stopped,
+          stopReason: () => 'exit',
+          teardown: () => Promise.resolve(),
+        }),
+    });
+    await openPicker(r);
+    r.c.handleKey('', DOWN);
+    r.c.handleKey('', { tab: true });
+    expect(r.pending).toHaveLength(1);
+    r.c.handleKey('/', {});
+    r.type('agents');
+    r.c.handleKey('', ENTER);
+    const agents = r.popups[0]?.port.agents;
+    const listed = agents?.read();
+    const path = listed?.pathOf(0);
+    const definition = listed?.definitionOf(0);
+    if (agents === undefined || path === undefined || definition === undefined)
+      throw new Error('missing agent');
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    agents.chat({ path, listed: definition });
+    await settle();
+    expect(r.c.getSnapshot().mode).toBe('chat');
+    expect(r.c.getSnapshot().input.text).toBe('');
+    expect(r.c.getSnapshot().attachments).toEqual([]);
+    r.c.handlePaste('/exit');
+    r.c.handleKey('', ENTER);
+    await until(() => r.c.getSnapshot().mode === 'home');
+    expect(r.c.getSnapshot().mode).toBe('home');
+    expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+  });
+
   it('a chat the draft did not start (an agent’s, chosen from its detail) begins with nothing pending', async () => {
     const r = rig();
     await pickNotes(r);

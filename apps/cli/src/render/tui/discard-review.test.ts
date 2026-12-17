@@ -298,8 +298,48 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
     },
   );
 
-  it.each(['palette', 'line'])(
-    'does not release the waiting group with Enter held after a %s command',
+  it('keeps the closing Enter of a question away from the draft', async () => {
+    const m = await mount();
+    try {
+      await m.settle();
+      m.key('private draft');
+      await m.settle();
+      m.store.keyHistory.lastForeignKeyAt = Number.NEGATIVE_INFINITY;
+      const answer = m.store.requestQuestion({
+        questions: [
+          {
+            header: 'Pick',
+            question: 'Which file?',
+            multiSelect: false,
+            options: [
+              { label: 'A', description: 'First' },
+              { label: 'B', description: 'Second' },
+            ],
+          },
+        ],
+      });
+      await m.settle();
+      expect(m.text()).toContain('Which file?');
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      m.key('\r');
+      await m.settle();
+      expect(m.store.getSnapshot().question).toBeUndefined();
+      await answer;
+      m.key('\r');
+      await m.settle();
+      expect(m.submitted).toEqual([]);
+      expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+      expect(m.text()).toContain('private draft');
+      m.key('\x1b[13;1:1u');
+      await m.settle();
+      expect(m.submitted).toEqual(['private draft']);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it.each(['palette', 'line', 'message', 'space'])(
+    'does not release the waiting group with Enter held after submitting from %s',
     async (kind) => {
       const m = await mount();
       try {
@@ -307,22 +347,23 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
         queueDraft(m.store, 'waiting', [], false);
         m.store.updateQueue(pauseQueue);
         await m.settle();
+        const sent = kind === 'message' ? 'hello' : kind === 'space' ? ' ' : '/unknown';
         if (kind === 'palette') {
-          for (const ch of '/unknown') {
+          for (const ch of sent) {
             m.key(ch);
             await m.settle();
           }
           m.key('\r');
-        } else await m.typeLine('/unknown');
+        } else await m.typeLine(sent);
         await m.settle();
-        expect(m.submitted).toEqual(['/unknown']);
+        expect(m.submitted).toEqual([sent]);
         m.key('\r');
         await m.settle();
-        expect(m.submitted).toEqual(['/unknown']);
+        expect(m.submitted).toEqual([sent]);
         expect(m.store.getSnapshot().queue.items).toHaveLength(1);
         m.key('\x1b[13;1:1u');
         await m.settle();
-        expect(m.submitted).toEqual(['/unknown', 'waiting']);
+        expect(m.submitted).toEqual([sent, 'waiting']);
       } finally {
         m.unmount();
       }

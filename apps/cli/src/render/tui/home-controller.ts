@@ -1498,7 +1498,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   let cancelSettleBound: (() => void) | undefined;
   // The Home's draft while a conversation resumed from the Home is in front (MVP-11 unit 7, round 1: SE74): it was not sent, so the chat
   // starts with an empty composer and the Home's prompt has the draft again when the chat ends. Never a draft that looks like a key.
-  let keptDraft: { editor: EditorState; attachments: readonly PendingAttachment[] } | undefined;
+  // An outstanding selection belongs to this landing draft even while
+  // the editor is parked behind a chat. Only its own return rebinds it.
+  let landingReads = { epoch: -1, count: 0 };
+  let keptDraft:
+    | {
+        editor: EditorState;
+        attachments: readonly PendingAttachment[];
+        reads?: typeof landingReads | undefined;
+        notice?: string | undefined;
+      }
+    | undefined;
   // The row of the work page a screen in the slot was opened from (its identity and where it stood), until the slot is empty again: the focus
   // goes back to it, or to the row that now stands where it stood when it is gone (MVP-11 unit 7, round 1: OB77; `restoreRowFocus`).
   let screenFromRow: { readonly focus: StripFocus; readonly index: number } | undefined;
@@ -2623,9 +2633,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     cancelFired = false;
     if (exiting) return;
     // The draft a conversation resumed from the Home kept is the returned Home's prompt again (SE74); any other chat leaves it empty.
-    const input = keptDraft?.editor ?? emptyEditor();
-    const attachments = keptDraft?.attachments ?? [];
-    keptDraft = undefined;
+    const { input, attachments } = takeLandingDraft();
     set({
       session: undefined,
       recovery: recovered.size > 0,
@@ -3744,8 +3752,21 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
 
   /** The Home's draft as a resume from the Home keeps it for the chat's end: nothing when empty, and never a draft that looks like a key. */
-  const draftToKeep = (draft: EditorState): EditorState | undefined =>
-    draft.text.length === 0 || looksLikeProviderKey(draft.text) ? undefined : draft;
+  const keepLandingDraft = (): void => {
+    const reads =
+      landingReads.epoch === submitEpoch && landingReads.count ? landingReads : undefined;
+    keptDraft =
+      (!state.input.text && !reads) || looksLikeProviderKey(state.input.text)
+        ? undefined
+        : { editor: state.input, attachments: state.attachments, reads };
+  };
+  const takeLandingDraft = () => {
+    const saved = keptDraft;
+    keptDraft = undefined;
+    if (saved?.reads) saved.reads.epoch = submitEpoch;
+    if (saved?.notice) deps.announce?.(saved.notice);
+    return { input: saved?.editor ?? emptyEditor(), attachments: saved?.attachments ?? [] };
+  };
   /**
    * The resumed conversation takes the place of the one open (`old`, if any), unless the Home left or another took it meanwhile (both read
    * after the `/resume` frame closed). Called with the frame closed: its activation may wait on a
@@ -3785,6 +3806,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       await result.teardown();
       return;
     }
+    if (old === undefined) keepLandingDraft();
     submitEpoch += 1;
     const discarded = old?.store.isSealed()
       ? (reviewed.queue?.items.length ?? 0)
@@ -3793,11 +3815,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         : discardQueuedDrafts(old.store);
     cancelFired = false;
     history = EMPTY_HISTORY;
-    // Resumed from the Home (no chat was open): its draft was not sent, so it waits for the chat's end (`endChat`), unless it looks like a key.
-    if (old === undefined) {
-      const editor = draftToKeep(state.input);
-      keptDraft = editor ? { editor, attachments: state.attachments } : undefined;
-    }
     const pending = recovered.get(result.sessionId);
     if (pending) {
       recovered.delete(result.sessionId);
@@ -4386,9 +4403,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (exiting || state.session !== undefined || state.mode !== 'home') return;
     tabMemory = freshTabMemory();
     disarmInterrupt();
-    // The Home's pending `@` attachments are its draft's: they never ride into a chat the draft did not start (a read on its way is dropped).
+    // A selection can finish over the agents popup. Keep the landing
+    // draft together and give the selected agent an empty prompt.
+    keepLandingDraft();
     submitEpoch += 1;
     set({
+      input: emptyEditor(),
       screen: undefined,
       ...parkedPatch(),
       notice: undefined,
@@ -4411,6 +4431,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       },
       (err) => {
         set({
+          ...takeLandingDraft(),
           notice: configRepair(err) ?? agentStartNotice(agentStartReasonOf(err)),
           pendingMessage: '',
           mode: 'home',
@@ -4904,6 +4925,23 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // the bare Home (no session ⇒ run the command over the Home's own context). The rows are the surface's, built when the palette opened.
     const active = state.session;
     const step = foldPaletteKey(input, key, open);
+    // A file may land under a palette opened on an empty prompt. A
+    // replacement line cannot consume a selection made outside the palette.
+    if (
+      // Exit already reviews the exact draft and Resume keeps it.
+      (step.kind === 'draft' ||
+        (!active &&
+          step.kind === 'run' &&
+          step.command?.name !== 'exit' &&
+          step.command?.name !== 'resume')) &&
+      state.attachments.some((item) => item.kind === 'file')
+    ) {
+      const notice = 'A file was added. Review the draft before replacing it.';
+      set({ palette: undefined, ...(!active ? { notice } : {}) });
+      active?.store.note(notice);
+      promptRestored();
+      return;
+    }
     switch (step.kind) {
       case 'close':
         set({ palette: undefined });
@@ -4989,21 +5027,29 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // user-position context. Drop a resolve if the owner is no longer in front (a returned Home, a chat that started, must not gain injected
   // text) or the draft was submitted or dropped since. A read rejection surfaces a STATIC, secret-free word (never the raw error/path).
   const acceptMention = (owner: MentionOwner, path: string): void => {
-    const epoch = submitEpoch; // capture: a submit since accept ⇒ the buffer moved on (drop the inject)
-    const stale = (): boolean => !owner.current() || submitEpoch !== epoch;
+    const epoch = submitEpoch;
+    if (!state.session && landingReads.epoch !== epoch) landingReads = { epoch, count: 0 };
+    const reads = state.session ? undefined : landingReads;
+    if (reads) reads.count++;
+    const complete = () => {
+      fileReads--;
+      if (reads) reads.count--;
+      if (!exiting && reads && keptDraft?.reads === reads) return keptDraft;
+      return owner.current() && submitEpoch === (reads?.epoch ?? epoch) ? state : undefined;
+    };
     fileReads += 1;
     void owner.reader.read(path).then(
       ({ content, sizeBytes, canonicalTouch }) => {
-        fileReads -= 1;
-        if (stale()) return; // the owner left or the buffer was submitted mid-read — drop it
-        history = resetHistoryNav(history); // a real edit ends history navigation
+        const target = complete();
+        if (!target) return;
+        const editor = 'editor' in target ? target.editor : target.input;
         // Insert the compact `@path` marker (the inline reference) + queue the file as a pending attachment (its
         // bytes are expanded into the UNTRUSTED frame at SUBMIT, only if the marker is still present). The shared
         // A repeated selection authorizes both occurrences and still sends only one file block.
-        const offset = state.input.cursor;
+        const offset = editor.cursor;
         const marker = mentionMarker(path);
-        const input = insertAtCursor(state.input, `${marker} `);
-        const pending = attachmentsAfterEdit(state.input, input, state.attachments);
+        const input = insertAtCursor(editor, `${marker} `);
+        const pending = attachmentsAfterEdit(editor, input, target.attachments);
         const { list, dropped } = appendAttachment(pending, {
           kind: 'file',
           path,
@@ -5012,6 +5058,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           markerStarts: [offset],
           ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
+        const warn = fileAttachmentWarning(path, content, sizeBytes);
+        if ('editor' in target) {
+          target.editor = input;
+          target.attachments = list;
+          if (dropped || warn)
+            target.notice = warn ?? 'Attachment limit reached. The oldest file was dropped.';
+          return;
+        }
+        history = resetHistoryNav(history);
         if (interrupt.emptyPrompt) disarmInterrupt();
         set({ input, attachments: list });
         if (!noteMarkers.add(state.input.text, offset, marker)) invalidateNoteInput();
@@ -5020,13 +5075,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             `pending attachment limit (${MAX_PENDING_ATTACHMENTS}) reached — oldest dropped`,
           );
         }
-        const warn = fileAttachmentWarning(path, content, sizeBytes);
         if (warn !== undefined) owner.note(warn);
       },
       () => {
-        fileReads -= 1;
-        if (stale()) return;
-        owner.note('@ mention could not read that file (refused, binary, or too large)');
+        const target = complete();
+        if (!target) return;
+        const notice = '@ mention could not read that file (refused, binary, or too large)';
+        if ('editor' in target) target.notice = notice;
+        else owner.note(notice);
       },
     );
   };
@@ -5327,14 +5383,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       discard.open(navigation, readUnsent, () => applySubmitAction(active, line, true), true)
     )
       return;
-    if (line === '' && state.attachments.length === 0 && pumpQueue(active, true)) {
-      pickEnter.chosen(interruptNow());
-      return;
-    }
+    // One Enter owns one submission. Even a plain message may settle
+    // before its first repeat, leaving a paused group on an empty prompt.
+    pickEnter.chosen(interruptNow());
+    if (line === '' && state.attachments.length === 0 && pumpQueue(active, true)) return;
     const source = notesSource(line);
     const trimmed = line.trim();
-    // A command can leave a paused group or command output on the prompt.
-    if (isSlashCommandLine(trimmed) || isShellLine(trimmed)) pickEnter.chosen(interruptNow());
     const shellLine =
       active.runShellCommand !== undefined && isShellLine(trimmed)
         ? parseShellLine(trimmed.slice(1))
@@ -5368,7 +5422,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       !isSlashCommandLine(trimmed) &&
       state.attachments.some((item) => item.kind === 'file' && item.needsRefresh === true)
     ) {
-      pickEnter.chosen(interruptNow());
       const draft = state.input;
       const pending = state.attachments;
       const epoch = submitEpoch;

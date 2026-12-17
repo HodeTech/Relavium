@@ -2884,7 +2884,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   });
 
   const refreshDraftForSubmit = (line: string, source: SubmittedNoteSource | undefined): void => {
-    pickEnter.chosen(performance.now());
     const draft = editorRef.current;
     const pending = attachmentsRef.current;
     const gen = submitGenRef.current;
@@ -3348,7 +3347,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!key.return || key.eventType === 'press') pickEnter.typed();
     if (props.alternateScreen === true && decisionScroll.key(key)) return;
     const reviewAction = props.store.handleReviewInput(char, key);
-    if (reviewAction === 'handled') return;
+    if (reviewAction === 'handled') {
+      // Closing a sheet returns Enter to a possibly nonempty composer.
+      if (key.return && !Object.values(cardFlagsFrom(props.store.getSnapshot())).some(Boolean))
+        discard.restored();
+      return;
+    }
     if (
       reviewAction === undefined &&
       props.store.handleQueueInput(
@@ -3452,6 +3456,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (paletteNow !== undefined) {
       const step = foldPaletteKey(char, key, paletteNow);
       if (step.kind === 'draft') {
+        if (attachmentsRef.current.some((item) => item.kind === 'file')) {
+          applyPalette(undefined);
+          props.store.note('A file was added. Review the draft before replacing it.');
+          discard.restored();
+          return;
+        }
         const clean = draftText(step.text);
         if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput.current = true;
@@ -3675,18 +3685,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         });
         return;
       case 'submit': {
-        // A repeat of the `Enter` that chose a file sends nothing.
+        // One Enter owns one submission. Even a plain message may settle
+        // before its first repeat, leaving a paused group on an empty prompt.
         if (pickEnter.holds(performance.now())) return;
-        if (action.line === '' && attachmentsRef.current.length === 0 && pumpQueue(true)) {
-          pickEnter.chosen(performance.now());
-          return;
-        }
+        pickEnter.chosen(performance.now());
+        if (action.line === '' && attachmentsRef.current.length === 0 && pumpQueue(true)) return;
         // A leading `!` (with a runner wired + a non-empty command) runs the shell escape instead of sending a
         // message; a bare `!` or an absent runner falls through to a normal message send.
         const trimmed = action.line.trim();
-        // A command can leave a paused group or command output on the prompt.
-        if (isSlashCommandLine(trimmed) || isShellLine(trimmed))
-          pickEnter.chosen(performance.now());
         const shellLine =
           props.runShellCommand !== undefined && isShellLine(trimmed)
             ? parseShellLine(trimmed.slice(1))
