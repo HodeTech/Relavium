@@ -66,7 +66,7 @@ export class InlineUsageRunStore extends InMemoryRunStore {
           if (!this.#media.has(event.nodeId)) this.#media.set(event.nodeId, { model: event.model });
           break;
         case 'node:completed':
-        case 'node:failed':
+          // A failure after paid submission leaves only an estimate (ADR-0045 §5).
           this.#jobs.delete(event.nodeId);
           break;
         case 'cost:updated': {

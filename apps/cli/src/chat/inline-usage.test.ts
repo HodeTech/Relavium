@@ -243,9 +243,9 @@ it.each([true, false])(
   },
 );
 
-it.each(['run:failed', 'run:cancelled'])(
+it.each(['run:failed', 'run:cancelled', 'node:failed'])(
   'keeps an abandoned media estimate unverified at %s',
-  async (type) => {
+  async (terminal) => {
     const onCost = vi.fn();
     const { store, append } = usageRun({ onCost });
     await append({ type: 'cost:coverage_started', basis: 'complete' });
@@ -265,6 +265,14 @@ it.each(['run:failed', 'run:cancelled'])(
     expect(store.summary()).toMatchObject({ costComplete: false, costMicrocents: 0 });
     expect(onCost).not.toHaveBeenCalled();
     await append(mediaCost);
+    if (terminal === 'node:failed')
+      await append({
+        type: terminal,
+        nodeId: 'summarize',
+        error: { code: 'provider_unavailable', message: 'media deadline', retryable: true },
+        cumulativeCostMicrocents: 7,
+      });
+    const type = terminal === 'node:failed' ? 'run:failed' : terminal;
     await append({
       type,
       cumulativeCostMicrocents: 7,

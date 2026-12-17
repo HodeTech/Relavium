@@ -125,6 +125,7 @@ function coordinatedRun(action: string): boolean {
       runInstruction(last) &&
       !/^(?:and|then)\b/iu.test(last) &&
       !DEPENDENT.test(first.split(/\s+/u).at(-1) ?? '') &&
+      !/(?:\b(?:not|cannot)|n['’]t)$/iu.test(first) &&
       !/\b(?:and|or|then|for|with|using|that|which|to|from|in|named|called|says?|prints?|echo(?:es)?|outputs?|displays?|writes?)$/iu.test(
         first,
       )
