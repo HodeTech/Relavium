@@ -492,6 +492,8 @@ export function createChatStore(
     claimedQueueInput.chosen(performance.now());
   };
   const claimedEnter = createPickEnterLock();
+  const sheetEnter = createPickEnterLock();
+  let reportedSheetEnter = false;
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
   let effortTiers: readonly ReasoningEffort[] | undefined;
@@ -1279,6 +1281,26 @@ export function createChatStore(
       // The input route includes keys the composer takes or drops and keys a card swallows.
       const now = performance.now();
       if (consumeHeldQueueInput(input, key, now, true)) return 'handled';
+      // Enter can still be down when Esc or an asynchronous settlement
+      // closes the sheet. Keep its repeats off the composer without
+      // delaying another Enter within the sheet (e.g. the next question).
+      if (waitingOnPerson() || review !== undefined) {
+        if (key.return) {
+          sheetEnter.chosen(now);
+          reportedSheetEnter = true;
+        }
+      } else if (
+        key.return &&
+        ((key.eventType === 'repeat' && reportedSheetEnter) ||
+          (key.eventType === undefined && sheetEnter.holds(now)))
+      ) {
+        keyHistory.previousKeyAt = now;
+        keyHistory.lastForeignKeyAt = now;
+        return 'handled';
+      } else {
+        sheetEnter.typed();
+        if (key.return && key.eventType === 'press') reportedSheetEnter = false;
+      }
       const heldEnter = key.return === true && claimedEnter.holds(now);
       if (key.return !== true) claimedEnter.typed();
       const previousKeyAt = keyHistory.previousKeyAt;
@@ -2021,6 +2043,7 @@ export function createChatStore(
     noteForeignInput: (input, key) => {
       const now = performance.now();
       observeAllowChord(now, input, key);
+      if (!waitingOnPerson() && review === undefined && !key?.return) sheetEnter.typed();
       claimedQueueEscape.typed();
       claimedQueueLetter = undefined;
       claimedQueueInput.typed();

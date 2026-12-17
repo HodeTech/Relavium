@@ -257,6 +257,30 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     expect(await answer).toBe('stop');
   });
 
+  it('keeps a held Enter on the checkpoint through a stop and returns the draft intact', async () => {
+    const f = fixture(host, true, false);
+    await f.ready();
+    f.store.apply(TURN_STARTED);
+    f.input.push('private');
+    await vi.waitFor(() => expect(f.text()).toContain('private'));
+    const answer = f.store.requestCheckpoint(INFO);
+    await vi.waitFor(() => expect(f.text()).toContain('Checkpoint'));
+    f.input.push('\r');
+    await pause();
+    f.input.push('\x1b');
+    expect(await answer).toBe('stop');
+    f.store.apply(TURN_ENDED);
+    await pause();
+    f.input.push('\r');
+    await pause();
+    expect(f.submitted).toEqual([]);
+    f.input.push('!');
+    await pause();
+    f.input.push('\r');
+    await vi.waitFor(() => expect(f.submitted).toEqual(['private!']));
+    expect(f.errors).toEqual([]);
+  });
+
   it('Ctrl+N stops at once, before the card could be acknowledged', async () => {
     const f = fixture(host, true, false);
     await f.ready();

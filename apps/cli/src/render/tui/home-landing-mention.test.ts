@@ -100,6 +100,7 @@ interface RigOptions {
   /** Reads answered by hand (`reads`), instead of at once with {@link CONTENT}. */
   readonly manualReads?: boolean;
   readonly read?: MentionReader['read'];
+  readonly hostedRuns?: HomeControllerDeps['hostedRuns'];
   readonly startChat?: HomeControllerDeps['startChat'];
 }
 
@@ -147,6 +148,7 @@ function rig(options: RigOptions = {}) {
   let clock = 10_000;
   const c = createHomeController({
     startChat,
+    ...(options.hostedRuns ? { hostedRuns: options.hostedRuns, schedule: () => () => {} } : {}),
     homeStore: { read: () => options.snapshot ?? EMPTY },
     onExit,
     onError: (cause) => {
@@ -597,6 +599,49 @@ describe('the attachments go with the draft', () => {
       expect(r.c.getSnapshot().attachments).toHaveLength(1);
     },
   );
+
+  it('retires the loading exit confirmation when a failed agent returns the same Home files', async () => {
+    const build = deferred<HomeChatSession>();
+    const cancel = vi.fn(() => true);
+    const r = rig({
+      manualReads: true,
+      startChat: () => build.promise,
+      hostedRuns: {
+        snapshot: () => ({
+          launching: false,
+          active: { leg: 'start', runId: 'run-1', cancelling: false },
+          last: undefined,
+        }),
+        cancel,
+        close: async () => {},
+      },
+    });
+    await openPicker(r);
+    r.c.handleKey('', DOWN);
+    r.c.handleKey('', { tab: true });
+    r.c.handleKey('/', {});
+    r.type('agents');
+    r.c.handleKey('', ENTER);
+    const agents = r.popups[0]?.port.agents;
+    const listed = agents?.read();
+    const path = listed?.pathOf(0);
+    const definition = listed?.definitionOf(0);
+    if (agents === undefined || path === undefined || definition === undefined)
+      throw new Error('missing agent');
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    agents.chat({ path, listed: definition });
+    r.c.handleKey('c', { ctrl: true });
+    expect(r.c.getSnapshot().exitGuard).toBe('confirm');
+    build.reject(new Error('cancelled'));
+    await settle();
+    expect(r.c.getSnapshot().mode).toBe('home');
+    expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(1);
+    expect(r.c.getSnapshot().exitGuard).toBeUndefined();
+    r.c.handleKey('y', { ctrl: true, eventType: 'press' });
+    expect(cancel).not.toHaveBeenCalled();
+  });
 
   it.each(['choosing', 'loading'])(
     'keeps and counts a file that finishes while %s an agent on the Home draft',
