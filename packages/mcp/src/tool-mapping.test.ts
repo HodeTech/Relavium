@@ -1,6 +1,7 @@
 import { unwiredEffectJournal } from '@relavium/core';
 import type { McpCapability, ToolDispatchContext, ToolHost } from '@relavium/core';
 import { describe, expect, it } from 'vitest';
+import { ZodError } from 'zod';
 
 import type { DiscoveredTool } from './connection.js';
 import { McpHostUnavailableError } from './errors.js';
@@ -61,7 +62,7 @@ describe('buildServerToolDefs', () => {
     const def = defs[0];
     if (!def) throw new Error('expected an admitted tool');
     expect(def.parseArgs({ x: [2] })).toEqual({ x: [2] });
-    for (const x of [[], [0]]) expect(() => def.parseArgs({ x })).toThrow();
+    for (const x of [[], [0]]) expect(() => def.parseArgs({ x })).toThrow(ZodError);
   });
 
   it('parseArgs validates against the compiled inputSchema (the dispatch gate)', () => {

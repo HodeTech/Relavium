@@ -1,16 +1,21 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type {
+  RequestHandlerExtra,
+  RequestOptions,
+} from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { AnyObjectSchema, SchemaOutput } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import {
+  CallToolResultSchema,
   ErrorCode,
   McpError,
   ToolListChangedNotificationSchema,
+  type CallToolRequest,
   type Notification,
   type Request,
   type Result,
   type Implementation,
 } from '@modelcontextprotocol/sdk/types.js';
-import { sdkOutputValidator } from './sdk-output-validator.js';
+import { sdkOutputValidator, type OutputContracts } from './sdk-output-validator.js';
 import type { SdkTransportOwner } from './sdk-work.js';
 
 /** Wrap public SDK handler registration; the SDK still owns parsing and protocol dispatch. */
@@ -42,6 +47,41 @@ export class OwnedSdkClient extends Client {
 
   get transportClosed(): boolean {
     return this.#transportClosed;
+  }
+
+  // Client.callTool consults only the latest page. Use the same public SDK
+  // request and result schema, with the complete walk's task and output checks.
+  async callListedTool(
+    params: CallToolRequest['params'],
+    options: RequestOptions,
+    contracts: OutputContracts | undefined,
+  ) {
+    if (contracts?.requiredTasks.has(params.name))
+      throw new McpError(ErrorCode.InvalidRequest, 'This tool requires task-based execution.');
+    const result = await this.request(
+      { method: 'tools/call', params },
+      CallToolResultSchema,
+      options,
+    );
+    const validate = contracts?.validators.get(params.name);
+    if (validate === undefined) return result;
+    if (result.structuredContent === undefined) {
+      if (!result.isError)
+        throw new McpError(
+          ErrorCode.InvalidRequest,
+          'The tool did not return required structured content.',
+        );
+      return result;
+    }
+    try {
+      if (validate(result.structuredContent).valid) return result;
+    } catch {
+      // The SDK validator may throw diagnostics containing server data.
+    }
+    throw new McpError(
+      ErrorCode.InvalidParams,
+      'Structured content does not match the tool output schema.',
+    );
   }
 
   observeToolCallFailure(error: unknown): void {

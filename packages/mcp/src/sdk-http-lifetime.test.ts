@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import {
+  ErrorCode,
   JSONRPCMessageSchema,
   isJSONRPCRequest,
   isJSONRPCNotification,
   type JSONRPCMessage,
 } from '@modelcontextprotocol/sdk/types.js';
 import { openHttpConnection, startMcpClient, type HttpServerSpec } from './index.js';
+import { McpDiscoveryStateError } from './errors.js';
+import { INGRESS_BOUNDS } from './ingress-bounds.js';
+import { MAX_DEPTH, MAX_NODES } from './schema-compiler.js';
+import { sdkOutputValidator } from './sdk-output-validator.js';
 type McpFetch = HttpServerSpec['fetch'];
 import type { ToolHostCallOptions } from '@relavium/core';
 
@@ -83,6 +88,19 @@ function requestId(message: JSONRPCMessage) {
 }
 
 describe('SDK output contracts (ADR-0238)', () => {
+  const refusal = {
+    name: 'McpDiscoveryStateError',
+    reason: 'unsupported_output',
+    serverId: 'fixture',
+    message:
+      'MCP discovery stopped for this group. Remove unsupported or oversized tool output schemas on "fixture" or disable that server.',
+  };
+  const read = {
+    name: 'read',
+    inputSchema: { type: 'object' },
+    outputSchema: { type: 'object', properties: { count: { type: 'number' } } },
+  };
+
   function openWithOutput(outputSchema: Record<string, unknown>) {
     const fixture = wire(({ message }) => {
       if (!isJSONRPCRequest(message)) throw new Error('expected request');
@@ -104,6 +122,51 @@ describe('SDK output contracts (ADR-0238)', () => {
       dependencies: { [field]: { patternProperties: { '^label$': { type: 'number' } } } },
     })),
     { type: 'object', $async: true },
+    { pattern: ['private'] },
+    { patternProperties: null },
+    { format: ['private'] },
+    { id: 'private' },
+    { dependentRequired: { $id: 'private' } },
+    { type: 'object', $ref: '#/properties/value/type' },
+    { $ref: '#/properties/value' },
+    {
+      $ref: '#/properties/value/definitions/a',
+      definitions: { a: { $ref: '#/properties/value' } },
+    },
+    { $ref: '#/properties/value/const', const: { pattern: 'private' } },
+    { $ref: '#/properties/value/examples/0', examples: [{ format: 'regex' }] },
+    {
+      $ref: '#/properties/value/%70roperties',
+      properties: { patternProperties: { type: 'string' } },
+    },
+    { $ref: '#/properties/value/default', default: { $async: true } },
+    {
+      $ref: '#/properties/value/default/child',
+      default: { $id: 'private', child: { type: 'string' } },
+    },
+    { $ref: '#/properties/value/default/%2', default: {} },
+    ...['\u2028', '\u2029', '\ud800', '\udfff'].map((suffix) => ({
+      $ref: '#/properties/value/default/a' + suffix,
+      default: { a: { type: 'number' }, ['a' + suffix]: true, 'a\ufffd': true },
+    })),
+    ...['allOf', 'anyOf', 'oneOf'].map((keyword) => ({
+      [keyword]: [{ $ref: '#/properties/value' }],
+    })),
+    { not: { $ref: '#/properties/value' } },
+    { if: { type: 'object' }, then: { $ref: '#/properties/value' } },
+    { dependencies: { name: { $ref: '#/properties/value' } } },
+    ...['#', '#/'].map((suffix) => ({
+      $ref: '#/properties/value/default/a' + suffix,
+      default: { a: { type: 'number' }, 'a#': { type: 'string', '': { type: 'string' } } },
+    })),
+    { $ref: '#/properties/value/enum/0', enum: [{ patternProperties: {} }] },
+    {
+      $ref: '#/properties/value/x',
+      x: { $ref: '#/properties/value/const' },
+      const: { pattern: 'private' },
+    },
+    { $ref: '#/properties/value/missing' },
+    { type: 'string', description: 'é'.repeat(2049) },
     { type: 'string', format: 'unsupported-server-format' },
     { type: 'string', pattern: 'abc' },
     { type: 'array', items: { type: 'string', format: 'regex' } },
@@ -111,16 +174,18 @@ describe('SDK output contracts (ADR-0238)', () => {
     { $ref: 'https://example.invalid/schema' },
     { $ref: 'http://json-schema.org/draft-07/schema#' },
     { type: 'string', description: 'x'.repeat(4097) },
-    { type: 'object', $ref: '#/properties', properties: { patternProperties: { type: 'string' } } },
+    {
+      type: 'object',
+      $ref: '#/properties/value/properties',
+      properties: { patternProperties: { type: 'string' } },
+    },
     { type: 'string', enum: Array.from({ length: 2001 }, (_, i) => String(i)) },
     { $id: 'https://example.invalid/schema', type: 'number' },
   ])('refuses a nested output assertion before SDK compilation (%#)', async (nested) => {
     const connection = await openWithOutput({ type: 'object', properties: { value: nested } });
     const compile = vi.spyOn(AjvJsonSchemaValidator.prototype, 'getValidator');
     try {
-      await expect(connection.listTools()).rejects.toThrow(
-        /MCP discovery stopped for this group.*fixture/,
-      );
+      await expect(connection.listTools()).rejects.toMatchObject(refusal);
       expect(compile).not.toHaveBeenCalled();
     } finally {
       compile.mockRestore();
@@ -128,16 +193,31 @@ describe('SDK output contracts (ADR-0238)', () => {
     }
   });
 
-  it('bounds SDK compilation across a listing and resets the count on refresh', async () => {
-    let count = 256;
+  it('refuses validation outside an owned discovery walk', () => {
+    expect(() => sdkOutputValidator.getValidator({ type: 'object' })).toThrow(
+      McpDiscoveryStateError,
+    );
+  });
+
+  it.each([
+    { type: 'invalid-private' },
+    { type: 'object', properties: { private: { type: 'invalid-private' } } },
+  ])('normalizes SDK parsing and compilation errors without server data (%#)', async (schema) => {
+    const connection = await openWithOutput(schema);
+    try {
+      const listing = connection.listTools();
+      await expect(listing).rejects.toMatchObject(refusal);
+      await expect(listing).rejects.not.toHaveProperty('cause');
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('refuses ambiguous tool validators instead of replacing one by name', async () => {
     const fixture = wire(({ message }) =>
       Promise.resolve(
         jsonReply(requestId(message), {
-          tools: Array.from({ length: count }, (_, index) => ({
-            name: `read${String(index)}`,
-            inputSchema: { type: 'object' },
-            outputSchema: { type: 'object' },
-          })),
+          tools: [read, { ...read, outputSchema: { type: 'object' } }],
         }),
       ),
     );
@@ -146,21 +226,291 @@ describe('SDK output contracts (ADR-0238)', () => {
       fetch: fixture.fetch,
     });
     try {
-      expect(await connection.listTools()).toHaveLength(count);
-      count++;
-      await expect(connection.listTools()).rejects.toThrow(/MCP discovery stopped/);
-      count = 1;
-      expect(await connection.listTools()).toHaveLength(count);
+      await expect(connection.listTools()).rejects.toMatchObject(refusal);
     } finally {
       await connection.close();
     }
   });
 
+  it.each([
+    {
+      label: 'depth',
+      create: (delta: number) => {
+        let nested: object = { type: 'object' };
+        for (let i = 1; i < MAX_DEPTH * 2 + delta; i++) nested = { type: 'object', items: nested };
+        return nested;
+      },
+    },
+    ...['a', 'é'].map((char) => ({
+      label: 'key ' + char,
+      create: (delta: number) => ({
+        type: 'object',
+        properties: {
+          [char.repeat(INGRESS_BOUNDS.schemaPropertyNameBytes / Buffer.byteLength(char)) +
+          'a'.repeat(delta)]: { type: 'string' },
+        },
+      }),
+    })),
+  ])('checks the exact $label bound before invoking the compiler', async ({ create }) => {
+    for (const delta of [0, 1]) {
+      const connection = await openWithOutput({ ...create(delta) });
+      const compile = vi.spyOn(AjvJsonSchemaValidator.prototype, 'getValidator');
+      try {
+        if (delta) {
+          await expect(connection.listTools()).rejects.toMatchObject(refusal);
+          expect(compile).not.toHaveBeenCalled();
+        } else {
+          await expect(connection.listTools()).resolves.toHaveLength(1);
+          expect(compile).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        compile.mockRestore();
+        await connection.close();
+      }
+    }
+  });
+
+  it.each(['validators', 'entries', 'bytes'] as const)(
+    'charges %s across two pages and resets the budget on refresh',
+    async (bound) => {
+      let overflow = false;
+      const fixture = wire(({ message }) => {
+        if (!isJSONRPCRequest(message)) throw new Error('expected request');
+        const second = message.params?.['cursor'] === 'next';
+        const extra = second && overflow ? 1 : 0;
+        const count = bound === 'validators' ? (second ? (overflow ? 100 : 56) : 200) : 1;
+        const outputSchema =
+          bound === 'entries'
+            ? {
+                type: 'object',
+                examples: Array.from({ length: MAX_NODES / 2 - 2 + extra }, () => 1),
+              }
+            : bound === 'bytes'
+              ? {
+                  type: 'object',
+                  examples: Array.from({ length: 127 + extra * 2 }, () => 'é'.repeat(2048)),
+                }
+              : { type: 'object' };
+        const tools = Array.from({ length: count }, (_, i) => ({
+          ...read,
+          name: (second ? 'last' : 'first') + String(i),
+          outputSchema,
+        }));
+        return Promise.resolve(
+          jsonReply(message.id, second ? { tools } : { tools, nextCursor: 'next' }),
+        );
+      });
+      const connection = await openHttpConnection('fixture', {
+        url: 'https://offline.example/mcp',
+        fetch: fixture.fetch,
+      });
+      try {
+        const expected = bound === 'validators' ? 256 : 2;
+        await expect(connection.listTools()).resolves.toHaveLength(expected);
+        overflow = true;
+        await expect(connection.listTools()).rejects.toMatchObject(refusal);
+        overflow = false;
+        await expect(connection.listTools()).resolves.toHaveLength(expected);
+      } finally {
+        await connection.close();
+      }
+    },
+  );
+
+  it('refuses an output schema whose JSON escapes take it over the walk limit', async () => {
+    const connection = await openWithOutput({
+      type: 'object',
+      examples: Array.from({ length: 129 }, () => '"'.repeat(4096)),
+    });
+    const compile = vi.spyOn(AjvJsonSchemaValidator.prototype, 'getValidator');
+    try {
+      await expect(connection.listTools()).rejects.toMatchObject(refusal);
+      expect(compile).not.toHaveBeenCalled();
+    } finally {
+      compile.mockRestore();
+      await connection.close();
+    }
+  });
+
+  it('retains both pages of validators and required-task metadata, then replaces them on refresh', async () => {
+    let refresh = false;
+    let result: object = textResult;
+    let calls = 0;
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list') {
+        if (refresh)
+          return Promise.resolve(
+            jsonReply(message.id, { tools: [{ name: 'read', inputSchema: read.inputSchema }] }),
+          );
+        return Promise.resolve(
+          jsonReply(
+            message.id,
+            message.params?.['cursor'] === 'next'
+              ? { tools: [{ ...read, name: 'last' }] }
+              : {
+                  tools: [read, { ...read, name: 'task', execution: { taskSupport: 'required' } }],
+                  nextCursor: 'next',
+                },
+          ),
+        );
+      }
+      calls++;
+      return Promise.resolve(jsonReply(message.id, result));
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await expect(connection.listTools()).resolves.toHaveLength(3);
+      await expect(connection.callTool('task', {})).rejects.toMatchObject({
+        code: ErrorCode.InvalidRequest,
+      });
+      expect(calls).toBe(0);
+      for (const name of ['read', 'last']) {
+        result = textResult;
+        await expect(connection.callTool(name, {})).rejects.toMatchObject({
+          code: ErrorCode.InvalidRequest,
+        });
+        result = { ...textResult, isError: true };
+        await expect(connection.callTool(name, {})).resolves.toMatchObject({ isError: true });
+        result = { ...textResult, structuredContent: { count: 'bad' } };
+        const revision = connection.discoveryIdentity?.()?.toolListRevision;
+        await expect(connection.callTool(name, {})).rejects.toMatchObject({
+          code: ErrorCode.InvalidParams,
+        });
+        expect(connection.discoveryIdentity?.()?.toolListRevision).not.toBe(revision);
+        result = { ...result, isError: true };
+        await expect(connection.callTool(name, {})).rejects.toMatchObject({
+          code: ErrorCode.InvalidParams,
+        });
+        result = { ...textResult, structuredContent: { count: 1 } };
+        await expect(connection.callTool(name, {})).resolves.toMatchObject(textResult);
+      }
+      refresh = true;
+      await connection.listTools();
+      result = textResult;
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+      expect(calls).toBe(11);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('allows literal data and ordinary field names beside a recursive local pointer', async () => {
+    const connection = await openWithOutput({
+      type: 'object',
+      $async: false,
+      dependentRequired: { pattern: ['patternProperties'] },
+      properties: {
+        pattern: { type: 'string' },
+        patternProperties: { $ref: '#' },
+        email: { type: 'string', format: 'email' },
+        payload: {
+          const: { pattern: 'data' },
+          enum: [{ patternProperties: true }],
+          default: { pattern: 'data' },
+          examples: [{ format: 'regex', pattern: 'data' }],
+        },
+      },
+    });
+    try {
+      await expect(connection.listTools()).resolves.toHaveLength(1);
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('shares failure across overlapping walks until a new listing succeeds', async () => {
+    const started = deferred<string | number>();
+    const reply = deferred<Response>();
+    let listings = 0;
+    let calls = 0;
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list') {
+        listings++;
+        if (listings === 1) {
+          started.resolve(message.id);
+          return reply.promise;
+        }
+        const outputSchema =
+          listings === 2 ? { type: 'object', pattern: 'bad' } : read.outputSchema;
+        return Promise.resolve(jsonReply(message.id, { tools: [{ ...read, outputSchema }] }));
+      }
+      calls++;
+      return Promise.resolve(
+        jsonReply(message.id, { ...textResult, structuredContent: { count: 1 } }),
+      );
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      const first = connection.listTools();
+      const id = await started.promise;
+      await expect(connection.listTools()).rejects.toMatchObject(refusal);
+      reply.resolve(jsonReply(id, { tools: [read] }));
+      await expect(first).resolves.toHaveLength(1);
+      await expect(connection.callTool('read', {})).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'failed',
+      });
+      expect(calls).toBe(0);
+      await connection.listTools();
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+      expect(calls).toBe(1);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it.each([true, false, { type: 'string' }])(
+    'counts the last edge in a local reference chain ending in %j',
+    async (terminal) => {
+      for (const length of [32, 33]) {
+        const definitions = Object.fromEntries(
+          Array.from({ length }, (_, index) => [
+            'n' + index,
+            index === length - 1 ? terminal : { $ref: '#/definitions/n' + (index + 1) },
+          ]),
+        );
+        const connection = await openWithOutput({
+          type: 'object',
+          definitions,
+          properties: { value: { $ref: '#/definitions/n0' } },
+        });
+        try {
+          if (length === 32) await expect(connection.listTools()).resolves.toHaveLength(1);
+          else await expect(connection.listTools()).rejects.toMatchObject(refusal);
+        } finally {
+          await connection.close();
+        }
+      }
+    },
+  );
+
   it('accepts a local pointer to an inspected definition', async () => {
     const connection = await openWithOutput({
       type: 'object',
-      definitions: { value: { type: 'string' } },
-      properties: { pattern: { $ref: '#/definitions/value' } },
+      definitions: {
+        'value/with~escapes': { type: 'string' },
+        allow: true,
+        'a#': true,
+        'a\u2028': true,
+        'a\u{1f680}': true,
+      },
+      properties: {
+        pattern: { $ref: '#/definitions/value~1with~0escapes' },
+        $id: { $ref: '#/definitions/allow' },
+        hash: { $ref: '#/definitions/a%23' },
+        separator: { $ref: '#/definitions/a%E2%80%A8' },
+        pair: { $ref: '#/definitions/a\u{1f680}' },
+      },
     });
     try {
       expect(await connection.listTools()).toHaveLength(1);
@@ -171,11 +521,6 @@ describe('SDK output contracts (ADR-0238)', () => {
   });
 
   it('blocks calls after a partial validator rebuild until successful rediscovery', async () => {
-    const read = {
-      name: 'read',
-      inputSchema: { type: 'object' },
-      outputSchema: { type: 'object', properties: { count: { type: 'number' } } },
-    };
     const refused = {
       ...read,
       name: 'refused',
@@ -201,9 +546,17 @@ describe('SDK output contracts (ADR-0238)', () => {
     try {
       await connection.listTools();
       rejectListing = true;
-      await expect(connection.listTools()).rejects.toThrow(/MCP discovery stopped/);
-      await expect(connection.callTool('read', {})).rejects.toThrow(/discovery/i);
-      await expect(connection.callTool('first', {})).rejects.toThrow(/discovery/i);
+      await expect(connection.listTools()).rejects.toMatchObject(refusal);
+      await expect(connection.callTool('read', {})).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'failed',
+      });
+      await expect(connection.callTool('first', {})).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'failed',
+      });
       expect(calls).toBe(0);
       rejectListing = false;
       await connection.listTools();
@@ -233,10 +586,18 @@ describe('SDK output contracts (ADR-0238)', () => {
       const call = connection.callTool('read', {});
       const id = await started.promise;
       const refresh = connection.listTools();
-      await expect(connection.callTool('read', {})).rejects.toThrow(/discovery/i);
+      await expect(connection.callTool('read', {})).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'pending',
+      });
       await refresh;
       reply.resolve(jsonReply(id, textResult));
-      await expect(call).rejects.toThrow(/check the outcome/i);
+      await expect(call).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'changed',
+      });
     } finally {
       await connection.close();
     }

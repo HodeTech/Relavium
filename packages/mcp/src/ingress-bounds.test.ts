@@ -120,6 +120,37 @@ describe('paging stops at the aggregate bound (ADR-0088 §5.2)', () => {
     expect(discovered.length).toBeLessThanOrEqual(perPage * 3);
   });
 
+  it('charges output schemas with inputs, descriptions and names at paging and admission', async () => {
+    const inputSchema = { type: 'object' };
+    const outputSchema = {
+      type: 'object',
+      examples: Array.from({ length: 127 }, () => 'é'.repeat(2048)),
+    };
+    const raw = { name: 'a', inputSchema, outputSchema };
+    const perTool =
+      utf8ByteLength(raw.name) + jsonByteLength(inputSchema) + jsonByteLength(outputSchema);
+    expect(toolDefinitionBytes(raw)).toBe(perTool);
+    const remaining = INGRESS_BOUNDS.discoveryBytesPerServer - 2 * perTool;
+    expect(remaining).toBeLessThan(INGRESS_BOUNDS.toolDescriptionBytes);
+    for (const over of [0, 1]) {
+      const description = 'x'.repeat(remaining + over);
+      let pages = 0;
+      const listing = await collectAllTools(() => {
+        pages++;
+        return Promise.resolve({
+          tools: [raw, { ...raw, name: 'b', description }],
+          nextCursor: 'more',
+        });
+      });
+      expect(pages).toBe(1);
+      expect(listing.complete).toBe(false);
+      expect(listing.tools[0]).toEqual({ name: 'a', inputSchema });
+      const shaped = buildServerToolDefs('s', listing.tools);
+      expect(shaped.defs).toHaveLength(2 - over);
+      expect(shaped.skipped).toHaveLength(over);
+    }
+  });
+
   it('stops on the TOOL COUNT too, not only on bytes', async () => {
     // The other half of the same aggregate: many tiny tools never cross the byte budget, so a count-blind
     // version would page an endless catalogue forever (up to MAX_TOOL_PAGES).
