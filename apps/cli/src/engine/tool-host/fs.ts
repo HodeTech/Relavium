@@ -1421,12 +1421,12 @@ async function missingParentChain(start: string): Promise<{ existing: string; mi
 async function predictCreatedParent(
   parent: string,
   deepest: string,
-): Promise<{ existing: string; canonical: string }> {
-  const { existing } = await missingParentChain(parent);
+): Promise<{ existing: string; canonical: string; count: number }> {
+  const { existing, missing } = await missingParentChain(parent);
   // `deepest` came from the same lexical climb; if the two disagree the tree changed under us.
   if ((await realpath(existing).catch(() => undefined)) !== deepest)
     throw new ToolPreparationError('stale_file');
-  return { existing, canonical: join(deepest, relative(existing, parent)) };
+  return { existing, canonical: join(deepest, relative(existing, parent)), count: missing.length };
 }
 
 async function admitWriteTarget(
@@ -1472,7 +1472,7 @@ async function admitWriteTarget(
   const predicted =
     parentReal === undefined
       ? await predictCreatedParent(parent, deepest)
-      : { existing: parent, canonical: parentReal };
+      : { existing: parent, canonical: parentReal, count: 0 };
   const intendedParent = predicted.canonical;
   const intendedTarget = join(intendedParent, basename(lexical));
   function admitTarget(targetPath: string): void {
@@ -2260,10 +2260,33 @@ async function prepareWrite(
     stage,
     request.kind === 'edit' ? 'edit_file' : 'write_file',
   );
-  if (parentReal === undefined && (request.kind === 'edit' || request.createDirs !== true))
-    throw new FsCapabilityError(
-      'write_file: the target directory does not exist (set createDirs to create it)',
-    );
+  if (parentReal === undefined && (request.kind === 'edit' || request.createDirs !== true)) {
+    // Only a fresh, ordinary write can offer a correction. A broken link, a
+    // different ancestor or a concurrent mkdir is not evidence of absence.
+    if (
+      managed === undefined &&
+      request.kind === 'write' &&
+      ancestor.isDirectory() &&
+      predicted.count > 0 &&
+      ancestor.ino !== 0n
+    ) {
+      const chain = await missingParentChain(parent);
+      const current = await stat(chain.existing, { bigint: true });
+      if (
+        chain.existing === predicted.existing &&
+        chain.missing.length === predicted.count &&
+        current.isDirectory() &&
+        current.dev === ancestor.dev &&
+        current.ino === ancestor.ino &&
+        current.birthtimeNs === ancestor.birthtimeNs &&
+        (await realpath(chain.existing)) === deepest
+      ) {
+        throwIfAborted(signal);
+        throw new ToolPreparationError('missing_parent');
+      }
+    }
+    throw new FsCapabilityError('The target directory is unavailable.');
+  }
   const proposedText = request.kind === 'write' ? request.content : request.newString;
   if (Buffer.byteLength(proposedText, 'utf8') > maxBytes)
     throw new ToolPreparationError('diff_limit');
@@ -2502,10 +2525,16 @@ async function prepareWrite(
     let createdParent = false;
     let publicationStarted = false;
     const createdDirs: UndoDirectory[] = [];
+    async function reviewedDirectories(): Promise<string[]> {
+      const chain = await missingParentChain(parent);
+      if (chain.existing !== predicted.existing || chain.missing.length !== predicted.count)
+        throw new ToolPreparationError('stale_file');
+      return chain.missing;
+    }
     const plannedDirs =
       undo === undefined || target !== undefined
         ? []
-        : (await missingParentChain(parent)).missing
+        : (await reviewedDirectories())
             .reverse()
             .map((directory) => join(deepest, relative(predicted.existing, directory)));
     const afterDigest = undo === undefined ? undefined : undoDigest(output);
@@ -2552,7 +2581,7 @@ async function prepareWrite(
       }
     }
     async function createParents(): Promise<void> {
-      const { missing } = await missingParentChain(parent);
+      const missing = await reviewedDirectories();
       let parentIdentity = capture === undefined ? undefined : undoIdentity(freshAncestor);
       for (const directory of missing.reverse()) {
         throwIfAborted(executeSignal);
@@ -2708,6 +2737,7 @@ async function prepareWrite(
   return Object.freeze({
     path: relWorkspace(config, intendedTarget),
     before: before?.text ?? null,
+    foldersToCreate: predicted.count,
     after,
     execute: (executeSignal?: AbortSignalLike, options?: ToolHostCallOptions) => {
       // `claimed` is the single-use guard and is taken synchronously, before anything can re-enter; `used` means
