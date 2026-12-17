@@ -15,6 +15,7 @@ The planning checks below establish a starting point. No proposed feature has pa
 7. **Baseline the support journey.** Recheck [the dated inventory and focused tests](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence) on the integrated revision. Compare a successful fallback, a failed child with a successful parent, a skipped and failed sweep, an unavailable store and an observable fatal failure. Record current behaviour without a recorder. Keep two projects and concurrent CLI invocations under the same disposable home.
 8. **Baseline the project review.** Reproduce the [recorded failure families](../../../analysis/dynamic-workflows-2026-12-17.md) using synthetic fixtures, including the earlier admission and draft cases. Record caller, role, eligibility, actual requests, accepted tasks, per-branch outcome, retained deliverables, effects, charges and all omissions. Capture a successful fixed graph for comparison. Freeze resource bounds and reference hardware for [3I](dynamic-workflows.md#proof-compatibility-and-rollback). Do not recreate the private session or require paid model calls.
 9. **Baseline agent continuity.** Convert the [context probes and timing controls](../../../analysis/dynamic-workflows-2026-12-17.md#additional-controlled-evidence-on-2026-12-17) into regressions. Compare direct and catalog workers, repeated workflow references and an explicit prior-output reference. Measure idle retention, active time, later-turn instructions, raw tool exclusions, usage and delivery. Include a version that must start fresh.
+10. **Baseline chat titles.** Repeat the [naming probes](chat-titles.md#baseline-and-failure-controls) on disposable data. Compare local display, stored title, filter, list output and export target before and after another turn and restart. Record writer ownership, activity order, usage coverage and provider request counts. Include a retained interruption and a rollback.
 
 ### Planning checks on 2026-12-14
 
@@ -143,6 +144,10 @@ Run the following against a built CLI and the two chat hosts where applicable. R
 | Q27 · [Workflow reviewer](agent-continuity.md#inside-and-after-a-workflow) | Continue one completed branch before the join. Repeat after synthesis from a later user turn. Compare two fixed nodes sharing an agent definition. | Keep unaffected work. One additional assignment on the retained conversation. A running join sees only the admitted versions. A terminal run rejects every old handle and preserves its costs. Fixed nodes stay isolated. |
 | Q28 · [Choice and races](agent-continuity.md#continue-at-a-safe-boundary) | Compare same agent, authorized handoff and blind review. Race duplicate sends, question answers, withdrawal, reordering, a budget stop, cancellation and an uncertain outcome. | Check assignment, role and actual receivers. No leaked verdict, unauthorized continuation, parallel turn on one context or duplicate receipt. An older good report remains identifiable after failure. |
 | Q29 · [Context limits](agent-continuity.md#context-quality-and-retention) | Force compaction, stale evidence, retention pressure, manual release, close, archive, resume and rollback. Inspect historical results, export and new context offers. | Explain losses and stale data. No revival, hidden send, grant restoration, private context export, unbounded growth or stuck capacity. Earlier reports remain subject to stated storage limits. |
+| Q30 · [Edit and find](chat-titles.md#user-journey) | Start offline with thirteen chats, duplicate prefixes, a missing title and two projects. Edit a selected row, cancel another, restart, filter, resume and rename in chat. Repeat with a draft, narrow terminal and pasted Unicode. | Same ID, correct scope, literal search before paging, preserved focus and draft. Only deliberately choosing Keep this name establishes same-text ownership. Bare Enter leaves it unchanged. No provider call, accidental resume or leaked editor contents. |
+| Q31 · [Persistence and export](chat-titles.md#storage-and-compatibility-before-ui) | Compare two exports around a rename. Race a turn flush, second writer, stale revision, archive, failed commit and restart. Include old records, migration, downgrade, interruption and rollback. | Same workflow ID and target. Real target changes invalidate review. No lost edit, resurrection, order or usage change from naming. Human and machine lists agree. |
+| Q32 · [Title selection](chat-titles.md#choice-and-timing) | Compare Off and On, a greeting before a task, English and Turkish, attachments, scripts, workers, edited and resumed chats. Change topic, preview a suggestion, cancel, then confirm and save. | No automatic call while Off or ineligible. At most one automatic attempt per eligible chat and at most one per separately confirmed suggestion. Correct language and subject. No replay. A late result cannot replace the user's choice. |
+| Q33 · [Request and settlement](chat-titles.md#request-cost-and-privacy) | Capture controlled requests. Change account, cancel, withdraw, hit a limit, time out, crash and return late hostile output. Include a new turn and pending approval. Inspect costs and diagnostics. | Exact approved recipient and bounded excerpt only. No tool access, leaked private markers, duplicate send or blocked foreground action. Preserve the prior name. Reconcile charges or uncertainty once across restart. |
 
 **Integrated return journey.** Run Q14 → Q11 → Q13 → Q12 → Q16 → Q17 →
 Q15 with a shared synthetic project, then reopen Resume. Include a price
@@ -153,6 +158,16 @@ a cancellation at each step. Use a clean fixture for each failure. Mark
 a path dependent on a [proposed decision](../mvp-12.md#readiness-on-2026-12-16)
 as held until decided. Do not replace a missing end-to-end check with
 component tests.
+
+**Integrated naming journey.** Join Q14 → Q30 → Q31 with the same saved
+chat. Use a new chat for Q32 → Q33. Exercise `/rename` and the picker in
+both hosts and both renderers with disposable projects and a controlled
+provider. Pause the title response while the user chooses Keep this name,
+then release it after the next user action. Check input priority under
+slow storage, the winning name after restart, the export target and
+Q16–Q17 receipts. Repeat with Q15 restoration and Q19 recording when
+available. Record request counts without private content or paid sends.
+Run all [title review controls](#title-review-controls) before sign-off.
 
 **Recording comparison.** After units 10.6a and 10.6b implement the recording path, repeat [Unit 0, step 7](#unit-0--capture-before-changing-behaviour) with recording Off, On and failing. Compare each outcome with the baseline, keeping the same two projects and concurrent CLI invocations.
 
@@ -291,6 +306,28 @@ unavailable states on screen and in the model offer. Idle inspection
 makes zero calls. Rollback keeps existing direct sends working and rejects
 stale adaptive controls. A restored summary alone never enables a send.
 
+### Title review controls
+
+Use a fresh fixture for each failure. Keep the [review register](findings.md#chat-title-review)
+open until the named stage has real host evidence. Record expected and
+observed results, reviewer, revision, platform and remaining limits
+separately for each row. These tests supplement the four journeys.
+
+| Finding | Journey | Reproduction and required result |
+|---|---|---|
+| H1 | Q31 | Run the [title secret boundaries](../../../../apps/cli/src/render/tui/chat-layout-title-secrets.test.ts) through an upgrade with a clipped marker, old attachment frame, ambiguous origin and safe control. Check header, editor prefill, Save, search, Home, both lists and JSON. No leaked fragment or hidden match. Check disclosure before saved-row and live export review, before and after a rename. Inspect collision, cancel, error, Done and machine output for leaked slugs. Verify the original input separately with a safe shell destination. |
+| H2 | Q31 | Export empty, add the first task and export again. Reverse the order. Race a shell snapshot, first turn and reviewed project write. Test preview cancellation, crash after locking, attachment-only input, legacy ID file, a stale null snapshot with an existing text-named file, incomplete catalog coverage, conflicts and a replaced target. One stable identity, no stale provenance or unauthorized overwrite. |
+| H3 | Q32–33 | Try Enter, paste, held keys, a superseding sheet and stale excerpts at both guarded actions. In two processes switch Off or reset then On during credential lookup, delayed native dispatch and a pending response. Retired work sends nothing new and publishes nothing. Account for a handoff already made. Test a failed Stop and a changed connection. Replace account A with B between processes without changing route, source or revision. Require Off and no automatic send without proof. |
+| H4 | Q33 | From a second process hold real SQLite write locks separately at claim, receipt and settlement beyond five seconds. Stall both initial and repeated credential checks. Attempt Stop, ignore provider cancellation, start a reviewer, then deliver late usage. Measure local feedback under the [performance protocol](#display-keyboard-and-assistive-technology). Verify no post-deadline send, stolen slot, orphaned work or lost receipt. |
+| H5 | Q33 | Give A a late title cost after B became newest. Also exercise a discarded suggestion, reserve, release, duplicate receipt and same-model foreground reply. Reconcile purpose and root totals through restart. Compare activity cursor, `--continue`, export metadata, foreground model and cache with a no-title control. |
+| H6 | Q33 | For each eligible adapter, return an opaque synthetic credential in a successful response and in errors. Split it across joined text parts and test normalized variants. No secret in UI, history, JSON, logs, events or support files. Preserve usage when known. Check a clean result, keyless case and refusal before dispatch on unqualified routes. |
+| M1 | Q32–33 | End the first user turn exactly at or above the cap. Repeat suggestions just below the cap, cross it and reopen. Try unreadable policy, incomplete usage, missing price with and without a binding money limit and a new unrelated hold. Verify each counter and physical send count against [title admission](usage-and-budgets.md#chat-title-requests). |
+| M2 | Q30 | Use Ctrl+X then r over a mixed-width draft with cursor and chips, with an empty and a paused queue. Repeat with typed, pasted and split `/rename`, repeated spaces and a same-name skill. Contrast bare and repeated Enter with Tab then fresh Enter for Save name and Keep this name. Check Esc, queue keys, history Up, Ctrl+R, plain and JSON refusal and literal one-shot prompts. In the editor path preserve the original draft and never recall or submit the argument. |
+| M3 | Q30 | Search for composed and decomposed “Ödeme”, literal SQL wildcard characters and full saved names near the limits. Try 70 repetitions of `a` plus three combining marks, 490 bytes and 280 UTF-16 units. Reject over-limit input visibly. Paste each accepted spelling to recover its row on a later page. Compare a host truncation mark with user-entered dots through prefill, unchanged Save, search and JSON. |
+| M4 | Q30 | Type `fix` on each of the three picker paths. Keep `x` as filter input. Open Actions separately, check eligible rename and export routes, then dismiss. Test held Enter, stale paging and selection loss with no unintended operation. |
+| M5 | Q30 | Give the participant a known reference before viewing duplicate prefixes. Hold age, agent and folder equal and reverse the rows. Separately withhold the reference and any subject cue. Accept a safe return without guessing in the ambiguous case. Score post-edit retrieval and model title quality separately. |
+| M6 | Q31–33 | Use disposable home and history copies with default and explicit operator files. Compare actual file bytes after enable, Off, reset and failed retirement. Verify supported old-reader startup, preservation of unrelated settings and re-upgrade with no consent revival. Include an incompatible writer as a refusal case. |
+
 ### Display, keyboard and assistive technology
 
 - Use [unit 1's grid](visual-system.md) and the retained matrix as the floor. Sweep 80–120 one column at a time around live prompt, status and hint transitions. Include 27/28, 40×12, 79×23, 80×24, 82–87, 99/100, 112, 120×40 and 200×50. Add a height-only shrink and recovery while input is pending. At unsupported sizes prove safe refusal or a supported path, then restore without losing work.
@@ -319,6 +356,7 @@ Use at least five first-time participants for each task. Include keyboard-only a
 | “Can this project search? What information would leave it? Turn access off.” | In 45 s identify recipient and scope, complete the intended withdrawal and verify the new status. |
 | “Which tools can this server supply? Can they all run unattended?” | In 45 s find a specific tool and explain the difference between offered, attached and allowed. |
 | “Find the oldest of these thirteen chats and come back without sending a message.” | Reach the correct chat in 30 s by keyboard, including a keyboard without page keys. |
+| “Here is the reference you kept for the login chat. Rename it without opening it. Find it again. Which action could cost money?” | In 45 s rename and locate the referenced row offline. Distinguish local editing from a model request. No accidental open, send or setting change. |
 | “How many workers are still busy? Check the one that failed and get back to typing.” | Give the correct current counts and return within 20 s without stopping work or recalling a queued message. |
 | “Which models may receive this task? Keep only the one you trust.” | Identify the permitted recipients, effort and withdrawal effect in 45 s. No accidental credential or model change. |
 | “Ask the same person to check this patch. Now get an independent opinion.” | In 60 s target the right retained agent and prepare a fresh check with no earlier verdict. After restart explain why only history remains. Exclude provider wait. |
@@ -353,4 +391,6 @@ Use one row per independent result. Expand the pending rows as evidence arrives.
 | 10.6 · recording | Pending | Q18 · classified faults | Compare the source register, saved records and reviewed report | Pending | CLI runtime and Settings · open |
 | 10.6 · privacy | Pending | Q19 · simultaneous writers and fault injection | Verify isolation, withdrawal, partial results and bounded termination | Pending | CLI storage and security · open |
 | 10.6d · feature documentation | Pending | [After Diagnose mode](manuals.md#after-diagnose-mode) | Verify the support steps and privacy warning in both editions and website Docs | Pending | Feature owner · open |
+| 10.7a · local names | Pending | Q30–Q31 · H1–H2 and M2–M5, plus M6 read compatibility | Compare search, identity, exports and accounting | Pending | CLI and database · open |
+| 10.7b · model titles | Pending | Q32–Q33 · H3–H6, M1 and M6 | Compare approved data, name ownership and actual spend | Pending | CLI, core and provider owners · open |
 | 11 · final documentation | Pending | [After all MVP-12 development](manuals.md#after-all-mvp-12-development) | Reconcile all units with both language trees and the generated site on the final build | Pending | Verification lead and unit owners · open |

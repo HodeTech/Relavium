@@ -24,6 +24,8 @@ Check [readiness and the proposed decisions](../mvp-12.md#readiness-on-2026-12-1
 | 10 | [Settings inventory and terminology](management.md) | Match an editor's promise to the effective model, mode and charge. |
 | 10.4 | [Usage and budgets](usage-and-budgets.md) | Explain recorded tokens, estimated charges and the actual stop condition. |
 | 10.6 | [Diagnose mode](diagnose-mode.md) · [Analysis and Settings designs](../../../analysis/diagnose-mode-2026-12-16.md) | Record a controlled failure, stop across commands and preview the exact local support copy. |
+| 10.7a | [Local and editable names](chat-titles.md#107a--local-and-editable-names) | Rename in chat or Resume, find the saved name and preserve the export target. |
+| 10.7b | [Optional model titles](chat-titles.md#107b--optional-model-titles) | Enable one automatic request for a new chat. Confirm a fresh suggestion separately. Verify privacy, priority and cost. |
 | 10.6d and 11 | [User manuals and website Docs](manuals.md) | Update English and Turkish guides and regenerate Docs after Diagnose mode. Check every unit again on the final build. |
 | 11 | [Integrated acceptance](verification.md) | Replay all five journeys, record failures and verify rollback. |
 

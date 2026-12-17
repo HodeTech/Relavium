@@ -16,7 +16,36 @@ This register connects a reported observation to a work item and an observable o
 | December 16 maintainer request · MVP-A40 | [Diagnose mode](diagnose-mode.md) assigned. Q18–Q19 and [two documentation checkpoints](manuals.md) remain open. | Units 10.6 and 11 |
 | December 17 maintainer request · MVP-A41 | [Investigation](../../../analysis/dynamic-workflows-2026-12-17.md) assigned to [3H](worker-choice.md) and [3I](dynamic-workflows.md). ADR-0240 and ADR-0241 accepted, implementation and Q20–Q25 open. | Units 3 and 11 |
 | December 17 follow-up · MVP-A42 | [Direct children already reopen](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task). Repeated workflow nodes do not. [3J](agent-continuity.md) covers selection, continuity, delivery and retention under ADR-0242. Q26–29 open. | Units 3, 4, 10.4 and 11 |
+| December 17 maintainer request · MVP-A43 | [Naming probes](chat-titles.md#baseline-and-failure-controls) cover repeated prefixes, attachment framing, lost edits, coverage and workflow identity. Both stages are in scope. ADR-0243 and ADR-0244 proposed. Q30–Q33 open. | CLI, database, core and provider owners in 5.4, 10.4, 10.7 and 11 |
 | Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
+
+## Chat title review
+
+The 2026-12-17 design review at `c3b936743` covered [10.7](chat-titles.md)
+and both proposed ADRs. Three independent reviews and controlled checks
+identified six high and six medium items. The 522 existing tests in 17
+focused suites passed. Examples included a changed latest chat after
+billing, two project files for one session, delayed input under a write
+lock and a missing Unicode search match. These are baseline observations.
+No new behaviour has passed acceptance.
+
+| Lead | Plan disposition | Required evidence |
+|---|---|---|
+| 10.7a · CLI and database | H1–H2 and M2–M5 assigned to [ADR-0243](../../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md), safe projections, first export, keyboard ownership, search and a known reference. | Q30–31 and the history part of M6. Open. |
+| 10.7b · CLI, core, providers and database | H3–H6, M1 and M6 assigned to [ADR-0244](../../../decisions/0244-generate-chat-titles-on-the-selected-connection.md), revocation, foreground priority, qualified responses, accounting, optional admission and rollback. | Q32–33. H6 applies to each admitted route. Open. |
+
+**Second design review · 2026-12-17.** Three fresh reviewers checked
+the revised working tree against the same base. Follow-up corrections
+covered hidden fragments in export paths, legacy exports in either
+naming direction, deliberate same-text ownership and account changes
+between processes. Rechecks found no remaining blocker, high or medium
+design issue in scope. All 522 baseline tests passed again. Both ADRs
+remain Proposed. Require implementation evidence, independent code
+review and a separate security sitting before closing either stage.
+
+Use [the twelve controls](verification.md#title-review-controls) for individual
+evidence and [the exit checklist](chat-titles.md#exit-checklist) for phase
+review. Planning disposition grants no new authority.
 
 ## Dynamic workflows · 2026-12-17
 

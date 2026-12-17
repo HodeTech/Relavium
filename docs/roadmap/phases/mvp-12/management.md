@@ -36,7 +36,7 @@ Use short verb-first task labels in the palette, plain nouns for section titles 
 | `delegation` | **Agents & budgets**. State live workers across the tree, depth, [specialist and workflow model choices](worker-choice.md), chat versus per-worker limits, units, and the meaning of zero or absence per field. |
 | `context` | **Context & memory**. Outline compaction, instructions, skills, Notes, undo and their independent storage rules. |
 | `terminal` | **Terminal & display**. Include [Colours](palette.md) and **Reduce motion** alongside screen, mouse, copy, banner and bell. |
-| `requests` | **Requests & data**. Explain cache hints and effects on outbound model requests. Link Web by task without adding a second editor. |
+| `requests` | **Requests & data**. Explain cache hints and effects on outbound model requests. Put [Automatic chat titles](chat-titles.md#choice-and-timing) here. Link Web by task without adding a second editor. |
 | `catalog` | **Model catalog**. Distinguish the bundled list, retained generation and availability of signed updates. |
 | `diagnostics` | **Diagnostics** on Home and between turns in both chats. [Diagnose mode](diagnose-mode.md) covers local recording, folder, timing, retention and support reports. Direct navigation never starts recording. |
 | `install` and `maintenance` | **This install** and **Maintenance**, Home only. Include [Chat history](chat-history.md) in Maintenance. Explain this difference beside Help in chat. Never route a typed command to an unrelated row. |
@@ -69,6 +69,16 @@ before presenting a destructive action.
 ## 10.6 · Diagnose mode
 
 Use [the support journey](diagnose-mode.md) for `/settings diagnostics` and the searchable Settings row. Keep **Run local checks** under This install. Distinguish `/doctor`, account or model tests and `relavium logs` from local recording in labels and help. A configuration reset cannot start recording, restore withdrawn consent or remove saved logs. Give the sharing warning priority over secondary detail. Preserve the draft and return to the invoking row.
+
+## 10.7 · Chat titles
+
+Keep local editing available independently of model access. Open a
+[dedicated consent flow](chat-titles.md#choice-and-timing) from Requests.
+`Enter` reviews. A fresh guarded `Ctrl+Y` enables for new chats on the
+shown connection. Keep title withdrawal and title reset available even
+when the provider is unavailable. This authority is separate from TOML
+preferences and their bulk reset. Recheck with a second CLI and preserve
+saved names under [Q30–Q33](verification.md#title-review-controls).
 
 ## Verification
 

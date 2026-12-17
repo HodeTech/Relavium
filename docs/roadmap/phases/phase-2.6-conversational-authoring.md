@@ -16,6 +16,9 @@
 > **MVP-A41 · 2026-12-17.** Include [live model choice](mvp-12/worker-choice.md) and [dynamic workflows](mvp-12/dynamic-workflows.md) in MVP-12. The interactive root coordinates read-only tasks. D57 and authored subworkflows keep their separate scope.
 
 > **MVP-A42 · 2026-12-17.** [Agent continuity](mvp-12/agent-continuity.md) covers follow-ups across turns of the same open chat for direct specialists and dynamic workflow participants. Durable child recovery after restart remains separate.
+
+> **MVP-A43 · 2026-12-17.** Include [local names, manual editing and optional title generation](mvp-12/chat-titles.md) in the CLI. Keep the same session and workflow identity through a rename.
+>
 > Live progress is canonical in [../current.md](../current.md); the rest of the phase follows. Depends on the Phase 2.5
 > spine (the wired tool-environment and the per-tool approval / mode system), which is **complete** (M2.5-4,
 > PR #69, 2026-07-08), so this phase is unblocked.
@@ -1573,8 +1576,8 @@ MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14.
 The [2026-12-16 review](mvp-12.md#readiness-on-2026-12-16) adds MVP-A36
 through MVP-A39. The maintainer added [MVP-A40](mvp-12/diagnose-mode.md)
 on the same date and [MVP-A41](mvp-12/dynamic-workflows.md) on 2026-12-17.
-The maintainer also added [MVP-A42](mvp-12/agent-continuity.md) on 2026-12-17.
-The [evidence protocol](mvp-12/verification.md) covers all twelve. Proposed decisions remain open for the affected work.
+The maintainer also added [MVP-A42](mvp-12/agent-continuity.md) and [MVP-A43](mvp-12/chat-titles.md) on 2026-12-17.
+The [evidence protocol](mvp-12/verification.md) covers MVP-A31 through MVP-A43. Proposed decisions remain open for the affected work.
 
 | ID | Workstream | Item and acceptance |
 |---|---|---|
@@ -1620,6 +1623,7 @@ The [evidence protocol](mvp-12/verification.md) covers all twelve. Proposed deci
 | MVP-A40 | 2.6.L | [Diagnose mode](mvp-12/diagnose-mode.md). Configure and stop local recording, prove privacy and save a reviewed incident without sending it. Q18–19. Require [manuals and website Docs](mvp-12/manuals.md) after this feature and across all MVP-12 work before closure. |
 | MVP-A41 | 2.6.N/O | [Live model selection](mvp-12/worker-choice.md) for specialists and workflow nodes, [adaptive planning and execution](mvp-12/dynamic-workflows.md), root control, selective repair and evidence-based synthesis. Q20–25. |
 | MVP-A42 | 2.6.N/O | [Agent continuity](mvp-12/agent-continuity.md). Reuse a retained reviewer after completion or choose a new one. Verify context quality, identity, independent reviews, handoff, terminal runs and safe release. Q26–29. |
+| MVP-A43 | 2.6.E/G/Q | [Chat titles](mvp-12/chat-titles.md). Rename locally in chat or Resume. Offer one optional automatic title on the selected connection. Verify search, export stability, manual priority, privacy and cost. Q30–Q33. |
 
 **Done:** MVP-A1, MVP-A2, MVP-A3, MVP-A4 and MVP-A7 shipped with MVP-1, accepted 2026-11-06 and on `main` since
 PR #97 (merged 2026-11-07); the acceptance record is [current.md](../current.md#next-work--the-cli-mvp) item 1.

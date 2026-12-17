@@ -286,6 +286,8 @@ flowchart TD
 | 0240 | [Select live models for specialists and workflow nodes](0240-select-live-models-for-specialists-and-workflow-nodes.md) | Accepted | 2026-12-17 |
 | 0241 | [Coordinate dynamic workflows in the root chat](0241-coordinate-dynamic-workflows-in-the-root-chat.md) | Accepted | 2026-12-17 |
 | 0242 | [Continue eligible agents across chat turns](0242-continue-eligible-agents-across-chat-turns.md) | Accepted | 2026-12-17 |
+| 0243 | [Keep chat names separate from workflow identity](0243-keep-chat-names-separate-from-workflow-identity.md) | Proposed | 2026-12-17 |
+| 0244 | [Generate chat titles on the selected connection](0244-generate-chat-titles-on-the-selected-connection.md) | Proposed | 2026-12-17 |
 
 ## Creating a new ADR
 

@@ -45,6 +45,7 @@ Paths below are relative to each edition of `docs/usermanuals`. Verify the steps
 | 9 | Human and machine output, redirection, quiet mode, exit behaviour and unchanged script contracts | `reference/commands.md`, `reference/automation.md`, `workflows/runs.md` |
 | 10.1–10.4 | Settings names and availability, providers, models, mode, undo, tokens, estimates and budget checks | `getting-started/settings.md`, `providers/providers.md`, `providers/models.md`, `providers/local-models.md`, `providers/costs.md`, `chat/chat.md` |
 | 10.6 | Recheck recording, privacy, support, failure and cleanup against the final build | [Every page in the feature update](#after-diagnose-mode), including the new topic and both indexes |
+| 10.7a–b | [Chat names](chat-titles.md), draft-safe keys, deliberate Save and Keep, one-shot input, Actions, hidden legacy labels and refused targets, search limits, first export, process and account limits on activation, guarded suggestions, precedence, withdrawal, title token check, costs, recipient and safe rollback | `chat/sessions.md`, `chat/chat.md`, `getting-started/settings.md`, `providers/costs.md`, `reference/privacy.md`, `reference/commands.md`, `reference/troubleshooting.md` |
 
 ## Checks for both updates
 

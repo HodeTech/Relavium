@@ -65,6 +65,15 @@ before diagnosing a missing record.
   restore. Avoid exposing a different chat to an old pending send. Include
   the first page, last partial page and keyboard route in Help.
 
+Integrate [10.7a](chat-titles.md#user-journey) after navigation works.
+Reserve **Ctrl+X Actions** for the focused list in 5.4. Keep typing,
+including `x`, in the filter. Add Rename and its **Ctrl+R** shortcut
+in 10.7a only on a ready, eligible row. Filter by the effective name before paging. Recheck the
+original ID and revision when saving. Reapply the existing query and
+keep a surviving selection by ID. Guard against stale keys if the row
+disappears. Confirm the name survives archive and authorized restoration.
+Renaming is independent of the removal decision below.
+
 ## 10.5 · Manage chat history from Settings
 
 Today [Maintenance](../../../reference/cli/settings.md#installation-and-maintenance)
