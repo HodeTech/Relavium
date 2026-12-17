@@ -175,6 +175,9 @@ export function createDiscardReview(options: {
     },
     getSnapshot: () => pending?.frame,
     lock,
+    // Changing the owner of the prompt can expose unsent work without
+    // opening a sheet. Start the quiet interval when the work reappears.
+    restored: claimEnter,
     keep,
     check,
     open(

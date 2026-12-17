@@ -1121,13 +1121,24 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       .fn()
       .mockRejectedValueOnce(new Error('build failed'))
       .mockResolvedValueOnce({ ...made.session, processLine });
-    const c = createHomeController({ startChat, homeStore, onExit: vi.fn(), onError: vi.fn() });
+    let now = 0;
+    const c = createHomeController({
+      startChat,
+      homeStore,
+      now: () => now,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
     const plan =
       'Review this garden plan. ' + 'Volunteers plant flowers on Saturday. '.repeat(8).trim();
     c.handlePaste(plan);
     c.handleKey('', ENTER);
     await flush();
     expect(c.getSnapshot().input.text).toBe(plan);
+    c.handleKey('', { ...ENTER, eventType: 'repeat' });
+    c.handleKey('', ENTER);
+    expect(startChat).toHaveBeenCalledOnce();
+    now += 3000;
     c.handleKey('', ENTER);
     await flush();
     expect(processLine).toHaveBeenCalledWith(

@@ -12,7 +12,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { RunHostSnapshot } from '../../home/run-host.js';
 import { RootApp } from './home-app.js';
-import { createHomeController, type HomeChatSession } from './home-controller.js';
+import {
+  createHomeController,
+  type HomeChatSession,
+  type HomeControllerDeps,
+} from './home-controller.js';
 import { settleFrames, waitFor, withoutStyles } from './harness-util.js';
 import { glyphOf } from './glyphs.js';
 import { APPROVAL_LOCKOUT_MS } from './tool-review-model.js';
@@ -40,14 +44,21 @@ const CTRL_D = '\x04';
 const CTRL_N = '\x0e';
 const CTRL_Y = '\x19';
 
-function mount(options: { size?: { cols: number; rows: number } } = {}) {
+function mount(
+  options: {
+    mentionReader?: HomeControllerDeps['mentionReader'];
+    size?: { cols: number; rows: number };
+  } = {},
+) {
   // The guard's clock: it moves only when `pass` says so (the card's lockout runs from its appearance since unit 8).
   let t = 0;
   const cancel = vi.fn((): boolean => true);
   const close = vi.fn(() => Promise.resolve());
   const onExit = vi.fn();
+  const startChat = vi.fn(() => new Promise<HomeChatSession>(() => {}));
   const controller = createHomeController({
-    startChat: () => new Promise<HomeChatSession>(() => {}),
+    startChat,
+    ...(options.mentionReader ? { mentionReader: options.mentionReader } : {}),
     homeStore: { read: () => EMPTY },
     hostedRuns: { snapshot: () => RUNNING, cancel, close },
     // The leg never settles and the grace never fires: this file proves the wiring, not the wait.
@@ -83,6 +94,11 @@ function mount(options: { size?: { cols: number; rows: number } } = {}) {
     close,
     onExit,
     pass,
+    startChat,
+    restore: () => {
+      size = { cols: 80, rows: 24 };
+      resize();
+    },
     shrink: () => {
       size = { cols: 79, rows: 23 };
       resize();
@@ -208,6 +224,49 @@ describe('the exit-guard card through RootApp', () => {
     await waitFor(() => (harness.lastFrame() ?? '').includes('Stopping the run…'));
     expect(cancel).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['legacy', 'reported'])(
+    'keeps %s Enter below the minimum from submitting a late file on restore',
+    async (kind) => {
+      let finish = (): void => undefined;
+      const { controller, harness, cancel, shrink, restore, startChat, pass } = mount({
+        mentionReader: {
+          list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+          read: () =>
+            new Promise((resolve) => {
+              finish = () => resolve({ content: 'x', sizeBytes: 1 });
+            }),
+        },
+      });
+      await settleFrames();
+      controller.handleKey('@', {});
+      await settleFrames();
+      controller.handleKey('', { return: true });
+      harness.stdin.write(CTRL_D);
+      await settleFrames();
+      expect(controller.getSnapshot().exitGuard).toBe('confirm');
+      shrink();
+      pass();
+      await settleFrames();
+      expect(harness.lastFrame()).toContain('Terminal too small');
+      harness.stdin.write('\r');
+      await settleFrames();
+      finish();
+      await settleFrames();
+      harness.stdin.write(CTRL_N);
+      await settleFrames();
+      expect(controller.getSnapshot().exitGuard).toBeUndefined();
+      expect(controller.getSnapshot().attachments).toHaveLength(1);
+      restore();
+      await settleFrames();
+      if (kind === 'legacy') harness.stdin.write('\r');
+      else controller.handleKey('', { return: true, eventType: 'repeat' });
+      await settleFrames();
+      expect(startChat).not.toHaveBeenCalled();
+      expect(cancel).not.toHaveBeenCalled();
+      expect(controller.getSnapshot().attachments).toHaveLength(1);
+    },
+  );
 
   it('below the 80×24 minimum the loading echo says to resize, with the card drawn in the same degrade as on the landing', async () => {
     const { controller, harness } = mount({ size: { cols: 60, rows: 20 } });

@@ -526,6 +526,11 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         typeLine('/resume');
         await vi.waitFor(() => expect(c.getSnapshot().session).toBe(restored.session));
       }
+      if (resume) {
+        c.handleKey('', { ...ENTER, eventType: 'repeat' });
+        c.handleKey('', ENTER);
+        expect(restored.lines).toHaveLength(0);
+      }
       expect(c.getSnapshot().input).toBe(draft);
       expect(c.getSnapshot().attachments).toHaveLength(1);
       expect(c.getSnapshot().submitBusy).toBe(false);
@@ -898,6 +903,10 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       c.handleKey('u', { ctrl: true });
       typeLine('/resume');
       await vi.waitFor(() => expect(c.getSnapshot().session).toBe(restored.session));
+      c.handleKey('', { ...ENTER, eventType: 'repeat' });
+      c.handleKey('', ENTER);
+      await flush();
+      expect(restored.lines).toHaveLength(0);
       expect(restored.store.getSnapshot().queue.items).toEqual(pending);
       expect(restored.store.getSnapshot().queue.paused).toBe(true);
     },

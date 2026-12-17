@@ -2598,6 +2598,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     cancelFired = false;
     if (exiting) return;
     // The draft a conversation resumed from the Home kept is the returned Home's prompt again (SE74); any other chat leaves it empty.
+    if (keptDraft) discard.restored();
     const input = keptDraft?.editor ?? emptyEditor();
     const attachments = keptDraft?.attachments ?? [];
     keptDraft = undefined;
@@ -3618,7 +3619,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       discard.open('resume', readUnsent, () => openResume(selectedId, leaving, true), true)
     )
       return;
-    if (state.input.text.trim() === '/resume') {
+    if (selectedId === undefined && state.input.text.trim() === '/resume') {
       submitEpoch += 1;
       set({ input: emptyEditor() });
     }
@@ -3775,6 +3776,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     const pending = recovered.get(result.sessionId);
     if (pending) {
+      discard.restored();
       recovered.delete(result.sessionId);
       const paused = pending.queue;
       if (paused) result.store.updateQueue(() => paused);
@@ -4326,6 +4328,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // The message comes back to the prompt and the failure is shown WHOLE, in the notice area that wraps and pages: the one-row line it
         // used to be cut the remedy off at 80 columns (observed). A draft that looks like a key never gets here: it was refused above.
         const restorable = state.input.text === '';
+        if (restorable) discard.restored();
         set({
           notice: `Couldn’t start the chat: ${failureLine(err)}`,
           ...(restorable ? { input: editorFromText(draft), attachments: taken } : {}),

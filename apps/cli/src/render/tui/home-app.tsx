@@ -1288,12 +1288,15 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     }
     // A held Enter still belongs to the dismissed decision. Consume it
     // before the chat store records the same key on the shared clock.
-    if (
-      key.return &&
-      controller.getSnapshot().exitGuard === undefined &&
-      controller.discard.input(input, key)
-    )
-      return;
+    if (key.return) {
+      // The workflow question owns Enter even on a reduced frame. It
+      // cannot confirm an exit and its repeats cannot reach a restored draft.
+      if (controller.getSnapshot().exitGuard !== undefined) {
+        controller.handleKey(input, key);
+        return;
+      }
+      if (controller.discard.input(input, key)) return;
+    }
     if (props.nativePrompt?.getSnapshot().active === true) {
       cancelSelectionDrag();
       if (consumeMouseReport(input)) return;
