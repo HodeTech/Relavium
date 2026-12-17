@@ -818,11 +818,13 @@ The TTY prompt is a first-class line editor. All of these are **interactive-only
 | Key | Effect |
 |-----|--------|
 | `Shift+Enter` / `Ctrl+J` | Insert a newline (the latter works on legacy terminals); `Enter` sends. |
-| `↑` / `↓` | Recall the previous / next submitted line (at the top/bottom edge of a multi-line buffer); mid-buffer they move the cursor by line. History is per-session (not persisted; a `chat-resume` starts fresh). |
+| `↑` / `↓` | Recall the previous or next submission at the top or bottom of the editor. Inside a multi-line draft, move by line. Recall stays in memory. Home can recall submissions from earlier chats in this process. Resuming a saved chat starts with empty recall. |
 | `Ctrl+R` | Search earlier submissions. Type to match and press `Ctrl+R` for an older match. `Enter` puts the match in the editor or returns to the draft if nothing matched. `Esc` cancels. Release Enter before sending. |
 | `Ctrl+T` | Toggle the collapsible **reasoning ("thinking") panel** (**2.5.H**; same as `/thinking`) — works mid-turn, so you can expand the model's thinking while it streams. |
 | `Ctrl+A`/`Ctrl+E`, `Ctrl+←`/`Ctrl+→`, `Ctrl+W`, `Ctrl+U`/`Ctrl+K` | readline cursor / word / line motions + kills (word-back, to-line-start, to-line-end). |
 | `Backspace` / `Delete` | erase the char **before** the cursor. (ink 7 reports the physical Backspace as `key.backspace` and the forward-Delete key as `key.delete`; both fold to a backward delete.) |
+
+**When recall starts.** If you stop the first Home message while the opening notice or skill list is loading, the draft stays out of recall. Once Home hands the line to chat, you can recall it even if you stop before the model request starts. A line in recall does not prove it reached the provider.
 
 **Modern composer input.** Enter sends; **Shift+Enter** inserts a newline when the terminal reports the modifier. Both interactive Ink hosts request the optional enhanced keyboard mode and restore it on teardown or suspension. **Ctrl+J** remains a universal newline fallback. A legacy terminal that sends the same carriage-return byte for both keys cannot distinguish them; see [terminal keyboard compatibility](accessibility.md#terminal-keyboard-compatibility). Two quick, separately typed spaces (within 500 ms) at the end of an ordinary prose line become a period followed by a space. Recognized path and filename forms, explicit slash/shell commands, common technical leads (including SQL keywords in uppercase or lowercase, and `make`), indented or fenced code, punctuation endings, mid-draft edits and bracketed pastes are left literal. The technical-lead and filename heuristics are not exhaustive. When exact double spaces are wanted (including Markdown trailing spaces), pause before the second space or paste them.
 

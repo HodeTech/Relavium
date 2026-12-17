@@ -1392,9 +1392,9 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // The Home's one reader never hears a key's release (`pressesOnly`: a release would type a letter twice and give a card or a line a second
   // `Ctrl+Y`).
   useInput(pressesOnly(readHomeKey));
-  // Bracketed paste arrives on ink 7's native `usePaste` channel (separate from `useInput`): the whole paste is
-  // one `text` event, so a multi-line block appends verbatim and a pasted approval token never reaches the key
-  // reducers (ADR-0068). The controller gates it (drops behind an overlay / pending approval / mid-turn).
+  // Bracketed paste is one text event on Ink's separate channel (ADR-0068).
+  // A busy composer accepts type-ahead. A card or overlay gets first
+  // refusal and a pasted chord never reaches the key reducers.
   usePaste((text) => {
     controller.disarmInterrupt();
     if (controller.discard.paste()) return;

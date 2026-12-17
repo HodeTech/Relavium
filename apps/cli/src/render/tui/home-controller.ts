@@ -5898,8 +5898,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     if (tryOpenOverlay(active, input, key, running, approvalPending)) return;
-    // Esc at an IDLE prompt with pending `@`/`!` attachments discards them (a clean cancel affordance — otherwise
-    // Esc idle is a no-op; when a turn is running Esc is the mid-turn abort, handled below).
+    // At an idle prompt with attachments, Esc opens a review of the
+    // draft and its attachments. During a turn Esc stops the turn below.
     if (key.escape === true && !running && !approvalPending && state.attachments.length > 0) {
       reviewDraft();
       return;
@@ -6237,9 +6237,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     // ink 7 delivers a whole bracketed paste as ONE native event; CRLF/CR → LF (matching a typed newline), and every C0, DEL and C1 control
     // but TAB and LF dropped, as a typed chunk's are (`draftText`, MVP-11 unit 7 round 2: F6).
-    // Dropped (not char-inserted) unless the main prompt is the active editable target — `pasteEditable` mirrors
-    // the old bracketed-paste gate and additionally refuses a pending approval (the fail-closed floor, ADR-0057)
-    // and a card. Type-ahead behind a busy/overlay state is deferred (2.5.B).
+    // An editable composer accepts type-ahead during a turn. A card or
+    // overlay owns its input and keeps paste out of the composer.
     const pasted = draftText(text);
     const lossy = hasLossyNoteInput(text, pasted);
     const ineligible = oversizedNotePaste(text) || lossy;

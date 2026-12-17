@@ -312,7 +312,7 @@ The integrated run with step 2b passed all 28 tasks and seven builds (24 and six
 
 The independent security sitting on `47d02a402..50a010fad` found no safeguard deviation. The cumulative reviewer identified a gap in the first-message path. Home already told the user they could stop. The engine was still idle, waiting for the first disclosure to reach the terminal.
 
-Held that flush in the effect-journal fixture. Ctrl+C, Escape, a stop with later typing and a stop with a waiting message all dispatched the first message in the original four cases. Keep cancellation with the Home session until it hands off the message. Restore the editor and its attachments immediately on stop. If the user has already started another draft, keep the first on Home and say where it is. The disclosure can still settle. No stopped first message enters history. Check at the initial skill catalog read too, before opening an approval.
+Held that flush in the effect-journal fixture. Ctrl+C, Escape, a stop with later typing and a stop with a waiting message all dispatched the first message in the original four cases. Keep cancellation with the Home session until it hands off the message. Restore the editor and its attachments immediately on stop. If the user has already started another draft, keep the first on Home and say where it is. The disclosure can still settle. Stopping during disclosure or the catalog lookup keeps the first draft out of recall. At handoff to the chat command, Home records the submitted line in memory. A stop during command preparation can prevent the request and durable message without removing that submitted line from recall. Check at the initial skill catalog read too, before opening an approval.
 
 Three suites passed 167 tests. Verified the return to Home and both branches of the delayed skill lookup. The staged code passed type checking and 328 tests across eight suites.
 
@@ -327,3 +327,7 @@ Keep a stop signal across the wait for the turn slot, skill lookup, instructions
 The first integrated check reported an invalid TypeScript parameter order. Restored the existing default on the turn kind. The staged source then passed type checking.
 
 The fresh integrated run with step 2b passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,774 passed and 84 skipped. Repeated the reduced-screen and held Enter check in the keyless PTY. It kept the draft and accepted the later deliberate press.
+
+### Step 2a review outcome
+
+The fresh cumulative D64 review and independent defensive sitting on `47d02a402..a3d23fb01` passed by inspection. Neither found an unresolved blocker, high or medium issue. They distinguished the pre-submit editor from a submitted line in process-local recall. Clarified that distinction here and in [the chat reference](../../../reference/cli/chat-session.md). Corrected the three stale comments about Escape with attachments and paste during a turn. No runtime behaviour changed after review.
