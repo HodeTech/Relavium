@@ -1107,6 +1107,27 @@ export class InstructionLoader {
       : diffInstructionLines(baseline, source.normalizedText, limit);
   }
 
+  /** Compare the held text to the approval the person is reviewing.
+   * Another chat may have changed it since the load decision. */
+  approvalComparison(
+    source: InstructionSource,
+    loaded: LoadedVerdict | undefined,
+    consent: InstructionLedgerRead,
+    limit: number,
+  ) {
+    const saved = savedInstructionConsent(consent, source);
+    const baseline = saved?.baseline;
+    const exact = saved?.approvals.findLast(
+      (grant) => grant.sha256 === source.sha256 && grant.real === source.realDigest,
+    );
+    let diff: InstructionLineDiff | undefined;
+    if (loaded?.kind === 'auto_accepted' && baseline && !exact) {
+      const cached = loaded.baselineId === baseline.id ? loaded.diff : undefined;
+      diff = cached ?? this.compareApproved(source, baseline.sha256, limit);
+    }
+    return { exact, baseline, diff };
+  }
+
   async approveCurrent(
     source: InstructionSource,
     option: InstructionsOption,
@@ -1123,6 +1144,13 @@ export class InstructionLoader {
     )
       return 'stale';
     if (this.changedOnDisk(source, this.diskSources(option))) return 'stale';
+    const consent = this.ledger.read();
+    const { diff } = this.approvalComparison(
+      source,
+      entry.verdict,
+      consent,
+      option.config.silentDriftLines,
+    );
     const choice = await confirm(
       {
         questions: [
@@ -1131,14 +1159,12 @@ export class InstructionLoader {
             verdict: {
               kind: 'needs_consent',
               reasons: [],
-              ...(entry.verdict.kind === 'auto_accepted' && entry.verdict.diff !== undefined
-                ? { diff: entry.verdict.diff }
-                : {}),
+              ...(diff === undefined ? {} : { diff }),
             },
           },
         ],
         purpose: 'approve_current',
-        ledgerUnreadable: this.ledger.read().kind === 'unavailable',
+        ledgerUnreadable: consent.kind === 'unavailable',
       },
       signal,
     );

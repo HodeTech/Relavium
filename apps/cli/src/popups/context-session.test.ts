@@ -325,6 +325,53 @@ describe('/context over the session’s real instruction and consent state', () 
     expect(app.publish).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['B', 'C'])(
+    'compares held version B with the current approval from a second chat (%s)',
+    async (version) => {
+      const approve = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+      const rig = reportRig();
+      const app = start(rig, approve);
+      await app.session.ready();
+      writeFileSync(file, UPDATED);
+      await app.session.reload();
+      const first = (await app.port.read()).rows[0];
+      expect(first?.diff).toMatchObject({ kind: 'known', changed: 1 });
+      writeFileSync(file, ORIGINAL.replace('version A', 'version ' + version));
+      const other = start(reportRig(), approve);
+      const source = (await other.port.read()).rows[0]?.entry.source;
+      if (source?.kind !== 'source') throw new Error('Missing second source');
+      expect(await other.port.approve(source, approve, new AbortController().signal)).toBe('saved');
+      writeFileSync(file, UPDATED);
+      const row = (await app.port.read()).rows[0];
+      expect(row?.baseline?.sha256).toBe(source.sha256);
+      if (version === 'B') {
+        expect(row?.exact?.id).toBe(row?.baseline?.id);
+        expect(row?.diff).toBeUndefined();
+        await app.open();
+        rig.press('', { return: true });
+        expect(rig.words()).not.toMatch(
+          /Loaded text since approval|Drift |unavailable for comparison/u,
+        );
+        return;
+      }
+      const expected = {
+        kind: 'known',
+        changed: 1,
+        previousLines: [
+          'Read fixture version C.',
+          'Keep the example small.',
+          'Use the regular test setup.',
+        ],
+      };
+      expect(row?.diff).toMatchObject(expected);
+      const held = row?.entry.source;
+      if (held?.kind !== 'source') throw new Error('Missing held source');
+      const inspect = vi.fn<InstructionConsentDelegate>().mockResolvedValue('skip');
+      await app.port.approve(held, inspect, new AbortController().signal);
+      expect(inspect.mock.calls[0]?.[0].questions[0]?.verdict.diff).toMatchObject(expected);
+    },
+  );
+
   it('keeps a replacement approval if another chat changes it after the review opens', async () => {
     const rig = reportRig();
     const app = start(rig, () => Promise.resolve('approve'));

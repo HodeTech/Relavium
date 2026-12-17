@@ -384,3 +384,12 @@ Three fresh reviewers inspected `e8e20e0bd..ce58d8279` for parked decisions, que
 - The gate, question and consent reviewers ran 411, 180 and 439 focused tests respectively. A further five suites passed 585 tests, including both mounted chat hosts. The legend check passed all seven tests. The 80×24 monochrome tmux exercises passed for ordinary and masked fields, alternate and inline gates, and a fresh rejection after a refused one.
 
 Lint, typecheck and tests passed all 28 tasks (24 cached), with 34,837 CLI tests passed and 84 skipped. All seven builds passed (six cached). The test isolation, changed TypeScript formatting and relative link checks passed.
+
+### Cumulative review after the two rounds
+
+A fresh reviewer inspected the complete change from `e8e20e0bd` through `7684a197b`. The separate D64 sitting passed by inspection. The general review found two issues.
+
+- In one chat load a change from A to B. In another approve B or a different C. The first report still showed the comparison with A in both cases. Both new tests failed. Share the current comparison between the report and the manual approval. Reuse the loaded comparison only for the same approval ID. Preserve the load decision separately. The context and loader suites passed 38 tests.
+- A Ctrl+N that started while the native wait owned the keyboard was invisible to the card. Its first repeat after a budget handoff aborted the run. Both untagged and CSI-u sequences produced two calls instead of one. Share only the denial key state from the native wait. Preserve immediate Abort on a fresh press. Five suites passed 177 tests.
+
+The corrected tree passed 28 of 28 lint, typecheck and test tasks (24 cached) with 34,841 CLI tests passed and 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative link checks passed.

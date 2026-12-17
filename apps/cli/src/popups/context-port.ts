@@ -304,21 +304,16 @@ export function createContextPort(
         const part = included.get(source);
         const shed = session.wasShed(source);
         const changed = loader.changedOnDisk(source, disk);
-        const saved = savedInstructionConsent(consent, source);
-        const exact = saved?.approvals.findLast(
-          ({ sha256, real }) => sha256 === source.sha256 && real === source.realDigest,
+        const driftLimit = option.mode === 'off' ? 0 : option.config.silentDriftLines;
+        const { exact, baseline, diff } = loader.approvalComparison(
+          source,
+          entry.status === 'loaded' ? entry.verdict : undefined,
+          consent,
+          driftLimit,
         );
-        const baseline = saved?.baseline;
         const activeApproval = exact ?? baseline;
         const withdrawalPending = loader.withdrawalPending(source);
         const changedSource = disk.get(source.path);
-        const driftLimit = option.mode === 'off' ? 0 : option.config.silentDriftLines;
-        const diff =
-          entry.status === 'loaded' &&
-          entry.verdict.kind === 'auto_accepted' &&
-          baseline !== undefined
-            ? (entry.verdict.diff ?? loader.compareApproved(source, baseline.sha256, driftLimit))
-            : undefined;
         return {
           entry,
           changed,

@@ -181,6 +181,8 @@ export interface RunCard {
   readonly paste: (text: string) => void;
   /** A key reached the host while this card's frame could not take it (not painted, or the terminal too small): typing, for the guard. */
   readonly unseenInput: (input?: string, key?: ChordKey) => void;
+  /** The native prompt owns the input. Only share whether Ctrl+N may still be down. */
+  readonly nativeDenial: (pressed: boolean) => void;
   /** The host measured and flushed this exact snapshot as a new frame: the dwell counts from here. */
   readonly shown: (snapshot: RunCardSnapshot) => void;
   /** The run's gates, read again: the cursor stays on its gate when that is still open. */
@@ -660,6 +662,9 @@ export function createRunCard(deps: RunCardDeps): RunCard {
       const gate = focused();
       if (!disposed && gate && snapshot.phase === 'open' && snapshot.field && !expired(gate))
         edit(snapshot.field, text, {});
+    },
+    nativeDenial: (pressed) => {
+      lastDenialAt = pressed ? now() : undefined;
     },
     unseenInput: (input = '', key = {}) => {
       const stamp = guard.stamp();

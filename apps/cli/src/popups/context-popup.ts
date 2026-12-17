@@ -108,10 +108,14 @@ function sourceStatus(row: ContextRow): string {
       base = 'trusted by flag';
       break;
     case 'auto_accepted':
+      if (row.exact !== undefined) {
+        base = 'auto-accepted at load · approved now';
+        break;
+      }
       base =
-        row.diff?.kind === 'known'
+        row.baseline?.id === verdict.baselineId && row.diff?.kind === 'known'
           ? `auto-accepted ${instructionDiffCount(row.diff)}`
-          : `auto-accepted · ${NUMBER.format(verdict.changed)} changed lines`;
+          : `auto-accepted at load · ${NUMBER.format(verdict.changed)} changed lines`;
   }
   return row.cut ? `${base} · cut from ${formatTokensCompact(row.entry.source.tokens)}` : base;
 }
@@ -321,7 +325,12 @@ export function contextDetail(row: ContextRow, reading: ContextReading): PopupCo
       );
       if (row.diff.changed !== 0)
         lines.push('Loaded text since approval', ...instructionDiffRows(row.diff));
-    } else if (row.entry.status === 'loaded' && row.entry.verdict.kind === 'auto_accepted') {
+    } else if (
+      !row.exact &&
+      row.baseline &&
+      row.entry.status === 'loaded' &&
+      row.entry.verdict.kind === 'auto_accepted'
+    ) {
       lines.push('The approved copy is unavailable for comparison.');
     }
     const diskDiff = row.diskDiff?.();

@@ -7,6 +7,7 @@
  * `run-card-keys.test.ts` owns the card's guard, `home-budget-card.test.ts` the budget card's words and `home-attention.test.ts` the rows'
  * read; this file owns the wiring above them. The run host and the reads are scripted: no engine is built and no operator home is read.
  */
+import { createNativePromptChannel } from './native-prompt-channel.js';
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -118,6 +119,7 @@ const STARTED: HostedLaunch = {
 };
 
 interface Options {
+  readonly native?: ReturnType<typeof createNativePromptChannel>;
   readonly alternateScreen?: boolean;
   readonly rows?: readonly ParkedRunRow[];
   /** What the log says when the card opens: `undefined` is a run that is not parked here. */
@@ -184,6 +186,7 @@ function mount(options: Options = {}) {
   const harness = render(
     <RootApp
       controller={controller}
+      {...(options.native ? { nativePrompt: options.native.ui } : {})}
       alternateScreen={options.alternateScreen ?? false}
       nowMs={options.wallClock ?? (() => 0)}
       color={false}
@@ -1152,52 +1155,77 @@ describe('reading a fresh input gate frame', () => {
     await eventually(() => m.resume.mock.calls.length === 1);
   });
   it.each([
-    ['legacy', '\x0e'],
-    ['CSI-u', '\x1b[110;5u'],
-  ])('keeps a held %s rejection off the next budget after a long handoff', async (_, press) => {
-    let now = 0;
-    let current = run;
-    let handoff: ((end: HostedLegEnd) => void) | undefined;
-    const ended = new Promise<HostedLegEnd>((resolve) => {
-      handoff = resolve;
-    });
-    const m = mount({
-      read: () => current,
-      wallClock: () => 0,
-      now: () => now,
-      guard: { ...OFF, lockoutMs: APPROVAL_LOCKOUT_MS },
-      reply: { kind: 'started', leg: 'resume', runId: RUN, ended },
-    });
-    await fill(m);
-    const screen = m.controller.getSnapshot().screen;
-    if (screen?.kind !== 'gate-card') throw new Error('Expected gate card');
-    now += APPROVAL_LOCKOUT_MS;
-    screen.card.lock.sync();
-    await eventually(() => m.cardPainted(true));
-    m.harness.stdin.write(press);
-    await eventually(() => m.frame().includes('Response submitted'));
-    current = BUDGET_RUN;
-    now += 5000;
-    handoff?.(PAUSED_END);
-    await eventually(() => m.frame().includes('Abort') && m.cardPainted());
-    expect(m.resume).toHaveBeenCalledOnce();
-    for (const elapsed of [1800, 100, 100, 100]) {
-      now += elapsed;
+    ['legacy', '\x0e', false],
+    ['CSI-u', '\x1b[110;5u', false],
+    ['legacy during a busy prompt', '\x0e', true],
+    ['CSI-u during a busy prompt', '\x1b[110;5u', true],
+  ] as const)(
+    'keeps a held %s rejection off the next budget after a long handoff',
+    async (_, press, busy) => {
+      let now = 0;
+      let current = run;
+      let handoff: ((end: HostedLegEnd) => void) | undefined;
+      const ended = new Promise<HostedLegEnd>((resolve) => {
+        handoff = resolve;
+      });
+      const native = createNativePromptChannel({ now: () => now, guard: OFF });
+      const m = mount({
+        ...(busy ? { native } : {}),
+        read: () => current,
+        wallClock: () => 0,
+        now: () => now,
+        guard: { ...OFF, lockoutMs: APPROVAL_LOCKOUT_MS },
+        reply: { kind: 'started', leg: 'resume', runId: RUN, ended },
+      });
+      await fill(m);
+      const screen = m.controller.getSnapshot().screen;
+      if (screen?.kind !== 'gate-card') throw new Error('Expected gate card');
+      now += APPROVAL_LOCKOUT_MS;
+      screen.card.lock.sync();
+      await eventually(() => m.cardPainted(true));
+      if (busy) {
+        let release: (() => void) | undefined;
+        const wait = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        m.resume.mockImplementationOnce(async () => {
+          native.flow.begin();
+          native.flow.busy('Answering the gate…');
+          await wait;
+          await native.flow.end();
+          return { kind: 'started', leg: 'resume', runId: RUN, ended };
+        });
+        m.harness.stdin.write(ENTER);
+        await eventually(() => m.frame().includes('Answering the gate'));
+        m.harness.stdin.write(press);
+        await settleFrames();
+        release?.();
+      } else m.harness.stdin.write(press);
+      await eventually(() => m.frame().includes('Response submitted'));
+      current = BUDGET_RUN;
+      now += 5000;
+      handoff?.(PAUSED_END);
+      await eventually(() => m.frame().includes('Abort') && m.cardPainted());
+      expect(m.resume).toHaveBeenCalledOnce();
+      for (const elapsed of [1800, 100, 100, 100]) {
+        now += elapsed;
+        m.harness.stdin.write(press);
+        await settleFrames();
+      }
+      expect(m.resume).toHaveBeenCalledOnce();
+      now += APPROVAL_LOCKOUT_MS;
+      m.resume.mockResolvedValueOnce(STARTED);
       m.harness.stdin.write(press);
       await settleFrames();
-    }
-    expect(m.resume).toHaveBeenCalledOnce();
-    now += APPROVAL_LOCKOUT_MS;
-    m.resume.mockResolvedValueOnce(STARTED);
-    m.harness.stdin.write(press);
-    await settleFrames();
-    expect(m.resume).toHaveBeenCalledTimes(2);
-    expect(m.resume.mock.calls[1]?.[0]).toMatchObject({
-      gate: 'b1',
-      kind: 'budget',
-      decision: { decision: 'rejected' },
-    });
-  });
+      expect(m.resume).toHaveBeenCalledTimes(2);
+      expect(m.resume.mock.calls[1]?.[0]).toMatchObject({
+        gate: 'b1',
+        kind: 'budget',
+        decision: { decision: 'rejected' },
+      });
+      native.ui.dispose();
+    },
+  );
   it.each(['run completed; nothing to resume', 'gate destination already resolved'])(
     'keeps the verified no-op after the park disappears: %s',
     async (message) => {

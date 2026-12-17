@@ -65,7 +65,7 @@ import {
 } from './transcript-acknowledgement.js';
 import type { EditorState } from './chat-input.js';
 import { useDragAutoScroll } from './selection-autoscroll.js';
-import { pressesOnly } from './chord-guard.js';
+import { chordOf, pressesOnly } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
 import {
   groupToolCalls,
@@ -1308,7 +1308,13 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       }
       if (controller.discard.input(input, key)) return;
     }
-    if (props.nativePrompt?.getSnapshot().active === true) {
+    // A native wait may end on a new budget card. A first repeat of
+    // Ctrl+N there belongs to the wait. Never forward a field's contents.
+    const owner = controller.getSnapshot();
+    const nativeActive = props.nativePrompt?.getSnapshot().active === true;
+    if (owner.screen?.kind === 'gate-card' && (nativeActive || owner.nativeActionBusy))
+      owner.screen.card.nativeDenial(chordOf(input, key) === 'deny');
+    if (nativeActive && props.nativePrompt) {
       cancelSelectionDrag();
       if (consumeMouseReport(input)) return;
       if (chatStore?.consumeHeldQueueInput(input, key) === true) return;
