@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { assertGenerationRequest } from '../authoring/private-drafts.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { withPackagedChat } from '../home/packaged-chat.test-support.js';
+import { CliError } from '../process/cli-error.js';
 import { captureIo } from '../test-support.js';
 import { inertTerminal } from './chat-terminal.test-support.js';
 import { chatCommand } from './chat.js';
@@ -94,13 +95,21 @@ it('explains why a draft-only request on Savant stops before generation', async 
     });
     const deployment = providers.inspectModelDeployment?.('subq', model);
     if (deployment === undefined) throw new Error('Missing Savant deployment');
-    expect(() =>
+    try {
       assertGenerationRequest(
         'Bir workflow oluştur.',
         { provider: 'subq', model, deployment },
         { home, providers },
-      ),
-    ).toThrow('This model lacks verified streaming or numeric token limits for isolated drafts');
+      );
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error;
+      expect(error.code).toBe('invalid_invocation');
+      expect(error.message).toContain(
+        'This model lacks verified streaming or numeric token limits for isolated drafts',
+      );
+      return;
+    }
+    throw new Error('Expected a refusal before draft generation');
   });
 });
 

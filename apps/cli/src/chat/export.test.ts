@@ -188,9 +188,11 @@ describe('exportSession (2.P)', () => {
     seedOneTurn();
     const path = join(cwd, 's1.relavium.yaml');
     writeFileSync(path, 'pre-existing', 'utf8');
+    vi.mocked(writeFileSync).mockClear();
     expect(() => exportSession({ store, sessionId: 's1', cwd, homeDir, force: false })).toThrow(
       /already exists — pass --force/,
     );
+    expect(writeFileSync).not.toHaveBeenCalled();
     expect(readFileSync(path, 'utf8')).toBe('pre-existing'); // untouched
   });
 

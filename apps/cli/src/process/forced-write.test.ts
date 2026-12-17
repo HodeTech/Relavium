@@ -22,6 +22,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { writeFileForStorage } from './owned-storage.js';
 import { WRITTEN_ELSEWHERE, writeForced } from './forced-write.js';
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -161,6 +162,30 @@ describe('the guard runs on both sides of the work, and a refusal takes the temp
     }
     expect(message).toBe(WRITTEN_ELSEWHERE);
     expect(readFileSync(target(), 'utf8'), 'the rename had happened').toBe('new\n');
+    expect(readdirSync(dir)).toEqual(['a.agent.yaml']);
+  });
+
+  it('publishes a new export only after staging, then verifies the final name', () => {
+    let sawStaged = false;
+    const refuseBeforeLink = () => {
+      const names = readdirSync(dir);
+      if (names.some((name) => name.endsWith('.tmp'))) {
+        sawStaged = true;
+        expect(names).not.toContain('a.agent.yaml');
+        throw new Error('staging interrupted');
+      }
+    };
+    expect(() => writeFileForStorage(target(), 'new', false, refuseBeforeLink)).toThrow(
+      WRITTEN_ELSEWHERE,
+    );
+    expect(sawStaged).toBe(true);
+    expect(readdirSync(dir)).toEqual([]);
+    expect(() =>
+      writeFileForStorage(target(), 'new', false, () => {
+        if (readdirSync(dir).includes('a.agent.yaml')) throw new Error('directory moved');
+      }),
+    ).toThrow(WRITTEN_ELSEWHERE);
+    expect(readFileSync(target(), 'utf8')).toBe('new');
     expect(readdirSync(dir)).toEqual(['a.agent.yaml']);
   });
 

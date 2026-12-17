@@ -331,7 +331,9 @@ describe('private session-instance output store', () => {
     expect(
       (await store.read(output.ref, { range: { ...range, end: 2 } })).range,
     ).not.toHaveProperty('requestedEnd');
-    await expect(store.read(output.ref, { range: { ...range, start: 3 } })).rejects.toThrow();
+    await expect(store.read(output.ref, { range: { ...range, start: 3 } })).rejects.toMatchObject({
+      reason: 'invalid_range',
+    });
   });
 
   it('preserves a ranged BOM and treats an empty file as zero source lines', async () => {

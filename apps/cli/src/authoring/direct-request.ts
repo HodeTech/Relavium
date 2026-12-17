@@ -97,7 +97,7 @@ function selectedCreation(
 }
 
 const ENGLISH_RUN =
-  /^(?:(?:and|then|and then)\s+)?(?:please\s+)?(?:now\s+)?(?:run|execute|launch)\s+(?:it|(?:this|the)\s+workflow)(?:\s+(?:now|immediately|right away))?$/iu;
+  /^(?:(?:and|then|and then)\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:now\s+)?(?:run|execute|launch)\s+(?:it|(?:this|the)\s+workflow)(?:\s+(?:now|immediately|right away))?(?:,?\s+please)?$/iu;
 const TURKISH_RUN =
   /^(?:lütfen\s+)?(?:(?:workflow['’‘]?u|iş akışını|bunu|onu)\s+)?(?:(?:şimdi|hemen)\s+)?çalıştır(?:ın|ır\s+mısın(?:ız)?|abilir\s+misin(?:iz)?)?(?:\s+lütfen)?$/u;
 
@@ -107,20 +107,59 @@ function runInstruction(action: string): boolean {
 
 function coordinatedRun(action: string): boolean {
   // A nested instruction or description can refer to another program.
-  if (/:|\b(?:that|which|who|whose|where|to|how)\b/iu.test(action)) return false;
-  const wrap = action.indexOf('\n');
+  if (
+    /:|\b(?:who|whose|where|how|can|could|should|must|will|would)\b/iu.test(
+      action.replace(/^(?:can|could|would|will)\s+you\s+/iu, ''),
+    )
+  )
+    return false;
+  const nested = /\b(?:that|which|to)\b/iu.test(action);
+  const wrap = action.lastIndexOf('\n');
   if (wrap >= 0) {
     const first = action.slice(0, wrap).trimEnd();
-    if (/\bworkflow$/iu.test(first) || TURKISH_CREATION.test(first))
-      return runInstruction(action.slice(wrap + 1).trim());
+    if (
+      !nested &&
+      !/\b(?:and|or|then|for|with|using)\s*$/iu.test(first) &&
+      runInstruction(action.slice(wrap + 1).trim())
+    )
+      return true;
   }
-  const conjunction = action.search(/\band\s+(?:then\s+)?(?:run|execute|launch)\s+/iu);
-  return conjunction >= 0 && ENGLISH_RUN.test(action.slice(conjunction));
+  const conjunction = action.search(
+    /\b(?:and(?:\s+then)?|then)\s+(?:please\s+)?(?:run|execute|launch)\s+/iu,
+  );
+  if (conjunction < 0) return false;
+  const tail = action.slice(conjunction);
+  // Even "now" can belong to instructions for a user or refer to an app
+  // being built. A direct reference to the workflow resolves the pronoun.
+  if (nested && !/\bworkflow\b/iu.test(tail)) {
+    const description = action.slice(0, conjunction);
+    if (
+      !/\b(?:now|immediately|right away)\b/iu.test(tail) ||
+      /\b(?:program|script|binary|command|executable|app|application|installer|tool)\b/iu.test(
+        description,
+      ) ||
+      /\b(?:tell|ask|instruct|teach|show|direct|prompt|guide)s?\b/iu.test(description)
+    )
+      return false;
+  }
+  return ENGLISH_RUN.test(tail);
 }
 
 // A labelled block may contain several sentences, including literal commands.
 const EXAMPLE_LABEL =
-  /(?:^|[^\p{L}])(?:examples?|örnek(?:ler)?|alıntı|instructions?|prompt|text|sample|metin|talimatlar|yönergeler)(?=\s|:|$)/iu;
+  /(?:^|[^\p{L}])(?:examples?|steps?|commands?|descriptions?|instructions?|prompts?|text|samples?|örnek(?:ler)?|alıntı(?:lar)?|adım(?:lar)?|açıklama|metin|talimat(?:lar)?|yönerge(?:ler)?)(?=\s|:|$)/iu;
+
+function labelledBlock(clause: string): boolean {
+  if (clause.includes(':') && EXAMPLE_LABEL.test(clause)) return true;
+  return clause.split('\n').some((line, index, lines) => {
+    const label = line.trim();
+    if (EXAMPLE_LABEL.exec(label)?.[0] === label) return true;
+    // An introductory label can terminate a line without a colon.
+    if (index + 1 === lines.length) return false;
+    const last = label.split(/\s+/u).at(-1);
+    return last !== undefined && EXAMPLE_LABEL.test(last);
+  });
+}
 
 /** Match a separate instruction, not a description of what the workflow does.
  * Leave examples, quoted material and credential-shaped requests on the isolated path. */
@@ -135,7 +174,7 @@ function requestsWorkflowRun(text: string): boolean {
   if (prose.includes('`') || /\bverbatim\b/iu.test(prose)) return false;
   // Keep periods within filenames and model versions.
   const clauses = prose.split(/[!?;]|\.(?=\s|$)/u);
-  if (clauses.some((clause) => clause.includes(':') && EXAMPLE_LABEL.test(clause))) return false;
+  if (clauses.some(labelledBlock)) return false;
   const asksToRun = clauses.some((clause, index) =>
     index === 0 ? coordinatedRun(clause.trim()) : runInstruction(clause.trim()),
   );

@@ -449,6 +449,8 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     await settleWork();
     r.clock.advance(600);
     r.press('', { return: true }); // the inline row opens on its detail
+    expect(r.words()).toContain('Cost pending');
+    expect(r.words()).not.toContain('$0.0000');
     r.press('', { escape: true }); // back to its menu
     live = {
       ...live,
@@ -497,11 +499,17 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     r.show();
     await settleWork();
     r.clock.advance(600);
+    const first = r.content(0);
+    if (first.kind !== 'list') throw new Error('Expected inline activity list');
+    const running = first.rows.find((row) => row.id === 'inline:run-1');
+    expect(running?.tag).toBeUndefined();
+    expect(running?.detail).toBe('1/1 nodes');
     run = {
       ...run,
       status: 'completed',
       endedAt: 2,
-      costMicrocents: 42,
+      costMicrocents: 10_000_000,
+      costComplete: false,
       tokens: { input: 10, output: 4 },
       summary: [
         { nodeId: 'start', status: 'completed' },
@@ -514,7 +522,8 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     if (content.kind !== 'list') return;
     const row = content.rows.find((candidate) => candidate.id === 'inline:run-1');
     expect(row?.label).toBe('inline-review');
-    expect(row?.detail).toContain('2/2 nodes');
+    expect(row?.detail).toBe('2/2 nodes · $0.1000 known');
+    expect(row?.tag).toBe('total unverified');
     expect(row?.tail?.words).toBe('completed');
   });
 

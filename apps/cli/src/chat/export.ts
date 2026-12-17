@@ -134,22 +134,21 @@ const WORKFLOW_ID_GRAMMAR = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
  * `relavium run <id>` finds it — never a UUID-named file in the working directory.
  *
  * It never overwrites another workflow. The id is the first of `<slug>`, `<slug>-2`, … that no catalog entry or
- * file stem already holds ({@link takenWorkflowIds}), and the file is created with `wx`, so a file that appears
- * in between is skipped too. The chosen id is written INTO the file as `workflow.id`, keeping the file name and
- * the id one thing.
+ * file stem already holds ({@link takenWorkflowIds}). A flushed temporary file is published by exclusive hard link.
+ * The chosen id is written into the file as `workflow.id`.
  *
  * The one overwrite is this session's OWN earlier export, recognized from the file itself rather than from
  * memory: a candidate file whose `metadata.relaviumExport` names this session ({@link ownExport}). So a second
  * `/export` updates the scaffold in place across a `/models` reseat, a `chat-resume` or a Home reopen, and a file
  * that merely sits at an old export's path — the scaffold renamed away and another workflow put there — is never
  * mistaken for it. The rewrite is atomic, and it replaces only the file it recognized: one changed or replaced
- * after the check is left alone, and the export moves on through the same names, rewriting another of this
- * session's own exports there or else taking the next free id.
+ * after the check is left alone. The plain path can try other candidates. A reviewed export is bound to
+ * the exact target shown in the popup and requires a new preview on change.
  *
  * The write is PINNED to the directory the confinement computed: every file operation names the canonical
  * `workflows` directory (`confineToProjectConfig`), not the project's spelling of it, and a guard refuses the write once that
  * directory stops resolving to itself (a link put in its place after the catalog scan). The pin narrows a swap of the directory's
- * name and, on the rewrite, reports what got through (the file may have gone to another directory); it does not close it, as a true
+ * name and, after placement, reports what got through (the file may have gone to another directory); it does not close it, as a true
  * pin needs `openat` and `renameat`, which Node lacks (see `forced-write.ts`). The path the result and the labels name stays the
  * project's own spelling.
  */
@@ -288,7 +287,7 @@ function projectRelativeOf(root: string, path: string): string {
   return relative(dirname(root), path).split(sep).join('/');
 }
 
-/** Whether something already sits at `path` (a file, a link, a directory): the write's `wx` would refuse it and move on to the next id. */
+/** Whether something already sits at `path` (a file, a link, a directory): exclusive publication would refuse it and move on to the next id. */
 function occupied(path: string): boolean {
   try {
     lstatSync(path);
@@ -521,8 +520,10 @@ function writeScaffold(
     throw storageBoundaryError(err);
   }
   try {
-    // Atomic create: `wx` fails with EEXIST if the target already exists — no TOCTOU window between a
-    // separate existence check and the write. Under `force` the target is looked at without being followed and a plain file is replaced
+    // Avoid staging private content for a known conflict. The hard link
+    // still refuses a target that appears after this early check.
+    if (!force && occupied(path)) return 'exists';
+    // Under `force` the target is looked at without being followed and a plain file is replaced
     // through a temporary and a rename (never opened by path with `w`, which follows a link, waits on a FIFO and truncates first); a
     // link, a FIFO or a device is refused in fixed words (review P0-1; the security sitting's M1).
     writeFileForStorage(path, yaml, force, guard);

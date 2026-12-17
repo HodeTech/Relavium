@@ -347,3 +347,24 @@ it.runIf(process.platform !== 'win32')(
     }
   },
 );
+
+it('does not charge protected names to either discovery matcher', async () => {
+  const fs = capability();
+  // 5+5+3 path units, one segment, 4077 stars and 5 retries per public name.
+  const glob = '*'.repeat(4077) + 'z';
+  observed.syntheticWalk = true;
+  try {
+    for (const extra of [false, true]) {
+      observed.extra = extra;
+      const found = await fs.findFiles?.('.', { glob });
+      const searched = await fs.searchFiles?.('.', { glob, pattern: 'unused' });
+      for (const result of [found, searched]) {
+        expect(result?.stats.limit).toBe(extra ? 'work' : undefined);
+        expect(result?.stats.entriesVisited).toBe(4097);
+      }
+    }
+  } finally {
+    observed.syntheticWalk = false;
+    observed.extra = false;
+  }
+});

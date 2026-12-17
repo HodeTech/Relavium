@@ -9,6 +9,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  statSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -126,45 +128,56 @@ afterEach(() => {
 
 describe('only the export shown to the user may be committed', () => {
   for (const rewrite of [false, true]) {
-    it.each(['ancestor', 'alias', 'directory'])(
-      `refuses a changed %s even for an identical relative path (overwrite ` +
-        String(rewrite) +
-        ')',
-      (change) => {
-        if (change === 'alias' && process.platform === 'win32') return;
-        const child = join(cwd, 'child');
-        const alias = join(cwd, 'selection');
-        const at = change === 'alias' ? alias : child;
-        const marker = join(child, '.relavium');
-        mkdirSync(join(marker, 'workflows'), { recursive: true });
-        if (change === 'alias') symlinkSync(child, alias);
-        const live = () => ({
-          ...options('s1', at),
-          projectConfigDir: findProjectConfigDir(at, homeDir),
-        });
-        if (rewrite) {
-          exportSessionToProject(live());
-          exportSessionToProject(options());
-        }
-        const shown = prepareSessionExport(live());
-        expect(shown.overwrites).toBe(rewrite);
-        if (change === 'ancestor') renameSync(marker, join(child, 'moved'));
-        if (change === 'alias') {
-          unlinkSync(alias);
-          symlinkSync(cwd, alias);
-        }
-        if (change === 'directory') {
-          renameSync(join(marker, 'workflows'), join(child, 'moved'));
-          mkdirSync(join(marker, 'workflows'));
-          if (rewrite) exportSessionToProject(live());
-        }
-        const now = prepareSessionExport(live());
-        expect(now).toEqual(shown);
-        expect(() => exportSessionToProject(live(), shown)).toThrow(/changed/);
-        expect(exportSessionToProject(live(), now).path).toContain('my-session.relavium.yaml');
-      },
-    );
+    for (const change of ['ancestor', 'alias', 'directory']) {
+      it.skipIf(change === 'alias' && process.platform === 'win32')(
+        `refuses a changed ${change} even for an identical relative path (overwrite ${String(rewrite)})`,
+        () => {
+          const child = join(cwd, 'child');
+          const alias = join(cwd, 'selection');
+          const at = change === 'alias' ? alias : child;
+          const marker = join(child, '.relavium');
+          mkdirSync(join(marker, 'workflows'), { recursive: true });
+          if (change === 'alias') symlinkSync(child, alias);
+          const live = () => ({
+            ...options('s1', at),
+            projectConfigDir: findProjectConfigDir(at, homeDir),
+          });
+          if (rewrite) {
+            exportSessionToProject(live());
+            exportSessionToProject(options());
+          }
+          const shown = prepareSessionExport(live());
+          expect(shown.overwrites).toBe(rewrite);
+          if (change === 'ancestor') renameSync(marker, join(child, 'moved'));
+          if (change === 'alias') {
+            unlinkSync(alias);
+            symlinkSync(cwd, alias);
+          }
+          if (change === 'directory') {
+            renameSync(join(marker, 'workflows'), join(child, 'moved'));
+            mkdirSync(join(marker, 'workflows'));
+            if (rewrite) exportSessionToProject(live());
+          }
+          const now = prepareSessionExport(live());
+          expect(now).toEqual(shown);
+          expect(() => exportSessionToProject(live(), shown)).toThrow(/changed/);
+          expect(exportSessionToProject(live(), now).path).toContain('my-session.relavium.yaml');
+        },
+      );
+    }
   }
+
+  it('refuses a same-inode, same-size change after preview', () => {
+    const { path } = exportSessionToProject(options());
+    const shown = prepareSessionExport(options());
+    const before = statSync(path);
+    const changed = readFileSync(path, 'utf8').replace('My Session', 'My Changed');
+    expect(changed).not.toBe(readFileSync(path, 'utf8'));
+    writeFileSync(path, changed);
+    expect(statSync(path)).toMatchObject({ ino: before.ino, size: before.size });
+    expect(() => exportSessionToProject(options(), shown)).toThrow(/changed/);
+    expect(readFileSync(path, 'utf8')).toBe(changed);
+  });
 
   it('never falls through to an unreviewed suffix or overwrite after confirmation', () => {
     const shown = prepareSessionExport(options());

@@ -2773,7 +2773,7 @@ async function listOne(
     throw new FsCapabilityError('list_directory: the path is not a directory');
   }
   const matcher =
-    opts.glob === undefined ? undefined : compileTraversalGlob('list_directory', opts.glob);
+    opts.glob === undefined ? undefined : compileTraversalGlob('list_directory', opts.glob, signal);
   const cap = Math.min(maxEntries, MAX_LIST_ENTRIES);
   const entries: DirEntry[] = [];
   let truncated = false;
@@ -2836,9 +2836,18 @@ const SCAN_MATCHES = 200;
 // cannot buy more work by raising the search ceiling (ADR-0142).
 const SCAN_WORK = 16 * 1024 * 1024;
 // One counter per invocation, including failed matches and every visited directory.
-function matcherBudget(limit: Error): (units?: number) => void {
+function matcherBudget(
+  limit: Error,
+  signal: AbortSignalLike | undefined,
+): (units?: number) => void {
   let remaining = SCAN_WORK;
+  let untilCheck = 1024;
   return (units = 1) => {
+    untilCheck -= units;
+    if (untilCheck <= 0) {
+      throwIfAborted(signal);
+      untilCheck = 1024;
+    }
     remaining -= units;
     if (remaining < 0) throw limit;
   };
@@ -3104,7 +3113,7 @@ async function discover(
   const ignored = compileIgnore(...bodies);
   let searchWork = 0;
   const matcherLimit = new Error('filesystem matcher work limit reached');
-  const consumeMatcherWork = matcherBudget(matcherLimit);
+  const consumeMatcherWork = matcherBudget(matcherLimit, signal);
   const matchesGlob = glob === undefined ? () => true : compileGlob(glob, consumeMatcherWork);
   const files: { path: string; sizeBytes: number; lastModified: string; mtimeMs: number }[] = [];
   const matches: { path: string; line: number; content: string; omittedBytes: number }[] = [];
@@ -3177,11 +3186,11 @@ async function discover(
       ): 'stop' | 'ignored' | 'matched' | 'unmatched' {
         try {
           // Meter actual comparisons and retries; workspace rules do not own granted sibling roots.
+          if (isSensitivePolicyReadPath(candidate, config.pathPolicy)) return 'ignored';
           consumeMatcherWork(rel.length + workspaceRel.length + 3);
           const ignoredCandidate =
-            isSensitivePolicyReadPath(candidate, config.pathPolicy) ||
-            (isWithinFsRoot(workspaceRoot, candidate) &&
-              ignored.ignores(workspaceRel, entry.isDirectory(), consumeMatcherWork));
+            isWithinFsRoot(workspaceRoot, candidate) &&
+            ignored.ignores(workspaceRel, entry.isDirectory(), consumeMatcherWork);
           const matchesCandidate = !ignoredCandidate && (entry.isDirectory() || matchesGlob(rel));
           if (ignoredCandidate) return 'ignored';
           return matchesCandidate ? 'matched' : 'unmatched';
@@ -3753,6 +3762,7 @@ async function collectGlobFiles(
   const matcher = compileTraversalGlob(
     'read_file',
     slash < 0 ? portablePattern : portablePattern.slice(slash + 1),
+    signal,
   );
   const out: { real: string; rel: string; size: number; mtimeMs: number }[] = [];
   let matchCap = false;
@@ -3813,6 +3823,7 @@ async function collectGlobFiles(
 function compileTraversalGlob(
   tool: 'read_file' | 'list_directory',
   pattern: string,
+  signal: AbortSignalLike | undefined,
 ): (path: string) => boolean {
   // A narrower call can succeed. Repeating the same expensive walk cannot help.
   const consume = matcherBudget(
@@ -3822,6 +3833,7 @@ function compileTraversalGlob(
       undefined,
       { recoverable: true, retryable: false },
     ),
+    signal,
   );
   const matches = compileGlob(pattern, consume);
   return (path) => {
