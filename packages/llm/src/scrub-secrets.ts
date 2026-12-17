@@ -120,7 +120,7 @@ export function secretMaskRanges(text: string): readonly SecretMaskRange[] {
   for (const range of ranges) {
     const last = merged.at(-1);
     if (last !== undefined && range.start < last.end) last.end = Math.max(last.end, range.end);
-    else merged.push({ ...range });
+    else merged.push({ start: range.start, end: range.end });
   }
   const exact = maskRanges(text, merged) === masked;
   return Object.freeze(
