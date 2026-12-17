@@ -2267,8 +2267,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // Keep recovered data local to the previous identity. No draft or bytes
   // go into history, the snapshot used by the Home view or another chat.
   const recovered = new Map<string, UnsentWork>();
+  let fileReads = 0;
   function promptRestored(): void {
     if (
+      fileReads > 0 ||
       state.input.text ||
       state.attachments.length ||
       state.session?.store.getSnapshot().queue.items.length
@@ -4984,8 +4986,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const acceptMention = (owner: MentionOwner, path: string): void => {
     const epoch = submitEpoch; // capture: a submit since accept ⇒ the buffer moved on (drop the inject)
     const stale = (): boolean => !owner.current() || submitEpoch !== epoch;
+    fileReads += 1;
     void owner.reader.read(path).then(
       ({ content, sizeBytes, canonicalTouch }) => {
+        fileReads -= 1;
         if (stale()) return; // the owner left or the buffer was submitted mid-read — drop it
         history = resetHistoryNav(history); // a real edit ends history navigation
         // Insert the compact `@path` marker (the inline reference) + queue the file as a pending attachment (its
@@ -5015,6 +5019,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         if (warn !== undefined) owner.note(warn);
       },
       () => {
+        fileReads -= 1;
         if (stale()) return;
         owner.note('@ mention could not read that file (refused, binary, or too large)');
       },

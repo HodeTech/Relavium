@@ -18,6 +18,8 @@ import {
   INLINE_TRANSCRIPT_BOUND,
   assertRenderStoreAgree,
 } from './session-view-model.js';
+import { queueDraft } from './queue-host.js';
+import { pauseQueue } from './type-ahead-queue.js';
 import { bracketed, settleFrames, waitFor, withoutStyles } from './harness-util.js';
 
 /**
@@ -172,6 +174,47 @@ describe('ChatApp mounted disclosure surface (ADR-0098)', () => {
     expect(h.lastFrame()).not.toContain('sk-');
     expect(h.lastFrame()).not.toContain('switch with');
   });
+
+  it.each([false, true])(
+    'interrupts activation only with nothing to lose (carried queue: %s)',
+    async (carried) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      if (carried) {
+        queueDraft(store, 'waiting', [], false);
+        store.updateQueue(pauseQueue);
+      }
+      const submitted: string[] = [];
+      let ready = () => {};
+      const activation = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const onActivated = vi.fn(() => activation);
+      const h = mountChat(store, {
+        onActivated,
+        onSubmit: (line) => {
+          submitted.push(line);
+          return Promise.resolve();
+        },
+      });
+      await waitFor(() => onActivated.mock.calls.length === 1);
+      Object.defineProperty(h.stdout, 'columns', { value: 80, configurable: true });
+      Object.defineProperty(h.stdout, 'rows', { value: 24, configurable: true });
+      h.stdout.emit('resize');
+      await settleFrames();
+      h.stdin.write('\x03');
+      await settleFrames();
+      ready();
+      await settleFrames();
+      expect(submitted).toEqual(carried ? [] : ['/cancel']);
+      if (carried) {
+        h.stdin.write('\x03');
+        await waitFor(() => (h.lastFrame() ?? '').includes('Discard 1 waiting message?'));
+        expect(h.lastFrame()).toContain('Discard 1 waiting message?');
+        expect(store.getSnapshot().queue.items).toHaveLength(1);
+        expect(submitted).toEqual([]);
+      }
+    },
+  );
 
   it('activates after commit and displays a notice delivered by the activation hook', async () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);

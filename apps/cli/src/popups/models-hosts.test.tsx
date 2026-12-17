@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ReasoningEffort } from '@relavium/shared';
 
+import type { MentionReader } from '../render/tui/mention.js';
 import type { ReseatTarget } from '../commands/chat.js';
 import { ConfigWriteRefusedError } from '../config/write.js';
 import type { HomeChatSession, HomeModelsPort } from '../render/tui/home-controller.js';
@@ -148,18 +149,26 @@ async function mountChat(
   host: Host,
   variant: Variant,
   setup: ReturnType<typeof chatSetup>,
+  mentionReader?: MentionReader,
 ): Promise<ChatMount> {
   const m =
     host === 'chat'
       ? await mountHostedChat(variant, {
           settings: setup.port,
           seed: { model: GRADED, transcript: [] },
-          hosted: setup.hosted,
+          hosted: {
+            ...setup.hosted,
+            session: { ...setup.hosted.session, ...(mentionReader ? { mentionReader } : {}) },
+          },
         })
       : mountStandaloneChat(variant, {
           settings: setup.port,
           seed: { model: GRADED, transcript: [] },
-          standalone: { ...setup.standalone, setAnnouncer: setup.bind },
+          standalone: {
+            ...setup.standalone,
+            ...(mentionReader ? { mentionReader } : {}),
+            setAnnouncer: setup.bind,
+          },
         });
   // The Home binds the session's announcements to its channel in `driveHome`; the matrix Home has no line handler, so the test binds it.
   if (host === 'chat')
@@ -291,6 +300,53 @@ it('retains the selected file when a read finishes behind the standalone model p
 describe.each(HOSTS)('/models in the %s host', (host) => {
   describe.each(RENDERERS)('%s', (renderer) => {
     const variant = variantOf(renderer);
+
+    it('does not send a file that arrives after Enter on the effort form', async () => {
+      const setup = chatSetup();
+      let finish = (): void => undefined;
+      const read = vi.fn(
+        () =>
+          new Promise<{ content: string; sizeBytes: number }>((resolve) => {
+            finish = () => resolve({ content: 'x', sizeBytes: 1 });
+          }),
+      );
+      const m = await mountChat(host, variant, setup, {
+        list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+        read,
+      });
+      try {
+        m.key('@');
+        await m.settle();
+        m.key(KEYS.enter);
+        await m.settle();
+        expect(read).toHaveBeenCalledOnce();
+        m.skip(3000);
+        await openModels(m, async () => {
+          for (const ch of '/models') {
+            m.key(ch);
+            await m.settle();
+          }
+          m.key(KEYS.enter);
+          await m.settle();
+        });
+        await pressUntil(m, KEYS.enter, () => popupStep(m) === 1);
+        m.skip(PATIENT_MS);
+        m.key(KEYS.right);
+        await m.settle();
+        await pressUntil(m, KEYS.enter, () => !m.popups.getSnapshot().open);
+        expect(setup.tiers).toEqual(['high']);
+        finish();
+        await m.settle();
+        expect(m.text()).toContain('@notes');
+        m.key(KEYS.enter);
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        expect(m.text()).toContain('@notes');
+      } finally {
+        finish();
+        m.unmount();
+      }
+    });
 
     it('keeps the current chat and its command attachment when a switch would lose it', async () => {
       const setup = chatSetup();

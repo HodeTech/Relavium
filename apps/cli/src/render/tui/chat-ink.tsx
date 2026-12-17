@@ -2163,6 +2163,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const closing = useRef(false);
   const acceptsInput = (): boolean =>
     !closing.current && props.inputEnabled?.() !== false && holdsCustody(liveOverlays());
+  const fileReads = useRef(0);
   const [discard] = useState(() => {
     const review = createDiscardReview({ history: props.store.keyHistory });
     // A remount after a model change can start with a carried, paused group.
@@ -2422,8 +2423,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           interruptArmed: interruptRef.current.armedAt !== undefined,
         }),
       // A popup that opens over a card (a race) resets the card's acknowledgement and dwell origin, synchronously.
+      // A file selected before the popup can arrive after its closing Enter.
       onReturn: () => {
         if (
+          fileReads.current > 0 ||
           editorRef.current.text ||
           attachmentsRef.current.length ||
           storeRef.current.getSnapshot().queue.items.length
@@ -2556,8 +2559,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       !props.store.isSealed() &&
       storeRef.current === props.store &&
       submitGenRef.current === gen;
+    fileReads.current += 1;
     void reader.read(path).then(
       ({ content, sizeBytes, canonicalTouch }) => {
+        fileReads.current -= 1;
         if (!currentDraft()) return;
         if (interruptRef.current.emptyPrompt) disarmInterrupt();
         const offset = editorRef.current.cursor;
@@ -2579,6 +2584,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         if (warn !== undefined) props.store.note(warn);
       },
       () => {
+        fileReads.current -= 1;
         if (!currentDraft()) return;
         props.store.note('@ mention could not read that file (refused, binary, or too large)');
       },
@@ -3273,9 +3279,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       return;
     }
     const interrupt = isInterruptKey(char, key);
-    // Before activation only the interrupt is live, and it ends the session: nothing is on screen yet that could be lost.
+    // A new chat has nothing to lose. On a model change the previous
+    // chat's waiting group is already installed before activation finishes.
     if (!activationReady.current) {
-      if (interrupt) cancelOnce();
+      if (interrupt && props.store.getSnapshot().queue.items.length === 0) cancelOnce();
       else props.store.noteForeignInput(char, key);
       return;
     }
