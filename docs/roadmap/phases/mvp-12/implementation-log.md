@@ -271,3 +271,18 @@ The combined check of `2e7c6203e` and the pending 2b work passed all 28 tasks an
 The separate defensive check of `47d02a402..bda83b5d1` found no remaining deviations. The cumulative review identified another transition in scope. Enter descended into a directory and Escape restored the literal filter. The next unmarked repeat sent the draft. Confirmed the failure through the bare Home, the hosted controller and both mounted chat hosts. Leave the Enter guard with the picker across navigation, cancellation and a paste it does not own. Once back, editing and pressing Enter still submits. Five focused suites passed 186 tests. Seven suites on the isolated staged source passed 275.
 
 A run that overlapped the failing picker tests and an updated gate legend is excluded. The fresh run on `413cd032a` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,754 passed and 84 skipped.
+
+### The owner of a key before the editor returns
+
+A separate defensive review of `47d02a402..93793ec02` found no safeguard deviations. The new cumulative reviewer traced two unmarked repeats on Home. Reproduced both and added a timing variant.
+
+- Select a file with Tab and type `/clear` in the Home palette. Press Enter over the unavailable row and close the palette with Escape. A repeat sent the attachment whether it arrived before the key or after dismissal.
+- Shrink a draft review to 79×23. The reduced frame closed the review. Enter while small and a repeat after restore sent the draft.
+
+Observe who owns Enter before handling a key, including a choice that leaves a list open. Keep the lock across a cancellation or a paste in that overlay. The Home root also records keys it consumes without calling the controller. A new reported press or an edit followed by Enter still submits.
+
+Eight focused suites passed 409 tests. Four suites including the reduced-frame case passed 135. Nine suites on the staged files passed 428. In a private keyless tmux PTY at 80×24, shrink a real draft review, press Enter at 79×23, restore and repeat. The draft stayed in the prompt. Typing one more character and pressing Enter opened provider setup. No provider request ran.
+
+The first integrated pass exposed nine regressions. The controller treated a host popup as though it processed its keys itself, bypassing refusal notifications. On standalone chat the closing Enter of a preference prompt held back a normal empty submit. Keep the root's prompts separate from the controller's own key routes. Guard a native return when work can actually be sent. The final staged source passed type checking and 513 tests in 12 suites, including those nine cases. Repeated the PTY test on the new build with the same result.
+
+The integrated check of `cea8882f0` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,757 passed and 84 skipped.
