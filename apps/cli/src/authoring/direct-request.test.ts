@@ -16,6 +16,11 @@ describe('direct authoring request', () => {
     ['Create a workflow that asks me for approval before running.', 'workflow'],
     ['Create a workflow that can run immediately.', 'workflow'],
     ['Create a workflow that can build a program and run it.', 'workflow'],
+    ['Create a workflow for my test suite that when called must\nrun it.', 'workflow'],
+    [
+      'Create a workflow that when called will build a test suite and run it immediately.',
+      'workflow',
+    ],
     [
       'Create a workflow with a reviewer named Will who will build a program and run it now.',
       'workflow',

@@ -113,10 +113,10 @@ const OTHER_TARGET =
 
 function coordinatedRun(clause: string): boolean {
   if (/:|\bhow\b/iu.test(clause)) return false;
-  // Exclude a declared name such as "Will" only in the syntax probe.
-  // A subsequent modal still introduces a dependent clause.
+  // Only ignore a modal in a name declaration. In "when called will"
+  // the modal still introduces a dependent instruction.
   const action = clause.replace(
-    /\b(named|called)[ \t]+(?:can|could|should|must|will|would)\b/giu,
+    /\b((?:agent|assistant|reviewer|specialist|worker|workflow)[ \t]+(?:named|called))[ \t]+(?:can|could|should|must|will|would)\b/giu,
     '$1 …',
   );
   const dependent = DEPENDENT.test(action.replace(/^(?:can|could|would|will)\s+you\s+/iu, ''));
