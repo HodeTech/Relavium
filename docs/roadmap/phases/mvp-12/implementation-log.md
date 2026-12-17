@@ -265,3 +265,9 @@ The next complete review and separate safeguard check of `47d02a402..d05af9d74` 
 All three cases failed before correction. Thirteen focused suites passed 523 tests. A separate checkout of the staged files passed 592 tests in 14 suites.
 
 The combined check of `2e7c6203e` and the pending 2b work passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,749 passed and 84 skipped.
+
+### Directory navigation in the file picker
+
+The separate defensive check of `47d02a402..bda83b5d1` found no remaining deviations. The cumulative review identified another transition in scope. Enter descended into a directory and Escape restored the literal filter. The next unmarked repeat sent the draft. Confirmed the failure through the bare Home, the hosted controller and both mounted chat hosts. Leave the Enter guard with the picker across navigation, cancellation and a paste it does not own. Once back, editing and pressing Enter still submits. Five focused suites passed 186 tests. Seven suites on the isolated staged source passed 275.
+
+A run that overlapped the failing picker tests and an updated gate legend is excluded. The fresh run on `413cd032a` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,754 passed and 84 skipped.
