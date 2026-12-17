@@ -115,15 +115,21 @@ The website archive contains no host configuration. After a host change,
 validate the complete Caddyfile before reloading and keep the previous
 public file outside the import directory for rollback.
 
-Check both responses without following the redirect. Each should print
-`308 https://relavium.ai/docs?lang=tr`. Check the destination separately.
+Require the exact first redirect over both protocols. A second hop,
+including a loop, fails the separate destination check. After deploying
+the host configuration verify the HTTPS alias also serves HSTS.
 
 ```sh
+set -eu
 for scheme in http https; do
-  curl -sS --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}\n' \
-    "$scheme://www.relavium.ai/docs?lang=tr"
+  redirect=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}' \
+    "$scheme://www.relavium.ai/docs?lang=tr")
+  test "$redirect" = '308 https://relavium.ai/docs?lang=tr'
 done
-curl -fsSI 'https://relavium.ai/docs?lang=tr'
+status=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' 'https://relavium.ai/docs?lang=tr')
+test "$status" = '200'
+curl -sSI --max-time 20 'https://www.relavium.ai/docs?lang=tr' \
+  | grep -i '^strict-transport-security: max-age=31536000'
 ```
 
 ## Host recovery

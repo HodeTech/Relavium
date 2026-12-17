@@ -5,5 +5,6 @@ relavium.ai {
 }
 
 http://www.relavium.ai, https://www.relavium.ai {
+	header Strict-Transport-Security "max-age=31536000"
 	redir https://relavium.ai{uri} 308
 }
