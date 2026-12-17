@@ -113,11 +113,12 @@ const OTHER_TARGET =
 
 function coordinatedRun(clause: string): boolean {
   if (/:|\bhow\b/iu.test(clause)) return false;
-  // Only ignore a modal in a name declaration. In "when called will"
-  // the modal still introduces a dependent instruction.
+  // A proper name immediately before the run instruction can look like
+  // a modal. Keep passive descriptions such as "the first agent called will".
   const action = clause.replace(
-    /\b((?:agent|assistant|reviewer|specialist|worker|workflow)[ \t]+(?:named|called))[ \t]+(?:can|could|should|must|will|would)\b/giu,
-    '$1 …',
+    /\b((?:agent|assistant|reviewer|specialist|worker|workflow)[ \t]+(?:named|called))[ \t]+(can|will)\b(?=[ \t]+(?:and|then)\b|[ \t]*\n)/giu,
+    (declaration: string, role: string, name: string) =>
+      name === 'Will' || name === 'Can' ? role + ' …' : declaration,
   );
   const dependent = DEPENDENT.test(action.replace(/^(?:can|could|would|will)\s+you\s+/iu, ''));
   const nested = dependent || /\b(?:that|which|to)\b/iu.test(action);

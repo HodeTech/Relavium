@@ -18,6 +18,14 @@ describe('direct authoring request', () => {
     ['Create a workflow that can build a program and run it.', 'workflow'],
     ['Create a workflow for my test suite that when called must\nrun it.', 'workflow'],
     [
+      'Create a workflow for a test suite in which the first agent called must\nrun it.',
+      'workflow',
+    ],
+    [
+      'Create a workflow in which the first agent called will build a test suite and run it immediately.',
+      'workflow',
+    ],
+    [
       'Create a workflow that when called will build a test suite and run it immediately.',
       'workflow',
     ],
@@ -141,6 +149,7 @@ describe('direct authoring request', () => {
     'Create a workflow for reviews, then run it now.',
     'Create a workflow with a reviewer\nRun it now.',
     'Create a workflow with a reviewer named Will and run it now.',
+    'Create a workflow with an agent named Can and run it now.',
     'Create a workflow with a reviewer called Will\nRun it now.',
     'Create a workflow to review files\nRun it now.',
     'Create a workflow to review files\nRun it.',
