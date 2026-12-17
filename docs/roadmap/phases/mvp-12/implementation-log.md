@@ -133,3 +133,15 @@ The draft review rejects modified affirmatives and owns keys replayed after a sl
 The first full rerun passed 34,596 CLI tests and caught three stale checks. Updated the width table for a blank prompt, the assertion that the standalone keyboard checks both overlay custody and the closing state, and the registration of discard hints. The [legend recorder](../../../../apps/cli/src/render/tui/legend-golden/recorders/home-host.tsx) covers narrow-terminal guidance, locked and unlocked answers, and startup with and without attachments.
 
 On `16245573c`, all 28 workspace tasks and seven builds passed (24 and six cached). The CLI passed 34,599 tests with 84 skipped. A keyless NO_COLOR tmux PTY with a draft shrank from 80×24 to 79×23. It named the resize requirement. At the reduced size an early and a delayed Ctrl+Y both left the review pending. Ctrl+C followed by a return to 80×24 restored the exact draft.
+
+### Round 2
+
+Three fresh reviewers examined the cumulative range `47d02a402..3408b3bb0`. Reproduced a transition failure by running the real store seal during teardown. Sealing clears the queue. Preserve the reviewed group through writer retirement, check the replacement again and let a failed switch recover the paused group in the original session. Keeping a typed resume request leaves the command and cursor intact.
+
+Mounted tests reproduced a delayed file read joining recalled text in both chats. Tie the read to the current editor generation. Opening the model picker from the palette may temporarily take the keyboard while that draft remains live. A separate [picker test](../../../../apps/cli/src/popups/models-hosts.test.tsx) verifies that the file returns with the same draft. A late selection on Home disarms a pending exit.
+
+Keeping a decision consumes held Enter repeats before the composer can send a draft or a waiting group. A changing queue retires the question without waiting for another key. Workflow exit requires a fresh affirmative even when the draft decision used the same key. The waiting count now carries the queue shortcut during a turn, leaving room for the two ways to stop. Test the compact Auto disclosure together with those keys.
+
+The first workspace run counted an extra character in two stream tests. Both counted every x on the screen including the new exit hint. Changing the fixture marker reproduced the original 544-cell ceiling in both hosts without changing the budget.
+
+A rerun spanning a laptop sleep was interrupted after timeout failures. The uninterrupted run on `ffcb19b83` passed all 28 tasks and seven builds (25 and six cached). The CLI passed 34,616 tests with 84 skipped. In an isolated keyless tmux PTY, Enter on the draft review followed by a resize from 80×24 to 100×30 and five further Enter presses kept the synthetic draft on Home. A second review followed by Enter, Ctrl+N and Enter also kept the draft and opened no provider flow.
