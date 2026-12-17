@@ -153,6 +153,10 @@ export function createDiscardReview(options: {
     lock.sync();
     for (const listener of listeners) listener();
   }
+  function claimEnter() {
+    heldEnter.chosen(now());
+    reportedEnter = true;
+  }
   function keep() {
     if (pending === undefined) return;
     pending = undefined;
@@ -186,10 +190,7 @@ export function createDiscardReview(options: {
       if (!frame) return false;
       // Navigation can open on Enter. Its repeats still belong to this
       // sheet after dismissal, including when resize invalidates the frame.
-      if (action !== 'draft' && action !== 'queue') {
-        heldEnter.chosen(now());
-        reportedEnter = true;
-      }
+      if (action !== 'draft' && action !== 'queue') claimEnter();
       pending = { frame, valid: () => sameWork(work, read()), commit };
       chord.begin();
       guard.open(true);
@@ -201,8 +202,14 @@ export function createDiscardReview(options: {
       if (pending.visible === undefined) chord.shown();
       pending.visible = visible;
     },
-    input(input: string, key: ChordKey) {
+    input(input: string, key: ChordKey, workflowExit = false) {
       const decision = pending;
+      // The workflow guard owns the next key and records it itself. Keep
+      // Enter with that guard through Stay and any intervening file read.
+      if (!decision && workflowExit) {
+        if (key.return) claimEnter();
+        return false;
+      }
       if (!decision) {
         if (
           key.return &&
@@ -216,10 +223,7 @@ export function createDiscardReview(options: {
         heldEnter.typed();
         return false;
       }
-      if (key.return) {
-        heldEnter.chosen(now());
-        reportedEnter = true;
-      }
+      if (key.return) claimEnter();
       const stamp = chord.stamp();
       const answer = reduceChordKey(input, key);
       if (!decision.valid() || key.escape || isInterruptKey(input, key) || answer === 'deny') {

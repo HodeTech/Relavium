@@ -240,6 +240,67 @@ it('requires a fresh second affirmative when a reviewed exit would also stop a r
   expect(run.host.cancel).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ['navigation', { return: true, eventType: 'repeat' }],
+  ['navigation', ENTER],
+  ['pending file', { return: true, eventType: 'repeat' }],
+  ['pending file', ENTER],
+] as const)(
+  'keeps Enter on the workflow guard after staying with a %s (%j)',
+  async (route, repeat) => {
+    let finish = (): void => undefined;
+    const startChat = vi.fn(() => new Promise<HomeChatSession>(() => {}));
+    const {
+      controller: c,
+      pass,
+      run,
+    } = mount(RUNNING, {
+      startChat,
+      mentionReader: {
+        list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+        read: () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ content: 'x', sizeBytes: 1 });
+          }),
+      },
+    });
+    c.handleKey('@', {});
+    await flush();
+    c.handleKey('', ENTER);
+    if (route === 'navigation') {
+      type(c, '/exit');
+      finish();
+      await flush();
+      pass(3000);
+      c.handleKey('', ENTER);
+      const frame = c.discard.getSnapshot();
+      if (!frame) throw new Error('Expected a draft decision');
+      c.discard.shown(frame, () => true);
+      pass(3000);
+      ctrl(c, 'y');
+    } else {
+      ctrl(c, 'd');
+    }
+    expect(c.getSnapshot().exitGuard).toBe('confirm');
+    pass(3000);
+    c.handleKey('', { return: true, eventType: 'press' });
+    if (route === 'pending file') {
+      finish();
+      await flush();
+    }
+    ctrl(c, 'n');
+    expect(c.getSnapshot().exitGuard).toBeUndefined();
+    const before = c.getSnapshot();
+    expect(before.attachments).toHaveLength(1);
+    c.handleKey('', repeat);
+    await flush();
+    expect(startChat).not.toHaveBeenCalled();
+    expect(run.host.cancel).not.toHaveBeenCalled();
+    expect(c.getSnapshot().input).toEqual(before.input);
+    expect(c.getSnapshot().attachments).toEqual(before.attachments);
+  },
+);
+
 it('a late selection invalidates the separate workflow exit decision', async () => {
   let finish = (): void => undefined;
   const {

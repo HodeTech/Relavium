@@ -6024,7 +6024,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   /** A key through the Home's gates (see {@link HomeController.handleKey}): the live route, and the route a key the slide queued takes. */
   const routeKey = (input: string, key: HomeKeyEvent): void => {
-    if (discard.input(input, key)) return;
+    if (discard.input(input, key, state.exitGuard !== undefined)) return;
     if (!exiting && !state.nativeActionBusy && !swapOwnsInput(input, key)) dispatchKey(input, key);
   };
   /** A bracketed paste through the Home's gates (see {@link HomeController.handlePaste}). */
