@@ -12,6 +12,8 @@
 > **[MVP-12](mvp-12.md) · 2026-12-14.** D106 adds the bounded CLI display, worker inspection and recovery slices of 2.6.L/N/O alongside the existing MVP workstreams. Full localization, general themes and the wider child-session lifecycle remain open.
 >
 > **MVP-A40 · 2026-12-16.** Add [Diagnose mode](mvp-12/diagnose-mode.md) under 2.6.L. [Update the user manuals and website Docs](mvp-12/manuals.md) after the feature and after all MVP-12 changes.
+
+> **MVP-A41 · 2026-12-17.** Include [live model choice](mvp-12/worker-choice.md) and [dynamic workflows](mvp-12/dynamic-workflows.md) in MVP-12. The interactive root coordinates read-only tasks. D57 and authored subworkflows keep their separate scope.
 > Live progress is canonical in [../current.md](../current.md); the rest of the phase follows. Depends on the Phase 2.5
 > spine (the wired tool-environment and the per-tool approval / mode system), which is **complete** (M2.5-4,
 > PR #69, 2026-07-08), so this phase is unblocked.
@@ -1568,8 +1570,8 @@ on 2026-11-08, when MVP-2 was re-planned around the Home
 MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14.
 The [2026-12-16 review](mvp-12.md#readiness-on-2026-12-16) adds MVP-A36
 through MVP-A39. The maintainer added [MVP-A40](mvp-12/diagnose-mode.md)
-on the same date. The [evidence protocol](mvp-12/verification.md) covers
-all ten. Proposed decisions remain open for the affected work.
+on the same date and [MVP-A41](mvp-12/dynamic-workflows.md) on 2026-12-17.
+The [evidence protocol](mvp-12/verification.md) covers all eleven. Proposed decisions remain open for the affected work.
 
 | ID | Workstream | Item and acceptance |
 |---|---|---|
@@ -1613,6 +1615,7 @@ all ten. Proposed decisions remain open for the affected work.
 | MVP-A38 | 2.6.E/G | [Chat history](mvp-12/chat-history.md). Reach older chats by arrow, remove only reviewed chats and restore one without affecting workflow runs. Q14–15. |
 | MVP-A39 | 2.6.N/Q | [Usage and budgets](mvp-12/usage-and-budgets.md). Display tokens without a price, qualify estimates and prove independent limit checks across restart. Q16–17. |
 | MVP-A40 | 2.6.L | [Diagnose mode](mvp-12/diagnose-mode.md). Configure and stop local recording, prove privacy and save a reviewed incident without sending it. Q18–19. Require [manuals and website Docs](mvp-12/manuals.md) after this feature and across all MVP-12 work before closure. |
+| MVP-A41 | 2.6.N/O | [Live model selection](mvp-12/worker-choice.md) for specialists and workflow nodes, [adaptive planning and execution](mvp-12/dynamic-workflows.md), root control, selective repair and evidence-based synthesis. Q20–25. |
 
 **Done:** MVP-A1, MVP-A2, MVP-A3, MVP-A4 and MVP-A7 shipped with MVP-1, accepted 2026-11-06 and on `main` since
 PR #97 (merged 2026-11-07); the acceptance record is [current.md](../current.md#next-work--the-cli-mvp) item 1.

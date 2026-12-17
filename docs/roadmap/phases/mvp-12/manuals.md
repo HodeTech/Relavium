@@ -37,7 +37,7 @@ Paths below are relative to each edition of `docs/usermanuals`. Verify the steps
 |---|---|---|
 | 0 and 11 | Installation, build availability, platform differences, remaining limits and remedies | `getting-started/installation.md`, `getting-started/source.md`, `reference/troubleshooting.md` |
 | 1 and 2 | Terminal appearance, motion, keyboard access, draft protection, interruption, queues and transcript status | `getting-started/settings.md`, `chat/chat.md`, `chat/context.md` |
-| 3 including 3G and 3H | Activity, worker counts, ancestry, model and effort, command preference, workflow discovery and grants | `agents/delegation.md`, `agents/authoring.md`, `workflows/parallel.md`, `chat/permissions.md` |
+| 3 including 3G, 3H and 3I | Activity, worker counts, ancestry, live model and effort choice, command preference, workflow discovery, dynamic planning, intervention, partial results, charges and fixed snapshots | `agents/delegation.md`, `agents/authoring.md`, `workflows/parallel.md`, `chat/permissions.md` |
 | 4 | Failed writes, what was retained, delivery uncertainty and safe continuation | `chat/context.md`, `chat/sessions.md`, `workflows/runs.md`, `reference/troubleshooting.md` |
 | 5 and 10.5 | First run without an account, Home, Resume navigation, removal, restoration and archive limits | `getting-started/welcome.md`, `getting-started/first-run.md`, `getting-started/home.md`, `chat/sessions.md`, `reference/privacy.md` |
 | 6 | Scrolling and answering a pending decision, input gates, cancellation and consent | `workflows/approvals.md`, `chat/permissions.md`, `workflows/runs.md` |

@@ -1,6 +1,6 @@
 # MVP-12 · Finding register
 
-> Planning inventory · Updated 2026-12-16 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
+> Planning inventory · Updated 2026-12-17 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
 
 This register connects a reported observation to a work item and an observable outcome. **Assigned** means covered by a plan. Only a reviewed implementation with an evidence row can mark a finding resolved. Preserve the original source key when attaching a regression, correction of premise or explicit deferral. A single regression can cover multiple sources.
 
@@ -14,7 +14,18 @@ This register connects a reported observation to a work item and an observable o
 | E and W | Assigned for reproduction, grant checks and delivery evidence | CLI delegation and session host, units 3–4 |
 | December 16 review | [Seven acceptance cases](verification.md#repeatable-integration-journeys) assigned below. Record held decisions separately. | Units 3, 5 and 10 |
 | December 16 maintainer request · MVP-A40 | [Diagnose mode](diagnose-mode.md) assigned. Q18–Q19 and [two documentation checkpoints](manuals.md) remain open. | Units 10.6 and 11 |
+| December 17 maintainer request · MVP-A41 | [Investigation](../../../analysis/dynamic-workflows-2026-12-17.md) assigned to [3H](worker-choice.md) and [3I](dynamic-workflows.md). ADR-0240 and ADR-0241 accepted, implementation and Q20–Q25 open. | Units 3 and 11 |
 | Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
+
+## Dynamic workflows · 2026-12-17
+
+| Observation | Owner and proof |
+|---|---|
+| Model selection can miss operation-specific eligibility and effective effort. | CLI and provider resolution · 3H · Q13 and Q20 |
+| The team was fixed before discovery. The root could not intervene in flight. | Authoring and core · 3I.2–3 · Q21–22 |
+| Six unsuccessful runs, one aggregate cause per run and four empty reports marked complete. | Engine and adapters · 3I.1 · Q22–23 |
+| Whole-run repetition risks charges and ambiguous outcomes. | CLI session and spending · 3I.3 · Q23–24 |
+| The final narrative disagreed with the run history. | CLI and authoring · 3I.4 · Q24–25 |
 
 ## Readiness review · 2026-12-16
 
@@ -28,7 +39,7 @@ without the indicated change. Each row is assigned, with implementation open.
 
 | Priority and observation | Required action and exit case |
 |---|---|
-| High · [Worker choice](../../../../apps/cli/src/delegation/catalog.ts) currently inherits provider, model and effort. Catalog visibility alone cannot authorize a new recipient. | [3H](worker-choice.md) proves actual requests and gates the optional selection on [ADR-0231](../../../decisions/0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md). Q13 checks account changes, nested scope and unsupported choices. |
+| High · [Worker choice](../../../../apps/cli/src/delegation/catalog.ts) currently inherits provider, model and effort. Catalog visibility alone cannot authorize a new recipient. | [3H](worker-choice.md) proves actual requests under [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md), which replaced the proposal on December 17. Q13 checks account changes, nested scope and unsupported choices. |
 | High · [Archive](../../../../packages/db/src/history-archive-store.ts) already uses the deletion marker and spans chats and runs. A generic delete could hide unrelated work or be reversed by the wrong restore. | [10.5](chat-history.md) isolates chat selection and recovery under [ADR-0232](../../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md). Q15 covers concurrent use, restoration and direct access. |
 | High · [Token admission](../../../../apps/cli/src/commands/chat.ts) and [usage presentation](../../../../apps/cli/src/chat/repl-info.ts) use different evidence. Missing counters can be mistaken for no use. | [10.4](usage-and-budgets.md) reconciles the counters, prioritizes tokens and preserves explicit financial limits. Q16–17 include the proposed missing-evidence rule in [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md). |
 | High · [Command guidance](../../../../apps/cli/src/chat/default-agent.ts) could conflict with Web review, command approval or a previously declined action. | [3G](tool-choice.md) prefers an eligible direct command at initial selection. Q11 proves no bypass or duplicate effect. |

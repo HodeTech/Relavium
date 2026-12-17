@@ -145,6 +145,14 @@ An explicit attachment cannot widen a source restriction. Apply the
 turn. If held, preserve the eligible chip for review and prevent automatic
 resend. A deletion or archive never creates a new attachment source.
 
+## Workflow handoff
+
+[3I](dynamic-workflows.md#failure-policy-and-selective-repair) owns
+selective repair inside one live plan. Use 4D for eligible evidence
+crossing into a new message. A summary after restart cannot restore
+live content, dispatch rights or proof of non-delivery. Q23–25 cover
+the boundary including stale inputs and uncertain sends.
+
 ## Acceptance and release evidence
 
 - [ ] Run the paired fixture through a scripted provider, real chat assembly, approval input, native publication and local database. Parameterize ignored and visible roots, existing and missing folders, option omitted, false and true, new file, overwrite, append and declined approval. Assert equal policy, exact bytes and permissions, a single publication, no early directory creation and no alternative destination. Verify undo and command-grant state.

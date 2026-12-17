@@ -244,7 +244,7 @@ flowchart TD
 | 0198 | [Reviewed text drafts can be tested with supplied samples](0198-reviewed-text-drafts-can-be-tested-with-supplied-samples.md) | Accepted | 2026-12-05 |
 | 0199 | [Chat can request bounded independent text perspectives](0199-chat-can-request-bounded-independent-text-perspectives.md) | Accepted | 2026-12-05 |
 | 0200 | [Chat delegation runs on independent read-only child sessions](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) | Accepted, amended by 0202, 0203, 0214 and 0222; amends the single-activity clause of 0194 | 2026-12-05 |
-| 0201 | [An ephemeral specialist is a reviewed, clamped definition](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) | Accepted | 2026-12-05 |
+| 0201 | [An ephemeral specialist is a reviewed, clamped definition](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) | Superseded by 0240 | 2026-12-05 |
 | 0202 | [Delegation limits and budgets are operator controls](0202-delegation-limits-and-budgets-are-operator-controls.md) | Accepted, amended by 0214; amends 0200 | 2026-12-06 |
 | 0203 | [A delegated worker can ask and delegate within the same boundary](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md) | Accepted; amends 0200 | 2026-12-06 |
 | 0204 | [A model-authored workflow runs inline read-only, or as a saved run the person confirms](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md) | Accepted | 2026-12-06 |
@@ -274,7 +274,7 @@ flowchart TD
 | 0228 | [Keep interactive model support on the chat deployment](0228-keep-interactive-model-support-on-the-chat-deployment.md) | Accepted, amended by 0230 | 2026-12-15 |
 | 0229 | [Publish signed setup metadata on request](0229-publish-signed-setup-metadata-on-request.md) | Accepted | 2026-12-15 |
 | 0230 | [Bind the reviewer to the selected chat connection](0230-bind-the-reviewer-to-the-selected-chat-connection.md) | Accepted | 2026-12-16 |
-| 0231 | [Offer reviewed model choices to the chat orchestrator](0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md) | Proposed | 2026-12-16 |
+| 0231 | [Offer reviewed model choices to the chat orchestrator](0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md) | Withdrawn | 2026-12-16 |
 | 0232 | [Delete selected chats with a recoverable record](0232-delete-selected-chats-with-a-recoverable-record.md) | Proposed | 2026-12-16 |
 | 0233 | [Check token budgets against recorded usage](0233-check-token-budgets-against-recorded-usage.md) | Proposed | 2026-12-16 |
 | 0234 | [Record classified CLI failures without user content](0234-record-classified-cli-failures-without-user-content.md) | Proposed | 2026-12-16 |
@@ -283,6 +283,8 @@ flowchart TD
 | 0237 | [Add URL credential masks on original text](0237-add-url-credential-masks-on-original-text.md) | Accepted | 2026-12-16 |
 | 0238 | [Guard MCP output patterns before SDK compilation](0238-guard-mcp-output-patterns-before-sdk-compilation.md) | Accepted | 2026-12-16 |
 | 0239 | [Allow bounded catalog attempts in workflow agent nodes](0239-allow-bounded-catalog-attempts-in-workflows.md) | Accepted | 2026-12-16 |
+| 0240 | [Select live models for specialists and workflow nodes](0240-select-live-models-for-specialists-and-workflow-nodes.md) | Accepted | 2026-12-17 |
+| 0241 | [Coordinate dynamic workflows in the root chat](0241-coordinate-dynamic-workflows-in-the-root-chat.md) | Accepted | 2026-12-17 |
 
 ## Creating a new ADR
 

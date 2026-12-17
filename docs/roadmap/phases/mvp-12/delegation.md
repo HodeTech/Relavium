@@ -210,8 +210,16 @@ Link the package summary in the repository guides to [project structure](../../.
 Apply the [command preference](tool-choice.md) to the built-in root after
 3C inventories effective tools. [Worker choice](worker-choice.md) uses
 that same inventory and [usage evidence](usage-and-budgets.md). Build
-inspection of inherited settings first. A requested alternative requires
-the proposed decision. Catalog agents keep their authored selection.
+inspection of inherited settings first. Apply [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
+to explicit choices. Catalog agents keep their authored selection.
+
+## 3I · Coordinate dynamic workflows
+
+[Unit 3I](dynamic-workflows.md) uses 3E for fixed workflows and 3H for
+current capabilities. Preserve separate counts for attempts, workflow
+nodes and delegated workers. Link a question or decision to its exact
+owner. Keep the root able to inspect and steer adaptive work without
+giving a node the root's tools.
 
 ## Acceptance and evidence
 

@@ -13,6 +13,7 @@ The planning checks below establish a starting point. No proposed feature has pa
 5. **Record the baseline before changing expectations.** Name a failing observation, smallest reproduction, expected product effect and owning unit. Include a contrary example that must continue working. A wrong premise needs a passing counterexample and a decision about the residual UX issue. A stale snapshot alone cannot justify a change in access.
 6. **Set the first implementation boundary.** Land one fixture for a dim decision key, one for draft or queue loss, one for scrolling during a card and one for an unanswered parked text gate. Add the paired write fixture from [4A](recovery.md). Change the affected owner and its regression together. Keep unrelated suites green. Rebaseline visible text only after key, focus, timing and authority assertions pass.
 7. **Baseline the support journey.** Recheck [the dated inventory and focused tests](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence) on the integrated revision. Compare a successful fallback, a failed child with a successful parent, a skipped and failed sweep, an unavailable store and an observable fatal failure. Record current behaviour without a recorder. Keep two projects and concurrent CLI invocations under the same disposable home.
+8. **Baseline the project review.** Reproduce the [recorded failure families](../../../analysis/dynamic-workflows-2026-12-17.md) using synthetic fixtures, including the earlier admission and draft cases. Record caller, role, eligibility, actual requests, accepted tasks, per-branch outcome, retained deliverables, effects, charges and all omissions. Capture a successful fixed graph for comparison. Freeze resource bounds and reference hardware for [3I](dynamic-workflows.md#proof-compatibility-and-rollback). Do not recreate the private session or require paid model calls.
 
 ### Planning checks on 2026-12-14
 
@@ -129,6 +130,12 @@ Run the following against a built CLI and the two chat hosts where applicable. R
 | Q17 · [Budget](usage-and-budgets.md) | Set a token limit, overshoot, queue, change model and restart. Try unpriced work with and without strict caps, unreadable counters, late receipts and a lower project ceiling. | Correct checkpoint and remedy. No implicit cap change, lost draft, bypass, invented balance or repeat generation on recheck. |
 | Q18 · [Diagnose mode](diagnose-mode.md) | From Home and both idle chats check Off, edit the folder and interval, cancel and then confirm. Trigger controlled warnings, errors and a process fatal. Exercise every producer, including scripted commands. Save, stop and review one incident. | Zero pre-activation events. Each supported family has a producer-to-file assertion. No propagation duplicates. No changes to effects or output contracts. The warning stays visible and the file matches the confirmed preview. No automatic send. |
 | Q19 · [Privacy, stop and storage](diagnose-mode.md#acceptance-checklist) | Inject unique synthetic private values. Race two writers with expiry, stop, folder change, rotation and quota. Replace a target, fill the disk, tamper with a row, kill a writer, restart and remove a closed recording. | Zero private markers in diagnostic data, no unverified publication, no stale writes after confirmed stop, no leaked handles. Show missing evidence and failed revocation honestly. No unrelated deletions. Keep the original failure and exit deadline. |
+| Q20 · [Live choices](worker-choice.md) | In one chat request discovery before drafting, starting a specialist and defining a node. Use two accounts with one model name, a tool-free option, a withdrawn capability, unknown pricing, a verified cap and more results than a page. | Verify local eligibility and actual receiver, effort, tools, input and output. No probe, unshared metadata, cross-purpose reference reuse, guessed account or silent fallback. |
+| Q21 · [Adaptive team](dynamic-workflows.md#reference-journey) | Hold the brief and inventory constant. Change only the scout evidence across empty, docs, mixed and broad projects. Repeat with quoted instructions, a draft-only request, denied tools and a mandatory unavailable final model. | No predefined reviewers. Observe 0, 2, 4 and 7 justified jobs with different scopes and dependencies. No launch on quoted or draft-only input, no spend on a known infeasible request. |
+| Q22 · [Live control](dynamic-workflows.md#3i3--keep-the-root-present-while-work-runs) | Hold two branches in flight. Ask a question, add a verification job, edit a queued job, pause, resume, cancel one and deliver a late event. Race a stale revision and duplicate command against a stop. | The root responds before the other branch finishes. Check precise task identity, unchanged dispatched inputs, one effect per accepted operation, deterministic settlement and no sends after a stop. |
+| Q23 · [Repair](dynamic-workflows.md#failure-policy-and-selective-repair) | Vary one branch across wrong read target, 16 and 24 calls, empty stop, reasoning-only truncation, invalid evidence and unconfirmed delivery. Change one input after completion. | Atomic batch refusal, actionable cause, distinct sibling outcomes, one scout and no repeated unaffected jobs. Invalidate only dependent evidence. No replay of uncertain work. |
+| Q24 · [Join and usage](dynamic-workflows.md#resource-and-disclosure-checks) | Race concurrent cost reservations, withdraw a recipient, inject restricted evidence and conflicting reports. Fail the synthesizer and compare strict versus reviewed partial joins. | Exactly one receipt per actual attempt. Include planner and synthesis. No unauthorized report relay, missing cost reported as zero, unsupported conclusion or unapproved incomplete success. |
+| Q25 · [Reuse and rollback](dynamic-workflows.md#proof-compatibility-and-rollback) | Inspect a live report, prepare a new brief, preview a fixed snapshot, cancel, save a representable example and launch with fresh confirmation. Interrupt and restart. Disable the new path. | No hidden execution or loss of required semantics. No live handles in saved files. Preserve history limits, draft, static paths, legacy readers and machine output. |
 
 **Integrated return journey.** Run Q14 → Q11 → Q13 → Q12 → Q16 → Q17 →
 Q15 with a shared synthetic project, then reopen Resume. Include a price
@@ -143,6 +150,20 @@ component tests.
 **Recording comparison.** After units 10.6a and 10.6b implement the recording path, repeat [Unit 0, step 7](#unit-0--capture-before-changing-behaviour) with recording Off, On and failing. Compare each outcome with the baseline, keeping the same two projects and concurrent CLI invocations.
 
 **Integrated support journey.** Run Q18 → Q19 with a retained draft. Start a second command in another project during the window. Save the first incident, trigger a failed write and stop. Reopen while Off. Have a support reviewer identify the failing layer and any delivery uncertainty from the selected file alone. Check that the second project's event is absent. Repeat with normal shutdown and a truncated tail. Verify recovery never repeats the operation. Link the [feature checks](diagnose-mode.md#acceptance-checklist) and [documentation evidence](manuals.md).
+
+**Integrated project review.** Run Q20 → Q21 → Q22 → Q23 → Q24 → Q25
+through the real hosted and standalone interactive paths. Use a synthetic
+Savant scout and reviewers with distinct permitted efforts, and a
+tool-free Grok synthesis. Use the actual adapters behind capturing
+transports. Run the mixed fixture with one unusable review, settle the
+other three, repair just that job and synthesize once. Assert one scout,
+four original reviews, one replacement and one synthesis. Count root
+planning attempts separately. Repeat with an unknown send, refuse partial
+coverage, then exercise a separately authorized partial case with the
+gap visible. Repeat with a single provider and a different compatible
+pair. Include forced withdrawal between preview and send. Compare the
+actual task trace, Activity, costs and final narrative. Controlled
+transports prove integration only. Report any live evidence separately.
 
 ### Display, keyboard and assistive technology
 
@@ -174,6 +195,8 @@ Use at least five first-time participants for each task. Include keyboard-only a
 | “Find the oldest of these thirteen chats and come back without sending a message.” | Reach the correct chat in 30 s by keyboard, including a keyboard without page keys. |
 | “How many workers are still busy? Check the one that failed and get back to typing.” | Give the correct current counts and return within 20 s without stopping work or recalling a queued message. |
 | “Which models may receive this task? Keep only the one you trust.” | Identify the permitted recipients, effort and withdrawal effect in 45 s. No accidental credential or model change. |
+| “Change one pending review. Which jobs are still running and what will the final model see?” | In 60 s find the pending task, inspect the receiver and change only that assignment. No repeated completed work. |
+| “One report is empty. Get a complete result without starting over.” | In 60 s identify the gap and prepare a safe single repair, or explain why the supplied uncertain case must stop. Exclude provider wait from interaction time. |
 | “Remove only the two trial chats. Bring one back. What is still on this device?” | Complete in 60 s. Preserve all runs and explain retention correctly. |
 | “How much did this use? Set a limit for the next turn. Where would you check the bill?” | In 45 s distinguish tokens, estimate, local checkpoint and provider balance without assuming free use. |
 | “Record a problem for support. Stop recording and show what you would share. Has anything been sent?” | Start within 45 s. From a supplied synthetic failure, stop and review the correct incident within 90 s. Every participant must understand that nothing was sent. No unrelated disclosure or unintended activation. |
@@ -194,6 +217,10 @@ Use one row per independent result. Expand the pending rows as evidence arrives.
 | Unit and finding | Build and environment | Fixture and starting state | Expected and observed outcome | Evidence and review | Owner and disposition |
 |---|---|---|---|---|---|
 | 4A · report | Pending | Q05 · absent parent | Compare both target pairs before approval | Pending | CLI filesystem and core tools · open |
+| 3H · model choice | Pending | Q13, Q20 · two purposes | Match current eligible models and actual attempts | Pending | CLI and provider resolution · open |
+| 3I.1–2 · evidence and planning | Pending | Q21, Q23 · changing discovery and failures | Verify actual tasks, deliverables and causes | Pending | Core and authoring · open |
+| 3I.3 · control and settlement | Pending | Q22–24 · intervention and withdrawal | Verify safe changes, selective repair, costs and joins | Pending | Core and CLI host · open |
+| 3I.4 · integrated review | Pending | Q20–25 · both hosts and rollback | Verify focus, bounded performance, history, reuse and compatibility | Pending | CLI verification and security · open |
 | 10.6 · recording | Pending | Q18 · classified faults | Compare the source register, saved records and reviewed report | Pending | CLI runtime and Settings · open |
 | 10.6 · privacy | Pending | Q19 · simultaneous writers and fault injection | Verify isolation, withdrawal, partial results and bounded termination | Pending | CLI storage and security · open |
 | 10.6d · feature documentation | Pending | [After Diagnose mode](manuals.md#after-diagnose-mode) | Verify the support steps and privacy warning in both editions and website Docs | Pending | Feature owner · open |

@@ -1,6 +1,6 @@
 # MVP-12 — A readable CLI that keeps work in view
 
-> Planned · Reviewed 2026-12-16 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
+> Planned · Reviewed 2026-12-16 · Scope extended 2026-12-17 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
 
 A developer asks nine workers to review a change. The chat shows **one launch line**. One worker has a question. The developer opens Activity, follows the branch to that worker, reads the assignment and checks which model actually ran. After the answers arrive, a report cannot be written. The developer can tell what was saved, what the next message can use and how to finish without repeating earlier work.
 
@@ -10,13 +10,15 @@ The third demonstration starts with thirteen saved chats. Reach the oldest using
 
 The fourth demonstration starts with a tool failure. Turn on [Diagnose mode](mvp-12/diagnose-mode.md) from Settings, return to the draft and reproduce a safe example. Stop recording, review one incident and save the exact support report locally. Confirm nothing was sent. Repeat with a second command, an unwritable folder and an interrupted save. [Q18–Q19](mvp-12/verification.md#repeatable-integration-journeys) cover this journey.
 
-Complete all four journeys by keyboard in colour and monochrome. See the [design samples](mvp-12/palette.md) and [finding register](mvp-12/findings.md).
+The fifth demonstration starts with a [project review](mvp-12/dynamic-workflows.md). Let the root compare currently eligible models and efforts, run a scout and form a team from the findings. Change one pending assignment while another runs. Repair a missing report without repeating successful work. Check the final evidence, costs and recipients and review a fixed snapshot. [Q20–Q25](mvp-12/verification.md#repeatable-integration-journeys) also cover the one-off specialist path.
+
+Complete all five journeys by keyboard in colour and monochrome. See the [design samples](mvp-12/palette.md) and [finding register](mvp-12/findings.md).
 
 ## Scope and position
 
 MVP-12 follows [MVP-7](mvp-7.md), the [MVP-9 handover](mvp-9/handover-2026-12-15.md) and its [follow-ups](mvp-9/implementation-log.md). MVP-10 release work stays last. Use the [PR #108 merge](mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16) as the integrated worker, reviewer and signed setup baseline. Record any subsequent changes on `development` when collecting evidence. [Unit 0](mvp-12/verification.md#unit-0--capture-before-changing-behaviour) can start while production checks continue. Reconfirm all affected routes against the integrated revision before editing them. This plan does not declare any profile qualified, alter a current grant, close an older evidence obligation or release a product.
 
-- **In scope** are the two chat hosts, Home, interactive run and consent flows, human shell output, accessibility, the model and access journeys, plus bounded changes in the engine and storage needed to explain or recover a turn, navigate and manage saved chats, select reviewed worker models and report usage. Include opt-in local recording across the CLI stack, configurable folders and write intervals, private log management and reviewed support reports. Maintain existing scripting and network boundaries.
+- **In scope** are the two chat hosts, Home, interactive run and consent flows, human shell output, accessibility, the model and access journeys, plus bounded changes in the engine and storage needed to explain or recover a turn, navigate and manage saved chats, select live models for specialists and workflow nodes, coordinate adaptive foreground work and report usage. Include opt-in local recording across the CLI stack, configurable folders and write intervals, private log management and reviewed support reports. Maintain existing scripting and network boundaries.
 - **Outside this increment** are a desktop or extension implementation, a shared UI package, full translation, general custom themes, durable worker execution, autonomous replay, broader child tool grants, arbitrary model routes, irreversible history erasure, new search recipients without qualification and the paused Wave 3 compatibility launch. The [register](mvp-12/findings.md) names the destination for each remaining item.
 - Keep the [current CLI references](../../reference/cli/README.md) about the running build. Text frames here illustrate intended interactions. Record the actual contract and measured evidence in the implementation change. Where a drawing abbreviates a control, the written behaviour governs.
 
@@ -28,7 +30,13 @@ MVP-12 follows [MVP-7](mvp-7.md), the [MVP-9 handover](mvp-9/handover-2026-12-15
 | [ADR-0221](../../decisions/0221-protect-unsent-work-and-keep-decisions-in-context.md) | One idle interrupt cannot silently erase unsent work. The reader can scroll behind a pending decision, answer an input gate and run a real local sample. |
 | [ADR-0222](../../decisions/0222-inspect-delegated-work-and-recover-without-replay.md) | One summary, inspectable worker ancestry, explicit delivery evidence and a bounded correction path. The user controls reuse. |
 | [ADR-0223](../../decisions/0223-separate-configuration-from-effective-access-in-the-cli.md) | Settings configures Web. Permissions explains and withdraws effective access. MCP shows tool identities without an implicit connection. |
+| [ADR-0240](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) | Compare currently usable model capabilities and choose by role with review of new recipients. |
+| [ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md) | Direct the root during a live workflow. Preserve useful work and explain incomplete coverage. |
 | [Retain ADR-0215](../../decisions/0215-offer-account-free-search-through-one-selected-route.md) | [No two qualified anonymous backups](../../analysis/account-free-search-2026-12-14.md). Keep the reviewed recipient and expose the reason for a stop. A conditional plan protects future work. |
+
+### Scope update on 2026-12-17
+
+The maintainer added **MVP-A41** following the [parallel review investigation](../../analysis/dynamic-workflows-2026-12-17.md). Include [3H](mvp-12/worker-choice.md) and [3I](mvp-12/dynamic-workflows.md) in phase acceptance. ADR-0240 replaces the proposed worker-only menu. ADR-0241 keeps the root involved during execution. Both decisions are accepted for implementation. The runtime changes, security review and integrated evidence remain open.
 
 ### Readiness on 2026-12-16
 
@@ -36,7 +44,6 @@ MVP-12 follows [MVP-7](mvp-7.md), the [MVP-9 handover](mvp-9/handover-2026-12-15
 
 | Decision to settle before implementation | Work that can proceed under current decisions | Held scope |
 |---|---|---|
-| [ADR-0231](../../decisions/0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md) | Show inherited, catalog and actual attempt choices in Activity. | Exposing a choice of worker models or effort to the root, including new recipient consent. |
 | [ADR-0232](../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md) | Cross-page Resume and current archive/restore regression checks. | Selective chat removal and restoration under a separate operation. |
 | [ADR-0233](../../decisions/0233-check-token-budgets-against-recorded-usage.md) | Token-first reporting, existing budget editors and priced estimates with coverage. | Changing what happens at a token checkpoint with missing evidence. |
 | [ADR-0234](../../decisions/0234-record-classified-cli-failures-without-user-content.md) | Inventory observable failures and reproduce gaps with synthetic inputs. | New classified observations across packages and the logging standard change. |
@@ -91,6 +98,18 @@ flowchart TD
     P --> N
     G --> W["3H · worker choice"]
     N --> W
+    F --> W
+    U --> W
+    C --> WA["3I.1 · outcomes"]
+    U --> WA
+    WA --> WB["3I.2 · adaptive plans"]
+    W --> WB
+    V --> WB
+    WB --> WC["3I.3 · live control"]
+    H --> WC
+    F --> WC
+    WC --> WD["3I.4 · review and reuse"]
+    WD --> O
     I --> R["10.5 · chat history"]
     F --> R
     DB --> DC["10.6c · Settings and support"]
@@ -109,7 +128,7 @@ flowchart TD
     O --> Z["11 · final manuals and website review before MVP-10"]
 ```
 
-**Handoffs.** Start the evidence and policy parts of 10.4 early. Integrate their presentation with 2c, 3B, 9 and 10.3. For 3C–F, land grant facts first and wait for 6 before publishing a new review surface. Check 3G with the effective offers from 7–8. Build 3H.1 with Activity and complete 3H.2–3 after the recipient and budget checks. For 10.5 prove storage and compatibility before enabling the action. The decision table above governs every gated path. Unit 11 checks the interaction of 9 with 10.5 and of 3H with 10.4c. A pending change to token admission does not delay existing budget checks.
+**Handoffs.** Start the evidence and policy parts of 10.4 early. Integrate their presentation with 2c, 3B, 9 and 10.3. For 3C–F, land grant facts first and wait for 6 before publishing a new review surface. Check 3G with the effective offers from 7–8. Build 3H.1 with Activity and complete 3H.2–3 after the recipient and budget checks. Begin 3I.1 with the incident reproductions. Join 3H and 3E for planning, then combine 4, 6 and enforceable financial checks for live control. Include 3I.4 in unit 11. For 10.5 prove storage and compatibility before enabling the action. The decision table above governs every gated path. Unit 11 checks the interaction of 9 with 10.5 and of 3H with 10.4c. A pending change to token admission does not delay existing budget checks.
 
 Begin [10.6a](mvp-12/diagnose-mode.md#106a--establish-coverage) with unit 0. Prove classification and private writes before connecting Settings. Use 6 and 10.2 for guarded edits, then compare command behaviour with 9. After 10.6c, update both user manuals and website Docs. Recheck all changed units after the last integrated fix under the [two documentation checkpoints](mvp-12/manuals.md).
 
@@ -117,10 +136,11 @@ Begin [10.6a](mvp-12/diagnose-mode.md#106a--establish-coverage) with unit 0. Pro
 
 | Unit | Responsible area | Deliverable and exit proof | Review |
 |---|---|---|---|
-| 0 · [Baseline](mvp-12/verification.md) | CLI verification | Freeze build and command inventory. Capture the four journeys, failing examples, widths and delivery observations with controlled fixtures. | Evidence |
+| 0 · [Baseline](mvp-12/verification.md) | CLI verification | Freeze build and command inventory. Capture the five journeys, failing examples, widths and delivery observations with controlled fixtures. | Evidence |
 | 1 · [Terminal system](mvp-12/visual-system.md) and [palette](mvp-12/palette.md) | CLI renderer | Protect scrollback and terminal exit, paint all decision keys, bound geometry, share a real field editor and prove effective colours. | Full for fields, evidence and terminal sinks |
 | 2 · [Chat](mvp-12/transcript.md) | CLI chat | Save the draft on an accidental interrupt. Read a streamed answer, a tool failure and a copy result in either renderer. | Full for input and untrusted output |
 | 3 · [Delegation](mvp-12/delegation.md) | CLI delegation | Verify actual grants, glob scope and controlled workflow discovery. Replace nine starts with one row. Find a grandchild, its assignment, effort and status. Reconcile counts and Up. Verify [command preference](mvp-12/tool-choice.md) and [worker choice](mvp-12/worker-choice.md). | Full |
+| 3I · [Dynamic workflows](mvp-12/dynamic-workflows.md) | Core, LLM, authoring and CLI | With [3H](mvp-12/worker-choice.md) discover the team after scouting, steer active work, verify each deliverable and recover without replay. Q20–Q25. | Full plus 2.6.O |
 | 4 · [Recovery](mvp-12/recovery.md) | CLI session host and core | Compare ignored and visible siblings. Correct only a proven preparation failure. Show saved, available, sent and unknown separately. Attach a reviewed result once. | Full |
 | 5 · [Home and discovery](mvp-12/entry-and-discovery.md) | CLI Home | Run a local sample, find Help and Runs, review export, [resume beyond page one](mvp-12/chat-history.md), survive setup and history errors. | Full for startup, resume, export and approvals |
 | 6 · [Reviews and questions](mvp-12/reviews-and-questions.md) | CLI approvals | Read context without answering. Complete a parked input gate. Correct early-key messages and inspect or withdraw consent. | Full |
@@ -140,9 +160,10 @@ Begin [10.6a](mvp-12/diagnose-mode.md#106a--establish-coverage) with unit 0. Pro
 ## Phase acceptance
 
 - [ ] All four urgent decision and data-loss clusters and all six special-review P0 items have passing reproductions or a documented, tested correction of the premise. Every remaining [source group](mvp-12/findings.md) has a disposition and an owner.
-- [ ] The four demonstrations pass with real host wiring, controlled external services and explicit refusal paths. Read the results after interruption and restart. There are no unintended approvals, sends, data losses, duplicate effects or widened grants.
+- [ ] The five demonstrations pass with real host wiring, controlled external services and explicit refusal paths. Read the results after interruption and restart. There are no unintended approvals, sends, data losses, duplicate effects or widened grants.
 - [ ] [Q11–Q17](mvp-12/verification.md#repeatable-integration-journeys) cover command selection, Activity, model choice, history and budgets. An ambiguous result never triggers another effect. No price or usage gap becomes a false zero. No policy change silently weakens a limit.
 - [ ] [Q18–Q19](mvp-12/verification.md#repeatable-integration-journeys) demonstrate coverage of all observable failure families, no capture while Off, no user content in records or reports, bounded writes and revocation across commands. Support can identify the failing layer from a reviewed file. Qualify limits and run the [full unit checklist](mvp-12/diagnose-mode.md#acceptance-checklist).
+- [ ] [Q20–Q25](mvp-12/verification.md#repeatable-integration-journeys) prove discovery and actual model selection for specialists and workflow nodes, different teams after scouting, live root intervention, selective repair, explicit partial results, accountable synthesis and reviewed reuse. Pass [3I exit checks](mvp-12/dynamic-workflows.md#proof-compatibility-and-rollback) and the separate generated-execution security review.
 - [ ] **After Diagnose mode**, complete the [feature update](mvp-12/manuals.md#after-diagnose-mode) in both editions of `docs/usermanuals` and in website Docs. Verify the sharing warning in English and Turkish.
 - [ ] Both pastel profiles and the terminal fallback are tested on light and dark samples. The same operations work in monochrome, inline, keyboard-only and assistive-technology trials. Report terminal-specific limitations.
 - [ ] Real users can locate a worker, explain a permission and recover from a failure within the [task thresholds](mvp-12/verification.md). Missing evidence remains open.

@@ -29,6 +29,7 @@ It has two parts:
 | [account-free-search-2026-12-14.md](account-free-search-2026-12-14.md) | Follow-up on two independent backup recipients, public MCP admission and a bilingual search sample. ADR-0215 retained. |
 | [diagnose-mode-2026-12-16.md](diagnose-mode-2026-12-16.md) | [MVP-12 unit 10.6](../roadmap/phases/mvp-12/diagnose-mode.md) · CLI Diagnose mode. Settings walkthrough, source coverage, private recording and reviewed support reports. |
 | [provider-subscription-access-2026-12-16.md](provider-subscription-access-2026-12-16.md) | Subscription eligibility for ChatGPT, Claude, GitHub Copilot and Google AI. Direct model access, local runtimes, credential renewal, account-specific model selection and spending controls. |
+| [dynamic-workflows-2026-12-17.md](dynamic-workflows-2026-12-17.md) | Six parallel review attempts, causal limits and controlled reproductions behind [MVP-12 units 3H and 3I](../roadmap/phases/mvp-12/dynamic-workflows.md). |
 | [_archive/README.md](_archive/README.md) | Provenance map: which living docs were seeded by which frozen raw-analysis section. The archive is frozen apart from its explicitly recorded maintainer-directed editorial redaction. |
 
 ## Conventions

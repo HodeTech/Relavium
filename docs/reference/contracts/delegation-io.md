@@ -7,6 +7,10 @@
 > [ADR-0201](../../decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) and
 > [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md).
 
+[ADR-0240](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
+supersedes ADR-0201 for the [planned MVP-12 selection work](../../roadmap/phases/mvp-12/worker-choice.md).
+The current one-off path still inherits the verified parent selection.
+
 ## What it is
 
 A **delegated worker** is an independent `AgentSession` started by the main chat agent (or by another worker

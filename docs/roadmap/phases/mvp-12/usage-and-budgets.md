@@ -123,6 +123,14 @@ cannot erase usage, clear a provider receipt or reset a limit.
   first. Recheck performs no generation. A successful check still needs
   a new submit. Never clear durable uncertainty to make the check pass.
 
+## Dynamic workflow accounting
+
+[3I](dynamic-workflows.md#resource-and-disclosure-checks) shares the
+existing financial owner across revisions. Q24 must reconcile simultaneous
+reservations, planning calls, branch attempts, corrections and synthesis
+to parent totals. Preserve unknowns on cancellation and restart. Do not
+reset a limit with a new revision or count workflow nodes as specialists.
+
 ## Implementation order and exit proof
 
 - [ ] Validate quantities, coverage and bounds in `packages/shared`, verify

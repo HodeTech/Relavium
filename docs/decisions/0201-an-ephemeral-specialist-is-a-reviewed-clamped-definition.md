@@ -1,11 +1,11 @@
 # ADR-0201: An ephemeral specialist is a reviewed, clamped definition
 
-- **Status**: Accepted, amended 2026-12-06 by [ADR-0202](0202-delegation-limits-and-budgets-are-operator-controls.md) and [ADR-0203](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)
+- **Status**: Superseded by [ADR-0240](0240-select-live-models-for-specialists-and-workflow-nodes.md), amended 2026-12-06 by [ADR-0202](0202-delegation-limits-and-budgets-are-operator-controls.md) and [ADR-0203](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)
 - **Date**: 2026-12-05
 - **Amended**: 2026-12-06 — the role now travels in the first user message as labelled data (never the child's
   system prompt), and the grant is the read-only floor plus child delegation tools when depth remains and a
   relayed `ask_user` when the host wires one. The no-approval/no-write boundary stands.
-- **Related**: [ADR-0060](0060-session-ctx-prompt-interpolation.md), [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md), [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md)
+- **Related**: [ADR-0240](0240-select-live-models-for-specialists-and-workflow-nodes.md) (replacement, 2026-12-17), [ADR-0060](0060-session-ctx-prompt-interpolation.md), [ADR-0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md), [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md)
 
 ## Context
 

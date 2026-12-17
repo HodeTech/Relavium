@@ -1484,6 +1484,10 @@ turn with `invoke_agent` (a project catalog agent) or `delegate_task` (a one-off
 The full task/result contract, the read-only floor, the limits and the security posture live in the canonical
 [delegation I/O reference](../contracts/delegation-io.md); this section owns the chat behavior.
 
+[ADR-0240](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
+supersedes ADR-0201 for the [planned MVP-12 selection work](../../roadmap/phases/mvp-12/worker-choice.md).
+The current one-off path still inherits the verified parent selection.
+
 - A launch returns a receipt immediately. `list_agents` discovers the catalog; `invoke_agent` resolves a
   catalog id (never a path); `delegate_task` takes a bounded structured spec. A refused launch is a normal
   result the model can read.
