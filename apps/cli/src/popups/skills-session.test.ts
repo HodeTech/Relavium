@@ -22,6 +22,7 @@ import {
   openPalette,
   refreshPaletteEntries,
 } from '../render/tui/palette-reducer.js';
+import { mountHostedChat, mountStandaloneChat } from '../render/tui/surface-matrix/chat-host.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { createHomeController } from '../render/tui/home-controller.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
@@ -569,6 +570,39 @@ describe('Skills popup on the real host', () => {
     );
   });
 
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'keeps a skill draft on held Enter in %s',
+    async (surface) => {
+      manifest('Review the prepared checklist.');
+      const current = inventory();
+      const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+      const setup = { reports: { surface, skills: { peek: () => current, read: () => current } } };
+      const m =
+        surface === 'home-chat'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      try {
+        await m.settle();
+        for (const char of '/release') {
+          m.key(char);
+          await m.settle();
+        }
+        m.key('\r');
+        await m.settle();
+        m.key('\r');
+        await m.settle();
+        expect(m.text()).toContain('/release');
+        expect(m.submitted).toEqual([]);
+        expect(m.popupFrame()).toBeUndefined();
+        m.key('staging');
+        await m.settle();
+        expect(m.text()).toContain('/release staging');
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
   it('waits for a new Home chat catalog before dispatching a skill typed with a request', async () => {
     manifest('Review the prepared checklist.');
     const loaded = inventory();
@@ -647,7 +681,13 @@ describe('Skills popup on the real host', () => {
         throw error;
       },
     });
-    for (const char of '/release review staging') controller.handleKey(char, {});
+    for (const char of '/release') controller.handleKey(char, {});
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.handleKey('', { return: true });
+    controller.handleKey('', { return: true });
+    expect(controller.getSnapshot().input.text).toBe('/release ');
+    expect(controller.getSnapshot().mode).toBe('home');
+    for (const char of 'review staging') controller.handleKey(char, {});
     controller.handleKey('', { return: true });
     await vi.waitFor(() =>
       expect(controller.getSnapshot().session?.sessionId).toBe('skills-from-home'),

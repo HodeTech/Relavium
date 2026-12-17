@@ -370,7 +370,11 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
     },
   );
 
-  it('retires an empty exit hint when a pending file becomes the draft', async () => {
+  it.each(
+    host === 'hosted'
+      ? ['empty hint', 'palette paste', 'palette local command']
+      : ['empty hint', 'palette paste'],
+  )('keeps a pending file when it becomes the draft under %s', async (route) => {
     const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
     let finish = (): void => undefined;
     const read = vi.fn(
@@ -397,10 +401,24 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
       m.key('\r');
       await m.settle();
       expect(read).toHaveBeenCalledOnce();
-      m.key('\x03');
-      await m.settle();
-      expect(m.text()).toContain('again');
+      if (route === 'empty hint') {
+        m.key('\x03');
+        await m.settle();
+        expect(m.text()).toContain('again');
+      } else {
+        m.key('/');
+        await m.settle();
+        if (route === 'palette local command') {
+          for (const ch of 'resume extra') {
+            m.key(ch);
+            await m.settle();
+          }
+        }
+      }
       finish();
+      await m.settle();
+      if (route === 'palette paste') m.key('\x1b[200~/tmp/example.txt\x1b[201~');
+      if (route === 'palette local command') m.key('\r');
       await m.settle();
       expect(m.text()).toContain('@notes');
       m.key('\x03');

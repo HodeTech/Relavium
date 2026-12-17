@@ -668,6 +668,16 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         expect(c.getSnapshot().session).toBe(session);
         expect(active.store.getSnapshot().queue.items).toEqual(items);
         expect(stopped).toBe(false);
+        if (key === 'interrupt') {
+          expect(c.getSnapshot().interruptArmed).toBe(true);
+          c.handleKey('', { return: true });
+          expect(c.getSnapshot().interruptArmed).toBe(false);
+          c.handleKey('c', { ctrl: true });
+          await flush();
+          expect(c.getSnapshot().session).toBe(session);
+          expect(active.store.getSnapshot().queue.items).toEqual(items);
+          c.discard.keep();
+        }
         c.handleKey('z', {});
         expect(c.getSnapshot().input.text).toBe('z');
       }

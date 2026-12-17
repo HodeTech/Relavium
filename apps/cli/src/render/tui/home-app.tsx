@@ -1265,6 +1265,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       chatStore?.noteForeignInput(input, key);
       return;
     }
+    // A swallowed repeat also interrupts a two-key exit sequence.
+    if (!isInterruptKey(input, key)) controller.disarmInterrupt();
     // Ink raw mode parses Ctrl-Z as Ctrl+`z` (some harnesses surface the literal SUB byte). Consume it BEFORE mouse,
     // overlays, and the Home controller so it can neither type into a prompt nor answer a pending approval.
     if (
@@ -1579,7 +1581,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
           )}
           {state.startupRecovery && (
             <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
-              {`Exit loses recovery · drafts ${state.startupRecovery.drafts} · waiting ${state.startupRecovery.messages} · attachments ${state.startupRecovery.files}`}
+              {`Exit loses · drafts ${state.startupRecovery.drafts} · waiting ${state.startupRecovery.messages} · attachments ${state.startupRecovery.files}${state.startupRecovery.reading ? ` · reading ${state.startupRecovery.reading}` : ''}`}
             </Text>
           )}
           {state.exitGuard === undefined ? (

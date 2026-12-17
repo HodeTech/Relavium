@@ -2920,6 +2920,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       .catch(props.onError);
   };
 
+  const retainPaletteFile = (): boolean => {
+    if (!attachmentsRef.current.some((item) => item.kind === 'file')) return false;
+    applyPalette(undefined);
+    props.store.note('A file was added. Review the draft before replacing it.');
+    discard.restored();
+    return true;
+  };
+
   // Bracketed paste on ink 7's native `usePaste` channel (separate from `useInput`, ADR-0068) — the whole paste is
   // ONE `text` event, so a multi-line block appends verbatim and a pasted approval token can never answer
   // the fail-closed floor (ADR-0057). Dropped unless the compose buffer is the active
@@ -2960,6 +2968,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       paletteOpen: path === undefined && overlayPaste.paletteOpen,
     });
     if (!editable) return;
+    if (path !== undefined && retainPaletteFile()) return;
     if (lossy) invalidateNoteInput();
     else if (ineligible) noteEvidenceIneligible.current = true;
     if (path !== undefined) {
@@ -3265,7 +3274,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       return;
     }
     if (char === '\x1a' || (key.ctrl && !key.meta && char.toLowerCase() === 'z')) discard.keep();
-    else if (discard.input(char, key)) return;
+    else if (discard.input(char, key)) {
+      if (!isInterruptKey(char, key)) disarmInterrupt();
+      return;
+    }
     if (!plainTypedSpace(char, key) || overlayOwnsKeyboard(liveOverlays())) doubleSpace.reset();
     if (popupReads()) {
       routePopupKey(char, key);
@@ -3456,12 +3468,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (paletteNow !== undefined) {
       const step = foldPaletteKey(char, key, paletteNow);
       if (step.kind === 'draft') {
-        if (attachmentsRef.current.some((item) => item.kind === 'file')) {
-          applyPalette(undefined);
-          props.store.note('A file was added. Review the draft before replacing it.');
-          discard.restored();
-          return;
-        }
+        if (retainPaletteFile()) return;
+        if (key.return) pickEnter.chosen(performance.now());
         const clean = draftText(step.text);
         if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput.current = true;

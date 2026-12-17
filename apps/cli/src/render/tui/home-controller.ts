@@ -406,7 +406,9 @@ export interface HomeControllerState {
   readonly snapshot: HomeSnapshot;
   readonly pendingMessage: string;
   readonly pendingFiles?: number;
-  readonly startupRecovery?: ReturnType<typeof recoveryCounts> | undefined;
+  readonly startupRecovery?:
+    | (ReturnType<typeof recoveryCounts> & { readonly reading?: number })
+    | undefined;
   readonly recovery?: boolean;
   readonly input: EditorState;
   readonly session: HomeChatSession | undefined;
@@ -2293,8 +2295,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   }
   const pendingWork = (): UnsentWork => ({
     owner: state.session ?? chordHistory,
-    editor: state.input,
-    attachments: state.attachments,
+    editor: state.mode === 'loading' && keptDraft ? keptDraft.editor : state.input,
+    attachments: state.mode === 'loading' && keptDraft ? keptDraft.attachments : state.attachments,
     queue: state.session?.store.getSnapshot().queue,
     recovery: state.session ? undefined : Array.from(recovered.values()),
     revision: submitEpoch,
@@ -3760,6 +3762,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         ? undefined
         : { editor: state.input, attachments: state.attachments, reads };
   };
+  // Count parked work without placing the editor, paths or bytes in the loading view.
+  const startupCounts = () => {
+    const counts = recoveryCounts([...recovered.values()]);
+    const reading = keptDraft?.reads?.count ?? 0;
+    const drafts = counts.drafts + (keptDraft?.editor.text ? 1 : 0);
+    const files = counts.files + (keptDraft?.attachments.length ?? 0);
+    return drafts || files || counts.messages || reading
+      ? { drafts, messages: counts.messages, files, ...(reading ? { reading } : {}) }
+      : undefined;
+  };
+  const refreshParkedWork = () => {
+    if (state.mode !== 'loading') return;
+    // Even a refused read changes the disclosure the operator saw.
+    if (state.exitGuard === 'confirm') exitScope = undefined;
+    set({ startupRecovery: startupCounts() });
+  };
   const takeLandingDraft = () => {
     const saved = keptDraft;
     keptDraft = undefined;
@@ -4322,7 +4340,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       notice: undefined,
       pendingMessage: display,
       pendingFiles: consumed.length,
-      startupRecovery: recovered.size ? recoveryCounts([...recovered.values()]) : undefined,
+      startupRecovery: startupCounts(),
       mode: 'loading',
       palette: undefined,
       search: undefined,
@@ -4413,7 +4431,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       ...parkedPatch(),
       notice: undefined,
       pendingFiles: 0,
-      startupRecovery: recovered.size ? recoveryCounts([...recovered.values()]) : undefined,
+      startupRecovery: startupCounts(),
       pendingMessage: '', // there is no typed message to echo while it builds
       mode: 'loading',
       palette: undefined,
@@ -4915,6 +4933,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     } else open();
   };
 
+  // A picker read may finish under a palette opened on an empty prompt.
+  // Keep that selection when a typed or pasted line would replace it.
+  const retainPaletteFile = (): boolean => {
+    if (!state.attachments.some((item) => item.kind === 'file')) return false;
+    const notice = 'A file was added. Review the draft before replacing it.';
+    set({ palette: undefined, ...(!state.session ? { notice } : {}) });
+    state.session?.store.note(notice);
+    promptRestored();
+    return true;
+  };
+
   // Drive the open `/` palette (2.5.C S3b): fold the keystroke, then apply — keep open with new state, run the
   // highlighted command ({@link chooseCommand}), say why a dim row cannot run, or close. Ctrl-C closes it (a gentle escape back to the prompt
   // — never trapping the user).
@@ -4925,28 +4954,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // the bare Home (no session ⇒ run the command over the Home's own context). The rows are the surface's, built when the palette opened.
     const active = state.session;
     const step = foldPaletteKey(input, key, open);
-    // A file may land under a palette opened on an empty prompt. A
-    // replacement line cannot consume a selection made outside the palette.
+    // A selected Exit or Resume already reviews or keeps the draft. A
+    // free-form line can also be answered locally in a hosted chat.
     if (
-      // Exit already reviews the exact draft and Resume keeps it.
       (step.kind === 'draft' ||
-        (!active &&
-          step.kind === 'run' &&
-          step.command?.name !== 'exit' &&
-          step.command?.name !== 'resume')) &&
-      state.attachments.some((item) => item.kind === 'file')
-    ) {
-      const notice = 'A file was added. Review the draft before replacing it.';
-      set({ palette: undefined, ...(!active ? { notice } : {}) });
-      active?.store.note(notice);
-      promptRestored();
+        (step.kind === 'run' &&
+          (step.command === undefined ||
+            (!active && step.command.name !== 'exit' && step.command.name !== 'resume')))) &&
+      retainPaletteFile()
+    )
       return;
-    }
     switch (step.kind) {
       case 'close':
         set({ palette: undefined });
         return;
       case 'draft': {
+        if (key.return) pickEnter.chosen(interruptNow());
         const clean = draftText(step.text);
         if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput = true;
@@ -5064,6 +5087,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           target.attachments = list;
           if (dropped || warn)
             target.notice = warn ?? 'Attachment limit reached. The oldest file was dropped.';
+          refreshParkedWork();
           return;
         }
         history = resetHistoryNav(history);
@@ -5081,8 +5105,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         const target = complete();
         if (!target) return;
         const notice = '@ mention could not read that file (refused, binary, or too large)';
-        if ('editor' in target) target.notice = notice;
-        else owner.note(notice);
+        if ('editor' in target) {
+          target.notice = notice;
+          refreshParkedWork();
+        } else owner.note(notice);
       },
     );
   };
@@ -6077,11 +6103,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     // `Ctrl+C` is the interrupt keymap's before anything else (ADR-0115 §1); any other key ends the armed state.
-    if (isInterruptKey(input, key)) {
-      if (handleInterrupt()) return;
-    } else {
-      disarmInterrupt();
-    }
+    if (isInterruptKey(input, key) && handleInterrupt()) return;
     // The screen in front (ADR-0140 §1) owns every key that is left: no overlay is open while it is, and the prompt is not offered.
     if (state.screen !== undefined) {
       routeScreenKey(state.screen, input, key);
@@ -6121,6 +6143,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   /** A key through the Home's gates (see {@link HomeController.handleKey}): the live route, and the route a key the slide queued takes. */
   const routeKey = (input: string, key: HomeKeyEvent): void => {
+    if (!isInterruptKey(input, key)) disarmInterrupt();
     if (discard.input(input, key, state.exitGuard !== undefined)) return;
     if (!exiting && !state.nativeActionBusy && !swapOwnsInput(input, key)) dispatchKey(input, key);
   };
@@ -6156,6 +6179,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (state.session?.store.getSnapshot().queueControls !== undefined) return;
     const path = pathPastedInPalette(state.palette, pasted);
     if (pasted.length === 0 || !pasteEditable(path !== undefined)) return;
+    if (path !== undefined && retainPaletteFile()) return;
     if (lossy) invalidateNoteInput();
     else if (ineligible) noteEvidenceIneligible = true;
     if (path !== undefined) submitEpoch += 1;
