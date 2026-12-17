@@ -15,16 +15,53 @@ type PublicContact = (prefix: string, query: number) => boolean;
 
 // A dotted authority followed by a path can contain public contacts.
 // Bound the host probe even on many MiB of dotted input.
-function hasPublicHost(prefix: string, authority: number): boolean {
+function hostShaped(host: string): boolean {
   return (
-    authority >= 0 &&
-    prefix.length - authority <= 261 &&
-    /^(?:[a-z\d-]+(?:\.[a-z\d-]+)+\.?|localhost)(?::\d{1,5})?$/i.test(prefix.slice(authority + 1))
+    host.length <= 260 && /^(?:[a-z\d-]+(?:\.[a-z\d-]+)+\.?|localhost)(?::\d{1,5})?$/i.test(host)
   );
 }
 
-// A slash inside a password can precede more :// fragments. Inspect each
-// interval once before the ordinary scan skips to the two nearest separators.
+function hasPublicHost(prefix: string, authority: number): boolean {
+  return authority >= 0 && hostShaped(prefix.slice(authority + 1));
+}
+
+function isPort(value: string): boolean {
+  return /^\d+$/.test(value) && Number(value) <= 65535;
+}
+
+// A slash after a host and an unrecognized port can start a public path.
+// Even for a single-label host, a port placeholder or malformed number
+// cannot safely identify a password. Ordinary user:pass remains supported.
+function uncertainPort(user: string, value: string): boolean {
+  return (
+    hostShaped(user) ||
+    /^(?:(?:[a-z_][\w-]*[_-])?port$|[+:.-]*\d)/i.test(value) ||
+    /\$|%[^%]+%|![^!]+!|<[^<>]+>/.test(value)
+  );
+}
+
+// A list separator may belong to a password. Only a public host or an
+// explicit HTTP path gives us a boundary after an ambiguous authority.
+function possiblePassword(part: string): boolean {
+  const list = /[,;|][a-z][\w+.-]*$/i.exec(part);
+  const colon = part.indexOf(':');
+  const slash = part.indexOf('/');
+  const prefix = part.slice(0, slash < 0 ? list?.index : slash);
+  if ((slash >= 0 || list) && hasPublicHost(prefix, prefix.lastIndexOf('@'))) return false;
+  if (colon < 0) {
+    // The next :// may start a password after a comma or @ in the
+    // username. A bare username is handled by the ordinary scan below.
+    if (slash >= 0 || /[?#]/.test(part) || !/[,@]/.test(part)) return false;
+    return !list || !hostShaped(prefix);
+  }
+  if (/[/?#]/.test(part.slice(0, colon))) return false;
+  if (slash < 0) return true;
+  if (/^\/https?$/i.test(part.slice(slash)) && !/[,@]/.test(prefix)) return false;
+  return !isPort(prefix.slice(colon + 1));
+}
+
+// A password can contain :// fragments. Inspect each interval once
+// before the ordinary scan skips to the two nearest separators.
 // The final @ also covers passwords containing an earlier @.
 function splitBeforeScheme(text: string): boolean {
   for (const [token] of text.matchAll(/:\/\/[^\s"'}\]]*/g)) {
@@ -33,18 +70,11 @@ function splitBeforeScheme(text: string): boolean {
       const start = separator + 3;
       separator = token.indexOf('://', start);
       const part = token.slice(start, separator);
-      // Keep separate links in a list or an explicit HTTP path.
-      if (/[,;|][a-z][\w+.-]*$|\/https?$/i.test(part)) continue;
-      const colon = part.indexOf(':');
-      if (colon < 0 || /[/?#]/.test(part.slice(0, colon))) continue;
-      const slash = part.indexOf('/');
-      // The first slash may itself belong to an intermediate ://.
-      if (slash < 0 && separator === last) continue;
-      const prefix = slash < 0 ? part : part.slice(0, slash);
-      if (hasPublicHost(prefix, prefix.lastIndexOf('@'))) continue;
-      const password = prefix.slice(colon + 1);
-      if (slash >= 0 && /^\d+$/.test(password) && Number(password) <= 65535) continue;
-      return true;
+      // A bare username followed by :// can open a password beginning
+      // with two slashes. Another separator before the final @ would
+      // otherwise discard the username and expose that password.
+      if (separator < last && !/[:/,;|?#@]/.test(part)) return true;
+      if (possiblePassword(part)) return true;
     }
   }
   return false;
@@ -126,7 +156,7 @@ function scan(text: string, publicContact: PublicContact): Span[] {
     // valid password even after a dotted name and digits. Hide that case
     // without treating a possible public list as an effect identity.
     const password = prefix.slice(colon + 1);
-    const port = /^\d+$/.test(password) && Number(password) <= 65535;
+    const port = isPort(password);
     if (port && token[split] === '/') continue;
     const ambiguous =
       query >= 0 ||
@@ -140,7 +170,7 @@ function scan(text: string, publicContact: PublicContact): Span[] {
       // A port can combine digits and expansions, including PowerShell
       // scopes and cmd.exe delayed expansion. Never settle the public path
       // hidden by the password reading in those cases.
-      /\$|%[^%]+%|![^!]+!|<[^<>]+>/.test(password);
+      uncertainPort(prefix.slice(0, colon), password);
     // Coalesce overlaps before translating joined offsets back to source.
     const previous = spans.at(-1);
     if (previous && previous.end > start) {
@@ -161,7 +191,7 @@ function scan(text: string, publicContact: PublicContact): Span[] {
   return spans;
 }
 
-/** Coordinates always index the unmodified source. Join LF/TAB in a second
+/** Coordinates always index the unmodified source. Join line breaks and tabs in a second
  * reading and translate by two monotone cursors without a per-character map. */
 export function additionalUrlCredentials(
   text: string,
@@ -170,10 +200,10 @@ export function additionalUrlCredentials(
   if (!text.includes('@') || text.indexOf(':') === text.lastIndexOf(':') || !text.includes('/'))
     return [];
   const raw = scan(text, publicContact);
-  if (!/[\n\t]/.test(text)) return raw;
-  const joined = scan(text.replace(/[\n\t]+/g, ''), publicContact);
+  const breaks = /[\r\n\t\u2028\u2029]+/g;
+  if (text.search(breaks) < 0) return raw;
+  const joined = scan(text.replace(breaks, ''), publicContact);
   if (!joined.length) return raw;
-  const breaks = /[\n\t]+/g;
   let next = breaks.exec(text);
   let removed = 0;
   const offset = (position: number, includeEdge: boolean): number => {
@@ -188,7 +218,7 @@ export function additionalUrlCredentials(
     const end = offset(span.end, true);
     // A joined credential may consume a complete public host and the
     // beginning of the next field. Keep its display mask but refuse replay.
-    const acrossFields = /[\n\t]/.test(text.slice(start, end));
+    const acrossFields = text.slice(start, end).search(breaks) >= 0;
     raw.push({ ...span, start, end, ...(acrossFields && { ambiguous: true }) });
   }
   return raw;
