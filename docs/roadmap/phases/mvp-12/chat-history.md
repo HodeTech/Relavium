@@ -90,7 +90,7 @@ Opening Help, Settings or Resume must never leave a chat automatically.
 | Remove one, several or all eligible chats in this folder | **Move to Deleted chats** after review. Hidden from ordinary lists and direct resume/export. Retained on disk and recoverable. |
 | Bring back a deleted chat | Open **Deleted chats**, choose the intended rows and review **Restore chats**. Never resume automatically. |
 
-The last two actions require [proposed ADR-0232](../../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md).
+The last two actions require [ADR-0232](../../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md).
 Use recoverable deletion for this phase. Irreversible erasure would require
 a separate retention decision covering accounting, content copies, logs,
 WAL, media and backups. Do not label this action permanent, offer a silent

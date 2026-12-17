@@ -1,6 +1,6 @@
 # ADR-0235: Keep diagnostic recordings under local operator control
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-16
 - **Related**: [Local-first](../standards/architectural-principles.md#3-local-first-by-default), [ADR-0110](0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md), [ADR-0111](0111-cli-meta-operations-use-a-lazy-packaged-runtime.md), [ADR-0159](0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md), [ADR-0172](0172-settings-edits-operator-preferences-one-row-at-a-time.md), [ADR-0173](0173-settings-maintenance-keeps-preferences-and-history-separate.md), [ADR-0234](0234-record-classified-cli-failures-without-user-content.md)
 
@@ -30,3 +30,7 @@ A chat-only switch misses startup and scripts. Project configuration or a restor
 - A recording may include another project under the same home. Show the scope before starting, default to a short window and prove withdrawal with real concurrent commands.
 - A stop, crash or inaccessible folder may leave gaps. Report confirmed saves and uncertain revocation separately. Never promise a complete crash trace.
 - Directory custody differs by platform. Verify each supported platform against the [unit checks](../roadmap/phases/mvp-12/diagnose-mode.md#acceptance-checklist) before enabling it. Explain local plaintext, external sync, manual copies and deletion limits.
+
+> Accepted 2026-12-17 under delegated authority for MVP-12.
+> The [implementation review](../roadmap/phases/mvp-12/findings.md#implementation-decisions--2026-12-17)
+> records the owner and outstanding verification.

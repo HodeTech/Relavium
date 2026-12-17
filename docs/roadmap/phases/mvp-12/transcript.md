@@ -37,7 +37,7 @@ before changing the current behaviour.
 
 | Keyboard owner and state | Result to implement | What the person sees |
 | --- | --- | --- |
-| Idle composer with text or attachments, including Home | First unarmed Ctrl+C or Escape on a bare Home landing with pending attachments opens a guarded discard decision for **this draft and its attachments**. Leave any waiting messages intact. No arming. | `Discard this draft and 2 attachments?` and, if applicable, `3 waiting messages will stay paused.` |
+| Idle composer with text or attachments, including Home | First unarmed Ctrl+C or Escape with pending attachments on the bare Home or idle chat composer opens a guarded discard decision for **this draft and its attachments**. Leave any waiting messages intact. No arming. | `Discard this draft and 2 attachments?` and, if applicable, `3 waiting messages will stay paused.` |
 | Empty idle composer with a paused queue | First unarmed Ctrl+C opens the discard decision for the waiting group. Keep the existing Up recall and Ctrl+X then q management route for individual messages. | `Discard 3 waiting messages and their attachments?` |
 | Discard decision | Keep is the default. Esc, Ctrl+C or Ctrl+N returns unchanged. Enter, pasted answers, held keys and a repeated interrupt never discard. Only a fresh, guarded Ctrl+Y commits to the visible scope. Stay in place and disarm after either outcome. | `[Ctrl+Y] Discard draft · [Ctrl+N] Keep · Esc keep` with a count or scope appropriate to the selected action |
 | Empty idle chat or loaded Home with nothing to discard | Retain the two-press exit window and disarm on other input or expiry. Name the actual destination. | `[Ctrl+C] again to return Home` in hosted chat, or `[Ctrl+C] again to exit` elsewhere |

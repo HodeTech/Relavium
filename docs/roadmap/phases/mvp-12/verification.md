@@ -124,7 +124,7 @@ Run the following against a built CLI and the two chat hosts where applicable. R
 |---|---|---|
 | Q01 · First entry | Fresh home, no provider. Run the local sample, vary the name and number independently, return, try setup, cancel, reopen and complete a controlled connection. Repeat with unavailable history and a found but unapproved key. | Different sample outputs from the real engine. Zero sample credentials, model calls, server starts or network requests. Correct source, skip and retry claims. |
 | Q02 · Unsent work | Compose mixed-width text with a paste and attachment. Queue two entries during a turn. Interrupt once. Inspect the paused queue, return, explicitly discard one item and review exit. Repeat on Home, idle, busy and under a picker. | Ordered text and chips retained until the chosen loss. Correct cursor, hints, focus, count and guard. No phantom send, duplicate entry, accidental exit or new disk copy of an unsent draft. |
-| Q03 · Decisions | Open each decision family. Page through prior messages, inspect full evidence, resize, return, try an early answer, deny and then confirm one fresh eligible action. Run parallel text and secret gates. | No answer during navigation. A visible unlocked action is required. One matching decision only. The secret path remains with its existing owner. Timeout and changed gate invalidate the old input. |
+| Q03 · Decisions | Open each decision family. Page through prior messages, inspect full evidence, resize, return, try an early answer, deny and then confirm one fresh eligible action. Run parallel input and approval gates, then exercise the separate masked secret collector during resume. | No answer during navigation. A visible unlocked action is required. One matching decision only. The secret path remains with its existing owner. Timeout and changed gate invalidate the old input. |
 | Q04 · Nine workers | Launch nine in batches under the configured concurrency limit. Add a child and grandchild, an unanswered question, two equal labels, a failure and a revised result. Scroll up during delivery. | One routine launch summary for nine direct workers, one transient dock, all exceptional outcomes reachable. Exact ancestry, assignment, model, effort, recipient, revision and omission reasons. No implied delivery from completion. |
 | Q05 · Report | Read and write ignored and visible siblings with an absent parent. Exercise correction, exhausted allowance, refusal, known publication then later failure and uncertain effect. Resume and inspect the next controlled request. | [Unit 4](recovery.md) matrix agrees across target pairs, durable records, Activity, payload and effect journal. At most one publication per authorized intent. Zero automatic report moves or worker replays. |
 | Q06 · Reuse | Choose a settled live report, inspect clipping, remove it, attach again, change recipient, then repeat with a fresh review and explicit send. Compare with journal-only history. | Zero sends on inspection. A changed recipient invalidates the chip. One reviewed frame reaches the intended recipient. Effective mode and budget stay visible. A historical row grants nothing. |
@@ -161,9 +161,8 @@ Q15 with a shared synthetic project, then reopen Resume. Include a price
 gap on the selected worker, a surviving archived run and a second project.
 Verify live and restored totals, focus, receipts, recipient, operation
 counts and history membership at each handoff. Repeat independently with
-a cancellation at each step. Use a clean fixture for each failure. Mark
-a path dependent on a [proposed decision](../mvp-12.md#readiness-on-2026-12-16)
-as held until decided. Do not replace a missing end-to-end check with
+a cancellation at each step. Use a clean fixture for each failure. Record any unavailable
+path against its [decision](findings.md#implementation-decisions--2026-12-17). Do not replace a missing end-to-end check with
 component tests.
 
 **Integrated naming journey.** Join Q14 → Q30 → Q31 with the same saved

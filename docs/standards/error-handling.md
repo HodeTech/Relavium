@@ -147,10 +147,10 @@ We distinguish the two and never leak one as the other:
   node `summarize`: missing `model`". They are phrased for the person, name the next step,
   and **never** contain secrets, raw provider payloads, stack traces, or internal file
   paths (see [security-review.md](security-review.md)).
-- **Internal** errors carry the full detail (stack, cause chain, provider `raw`) for
-  diagnosis and go to [structured logs](logging-and-observability.md), never to the
-  frontend verbatim. The mapping from internal → user-facing happens at the surface
-  boundary, once.
+- **Internal** errors can contain private stacks, causes and provider data.
+  Keep these inside the owning boundary. Map once to user-facing text at
+  the surface. [CLI failure observations](logging-and-observability.md#cli-failure-observations)
+  accept only independently constructed classified facts.
 - Errors surfaced through the run-event stream use the canonical `node:failed` and
   `run:failed` events (see the [SSE event schema](../reference/contracts/sse-event-schema.md));
   they carry a user-safe message plus an internal correlation id, not a raw exception.
@@ -197,9 +197,8 @@ We distinguish the two and never leak one as the other:
   more specific classification maps to `internal` with `retryable: false` (a tool throw is
   `tool_failed`, a sandbox throw is `sandbox_error` per its determinism split, above). The run loop
   ([ADR-0036](../decisions/0036-run-loop-substrate-event-bus-and-execution-host.md)) catches it, emits a
-  single `run:failed{internal}` rather than hanging, and stamps a secret-free `correlationId` joining
-  the user-safe message to the internal log — so an unexpected engine fault is always loud and
-  attributable, never a zombie run.
+  single `run:failed{internal}` rather than hanging, and stamps a secret-free `correlationId` for the run.
+  Report failure even when diagnosis is off. Keep that ID out of diagnostic recordings.
 
 ## Validation at boundaries
 

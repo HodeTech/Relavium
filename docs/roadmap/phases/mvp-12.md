@@ -1,6 +1,6 @@
 # MVP-12 — A readable CLI that keeps work in view
 
-> Planned · Reviewed 2026-12-16 · Scope extended 2026-12-17 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
+> In progress · [Implementation record](mvp-12/implementation-log.md) · Reviewed 2026-12-16 · Scope extended 2026-12-17 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
 
 A developer asks nine workers to review a change. The chat shows **one launch line**. One worker has a question. The developer opens Activity, follows the branch to that worker, reads the assignment and checks which model actually ran. After the answers arrive, a report cannot be written. The developer can tell what was saved, what the next message can use and how to finish without repeating earlier work.
 
@@ -73,13 +73,13 @@ for Phase 3 in [ADR-0070](../../decisions/0070-durable-per-model-session-cost-at
 into MVP-12. Its accounting rules still apply. Both stages count toward
 phase acceptance. The [review controls](mvp-12/verification.md#title-review-controls)
 cover historical data, first export, draft and search behaviour,
-withdrawal and billing. The two amended proposals remain open.
+withdrawal and billing. Both amended decisions are accepted for implementation.
 
 ### Readiness on 2026-12-16
 
-**Ready for unit 0.** The [review findings](mvp-12/findings.md#readiness-review--2026-12-16) and [focused checks](mvp-12/verification.md#planning-checks-on-2026-12-16) identify the current starting point. First capture the integrated build, command inventory, two hosts and failing controls. Follow the existing urgent protection work. The maintainer added [MVP-A40](mvp-12/diagnose-mode.md) on 2026-12-16. The proposed decisions below affect only their dependent slices. No grant, deletion or new admission rule follows from planning.
+**Ready for unit 0.** The [review findings](mvp-12/findings.md#readiness-review--2026-12-16) and [focused checks](mvp-12/verification.md#planning-checks-on-2026-12-16) identify the current starting point. First capture the integrated build, command inventory, two hosts and failing controls. Follow the existing urgent protection work. The maintainer added [MVP-A40](mvp-12/diagnose-mode.md) on 2026-12-16. The [December 17 review](mvp-12/findings.md#implementation-decisions--2026-12-17) accepted the following decisions. No grant, deletion or new admission rule follows from planning.
 
-| Decision to settle before implementation | Work that can proceed under current decisions | Held scope |
+| Accepted decision | Independent work | Dependent implementation |
 |---|---|---|
 | [ADR-0232](../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md) | Cross-page Resume and current archive/restore regression checks. | Selective chat removal and restoration under a separate operation. |
 | [ADR-0233](../../decisions/0233-check-token-budgets-against-recorded-usage.md) | Token-first reporting, existing budget editors and priced estimates with coverage. | Changing what happens at a token checkpoint with missing evidence. |
@@ -88,7 +88,7 @@ withdrawal and billing. The two amended proposals remain open.
 | [ADR-0243](../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md) · added December 17 | Reproduce title, search, export and writer conflicts. Complete 5.4. | Independent title storage, safe historical display, first export and editing in 10.7a. |
 | [ADR-0244](../../decisions/0244-generate-chat-titles-on-the-selected-connection.md) · added December 17 | Complete local naming and the usage baseline independently. | Guarded activation, admission, isolated settlement and suggestions in 10.7b. |
 
-At each decision record acceptance, revision or explicit deferral and its owner in the [finding register](mvp-12/findings.md). A held scenario stays open until implemented and tested or explicitly removed from scope by the maintainer. Never count an inherited-only, archive-only or display-only run as proof of the held feature.
+The [finding register](mvp-12/findings.md) records owners. Each scenario stays open until implemented and tested or explicitly removed from scope by the maintainer. Never count an inherited-only, archive-only or display-only run as proof of the held feature.
 
 ## Delivery order
 
@@ -135,7 +135,9 @@ flowchart TD
     K --> N["10.3 · management parity"]
     I --> N
     P --> N
-    G --> W["3H · live model choice"]
+    H --> W["3H · live model choice"]
+    G --> W
+    H --> V
     N --> W
     F --> W
     U --> W
@@ -174,7 +176,7 @@ flowchart TD
     O --> Z["11 · final manuals and website review before MVP-10"]
 ```
 
-**Handoffs.** Start the evidence and policy parts of 10.4 early. Integrate their presentation with 2c, 3B, 9 and 10.3. For 3C–F, land grant facts first and wait for 6 before publishing a new review surface. Check 3G with the effective offers from 7–8. Build 3H.1 with Activity and complete 3H.2–3 after the recipient and budget checks. Begin 3I.1 with the incident and continuity reproductions. The 3J arrow represents the handoff from identity and selection to live control. Build its remaining checks with 3I.3–4. Join 3H and 3E for planning, then combine 4, 6 and enforceable financial checks for live control. Include 3I.4 in unit 11. For 10.5 prove storage and compatibility before enabling the action. The decision table above governs every gated path. Unit 11 checks the interaction of 9 with 10.5 and of 3H with 10.4c. A pending change to token admission does not delay existing budget checks.
+**Handoffs.** Start the evidence and policy parts of 10.4 early. Integrate their presentation with 2c, 3B, 9 and 10.3. For 3C–F, land grant facts first and wait for 6 before publishing a new review surface. Complete the origin and export checks of 4D before activating 3E or new recipients in 3H. Check 3G with the effective offers from 7–8. Build 3H.1 with Activity and complete 3H.2–3 after the recipient and budget checks. Begin 3I.1 with the incident and continuity reproductions. The 3J arrow represents the handoff from identity and selection to live control. Build its remaining checks with 3I.3–4. Join 3H and 3E for planning, then combine 4, 6 and enforceable financial checks for live control. Include 3I.4 in unit 11. For 10.5 prove storage and compatibility before enabling the action. The decision table above governs every gated path. Unit 11 checks the interaction of 9 with 10.5 and of 3H with 10.4c. A pending change to token admission does not delay existing budget checks.
 
 Integrate [10.7a](mvp-12/chat-titles.md) after the field editor, draft
 protection and 5.4. Unit 5 owns navigation and the Actions menu.
@@ -182,8 +184,7 @@ Keep new saved-row export paths unavailable until the first-use and safe
 disclosure guards land in 10.7a. Qualify their publication there.
 Begin 10.7b after 10.7a, 6, the Settings inventory
 in 10.2 and usage evidence and presentation in 10.4a–b. Join both paths
-in unit 11. Recheck with 10.5 and 10.4c when available. Their open
-decisions do not block local editing or the existing spending safeguards.
+in unit 11. Recheck with 10.5 and 10.4c when available. Those dependencies do not block local editing or the existing spending safeguards.
 
 Begin [10.6a](mvp-12/diagnose-mode.md#106a--establish-coverage) with unit 0. Prove classification and private writes before connecting Settings. Use 6 and 10.2 for guarded edits, then compare command behaviour with 9. After 10.6c, update both user manuals and website Docs. Recheck all changed units after the last integrated fix under the [two documentation checkpoints](mvp-12/manuals.md).
 

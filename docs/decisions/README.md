@@ -275,10 +275,10 @@ flowchart TD
 | 0229 | [Publish signed setup metadata on request](0229-publish-signed-setup-metadata-on-request.md) | Accepted | 2026-12-15 |
 | 0230 | [Bind the reviewer to the selected chat connection](0230-bind-the-reviewer-to-the-selected-chat-connection.md) | Accepted | 2026-12-16 |
 | 0231 | [Offer reviewed model choices to the chat orchestrator](0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md) | Withdrawn in favor of 0240 | 2026-12-16 |
-| 0232 | [Delete selected chats with a recoverable record](0232-delete-selected-chats-with-a-recoverable-record.md) | Proposed | 2026-12-16 |
-| 0233 | [Check token budgets against recorded usage](0233-check-token-budgets-against-recorded-usage.md) | Proposed | 2026-12-16 |
-| 0234 | [Record classified CLI failures without user content](0234-record-classified-cli-failures-without-user-content.md) | Proposed | 2026-12-16 |
-| 0235 | [Keep diagnostic recordings under local operator control](0235-keep-diagnostic-recordings-under-local-operator-control.md) | Proposed | 2026-12-16 |
+| 0232 | [Delete selected chats with a recoverable record](0232-delete-selected-chats-with-a-recoverable-record.md) | Accepted | 2026-12-16 |
+| 0233 | [Check token budgets against recorded usage](0233-check-token-budgets-against-recorded-usage.md) | Accepted | 2026-12-16 |
+| 0234 | [Record classified CLI failures without user content](0234-record-classified-cli-failures-without-user-content.md) | Accepted | 2026-12-16 |
+| 0235 | [Keep diagnostic recordings under local operator control](0235-keep-diagnostic-recordings-under-local-operator-control.md) | Accepted | 2026-12-16 |
 | 0236 | [Keep authored defaults out of pattern matching](0236-keep-authored-defaults-out-of-pattern-matching.md) | Accepted | 2026-12-16 |
 | 0237 | [Add URL credential masks on original text](0237-add-url-credential-masks-on-original-text.md) | Accepted | 2026-12-16 |
 | 0238 | [Guard MCP output patterns before SDK compilation](0238-guard-mcp-output-patterns-before-sdk-compilation.md) | Accepted | 2026-12-16 |
@@ -286,8 +286,8 @@ flowchart TD
 | 0240 | [Select live models for specialists and workflow nodes](0240-select-live-models-for-specialists-and-workflow-nodes.md) | Accepted | 2026-12-17 |
 | 0241 | [Coordinate dynamic workflows in the root chat](0241-coordinate-dynamic-workflows-in-the-root-chat.md) | Accepted | 2026-12-17 |
 | 0242 | [Continue eligible agents across chat turns](0242-continue-eligible-agents-across-chat-turns.md) | Accepted | 2026-12-17 |
-| 0243 | [Keep chat names separate from workflow identity](0243-keep-chat-names-separate-from-workflow-identity.md) | Proposed | 2026-12-17 |
-| 0244 | [Generate chat titles on the selected connection](0244-generate-chat-titles-on-the-selected-connection.md) | Proposed | 2026-12-17 |
+| 0243 | [Keep chat names separate from workflow identity](0243-keep-chat-names-separate-from-workflow-identity.md) | Accepted | 2026-12-17 |
+| 0244 | [Generate chat titles on the selected connection](0244-generate-chat-titles-on-the-selected-connection.md) | Accepted | 2026-12-17 |
 
 ## Creating a new ADR
 

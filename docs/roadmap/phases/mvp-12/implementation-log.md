@@ -1,0 +1,74 @@
+# MVP-12 implementation record
+
+[Decision register](findings.md#implementation-decisions--2026-12-17) · [Delivery dependencies](../mvp-12.md#delivery-order) · [Qualification](verification.md)
+
+## Review boundaries
+
+Use these groups to review changes that share a user journey. The unit numbers in the plan still own each acceptance condition. Check the supporting baseline before changing each owner. Follow the dependency order inside a group. Run two independent review rounds on committed changes, verify findings against the affected paths and commit corrections between rounds. Check authority, persistence and disclosure separately under D64.
+
+| Step | Scope and first proof |
+|---|---|
+| 1 | Unit 0 and first changes in 1b, 1e, 6.1–2 and 4A. Pin a decision over a readable transcript and correct a missing parent before any effect. |
+| 2 | 2a, 1d and 6. Protect a draft and the waiting group on Home and in both chats, then answer the right parked gate through a measured editor. |
+| 3 | Remaining 1, 10.1–2, 10.4 and 2. Fit the transcript, keyboard, usage and budget evidence together. Include compact monochrome, soft profiles, inline scrollback and renderer cost checks. |
+| 4 | 3C–F, 3A–B, 4B–D and 3I.1. Verify grants, assignments, terminal outcomes, delivery, origin and export before enabling reviewed workflow discovery. |
+| 5 | 5, 7–8, 10.3 and 3G. Exercise keyless entry, Resume and management across the three hosts. Match effective offers to grants before preferring a command. |
+| 6 | 10.5, 10.7a and 10.7b. Test removal, restoration and offline naming under contention before connecting optional title generation to accounting. |
+| 7 | 3H, 3I.2–4 and 3J. Prove recipient admission and spend bounds before live coordination, continuity, intervention and reuse. |
+| 8 | 9, 10.6 and 11. Check shell compatibility, opt-in diagnostics and support copies. Update feature manuals and Docs, then qualify the combined journeys and repeat the publication review. |
+
+## Development baseline on 2026-12-17
+
+The work started on clean `development` at `a2dbd73e6`, with two local planning commits above `bebf3729c`. The comparison tree is the [PR #109 checkpoint](../../deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17). The workspace CLI reported 0.1.1. No global CLI was selected. macOS 27.0.1 arm64, Mac17,6, 18 CPUs, 36 GiB, Node 22.23.1, pnpm 9.12.3. The checks below used disposable data, scripted providers and local fixtures. They do not qualify real Web or MCP recipients, network isolation, an emulator's palette or font, assistive technology or participant understanding.
+
+The PR #109 controls passed again after the first changes. The four CLI suites ran 200 tests covering the approved Savant route, instructions inside a draft, charge reconciliation and the node identity used on budget resume. Six MCP suites ran 150 tests including calls before discovery, partial walks, duplicate names and late validation across a refresh.
+
+```bash
+pnpm --dir apps/cli exec vitest run --maxWorkers=2 \
+  src/authoring/direct-request.test.ts src/chat/inline-usage.test.ts \
+  src/delegation/catalog-worker.test.ts src/commands/chat-inline-authoring.test.ts
+pnpm --dir packages/mcp exec vitest run --maxWorkers=2 \
+  src/network-adapters.test.ts src/sdk-http-lifetime.test.ts src/sdk-native-lifetime.test.ts \
+  src/sdk-sse-lifetime.test.ts src/sdk-stdio.test.ts src/sdk-work-lifetime.test.ts
+```
+
+### Interactive fixtures
+
+- A private tmux 3.7b PTY at 80×24 with NO_COLOR, the default renderer, a clean operator home, no provider and synthetic keyboard input reached the three-step connection flow. After Skip, typing on Home and pressing Ctrl+C once **retained the draft but armed exit**. In chat the existing interrupt tests instead expect the first idle interrupt to clear a draft. Both need 2a. This Home control ran after the first rendering changes and before changing the interrupt owner.
+- In both mounted full-screen chats at 100×30, monochrome, 40 prior turns, an open write approval held the transcript at the last answer through twelve Page Ups. The new [host fixture](../../../../apps/cli/src/render/tui/chat-keys.test.ts) reaches the first question, keeps the identical approval open, consumes the wheel, submits nothing and returns to the tail after stopping. The [run card](../../../../apps/cli/src/render/tui/run-card-view.test.tsx) emitted faint rendition on decision text. Inspect the changed cell roles and lock text in the legend golden.
+- On the [parked input fixture](../../../../apps/cli/src/render/tui/run-card-model.test.ts), an entry key, pasted numeric-looking text, Enter and Ctrl+Y produced no answer. Keep the failure control until 6.3 replaces it with guarded text entry.
+- The [paired file fixture](../../../../apps/cli/src/engine/tool-host/fs-report-parent.test.ts) used a sandboxed workspace, one ignored folder and one visible sibling. Both missing-parent calls failed before approval with `tool_failed`, recoverable false, retryable true. With explicit directory creation, refusal left no parent and approval wrote five bytes. Literal reads found both. A root-only glob found neither nested file, recursive discovery found the visible pair. The correction keeps the same error code, recoverable true, retryable false. The caller must make a new call. A changed creation plan stops before making a directory.
+
+A separate temporary tsx probe passed the live registry preview through the CLI review projection. Three sensitive or protected destinations and one symlink out of scope were denied without a prompt, journal row or directory suggestion. A read-only host refused the capability. For a permitted two-level destination the first attempt with no directory option offered correction before any approval. Explicit creation displayed **Create file** and **Creates 2 folders.** Cancellation in the approval callback left zero rows and no parent. Approval recorded one effect. A subsequent append displayed **Append**, no creation warning and one effect. This is a projection and filesystem check, separate from terminal evidence.
+
+The next control used `runAgentTurn`, a scripted stream, the actual built-in registry, an in-memory run journal and a fresh sandbox for each row. Each request supplied a complete receipt of ten input and five output tokens. A failed call omitted directory creation. The correction used a fresh ID and explicit creation. The stream received the fixed guidance on the next request. With recovery disabled the first failure ended the turn. With the interactive host's `recoverToolFailures` enabled the outcomes were as follows.
+
+| Script | Requests / cost events | Approvals / effects | Result |
+|---|---:|---:|---|
+| Failure, correction, final text | 3 / 3 | 1 / 1 | Completed |
+| Four consecutive failures at the default | 4 / 4 | 0 / 0 | Stopped at the fourth |
+| Failure at zero | 1 / 1 | 0 / 0 | Stopped at the first |
+| Three failures, correction, three failures at a second destination, final text | 8 / 8 | 1 / 1 | Completed after the productive round reset the count |
+
+### Interactive inventory
+
+The [executable join](../../../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts) checks palette placements separately from registered product states. A witness identifies a mounted state within the route. It does not prove the opener, every transition or an actual terminal.
+
+| Host | Commands | Instant | Popup with witness | Popup gap | Mounted states / listed | Unclassified / stale placements |
+|---|---:|---:|---:|---:|---:|---:|
+| Home | 22 | 2 | 14 | 6 | 91 / 92 | 0 / 0 |
+| Hosted chat | 33 | 11 | 13 | 9 | 47 / 47 | 0 / 0 |
+| Standalone | 32 | 11 | 13 | 8 | 47 / 47 | 0 / 0 |
+
+All three lack direct witnesses for create, author, library, skills, notes and MCP. Both chats add undo and activity. Only hosted chat offers resume in chat. Instant commands have no independent popup. The [product table](../../../../apps/cli/src/render/tui/surface-matrix/product-surfaces.ts) tracks non-command states including approvals, questions and checkpoints. Its two explicit exceptions are automatic setup and the separate live run host. The first-run, first-question, launch and recovery routes still require journey evidence under 1e and 11.
+
+### Data and execution controls
+
+Independent source reviewers used temporary synthetic controls on the starting revision. These characterizations guide the permanent tests. Counts below overlap and must not be added to a suite total.
+
+- **History.** The CLI persistence, picker and title suites passed 97 tests, the database discovery, archive and activity suites passed 22. A real SQLite close and reopen preserved the cached framed label after the next turn overwrote a separate edit. Editing through the session writer changed the export identity and filter result. Direct title-only SQL invalidated usage verification with no pending or unknown calls. A greeting stayed the title. Thirteen common-prefix rows at the same time wrapped from the sixth item to the first on Down. Page Down twice reached seven then one. A suffix past the retained prefix was absent from search.
+- **Delegation.** The eight authoring and worker suites passed 230 tests, four delegation suites passed 58. A direct and a catalog follow-up retained the prior task and answer, excluded raw reads and unrelated parent text, and raised worker input/output from 60/24 to 90/36. A fresh worker with the same name had no old context. A closed one refused new work. A repeated fixed node saw the prior answer only with an explicit output reference. A low budget stopped the next send and lost the previous answer from the result view.
+- **Outcomes.** Empty stop and reasoning-only length each appeared complete after one request with 30/12 tokens. Sixteen reads completed in two requests, 24 hit the limit after one. With four parallel branches and one oversized request, delaying the other three by 150 ms changed four receipts into one despite four requests. The merge did not run. A valid three-read control gave five requests and 150/60 tokens in either order. Keep timing, coverage, cost and delivery as separate assertions.
+- **Diagnostics.** The [planning inventory](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence) repeated over 1,214 production TypeScript sources in CLI, shared, llm, core, MCP, db and authoring. There were 1,913 catch clauses, 804 without a binding, 94 direct writeErr calls and no console calls. The 15 focused suites passed 309 tests. A catch count cannot establish whether any failure was hidden. Qualification still needs recording, fault injection, exclusion, concurrent commands and platform evidence.
+
+No Q01–Q33 acceptance follows from these controls. The [verification protocol](verification.md) owns the uncompleted checks, including real terminals, compatibility, performance, external services and participant trials.

@@ -113,9 +113,13 @@ cannot erase usage, clear a provider receipt or reset a limit.
   Never translate dollars into tokens, remove a limit on switch or replay
   a stopped request. Both limits can coexist. A changed setting only
   affects the boundaries the live configuration owner actually reloads.
-- **Requires [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md) for changed admission.**
+- Test the [legacy financial policy](../../../reference/contracts/config-spec.md)
+  separately from reviewed deployments. Include a missing modality rate,
+  a zero USD cap, strict pricing and a non-strict warning. Token checks
+  cannot change the existing financial decision in either direction.
+- **Apply [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md) for changed admission.**
   Exercise the branches that currently turn a failed policy read into an
-  absent cap or a missing session into zero usage. Under the proposal,
+  absent cap or a missing session into zero usage. Under the decision,
   unresolved policy or an unprovable counter under an explicit token cap
   holds the next governed turn. Distinguish unknown price from unavailable
   tokens. Preserve the draft, show **Cannot verify the token budget**,

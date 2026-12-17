@@ -16,8 +16,43 @@ This register connects a reported observation to a work item and an observable o
 | December 16 maintainer request · MVP-A40 | [Diagnose mode](diagnose-mode.md) assigned. Q18–Q19 and [two documentation checkpoints](manuals.md) remain open. | Units 10.6 and 11 |
 | December 17 maintainer request · MVP-A41 | [Investigation](../../../analysis/dynamic-workflows-2026-12-17.md) assigned to [3H](worker-choice.md) and [3I](dynamic-workflows.md). ADR-0240 and ADR-0241 accepted, implementation and Q20–Q25 open. | Units 3 and 11 |
 | December 17 follow-up · MVP-A42 | [Direct children already reopen](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task). Repeated workflow nodes do not. [3J](agent-continuity.md) covers selection, continuity, delivery and retention under ADR-0242. Q26–29 open. | Units 3, 4, 10.4 and 11 |
-| December 17 maintainer request · MVP-A43 | [Naming probes](chat-titles.md#baseline-and-failure-controls) cover repeated prefixes, attachment framing, lost edits, coverage and workflow identity. Both stages are in scope. ADR-0243 and ADR-0244 proposed. Q30–Q33 open. | CLI, database, core and provider owners in 5.4, 10.4, 10.7 and 11 |
+| December 17 maintainer request · MVP-A43 | [Naming probes](chat-titles.md#baseline-and-failure-controls) cover repeated prefixes, attachment framing, lost edits, coverage and workflow identity. Both stages are in scope. ADR-0243 and ADR-0244 accepted. Q30–Q33 open. | CLI, database, core and provider owners in 5.4, 10.4, 10.7 and 11 |
 | Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
+
+## Implementation decisions · 2026-12-17
+
+Codex accepted the six reviewed designs under delegated maintainer
+authority. All six require implementation, D64 review and evidence.
+The dated planning reviews below describe the earlier proposals.
+
+| Decision | Owner and condition to verify |
+|---|---|
+| ADR-0232 | Database and Home · Q15 must keep archive ownership independent and reject changed selections without partial removal. |
+| ADR-0233 | Core and CLI · Q16–17 must distinguish an absent price from missing usage. Preserve each existing financial policy. |
+| ADR-0234 | Producer owners and CLI · Q18 must account for otherwise hidden failures without raw logs or engine I/O. The [standard](../../../standards/logging-and-observability.md#cli-failure-observations) changes now. The three Wave 3 items remain separate. |
+| ADR-0235 | CLI storage · Q19 must prove exclusion between Stop and publication on each supported platform. No authority from restored settings. |
+| ADR-0243 with amendments | CLI and database · Q30–31 must preserve safe projections, first publication identity, ordering and accounting under contention. |
+| ADR-0244 with amendments | CLI, providers and database · Q32–33 must prove final admission and isolated settlement. An unsupported provider retains local editing only. |
+
+Additional checks from the source review at `a2dbd73e6` apply before
+activating the dependent features.
+
+- Q04 and 4C must bound the combined delivery batch. Queue eight
+  questions and a result together, retain the ninth frame for later
+  delivery and label mixed batches accurately.
+- In 3C and 3H reject ambiguous catalog lookups, including a slug
+  matching a different agent's ID. In 3E require the interactive root
+  and the actual launch capability. Test a nested delegate and a
+  one-shot host separately.
+- Before 3E and new recipient selection, prove 4D preserves synthetic
+  message origin and excludes restricted turns, tools and instructions
+  from ordinary export. Test older readers and fail closed on missing proof.
+
+- In 2a test Home adoption failure before retiring queue objects. Preserve cursor, attachment identity and source during rollback. Count whitespace and attachment-only drafts. Exercise held keys and the measured frame, including a pending Escape. Q07 needs a route from a nonempty draft.
+- In 6.3 bind editor state to the full selected gate, then revalidate at the resume boundary. Keep the separate masked secret collector out of the gate editor.
+- In 3C–D and 4C resolve the 8,000 versus 500 code point answer bounds before retiring questions. Mask before clipping in live and saved Activity. Bound root arrays and the full encoded batch within the tighter 24 KiB envelope. Require delivery evidence before consuming an answer.
+- In 3I keep an empty or length-limited result separate from success. In 3G test that denial of an equivalent command also stops an MCP retry.
+- In 10.6 test private directory ownership outside the project. In 10.7 keep admission and settlement separate from session activity, including unresolved usage, credit reservations and a concurrent source change.
 
 ## Chat title review
 
@@ -40,7 +75,7 @@ covered hidden fragments in export paths, legacy exports in either
 naming direction, deliberate same-text ownership and account changes
 between processes. Rechecks found no remaining blocker, high or medium
 design issue in scope. All 522 baseline tests passed again. Both ADRs
-remain Proposed. Require implementation evidence, independent code
+were still Proposed at this point. Require implementation evidence, independent code
 review and a separate security sitting before closing either stage.
 
 Use [the twelve controls](verification.md#title-review-controls) for individual
@@ -101,7 +136,7 @@ without the indicated change. Each row is assigned, with implementation open.
 |---|---|
 | High · [Worker choice](../../../../apps/cli/src/delegation/catalog.ts) currently inherits provider, model and effort. Catalog visibility alone cannot authorize a new recipient. | [3H](worker-choice.md) proves actual requests under [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md), which replaced the proposal on December 17. Q13 checks account changes, nested scope and unsupported choices. |
 | High · [Archive](../../../../packages/db/src/history-archive-store.ts) already uses the deletion marker and spans chats and runs. A generic delete could hide unrelated work or be reversed by the wrong restore. | [10.5](chat-history.md) isolates chat selection and recovery under [ADR-0232](../../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md). Q15 covers concurrent use, restoration and direct access. |
-| High · [Token admission](../../../../apps/cli/src/commands/chat.ts) and [usage presentation](../../../../apps/cli/src/chat/repl-info.ts) use different evidence. Missing counters can be mistaken for no use. | [10.4](usage-and-budgets.md) reconciles the counters, prioritizes tokens and preserves explicit financial limits. Q16–17 include the proposed missing-evidence rule in [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md). |
+| High · [Token admission](../../../../apps/cli/src/commands/chat.ts) and [usage presentation](../../../../apps/cli/src/chat/repl-info.ts) use different evidence. Missing counters can be mistaken for no use. | [10.4](usage-and-budgets.md) reconciles the counters, prioritizes tokens and preserves explicit financial limits. Q16–17 include the missing-evidence rule in [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md). |
 | High · [Command guidance](../../../../apps/cli/src/chat/default-agent.ts) could conflict with Web review, command approval or a previously declined action. | [3G](tool-choice.md) prefers an eligible direct command at initial selection. Q11 proves no bypass or duplicate effect. |
 | Medium · [Dock](../../../../apps/cli/src/render/tui/agents-panel.tsx) hides older settlements without naming the window. Its host list and restored Activity also have different scopes. | [3A–B](delegation.md#counting-workers) aligns current counts and provides Up to return. Q12 verifies boundary timing, ancestry, focus and repeat handling. |
 | Medium · [Resume](../../../../apps/cli/src/render/tui/native-picker.ts) already pages. Arrow behavior and missing continuation cues can make the sixth row look like the end. | [5.4](chat-history.md) makes longer lists navigable. Q14 covers all three entry points, failure and stale selection. |
