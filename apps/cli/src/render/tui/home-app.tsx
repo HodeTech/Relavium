@@ -1265,6 +1265,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   const readHomeKey = (input: string, key: Key): void => {
     const chatStore = controller.getSnapshot().session?.store;
     const disabled = props.inputEnabled?.() === false;
+    // A swallowed repeat also interrupts a two-key exit sequence.
+    if (!isInterruptKey(input, key)) controller.disarmInterrupt();
     if (key.return && (disabled || overlayOwnsKeyboard(liveOverlays())))
       controller.holdOverlayEnter();
     if (disabled) {
@@ -1272,8 +1274,6 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       chatStore?.noteForeignInput(input, key);
       return;
     }
-    // A swallowed repeat also interrupts a two-key exit sequence.
-    if (!isInterruptKey(input, key)) controller.disarmInterrupt();
     // Ink raw mode parses Ctrl-Z as Ctrl+`z` (some harnesses surface the literal SUB byte). Consume it BEFORE mouse,
     // overlays, and the Home controller so it can neither type into a prompt nor answer a pending approval.
     if (
@@ -1396,6 +1396,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // one `text` event, so a multi-line block appends verbatim and a pasted approval token never reaches the key
   // reducers (ADR-0068). The controller gates it (drops behind an overlay / pending approval / mid-turn).
   usePaste((text) => {
+    controller.disarmInterrupt();
     if (controller.discard.paste()) return;
     const current = controller.getSnapshot();
     if (props.inputEnabled?.() === false) {

@@ -286,3 +286,13 @@ Eight focused suites passed 409 tests. Four suites including the reduced-frame c
 The first integrated pass exposed nine regressions. The controller treated a host popup as though it processed its keys itself, bypassing refusal notifications. On standalone chat the closing Enter of a preference prompt held back a normal empty submit. Keep the root's prompts separate from the controller's own key routes. Guard a native return when work can actually be sent. The final staged source passed type checking and 513 tests in 12 suites, including those nine cases. Repeated the PTY test on the new build with the same result.
 
 The integrated check of `cea8882f0` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,757 passed and 84 skipped.
+
+### Breaking the interrupt sequence before routing a key
+
+The independent defensive sitting on `47d02a402..d0a36d626` found no deviation. The cumulative reviewer identified one medium issue on the standalone host. The existing job-control route returned before a non-interrupt key could end the two-second window. After stopping a running turn, Ctrl+Z on a host that did not suspend left a second Ctrl+C free to end the conversation and lose the draft.
+
+Mounted the standalone root with a no-op suspend callback and a turn held open. Type the next draft, stop, suspend, then press Ctrl+C again. The armed hint initially survived suspension. Disarming at the input boundary on both hosts also covers consumed keys and paste. The hint now clears and the last interrupt asks about the draft. This uses the job-control callback in a test, without claiming a Windows run.
+
+The staged source passed all 310 tests in 11 suites and type checking. The isolated type check needed the repository's shared media fixtures and core line-diff source in addition to the CLI files.
+
+The combined work with step 2b passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,758 passed and 84 skipped.

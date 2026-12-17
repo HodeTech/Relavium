@@ -138,6 +138,41 @@ it.each(['/exit', '/cancel', '/clear'])(
   },
 );
 
+it('disarms exit on a no-op suspend after stopping a turn', async () => {
+  let stop = (): void => undefined;
+  const onSuspend = vi.fn();
+  const m = mountStandaloneChat(
+    { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } },
+    {
+      standalone: { onAbort: () => stop(), onSuspend },
+      afterSubmit: () =>
+        new Promise<void>((resolve) => {
+          stop = resolve;
+        }),
+    },
+  );
+  try {
+    await m.settle();
+    await m.typeLine('work');
+    m.key('draft');
+    await m.settle();
+    m.key('\x03');
+    await m.settle();
+    expect(m.text()).toContain('again');
+    m.key('\x1a');
+    await m.settle();
+    expect(onSuspend).toHaveBeenCalledOnce();
+    expect(m.text()).not.toContain('again');
+    m.key('\x03');
+    await m.settle();
+    expect(m.text()).toContain('Discard this draft?');
+    expect(m.submitted).toEqual(['work']);
+  } finally {
+    stop();
+    m.unmount();
+  }
+});
+
 describe.each(['hosted', 'standalone'])('%s discard', (host) => {
   const mount = () => {
     const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;

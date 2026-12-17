@@ -2936,6 +2936,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // closes the standalone-chat paste gap — it never enabled DECSET 2004 before; usePaste enables it natively now.
   usePaste((text) => {
     doubleSpace.reset();
+    disarmInterrupt();
     if (discard.paste()) return;
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (popupReads()) {
@@ -2951,7 +2952,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const lossy = hasLossyNoteInput(text, pasted);
     const ineligible = oversizedNotePaste(text) || lossy;
     if (text.length === 0) return;
-    disarmInterrupt();
     if (!overlayOwnsKeyboard(liveOverlays())) pickEnter.typed();
     if (pasted.length === 0) return; // nothing but controls: a key that edits nothing
     const snap = props.store.getSnapshot();
@@ -3273,11 +3273,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       props.store.noteForeignInput(char, key);
       return;
     }
+    // A consumed key also breaks the exit sequence, even on hosts where suspension is a no-op.
+    const interrupt = isInterruptKey(char, key);
+    if (!interrupt) disarmInterrupt();
     if (char === '\x1a' || (key.ctrl && !key.meta && char.toLowerCase() === 'z')) discard.keep();
-    else if (discard.input(char, key)) {
-      if (!isInterruptKey(char, key)) disarmInterrupt();
-      return;
-    }
+    else if (discard.input(char, key)) return;
     const flags = liveOverlays();
     const overlay = overlayOwnsKeyboard(flags);
     // A native preference prompt over an empty editor returns to the
@@ -3311,7 +3311,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       props.onSuspend?.();
       return;
     }
-    const interrupt = isInterruptKey(char, key);
     // A new chat has nothing to lose. On a model change the previous
     // chat's waiting group is already installed before activation finishes.
     if (!activationReady.current) {
@@ -3338,7 +3337,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           return;
         }
         if (mouse?.kind === 'wheel' && decisionScroll.wheel(mouse)) {
-          disarmInterrupt();
           cancelSelectionDrag();
           return;
         }
@@ -3367,7 +3365,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       }
     }
     cancelSelectionDrag();
-    if (!interrupt) disarmInterrupt();
 
     if (props.alternateScreen === true && decisionScroll.key(key)) return;
     const reviewAction = props.store.handleReviewInput(char, key);
