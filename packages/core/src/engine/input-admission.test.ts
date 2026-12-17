@@ -44,7 +44,20 @@ describe('resolveAndValidateWorkflowInputs (ADR-0083 §1, §2, §7)', () => {
         })),
       },
     };
-    for (const raw of [{}, { a: 'aaa' }]) expect(admit(wf, raw).ok).toBe(false);
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost({ store: new InMemoryRunStore() }),
+      executor: new Stub(),
+    });
+    for (const raw of [{}, { a: 'aaa' }]) {
+      expect(admit(wf, raw).ok).toBe(false);
+      try {
+        engine.start({ workflow: wf, inputs: raw });
+        expect.fail('Historical inputs cannot start a new run');
+      } catch (error) {
+        expect(error).toBeInstanceOf(EngineStateError);
+        expect(error).toMatchObject({ code: 'input_admission_failed' });
+      }
+    }
     for (const raw of [{}, { a: 'old' }]) {
       expect(resolveAndValidateWorkflowInputs(wf, raw, 'verify')).toEqual({
         ok: true,

@@ -161,7 +161,10 @@ describe('parseWorkflow — malformed (each fails with a field-named, secret-fre
   nodes: [{ id: x, type: input }]
   edges: []`),
       );
-      expect(err.issues[0]?.message).toBe('expected a finite number');
+      expect(err.issues[0]).toEqual({
+        field: 'input `n`.validation.' + bound.slice(0, 3),
+        message: 'expected a finite number',
+      });
     },
   );
 
