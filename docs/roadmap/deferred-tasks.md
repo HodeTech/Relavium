@@ -154,6 +154,11 @@ Keep each qualification separate. Passing one profile does not qualify the other
   remains [open on main in Sonar](https://sonarcloud.io/project/issues?id=HodeTech_Relavium&branch=main&issues=AaJ9mkBDbpwonfn7gHga).
   No exclusion or gate change was applied.
 
+  On 2026-12-17 the [PR #109 merge analysis](https://github.com/HodeTech/Relavium/runs/154479554501)
+  again rated security C on `main`. Sonar listed this same issue at
+  `site/install.sh` line 13 as the only open vulnerability in its new-code
+  period. The installer was unchanged between `6d7f4c291` and `24d861616`.
+
   In a disposable home on macOS arm64 with Node 22.23.1, install
   `relavium@0.1.1` locally using pnpm with `--ignore-scripts` and no
   side-effects cache. The version command passed. Running the

@@ -289,11 +289,18 @@ at 22 planned and 638 parked entries.
 - The [last commit](https://github.com/HodeTech/Relavium/commit/bebf3729cbf76b400cb274348b2993b38481c432)
   changed only documentation. The [final head](https://github.com/HodeTech/Relavium/actions/runs/50100730479)
   and [merge commit](https://github.com/HodeTech/Relavium/actions/runs/50100792471)
-  had separate CI runs outstanding at merge. The final head's
+  had separate CI runs outstanding at merge. GitHub cancelled the final
+  head's [ARM64 metadata job](https://github.com/HodeTech/Relavium/actions/runs/50100730479/job/154471336003)
+  after 15 minutes without a macOS runner. No steps ran. The coverage,
+  Windows, installed CLI and workspace gates failed their prerequisite
+  checks. Both macOS metadata profiles, the host mapping check and the
+  installed macOS CLI check passed on the merge commit.
+- The final head's
   [SonarCloud gate](https://github.com/HodeTech/Relavium/runs/154474071947)
-  passed with 36 findings and no security hotspots. The
-  [watch list](deferred-tasks.md#watch-list) records the separate branch
-  protection check.
+  passed with 36 findings and no security hotspots. The separate
+  [merge analysis](https://github.com/HodeTech/Relavium/runs/154479554501)
+  failed on the [open installer finding](deferred-tasks.md#website-installer-lifecycle-scripts).
+  See the [watch list](deferred-tasks.md#watch-list) for branch protection.
 
 **Next** · [MVP-12 unit 0](phases/mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
 starts from this tree. The merge includes the [workflow and chat plans](phases/mvp-12.md#scope-update-on-2026-12-17).
