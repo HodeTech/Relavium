@@ -205,3 +205,17 @@ The two independent checks of `47d02a402..bc253f9a0` found another way to send w
 Treat the check as the owner of the opening Enter. When the check loses its draft or a file is refused, guard the return and settle the group waiting for a turn that will never start. A fresh reported Enter can still send the reviewed draft. All 58 discard and transition checks passed on the combined tree.
 
 The integrated check of `06e2ae2a8` with the pending 2b implementation passed all 28 tasks and seven builds (24 and six cached). The CLI passed 34,717 tests with 84 skipped.
+
+### A completed question, a fast turn and the Home editor
+
+The new cumulative review and separate defensive check of `47d02a402..edb51b9bb` identified three gaps in the 2a guarantees. Reproduce them using the earlier controllers in an isolated copy and the new tests. Ten cases failed.
+
+- In each chat, leave a draft behind a question and hold Enter on the final answer. The next unmarked Enter sent the draft. Retain the closing Enter when the last card disappears.
+- Pause a waiting group, send a short message or a single space, then repeat Enter immediately. In both chats the repeat sent the group. Let every submission claim its Enter once. Verify an intentional new press still releases the group.
+- Pick a file with Tab. Resume a session from a Home row, finishing the read in that session or after returning. Both lost the file. A read completed over the agents popup also left a bare marker in the agent's chat. Completing it one step earlier in the palette lost the selection. Keep the read with the Home editor while it is set aside. A late selection that a palette command would replace returns to the draft for review. A saved session or agent never receives the Home file.
+
+The three focused suites passed 133 tests after correction. The six changed source and test files passed targeted lint. A preceding integrated run picked up five of the new red tests as they were added.
+
+In isolation the staged change passed TypeScript checking and 218 tests across six files. The wider run then failed three exit tests (34,724 other CLI tests passed). The new palette check blocked the existing two-stage exit before its own draft decision. Let that route keep its guard, and let Resume keep its draft. All 204 focused tests passed. Repeating the isolated test on the revised staged code, including the workflow exit suite, passed all 289 checks.
+
+The integrated check of `4a847454c` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). CLI results were 34,727 passed and 84 skipped.

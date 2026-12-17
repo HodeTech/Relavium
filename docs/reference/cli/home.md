@@ -46,6 +46,13 @@ submits that draft rather than opening a previously focused session. Sessions ar
 A session row is one line (`title · agent · age · cost`) because every session listed is this directory's; the sessions of other directories are
 the popup's `Tab`. No key/DB reads happen during rendering or focus movement.
 
+If you open a saved session from a row, Home keeps your draft and selected
+files for your return. A file still being read stays with the same draft,
+even if it becomes available while the other chat is open. The same applies
+to a file that finishes loading while you choose a new chat in the agents
+popup. Inspect the selection on return. A draft that resembles a provider
+key is never retained for this purpose.
+
 A saved session in another directory has a fixed open-Home-there/shell-picker
 remedy; Home never reanchors its workspace. Safe restored history is prepared
 before model/MCP build and activation, and a failed read offers retry/return.
