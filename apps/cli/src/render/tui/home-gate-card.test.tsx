@@ -22,7 +22,7 @@ import {
   type HomeControllerState,
   type HomeGateCardsPort,
 } from './home-controller.js';
-import type { RunCard, RunCardSnapshot } from './run-card-model.js';
+import type { RunCard, RunCardDeps, RunCardSnapshot } from './run-card-model.js';
 import type { ApprovalGuard } from './tool-review-model.js';
 
 afterEach(cleanup);
@@ -127,7 +127,7 @@ interface Options {
 }
 
 function mount(options: Options = {}) {
-  const resume = vi.fn(() => Promise.resolve(options.reply ?? STARTED));
+  const resume = vi.fn<RunCardDeps['resume']>(() => Promise.resolve(options.reply ?? STARTED));
   const rows = options.rows ?? [ROW];
   const run = 'run' in options ? options.run : APPROVAL_RUN;
   const list = vi.fn((): readonly ParkedRunRow[] => rows);
@@ -877,7 +877,7 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
     expect(m.resume).toHaveBeenCalledOnce();
   });
 
-  it('an input gate shows the whole command that takes its value, wrapped, says that rejecting continues the run, and its row says how', async () => {
+  it('answers an input gate only through the measured raw-text field at the terminal floor', async () => {
     const m = mount({
       size: { cols: 80, rows: 24 },
       rows: [{ runId: RUN, kind: 'input', gates: 1 }],
@@ -886,10 +886,10 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
         gates: [
           {
             runId: RUN,
-            gateId: 'collect-the-token',
+            gateId: 'destination',
             nodeId: 'ask',
             gateType: 'input',
-            message: 'Paste the deploy token',
+            message: 'Choose a region',
             accepts: ['input_provided', 'rejected'],
           },
         ],
@@ -898,25 +898,36 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
     await settleFrames();
     m.harness.stdin.write(DOWN);
     await eventually(
-      () => m.frame().includes('Enter show how to answer') && m.homePainted(),
+      () => m.frame().includes('Enter open input gate') && m.homePainted(),
       'the focused input row, which says what Enter does',
     );
     // the row names its kind; the hint says what `Enter` does on it (MVP-11 unit 7)
     expect(m.frame()).toContain('> || input · run-0001');
-    expect(m.frame()).toContain('Enter show how to answer');
+    expect(m.frame()).toContain('Enter open input gate');
     m.harness.stdin.write(ENTER);
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card', 'the card');
     await eventually(() => m.frame().includes('Waiting for you'), 'the card`s frame');
     const frame = m.frame();
-    expect(frame).toContain(
-      'This gate takes a typed value, which this card cannot take. In a shell:',
-    );
-    expect(frame.replace(/\s+/g, ' ')).toContain(
-      'relavium gate run-0001 --gate collect-the-token --input <json>',
-    );
+    expect(frame).toContain('Text is saved with this run. Do not enter secrets.');
+    expect(frame).toContain('Gate destination');
     expect(frame).toContain('Rejecting does not stop the run: the workflow routes on a rejection.');
-    expect(frame).toContain('[Ctrl+N] Reject · Esc leaves it pending');
+    expect(frame).toContain('[Ctrl+N] Reject · Esc leave');
     expect(frame).not.toContain('[Ctrl+Y] Approve');
+    await settleFrames();
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.frame().includes('Type a value'), 'measured field');
+    m.controller.handlePaste('0042');
+    await eventually(() => m.frame().includes('0042'), 'raw text');
+    await settleFrames();
+    expect(m.resume).not.toHaveBeenCalled();
+    m.harness.stdin.write(ENTER);
+    await eventually(() => m.resume.mock.calls.length === 1, 'one answer');
+    expect(m.resume.mock.calls[0]?.[0]).toMatchObject({
+      gate: 'destination',
+      decision: { decision: 'input_provided', payload: '0042' },
+    });
+    expect(m.controller.getSnapshot().input.text).toBe('');
+    expect(m.controller.getSnapshot().historyEntries).toHaveLength(0);
   });
 });
 

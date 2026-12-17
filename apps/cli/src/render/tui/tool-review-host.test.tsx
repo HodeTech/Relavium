@@ -68,7 +68,7 @@ const CTRL_G = '\x07'; // ask for the session-wide grant (ENTER confirms)
 const CTRL_N = '\x0e'; // deny
 const CTRL_R = '\x12'; // deny with a reason (opens the reason box on the card)
 /** The full view's refusals row (ADR-0134): the card's refusals minus the card-only keys, plus the way back. */
-const FULL_DENY_ROW = '[Ctrl+N] Deny · [b] back to the card · [Ctrl+C] stops the turn · Esc back';
+const FULL_DENY_ROW = '[Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back';
 
 /**
  * The suite drives the approval card with keys pressed right after a frame, as fast as the harness can. The product's
@@ -757,7 +757,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
     expect(frame).not.toContain('<LF>');
     expect(frame).not.toContain('Inspection requirements met');
     expect(frame).not.toContain('hidden lines');
-    expect(frame).toContain('[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session');
+    expect(frame).toContain('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
     expect(frame).toContain(
       '[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] diff · [Ctrl+C] / Esc stops the turn',
     );
@@ -1209,7 +1209,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
         expect(shown).toContain(`+80 ${EVIL}`);
         expect(shown, 'the card no longer opens on the top of the file').not.toContain(' 1 line 1');
         expect(frame()).not.toContain('not shown');
-        expect(frame()).toContain('[Ctrl+G] Allow all file edits this session');
+        expect(frame()).toContain('[Ctrl+G] Review access for this chat');
       },
     );
 
@@ -1226,7 +1226,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       );
       expect(frame()).toContain('[Ctrl+Y] Allow');
       expect(frame()).toContain('[Ctrl+N] Deny');
-      expect(frame()).not.toContain('[Ctrl+G] Allow all');
+      expect(frame()).not.toContain('[Ctrl+G]');
       expect(
         cardHeight(frame()),
         'the warning row comes out of the body, not out of the screen',
@@ -1242,7 +1242,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       const { frame } = await open([80, 24], editedFilePreview(8, { 4: 'four' }), 'short');
       expect(frame()).toContain('+4 four');
       expect(frame()).not.toContain('not shown');
-      expect(frame()).toContain('[Ctrl+G] Allow all file edits this session');
+      expect(frame()).toContain('[Ctrl+G] Review access for this chat');
     });
 
     it('warns for a large new file, whose every line is a change, and offers no Allow-all', async () => {
@@ -1255,7 +1255,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
         `! ${40 - drawn} changed lines not shown \u2014 press [v] for the full diff.`,
       );
       expect(frame()).toContain('[Ctrl+Y] Allow');
-      expect(frame()).not.toContain('[Ctrl+G] Allow all');
+      expect(frame()).not.toContain('[Ctrl+G]');
       expect(cardHeight(frame())).toBe(cardRowBudget(24));
     });
   });
@@ -1313,7 +1313,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       );
       expect(shown).toContain('[Ctrl+Y] Allow');
       expect(shown).toContain('[Ctrl+N] Deny');
-      expect(shown).not.toContain('[Ctrl+G] Allow all');
+      expect(shown).not.toContain('[Ctrl+G]');
       expect(shown, 'the tail that executes is not on the card').not.toContain('fsmonitor');
       f.input.push(CTRL_G);
       await settle();
@@ -1329,7 +1329,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
         'whole',
       );
       expect(card()).not.toContain('not shown');
-      expect(card()).toContain('[Ctrl+G] Allow all run_command calls this session');
+      expect(card()).toContain('[Ctrl+G] Review access for this chat');
       f.input.push(CTRL_G);
       await vi.waitFor(() => expect(answered()).toBe(true));
     });
@@ -1385,7 +1385,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       expect(rows.find((row) => /^- /u.test(row))).toMatch(
         /^- \d+% \u00b7 every changed line is on this page -+$/u,
       );
-      expect(rows).toContain('[Ctrl+Y] Allow once · [Ctrl+G] Allow all file edits this session');
+      expect(rows).toContain('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
       expect(rows).toContain(FULL_DENY_ROW);
       f.input.push(CTRL_G);
       await vi.waitFor(() => expect(answered()).toBe(true));
@@ -1732,7 +1732,7 @@ describe.each(['chat', 'home'] as const)('review identity and explicit copy %s',
   // view's answer rows are the card's grants row and its own refusals row; since ADR-0137 §4 the second says `Esc back` (Esc steps
   // back to the card) and `Ctrl+C stops the turn`.
   it.each([
-    [true, '[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session'],
+    [true, '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat'],
     [false, '[Ctrl+Y] Allow once'],
   ])(
     'the full view says Esc goes back and Ctrl+C stops the turn, not "abort" (cacheable=%s)',
@@ -2354,7 +2354,7 @@ describe.each(['chat', 'home'] as const)('approval guard on the real host %s (E1
       const f = fixture(host, true, false, undefined, {}, DEFAULT_APPROVAL_GUARD);
       await f.ready();
       const { answered } = await openCard(f, 'ask', poemPreview(2));
-      expect(f.lastFrameWith('[Ctrl+G] Allow all file writes this session')).toBeDefined();
+      expect(f.lastFrameWith('[Ctrl+G] Review access for this chat')).toBeDefined();
       vi.advanceTimersByTime(1000);
       await press(f, CTRL_G);
       await vi.waitFor(() =>
@@ -2508,9 +2508,7 @@ describe.each(['chat', 'home'] as const)('approval guard on the real host %s (E1
       const rowsOf = (frame: string | undefined): string[] =>
         (frame ?? '').split('\n').map((row) => row.trimEnd());
       const before = rowsOf(f.lastFrameWith('Review \u00b7 Create file'));
-      const grantsAt = before.indexOf(
-        '[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session',
-      );
+      const grantsAt = before.indexOf('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
       expect(grantsAt, 'the full view offers the session-wide grant').toBeGreaterThan(0);
       vi.advanceTimersByTime(1000);
       await press(f, CTRL_G);
@@ -2525,7 +2523,9 @@ describe.each(['chat', 'home'] as const)('approval guard on the real host %s (E1
       expect(
         asking[grantsAt + 1],
         'and says what any other key does, and what Esc and Ctrl+C do',
-      ).toBe('any other key cancels \u00b7 [Ctrl+C] stops the turn \u00b7 Esc back');
+      ).toBe(
+        'Enter confirm \u00b7 any other key cancels \u00b7 [Ctrl+C] stops the turn \u00b7 Esc back',
+      );
       expect(asking.length, 'the screen has the same number of rows').toBe(before.length);
       expect(asking.findIndex((row) => /^- /u.test(row))).toBe(
         before.findIndex((row) => /^- /u.test(row)),
@@ -2650,7 +2650,7 @@ describe('answer chords in the real host', () => {
         // The frame the person is looking at is still the card, with its answers.
         const rows = cardRows(f);
         expect(rows.join('\n')).not.toContain('Reason to deny');
-        expect(rows).toContain('[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session');
+        expect(rows).toContain('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
         expect(rows).toContain(KEYS_ROW_2);
         // The card is still answerable by the real key, once.
         f.input.push(CTRL_Y);
@@ -2693,7 +2693,7 @@ describe('answer chords in the real host', () => {
         await f.ready();
         await open(f, request, poemPreview(2), 'rows-write');
         const [grants, rest] = keyRows(f);
-        expect(grants).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session');
+        expect(grants).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
         expect(rest).toBe(KEYS_ROW_2);
       });
 
@@ -2734,7 +2734,7 @@ describe('answer chords in the real host', () => {
         await f.ready();
         await open(f, editRequest, editedFilePreview(8, { 4: 'four' }), 'rows-edit');
         const [grants, rest] = keyRows(f);
-        expect(grants).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Allow all file edits this session');
+        expect(grants).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
         expect(rest).toBe(KEYS_ROW_2);
       });
 
@@ -2764,9 +2764,7 @@ describe('answer chords in the real host', () => {
           const longRequest = { ...request, toolId: 'run_remote_build_pipeline_tool' };
           const { outcome } = await open(f, longRequest, poemPreview(2), 'rows-long');
           const [grants, rest] = keyRows(f);
-          expect(grants).toBe(
-            '[Ctrl+Y] Allow once · [Ctrl+G] Allow all run_remote_buil… calls this session',
-          );
+          expect(grants).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
           expect(rest).toBe(KEYS_ROW_2);
           // The card draws in 78 columns at 80: every key row must fit it whole.
           expect((grants ?? '').length).toBeLessThanOrEqual(78);
@@ -2780,7 +2778,9 @@ describe('answer chords in the real host', () => {
             ),
           );
           const [question, other] = keyRows(f);
-          expect(other).toBe('any other key cancels · Esc stops the turn');
+          expect(other).toBe(
+            'Enter confirm · any other key cancels · [Ctrl+C] / Esc stops the turn',
+          );
           expect((question ?? '').length).toBeLessThanOrEqual(78);
           for (const row of cardRows(f)) expect(row.length).toBeLessThanOrEqual(80);
           expect(outcome()).toBeUndefined();
@@ -2801,7 +2801,9 @@ describe('answer chords in the real host', () => {
           await vi.waitFor(() =>
             expect(keyRows(f)[0]).toBe('Press Enter to allow all file writes this session'),
           );
-          expect(keyRows(f)[1]).toBe('any other key cancels · Esc stops the turn');
+          expect(keyRows(f)[1]).toBe(
+            'Enter confirm · any other key cancels · [Ctrl+C] / Esc stops the turn',
+          );
           expect(outcome(), 'the first Ctrl+G only asks').toBeUndefined();
           // Long enough for an Enter to count as the confirmation: only the bare `a` stands in its way.
           vi.advanceTimersByTime(1000);
@@ -2810,7 +2812,7 @@ describe('answer chords in the real host', () => {
           expect(f.store.getSnapshot().alwaysConfirm, 'the key withdrew the question').toBe(false);
           await vi.waitFor(() =>
             expect(keyRows(f)[0]).toBe(
-              '[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session',
+              '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
             ),
           );
           // The question is gone: an Enter now, well inside the confirmation window, grants nothing.
@@ -3316,11 +3318,11 @@ describe.each(['chat', 'home'] as const)(
       await vi.waitFor(() => expect(outcome()).toEqual({ outcome: 'approve', scope: 'once' }));
     });
 
-    it('names [b] back to the card in the answer row, and b goes back with the approval still pending', async () => {
+    it('names Esc back in the answer row, and b goes back with the approval still pending', async () => {
       const { f, outcome } = await openFull(SIXTY());
       const screen = view(f);
       if (screen === undefined) throw new Error('no full view');
-      expect(screen.rows[screen.note - 1]).toContain('[b] back to the card');
+      expect(screen.rows[screen.note - 1]).toContain('Esc back');
       expect(
         screen.rows.slice(screen.rule + 2, screen.rule + 4).join('\n'),
         'it is an answer-row key, not a navigation key',

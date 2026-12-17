@@ -693,8 +693,8 @@ export type WorkRowCue =
 /** What `Enter` does on a focused parked row, by what it waits on (a run whose kind is not read yet opens its card, as a gate's does). */
 const PARKED_ENTER_VERB: Readonly<Record<ParkedRunKind, string>> = {
   approval: 'open',
-  // The card of an input gate takes no typed value: it shows the shell command that does, and offers a rejection.
-  input: 'show how to answer',
+  // The row opens the card. A separate Enter there opens its editor.
+  input: 'open input gate',
   review: 'open',
   budget: 'open',
   several: 'open',
@@ -706,7 +706,7 @@ const PARKED_ENTER_VERB: Readonly<Record<ParkedRunKind, string>> = {
 
 /**
  * What `Enter` does on the focused row (MVP-11 unit 7: the rows carry no key any more; the hint row names the focused row's): a parked run
- * opens its gate or budget card (`open`), or, for an input gate whose card takes no typed value, shows how to answer it; a run parked on media
+ * opens its gate or budget card. An input gate names the card explicitly. A run parked on media
  * jobs asks to continue only after account verification. An unverified run explains why. A failed or recent run opens its details, a session is resumed, and a run whose
  * log cannot be read says why (a read-only card). The hint must not promise a gate where there is none.
  */

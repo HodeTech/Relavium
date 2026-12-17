@@ -177,7 +177,7 @@ describe('no legend, question or warning a command card draws names Ctrl+O or re
       scope: 'run_command calls',
       command: true,
     });
-    expect(grants.text).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Allow this session');
+    expect(grants.text).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
   });
 
   it('the warnings name no remembering, with every row on screen or not, for a code carrier, a protected path and a verify command', () => {

@@ -22,7 +22,6 @@ import { createReviewDocument } from '../../tool-review-projection.js';
 import {
   DETAILS_CLOSE_NOTE,
   FULL_COMMAND_NOTE,
-  FULL_CONFIRM_ANY_ROW,
   FULL_CONFIRM_ENTER_LEGEND,
   FULL_CONFIRM_ENTER_ROW,
   FULL_DENY_LEGEND,
@@ -325,7 +324,6 @@ const fullKeys: Recorder = () => {
   }
   out['search box open'] = fullSearchRows();
   out['constant: confirm (enter)'] = FULL_CONFIRM_ENTER_ROW;
-  out['constant: confirm (any key)'] = FULL_CONFIRM_ANY_ROW;
   out['constant: deny row'] = FULL_DENY_ROW;
   out['constant: protected-path note'] = FULL_PROTECTED_NOTE;
   out['constant: command note'] = FULL_COMMAND_NOTE;

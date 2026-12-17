@@ -308,7 +308,9 @@ it('reopening standalone setup discloses the current recipient before saving wit
     expect(card).not.toContain('other-path');
     expect(card).not.toContain('secret-query');
     expect(card).not.toContain(secret);
-    stdin.push(`${secret}\r`);
+    stdin.push(secret);
+    await vi.waitFor(() => expect(stdout.frames.join('')).toContain('•••'));
+    stdin.push('\r');
     await vi.waitFor(() => expect(f.keychain.set).toHaveBeenCalledOnce());
     expect(f.urls).toEqual([]);
   } finally {

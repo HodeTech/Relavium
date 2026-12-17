@@ -682,8 +682,8 @@ describe('the work page’s hint, width by width', () => {
 
   it('a parked run waiting for input is focused: its card shows how to answer', () => {
     expect(ladder(work({ row: { role: 'parked', waits: 'input' } }), 10, 90)).toEqual([
-      [10, 68, '↑/↓ select · Enter show how to answer · Esc start page'],
-      [69, 90, '↑/↓ select · Enter show how to answer · type to chat · Esc start page'],
+      [10, 65, '↑/↓ select · Enter open input gate · Esc start page'],
+      [66, 90, '↑/↓ select · Enter open input gate · type to chat · Esc start page'],
     ]);
   });
 

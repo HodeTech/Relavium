@@ -71,6 +71,13 @@ export function helpLines(surface: ReportSurface, keys: HelpPort['keys']): reado
     ...keys.flatMap((key, index) =>
       labelled(labels[index] ?? '', keyWidth, scrubPopupText(key.verb)),
     ),
+    '',
+    'Inspecting a tool request',
+    ...labelled('v', 8, 'Open the full view from the card.'),
+    ...labelled('Esc', 8, 'Close search first, then return to the pending card.'),
+    ...labelled('b', 8, 'Return to the card outside search.'),
+    ...labelled('Ctrl+N', 8, 'Deny the request. The model may continue.'),
+    ...labelled('Ctrl+C', 8, 'Deny the request and stop this turn.'),
   ];
 }
 

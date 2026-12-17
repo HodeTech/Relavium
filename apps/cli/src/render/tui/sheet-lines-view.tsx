@@ -155,20 +155,30 @@ export function SheetLinesView(
   return (
     <Box flexDirection="column">
       {props.lines.map((line, index) => (
-        <Text key={lineKey(line, index)} wrap="truncate-end">
-          {line.text.length === 0
-            ? ' '
-            : segments(line).map((segment, at) => {
-                const look = segmentLook(line, segment, props.color);
-                // A line that has a key in it (the hint, the legend, the rule) is not itself dimmed, so the key is not dimmed with it.
-                return (
-                  <Text key={`${String(at)}:${segment.role ?? 'plain'}`} {...look.props}>
-                    <Emph kinds={look.emphasis}>{segment.text}</Emph>
-                  </Text>
-                );
-              })}
-        </Text>
+        <SheetLineText key={lineKey(line, index)} line={line} color={props.color} />
       ))}
     </Box>
+  );
+}
+
+/** A single native field can also sit inside the renderer's live masking transform. */
+export function SheetLineText({
+  line,
+  color,
+}: Readonly<{ line: SheetLine; color: boolean }>): ReactElement {
+  return (
+    <Text wrap="truncate-end">
+      {line.text.length === 0
+        ? ' '
+        : segments(line).map((segment, at) => {
+            const look = segmentLook(line, segment, color);
+            // A line that has a key in it (the hint, the legend, the rule) is not itself dimmed, so the key is not dimmed with it.
+            return (
+              <Text key={`${String(at)}:${segment.role ?? 'plain'}`} {...look.props}>
+                <Emph kinds={look.emphasis}>{segment.text}</Emph>
+              </Text>
+            );
+          })}
+    </Text>
   );
 }

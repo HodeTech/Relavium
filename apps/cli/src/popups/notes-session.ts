@@ -153,7 +153,10 @@ function doneText(result: NotesChange, action: Action): string {
   if (result.kind === 'saved') {
     if (action === 'accept') return 'Note accepted.';
     if (action === 'keep') return 'Note kept.';
-    if (action === 'move') return 'Note moved.';
+    if (action === 'move')
+      return result.note.record.scope === 'project'
+        ? 'Moved to Project. Removed from Global.'
+        : 'Moved to Global. Removed from Project.';
     if (action === 'pin')
       return result.note.record.status === 'pinned' ? 'Note pinned.' : 'Note unpinned.';
     return 'Note saved.';
@@ -162,8 +165,8 @@ function doneText(result: NotesChange, action: Action): string {
     return action === 'adopt'
       ? 'Notes adopted.'
       : action === 'dismiss'
-        ? 'Proposal dismissed.'
-        : 'Removed.';
+        ? 'Proposal dismissed. Its fingerprint is saved to prevent repeats.'
+        : 'Entry deleted.';
   if (result.kind === 'changed') return 'This entry changed since you opened it. Reopen Notes.';
   if (result.kind === 'duplicate') return 'A matching note already exists in that scope.';
   if (result.kind === 'limit') return 'This scope has reached its Notes limit.';
@@ -606,7 +609,11 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
           action === 'adopt'
             ? 'Adopt these notes into this project?'
             : action === 'delete'
-              ? 'Delete this entry?'
+              ? row.kind === 'note'
+                ? 'Delete this ' +
+                  (row.note.record.scope === 'global' ? 'Global' : 'Project') +
+                  ' note?'
+                : 'Delete this entry?'
               : action === 'accept'
                 ? 'Accept this global proposal?'
                 : row.kind === 'note' && row.note.record.scope === 'global'

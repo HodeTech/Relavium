@@ -1247,6 +1247,11 @@ function buildSessionRuntime(
           context: requestContextState,
           retainedContext: opts.requestContextState,
           signal: instructionSignal,
+          onAdditionalNotice: (fact) => {
+            if (instructionSignal.aborted) return;
+            for (const line of instructionNotices(fact, noticeSurface === 'tui'))
+              ownedContextFault?.(line);
+          },
           onFault: () => {
             contextFault?.('capture');
           },

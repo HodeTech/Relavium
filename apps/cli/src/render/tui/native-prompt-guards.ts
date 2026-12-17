@@ -68,7 +68,28 @@ export function firstBoundary(input: string): number {
   return boundary;
 }
 
-/** `Esc`, any meta chord, or `Ctrl+C`: the keys that leave a prompt. */
+// Ordinary Meta shortcuts in a value field do not cancel the form.
+// Genuine Escape and raw cancellation bytes retain their existing priority.
+export function ignoredFieldChord(
+  snapshot: NativePromptSnapshot,
+  input: string,
+  key: Key,
+): boolean {
+  return (
+    (snapshot.kind === 'password' || snapshot.kind === 'text') &&
+    // Ink strips the first ESC of a coalesced cancel. A multi-character
+    // suffix is not an ordinary Meta shortcut and must still dismiss.
+    (key.meta || key.hyper || key.super) &&
+    (!key.meta ||
+      input.length === 0 ||
+      String.fromCodePoint(input.codePointAt(0) ?? 0) === input) &&
+    !key.escape &&
+    !input.includes('\x1b') &&
+    !input.includes('\x03')
+  );
+}
+
+/** Escape, a meta chord outside an editor, or Ctrl+C. */
 export function cancelsPrompt(input: string, key: Key): boolean {
   return key.escape || key.meta || (key.ctrl && input.toLowerCase() === 'c');
 }
@@ -106,6 +127,7 @@ export function nativeOpeningKey(
   input: string,
   key: Key,
 ): OpeningKey {
+  if (ignoredFieldChord(snapshot, input, key)) return 'type';
   const boundary = firstBoundary(input);
   const marker = boundary >= 0 ? input[boundary] : undefined;
   if (marker === '\x1b' || marker === '\x03' || cancelsPrompt(input, key)) return 'leave';

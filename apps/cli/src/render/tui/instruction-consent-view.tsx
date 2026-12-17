@@ -137,7 +137,7 @@ export function InstructionConsentHost(
   if (!reviewTerminalFits(props.size) || blocked === frame) {
     const escape =
       card.screen === 'sheet'
-        ? exitKey.decide('skips this session', ['Ctrl+N', 'Esc'])
+        ? exitKey.decide('skips this chat', ['Ctrl+N', 'Esc'])
         : exitKey.step(['b', 'Esc']);
     return (
       <Text>

@@ -258,6 +258,31 @@ it('shows the Notes disclosure before managing either scope and arms the move to
   expect(r.ui.words()).toContain('Move this note to Project?');
   expect(r.notes.store.read().project?.notes).toHaveLength(0);
   expect(r.notes.store.read().global?.notes).toHaveLength(1);
+  r.ui.show();
+  r.ui.clock.advance(APPROVAL_LOCKOUT_MS + 1);
+  r.ui.press('', { return: true });
+  await pause();
+  expect(r.ui.words()).toContain('Moved to Project. Removed from Global.');
+  expect(r.notes.store.read().global?.notes).toHaveLength(0);
+  expect(r.notes.store.read().project?.notes).toHaveLength(1);
+});
+
+it('explains a dismissal without offering to delete a saved note', async () => {
+  const r = setup();
+  r.pending('project');
+  r.open();
+  await pause();
+  r.ui.show();
+  r.ui.clock.advance(1);
+  r.ui.press('', { return: true });
+  r.ui.show();
+  r.ui.clock.advance(1);
+  r.ui.press('n');
+  await pause();
+  expect(r.ui.words()).toContain(
+    'Proposal dismissed. Its fingerprint is saved to prevent repeats.',
+  );
+  expect(r.notes.store.read().project?.notes).toHaveLength(0);
 });
 
 it('opens pending Notes first, merges inbox ages, and restores each tab selection', async () => {
@@ -358,4 +383,5 @@ it('lets the operator delete an edited Global proposal without activating it', a
   await pause();
   expect(r.ui.step()).toBe(3);
   expect(r.notes.store.read().global?.notes).toEqual([]);
+  expect(r.ui.words()).toContain('Entry deleted.');
 });

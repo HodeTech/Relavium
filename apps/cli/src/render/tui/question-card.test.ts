@@ -559,28 +559,26 @@ describe('what the card says', () => {
   it('keeps the key rows to two: the answer keys, then the stop keys', () => {
     const state = initialQuestionCard(request);
     const first = projectQuestionCard(state, COLUMNS).keys;
-    expect(first[0]).toBe(
-      '↑/↓ move · Enter choose · type your own · ←/→ questions · [Ctrl+S] skip all',
-    );
+    expect(first[0]).toBe('↑/↓ move · Enter / [1–2] continue · ←/→ questions · [Ctrl+S] skip all');
     expect(first[0]).not.toMatch(/\bs skip/); // no bare letter is a command
     expect(first[1]).toBe('Esc / [Ctrl+C] stops the turn');
     const second = projectQuestionCard({ ...state, index: 1 }, COLUMNS).keys[0];
     expect(second).toBe(
-      '↑/↓ move · Space tick · Enter continue · ←/→ questions · [Ctrl+S] skip all',
+      '↑/↓ move · Space tick · Enter pick first · ←/→ questions · [Ctrl+S] skip all',
     );
     const fieldKeys = projectQuestionCard(
       { ...state, field: { text: '', cursor: 0 } },
       COLUMNS,
     ).keys;
-    expect(fieldKeys[0]).toBe('Enter save · ↑ back to the list · [Ctrl+S] skip all');
+    expect(fieldKeys[0]).toBe('Enter close empty field · ↑ back to the list · [Ctrl+S] skip all');
     // With the field open Esc closes it first (ADR-0115 §3), so the stop row stops promising that Esc stops the turn.
     expect(fieldKeys[1]).toBe('[Ctrl+C] stops the turn · Esc close');
     const review = projectQuestionCard({ ...state, index: 2 }, COLUMNS).keys[0];
-    expect(review).toBe('Enter send answers · ←/→ questions · [Ctrl+S] skip all');
+    expect(review).toBe('Enter fix question 1 · ← questions · Tab skip… · [Ctrl+S] skip all');
     // A one-question call has no tabs, so its legend does not mention them.
     const one = initialQuestionCard({ questions: [request.questions[0]!] });
     expect(projectQuestionCard(one, COLUMNS).keys[0]).toBe(
-      '↑/↓ move · Enter choose · type your own · [Ctrl+S] skip all',
+      '↑/↓ move · Enter / [1–2] send · Tab skip… · [Ctrl+S] skip all · type your own',
     );
   });
 
@@ -721,7 +719,7 @@ describe('the Review tab (ADR-0132 §3)', () => {
     // the keys are the key row's: a closing row that said them again in other words (`send them`, `[1-3] change one`) is not drawn
     expect(rows).toHaveLength(4);
     expect(rows.join('\n')).not.toMatch(/send them|change one|\[1-3\]/u);
-    expect(view.keys[0]).toBe('Enter send answers · ←/→ questions · [Ctrl+S] skip all');
+    expect(view.keys[0]).toBe('Enter send answers · ← questions · Tab skip… · [Ctrl+S] skip all');
   });
 
   it('marks an unanswered question and shows the note the reducer left', () => {
@@ -870,6 +868,33 @@ describe('the Review tab shows the whole answer, or says how much it hides (ADR-
     // both long answers are cut and say so; the short one is shown whole
     expect(rows.filter((row) => row.includes('not shown'))).toHaveLength(2);
     expect(rows.at(-1)).toBe(fullLine(2, 'ok'));
+  });
+
+  it('pages every part of a long answer inside Review without changing the submission', () => {
+    const values = ['a'.repeat(499) + 'Z', 'b'.repeat(499) + 'Y', 'third'];
+    let state = reviewOf(values);
+    const overview = projectQuestionCard(state, COLUMNS);
+    const pages = overview.reviewPages ?? 0;
+    expect(overview.keys[0]).toContain('↑/↓ full text');
+    expect(pages).toBeGreaterThan(1);
+    const all: string[] = [];
+    for (let i = 1; i <= pages; i++) {
+      const next = reduceQuestionKey(state, '', { downArrow: true }, true, pages);
+      if (next.kind !== 'state') throw new Error('Expected a review page');
+      state = next.state;
+      const view = projectQuestionCard(state, COLUMNS);
+      expect(view.body[0]?.text).toContain('Full answers ' + String(i) + '/' + String(pages));
+      expect(view.body.length).toBeLessThanOrEqual(QUESTION_CARD_MAX_BODY_ROWS);
+      for (const row of view.body.slice(1)) {
+        expect(displayWidth(row.text)).toBeLessThanOrEqual(COLUMNS - 2);
+        all.push(row.text.slice(2));
+      }
+    }
+    for (const value of values) expect(all.join('')).toContain(value);
+    expect(reduceQuestionKey(state, '', { return: true }, true, pages)).toMatchObject({
+      kind: 'submit',
+      answer: { answers: values.map((other) => ({ selected: [], other })) },
+    });
   });
 
   it('a short answer keeps one row and the long one takes the rows it leaves', () => {

@@ -1,3 +1,5 @@
+import { SheetLineText } from './sheet-lines-view.js';
+import { fieldLine } from './field-line.js';
 import { Box, Transform, useApp, useStdout, type DOMElement } from 'ink';
 import { Text } from './text.js';
 import {
@@ -155,22 +157,14 @@ function FieldRow({
   /** The terminal's columns: a field ink would count narrower than a terminal draws it is wrapped to them first ({@link inkRows}). */
   cols: number;
 }>): ReactElement | null {
-  if (snapshot.kind === 'text')
-    return (
-      <>
-        {inkRows(`> ${snapshot.display}`, cols, 'wrap').map((row, at) => (
-          <Text key={at}>{row}</Text>
-        ))}
-      </>
-    );
-  if (snapshot.kind !== 'password') return null;
-  return (
+  if (snapshot.kind !== 'text' && snapshot.kind !== 'password') return null;
+  const editor = <SheetLineText line={fieldLine(snapshot, cols)} color={false} />;
+  return snapshot.kind === 'password' ? (
     <Transform transform={(row) => withLiveBullets(row, acknowledgement.current())}>
-      <Text>
-        {'> '}
-        {snapshot.display}
-      </Text>
+      {editor}
     </Transform>
+  ) : (
+    editor
   );
 }
 

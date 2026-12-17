@@ -14,6 +14,7 @@ import {
 } from '../../home-projection.js';
 import type { ParkedRunKind, ParkedRunRow } from '../../home-attention.js';
 import { HomeView } from '../../home-view.js';
+import { editGateInput, openGateInput } from '../../gate-input.js';
 import { projectRunCard, type RunCardPhase, type RunCardSnapshot } from '../../run-card-model.js';
 import { runScreenModel, type RunScreenInput } from '../../run-screen.js';
 import type { StripFocus } from '../../strip-focus.js';
@@ -465,7 +466,24 @@ const cardSnapshot = (
 const runCardKeys: Recorder = () => {
   const out: Record<string, readonly string[]> = {};
   const both = humanGate('g1', ['approved', 'rejected']);
+  const input = cardSnapshot([
+    {
+      ...humanGate('g2', ['input_provided', 'rejected']),
+      gateType: 'input',
+      message: 'Provide a value. '.repeat(50),
+    },
+  ]);
   const cases: readonly (readonly [string, RunCardSnapshot])[] = [
+    ['input gate with a long message', input],
+    ['empty gate answer', { ...input, field: openGateInput(false) }],
+    [
+      'editing a gate answer',
+      { ...input, field: editGateInput(openGateInput(false), 'north', {}) },
+    ],
+    [
+      'correcting a gate answer',
+      { ...input, field: editGateInput(openGateInput(false), 'east\nwest', {}) },
+    ],
     ['a gate that accepts approval and rejection', cardSnapshot([both])],
     ['a gate that accepts rejection only', cardSnapshot([humanGate('g1', ['rejected'])])],
     ['a gate that accepts approval only', cardSnapshot([humanGate('g1', ['approved'])])],

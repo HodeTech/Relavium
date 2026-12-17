@@ -82,6 +82,7 @@ export function QuestionCardHost(
   const app = useApp();
   const { stdout } = useStdout();
   const ref = useRef<DOMElement | null>(null);
+  const reviewPages = useRef(0);
   const latest = useRef(props);
   latest.current = props;
   const [blocked, setBlocked] = useState<object | undefined>(undefined);
@@ -105,8 +106,9 @@ export function QuestionCardHost(
     }),
   );
   useEffect(() => {
-    props.store.bindQuestionVisibility(() =>
-      acknowledgement.visible(props.store.getSnapshot().questionFrame),
+    props.store.bindQuestionVisibility(
+      () => acknowledgement.visible(props.store.getSnapshot().questionFrame),
+      () => reviewPages.current,
     );
     return () => props.store.bindQuestionVisibility(undefined);
   }, [props.store, acknowledgement]);
@@ -155,6 +157,7 @@ export function QuestionCardHost(
       guideNote: snapshot.mode === 'accept-edits' || snapshot.mode === 'auto',
     }),
   );
+  reviewPages.current = view.reviewPages ?? 0;
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0}>
       <Text {...colorProps(color, 'cyan')} wrap="truncate-end">

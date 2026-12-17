@@ -346,10 +346,12 @@ export class InstructionLedger {
     });
   }
 
-  withdraw(key: InstructionLedgerKey): WithdrawInstructionResult {
+  withdraw(key: InstructionLedgerKey, reviewed?: readonly string[]): WithdrawInstructionResult {
     return this.write<WithdrawInstructionResult>('unconfirmed', (file, stat, state) => {
       const index = instructionLedgerKey(key);
       const ids = state.byKey.get(index)?.withdrawableIds ?? [];
+      if (reviewed && (reviewed.length !== ids.length || ids.some((id, i) => id !== reviewed[i])))
+        return 'unconfirmed';
       const now = new Date(this.now()).toISOString();
       const records = ids.map((revoked) => ({ v: 1, kind: 'revoke', ts: now, revoked }) as const);
       if (records.length === 0) {

@@ -47,6 +47,11 @@ export interface QuestionEntry {
 }
 
 export interface QuestionCardState {
+  /** A terminal with software flow control can reserve Ctrl+S. Tab on
+   * the final page focuses Skip so a deliberate Enter can do the same. */
+  readonly skipFocused?: boolean;
+  /** Zero is the compact overview. Positive pages show complete answer text. */
+  readonly reviewPage?: number;
   readonly noteEvidenceIneligible?: true;
   readonly request: AskUserRequest;
   /** The tab on screen: a question index, or — for a call with several questions — `questions.length`, the Review tab. */
@@ -73,7 +78,15 @@ export type QuestionKeyAction =
 export const QUESTION_SETTLE_MS = 250;
 
 const HINT_NOTHING_CHOSEN = 'Pick at least one option, or type your own answer.';
-const HINT_SAVED = `Saved. Press ${keyToken('Enter')} to continue, or keep picking.`;
+function savedHint(state: QuestionCardState): string {
+  return (
+    'Saved. Press ' +
+    keyToken('Enter') +
+    ' to ' +
+    (hasReview(state) ? 'continue' : 'send') +
+    ', or keep picking.'
+  );
+}
 const HINT_LIMIT = `Limit reached: ${String(ASK_USER_BOUNDS.ownTextCodePoints)} characters.`;
 
 export function initialQuestionCard(request: AskUserRequest): QuestionCardState {
@@ -193,6 +206,7 @@ function goTo(state: QuestionCardState, index: number): QuestionCardState {
   return {
     ...state,
     index: Math.max(0, Math.min(last, index)),
+    reviewPage: 0,
     field: undefined,
     hint: undefined,
   };
@@ -268,6 +282,15 @@ function isTyping(input: string, key: ChatKey): boolean {
   return true;
 }
 
+export function opensOwnField(state: QuestionCardState): boolean {
+  const question = currentQuestion(state);
+  const entry = currentEntry(state);
+  return (
+    entry.highlight === question.options.length &&
+    !(question.multiSelect && entry.own !== undefined)
+  );
+}
+
 function reduceListKey(state: QuestionCardState, input: string, key: ChatKey): QuestionKeyAction {
   const question = currentQuestion(state);
   const entry = currentEntry(state);
@@ -291,11 +314,7 @@ function reduceListKey(state: QuestionCardState, input: string, key: ChatKey): Q
       state: withEntry(state, { highlight: Math.min(ownRow, entry.highlight + 1) }),
     };
   if (key.return === true) {
-    if (entry.highlight === ownRow) {
-      // Multi-select with text already saved: Enter CONFIRMS the question (typing or Backspace edits the text).
-      if (question.multiSelect && entry.own !== undefined) return confirmMulti(state);
-      return { kind: 'state', state: openField(state, '') };
-    }
+    if (opensOwnField(state)) return { kind: 'state', state: openField(state, '') };
     return question.multiSelect
       ? confirmMulti(state)
       : pickOption(state, question, entry, entry.highlight, true);
@@ -358,7 +377,7 @@ function reduceFieldKey(
     // Single-select: the text IS the answer, so move on. Multi-select: saving the text is separate from confirming the
     // question — the person may still tick more — so it stays here, and the next Enter confirms.
     return question.multiSelect
-      ? { kind: 'state', state: { ...saved, hint: HINT_SAVED } }
+      ? { kind: 'state', state: { ...saved, hint: savedHint(state) } }
       : advance(saved);
   }
   const action = reduceEditorMotion(input, key);
@@ -385,7 +404,19 @@ function reduceFieldKey(
   };
 }
 
-function reduceReviewKey(state: QuestionCardState, input: string, key: ChatKey): QuestionKeyAction {
+function reduceReviewKey(
+  state: QuestionCardState,
+  input: string,
+  key: ChatKey,
+  pages: number,
+): QuestionKeyAction {
+  if (key.upArrow || key.downArrow) {
+    const page = state.reviewPage ?? 0;
+    const next = Math.max(0, Math.min(pages, page + (key.downArrow ? 1 : -1)));
+    return page === next
+      ? { kind: 'none' }
+      : { kind: 'state', state: { ...state, reviewPage: next } };
+  }
   if (key.leftArrow === true || (key.tab === true && key.shift === true))
     return { kind: 'state', state: goTo(state, state.index - 1) };
   if (key.return === true) {
@@ -413,21 +444,39 @@ function reduceReviewKey(state: QuestionCardState, input: string, key: ChatKey):
 export function reduceQuestionKey(
   state: QuestionCardState,
   input: string,
-  key: ChatKey,
+  key: ChatKey & { readonly eventType?: 'press' | 'repeat' | 'release' | undefined },
   visible: boolean,
+  reviewPages = 0,
 ): QuestionKeyAction {
   // `Ctrl+C` stops wherever the person is. `Esc` steps back one level (ADR-0115 §3): it closes an open own-answer field, the typed
   // text discarded and the call still pending, and stops the turn only when there is nothing left to close.
   if (isInterruptKey(input, key)) return { kind: 'stop' };
+  if (key.eventType === 'release') return { kind: 'none' };
   if (key.escape === true) {
+    if (state.skipFocused) return { kind: 'state', state: { ...state, skipFocused: false } };
     if (state.field === undefined) return { kind: 'stop' };
     return { kind: 'state', state: withEntry(state, { draft: undefined }, { field: undefined }) };
   }
   if (!visible) return { kind: 'none' };
-  // `Ctrl+S` skips the whole call. It is the ONLY command key: no bare letter is one, so typing never skips.
-  if (key.ctrl === true && key.meta !== true && input === 's') return { kind: 'skip' };
-  if (key.ctrl === true || key.meta === true) return { kind: 'none' };
-  if (isReview(state)) return reduceReviewKey(state, input, key);
+  const digit = state.field === undefined && /^[0-9]$/u.test(input);
+  if (
+    key.eventType === 'repeat' &&
+    (key.return || digit || key.tab || key.ctrl || (input === ' ' && !state.field))
+  )
+    return { kind: 'none' };
+  if (key.meta || key.super || key.hyper || (key.shift && (key.return || digit)))
+    return { kind: 'none' };
+  if (key.ctrl) return !key.shift && input === 's' ? { kind: 'skip' } : { kind: 'none' };
+  if (key.return && input !== '' && input !== '\r') return { kind: 'none' };
+  if (state.skipFocused) {
+    if (key.return) return { kind: 'skip' };
+    return key.tab || key.leftArrow || key.upArrow
+      ? { kind: 'state', state: { ...state, skipFocused: false } }
+      : { kind: 'none' };
+  }
+  if (key.tab && !key.shift && !state.field && (isReview(state) || !hasReview(state)))
+    return { kind: 'state', state: { ...state, skipFocused: true } };
+  if (isReview(state)) return reduceReviewKey(state, input, key, reviewPages);
   return state.field === undefined
     ? reduceListKey(state, input, key)
     : reduceFieldKey(state, state.field, input, key);

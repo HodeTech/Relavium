@@ -20,7 +20,6 @@ import { cardKeyLegend, type CardKeyInput } from './tool-review-card.js';
 import { createReviewDocument } from './tool-review-projection.js';
 import {
   DETAILS_CLOSE_LEGEND,
-  FULL_CONFIRM_ANY_LEGEND,
   FULL_CONFIRM_ENTER_LEGEND,
   callListView,
   fullAnswerLegend,
@@ -133,9 +132,7 @@ const CARD_EFFECTS: Readonly<Record<string, (at: Reviewed) => void>> = {
     expect(press(at, 'y', CTRL)).toEqual({ kind: 'approve', scope: 'once' }),
   '[Ctrl+Y] Allow once': (at) =>
     expect(press(at, 'y', CTRL)).toEqual({ kind: 'approve', scope: 'once' }),
-  '[Ctrl+G] Allow all file writes this session': (at) =>
-    expect(press(at, 'g', CTRL)).toEqual({ kind: 'approve', scope: 'always' }),
-  '[Ctrl+G] Allow this session': (at) =>
+  '[Ctrl+G] Review access for this chat': (at) =>
     expect(press(at, 'g', CTRL)).toEqual({ kind: 'approve', scope: 'always' }),
   '[Ctrl+N] Deny': (at) => expect(press(at, 'n', CTRL)).toEqual({ kind: 'deny' }),
   '[Ctrl+R] Deny + why': (at) => expect(nextState(press(at, 'r', CTRL)).denial).toBe(''),
@@ -178,7 +175,7 @@ describe('the approval card: every key its legend names does what it says (ADR-0
     const at = review(SMALL);
     expect(everyKeyDoesWhatItSays(grants, at, CARD_EFFECTS)).toEqual([
       '[Ctrl+Y] Allow once',
-      '[Ctrl+G] Allow all file writes this session',
+      '[Ctrl+G] Review access for this chat',
     ]);
     expect(everyKeyDoesWhatItSays(refusals, at, CARD_EFFECTS)).toEqual([
       '[Ctrl+N] Deny',
@@ -213,7 +210,7 @@ describe('the approval card: every key its legend names does what it says (ADR-0
     const at = review(SMALL, {}, 'approval', IDLE_FACTS);
     expect(everyKeyDoesWhatItSays(grants, at, CARD_EFFECTS)).toEqual([
       '[Ctrl+Y] Allow once',
-      '[Ctrl+G] Allow this session',
+      '[Ctrl+G] Review access for this chat',
     ]);
   });
 
@@ -225,10 +222,13 @@ describe('the approval card: every key its legend names does what it says (ADR-0
   });
 
   it('says Enter confirms and every other key cancels, and Esc stops the turn, while the session grant waits', () => {
-    // a command's question is answered with Enter; a tool's, with any key that is not one of the stops
     const [, second] = cardKeyLegend({ ...input, command: true, confirmAlways: true });
-    expect(keysOf(second)).toEqual(['Enter', 'Esc']);
-    expect(keysOf(cardKeyLegend({ ...input, confirmAlways: true })[1])).toEqual(['Esc']);
+    expect(keysOf(second)).toEqual(['Enter', '[Ctrl+C]', 'Esc']);
+    expect(keysOf(cardKeyLegend({ ...input, confirmAlways: true })[1])).toEqual([
+      'Enter',
+      '[Ctrl+C]',
+      'Esc',
+    ]);
     const at = review(SMALL);
     // Enter is the one confirmation: the store owns it, and the review's own predicate says it is that key
     expect(isAlwaysConfirmKey(at.state, { return: true })).toBe(true);
@@ -245,7 +245,6 @@ const FULL_EFFECTS: Readonly<Record<string, (at: Reviewed) => void>> = {
   ...Object.fromEntries(
     Object.entries(CARD_EFFECTS).filter(([item]) => item !== 'Esc stops the turn'),
   ),
-  '[b] back to the card': (at) => expect(nextState(press(at, 'b', {})).screen).toBe('card'),
   '[Ctrl+C] stops the turn': (at) => expect(press(at, 'c', CTRL)).toEqual({ kind: 'abort' }),
   'Esc back': (at) => expect(nextState(press(at, '', { escape: true })).screen).toBe('card'),
 };
@@ -260,11 +259,10 @@ describe('the full view of an approval: every key its answer rows name does what
     });
     expect(everyKeyDoesWhatItSays(grants, at, FULL_EFFECTS)).toEqual([
       '[Ctrl+Y] Allow once',
-      '[Ctrl+G] Allow all file writes this session',
+      '[Ctrl+G] Review access for this chat',
     ]);
     expect(everyKeyDoesWhatItSays(refusals, at, FULL_EFFECTS)).toEqual([
       '[Ctrl+N] Deny',
-      '[b] back to the card',
       '[Ctrl+C] stops the turn',
       'Esc back',
     ]);
@@ -274,7 +272,8 @@ describe('the full view of an approval: every key its answer rows name does what
 
   it('says the same of the two rows that ask a session-wide question', () => {
     const at = review(SMALL, { screen: 'full' });
-    for (const row of [FULL_CONFIRM_ENTER_LEGEND, FULL_CONFIRM_ANY_LEGEND]) {
+    {
+      const row = FULL_CONFIRM_ENTER_LEGEND;
       const keys = keysOf(row);
       expect(keys).toContain('[Ctrl+C]');
       expect(keys.at(-1)).toBe('Esc');

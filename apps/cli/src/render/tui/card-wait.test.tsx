@@ -138,9 +138,7 @@ describe('the approval card says (wait) while the lockout holds its grants', () 
     // The engine asks again at once: the next card opens under the key that is still held.
     m.open('b');
     await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once (wait)'));
-    expect(m.frame(), 'every grant waits').toContain(
-      '[Ctrl+G] Allow all file edits this session (wait)',
-    );
+    expect(m.frame(), 'every grant waits').toContain('[Ctrl+G] Review access for this chat (wait)');
     await pause(60);
     // The key's auto-repeats, for longer than the lockout: each lands inside it and restarts it.
     for (let held = 0; held < 25; held += 1) {
@@ -221,10 +219,10 @@ describe('the fit rule: the marks never push a row past its width', () => {
 
   it('a command card at 80 columns keeps Allow once and This session waiting, and shows them plain once the lock opens', () => {
     expect(cardKeyLegend({ ...command, locked: true, columns: 78 })[0].text).toBe(
-      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)',
+      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Review access for this chat (wait)',
     );
     expect(cardKeyLegend({ ...command, locked: false, columns: 78 })[0].text).toBe(
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
     );
   });
 
@@ -242,7 +240,7 @@ describe('the fit rule: the marks never push a row past its width', () => {
 
   it('a row that fits keeps every grant waiting', () => {
     expect(cardKeyLegend({ ...command, locked: true, columns: 120 })[0].text).toBe(
-      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)',
+      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Review access for this chat (wait)',
     );
   });
 });
@@ -295,7 +293,7 @@ describe('the host hands the fit rule the card’s own width', () => {
         .split('\n')
         .find((row) => row.includes('Allow once (wait)')) ?? '';
     expect(grants.trimEnd()).toBe(
-      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)',
+      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Review access for this chat (wait)',
     );
     expect(m.frame()).not.toContain('Ctrl+O');
   });
@@ -380,7 +378,9 @@ describe('the inspection popup hands the fit rule its own width (unit 8 fix wave
       ).split('\n');
     await vi.waitFor(() => expect(popup().join('\n')).toContain('Allow once (wait)'));
     const grants = popup().find((row) => row.includes('Allow once (wait)')) ?? '';
-    expect(grants.trim()).toBe('[Ctrl+Y] Allow once (wait) · [Ctrl+G] Allow this session (wait)');
+    expect(grants.trim()).toBe(
+      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Review access for this chat (wait)',
+    );
     expect(popup().join('\n')).not.toContain('Ctrl+O');
     expect(popup().join('\n')).not.toContain('…');
   });

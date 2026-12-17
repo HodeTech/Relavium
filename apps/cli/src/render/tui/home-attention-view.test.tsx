@@ -2,7 +2,7 @@
  * An Attention row of a parked run, as the landing draws it
  * ([ADR-0139](../../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §3): the colour it reinforces its words with (an
  * overdue gate is red, as the strip's own gate rows are, and every other parked run is yellow), and what the hint bar says `Enter` does on an
- * input gate, whose card takes no typed value. The words themselves are `home-attention.test.ts`'s and `home-gate-card.test.tsx`'s, with
+ * input gate before the editor opens. The words themselves are `home-attention.test.ts`'s and `home-gate-card.test.tsx`'s, with
  * colour off; this file turns the colour on, so it is the one that can tell the two rows apart by their escape codes.
  */
 import { vi } from 'vitest';
@@ -99,13 +99,13 @@ describe('the hint bar on a focused input gate', () => {
   const hint = (frame: string): string =>
     frame.split('\n').find((line) => line.includes('Esc start page')) ?? '';
 
-  it('says `Enter` shows how to answer it, where a gate that a key answers says it opens (MVP-11 unit 7: the row’s old cue, now the hint’s)', () => {
+  it('names the input gate before opening it and keeps the shorter hint for approval', () => {
     const input = frameOf([{ runId: 'in-run', kind: 'input', gates: 1 }], {
       focus: 'in-run',
       color: false,
     });
     expect(hint(input)).toContain(
-      '↑/↓ select · Enter show how to answer · type to chat · Esc start page',
+      '↑/↓ select · Enter open input gate · type to chat · Esc start page',
     );
     expect(hint(input).length, 'it fits 80 columns').toBeLessThanOrEqual(80);
     const approval = frameOf([{ runId: 'ap-run', kind: 'approval', gates: 1 }], {

@@ -113,7 +113,9 @@ describe('the longest confirmation at 80x24, in the /run popup', () => {
         );
         // The first field is the popup's first frame: its `Enter` waits out the opening settle once (ADR-0148 §3), as a person's would.
         if (index === 1) await pause(PAST_THE_OPENING_MS);
-        m.key(`value-${String(index)}-padding-padding\r`);
+        m.key(`value-${String(index)}-padding-padding`);
+        await m.until(() => channel.ui.getSnapshot().display.endsWith('padding') && shownNow(m));
+        m.key('\r');
       }
       await m.until(() => channel.ui.getSnapshot().kind === 'chord' && shownNow(m));
       const card = channel.ui.getSnapshot();
@@ -196,7 +198,9 @@ describe('the longest confirmation at 80x24 with the longest `File:` row above i
               .message.includes(`Input ${String(index)} of ${String(INPUTS)}`) && shownNow(m),
         );
         if (index === 1) await pause(PAST_THE_OPENING_MS);
-        m.key(`value-${String(index)}-padding-padding\r`);
+        m.key(`value-${String(index)}-padding-padding`);
+        await m.until(() => channel.ui.getSnapshot().display.endsWith('padding') && shownNow(m));
+        m.key('\r');
       }
       await m.until(() => channel.ui.getSnapshot().kind === 'chord' && shownNow(m));
       const card = channel.ui.getSnapshot();

@@ -170,6 +170,21 @@ describe('InstructionLedger', () => {
     expect(readFileSync(join(state, 'instruction-consent.lock')).length).toBe(0);
   });
 
+  it('will not withdraw a different set of approvals than the one reviewed', () => {
+    const writer = new InstructionLedger(home);
+    const other = new InstructionLedger(home);
+    const original = source();
+    expect(writer.approve([original], 'sheet')).toBe('saved');
+    const ids = savedInstructionConsent(writer.read(), original)?.withdrawableIds;
+    if (!ids?.length) throw new Error('Missing approval');
+    expect(other.withdraw(sourceConsentKey(original))).toBe('withdrawn');
+    expect(other.approve([original], 'sheet')).toBe('saved');
+    const replacement = savedInstructionConsent(other.read(), original)?.withdrawableIds;
+    expect(replacement).not.toEqual(ids);
+    expect(writer.withdraw(sourceConsentKey(original), ids)).toBe('unconfirmed');
+    expect(savedInstructionConsent(writer.read(), original)?.withdrawableIds).toEqual(replacement);
+  });
+
   it('retains the approved baseline across drift and rejects a stale re-acceptance after withdrawal', () => {
     const writer = new InstructionLedger(home, () => Date.parse(AT));
     const reader = new InstructionLedger(home);

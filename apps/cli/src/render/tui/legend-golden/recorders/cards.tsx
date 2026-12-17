@@ -123,6 +123,7 @@ function questionCases(): readonly Case[] {
     ]);
   return [
     { state: 'one question, single choice', card: one },
+    { state: 'one question, skip focused', card: pressed(one, [['', { tab: true }]]) },
     { state: 'one question, single choice, own answer row highlighted', card: ownRow(one) },
     {
       state: 'one question, single choice, own answer field open',

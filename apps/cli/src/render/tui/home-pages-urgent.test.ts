@@ -169,8 +169,8 @@ describe('the work page’s hint names the focused row’s `Enter`', () => {
     ).text;
 
   it('fits 80 columns whole, and gives up `type to chat` first: the arrows, the `Enter` and the way back never', () => {
-    expect(work(74)).toBe('↑/↓ select · Enter show how to answer · type to chat · Esc start page');
-    expect(work(60)).toBe('↑/↓ select · Enter show how to answer · Esc start page');
-    expect(work(30)).toBe('↑/↓ select · Enter show how to answer · Esc start page');
+    expect(work(74)).toBe('↑/↓ select · Enter open input gate · type to chat · Esc start page');
+    expect(work(60)).toBe('↑/↓ select · Enter open input gate · Esc start page');
+    expect(work(30)).toBe('↑/↓ select · Enter open input gate · Esc start page');
   });
 });

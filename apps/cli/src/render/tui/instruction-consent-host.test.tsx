@@ -14,6 +14,7 @@ import {
   instructionModelPreview,
   openInstructionCard,
   prepareInstructionCard,
+  projectInstructionCard,
   reduceInstructionKey,
 } from './instruction-consent-card.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND, INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
@@ -125,11 +126,9 @@ describe.each([
     const answer = f.request([question('Use the test fi\u200Bxture.')]);
     void answer.catch(() => undefined);
     await f.press(CTRL_Y);
-    await vi.waitFor(() =>
-      expect(f.text()).toContain('Review the listed details before approving.'),
-    );
-    expect(f.text()).toContain('Approving saves a fingerprint of each file here.');
-    expect(f.text()).toContain('A later change asks again only when it looks risky.');
+    await vi.waitFor(() => expect(f.text()).toContain('Review details before approving.'));
+    expect(f.text()).toContain('Approving saves a fingerprint locally.');
+    expect(f.text()).toContain('Withdraw later · /context then [t]');
     await f.settle();
     await f.press('y');
     await f.press('\r');
@@ -273,7 +272,7 @@ it('requires disclosure when a readable filename pushes the change summary off s
     question(body, `notes${removedTag}/AGENTS.md`),
   ]);
   void answer.catch(() => undefined);
-  await vi.waitFor(() => expect(f.text()).toContain('Review the listed details before approving.'));
+  await vi.waitFor(() => expect(f.text()).toContain('Review details before approving.'));
   await f.press(CTRL_Y);
   expect(f.store.getSnapshot().instructionConsent).toBeDefined();
   await f.press('v');
@@ -293,7 +292,7 @@ it('discards disclosure evidence on resize and permits a skip below the terminal
     question('Read the build notes.', 'docs/AGENTS.md', 'notes/' + 'x'.repeat(100)),
   ]);
   void answer.catch(() => undefined);
-  await vi.waitFor(() => expect(f.text()).toContain('Review the listed details before approving.'));
+  await vi.waitFor(() => expect(f.text()).toContain('Review details before approving.'));
   await f.press('v');
   await vi.waitFor(() =>
     expect(f.store.getSnapshot().instructionConsent?.inspected.has('0/0')).toBe(true),
@@ -325,6 +324,45 @@ it('returns from a plain inspection without entering its keystrokes into chat', 
   await vi.waitFor(() => expect(f.store.getSnapshot().instructionConsent).toBeUndefined());
   expect(await answer).toBe('skip');
   expect(f.onSubmit).not.toHaveBeenCalled();
+});
+
+it('names each layer and reserves the review requirement on a full mixed sheet', () => {
+  const layers = ['global', 'extra', 'project', 'local', 'nested', 'skill'] as const;
+  const fixture = question('safe\u200btext');
+  const request = prepareInstructionCard({
+    purpose: 'load',
+    ledgerUnreadable: true,
+    questions: layers.map((layer, index) => ({
+      ...fixture,
+      source: {
+        ...fixture.source,
+        layer,
+        path: 'guide-' + String(index),
+        ...(layer === 'nested' ? { includedFrom: 'guide-1' } : {}),
+      },
+    })),
+  });
+  const card = openInstructionCard(request);
+  const size = { cols: 80, rows: 24 };
+  const sheet = projectInstructionCard(card, size, false);
+  expect(sheet.rows[0]).toBe('Read these instructions?');
+  expect(sheet.rows).toContain('Local approval history unavailable. You may be asked again.');
+  expect(sheet.rows).toContain('Review details before approving.');
+  expect(sheet.rows.length + sheet.keys.length).toBeLessThanOrEqual(12);
+  expect(sheet.keys.join(' ')).not.toContain('Ctrl+Y');
+  for (const [selected, name] of [
+    'Global',
+    'Explicit file',
+    'Project',
+    'Local override',
+    'Included text · Nested',
+    'Skill',
+  ].entries()) {
+    const frame = projectInstructionCard({ ...card, screen: 'disclosure', selected }, size, false);
+    expect(frame.rows).toContain(name);
+    expect(frame.rows.join(' ')).not.toContain('Saved locally');
+    expect(frame.rows.join(' ')).toContain('~/.relavium/instruction-consent.ndjson');
+  }
 });
 
 it('keeps the acknowledged instruction identity through clock ticks and refuses a bare Enter', async () => {

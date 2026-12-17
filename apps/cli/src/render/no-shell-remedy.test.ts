@@ -428,10 +428,6 @@ const BUILDER_CALLS: Readonly<
   humanGateResumeHints: [
     { file: 'commands/logs.ts', reason: "the shell's `logs`" },
     { file: 'commands/status.ts', reason: "the shell's `status`" },
-    {
-      file: 'render/tui/run-card-model.ts',
-      reason: "the input gate's card, which takes no typed value and says 'In a shell:'",
-    },
   ],
   budgetResumeHints: [
     { file: 'commands/logs.ts', reason: "the shell's `logs`" },
@@ -448,8 +444,7 @@ const BUILDER_CALLS: Readonly<
     },
     {
       file: 'render/tui/run-card-model.ts',
-      reason:
-        "the shell-inert test for the card's `gate list` pointer and the input gate's command",
+      reason: "the shell-inert test for the card's `gate list` pointer",
     },
   ],
 };
@@ -502,6 +497,11 @@ const SURFACE_OVERRIDES: readonly {
   includes: string;
   surfaces: readonly PaletteSurface[];
 }[] = [
+  {
+    file: 'home/project-init.ts',
+    includes: 'In chat, withdraw in /context',
+    surfaces: ['home-chat', 'standalone-chat'],
+  },
   { file: 'chat/repl-info.ts', includes: '/resume continues it', surfaces: ['home-chat'] },
   // The setup's own sentences for the Home. The stand-alone chat's sentence of each pair names no slash command (it says to restart the
   // chat), so a `/providers` written into THAT one is a failure here, not covered by these.

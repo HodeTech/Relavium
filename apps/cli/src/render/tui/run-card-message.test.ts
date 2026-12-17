@@ -1,5 +1,5 @@
 /**
- * What the gate card does with the author's message, and with the one gate that takes a value the card cannot
+ * What the gate card does with the author's message, and with a parked text input
  * ([ADR-0139](../../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §4): an approval is answered with what is on
  * the screen, so the card spends the rows the terminal leaves it on the message, and when it still has to cut the message it says so, in
  * a line of its own, and says where to read the rest, so a fifth line's instruction is never unread behind an `Approve`.
@@ -210,41 +210,14 @@ describe('a gate that takes a typed value', () => {
       ...over,
     });
 
-  it('shows the whole shell command that takes the value, wrapped, with its `--input <json>` placeholder', () => {
+  it('identifies the gate and durable text field without offering a shell command', () => {
     const projection = project([input()]);
     const all = texts(projection);
-    expect(all.join('\n')).toContain(
-      'This gate takes a typed value, which this card cannot take. In a shell:',
-    );
-    const command = all.find((row) => row.startsWith('input: relavium gate '));
-    expect(command, 'the command starts on its own row').toBeDefined();
-    // Cut at the width it would end before `--input`: wrapped, every word of it is on screen.
-    const joined = all.join(' ');
-    expect(joined).toContain('--gate collect-the-token --input <json>');
-    for (const row of projection.rows) expect(displayWidth(row.text)).toBeLessThanOrEqual(78);
-  });
-
-  it('keeps the placeholder a shell would refuse as pasted, rather than a value that would resolve the gate with a literal', () => {
-    const joined = texts(project([input()])).join(' ');
-    expect(joined).toContain('--input <json>');
-    expect(joined).not.toContain("--input '<json>'");
-  });
-
-  it('says that rejecting continues the run, as an approval gate does, and offers its one key', () => {
-    const projection = project([input()]);
-    expect(texts(projection)).toContain(
-      'Rejecting does not stop the run: the workflow routes on a rejection.',
-    );
-    expect(projection.rows.at(-1)?.text).toBe('[Ctrl+N] Reject · Esc leaves it pending');
-  });
-
-  it('names the flags only when the recorded ids would not be a safe command, and still fits', () => {
-    const projection = project([input({ runId: 'run;rm -rf ~', gateId: 'g 1' })]);
-    const joined = texts(projection).join(' ');
-    expect(joined).toContain(
-      'Use relavium gate with the recorded run and gate IDs and --input <json>',
-    );
-    expect(joined).not.toContain('rm -rf');
+    expect(all).toContain('Gate collect-the-token');
+    expect(all).toContain('Text is saved with this run. Do not enter secrets.');
+    expect(all.join(' ')).not.toContain('--input');
+    expect(all).toContain('Rejecting does not stop the run: the workflow routes on a rejection.');
+    expect(all.at(-1)).toBe('Enter type value · [Ctrl+N] Reject · Esc leaves it pending');
     for (const row of projection.rows) expect(displayWidth(row.text)).toBeLessThanOrEqual(78);
   });
 
@@ -260,7 +233,7 @@ describe('a gate that takes a typed value', () => {
       Date.parse(at) + 1,
     );
     expect(projection.rows.length).toBeLessThanOrEqual(MOST_ROWS_AT_24);
-    expect(texts(projection)).toContain(CONTINUES);
-    expect(texts(projection).join(' ')).toContain('--input <json>');
+    expect(texts(projection).join(' ')).toContain('PgUp/PgDn read more');
+    expect(texts(projection).join(' ')).toContain('Do not enter secrets.');
   });
 });

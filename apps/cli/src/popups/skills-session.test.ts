@@ -750,6 +750,58 @@ describe('Skills popup on the real host', () => {
     expect(retained.list.rows[retained.state.index]?.skill).toBeUndefined();
   });
 
+  it('withdraws only the selected approval on a measured Enter and leaves Stop using separate', async () => {
+    manifest('Review the prepared checklist.');
+    const rig = reportRig();
+    const withdraw = vi.fn(() => true);
+    const stop = vi.fn(() => 'Stopped.');
+    const use = vi.fn(() => ({ used: true, text: 'Active.' }));
+    const read = vi.fn(inventory);
+    openSkillsPopup({
+      host: rig.host,
+      origin: 'chat',
+      turnInFlight: () => false,
+      skills: {
+        read,
+        use,
+        stop,
+        isActive: () => true,
+        withdrawalFor: (entry) => ({
+          source: {
+            path: entry.path,
+            layer: 'skill',
+            rootKey: 'a'.repeat(64),
+            ledgerPath: entry.path,
+          },
+          withdraw,
+        }),
+      },
+    });
+    await vi.waitFor(() => expect(rig.words()).toContain('Review releases.'));
+    rig.show();
+    rig.clock.advance(2100);
+    rig.press('', { return: true });
+    await vi.waitFor(() => expect(rig.controls()).toContain('t'));
+    expect(rig.controls()).toContain('d');
+    for (const action of ['escape', 'early', 'confirm']) {
+      rig.show();
+      rig.clock.advance(2100);
+      rig.press('t');
+      expect(rig.words()).toContain('SKILL.md');
+      expect(rig.words()).toContain('next turn');
+      if (action === 'confirm') {
+        rig.show();
+        rig.clock.advance(2100);
+      }
+      rig.press('', action === 'escape' ? { escape: true } : { return: true });
+      if (action !== 'confirm') expect(withdraw).not.toHaveBeenCalled();
+    }
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(withdraw).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    expect(use).not.toHaveBeenCalled();
+  });
+
   it('lets Home inspect without mutation and closes a chat popup after a successful use', async () => {
     manifest('Review the prepared checklist.');
     const landing = reportRig();

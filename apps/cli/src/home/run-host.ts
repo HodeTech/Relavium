@@ -1,3 +1,4 @@
+import type { ReviewedGate } from '../engine/checkpointer.js';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
@@ -100,6 +101,7 @@ export interface HostedStartRequest {
 
 /** Answer a parked run: the next leg, on a fresh engine, through the one resume core. */
 export interface HostedResumeRequest {
+  readonly reviewedGate?: ReviewedGate | undefined;
   readonly runId: string;
   /** Which pending gate (required only when more than one is pending). */
   readonly gate?: string | undefined;
@@ -1212,6 +1214,7 @@ export class RunHost {
         : {
             runId: request.runId,
             gate: request.gate,
+            reviewedGate: request.reviewedGate,
             secretStdin,
             kind: request.kind,
             decision: request.decision,

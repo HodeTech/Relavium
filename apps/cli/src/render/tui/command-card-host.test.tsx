@@ -252,7 +252,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     const frame = await shown(f);
     expect(frame).toContain('Run npm test');
     expect(frame).toContain('Standing: not pre-approved \u00b7 Runs in: /work/project');
-    expect(frame).toContain('[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session');
+    expect(frame).toContain('[Ctrl+Y] Allow once Â· [Ctrl+G] Review access for this chat');
     expect(frame, 'no answer remembers a command').not.toContain('[Ctrl+O]');
     expect(frame).toContain('[v] view');
     expect(frame).toContain('[Ctrl+C] / Esc stops the turn');
@@ -272,7 +272,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     const f = fixture(host, true, false);
     await f.ready();
     const answers = open(f, ['npm', 'test'], facts());
-    await vi.waitFor(() => expect(f.text()).toContain('[Ctrl+G] Allow this session'));
+    await vi.waitFor(() => expect(f.text()).toContain('[Ctrl+G] Review access for this chat'));
     await settle();
     await chordThenEnter(f, CTRL_O);
     expect(f.text(), 'Ctrl+O opened no question').not.toContain('Press Enter to allow');
@@ -294,9 +294,13 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     );
     await wait(200); // inside the 800 ms floor
     f.input.push('\r');
-    await vi.waitFor(() => expect(f.text()).toContain('nothing was allowed'));
+    await vi.waitFor(() =>
+      expect(f.text()).toContain('Nothing allowed. Press [Ctrl+G] again, then wait before Enter.'),
+    );
     expect(answers).toEqual([]);
-    expect(f.lastFrameWith('nothing was allowed')).toContain('[Ctrl+Y] Allow once');
+    expect(
+      f.lastFrameWith('Nothing allowed. Press [Ctrl+G] again, then wait before Enter.'),
+    ).toContain('[Ctrl+Y] Allow once');
   });
 
   it('Esc while the session question waits on the commandâ€™s full view cancels it, grants nothing and steps back to the card (ADR-0137 Â§4)', async () => {
@@ -334,7 +338,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     const f = fast();
     await f.ready();
     const session = open(f, ['npm', 'test'], facts());
-    await vi.waitFor(() => expect(f.text()).toContain('[Ctrl+G] Allow this session'));
+    await vi.waitFor(() => expect(f.text()).toContain('[Ctrl+G] Review access for this chat'));
     await seen();
     f.input.push(CTRL_G);
     await vi.waitFor(() =>
@@ -374,7 +378,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     await vi.waitFor(() => {
       expect(f.text()).toContain('Approval needed Â· ask mode');
       expect(f.text()).toContain('Asked because: ask mode asks before every action');
-      expect(f.text()).toContain('[Ctrl+G] Allow this kind');
+      expect(f.text()).toContain('[Ctrl+G] Review access for this chat');
     });
     await seen();
     f.input.push(CTRL_G);
@@ -432,7 +436,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     open(f, argv, facts());
     const frame = await shown(f);
     for (const argument of argv) expect(frame, argument).toContain(`  ${argument}\n`);
-    const keys = '[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session';
+    const keys = '[Ctrl+Y] Allow once Â· [Ctrl+G] Review access for this chat';
     expect(frame).toContain(keys);
     expect(frame).not.toMatch(/more lines|not shown/u);
     // A key typed just before an answer is refused with a note; the note takes the row kept for it, not a row of the command.
@@ -474,7 +478,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     expect(full).toContain('/work/project');
     for (const argument of ['--silent', '--coverage'])
       expect(full, argument).toContain(`  ${argument}\n`);
-    expect(full).toContain('[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session');
+    expect(full).toContain('[Ctrl+Y] Allow once Â· [Ctrl+G] Review access for this chat');
     expect(full).not.toContain('[Ctrl+O]');
     expect(full, 'a command is not held to the file toolsâ€™ path rules, and says so').toContain(
       'Approving runs exactly this command; file-tool path rules do not limit it.',

@@ -17,6 +17,7 @@ import {
   projectRunCard,
   RUN_CARD_GUTTER,
   type RunCard,
+  type RunCardDeps,
   type RunCardSnapshot,
 } from './run-card-model.js';
 import type { ChatKey } from './chat-input.js';
@@ -146,7 +147,7 @@ describe('the answer applies to the gate under the cursor only', () => {
     const { card, resume } = rig([input]);
     card.input('', { return: true });
     card.paste('0042');
-    card.input('', { return: true });
+    expect(state(card).field?.editor.text).toBe('0042');
     expect(press(card, ctrl('y'))).toEqual({ kind: 'ignored' });
     expect(resume).not.toHaveBeenCalled();
     expect(state(card).phase, 'the card is still open').toBe('open');
@@ -154,7 +155,7 @@ describe('the answer applies to the gate under the cursor only', () => {
     const text = words.rows.map((row) => row.text).join('\n');
     expect(text).toContain('[Ctrl+N] Reject');
     expect(text).not.toContain('Ctrl+Y');
-    expect(text).toContain('takes a typed value');
+    expect(text).toContain('Text is saved with this run.');
     expect(press(card, ctrl('n'))).toMatchObject({ kind: 'answered', gateId: 'typed' });
     expect(resume).toHaveBeenCalledOnce();
   });
@@ -719,5 +720,186 @@ describe('the sentence after an answer says what the answer did (unit 8 fix wave
     ],
   ] as const)('%s', async (_label, gates, chord, sentence) => {
     expect(await answered(gates, chord)).toBe(sentence);
+  });
+});
+
+describe('ordinary text at a parked gate', () => {
+  const input = gate('typed', { gateType: 'input', accepts: ['input_provided', 'rejected'] });
+  const enter = { return: true };
+  it('opens a separate editor, waits for the exact field and sends the raw string once', () => {
+    let now = 0;
+    let visible: RunCardSnapshot | undefined;
+    const resume = vi.fn<RunCardDeps['resume']>(() => Promise.resolve(startedLaunch));
+    const card = createRunCard({
+      runId: RUN,
+      gates: [input],
+      resume,
+      now: () => now,
+      painted: (s) => s === visible,
+    });
+    const show = () => {
+      visible = state(card);
+      card.shown(visible);
+    };
+    card.input('', enter);
+    expect(state(card).field).toBeUndefined();
+    show();
+    card.input('', enter);
+    expect(state(card).field?.editor.text).toBe('');
+    show();
+    card.paste('0042');
+    now += 3000;
+    card.input('', enter);
+    expect(resume).not.toHaveBeenCalled();
+    show();
+    now += 3000;
+    card.input('', { ...enter, eventType: 'repeat' });
+    card.input('', { ...enter, meta: true });
+    expect(resume).not.toHaveBeenCalled();
+    now += 3000;
+    card.input('', enter);
+    card.input('', enter);
+    expect(resume).toHaveBeenCalledOnce();
+    expect(resume.mock.calls[0]?.[0]).toMatchObject({
+      gate: input.gateId,
+      reviewedGate: input,
+      decision: { decision: 'input_provided', payload: '0042' },
+    });
+    expect(JSON.stringify(state(card))).not.toContain('0042');
+  });
+  it.each(['', '  ', 'one\ntwo', 'bad\x1b', 'x'.repeat(4097)])(
+    'refuses empty, invalid and over-limit text as a whole (%#)',
+    (value) => {
+      const { card, resume } = rig([input]);
+      card.input('', enter);
+      card.paste(value);
+      card.input('', enter);
+      expect(resume).not.toHaveBeenCalled();
+      expect(state(card).notice).toBeDefined();
+      expect(state(card).field?.editor.text.trim()).toBe('');
+    },
+  );
+  it('joins inserted text with the next grapheme and ignores modified editing keys', () => {
+    const { card } = rig([input]);
+    card.input('', enter);
+    card.paste('🍉🥝');
+    card.input('', { leftArrow: true });
+    card.paste('\u200d');
+    expect(state(card).field?.editor.cursor).toBe(5);
+    card.input('', { meta: true, delete: true });
+    card.input('k', { super: true });
+    expect(state(card).field?.editor.text).toBe('🍉\u200d🥝');
+    card.input('', { backspace: true });
+    expect(state(card).field?.editor.text).toBe('');
+  });
+  it('takes a complete value at the UTF-16 limit and never silently sends a prefix', () => {
+    const { card, resume } = rig([input]);
+    card.input('', enter);
+    const value = '🍉'.repeat(2048);
+    card.paste(value);
+    card.input('x', {});
+    card.input('', enter);
+    expect(resume).not.toHaveBeenCalled();
+    card.input('', { backspace: true });
+    card.input('🍉', {});
+    card.input('', enter);
+    expect(resume.mock.calls[0]?.[0].decision.payload).toBe(value);
+  });
+  it.each([
+    { nodeId: 'another' },
+    { runId: 'different' },
+    { message: 'changed?' },
+    { expiresAt: '2026-12-17T00:00:00Z' },
+    { timeoutAction: 'reject' as const },
+    { gateType: 'approval' as const },
+  ])('forgets the old editor on a changed gate (%#)', (change) => {
+    const { card, resume } = rig([input]);
+    card.input('', enter);
+    card.paste('abc');
+    card.update([{ ...input }]);
+    expect(state(card).field?.editor.text).toBe('abc');
+    card.update([{ ...input, ...change }]);
+    expect(state(card).field).toBeUndefined();
+    card.input('', enter);
+    expect(resume).not.toHaveBeenCalled();
+  });
+  it.each(['refused', 'settled', 'unreadable'] as const)(
+    're-reads the current gate after %s without replaying the answer',
+    async (outcome) => {
+      const resume = vi.fn(
+        (): Promise<HostedLaunch> =>
+          Promise.resolve(
+            outcome === 'settled'
+              ? { kind: 'settled', message: 'Already decided.' }
+              : { kind: 'refused', reason: 'rejected', message: 'Gate changed.' },
+          ),
+      );
+      const next = { ...input, message: 'New question?' };
+      const card = createRunCard({
+        runId: RUN,
+        gates: [input],
+        resume,
+        guard: OFF,
+        painted: () => true,
+        reread: () => (outcome === 'unreadable' ? undefined : [next]),
+      });
+      card.input('', enter);
+      card.paste('fixture');
+      card.input('', enter);
+      await vi.waitFor(() => expect(state(card).phase).not.toBe('answering'));
+      expect(state(card).field).toBeUndefined();
+      expect(state(card).gates).toEqual(outcome === 'unreadable' ? [] : [next]);
+      if (outcome === 'unreadable') expect(state(card).notice).toContain('Could not verify');
+      expect(resume).toHaveBeenCalledOnce();
+    },
+  );
+  it('never revives a gate removed while an answer was in flight', async () => {
+    const { card, pending } = rig([input]);
+    card.input('', enter);
+    card.paste('fixture');
+    card.input('', enter);
+    card.update([]);
+    pending[0]?.reply({ kind: 'refused', reason: 'rejected', message: 'Gate changed.' });
+    await vi.waitFor(() => expect(state(card).phase).toBe('settled'));
+    expect(state(card).gates).toEqual([]);
+  });
+  it('expires a draft across the deadline and leaves the overdue question available for fresh review', () => {
+    let wall = 0;
+    const resume = vi.fn(() => Promise.resolve(startedLaunch));
+    const card = createRunCard({
+      runId: RUN,
+      gates: [{ ...input, expiresAt: new Date(100).toISOString() }],
+      wallClock: () => wall,
+      guard: OFF,
+      painted: () => true,
+      resume,
+    });
+    card.input('', enter);
+    card.paste('abc');
+    wall = 101;
+    card.input('', enter);
+    expect(resume).not.toHaveBeenCalled();
+    expect(state(card).field).toBeUndefined();
+    card.input('', enter);
+    expect(state(card).field?.editor.text).toBe('');
+  });
+  it('allows the selected question to be read in full without submitting or leaking text to a different gate', () => {
+    const { card, resume } = rig([
+      gate('a'),
+      { ...input, message: 'First\nTwo\nThree\nFour\nLast' },
+    ]);
+    card.input('', DOWN);
+    card.input('', enter);
+    card.paste('private');
+    card.input('', { pageDown: true });
+    expect(
+      projectRunCard(state(card), { columns: 80, rows: 24, nowMs: 0 })
+        .rows.map((r) => r.text)
+        .join(' '),
+    ).toContain('Last');
+    expect(state(card).field?.editor.text).toBe('private');
+    card.update([gate('a')]);
+    expect(state(card).field).toBeUndefined();
+    expect(resume).not.toHaveBeenCalled();
   });
 });

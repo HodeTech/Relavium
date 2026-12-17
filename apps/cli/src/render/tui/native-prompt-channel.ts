@@ -1,4 +1,5 @@
 import type { Key } from 'ink';
+import { fieldEdit, insertField, maskedField } from './single-line-editor.js';
 import type { PopupOrigin } from '../../popups/frame-model.js';
 import type { Schedule } from '../../popups/notifications.js';
 import { sanitizeInline } from '../sanitize.js';
@@ -16,6 +17,7 @@ import { createHeldOpener, type HeldOpener } from './held-opener.js';
 import { exitKey, legend, type LegendExit, type LegendItem } from './legend.js';
 import {
   cancelsPrompt,
+  ignoredFieldChord,
   createChordCardGuard,
   createGuardedSelect,
   createOpeningAdmission,
@@ -105,8 +107,8 @@ const FIELD_REFUSED_RANGES: readonly (readonly [name: string, first: number, las
   ['ideographic space', 0x3000, 0x3000],
 ];
 /** Whether a field could not show `text` as it is: a control the display floor strips or folds, or a character of {@link FIELD_REFUSED_RANGES}. */
-function fieldRefuses(text: string): boolean {
-  if (sanitizeInline(text) !== text) return true;
+export function fieldRefuses(text: string): boolean {
+  if (sanitizeInline(text) !== text || /[\uD800-\uDFFF]/u.test(text)) return true;
   for (const char of text) {
     const code = char.codePointAt(0) ?? 0;
     if (FIELD_REFUSED_RANGES.some(([, first, last]) => code >= first && code <= last)) return true;
@@ -220,6 +222,8 @@ export interface NativePromptSnapshot {
   readonly options: readonly NativePromptOption[];
   readonly selected: number;
   readonly display: string;
+  /** Index in display only, relative to the mask when private. */
+  readonly fieldCursor?: number | undefined;
   readonly error: string;
   /** What `Esc` does at the open prompt; `cancel` whenever none is open. */
   readonly escape: NativePromptEscape;
@@ -327,6 +331,8 @@ export interface NativePromptFlow {
   ) => Promise<boolean | symbol>;
   readonly text: (options: {
     message: string;
+    /** Ordinary form text only. A password always starts empty. */
+    initialValue?: string | undefined;
     validate?: (value: string) => string | undefined;
     escape?: NativePromptEscape;
   }) => Promise<string | symbol>;
@@ -507,7 +513,27 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
    */
   let heldOpener: HeldOpener = createHeldOpener(undefined);
   let snapshot = initial;
+  // Ink emits ESC + a text suffix as a Meta keystroke followed by
+  // ordinary text in the same dispatch. Keep only the field identity
+  // for that dispatch, never any part of the suffix.
+  let metaField: NativePromptSnapshot | undefined;
+  const coalescedCancel = (input?: string, key?: Key): boolean => {
+    const preceding = metaField;
+    metaField = undefined;
+    if (!input || !key) return false;
+    if (key.meta && ignoredFieldChord(snapshot, input, key)) {
+      metaField = snapshot;
+      queueMicrotask(() => {
+        metaField = undefined;
+      });
+    } else if (preceding === snapshot && !key.meta && !key.ctrl && !key.return && !key.escape) {
+      cancel();
+      return true;
+    }
+    return false;
+  };
   let secret = '';
+  let cursor = 0;
   let invalid = false;
   let abort: AbortController | undefined;
   let settle: ((answer: string | symbol) => void) | undefined;
@@ -563,6 +589,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       picker = undefined;
     }
     secret = '';
+    cursor = 0;
     fieldLimit = NATIVE_PROMPT_INPUT_LIMIT;
     validate = undefined;
     invalid = false;
@@ -579,6 +606,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       ...withoutFinal(snapshot),
       ...(held === undefined ? {} : { note: held }),
       kind: 'busy',
+      fieldCursor: undefined,
       message: '',
       options: [],
       display: '',
@@ -656,6 +684,12 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     chordCard.open(kind === 'chord');
     guarded.open(kind === 'select' && options.some((option) => option.guarded === true));
     validate = check;
+    if (kind === 'text' && initialValue !== undefined) {
+      if (initialValue.length > fieldLimit || fieldRefuses(initialValue))
+        throw new Error('The previous field value cannot be restored.');
+      secret = initialValue;
+      cursor = initialValue.length;
+    }
     const selected = Math.max(
       0,
       options.findIndex((option) => option.value === initialValue),
@@ -675,7 +709,8 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         ...(option.guarded === true ? { guarded: true as const } : {}),
       })),
       selected,
-      display: '',
+      display: kind === 'text' ? secret : '',
+      fieldCursor: cursor,
       error: '',
       escape: extras?.escape ?? 'cancel',
       details: extras?.details === undefined ? NO_DETAILS : extras.details.map(sanitizeInline),
@@ -686,8 +721,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     });
   };
   /** What a text or password prompt shows of what is typed: bullets (at most 32) for a secret, the sanitized text otherwise. */
-  const shownText = (): string =>
-    snapshot.kind === 'password' ? '•'.repeat(Math.min(secret.length, 32)) : sanitizeInline(secret);
+  const shownField = () =>
+    snapshot.kind === 'password'
+      ? maskedField({ text: secret, cursor })
+      : { display: sanitizeInline(secret), fieldCursor: cursor };
   /**
    * The one character a held opener key typed before its second repeat showed it was held (`held-opener.ts`) taken back, when it is the whole of
    * an open text or masked field (a masked one then shows no bullet: its bullets are only what the person typed). A field with anything else in
@@ -698,7 +735,8 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     if (snapshot.kind !== 'text' && snapshot.kind !== 'password') return;
     if (invalid || secret !== character) return;
     secret = '';
-    publish({ ...snapshot, display: shownText(), error: '' });
+    cursor = 0;
+    publish({ ...snapshot, ...shownField(), error: '' });
   };
   /** The verdict of the held-opener rule on one key; `true` when the key is a repeat of the key that opened the flow and must type nothing. */
   const heldOpenerDrops = (input: string, key: Key | undefined, at: number): boolean => {
@@ -732,11 +770,24 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     // string that is started (round 2 sitting #2, F6: `a<CSI>2Jb<NEL>c<RLO>d` was shown `a2Jbcd`).
     if (fieldRefuses(text)) {
       invalid = true;
-      publish({ ...snapshot, error: refused('Input contains unsupported control characters') });
+      // Never classify or echo a password character in a diagnostic.
+      let reason = 'Use one line without special spaces or controls.';
+      if (snapshot.kind === 'text') {
+        const space = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.exec(text)?.[0]?.codePointAt(0);
+        reason =
+          space === undefined
+            ? 'Input contains unsupported control characters'
+            : 'Unsupported space U+' +
+              space.toString(16).toUpperCase().padStart(4, '0') +
+              '. Use a regular space.';
+      }
+      publish({ ...snapshot, error: refused(reason) });
       return;
     }
-    secret += text;
-    publish({ ...snapshot, display: shownText(), error: '' });
+    const next = insertField({ text: secret, cursor }, text);
+    secret = next.text;
+    cursor = next.cursor;
+    publish({ ...snapshot, ...shownField(), error: '' });
   };
   /**
    * The bytes before a boundary are an edit; an escape or an ETX AT the boundary leaves the prompt. `true` when it left, which is the
@@ -841,13 +892,17 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       submitEditor();
       return;
     }
-    if (key.backspace || key.delete) {
-      secret = Array.from(secret).slice(0, -1).join('');
-      invalid = false;
-      publish({ ...snapshot, display: shownText(), error: '' });
+    const next = fieldEdit({ text: secret, cursor }, key);
+    if (next) {
+      const correcting = key.backspace || key.delete;
+      if (!correcting && next.cursor === cursor) return;
+      cursor = next.cursor;
+      secret = next.text;
+      if (correcting) invalid = false;
+      publish({ ...snapshot, ...shownField(), error: correcting ? '' : snapshot.error });
       return;
     }
-    if (!key.ctrl && !key.meta) append(input);
+    if (input && !key.ctrl && !key.meta) append(input);
   };
   /** A key for the picker, a select, or a text or password editor: whichever prompt is open takes it. */
   const routeOpenPrompt = (
@@ -872,7 +927,24 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     !(guardedSelect(snapshot) && (navigates(key) || submitted));
   /** Route one key the prompt's host delivered; `stamp` is the guard's evidence from just before it. */
   const route = (input: string, key: Key, stamp: ChordStamp): boolean => {
+    if (ignoredFieldChord(snapshot, input, key)) {
+      chord.foreign(stamp);
+      return true;
+    }
     const boundary = firstBoundary(input);
+    if (
+      (snapshot.kind === 'text' || snapshot.kind === 'password') &&
+      settle &&
+      !key.escape &&
+      (input[boundary] === '\r' || input[boundary] === '\n') &&
+      input.length > 1 &&
+      !input.includes('\x03') &&
+      !input.includes('\x1b')
+    ) {
+      chord.foreign(stamp);
+      append(input);
+      return true;
+    }
     if (boundary >= 0 && takeBoundary(input, key, boundary, stamp.now)) return true;
     if (cancelsPrompt(input, key)) {
       dismiss(input, key, stamp.now);
@@ -884,6 +956,14 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       return true;
     }
     const submitted = key.return || boundary >= 0;
+    if (
+      (snapshot.kind === 'password' || snapshot.kind === 'text') &&
+      submitted &&
+      (key.eventType === 'repeat' || key.eventType === 'release' || key.shift || key.ctrl)
+    ) {
+      chord.foreign(stamp);
+      return true;
+    }
     if (snapshot.kind === 'chord') {
       routeChord(input, key, stamp, boundary);
       return true;
@@ -941,6 +1021,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     },
     input: (input, key) => {
       if (!snapshot.active) return false;
+      if (coalescedCancel(input, key)) return true;
       // Every key is stamped, so the guard judges each one against what happened BEFORE it (the chat store's `lastKeyAt`). A
       // prompt this key settles starts the lockout that holds a repeating key off the card that follows it.
       const stamp = chord.stamp();
@@ -973,7 +1054,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       return true;
     },
     unseenInput: (input, key) => {
-      if (!snapshot.active) return;
+      if (!snapshot.active || coalescedCancel(input, key)) return;
       const stamp = chord.stamp();
       chord.foreign(stamp);
       // A key the host dropped (the card is not visible yet) is still a repeat of the opener's chain, or the end of it.
@@ -992,7 +1073,8 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       if (secret.length === 0 && !invalid) return;
       secret = '';
       invalid = false;
-      publish({ ...snapshot, display: '', error: NATIVE_PROMPT_RESIZED });
+      cursor = 0;
+      publish({ ...snapshot, display: '', fieldCursor: 0, error: NATIVE_PROMPT_RESIZED });
     },
     dispose: () => {
       if (disposed) return;
@@ -1130,7 +1212,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       return typeof value === 'symbol' ? value : value === 'yes';
     },
     text: (options) =>
-      prompt('text', options.message, [], undefined, options.validate, {
+      prompt('text', options.message, [], options.initialValue, options.validate, {
         escape: options.escape ?? 'cancel',
       }),
     password: (options) => {

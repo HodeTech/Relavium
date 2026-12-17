@@ -11,7 +11,11 @@ import type { RunBudgetGate, RunCardGate, RunGate } from '../../home/run-gates.j
 import type { HostedLaunch } from '../../home/run-host.js';
 import { createChordHistory } from './chord-guard.js';
 import { createRunCard, projectRunCard } from './run-card-model.js';
-import { APPROVAL_LOCKOUT_MS } from './tool-review-model.js';
+import {
+  APPROVAL_LOCKOUT_MS,
+  APPROVAL_TYPEAHEAD_MS,
+  APPROVAL_QUIET_MS,
+} from './tool-review-model.js';
 import { displayWidth } from './viewport.js';
 
 const RUN = 'run-0001';
@@ -96,6 +100,33 @@ function rig(gates: readonly RunCardGate[] = [APPROVAL]) {
 }
 
 describe('the card says (wait) while its lockout holds a key', () => {
+  it('shows when a field can be sent or rejected after typing, a bad paste and a quiet gap', () => {
+    const r = rig([{ ...APPROVAL, gateType: 'input', accepts: ['input_provided', 'rejected'] }]);
+    const { card } = r;
+    card.input('', { return: true });
+    card.shown(card.getSnapshot());
+    const editAt = OPENED_AT + APPROVAL_LOCKOUT_MS;
+    r.advanceTo(editAt);
+    expect(r.legend()).not.toContain('send value');
+    card.paste('north');
+    card.shown(card.getSnapshot());
+    expect(r.legend()).toContain('Enter send value (wait)');
+    r.advanceTo(editAt + APPROVAL_TYPEAHEAD_MS);
+    expect(r.legend()).toContain('Enter send value ·');
+    card.paste('east\r\nwest');
+    card.shown(card.getSnapshot());
+    expect(r.legend()).not.toContain('send value');
+    expect(r.legend()).toContain('[Ctrl+N] Reject (wait)');
+    const ready = editAt + 2 * APPROVAL_TYPEAHEAD_MS;
+    r.advanceTo(ready - 1);
+    expect(card.input('n', { ctrl: true }).kind).toBe('refused');
+    r.advanceTo(ready);
+    expect(r.legend()).toContain('Reject (wait)');
+    r.advanceTo(ready - 1 + APPROVAL_QUIET_MS);
+    expect(r.legend()).toContain('Reject ·');
+    expect(card.input('n', { ctrl: true }).kind).toBe('answered');
+  });
+
   it('from its appearance until the lockout has run, then once at the instant it opens, with one timer and no tick', () => {
     const r = rig();
     expect(r.card.lock.read(), 'the card has just appeared: its keys are held').toBe(true);

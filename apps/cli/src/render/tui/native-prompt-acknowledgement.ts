@@ -21,6 +21,7 @@ export { reviewTerminalFits as nativePromptFits } from './measured-frame-acknowl
 export const NATIVE_PROMPT_IDENTITY_EXCLUDED: Readonly<
   Partial<Record<keyof NativePromptSnapshot, string>>
 > = {
+  fieldCursor: 'Position inside the displayed value. Movement changes no prompt identity.',
   display:
     'what is typed into the open field: the card stays the card the person is typing into, and a keystroke must not restart its dwell (a secret would never be answerable)',
 };

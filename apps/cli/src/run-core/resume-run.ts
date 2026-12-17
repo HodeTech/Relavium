@@ -54,7 +54,7 @@ import {
   buildEngine as defaultBuildEngine,
   type BuildEngineOptions,
 } from '../engine/build-engine.js';
-import { createHistoryCheckpointer } from '../engine/checkpointer.js';
+import { createHistoryCheckpointer, type ReviewedGate } from '../engine/checkpointer.js';
 import { createCliHost } from '../engine/host.js';
 import {
   connectWorkflowMcp,
@@ -209,6 +209,7 @@ interface ResumeRunRequestBase {
 
 /** Answer a parked gate: the run, the gate it names, and the decision the host already holds. */
 export interface ResumeGateRunRequest extends ResumeRunRequestBase {
+  readonly reviewedGate?: ReviewedGate | undefined;
   /** Which pending gate to resolve (required only when more than one is pending). */
   readonly gate?: string | undefined;
   readonly kind: 'human' | 'budget';
@@ -372,7 +373,15 @@ export async function resumeRun(
     resources,
     nativeProcesses: nativeProcessesForInvocation(lifetime.invocation),
   };
-  const parked = await loadParkedRun(ctx);
+  const reviewed = request.kind === 'media' ? undefined : request.reviewedGate;
+  if (
+    reviewed &&
+    (request.kind !== 'human' ||
+      reviewed.runId !== request.runId ||
+      reviewed.gateId !== request.gate)
+  )
+    throw new CliError('invalid_invocation', 'The gate changed. Review it again.');
+  const parked = await loadParkedRun(ctx, reviewed);
   const { db, workflow, snapshot } = parked;
   const disposition = decideResume(parked, request, ctx);
   if (disposition.kind === 'settled') return disposition;
@@ -502,7 +511,7 @@ export async function resumeRun(
  * Open the history database and rebuild the run from it: the frozen snapshot, the workflow it holds, and the checkpoint folded fresh from the
  * persisted event log. Every refusal here (no such run, no resumable state) leaves the run exactly as it was.
  */
-async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
+async function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): Promise<ParkedRun> {
   const { runId, ports, lifetime, resources } = ctx;
   lifetime.checkpoint();
   const opened = acquireNativeResource((captureClose) => ports.openDb(captureClose), {
@@ -534,7 +543,7 @@ async function loadParkedRun(ctx: ResumeContext): Promise<ParkedRun> {
       definitionJson: snapshot.workflowDefinitionSnapshot,
     },
   });
-  const rawCheckpointer = createHistoryCheckpointer(store);
+  const rawCheckpointer = createHistoryCheckpointer(store, reviewed);
   let admissionSequence: number | undefined;
   const checkpointer: Checkpointer = {
     load: async (id) => {

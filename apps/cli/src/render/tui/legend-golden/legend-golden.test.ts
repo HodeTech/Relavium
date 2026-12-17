@@ -173,14 +173,14 @@ describe('the legend golden', () => {
     const golden = readGolden();
     const row = (id: string, state: string): string | undefined => golden[id]?.[state];
     expect(row('approval-host', 'card: a change colour=off [1]')).toBe(
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
     );
     expect(row('approval-host', 'card: a command colour=off [1]')).toBe(
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
     );
     // The full view is the inspection popup now: its legend sits one column in, like every popup legend in this file.
     expect(row('approval-host', 'full view colour=off [4]')).toBe(
-      ' [Ctrl+N] Deny · [b] back to the card · [Ctrl+C] stops the turn · Esc back',
+      ' [Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back',
     );
     expect(row('question-card-view', 'size=80x24 colour=off [2]')).toBe(
       'Esc / [Ctrl+C] stops the turn',

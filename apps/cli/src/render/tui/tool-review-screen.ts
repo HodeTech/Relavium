@@ -297,29 +297,19 @@ const STOP_KEY: LegendItem = { keys: 'Ctrl+C', verb: 'stops the turn', role: 'wa
 /**
  * The second row while a session-wide question waits in the FULL view (ADR-0137 §4). Any other key cancels the question
  * and grants nothing; `Esc` is one of them and, here, also steps back to the card, so the card's `Esc stops the turn` would be false;
- * `Ctrl+C` stops the turn from anywhere and is named, because the stop key stays named wherever it works. The command variants
- * (an Enter confirms) and the tool variant (any key) differ only in their first words.
+ * `Ctrl+C` stops the turn from anywhere and is named, because the stop key stays named wherever it works.
  */
 export const FULL_CONFIRM_ENTER_LEGEND: LegendRender = exitRow(
   [{ keys: 'Enter', verb: 'confirm' }, { text: 'any other key cancels' }, STOP_KEY],
   exitKey.step(),
 );
-export const FULL_CONFIRM_ANY_LEGEND: LegendRender = exitRow(
-  [{ text: 'any other key cancels' }, STOP_KEY],
-  exitKey.step(),
-);
 export const FULL_CONFIRM_ENTER_ROW = FULL_CONFIRM_ENTER_LEGEND.text;
-export const FULL_CONFIRM_ANY_ROW = FULL_CONFIRM_ANY_LEGEND.text;
 /**
  * The full view's second answer row: the refusals that exist here, the way back, and the stop key. `Esc` steps back to the card
  * (ADR-0137 §4) and `Ctrl+C` stops the turn; the row names both, so neither is learned by pressing it.
  */
 export const FULL_DENY_LEGEND: LegendRender = exitRow(
-  [
-    { keys: 'Ctrl+N', verb: 'Deny', role: 'danger' },
-    { keys: 'b', verb: 'back to the card' },
-    STOP_KEY,
-  ],
+  [{ keys: 'Ctrl+N', verb: 'Deny', role: 'danger' }, STOP_KEY],
   exitKey.step(),
 );
 export const FULL_DENY_ROW = FULL_DENY_LEGEND.text;
@@ -327,8 +317,7 @@ export const FULL_DENY_ROW = FULL_DENY_LEGEND.text;
 /** The grants row the card shows, then the refusals: the same words, minus the keys that only exist on the card, plus the way back. */
 export function fullAnswerLegend(input: CardKeyInput): readonly [LegendRender, LegendRender] {
   const rows = cardKeyLegend(input);
-  if (input.confirmAlways === true)
-    return [rows[0], input.command === true ? FULL_CONFIRM_ENTER_LEGEND : FULL_CONFIRM_ANY_LEGEND];
+  if (input.confirmAlways === true) return [rows[0], FULL_CONFIRM_ENTER_LEGEND];
   // The full view names what is owed in its warning row; the row here only says that Allow is off, not the card's generic cause.
   return [
     input.inspected ? rows[0] : sentenceRow('(Allow is locked — see the warning above)'),

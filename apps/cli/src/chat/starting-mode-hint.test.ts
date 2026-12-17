@@ -395,9 +395,9 @@ describe('the first chat in ask says how Relavium asks, in three lines and nothi
     expect(answers).toBe(
       '[Ctrl+Y] allows it once, [Ctrl+G] then Enter for this chat where offered, [Ctrl+N] denies it.',
     );
-    // Allow, Allow all … this session, Deny: the order and the meaning of the card's own first keys
+    // Allow once, Review access, Deny: the order and the meaning of the card's own first keys
     expect(card).toMatch(
-      /\[Ctrl\+Y\] Allow\b.*\[Ctrl\+G\] Allow all .* this session \[Ctrl\+N\] Deny/u,
+      /\[Ctrl\+Y\] Allow\b.*\[Ctrl\+G\] Review access for this chat \[Ctrl\+N\] Deny/u,
     );
   });
 

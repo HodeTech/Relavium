@@ -33,7 +33,7 @@ import {
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import type { NativePromptAcknowledgement } from '../render/tui/native-prompt-acknowledgement.js';
 import type { NativePromptSnapshot } from '../render/tui/native-prompt-channel.js';
-import { SheetLinesView } from '../render/tui/sheet-lines-view.js';
+import { SheetLinesView, SheetLineText } from '../render/tui/sheet-lines-view.js';
 import type { SheetLine } from '../render/tui/sheet-frame.js';
 import {
   bodyPageRows,
@@ -473,7 +473,7 @@ function NativeFrameView(
       <Box ref={props.contentRef} flexDirection="column" flexShrink={0} alignSelf="flex-start">
         <SheetLinesView lines={props.lines.slice(0, secret.index)} color={props.color} />
         <Transform transform={(text) => withLiveBullets(text, secret.live())}>
-          <Text wrap="truncate-end">{row.text}</Text>
+          <SheetLineText line={row} color={props.color} />
         </Transform>
         <SheetLinesView lines={props.lines.slice(secret.index + 1)} color={props.color} />
       </Box>

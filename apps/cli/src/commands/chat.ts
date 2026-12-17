@@ -104,7 +104,7 @@ import { formatDoctorReport, runDoctorChecks, type DoctorProbes } from '../chat/
 import type { DoctorPort } from '../popups/doctor-port.js';
 import type { Announce } from '../popups/notifications.js';
 import type { ReportMembers, ReportsPort, WorkflowsReading } from '../popups/report-port.js';
-import { createContextPort, MEMORY_OFF_CONTEXT } from '../popups/context-port.js';
+import { createContextPort, MEMORY_OFF_CONTEXT, skillWithdrawal } from '../popups/context-port.js';
 import {
   createSkillImportPort,
   parseSkillInvocation,
@@ -4436,6 +4436,8 @@ export function createChatLineHandler(
     if (actor === undefined) return undefined;
     return {
       peek: () => actor.inventory,
+      withdrawalFor: (entry) =>
+        skillWithdrawal(built.instructions, entry, built.publishContextLoaded),
       imports: createSkillImportPort(
         built.context.workingDir,
         built.operatorHomeDir ?? homedir(),

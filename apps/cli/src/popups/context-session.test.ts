@@ -12,7 +12,7 @@ import type { InstructionConsentDelegate } from '../instructions/loader.js';
 import { instructionsOptionFor } from '../instructions/options.js';
 import type { ClipboardWriter } from '../render/clipboard.js';
 import { ChatSkills } from '../skills/session.js';
-import { createContextPort } from './context-port.js';
+import { createContextPort, skillWithdrawal } from './context-port.js';
 import { CONTEXT_STEP } from './context-popup.js';
 import { reportRig, settleWork } from './report.test-support.js';
 
@@ -250,6 +250,35 @@ describe('/context over the session’s real instruction and consent state', () 
       detail: '1 found, 0 loaded, 1 skipped (AGENTS.md · approval withdrawn)',
     });
     expect(app.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('withdraws the exact live skill in both the active context and future uses', async () => {
+    unlinkSync(file);
+    const folder = join(cwd, '.agents', 'skills', 'release');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      '---\nname: release\ndescription: Review the release.\n---\nUse the prepared fixtures.',
+    );
+    const app = start(reportRig(), () => Promise.resolve('approve'), true);
+    await app.session.ready();
+    if (!app.actor) throw new Error('Missing skill actor');
+    app.actor.prepareTurn();
+    expect(app.actor.stageSkill('release', true)).toBe('active');
+    app.actor.commitIdle(0);
+    const entry = app.actor.inventory?.skills[0];
+    if (!entry) throw new Error('Missing release');
+    const offer = skillWithdrawal(app.session, entry, app.publish);
+    expect(offer?.source.path).toContain('release/SKILL.md');
+    expect(offer?.withdraw()).toBe(true);
+    expect(app.session.activeSources()).toEqual([]);
+    expect((await app.port.read()).managed).toMatchObject([
+      { status: 'not approved', mayWithdraw: false },
+    ]);
+    expect(skillWithdrawal(app.session, entry)).toBeUndefined();
+    const next = start(reportRig(), () => Promise.resolve('skip'), true);
+    await next.session.ready();
+    expect(next.actor?.stageSkill('release', true)).not.toBe('active');
   });
 
   it('lets the user withdraw an active skill after its file is removed and copies only its status', async () => {

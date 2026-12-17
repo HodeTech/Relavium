@@ -33,6 +33,7 @@ interface InstructionSessionOptions {
   readonly retainedContext?: ChatRequestContext | undefined;
   readonly signal: AbortSignal;
   readonly onFault: () => void;
+  readonly onAdditionalNotice?: (fact: InstructionNoticeFact) => void;
 }
 
 type ContextFit = ReturnType<ChatRequestContext['fitInstructions']>;
@@ -85,7 +86,13 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     opts.retainedContext === undefined ? undefined : retainedLoaders.get(opts.retainedContext);
   const retained =
     option.mode === 'off' || previous?.current()?.off !== undefined ? undefined : previous;
-  const loader = new InstructionLoader(opts.cwd, opts.home ?? homedir(), opts.now, retained);
+  const loader = new InstructionLoader(
+    opts.cwd,
+    opts.home ?? homedir(),
+    opts.now,
+    retained,
+    opts.onAdditionalNotice,
+  );
   retainedLoaders.set(context, loader);
   let window: number | undefined;
   let initial: Promise<boolean> | undefined;
@@ -396,7 +403,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
       if (result === 'saved' && snapshot !== undefined) project(snapshot);
       return result;
     },
-    withdraw: (source: InstructionSubject): boolean => {
+    withdraw: (source: InstructionSubject, reviewed?: readonly string[]): boolean => {
       const belongs = (item: InstructionSubject) =>
         item.rootKey === source.rootKey && item.ledgerPath === source.ledgerPath;
       const active =
@@ -405,7 +412,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
           .some(
             (item) => belongs(item) || item.included.some(({ subject }) => belongs(subject)),
           ) === true;
-      if (signal.aborted || !loader.withdraw(source, option, active)) return false;
+      if (signal.aborted || !loader.withdraw(source, option, active, reviewed)) return false;
       const next = loader.current();
       if (next !== undefined) project(next);
       return true;
@@ -431,6 +438,7 @@ export function instructionNotices(
   fact: InstructionNoticeFact,
   interactive: boolean,
 ): readonly string[] {
+  const loaded = interactive ? ' See /context for loaded guidance.' : '';
   const tip = interactive ? ' · /context' : '';
   switch (fact.kind) {
     case 'trust_flag':
@@ -445,13 +453,18 @@ export function instructionNotices(
       ];
     case 'unreadable':
       return [
-        'Instruction approvals could not be read: ~/.relavium/instruction-consent.ndjson. Every instruction file will ask again. Delete the file or move it aside to start a new log.',
+        'Saved approvals could not be read from ~/.relavium/instruction-consent.ndjson. Keep the log and check access. Approval may be needed again.' +
+          loaded,
       ];
     case 'full':
-      return ['Instruction approval could not be remembered: the approval log is full.'];
+      return [
+        'The instruction log is full. Current approvals still apply here. You may be asked again.' +
+          loaded,
+      ];
     case 'unavailable':
       return [
-        'Instruction approval could not be remembered: the approval log could not be written.',
+        'Could not update the instruction log. Current approvals still apply here. Check log permissions. You may be asked again.' +
+          loaded,
       ];
     case 'declined':
       return [`Instructions not loaded: ${String(fact.count)} need your approval${tip}`];

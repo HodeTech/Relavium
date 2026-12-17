@@ -26,7 +26,6 @@ import {
   FULL_BODY_ROWS_CAP,
   FULL_PROTECTED_NOTE,
   FULL_SPARE_ROWS,
-  FULL_CONFIRM_ANY_ROW,
   FULL_CONFIRM_ENTER_ROW,
   fullAnswerRows,
   fullBodyRows,
@@ -1354,7 +1353,7 @@ describe('fullNavLegend — the card’s `[key] words` style, two groups, only t
 // rows on the wrong flag; return one row; reword the second row; give the locked row the card's wording.
 // ---------------------------------------------------------------------------------------------------------------------
 describe('fullAnswerRows — the card’s two rows, without the keys only the card has', () => {
-  const DENY_ROW = '[Ctrl+N] Deny · [b] back to the card · [Ctrl+C] stops the turn · Esc back';
+  const DENY_ROW = '[Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back';
   const scopes = [
     'file writes',
     'file edits',
@@ -1364,7 +1363,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
   it('keeps the card’s grants row and replaces the second row with the refusals and the way back that exist here', () => {
     const input: CardKeyInput = { inspected: true, cacheable: true, scope: 'file edits' };
     expect(fullAnswerRows(input)).toEqual([
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow all file edits this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
       DENY_ROW,
     ]);
     expect(fullAnswerRows(input)[0]).toBe(cardKeyRows(input)[0]);
@@ -1404,7 +1403,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
     };
     // The question is the card's, word for word; only the second row differs: Esc steps back here and Ctrl+C stops (ADR-0137 §4).
     expect(fullAnswerRows(input)[0]).toBe(cardKeyRows(input)[0]);
-    expect(fullAnswerRows(input)[1]).toBe(FULL_CONFIRM_ANY_ROW);
+    expect(fullAnswerRows(input)[1]).toBe(FULL_CONFIRM_ENTER_ROW);
   });
 
   it('offers neither the denial reason nor the full diff: they are keys of the card, and this is the full view', () => {
@@ -1417,11 +1416,11 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
       }
   });
 
-  it('names `[b] back to the card` in the second row, whether or not Allow is offered: back is never locked', () => {
+  it('names `Esc back` in the second row, whether or not Allow is offered: back is never locked', () => {
     for (const inspected of [true, false])
       for (const cacheable of [true, false])
         expect(fullAnswerRows({ inspected, cacheable, scope: 'file writes' })[1]).toContain(
-          '[b] back to the card',
+          'Esc back',
         );
   });
 
@@ -1470,7 +1469,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
         }),
       ).toEqual([
         'Press Enter to allow all file writes this session',
-        'any other key cancels · [Ctrl+C] stops the turn · Esc back',
+        'Enter confirm · any other key cancels · [Ctrl+C] stops the turn · Esc back',
       ]);
     });
 
@@ -1509,7 +1508,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
       ).toBe(FULL_CONFIRM_ENTER_ROW);
       expect(
         fullAnswerRows({ inspected: true, cacheable: true, scope: 'x', confirmAlways: true })[1],
-      ).toBe(FULL_CONFIRM_ANY_ROW);
+      ).toBe(FULL_CONFIRM_ENTER_ROW);
     });
 
     it('fits each row in 78 columns for the longest scope phrase, so "any other key cancels" is never cut off', () => {
@@ -1743,9 +1742,7 @@ describe('fullChrome — the rows the screen spends outside the body, counted on
     expect(approval.note).toBe('Approval cannot override protected-path or permission denials.');
     expect(approval.note).toBe(FULL_PROTECTED_NOTE);
     expect(approval.answers).toHaveLength(2);
-    expect(approval.answers[1], 'the way back sits with the answers').toContain(
-      '[b] back to the card',
-    );
+    expect(approval.answers[1], 'the way back sits with the answers').toContain('Esc back');
     expect(approval.nav.join('\n'), 'and not in the legend').not.toContain('[b]');
 
     const details = fullChrome({ ...base, kind: 'details', title: 'Details', keys: undefined });
@@ -1764,7 +1761,7 @@ describe('fullChrome — the rows the screen spends outside the body, counted on
     });
     expect(waiting.answers).toEqual([
       'Press Enter to allow all file edits this session',
-      'any other key cancels · [Ctrl+C] stops the turn · Esc back',
+      'Enter confirm · any other key cancels · [Ctrl+C] stops the turn · Esc back',
     ]);
     expect(waiting.rows).toBe(fullChrome(base).rows);
   });

@@ -222,7 +222,7 @@ describe('a select', () => {
     const rows = texts(snapshot);
     expect(rows.length).toBe(4);
     expect(rows.slice(0, 2).join(' ')).toBe(KEY_STEP_NOTE);
-    expect(rows[3]).toBe('> ');
+    expect(rows[3]).toBe('>  ');
   });
 
   it('asks the geometry for every wrapped row it has (`nativeNaturalRows` is the wrapped count)', () => {
@@ -481,7 +481,7 @@ describe('a field, a wait and the picker', () => {
   it('a masked field draws the channel’s display (bullets), never more; a long text field shows its end', () => {
     expect(
       texts({ ...BASE, kind: 'password', message: 'Key', options: [], display: '••••' }),
-    ).toEqual(['Key', '> ••••']);
+    ).toEqual(['Key', '> •••• ']);
     const long = 'p'.repeat(40) + 'END';
     const rows = texts({
       ...BASE,
@@ -490,7 +490,7 @@ describe('a field, a wait and the picker', () => {
       options: [],
       display: 'x'.repeat(100) + long,
     });
-    expect(rows[1]?.endsWith('END')).toBe(true);
+    expect(rows[1]).toContain('END   144/144');
     expect(rows[1]?.startsWith('> …')).toBe(true);
     expect(displayWidth(rows[1] ?? '')).toBeLessThanOrEqual(WIDTH);
   });
@@ -1409,11 +1409,13 @@ describe('the reviews’ killing tests (6.1 architecture round)', () => {
   });
 
   it('a typed field that exactly fills the row is drawn whole, with no ellipsis; one column more shows its end', () => {
-    const exact = 'x'.repeat(WIDTH - 2);
+    const exact = 'x'.repeat(WIDTH - 3);
     const row = (display: string): string =>
       plain({ ...BASE, kind: 'text', options: [], display, message: 'Name' }).lines[1]?.text ?? '';
-    expect(row(exact)).toBe(`> ${exact}`);
-    expect(row(`${exact}y`)).toBe(`> …${'x'.repeat(WIDTH - 4)}y`);
+    expect(row(exact)).toBe(`> ${exact} `);
+    expect(row(`${exact}y`)).toContain('> …');
+    expect(row(`${exact}y`)).toContain('y   ');
+    expect(displayWidth(row(`${exact}y`))).toBe(WIDTH);
   });
 
   it('`wrapRows`: a row after a break at exactly the width starts at its first word', () => {

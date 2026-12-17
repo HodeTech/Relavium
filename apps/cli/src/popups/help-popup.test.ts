@@ -139,7 +139,12 @@ describe('the keys', () => {
 
   it('are what the port hands in: a host with fewer lists fewer', () => {
     const lines = helpLines('standalone-chat', [{ keys: 'Enter', verb: 'send it' }]);
-    expect(lines.slice(lines.indexOf('Keys') + 1)).toEqual(['  Enter  send it']);
+    const inspection = lines.indexOf('Inspecting a tool request');
+    expect(lines.slice(lines.indexOf('Keys') + 1, inspection - 1)).toEqual(['  Enter  send it']);
+    expect(lines.slice(inspection).join(' ')).toContain(
+      'b         Return to the card outside search.',
+    );
+    expect(lines.slice(inspection).join(' ')).toContain('Esc       Close search first');
   });
 
   it('is a report of one step, read-only: its only control is [c] copy, and no Enter', () => {
@@ -305,9 +310,8 @@ describe('the layout of the two columns', () => {
       { keys: 'Enter', verb: 'send it' },
       { keys: 'Shift+Tab', verb: 'change the mode' },
     ]);
-    expect(lines.slice(lines.indexOf('Keys') + 1)).toEqual([
-      '  Enter      send it',
-      '  Shift+Tab  change the mode',
-    ]);
+    expect(
+      lines.slice(lines.indexOf('Keys') + 1, lines.indexOf('Inspecting a tool request') - 1),
+    ).toEqual(['  Enter      send it', '  Shift+Tab  change the mode']);
   });
 });

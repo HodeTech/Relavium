@@ -44,6 +44,8 @@ const enter: Key = { ...none, return: true };
 const backspace: Key = { ...none, backspace: true };
 const ch = (code: number): string => String.fromCharCode(code);
 const REFUSED = 'Input contains unsupported control characters';
+const MASKED_REFUSAL = 'Use one line without special spaces or controls.';
+const spaceNotice = (code: number) => 'Unsupported space U+' + hex(code) + '. Use a regular space.';
 
 /** Every C1 control, U+0080 to U+009F. */
 const C1 = Array.from({ length: 0x20 }, (_, index) => 0x80 + index);
@@ -109,7 +111,10 @@ describe('a value the field could not show as it is, is refused whole', () => {
       const f = open(kind);
       expect(f.ui.paste(PROBE_D)).toBe(true);
       const snapshot = f.ui.getSnapshot();
-      expect(snapshot.error.startsWith(REFUSED), snapshot.error).toBe(true);
+      expect(
+        snapshot.error.startsWith(kind === 'password' ? MASKED_REFUSAL : REFUSED),
+        snapshot.error,
+      ).toBe(true);
       expect(snapshot.display, 'nothing of the refused paste is in the field').toBe('');
       expect(snapshot.error, 'the refusal names no character of the paste').not.toMatch(/2J|bc/u);
       f.ui.input('', enter);
@@ -140,7 +145,7 @@ describe('a value the field could not show as it is, is refused whole', () => {
           f.ui.input('x', none);
           deliver(f);
           expect(
-            f.ui.getSnapshot().error.startsWith(REFUSED),
+            f.ui.getSnapshot().error.startsWith(kind === 'password' ? MASKED_REFUSAL : REFUSED),
             `${kind} U+${code.toString(16)}`,
           ).toBe(true);
           expect(f.ui.getSnapshot().display, 'only the key typed before it').toBe(
@@ -168,7 +173,15 @@ describe('a value the field could not show as it is, is refused whole', () => {
           f.ui.input('x', none);
           deliver(f);
           expect(
-            f.ui.getSnapshot().error.startsWith(REFUSED),
+            f.ui
+              .getSnapshot()
+              .error.startsWith(
+                kind === 'password'
+                  ? MASKED_REFUSAL
+                  : /\p{Zs}/u.test(char)
+                    ? spaceNotice(code)
+                    : REFUSED,
+              ),
             `${kind} U+${code.toString(16)}`,
           ).toBe(true);
           expect(f.ui.getSnapshot().display, 'only the key typed before it').toBe(
@@ -351,7 +364,9 @@ workflow:
     channel.ui.shown(channel.ui.getSnapshot());
     clock += 1_000;
     channel.ui.paste(value);
-    const refused = channel.ui.getSnapshot().error.startsWith(REFUSED);
+    const refused =
+      channel.ui.getSnapshot().error.startsWith(REFUSED) ||
+      channel.ui.getSnapshot().error.startsWith('Unsupported space U+');
     let question = '';
     if (!refused) {
       channel.ui.input('', enter);

@@ -2414,7 +2414,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       );
       return false;
     }
-    if (run === undefined) {
+    if (run === undefined || run.runId !== runId) {
       notParked(
         runId,
         `Not parked in this directory any more: run ${sanitizeInline(runId)}.`,
@@ -2476,6 +2476,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       workflow: workflowOfRow(state.parkedRuns, run.runId),
       gates,
       resume: answerGate,
+      ...(deps.epochNow ? { wallClock: deps.epochNow } : {}),
+      reread: () => {
+        if (exiting || state.screen?.kind !== 'gate-card' || state.screen.runId !== runId)
+          return undefined;
+        const current = port.read(runId);
+        if (!current) return [];
+        if (
+          current.runId !== runId ||
+          current.degraded ||
+          current.dispatchHold ||
+          ((current.pendingMediaJobNodeIds?.length ?? 0) > 0 &&
+            deps.hostedRuns?.canReadParkedMedia?.(runId) !== true)
+        )
+          return undefined;
+        return cardGatesOf(current);
+      },
       ...(deps.now === undefined ? {} : { now: deps.now }),
       ...(port.guard === undefined ? {} : { guard: port.guard }),
       history: chordHistory,

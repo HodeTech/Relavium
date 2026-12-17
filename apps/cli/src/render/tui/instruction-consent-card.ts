@@ -9,7 +9,7 @@ import type { InstructionRiskReason } from '../../instructions/risk.js';
 import { formatLineChanges } from '../notation.js';
 import { redactSourceExcerpt } from '../sanitize.js';
 import type { ChatKey } from './chat-input.js';
-import { exitKey, renderedLegendRows, type LegendRender, waitMark } from './legend.js';
+import { exitKey, legendItems, renderedLegendRows, type LegendRender, waitMark } from './legend.js';
 import { scrubConsentText } from './run-card-model.js';
 import {
   initialToolReview,
@@ -34,7 +34,18 @@ export interface InstructionCardState {
   readonly textKind?: 'full' | 'changes';
 }
 
+const LAYERS: Record<InstructionSource['layer'], string> = {
+  project: 'Project',
+  local: 'Local override',
+  extra: 'Explicit file',
+  rules: 'Project rules',
+  global: 'Global',
+  skill: 'Skill',
+  rule: 'Rule',
+  nested: 'Nested',
+};
 interface InstructionCardQuestion {
+  readonly origin: string;
   readonly name: string;
   readonly link: string | undefined;
   readonly size: number;
@@ -183,13 +194,19 @@ function disclosures(question: InstructionCardQuestion, width: number): readonly
     tokensRead === undefined || tokensRead >= tokens
       ? ''
       : ` · ${COUNT.format(tokensRead)} at current limit`;
-  const lines = [`File ${question.name}`, estimate + read];
+  const lines = [
+    `File ${question.name}`,
+    question.origin,
+    ...question.findings,
+    estimate + read,
+    'Approval log · ~/.relavium/instruction-consent.ndjson',
+    'A risky change can require approval again. Withdraw in /context with [t].',
+  ];
   lines.push(...(question.detailLines ?? []));
   if (read !== '') lines.push('The model used for a request can change the estimate.');
   if (question.link !== undefined) lines.push(`Resolves to ${question.link}`);
   if (question.reasons.length > 0) lines.push(`Why it asks: ${question.reasons.join(', ')}`);
   for (const target of question.targets) lines.push(`New address: ${target}`);
-  lines.push(...question.findings);
   if (question.changes !== undefined) lines.push(`Since approval: ${question.changes}`);
   return lines.flatMap((line) => wrapWords(line, width));
 }
@@ -280,6 +297,10 @@ export function prepareInstructionCard(request: InstructionConsentRequest): Inst
           ),
         ];
         return {
+          origin:
+            source.includedFrom === undefined
+              ? LAYERS[source.layer]
+              : 'Included text · ' + LAYERS[source.layer],
           name,
           link:
             source.linkTarget === undefined ? undefined : instructionDisplayPath(source.linkTarget),
@@ -434,27 +455,34 @@ export function projectInstructionCard(
   const required: string[] = [];
   const only = questions.length === 1 ? questions[0] : undefined;
   const previouslyApproved = only?.previouslyApproved === true;
-  const title =
-    only === undefined
+  const title = questions.some((question) => question.origin !== 'Project')
+    ? 'Read these instructions?'
+    : only === undefined
       ? `Read ${COUNT.format(questions.length)} instruction files from this project?`
       : previouslyApproved
         ? only.approvedAt === undefined
           ? 'Read this instruction file again?'
-          : `${clip(only.name, Math.max(16, width - 16))} changed since you approved it on ${only.approvedAt.slice(0, 10)}. Read it again?`
+          : `File changed since approval on ${only.approvedAt.slice(0, 10)}. Read it again?`
         : 'Read this instruction file from this project?';
   const rows = [
     ...wrapWords(title, width),
     'Files give advice to this chat. They grant no permissions.',
     ...(previouslyApproved
       ? ['Approving replaces the approved text and resets the change count.']
-      : [
-          'Approving saves a fingerprint of each file here.',
-          'A later change asks again only when it looks risky.',
-        ]),
+      : []),
+    card.request.ledgerUnreadable
+      ? 'Local approval history unavailable. You may be asked again.'
+      : 'Approving saves a fingerprint locally. Risky changes can prompt again.',
+    'Withdraw later · /context then [t]',
   ];
-  if (card.request.ledgerUnreadable) rows.push('Saved approvals could not be read.');
-  // Reserve two legend rows and one overflow row. Link targets of visible sources take their own row.
-  const summaryLimit = Math.min(rows.length + 4, Math.max(2, size.rows - 5));
+  // Reserve the legend, omitted count and mandatory review instruction even
+  // when every source needs disclosure. The detail pages preserve full names.
+  const hidden = questions.some((question) => question.hidden);
+  const summaryLimit = Math.min(
+    rows.length + 4,
+    MAX_SHEET_ROWS - 4 - Number(hidden),
+    size.rows - 5,
+  );
   let omitted = 0;
   const groups = new Map<string, number[]>();
   for (const [index, question] of questions.entries()) {
@@ -463,7 +491,6 @@ export function projectInstructionCard(
     group.push(index);
     groups.set(question.catalogGroup, group);
   }
-  const hidden = questions.some((question) => question.hidden);
   for (const [index, question] of questions.entries()) {
     const { name, size, tokens, tokensRead, changes, reasons } = question;
     const group =
@@ -498,7 +525,7 @@ export function projectInstructionCard(
           : question.onDemand === 'scoped'
             ? 'on a match'
             : estimate + read;
-    const summary = `${name} · ${instructionSize(size)} · ${delivery}${question.shadowsGlobal === true ? ' · shadows yours' : ''}`;
+    const summary = `${question.origin} · ${name} · ${instructionSize(size)} · ${delivery}${question.shadowsGlobal === true ? ' · shadows yours' : ''}`;
     const link = question.link === undefined ? undefined : `  Resolves to ${question.link}`;
     const needsRows = link === undefined ? 1 : 2;
     const shown = rows.length + needsRows <= summaryLimit;
@@ -518,39 +545,56 @@ export function projectInstructionCard(
     }
   }
   if (omitted !== 0) rows.push(`${COUNT.format(omitted)} more in the preview`);
-  if (previouslyApproved && only.reasons.length > 0 && rows.length < MAX_SHEET_ROWS - 3)
+  if (
+    previouslyApproved &&
+    only.reasons.length > 0 &&
+    rows.length < MAX_SHEET_ROWS - 3 - Number(hidden) &&
+    displayWidth(only.reasons.join(', ')) + 16 <= width
+  )
     rows.push(clip(`It asks because: ${only.reasons.join(', ')}`, width));
   if (hidden) rows.push('Hidden characters are listed in the preview.');
   const pending = required.some((item) => !card.inspected.has(item));
-  if (pending && rows.length < MAX_SHEET_ROWS - 3)
-    rows.push('Review the listed details before approving.');
-  const keys = instructionKeys(
-    [
-      ...(pending
-        ? []
-        : [
-            {
-              keys: 'Ctrl+Y',
-              role: 'ok' as const,
-              verb: hidden
-                ? 'Approve anyway'
-                : previouslyApproved
-                  ? 'Approve the new text'
-                  : 'Approve',
-              ...waitMark(locked),
-            },
-          ]),
-      { keys: 'Ctrl+N', role: 'danger', verb: 'Skip this session' },
-      {
-        keys: 'v',
-        verb: pending ? 'review details' : hasChanges ? 'read the changes' : 'read the text',
-      },
-    ],
-    exitKey.decide('skips this session'),
-    width,
-    displayWidth,
+  if (pending) rows.push('Review details before approving.');
+  // A stable negative row keeps Skip and the consequence of Escape together,
+  // regardless of the label or wait marker on the affirmative.
+  const keyRows: LegendRender[] = [];
+  if (!pending)
+    keyRows.push(
+      legendItems([
+        {
+          keys: 'Ctrl+Y',
+          role: 'ok',
+          verb: hidden
+            ? 'Approve anyway'
+            : previouslyApproved
+              ? 'Approve changed text'
+              : 'Approve this text',
+          ...waitMark(locked),
+        },
+      ]),
+    );
+  keyRows.push(
+    ...renderedLegendRows(
+      [
+        { keys: 'Ctrl+N', role: 'danger', verb: 'Skip this chat' },
+        {
+          keys: 'v',
+          verb: pending ? 'review details' : hasChanges ? 'read the changes' : 'read the text',
+        },
+      ],
+      exitKey.decide('skips this chat'),
+      width,
+      displayWidth,
+    ),
   );
-  return { rows, required, disclosed: undefined, lastPage: 0, ...keys };
+  return {
+    rows,
+    required,
+    disclosed: undefined,
+    lastPage: 0,
+    keyRows,
+    keys: keyRows.map((row) => row.text),
+  };
 }
 
 export type InstructionKeyResult =

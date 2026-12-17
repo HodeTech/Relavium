@@ -1,3 +1,4 @@
+import type { SkillPopupRow, SkillWithdrawal } from './skills-port.js';
 import type { InstructionSession } from '../chat/instruction-session.js';
 import type { InstructionSource, InstructionSubject } from '../instructions/discover.js';
 import { savedInstructionConsent } from '../instructions/ledger.js';
@@ -10,6 +11,48 @@ import {
   type InstructionSnapshot,
 } from '../instructions/loader.js';
 import { activeKey, activeSource, sameActiveVersion } from '../skills/active.js';
+
+// Resolve only the visible detail. Rendering a catalog must never scan the
+// ledger for each row. Revalidate the selected version and the approval IDs
+// under the same writer used by /context before appending any withdrawal.
+export function skillWithdrawal(
+  session: InstructionSession | undefined,
+  entry: SkillPopupRow,
+  publish?: () => void,
+): SkillWithdrawal | undefined {
+  if (
+    !session ||
+    session.option.mode !== 'interactive' ||
+    'builtin' in entry ||
+    (!('manifest' in entry) && !('file' in entry))
+  )
+    return;
+  const source = activeSource(entry);
+  const ledger = session.loader.readConsent();
+  if (ledger.kind !== 'ready') return;
+  const ids = savedInstructionConsent(ledger, source)?.withdrawableIds ?? [];
+  if (!ids.length && !session.loader.withdrawalPending(source)) return;
+  return {
+    source,
+    withdraw: () => {
+      const inventory = session.loader.current()?.skills;
+      const current = [...(inventory?.skills ?? []), ...(inventory?.rules ?? [])].find(
+        (item) => item.path === source.path && ('manifest' in item || 'file' in item),
+      );
+      if (!current || (!('manifest' in current) && !('file' in current))) return false;
+      const observed = activeSource(current);
+      if (
+        observed.layer !== source.layer ||
+        observed.ledgerPath !== source.ledgerPath ||
+        !sameActiveVersion(source, observed)
+      )
+        return false;
+      const confirmed = session.withdraw(source, ids);
+      if (confirmed) publish?.();
+      return confirmed;
+    },
+  };
+}
 
 export const MEMORY_OFF_CONTEXT = 'Memory is off for this chat. No workspace context is sent.';
 

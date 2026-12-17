@@ -36,6 +36,7 @@ import {
 } from '../render/tui/legend.js';
 import { nativeLeave, type NativePromptSnapshot } from '../render/tui/native-prompt-channel.js';
 import { sanitizeInline } from '../render/sanitize.js';
+import { fieldLine } from '../render/tui/field-line.js';
 import { glyph } from '../render/tui/glyphs.js';
 import { clipLine, titleRule, type SheetLine } from '../render/tui/sheet-frame.js';
 import { displayWidth, fitColumns } from '../render/tui/viewport.js';
@@ -383,11 +384,7 @@ function fieldLayout(
   const width = geometry.innerWidth;
   const above = aboveRows(snapshot, width);
   const layout = whole(
-    [
-      ...above,
-      { kind: 'row', text: fieldRow('> ', snapshot.display, width) },
-      ...errorRows(snapshot, width),
-    ],
+    [...above, fieldLine(snapshot, width), ...errorRows(snapshot, width)],
     geometry,
   );
   return snapshot.kind === 'password' && layout.fits

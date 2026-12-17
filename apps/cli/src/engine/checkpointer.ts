@@ -1,5 +1,15 @@
 import { createCheckpointReconstructor, type Checkpointer } from '@relavium/core';
 import type { RunHistoryStore } from '@relavium/db';
+import type { HumanGatePausedEvent } from '@relavium/shared';
+import { CliError } from '../process/errors.js';
+
+/** Identity shown by an interactive host. The answer itself is deliberately absent. */
+export type ReviewedGate = Readonly<
+  Pick<
+    HumanGatePausedEvent,
+    'runId' | 'gateId' | 'nodeId' | 'gateType' | 'message' | 'expiresAt' | 'timeoutAction'
+  >
+>;
 
 /**
  * A {@link Checkpointer} that rebuilds a run's `CheckpointState` from the durable event log (2.H) — the read
@@ -10,7 +20,10 @@ import type { RunHistoryStore } from '@relavium/db';
  * `relavium gate` in a fresh process sees the state a prior `relavium run` left behind). Returns `undefined`
  * for a run with no persisted `run:started` (unknown / never-persisted), exactly as the port specifies.
  */
-export function createHistoryCheckpointer(store: RunHistoryStore): Checkpointer {
+export function createHistoryCheckpointer(
+  store: RunHistoryStore,
+  reviewed?: ReviewedGate,
+): Checkpointer {
   return {
     // `async`, so the strict read's refusal arrives as a REJECTION. The port types `load` as returning a
     // Promise, and `visitRunEventsForReplay` throws synchronously — an `async` function can only ever reject,
@@ -27,8 +40,38 @@ export function createHistoryCheckpointer(store: RunHistoryStore): Checkpointer 
       // the lost STATE unaddressed, which is the more dangerous half. Refusing covers both, so folding the
       // skipped `seq` values back in is now unreachable: the strict read never returns with any.
       const fold = createCheckpointReconstructor();
-      store.visitRunEventsForReplay(runId, fold.apply);
-      return await Promise.resolve(fold.finish());
+      // Repeat the comparison in each strict fold, including the load
+      // under the engine lease. A resolved gate keeps the ordinary settled result.
+      let matches = false;
+      store.visitRunEventsForReplay(
+        runId,
+        reviewed === undefined
+          ? fold.apply
+          : (event) => {
+              if (event.type === 'human_gate:paused' && event.gateId === reviewed.gateId) {
+                matches =
+                  event.runId === reviewed.runId &&
+                  event.runId === runId &&
+                  event.nodeId === reviewed.nodeId &&
+                  event.gateType === reviewed.gateType &&
+                  event.message === reviewed.message &&
+                  event.expiresAt === reviewed.expiresAt &&
+                  event.timeoutAction === reviewed.timeoutAction;
+              }
+              fold.apply(event);
+            },
+      );
+      const state = fold.finish();
+      if (
+        reviewed &&
+        !matches &&
+        state?.pendingGates.some((gate) => gate.gateId === reviewed.gateId)
+      )
+        throw new CliError(
+          'invalid_invocation',
+          'The gate changed. Open it again and review the question.',
+        );
+      return await Promise.resolve(state);
     },
   };
 }

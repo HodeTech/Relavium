@@ -14,6 +14,9 @@ import { exitRow } from './legend-row.js';
 import { ASK_USER_BOUNDS } from '@relavium/core';
 
 import {
+  firstUnanswered,
+  opensOwnField,
+  ownTextOf,
   currentEntry,
   currentQuestion,
   hasReview,
@@ -59,6 +62,7 @@ export interface QuestionCardRow {
 }
 
 export interface QuestionCardView {
+  readonly reviewPages?: number;
   readonly rule: string;
   readonly body: readonly QuestionCardRow[];
   /** Always two rows: the answer keys, then the stop keys. */
@@ -68,7 +72,7 @@ export interface QuestionCardView {
 
 const RULE_LABEL = 'Question from the agent · not an approval';
 const OWN_PLACEHOLDER = 'Type your own answer…';
-const OWN_DESCRIPTION = 'Just start typing — it is sent to the model.';
+const OWN_DESCRIPTION = 'Type to edit. Answers are sent to the model when you submit.';
 /** `Esc` and `Ctrl+C` both stop the turn: the key that leaves says so, and what it does. */
 export const QUESTION_STOP: LegendExit = exitKey.decide('stops the turn', ['Esc', 'Ctrl+C']);
 /** With the own-answer field open `Esc` closes it first (ADR-0115 §3), so only `Ctrl+C` is the stop key there. */
@@ -301,43 +305,73 @@ function keyRows(
   state: QuestionCardState,
   columns: number,
   guideNote: boolean,
+  pages = 0,
 ): readonly [LegendRender, LegendRender] {
   const width = columns - 2;
   const several = hasReview(state);
   const skip: LegendItem = { keys: 'Ctrl+S', verb: 'skip all' };
   const questions: LegendItem = { keys: '←/→', verb: 'questions' };
+  const tab = { keys: 'Tab', verb: 'skip…' };
+  if (state.skipFocused)
+    return [
+      answerRow(
+        [
+          { keys: 'Enter', verb: 'skip all questions' },
+          { keys: 'Tab', verb: 'back' },
+        ],
+        [],
+        width,
+      ),
+      exitRow([FIELD_STOP_KEY], exitKey.close('Esc', 'back')),
+    ];
   let first: LegendRender;
   if (isReview(state)) {
-    first = answerRow([{ keys: 'Enter', verb: 'send answers' }, questions, skip], [], width);
-  } else if (state.field !== undefined) {
+    const missing = firstUnanswered(state);
+    const verb = missing === undefined ? 'send answers' : 'fix question ' + String(missing + 1);
+    const review = pages > 0 ? [{ keys: '↑/↓', verb: 'full text' }] : [];
     first = answerRow(
-      [{ keys: 'Enter', verb: 'save' }, { keys: '↑', verb: 'back to the list' }, skip],
-      [],
-      width,
-    );
-  } else if (currentQuestion(state).multiSelect) {
-    first = answerRow(
-      [
-        { keys: '↑/↓', verb: 'move' },
-        { keys: 'Space', verb: 'tick' },
-        { keys: 'Enter', verb: 'continue' },
-      ],
-      [...(several ? [{ item: questions, priority: 2 }] : []), { item: skip, priority: 1 }],
+      [{ keys: 'Enter', verb }, ...review, { keys: '←', verb: 'questions' }, tab],
+      [{ item: skip, priority: 1 }],
       width,
     );
   } else {
-    first = answerRow(
-      [
-        { keys: '↑/↓', verb: 'move' },
-        { keys: 'Enter', verb: 'choose' },
-      ],
-      [
-        { item: { text: 'type your own' }, priority: 3 },
-        ...(several ? [{ item: questions, priority: 2 }] : []),
-        { item: skip, priority: 1 },
-      ],
-      width,
-    );
+    const question = currentQuestion(state);
+    const entry = currentEntry(state);
+    const effect = several ? 'continue' : 'send';
+    if (state.field !== undefined) {
+      const verb = !ownTextOf(state.field.text)
+        ? entry.own === undefined
+          ? 'close empty field'
+          : 'clear text'
+        : question.multiSelect
+          ? 'save extra text'
+          : effect;
+      first = answerRow(
+        [{ keys: 'Enter', verb }, { keys: '↑', verb: 'back to the list' }, skip],
+        [],
+        width,
+      );
+    } else {
+      const own = entry.highlight === question.options.length;
+      const opens = opensOwnField(state);
+      const digits = '1–' + String(question.options.length);
+      const choice = question.multiSelect && !own ? [{ keys: 'Space', verb: 'tick' }] : [];
+      const select = opens ? 'edit text' : effect;
+      const pick = question.multiSelect
+        ? { keys: 'Enter', verb: !opens && !isAnswered(state, state.index) ? 'pick first' : select }
+        : { keys: own ? 'Enter' : ['Enter', digits], verb: select };
+      const essentials: LegendItem[] = [{ keys: '↑/↓', verb: 'move' }, ...choice, pick];
+      if (own && !question.multiSelect) essentials.push({ keys: digits, verb: effect });
+      essentials.push(several ? questions : tab);
+      first = answerRow(
+        essentials,
+        [
+          { item: skip, priority: 2 },
+          { item: { text: 'type your own' }, priority: 1 },
+        ],
+        width,
+      );
+    }
   }
   return [first, stopRow(state, guideNote, width)];
 }
@@ -415,7 +449,10 @@ function answerRows(lines: readonly string[], allowed: number, width: number): s
  * a long one takes what the short ones left), and where even that is not enough the answer says how much it hides. The title and
  * the closing hint (when there is one) are one row each; the keys are the first key row's, never repeated in the body.
  */
-function projectReview(state: QuestionCardState, width: number): readonly QuestionCardRow[] {
+function projectReview(
+  state: QuestionCardState,
+  width: number,
+): { body: readonly QuestionCardRow[]; reviewPages: number } {
   const rest = Math.max(1, width - REVIEW_INDENT.length);
   const answers = state.request.questions.map((question, index) => {
     const answered = isAnswered(state, index);
@@ -429,6 +466,55 @@ function projectReview(state: QuestionCardState, width: number): readonly Questi
     answers.map((answer) => answer.lines.length),
     REVIEW_ANSWER_ROWS - (state.hint === undefined ? 0 : 1),
   );
+  // A bounded overview keeps every question visible together. When that
+  // would shorten or rewrite an answer, offer its full text as well.
+  const shortened = answers.some((answer, i) => answer.lines.length > (allowed[i] ?? 1));
+  const rewritten = state.request.questions.some((question, index) =>
+    state.entries[index]?.ticked.some(
+      (i) => question.options[i]?.label !== drawnLabels(question, width)[i],
+    ),
+  );
+  let reviewPages = 0;
+  if (shortened || rewritten) {
+    const content: QuestionCardRow[] = [];
+    const exact = (text: string) =>
+      blankHostMarks(screenText(text)) === text ? text : escapeScreenText(text, isHostMark);
+    for (const [i, q] of state.request.questions.entries()) {
+      const entry = state.entries[i];
+      const selected = [...(entry?.ticked ?? [])]
+        .sort((a, b) => a - b)
+        .flatMap((k) => {
+          const label = q.options[k]?.label;
+          return label === undefined ? [] : [String(k + 1) + '. ' + exact(label)];
+        });
+      if (entry?.own !== undefined) selected.push('“' + exact(entry.own) + '”');
+      const values = selected.length ? selected : ['not answered yet'];
+      for (const [index, value] of values.entries()) {
+        const line = (index === 0 ? String(i + 1) + ' ' + exact(q.header) + ' → ' : '') + value;
+        for (const row of hardWrap(line, width - displayWidth(GUTTER)))
+          content.push({ text: GUTTER + row, tone: selected.length ? 'chosen' : 'pending' });
+      }
+    }
+    reviewPages = Math.ceil(content.length / REVIEW_ANSWER_ROWS);
+    const page = Math.min(state.reviewPage ?? 0, reviewPages);
+    if (page > 0) {
+      const from = (page - 1) * REVIEW_ANSWER_ROWS;
+      return {
+        reviewPages,
+        body: [
+          {
+            text: headerRow(
+              state,
+              'Full answers ' + String(page) + '/' + String(reviewPages),
+              width,
+            ),
+            tone: 'header',
+          },
+          ...content.slice(from, from + REVIEW_ANSWER_ROWS),
+        ],
+      };
+    }
+  }
   const rows: QuestionCardRow[] = [
     // The same title line as the question pages (ADR-0147 §1): behind the gutter, the strip flush right.
     { text: headerRow(state, 'Review your answers', width), tone: 'header' },
@@ -441,7 +527,7 @@ function projectReview(state: QuestionCardState, width: number): readonly Questi
   // The keys of this tab are the first key row's (`Enter send answers · ←/→ questions · [Ctrl+S] skip all`): a second row that said them
   // again in other words (`send them`, `[1-2] change one`) is not drawn. The one thing this row can still say is a hint.
   if (state.hint !== undefined) rows.push({ text: head(state.hint, width), tone: 'hint' });
-  return rows;
+  return { body: rows, reviewPages };
 }
 
 /**
@@ -466,10 +552,10 @@ export function projectQuestionCard(
 ): QuestionCardView {
   const width = Math.max(1, columns - 2);
   const gutterWidth = displayWidth(GUTTER);
-  const rows = keyRows(state, columns, options.guideNote === true);
+  const review = isReview(state) ? projectReview(state, width) : undefined;
+  const rows = keyRows(state, columns, options.guideNote === true, review?.reviewPages);
   const keys = [head(rows[0].text, width), head(rows[1].text, width)] as const;
-  if (isReview(state))
-    return { rule: questionRule(columns), body: projectReview(state, width), keys, keyRows: rows };
+  if (review) return { rule: questionRule(columns), ...review, keys, keyRows: rows };
   const question = currentQuestion(state);
   const entry = currentEntry(state);
   const body: QuestionCardRow[] = [

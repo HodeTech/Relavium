@@ -1,3 +1,4 @@
+import { PromptEditor } from './prompt-view.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, type DOMElement } from 'ink';
 import { Text } from './text.js';
@@ -60,6 +61,7 @@ function rowProps(
       return colorProps(color, 'cyan');
     case 'note':
       return projection.state === 'not-answered' ? colorProps(color, 'red') : {};
+    case 'field':
     case 'fact':
     case 'keys':
       return {};
@@ -106,7 +108,15 @@ export function RunCardView(props: Readonly<RunCardViewProps>): ReactElement {
         </Text>
       )}
       {projection.rows.map((row, index) =>
-        row.legend ? (
+        row.role === 'field' && props.snapshot.field ? (
+          <PromptEditor
+            key="value"
+            editor={props.snapshot.field.editor}
+            color={color}
+            maxRows={3}
+            columns={props.columns - 2}
+          />
+        ) : row.legend ? (
           <DecisionLegend key={index} row={row.legend} color={color} />
         ) : (
           <EmphText

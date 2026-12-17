@@ -257,7 +257,15 @@ export class InstructionLoader {
   private readonly home: string;
   private readonly now: () => number;
 
-  constructor(cwd: string, home: string, now: () => number, retained?: InstructionLoader) {
+  private readonly additionalNotice: ((fact: InstructionNoticeFact) => void) | undefined;
+  constructor(
+    cwd: string,
+    home: string,
+    now: () => number,
+    retained?: InstructionLoader,
+    additionalNotice?: (fact: InstructionNoticeFact) => void,
+  ) {
+    this.additionalNotice = additionalNotice;
     this.cwd = cwd;
     this.home = home;
     this.now = now;
@@ -325,6 +333,7 @@ export class InstructionLoader {
       for (const { source } of questions) deferred.push(source);
       return allowed;
     }
+    if (ledger.kind === 'unavailable') this.additionalNotice?.({ kind: 'unreadable' });
     const choice = await option.confirm(
       { questions, purpose: 'load', ledgerUnreadable: ledger.kind === 'unavailable' },
       signal,
@@ -332,7 +341,9 @@ export class InstructionLoader {
     signal.throwIfAborted();
     if (choice === 'approve') {
       const approved = questions.map(({ source }) => source);
-      this.ledger.approve(approved, 'sheet');
+      const recorded = this.ledger.approve(approved, 'sheet');
+      if (recorded !== 'saved')
+        this.additionalNotice?.({ kind: recorded === 'full' ? 'full' : 'unavailable' });
       for (const source of approved) allowed.add(source);
     } else for (const { source } of questions) skipForProcess(source);
     return allowed;
@@ -1157,7 +1168,12 @@ export class InstructionLoader {
     );
   }
 
-  withdraw(source: InstructionSubject, option: InstructionsOption, active = false): boolean {
+  withdraw(
+    source: InstructionSubject,
+    option: InstructionsOption,
+    active = false,
+    reviewed?: readonly string[],
+  ): boolean {
     const snapshot = this.snapshot;
     if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
       return false;
@@ -1179,7 +1195,7 @@ export class InstructionLoader {
       !snapshot.entries.some((entry) => entry.source.kind === 'source' && matches(entry.source))
     )
       return false;
-    const confirmed = this.ledger.withdraw(sourceConsentKey(source)) === 'withdrawn';
+    const confirmed = this.ledger.withdraw(sourceConsentKey(source), reviewed) === 'withdrawn';
     const ledger = this.ledger.read();
     const key = instructionLedgerKey(sourceConsentKey(source));
     if (!confirmed) {

@@ -1293,7 +1293,7 @@ describe('a launch started from the /workflows popup (MVP-11 unit 8, OD-24 D1)',
       'a later field steps back to the one before it',
     ).toBeUndefined();
     k.esc();
-    await shows(r, 'text', 'Input 1 of 2: n');
+    expect((await shows(r, 'text', 'Input 1 of 2: n')).display).toBe('4');
     k.ctrlC();
     expect(await opened).toBe(LAUNCH_CANCELLED);
     expect(r.startCalls).toHaveLength(0);
@@ -1824,6 +1824,59 @@ describe('a masked value stays out of everything', () => {
     expect(await request?.secrets?.(['token'])).toEqual({});
   });
 
+  it('reopens editable ordinary inputs and rebuilds the preview when an optional answer is cleared', async () => {
+    writeWorkflow('edit.relavium.yaml', OPTIONAL_SECRET.replace('type: secret', 'type: string'));
+    const r = rig();
+    const k = keys(r);
+    const opened = r.launch.open();
+    await shows(r, 'select', 'Run which workflow?');
+    k.enter();
+    await shows(r, 'text', 'Input 1 of 2: n');
+    k.type('5');
+    k.enter();
+    await shows(r, 'text', 'Input 2 of 2: token');
+    k.type('ok');
+    k.enter();
+    await shows(r, 'chord', 'token=ok');
+    k.esc();
+    expect((await shows(r, 'text', 'Input 2 of 2: token')).display).toBe('ok');
+    k.backspace();
+    k.backspace();
+    k.enter();
+    const preview = await shows(r, 'chord', 'n=5');
+    expect(preview.message).not.toContain('token=ok');
+    k.esc();
+    expect((await shows(r, 'text', 'Input 2 of 2: token')).display).toBe('');
+    k.esc();
+    expect((await shows(r, 'text', 'Input 1 of 2: n')).display).toBe('5');
+    k.type('0');
+    k.enter();
+    await shows(r, 'text', 'Input 2 of 2: token');
+    k.enter();
+    await shows(r, 'chord', 'n=50');
+    k.ctrlC();
+    await opened;
+    expect(r.startCalls).toHaveLength(0);
+  });
+
+  it('revalidates the source before returning an earlier input', async () => {
+    writeWorkflow('edit.relavium.yaml', SECRET_RUN);
+    const r = rig();
+    const k = keys(r);
+    const opened = r.launch.open();
+    await shows(r, 'select', 'Run which workflow?');
+    k.enter();
+    await shows(r, 'text', 'Input 1 of 2: n');
+    k.type('4');
+    k.enter();
+    await shows(r, 'password', 'Input 2 of 2: token');
+    writeWorkflow('edit.relavium.yaml', SECRET_RUN + '\n# updated');
+    k.esc();
+    expect((await lastStep(r)).message).toContain('changed');
+    await opened;
+    expect(r.startCalls).toHaveLength(0);
+  });
+
   it('Esc at the confirmation steps back to the secret and drops what was typed; the next value is the one the run gets', async () => {
     writeWorkflow('secret.relavium.yaml', OPTIONAL_SECRET);
     // A scripted host: the real one would empty the hold on its own take, and this case reads what the port hands over.
@@ -1858,6 +1911,7 @@ describe('a masked value stays out of everything', () => {
     k.esc(); // back to the secret field
     const again = await shows(base, 'password', 'Input 2 of 2: token');
     expect(again.display, 'the field is asked again from nothing').toBe('');
+    expect(again.message).toContain('Retype secret');
     k.enter(); // empty: an optional secret is omitted
     await shows(base, 'chord', 'Run host-optional-secret with n=5, token=(none)?');
     k.ctrlY();

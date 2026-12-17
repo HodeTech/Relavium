@@ -134,6 +134,8 @@ export interface ChordGuard {
     painted: boolean,
     strict?: boolean,
   ) => ChordAnswer | undefined;
+  /** End of the current typing, quiet and measured-frame waits. For editable cards only. */
+  readonly inputReadyAt: () => number;
   /**
    * Until when, on this guard's clock, an affirmative chord judged on `evidence` (default: the history as the next key's stamp would carry it)
    * is refused by the LOCKOUT, the layer {@link decide} restarts with every refused press inside it: `lockoutMs` after `evidence.lastResolvedAt`,
@@ -270,6 +272,12 @@ export function createChordGuard(options: {
         history.lastResolvedAt = stamp.now;
       return undefined;
     },
+    inputReadyAt: () =>
+      Math.max(
+        history.lastForeignKeyAt + numbers.typeaheadMs,
+        history.previousKeyAt + numbers.quietMs,
+        (shownAt ?? Number.NEGATIVE_INFINITY) + numbers.settleMs,
+      ),
     lockedUntil: (evidence = { lastResolvedAt: history.lastResolvedAt }) =>
       numbers.lockoutMs > 0
         ? evidence.lastResolvedAt + numbers.lockoutMs

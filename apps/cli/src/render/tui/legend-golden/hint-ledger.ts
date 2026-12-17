@@ -13,8 +13,8 @@ export const HINT_LITERAL_FILES: Readonly<Record<string, number>> = {
   'render/tui/tab-host-history.ts': 1,
   // `Any other key cancels`: a sentence that says what every key but the listed ones does. It names no key to bracket, so it stays prose
   // beside the legend (ADR-0145 §3: free text between the keys); the handler is the one `any other key` branch of the card it sits on.
-  'render/tui/tool-review-card.ts': 2,
-  'render/tui/tool-review-screen.ts': 2,
+  'render/tui/tool-review-card.ts': 1,
+  'render/tui/tool-review-screen.ts': 1,
   // The compact newline key label the legend builder receives, not a sentence of its own.
   'render/tui/chat-ink.tsx': 1,
   'render/tui/discard-review-view.tsx': 1,

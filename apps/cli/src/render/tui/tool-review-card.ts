@@ -406,10 +406,9 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
  */
 export const CARD_TYPEAHEAD_NOTE =
   'Keys were typed just before this answer — wait a moment, then press again.';
-export const CARD_LOCKOUT_NOTE =
-  'This card opened right after your last answer — wait, then press again.';
+export const CARD_LOCKOUT_NOTE = 'Wait for the keys to unlock, then press again.';
 /** An Enter that came before the question could be read, or after it had lapsed: the question is gone and nothing was granted. */
-export const CARD_ENTER_NOTE = `Too early or too late for ${keyToken('Enter')} — nothing was allowed. Press the key again.`;
+export const CARD_ENTER_NOTE = `Nothing allowed. Press ${keyToken('Ctrl+G')} again, then wait before ${keyToken('Enter')}.`;
 
 /** How a tool's `[Ctrl+G]` scope reads: what "always" would cover, in the person's words. */
 export function cardScopePhrase(toolId: string): string {
@@ -452,15 +451,14 @@ function commandRowsOfferNote(offers: CommandCardFacts['offers']): string {
 /** What the key that stops a turn does, said the same on every card that has one. */
 const STOPS_THE_TURN = 'stops the turn';
 
-/** The question a command's wider grant asks, second row: what Enter does, what every other key does, and the stop key. */
-const COMMAND_CONFIRM_ITEMS: readonly LegendItem[] = [
+/** The question a wider grant asks, second row: what Enter does, what every other key does, and the stop key. */
+const CONFIRM_ITEMS: readonly LegendItem[] = [
   { keys: 'Enter', verb: 'confirm' },
-  { text: 'any other key cancels, allowing nothing' },
+  { text: 'any other key cancels' },
 ];
 
 /** The grants the card offers once the call has been inspected: Allow, and the grants beside it, each as the answer it is. */
 function allowItems(input: CardKeyInput): readonly LegendItem[] {
-  const command = input.command === true;
   const items: LegendItem[] = [
     {
       keys: 'Ctrl+Y',
@@ -471,12 +469,7 @@ function allowItems(input: CardKeyInput): readonly LegendItem[] {
   if (input.cacheable)
     items.push({
       keys: 'Ctrl+G',
-      verb:
-        input.kind === 'verify'
-          ? 'Allow this kind'
-          : command
-            ? 'Allow this session'
-            : `Allow all ${input.scope} this session`,
+      verb: 'Review access for this chat',
       role: 'ok',
     });
   return items;
@@ -515,12 +508,12 @@ function lockedAllowRow(command: boolean, network: boolean): LegendRender {
  * a row. The confirmation is ENTER, never a second `Ctrl+G`: the same key twice is what a held key produces.
  */
 export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, LegendRender] {
-  const stop = exitKey.decide(STOPS_THE_TURN);
+  const stop = exitKey.decide(STOPS_THE_TURN, ['Ctrl+C', 'Esc']);
   const enter = keyToken('Enter');
   if (input.confirmAlways === true && input.kind === 'verify')
     return [
       sentenceRow(`Press ${enter} to allow verify commands for this session`),
-      exitRow(COMMAND_CONFIRM_ITEMS, stop),
+      exitRow(CONFIRM_ITEMS, stop),
     ];
   if (input.confirmAlways === true)
     return [
@@ -529,10 +522,7 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
           ? `Press ${enter} to allow this exact command for this session`
           : `Press ${enter} to allow all ${input.scope} this session`,
       ),
-      exitRow(
-        input.command === true ? COMMAND_CONFIRM_ITEMS : [{ text: 'any other key cancels' }],
-        stop,
-      ),
+      exitRow(CONFIRM_ITEMS, stop),
     ];
   const command = input.command === true;
   const grants = input.inspected
@@ -546,7 +536,7 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
         { keys: 'Ctrl+R', verb: 'Deny + why' },
         { keys: 'v', verb: command || input.network === true ? 'view' : 'diff' },
       ],
-      exitKey.decide(STOPS_THE_TURN, ['Ctrl+C', 'Esc']),
+      stop,
     ),
   ];
 }

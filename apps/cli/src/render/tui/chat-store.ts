@@ -375,7 +375,10 @@ export interface ChatStoreController extends ChatStore {
   /** An Enter spent on the composer or picker cannot repeat into a question that opens next. */
   noteClaimedEnter: () => void;
   /** Bind whether the question card's exact frame has been acknowledged visible (the host component owns the measurement). */
-  bindQuestionVisibility: (visible: (() => boolean) | undefined) => void;
+  bindQuestionVisibility: (
+    visible: (() => boolean) | undefined,
+    reviewPages?: () => number,
+  ) => void;
   /**
    * The checkpoint hook the session is given on an interactive driver (ADR-0136 §2): publish the checkpoint card and RESOLVE with
    * the person's answer. Honors the abort signal: an abort while open REJECTS with an `AbortError`, and so does a sealed store. The
@@ -520,6 +523,7 @@ export function createChatStore(
       }
     | undefined;
   let questionVisible: (() => boolean) | undefined;
+  let questionReviewPages: (() => number) | undefined;
   let questionFrame: object | undefined;
   // When the current question frame was minted, on the MONOTONIC clock like every other guard: a wall clock stepped back would refuse every
   // choosing key for as long as it was stepped, one stepped forward would skip the settle (ADR-0147 §2; unit 8 fix wave, S-5).
@@ -1229,6 +1233,7 @@ export function createChatStore(
       invalidateQueueFrame();
       // A resize or a resume from suspend: the open question's frame must be measured and flushed again.
       if (question !== undefined) {
+        if (question.reviewPage) question = { ...question, reviewPage: 0 };
         mintQuestionFrame();
         flush();
       }
@@ -1371,6 +1376,7 @@ export function createChatStore(
           input,
           key,
           !heldEnter && !waiting && questionAcceptsKeys(),
+          questionReviewPages?.(),
         );
         // Everything the question card takes — the characters of an own answer, the Enter that submits it, a choosing key, a
         // key typed before its frame settled — is a person at the keyboard, and the governed call the model made right after
@@ -1395,7 +1401,12 @@ export function createChatStore(
           }
           case 'state':
             // The next question is a new frame the person has not seen: it needs its own acknowledgement and settle time.
-            if (action.state.index !== question.index) mintQuestionFrame();
+            if (
+              action.state.index !== question.index ||
+              action.state.skipFocused !== question.skipFocused ||
+              action.state.reviewPage !== question.reviewPage
+            )
+              mintQuestionFrame();
             question = action.state;
             flush();
             break;
@@ -2073,8 +2084,9 @@ export function createChatStore(
       }
       return true;
     },
-    bindQuestionVisibility: (visible) => {
+    bindQuestionVisibility: (visible, pages) => {
       questionVisible = visible;
+      questionReviewPages = pages;
     },
     requestCheckpoint: (info, signal) =>
       new Promise<ToolRoundLimitDecision>((resolve, reject) => {

@@ -46,7 +46,12 @@ describe('Home native prompt custody', () => {
       await waitFor(() => (h.lastFrame() ?? '').includes('Secret key'));
       h.stdin.write(bracketed('secret-value-4829'));
       await waitFor(() => channel.ui.getSnapshot().display !== '');
+      h.stdin.write('\x1bs');
+      await settleFrames();
+      expect(channel.ui.getSnapshot().kind).toBe('password');
       h.stdin.write('\x1bsecret-suffix');
+      await settleFrames();
+      expect(channel.ui.getSnapshot().kind).not.toBe('password');
       expect(await answer).toBe(NATIVE_PROMPT_CANCEL);
       await channel.flow.end();
       await settleFrames();

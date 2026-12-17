@@ -126,6 +126,47 @@ describe('requestQuestion (ADR-0132 §3, §4)', () => {
     });
   });
 
+  it('requires a freshly displayed choice to skip without flow control', async () => {
+    const store = newStore();
+    const pending = store.requestQuestion(REQUEST);
+    store.bindQuestionVisibility(() => true);
+    settle();
+    store.handleReviewInput('', { tab: true });
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().question?.skipFocused).toBe(true);
+    settle();
+    store.handleReviewInput('', { return: true });
+    expect(await pending).toEqual({ kind: 'skipped' });
+  });
+
+  it('reviews full pages without authorizing a held send after a resize', async () => {
+    const store = newStore();
+    const pending = store.requestQuestion({
+      questions: [...REQUEST.questions, ...REQUEST.questions],
+    });
+    store.bindQuestionVisibility(
+      () => true,
+      () => 3,
+    );
+    for (const digit of ['1', '2']) {
+      settle();
+      store.handleReviewInput(digit, {});
+    }
+    settle();
+    const overview = store.getSnapshot().questionFrame;
+    store.handleReviewInput('', { downArrow: true });
+    expect(store.getSnapshot().question?.reviewPage).toBe(1);
+    expect(store.getSnapshot().questionFrame).not.toBe(overview);
+    store.invalidateToolReview();
+    store.handleReviewInput('', { return: true });
+    expect(store.getSnapshot().question?.reviewPage).toBe(0);
+    settle();
+    store.handleReviewInput('', { return: true });
+    expect(await pending).toMatchObject({
+      answers: [{ selected: ['alpha.ts'] }, { selected: ['beta.ts'] }],
+    });
+  });
+
   it('resolves a skip as skipped and ends the wait', async () => {
     const store = newStore();
     const pending = store.requestQuestion(REQUEST);

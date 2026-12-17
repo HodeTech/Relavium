@@ -385,7 +385,7 @@ describe('the Home hint bar on a focused strip row', () => {
 
   it.each([
     ['approval', 'Enter open'],
-    ['input', 'Enter show how to answer'],
+    ['input', 'Enter open input gate'],
   ] as const)(
     'a parked %s row lists %s, and Enter on it opens the gate card the word names',
     (kind, cue) => {

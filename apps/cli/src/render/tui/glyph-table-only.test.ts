@@ -114,7 +114,7 @@ const ALLOWED: readonly Allowance[] = [
       'engine/providers.ts',
       'home/run-launch.ts',
       'popups/native-popup-body.ts',
-      'render/tui/native-prompt-channel.ts',
+      'render/tui/single-line-editor.ts',
     ],
     reason:
       'the mask of a secret: `••••` for a provider key, a secret field, or each character of a password',
@@ -289,8 +289,8 @@ describe('every symbol character of the application’s source is the table’s 
       'render/markdown/layout.ts ─',
       'render/markdown/parser.ts •',
       'render/scrollback.ts ─',
-      'render/tui/native-prompt-channel.ts •',
       'render/tui/run-view-model.ts ✎',
+      'render/tui/single-line-editor.ts •',
     ]);
   });
 

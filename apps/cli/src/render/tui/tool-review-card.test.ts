@@ -370,7 +370,7 @@ describe('cardKeyRows (ADR-0129 §5)', () => {
   it('names the scope of "always" and what Esc does, in exactly two rows', () => {
     const rows = cardKeyRows({ inspected: true, cacheable: true, scope: 'file writes' });
     expect(rows).toHaveLength(CARD_KEY_ROWS);
-    expect(rows[0]).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session');
+    expect(rows[0]).toBe('[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat');
     expect(rows[1]).toBe(
       '[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] diff · [Ctrl+C] / Esc stops the turn',
     );
@@ -430,7 +430,9 @@ describe('cardKeyRows while the session-wide grant waits for its confirmation (G
     });
     expect(rows).toHaveLength(CARD_KEY_ROWS);
     expect(rows[0]).toBe('Press Enter to allow all file writes this session');
-    expect(rows[1]).toBe('any other key cancels \u00b7 Esc stops the turn');
+    expect(rows[1]).toBe(
+      'Enter confirm \u00b7 any other key cancels \u00b7 [Ctrl+C] / Esc stops the turn',
+    );
     expect(rows.join('\n'), 'a second Ctrl+G is no longer the confirmation').not.toContain(
       'Ctrl+G',
     );
@@ -465,9 +467,7 @@ describe('cardKeyRows while the session-wide grant waits for its confirmation (G
       'Keys were typed just before this answer \u2014 wait a moment, then press again.',
     );
     expect(CARD_TYPEAHEAD_NOTE).not.toContain('while this card was open');
-    expect(CARD_LOCKOUT_NOTE).toBe(
-      'This card opened right after your last answer \u2014 wait, then press again.',
-    );
+    expect(CARD_LOCKOUT_NOTE).toBe('Wait for the keys to unlock, then press again.');
   });
 });
 
@@ -588,10 +588,10 @@ describe('the command card chrome (ADR-0118 §1)', () => {
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(40);
   });
 
-  it('words the grants for THIS exact command: allow once, and allow this session', () => {
+  it('offers one call or review of broader access on an eligible command', () => {
     const base = { inspected: true, cacheable: true, scope: 'run_command calls', command: true };
     expect(cardKeyRows(base)).toEqual([
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
       '[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] view · [Ctrl+C] / Esc stops the turn',
     ]);
     expect(cardKeyRows({ ...base, cacheable: false })[0]).toBe('[Ctrl+Y] Allow once');
@@ -608,7 +608,7 @@ describe('the command card chrome (ADR-0118 §1)', () => {
       }),
     ).toEqual([
       'Press Enter to allow this exact command for this session',
-      'Enter confirm · any other key cancels, allowing nothing · Esc stops the turn',
+      'Enter confirm · any other key cancels · [Ctrl+C] / Esc stops the turn',
     ]);
     expect(
       cardKeyRows({
@@ -621,7 +621,7 @@ describe('the command card chrome (ADR-0118 §1)', () => {
       }),
     ).toEqual([
       'Press Enter to allow verify commands for this session',
-      'Enter confirm · any other key cancels, allowing nothing · Esc stops the turn',
+      'Enter confirm · any other key cancels · [Ctrl+C] / Esc stops the turn',
     ]);
   });
 
@@ -638,7 +638,7 @@ describe('the command card chrome (ADR-0118 §1)', () => {
 
   it('keeps a non-command card exactly as it was: the tool’s own grant words, full diff', () => {
     expect(cardKeyRows({ inspected: true, cacheable: true, scope: 'file writes' })).toEqual([
-      '[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
       '[Ctrl+N] Deny · [Ctrl+R] Deny + why · [v] diff · [Ctrl+C] / Esc stops the turn',
     ]);
   });

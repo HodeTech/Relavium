@@ -1,3 +1,4 @@
+import { ignoredFieldChord } from './native-prompt-guards.js';
 import { DiscardReviewView } from './discard-review-view.js';
 import { decisionReadingKey, useDecisionScroll } from './decision-scroll.js';
 import { createMeasuredFrameAcknowledgement } from './measured-frame-acknowledgement.js';
@@ -1312,6 +1313,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       if (consumeMouseReport(input)) return;
       if (chatStore?.consumeHeldQueueInput(input, key) === true) return;
       if (nativeAcknowledgement?.inputVisible(input, key) !== true) {
+        if (ignoredFieldChord(props.nativePrompt.getSnapshot(), input, key)) {
+          props.nativePrompt.unseenInput(input, key);
+          return;
+        }
         if (
           key.escape ||
           key.meta ||
