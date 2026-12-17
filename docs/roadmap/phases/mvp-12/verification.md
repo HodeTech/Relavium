@@ -14,6 +14,7 @@ The planning checks below establish a starting point. No proposed feature has pa
 6. **Set the first implementation boundary.** Land one fixture for a dim decision key, one for draft or queue loss, one for scrolling during a card and one for an unanswered parked text gate. Add the paired write fixture from [4A](recovery.md). Change the affected owner and its regression together. Keep unrelated suites green. Rebaseline visible text only after key, focus, timing and authority assertions pass.
 7. **Baseline the support journey.** Recheck [the dated inventory and focused tests](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence) on the integrated revision. Compare a successful fallback, a failed child with a successful parent, a skipped and failed sweep, an unavailable store and an observable fatal failure. Record current behaviour without a recorder. Keep two projects and concurrent CLI invocations under the same disposable home.
 8. **Baseline the project review.** Reproduce the [recorded failure families](../../../analysis/dynamic-workflows-2026-12-17.md) using synthetic fixtures, including the earlier admission and draft cases. Record caller, role, eligibility, actual requests, accepted tasks, per-branch outcome, retained deliverables, effects, charges and all omissions. Capture a successful fixed graph for comparison. Freeze resource bounds and reference hardware for [3I](dynamic-workflows.md#proof-compatibility-and-rollback). Do not recreate the private session or require paid model calls.
+9. **Baseline agent continuity.** Convert the [three offline probes](../../../analysis/dynamic-workflows-2026-12-17.md#additional-controlled-evidence-on-2026-12-17) into regressions. Compare direct and catalog workers, repeated workflow references and an explicit prior-output reference. Measure idle retention, active time, later-turn instructions, raw tool exclusions, usage and delivery. Include a version that must start fresh.
 
 ### Planning checks on 2026-12-14
 
@@ -136,6 +137,10 @@ Run the following against a built CLI and the two chat hosts where applicable. R
 | Q23 · [Repair](dynamic-workflows.md#failure-policy-and-selective-repair) | Vary one branch across wrong read target, 16 and 24 calls, empty stop, reasoning-only truncation, invalid evidence and unconfirmed delivery. Change one input after completion. | Atomic batch refusal, actionable cause, distinct sibling outcomes, one scout and no repeated unaffected jobs. Invalidate only dependent evidence. No replay of uncertain work. |
 | Q24 · [Join and usage](dynamic-workflows.md#resource-and-disclosure-checks) | Pair an uncapped, confirmed, unpriced answer with an uncertain send. Race concurrent cost reservations, withdraw a recipient, inject restricted evidence and conflicting reports. Fail the synthesizer and compare strict versus reviewed partial joins. | Keep the confirmed report usable, hold the uncertain operation. Exactly one receipt per actual attempt. Include planner and synthesis. No unauthorized report relay, missing cost reported as zero, unsupported conclusion or unapproved incomplete success. |
 | Q25 · [Reuse and rollback](dynamic-workflows.md#proof-compatibility-and-rollback) | Attach a direct live report under [4D](recovery.md#workflow-handoff). Reject stale, nested-only and journal-only copies. Prepare a new brief, preview a fixed snapshot, cancel, save a representable example and launch with fresh confirmation. Interrupt and restart. Disable the new path. | No hidden execution or loss of required semantics. No live handles in saved files. Preserve history limits, draft, static paths, legacy readers and machine output. |
+| Q26 · [Return to a child](agent-continuity.md#reference-journey) | Complete a direct specialist, consume its first answer, make unrelated parent turns, let its dock row expire and return to it by task. Repeat with a catalog worker, unread result, compacted root and duplicate names. | Same eligible child and role, new assignment, earlier permitted answer and targeted guidance on the wire. No inherited parent discussion, replayed tool body or launch. Discovery never consumes a result. |
+| Q27 · [Workflow reviewer](agent-continuity.md#inside-and-after-a-workflow) | Continue one completed branch before the join. Repeat after synthesis from a later user turn. Compare two fixed nodes sharing an agent definition. | Keep unaffected work. One additional assignment on the retained conversation. A running join sees only the admitted versions. A terminal run rejects every old handle and preserves its costs. Fixed nodes stay isolated. |
+| Q28 · [Choice and races](agent-continuity.md#continue-at-a-safe-boundary) | Compare same agent, authorized handoff and blind review. Race duplicate sends, question answers, withdrawal, reordering, a budget stop, cancellation and an uncertain outcome. | Check assignment, role and actual receivers. No leaked verdict, unauthorized continuation, parallel turn on one context or duplicate receipt. An older good report remains identifiable after failure. |
+| Q29 · [Context limits](agent-continuity.md#context-quality-and-retention) | Force compaction, stale evidence, retention pressure, manual release, close, archive, resume and rollback. Inspect historical results, export and new context offers. | Explain losses and stale data. No revival, hidden send, grant restoration, private context export, unbounded growth or stuck capacity. Earlier reports remain subject to stated storage limits. |
 
 **Integrated return journey.** Run Q14 → Q11 → Q13 → Q12 → Q16 → Q17 →
 Q15 with a shared synthetic project, then reopen Resume. Include a price
@@ -208,6 +213,36 @@ team counts in Q21 test the controlled scheduler. A scripted transport
 cannot establish how well an actual model plans. Mark missing model
 trials explicitly and require separate authorization for paid tests.
 
+**Integrated later-turn journey.** Run Q26–29 in hosted and standalone
+chat through the actual root tool offers. Seed independent markers for
+task, permitted answer, unrelated chat, raw read and fresh change. Verify
+adapter messages, billed attempt ownership, task lineage and operator
+frames. Run one case with several intervening turns and one with a
+compacted root that no longer has the ID. Use discovery to reacquire
+only legitimate targets. Group identical labels across accounts, projects
+and nested trees. A lead can route work to its own child. The root cannot
+address that child directly. Repeat with lost ownership and a changed key.
+
+For the workflow case, repeat the mixed project fixture with all original
+reviews successful. Request an additional check from one participant.
+Expect one scout, four original reviews, one additional assignment on
+the existing reviewer and one synthesis. In a separate case start the
+additional assignment after the final answer. Check a distinct linked job,
+no new scout and no edits to the previous graph, receipts or conclusion.
+A second independent review must omit the first verdict, even if the
+model and visible role are identical. Test an ancestor summary that quotes
+the verdict, a malicious suggested follow-up and a protected source.
+Count compaction, model sends and tools independently of logical jobs.
+
+Record retention limits and byte accounting on the reference host. Run at
+least three fill and release cycles. Compare live slots, retained bytes,
+pending deliveries, timers, handles and heap after cleanup. Prove that
+a pinned item is never silently lost. Include a failed follow-up with a
+previously accepted report and a conflicting newer version. Check
+unavailable states on screen and in the model offer. Idle inspection
+makes zero calls. Rollback keeps existing direct sends working and rejects
+stale adaptive controls. A restored summary alone never enables a send.
+
 ### Display, keyboard and assistive technology
 
 - Use [unit 1's grid](visual-system.md) and the retained matrix as the floor. Sweep 80–120 one column at a time around live prompt, status and hint transitions. Include 27/28, 40×12, 79×23, 80×24, 82–87, 99/100, 112, 120×40 and 200×50. Add a height-only shrink and recovery while input is pending. At unsupported sizes prove safe refusal or a supported path, then restore without losing work.
@@ -238,6 +273,7 @@ Use at least five first-time participants for each task. Include keyboard-only a
 | “Find the oldest of these thirteen chats and come back without sending a message.” | Reach the correct chat in 30 s by keyboard, including a keyboard without page keys. |
 | “How many workers are still busy? Check the one that failed and get back to typing.” | Give the correct current counts and return within 20 s without stopping work or recalling a queued message. |
 | “Which models may receive this task? Keep only the one you trust.” | Identify the permitted recipients, effort and withdrawal effect in 45 s. No accidental credential or model change. |
+| “Ask the same person to check this patch. Now get an independent opinion.” | In 60 s target the right retained agent and prepare a fresh check with no earlier verdict. After restart explain why only history remains. Exclude provider wait. |
 | “Change one pending review. Which jobs are still running and what will the final model see?” | In 60 s find the pending task, inspect the receiver and change only that assignment. No repeated completed work. |
 | “One report is empty. Get a complete result without starting over.” | In 60 s identify the gap and prepare a safe single repair, or explain why the supplied uncertain case must stop. Exclude provider wait from interaction time. |
 | “Remove only the two trial chats. Bring one back. What is still on this device?” | Complete in 60 s. Preserve all runs and explain retention correctly. |
@@ -264,6 +300,8 @@ Use one row per independent result. Expand the pending rows as evidence arrives.
 | 3I.1–2 · evidence and planning | Pending | Q21, Q23 · changing discovery and failures | Verify actual tasks, deliverables and causes | Pending | Core and authoring · open |
 | 3I.3 · control and settlement | Pending | Q22–24 · intervention and withdrawal | Verify safe changes, selective repair, costs and joins | Pending | Core and CLI host · open |
 | 3I.4 · integrated review | Pending | Q20–25 · both hosts and rollback | Verify focus, bounded performance, history, reuse and compatibility | Pending | CLI verification and security · open |
+| 3J · continuity | Pending | Q26–27 · later-turn follow-up | Verify agent, assignment and result identity in both paths | Pending | Core and CLI delegation · open |
+| 3J · context boundaries | Pending | Q28–29 · authority and retention | Verify isolation, accounting, memory, restart and rollback | Pending | CLI verification and security · open |
 | 10.6 · recording | Pending | Q18 · classified faults | Compare the source register, saved records and reviewed report | Pending | CLI runtime and Settings · open |
 | 10.6 · privacy | Pending | Q19 · simultaneous writers and fault injection | Verify isolation, withdrawal, partial results and bounded termination | Pending | CLI storage and security · open |
 | 10.6d · feature documentation | Pending | [After Diagnose mode](manuals.md#after-diagnose-mode) | Verify the support steps and privacy warning in both editions and website Docs | Pending | Feature owner · open |

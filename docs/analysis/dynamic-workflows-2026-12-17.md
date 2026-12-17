@@ -1,6 +1,27 @@
-# Why a parallel project review never reached synthesis
+# Dynamic workflows, failed parallel reviews and agent continuity
 
 **Investigation** · 2026-12-16 session, recorded 2026-12-17 · `development` at `35fcd3bd1` · [MVP-12 plan](../roadmap/phases/mvp-12/dynamic-workflows.md)
+
+**Extended investigation** · 2026-12-17 · `development` at `3ae919ba7` · [Agent continuity](../roadmap/phases/mvp-12/agent-continuity.md)
+
+## Reading guide
+
+- [Incident](#what-the-record-establishes) separates the retained evidence
+  from the final account and explains the missing work and charges.
+- [Authoring](#how-the-running-design-works) traces how the root learns,
+  validates and executes a workflow. [Failure analysis](#six-failure-mechanisms)
+  explains why rewriting the whole document was a poor recovery strategy.
+- [Continuity](#what-survives-a-completed-task) compares a chat child with
+  a workflow node, reports controlled follow-ups and evaluates reuse.
+- [Product direction](#from-a-retry-loop-to-managed-work) connects design
+  options, the user experience and the acceptance scenario to MVP-12.
+
+The original investigation had access to the conversation and read-only
+session records. This extension reconciles its written report with the
+checked-out code and new offline probes. The historical observations below
+come from that investigation. They were not reconstructed by asking a model
+to remember the session. Examples are synthetic. This document is research.
+The linked decisions and phase plan own the design and delivery criteria.
 
 A developer asked for a scout to inspect a project and divide the work,
 parallel SubQ Savant reviewers with effort suited to each task, and a
@@ -54,6 +75,27 @@ flowchart LR
 | 5 | 104,573 | 63,690 / 4,531 | `tool_failed` on `read_file` | None |
 | 6 | 224,077 | 103,104 / 10,088 | `provider_unavailable`, outcome unconfirmed | Security empty |
 
+### Why run four matters
+
+| Role | Recorded state | Retained deliverable |
+|---|---|---|
+| Discovery | Completed | 10,722 characters |
+| Security | Completed | Empty, zero characters |
+| Types and engine | Completed | 5,488 characters |
+| Test coverage | Completed | Empty, zero characters |
+| Documentation | Failed | No report |
+| Grok synthesis | Never started | No answer |
+
+This was the closest attempt to a complete review. Even a successful
+documentation answer could have left two silent gaps at the join.
+A synthesizer fed two empty strings might conclude that security and
+tests were clear. The retained data cannot show what the merge would
+have done. A safe product must distinguish “examined, no findings”,
+“no usable response”, “never started” and “cancelled by another failure”.
+Only the first supports a clean conclusion for its stated scope.
+
+### Time and usage
+
 The six durations total 1,809,938 ms, about 74% of the conversation.
 Of 24 planned reviewer slots, five had completion markers. Four contained
 empty strings. On run 4 only documentation showed a failure. It would be
@@ -77,6 +119,15 @@ projection. It cannot recover complete arguments, individual effort
 parameters, HTTP responses, finish reasons or independent causal receipts
 for every sibling. In particular, the record cannot identify a bad path,
 a rate limit, an outage or the reason for each empty answer.
+
+The footer reported 122,234 input, 20,465 output and 78% cache for
+the parent. Its scope is critical. The six inline runs accounted for
+about 94.7% of the combined recorded input and 87.2% of the output.
+Showing parent counters alone hides most of this task's work. The
+repeated successful scout is an opportunity to save time. The exact
+savings are unknown because input freshness, per-node totals and the
+differences between drafts cannot be reconstructed. Do not subtract five
+scouts from a bill or derive a cache hit rate from incompatible counters.
 
 ## How the running design works
 
@@ -124,6 +175,65 @@ allows independently admitted catalog attempts in workflow agent nodes.
 Six scouts executing rules out a blanket admission refusal for this case.
 A worker, an isolated draft and an agent node still have different rules.
 
+### What the model was taught
+
+Three sources work together. The root prompt explains when a project
+write, a queued launch or an inline run is appropriate. The tool
+descriptions explain arguments, side effects and the skill entry point.
+The built-in skill supplies the generated subset and worked examples.
+The session actually loaded the skill and read two supporting files.
+The question is whether the model can make a good operational decision
+with that information.
+
+| Authoring knowledge | Evidence at the inspected revision | Consequence |
+|---|---|---|
+| Agent, node, inputs, outputs, branches, parallelism and merge | Grammar, examples, tool list and common validation issues are supplied. | A valid graph is possible even with no access to the source repository. |
+| Current per-model effort, output allowance and tool compatibility | A static document cannot describe current effective routes. | A plausible model name and effort may fail, be withheld or have different semantics. |
+| Files and large projects | Tool descriptions cover basic shapes. Task partitioning, reading strategy and size planning remain weak. | A broad assignment encourages oversized batches, duplicate discovery and invalid ranges. |
+| Execution constraints | The single-response call ceiling and failure propagation are not clear in the authoring guidance. | The root may treat cancellation as several independent model mistakes. |
+| Recovery | The guide does not establish when a completed report is usable, when to repair one branch or when a new send would be unsafe. | A new YAML document can repeat the same underlying problem. |
+
+The 13 searches and two file reads are consistent with the root looking
+for additional guidance. The record cannot prove the motive for each
+call. A user working in an unrelated repository should get the same
+quality of authoring guidance. Keep the instructions, live schemas,
+examples, preflight and dispatch policy in agreement. For example, the
+earlier reported array and object inputs need a generated-subset check.
+Use supported input kinds and explicit data references. Never rely on a
+general YAML example as proof of acceptance by the current host.
+
+### Dynamic authoring and a fixed execution plan
+
+```mermaid
+flowchart LR
+    U[Request] --> H[Root guidance and skill]
+    H --> Y[Generated YAML]
+    Y --> V[Validate shape, grants and models]
+    V --> P[Build the DAG]
+    P --> X[Execute admitted nodes]
+    X --> R[Final result or failure]
+    R --> H
+```
+
+The root can write a different graph for every request and replace it
+after a failed run. The engine can select a predeclared branch and run
+ready vertices in parallel. It cannot turn a scout's suggestion of eight
+new areas into eight new jobs during this fixed run. A list of suggested
+tasks in output is data. It does not change the number of nodes. In the
+observed design the scout was already followed by security, types, tests
+and documentation roles. A new planning boundary after scouting makes
+that distinction observable. Arbitrary runtime subworkflow invocation
+remains a separate question under [D57](../roadmap/current.md#wave-gating-decisions).
+
+| Operation at this revision | Direct chat child | Inline workflow |
+|---|---|---|
+| Start and let the root work independently | Accepted launch returns an ID before the child necessarily starts | The calling turn awaits a terminal tool result |
+| Send instructions or relay a question | The immediate parent uses its control tool at a safe boundary | No node-addressed channel to the root |
+| Inspect model-visible progress and collect a result | Status can wait and read a settled revision | The root gets a bounded summary and available outputs after return |
+| User inspection and interruption | Activity can inspect and stop live work | Activity and turn cancellation can observe and interrupt the run |
+| Ask one successful agent to do more | A retained child can reopen | No retained node session |
+| Repair a single failed job | A failed child needs a separate launch | Eligible engine retries exist, but the root cannot selectively restart a terminal vertex |
+
 ## Controlled checks and limits of inference
 
 | Local stimulus | Observed outcome | What to retain in regression tests |
@@ -164,8 +274,155 @@ The probes above were temporary, offline experiments. They are separate
 from that suite and from any live qualification. Unit 0 must capture
 permanent, synthetic reproductions before changes.
 
+## Six failure mechanisms
+
+The priorities below refer to the risk observed during investigation.
+They do not assert that every mechanism occurred on every run.
+
+### P0 · A small output allowance can exhaust itself in reasoning
+
+The [packaged proposal](../../apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts)
+and the sibling catalog at `9237056` in
+`curation/models/subq/subq-savant-1.4.toml` agree on 4,000,000 context
+tokens, documented tools, streaming, vision, structured output and
+the three named effort levels. Cache mode is unverified. Neither entry
+establishes a numeric maximum output. The preview's zero-rate observations
+are explicitly observation-only. The [provider model description](https://docs.subq.ai/using-the-api/models/)
+and a customer invoice answer different questions.
+
+Trace the client request through the [route adapter](../../apps/cli/src/providers/route-adapter.ts),
+[output cap](../../packages/llm/src/output-cap.ts) and
+[profiled chat transport](../../packages/llm/src/adapters/profiled-chat.ts).
+The same controlled path accepted a larger explicit budget. The implicit
+4,096 is a client choice. The [provider's token guidance](https://docs.subq.ai/endpoints/chat-completions-api/)
+allows a successful HTTP 200 with no visible content when reasoning uses
+the entire allowance. Such a request can still incur charges. An explicit
+16,384 is a useful comparison above the provider recommendation. It
+neither establishes a hard maximum nor guarantees an answer. Input and
+output must still fit the shared window.
+
+| Requested effort | Provider semantics | Captured Relavium behaviour in the original probe |
+|---|---|---|
+| Low | Native | Low sent, implicit 4,096 |
+| Medium | Compatibility alias for high | Field omitted on the tested path. The provider default is high. |
+| High | Native default | High sent, implicit 4,096 |
+| Max | Native | Max sent, implicit 4,096 |
+| Minimal and xhigh | Compatibility aliases for low and max | Provider documentation only. No corresponding wire claim. |
+| Off | Disabling reasoning is unsupported | Never advertise as available on this route. |
+
+The historical root described a medium-effort test reviewer. Even if that
+request reached this path it would not establish a distinct medium level.
+The actual historical node fields remain unavailable. Show intent,
+resolution, transmitted setting and output request separately. An
+illustrative plan could look like this.
+
+| Task | Model | Intent | Resolution to show before launch | Output allowance |
+|---|---|---|---|---|
+| Scout | Savant | High | High | 16,384 if admitted |
+| Security | Savant | Max | Max | Size for reasoning and a complete report |
+| Types | Savant | High | High | 16,384 if admitted |
+| Tests | Savant | Medium | High equivalent, explain mapping | 16,384 if admitted |
+| Documentation | Savant | Low | Low | Fit to input and expected review |
+| Synthesis | Grok 4.7 | High | Check the selected route first | Reserve room for all permitted reports |
+
+In the catalog, distinguish an evidenced hard limit from recommended
+operating guidance, date, applicability and source. In Relavium, use the
+task, effort, context headroom, stricter user settings, spending policy
+and installed adapter to choose a safe request. Test tighter caps, missing
+evidence, omission when safe and provider-specific mappings. A larger
+unconditional default could over-reserve money or exclude a valid input.
+
+### P0 · Completion can carry no answer
+
+The unstructured text path can return success for normal text, an empty
+stop and a length-limited reasoning-only response. Validate the terminal
+reason before assessing the task. A report can legitimately say “I read
+18 files, found no issues in the covered scope and have no known omissions.”
+That is useful if the evidence agrees. Zero text supplies none of those
+facts. A non-empty fragment cut off after file two still fails a required
+18-file review. Keep explicit no-output tasks valid. Refusal, truncation,
+empty text and invalid structure require different remedies.
+
+### P0 · A local cause can look like four failures
+
+The engine's first terminal error records a node and signals cancellation.
+In the controlled graph only A requested 24 calls. B, C and D were
+prepared to answer normally. All four could be reported failed and the
+merge skipped. The historical claim that every reviewer asked for 24
+calls remains unverified. Preserve the initiating node, separately failed
+nodes, cancelled siblings and skipped successors with their dependencies.
+
+Separate the scheduling choice from the evidence required to join.
+These are design alternatives from the investigation, not YAML fields.
+
+| Question | Policy idea | Appropriate use |
+|---|---|---|
+| Stop the group on a critical error? | `fail_fast` | Existing fixed workflows, dependent actions and global stops |
+| Keep unrelated useful work running? | `continue_independent` | Parallel read-only reviews |
+| How much outcome information should return? | `collect_all` | Every terminal disposition, including cancelled or skipped jobs |
+| May synthesis begin with a required gap? | `require_all` | Default for required coverage |
+| May the user accept named omissions? | `allow_partial` | Explicitly limited synthesis with visible omissions |
+
+Collecting all outcomes never authorizes more calls. A global stop,
+lost authority or a hard budget failure still fences dispatch.
+
+### P0 · The public error loses the repair clue
+
+The [filesystem host](../../apps/cli/src/engine/tool-host/fs.ts) can
+differentiate conditions that converge at the registry and inline
+projection. A read beyond the end of an admitted file needs a narrower
+range. A directory needs a listing. A binary file needs a supported
+representation or an explicit omission. A directory search given a file
+needs a different target. A missing permitted file may need fresh
+discovery. The generic tool name alone cannot select that remedy.
+
+Return the task, attempt, operation, safe category and permissible next
+action. For example, the security review could report an out-of-range
+read and suggest a smaller range. Do not disclose protected existence,
+raw paths, OS errors or credential details. The observed narrative
+described removing search, shrinking file sets and changing ranges.
+Without the submitted YAML those are claimed adjustments only.
+
+### P1 · Chat and workflow have different correction paths
+
+The [chat host](../../apps/cli/src/chat/session-host.ts) enables recovery
+for eligible tool failures. The workflow turn can correct invalid
+arguments before dispatch but end the node on a runtime read failure.
+The contrast matters for a missing file, wrong file kind or wrong search
+target. In a read-only job let the agent inspect an allowed directory and
+correct a proven input mistake within bounds. Keep denials, writes,
+remote operations and ambiguous provider outcomes under their own rules.
+Continuing blindly would hide real failures in unattended automation.
+
+### P1 · Sixteen calls is a single response boundary
+
+The [engine limit](../../packages/core/src/limits.ts) governs a single
+batch. It does not set the total reads per job or per workflow.
+Executing the first sixteen and dropping the rest would create misleading
+progress. Reject oversized batches atomically, teach the limit in advance
+and let the model propose smaller groups of independent reads, for example
+twelve plus twelve. Respect ordering, approvals and progress limits.
+Never silently split an effectful batch or replay a previously sent call.
+
+### Why an unconfirmed provider result deserves its own decision
+
+Runs four and six did not establish whether the provider had processed
+the request. A lost connection before a reply, a disconnect after sending
+or some server errors can look similar. A simulated 503 reproduced the
+label. No historical status code or network phase was recovered. The
+[standard Savant limits](https://docs.subq.ai/using-the-api/rate-limits/)
+listed 10 concurrent requests and 250 requests per minute. Four parallel
+nodes alone do not establish excess concurrency. Account-specific limits,
+other callers, repeated rounds and token throughput matter. Keep a
+confirmed, unpriced success under eligible uncapped use distinct from an
+unknown send. [ADR-0211](../decisions/0211-send-once-and-recover-by-operation-outcome.md)
+governs the latter even if the root proposes the same work in fresh YAML.
+
 ## Assessment of the surviving report
 
+The surviving types report disclosed that its review budget did not reach
+`engine.ts`, `agent-turn.ts`, `agent-runner.ts` or `budget-governor.ts`.
+Those omissions alone rule out a complete review of execution and cost.
 Treat a worker's claims as leads. The following checks demonstrate why
 a synthesis needs sources, verification status and explicit gaps.
 
@@ -177,6 +434,248 @@ a synthesis needs sources, verification status and explicit gaps.
 | Cross-server tool collisions | [Discovery refresh](../../packages/mcp/src/manager.ts) builds a fresh set. Reviewed names also constrain dispatch. | Compare two servers across refresh and actual resolution. |
 | Misplaced comment | Confirmed in [limits](../../packages/core/src/limits.ts). | Correct at source during the limits review. |
 | Similar clamps | [Output cap](../../packages/llm/src/output-cap.ts) has different eligibility conditions. Similarity alone proves no defect. | Compare both paths against a shared set of route cases. |
+
+## What survives a completed task
+
+**Short answer.** A successful direct worker can receive another message
+in the same open chat, even after an unrelated parent turn. A workflow
+agent currently finishes a node invocation. A second node referencing
+the same definition does not regain the first invocation's conversation.
+A reopened chat can show history without owning either live context.
+
+### Four different identities
+
+| Identity | Answers | What it cannot prove |
+|---|---|---|
+| Agent definition | Which reusable role, instructions, model preferences and allowed tools were selected? | A particular conversation exists. |
+| Worker or execution context | Which live child owns earlier turns? | A previous result is still correct, or another send is allowed. |
+| Task and attempt | What did this unit of work request, and which calls ran? | Every response was usable or every cost was measured. |
+| Result revision | Which deliverable reached which consumer? | The recipient understood it or the full underlying context was retained. |
+
+Using the same name, YAML agent reference, model, account or prompt cache
+does not restore a worker. A conversation is maintained by the host using
+authorized messages. The next call can involve a new provider request and
+additional cost. There is no assumption of a permanently running model,
+private reasoning memory or uninterrupted provider-side session.
+
+### How a completed chat worker reopens today
+
+1. The [interactive CLI](../../apps/cli/src/commands/chat.ts) owns a
+   [delegation host](../../apps/cli/src/delegation/host.ts) for the open
+   chat. Both a catalog launch and a one-off assignment create a child
+   under its immediate parent. The [session factory](../../apps/cli/src/delegation/session.ts)
+   builds a separate in-memory `AgentSession`. It supplies the root
+   accounting owner and no durable child persister. The one-shot
+   configuration excludes several interactive facilities. It still
+   permits more than one turn on the same built child.
+2. A successful turn settles after its descendants drain. The host
+   releases the shared active slot and clears its timer. The worker entry,
+   built session, lineage and usage remain. The active-worker ceiling
+   governs running work. It is not a bound on idle session memory.
+3. A later parent turn can use `delegation_status` to recover direct IDs
+   and `delegation_control` with action `send`, that exact ID and a
+   follow-up. An omitted ID list on the status tool enumerates the
+   parent's workers. The [built-in descriptions](../../packages/core/src/tools/builtins.ts)
+   emphasize “live” workers. They do not explain completed-worker reuse
+   well. A model status read can consume pending delivery. Activity
+   inspection is separate. A follow-up needs neither a fresh catalog
+   launch nor a new one-off worker.
+4. On successful re-admission the host keeps the worker ID and same
+   built child, re-arms its timeout and sends another message. It clears
+   the previous current result and delivery reference. A prior answer
+   in conversation history and a separately retrievable result version
+   are different things. A failed follow-up can therefore leave the
+   original good result unavailable from the current-result slot.
+5. At shutdown the host stops work, joins cleanup and disposes child
+   resources. Reopening chat builds a new host. The
+   [Activity journal](../../apps/cli/src/chat/session-activity.ts)
+   can display bounded results or omissions. The root may also have
+   received a framed report. Neither constitutes a callable child.
+   Saving a specialist saves a reviewed definition, never this conversation.
+
+| Child state | Current response to follow-up |
+|---|---|
+| Starting | Wait for the first turn to begin. |
+| Running | Queue a labelled message for a safe boundary. Up to eight follow-ups can wait. |
+| Waiting on a question | Supply the person's answer through the separate answer action. A follow-up cannot answer it implicitly. |
+| Draining its descendants | Wait until settlement. Only the immediate parent can steer each child. |
+| Completed with a live owner | Reacquire a shared slot and reuse the session. A full tree can refuse. The default worker timeout is 15 minutes and is re-armed on reopening. |
+| Failed, timed out or stopped while active | The current host refuses continuation. Stop on an already settled success leaves its disposition intact. |
+| Closed or restored history only | There is no live target. Starting another worker requires a new admission. |
+
+See the [existing host tests](../../apps/cli/src/delegation/host.test.ts)
+for queued sends, timeouts, re-admission, descendant draining and stale
+delivery. The [shared bounds](../../packages/shared/src/delegation.ts)
+limit the worker's result to 32,000 characters. The operator transcript
+has separate entry and text bounds. None of these is a guarantee about
+what fits in the next model request. The host's elapsed interval starts
+at original launch. Reopening after a long idle gap can include idle time
+in the displayed interval. Distinguish lifespan from active time.
+
+### Which context is really reused
+
+The [session implementation](../../packages/core/src/engine/agent-session.ts)
+appends the user message and final assistant text on successful turns.
+It can use bounded tool receipts, history selection and compaction.
+Intermediate tool payloads and provider reasoning signatures do not form
+a replayable cross-turn conversation. The worker factory suppresses
+speculative after-turn compaction. A real follow-up can still need
+compaction before sending. The root's unrelated discussion is not
+automatically injected. Pass the specific new evidence the worker needs.
+
+This creates a useful middle ground. The same worker may remember its
+earlier interpretation of a file without having the text of that file
+available. A targeted reread of a changed range can be necessary.
+Conversely, creating a fresh worker with every file pasted back into
+its prompt can waste context and broaden exposure. Neither the word
+“same” nor a high cache percentage establishes that evidence is fresh.
+
+### Why a workflow node behaves differently
+
+The [node runner](../../packages/core/src/engine/agent-runner.ts) resolves
+an authored prompt, assembles system instructions and a user message and
+executes an agent turn. Multiple model and tool rounds can occur **within**
+that turn. A later invocation assembles a new request. A template can
+explicitly reference a prior output. That passes data to the next job,
+without importing the producing session. A saved workflow checkpoint
+can preserve eligible graph progress under [ADR-0195](../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md).
+It does not turn a terminal node into a chat session. The inline host
+does not create a durable independent run in the first place.
+
+### Additional controlled evidence on 2026-12-17
+
+Three temporary, offline Vitest cases extended the setup from
+[catalog-worker.test.ts](../../apps/cli/src/delegation/catalog-worker.test.ts)
+in a disposable home. They exercised the actual delegation host, chat
+session builder, workflow path and packaged Savant adapter. The transport
+was replaced with scripted responses. The tests inspected outgoing
+message roles and unique synthetic markers. They required no private
+files, account or live inference. They are separate from the original
+171 tests.
+
+| Controlled case | What crossed the adapter |
+|---|---|
+| A direct worker made three reads in the first tool round and returned an answer. The parent completed an unrelated turn. The host sent a follow-up to the completed worker ID. | The next child request had system, user, assistant and user roles. It contained the first task, first answer and follow-up. The raw file marker present on the previous tool round and the unrelated parent marker were absent. The worker kept its ID. Synthetic cumulative usage rose from 60/24 to 90/36 input/output tokens. |
+| Within that case a new child was created with the same name, then the host closed. | The new ID differed and neither prior task nor answer was present. Sending to the old child after closure was refused without another request. |
+| Two sequential workflow nodes shared one agent reference, used distinct literal prompts and had tools disabled. | The second request contained only the second task among the markers. Neither first prompt nor answer crossed automatically. |
+| Repeat with tools enabled and three successful reads in the first node. | The extra within-node round occurred. The second node still lacked the first prompt and answer. |
+
+The first two rows are one test. The other two are variants of one node
+fixture. All three passed. The driver addressed the host directly. This
+proves context transport on the tested path, not that a model will choose
+the correct worker in natural conversation. The tests did not demonstrate
+long-history fidelity, reuse after restart or a live provider's response.
+[Q26–Q29](../roadmap/phases/mvp-12/verification.md#repeatable-integration-journeys)
+must exercise those boundaries on the integrated hosts.
+
+### Choosing the right recipient for later work
+
+Consider a reviewer that found a race in a queue. Several turns later
+the user asks whether a change has fixed it. The original reviewer can
+reuse its understanding of the failure and read just the changed code
+and tests. If the user asks for an independent opinion, that same context
+can anchor the review to a previous interpretation. Start fresh and keep
+the first verdict out of the second review. Compare both only afterwards.
+
+| Approach | Benefit | Failure mode and appropriate use |
+|---|---|---|
+| Always start fresh | Isolation and independent evidence | Repeated reads, repeated explanations and lost task history. Good for blind checks. |
+| Always continue | Preserves available history | Stale beliefs, unwanted disclosure, context pressure and hidden dependence. A weak default for unrelated work. |
+| Transfer a reviewed summary to a new agent | Portable, small and easy to inspect | Omissions and loss of nuance. Identify the source and label the receiver as new. |
+| Select by task and current evidence | Preserves context when it helps while keeping independent work possible | Requires reliable identity, bounded retention, freshness checks and an explanation of the choice. |
+
+Prefer the last approach. A completed job should be immutable while
+its agent can acquire another assignment. Preserve prior accepted
+deliverables even if a follow-up fails. A new investigation of the same
+subject after final synthesis is linked work. It must not rewrite an
+earlier terminal run or silently refresh a prior deadline or budget.
+The [earlier child execution analysis](chat-child-execution-2026-12-04.md#continue-from-the-last-safe-boundary)
+also considers durable recovery. The new [continuity decision](../decisions/0242-continue-eligible-agents-across-chat-turns.md)
+specifies what the live chat can safely promise.
+
+## From a retry loop to managed work
+
+The original failure loop generated a definition, ran it, guessed at
+the reason, changed the definition and ran the group again. Two useful
+design comparisons are separating discovery from assignment and
+[retaining successful steps during selective recovery](https://docs.aws.amazon.com/step-functions/latest/dg/redrive-executions.html).
+Separate [observation, new instructions and acknowledged changes](https://docs.temporal.io/encyclopedia/workflow-message-passing)
+so that reading progress never starts work. Relavium must independently
+check current files, recipients and charges before relying on an earlier
+result.
+
+| Form | Best fit | Important boundary |
+|---|---|---|
+| Saved YAML | Versioned, repeatable work, CI, gates and governed automation | The reviewed graph is stable. Generated answers can still vary. |
+| Inline generated workflow | A bounded read-only job with known structure and no project write | Preserve today's contract while improving evidence and refusal quality. |
+| Root-managed dynamic workflow | Discovery, evolving teams, follow-up, independent checks and selective repair | Keep pending work revisable, execution host-controlled and settled facts immutable. |
+
+### Operations the model needs
+
+The investigation used these candidate names to express user needs.
+They are not registered tools or a proposal to introduce eight separate
+commands. Combine related operations when that reduces context overhead.
+The admission and dispatch checks apply regardless of the final names.
+
+| Candidate | User outcome |
+|---|---|
+| `workflow_validate` | Preview the graph, required data, compatible models, effective limits and missing approvals. |
+| `workflow_start` | Start authorized work once and return a live identity. |
+| `workflow_status` | Observe progress, questions and blocked tasks without side effects. |
+| `workflow_results` | Inspect settled, versioned evidence and identify omissions. |
+| `workflow_retry` | Repair an eligible failed task after checking prior delivery and costs. |
+| `workflow_control` | Pause, stop, send guidance or request another assignment for an eligible agent. |
+| `workflow_replan` | Admit a checked revision with new jobs and a visible difference. |
+| `workflow_save` | Offer a separate operator-reviewed snapshot for representable work. |
+
+### An interaction worth testing
+
+```text
+Project review                                      06:42 elapsed
+Discovery       Savant High     142 files identified    4 jobs
+Reviews         3 usable        1 needs attention
+  Security      Savant Max      Report 1 available
+  Types         Savant High     Report 1 available
+  Tests         Savant High     Report 1 available
+  Docs          Savant Low      Read starts beyond file end
+Synthesis       Grok 4.7        Waiting for documentation
+
+Retaining 3 reports. Proposing one smaller read with the same reviewer.
+Usage           384K input      26K output      Cost unverified
+Inspect         Review repair   Stop            Back
+```
+
+These are illustrative values and action labels. The user must be able
+to inspect the model, effort, task, progress, attempt count, time,
+usage, missing evidence and effects of stopping. Show the reason for a
+replacement and whether previous context is available. The user should
+see meaningful changes without reading a stream of identical failed
+workflow tool rows. [Activity](../roadmap/phases/mvp-12/delegation.md)
+is the existing home for this inspection.
+
+### Preserve the original acceptance scenario
+
+Use this synthetic equivalent of the Turkish request alongside its
+[English counterpart](../roadmap/phases/mvp-12/dynamic-workflows.md#reference-journey).
+
+> SubQ Savant ile projeyi keşfet. Keşiften çıkan işleri paralel inceleme
+> ajanlarına dağıt. Her ajan için işin zorluğuna göre uygun reasoning
+> düzeyini seç. Bulguları bir Grok ajanıyla birleştir ve akışı şimdi çalıştır.
+
+Then ask the security reviewer several turns later to check a change.
+Repeat asking for a fresh independent opinion. Verify that the first case
+retains permitted context and the second receives no previous verdict.
+
+| Original priority | Required proof | Delivery owner |
+|---|---|---|
+| P0 · Validity | Produce an executable graph, check supported effort and output space, distinguish bad reads, invalid batches, empty text and actual causes. | 3I.1, 3H and catalog evidence |
+| P0 · Recovery | Preserve successful independent jobs, recheck changed dependencies, retry only safe work and reconcile every attempt and omission. | 3I.1 and 3I.3 |
+| P1 · Orchestration | Discover the real scope before forming the team. Let the root direct live work and choose an eligible existing or new agent. Only verified, authorized evidence reaches synthesis. | 3I.2–3 and [continuity](../roadmap/phases/mvp-12/agent-continuity.md) |
+| P1 · Experience | Show accurate usage, time and gaps. Let the user intervene, stop, reopen history and review a reusable snapshot. Include large projects, multiple providers, performance and security checks. | 3I.4 and unit 11 |
+
+The four delivery increments in [MVP-12](../roadmap/phases/mvp-12/dynamic-workflows.md#delivery-and-dependencies)
+sequence the work by dependency. The original priority order explains
+why reliable evidence and preserving successful work come first.
 
 ## Product conclusion
 

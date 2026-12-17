@@ -85,6 +85,16 @@ reading it in `/activity` or the agents dock does not consume it. A live worker'
 - `stop` stops the worker without spending a parent turn. A stopped worker keeps its recorded result and spend
   and is readable afterwards; it is not auto-delivered.
 
+A successfully completed worker can accept `send` again while its
+[owning host](../../../apps/cli/src/delegation/host.ts) remains open.
+It reacquires a live slot, gets a new timeout and continues with the
+same child session, identity and cumulative usage. Starting or draining
+workers must wait. Failed or actively stopped workers cannot reopen.
+A closed host releases the child. Restored Activity cannot receive a
+follow-up. A separate invocation of the same catalog definition starts
+another worker. The [MVP-12 continuity plan](../../roadmap/phases/mvp-12/agent-continuity.md)
+describes the planned discovery and dynamic workflow extensions.
+
 At most `DELEGATION_MAX_PENDING` follow-ups (8) may wait on one worker. A send while the worker is waiting on a
 question is refused: the model answers it first.
 

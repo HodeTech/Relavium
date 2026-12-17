@@ -9,6 +9,10 @@ workers run, resolve a missing report and explain precisely what the
 final synthesis covers. The person can see, steer and stop the work
 without managing individual tool calls.
 
+[Agent continuity](agent-continuity.md) applies throughout 3I. A completed
+job can leave an available agent. Select the agent separately from the
+task, deployment and report. Q26–Q29 extend this journey across later turns.
+
 ## Reference journey
 
 > Use Savant to inspect this project and divide the review into independent
@@ -121,6 +125,13 @@ No new runtime dependency.
   checks with the relevant package owners. Fix confirmed defects with
   regressions, record rejected premises and keep them distinct from the
   workflow's causal record.
+
+For the catalog handoff, check `relavium-catalog` provider evidence for
+recommended output settings independently of hard maxima. Record scope,
+source and date. Validate absence, conflict and signed/packaged compatibility
+in Relavium before relying on any new field. Include a paired wire test.
+Keep stricter user limits and existing verified-price admission. A
+recommendation must never silently become a capability restriction.
 
 ## 3I.2 · Teach the root and admit a changing plan
 
@@ -252,6 +263,11 @@ recheck disclosure and admit the continuation as a new accounted send.
 On skip, timeout, stop or replacement close the question with a visible
 gap. A stale answer cannot reach another revision or approve a change.
 
+A completed reviewer can receive another assignment under [3J](agent-continuity.md#inside-and-after-a-workflow).
+Keep the accepted report separate from the next attempt. A terminal
+run rejects all late commands. A later verified user turn can start
+linked work with its own new identity on the retained conversation.
+
 A follow-up intended as guidance must target the selected task. Ordinary
 queued messages retain their current meaning. Show who will see guidance
 and when. A pause does not retract an already sent call or reset the
@@ -365,7 +381,7 @@ text. The following sample illustrates a paused join.
 
 ### Proof, compatibility and rollback
 
-- [ ] Run Q20–Q25 on hosted and standalone chat with deterministic
+- [ ] Run Q20–Q29 on hosted and standalone chat with deterministic
   transports and controlled clocks. Include one and many models, one
   account with multiple deployments, same model across accounts, a
   disconnected provider and a no-tool root. Preserve static execution,

@@ -285,6 +285,7 @@ flowchart TD
 | 0239 | [Allow bounded catalog attempts in workflow agent nodes](0239-allow-bounded-catalog-attempts-in-workflows.md) | Accepted | 2026-12-16 |
 | 0240 | [Select live models for specialists and workflow nodes](0240-select-live-models-for-specialists-and-workflow-nodes.md) | Accepted | 2026-12-17 |
 | 0241 | [Coordinate dynamic workflows in the root chat](0241-coordinate-dynamic-workflows-in-the-root-chat.md) | Accepted | 2026-12-17 |
+| 0242 | [Continue eligible agents across chat turns](0242-continue-eligible-agents-across-chat-turns.md) | Accepted | 2026-12-17 |
 
 ## Creating a new ADR
 

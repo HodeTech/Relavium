@@ -13,6 +13,7 @@ Check [readiness and the proposed decisions](../mvp-12.md#readiness-on-2026-12-1
 | 3G | [Command preference](tool-choice.md) | Use an eligible direct command once and respect a declined action. |
 | 3H | [Live model choice](worker-choice.md) | Compare eligible capabilities for an agent node and a specialist, then verify the recipient and effort actually used. |
 | 3I | [Dynamic workflows](dynamic-workflows.md) · [Analysis](../../../analysis/dynamic-workflows-2026-12-17.md) | Change the scout output, see a different team, steer work in flight and repair one gap. |
+| 3J | [Agent continuity](agent-continuity.md) | Revisit the same agent after several turns, compare a fresh independent review and verify retained context boundaries. |
 | 4 | [File failure and continuity](recovery.md) | Check the intended destination, retained work and actual recipient before continuing. |
 | 5 | [Home and discovery](entry-and-discovery.md) | Run a local workflow before setup and find a saved run. |
 | 5.4 and 10.5 | [Chat history](chat-history.md) | Reach chat seven with Down. Remove two eligible chats and restore one without affecting a run. |

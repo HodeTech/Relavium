@@ -221,6 +221,15 @@ nodes and delegated workers. Link a question or decision to its exact
 owner. Keep the root able to inspect and steer adaptive work without
 giving a node the root's tools.
 
+## 3J · Continue after a completed assignment
+
+Use [agent continuity](agent-continuity.md) across later parent turns.
+Retain the existing direct worker send and immediate parent boundary.
+Add non-consuming lookup. Offer the same agent, a new agent with an
+authorized handoff or a blind independent assignment. Keep idle contexts
+discoverable after dock expiry. Show prior and current report versions
+separately. Operator-only tree inspection never grants transitive control.
+
 ## Acceptance and evidence
 
 - [ ] Capture both chat hosts with one, nine and twenty parallel workers, mixed catalog and one-off launches, refusals, delayed failures, interleaved assistant text and two separate turns. Nine accepted launches occupy **one** transcript row before attention notices and at most **one** dock row. Individual details remain reachable. No tool-result count, sequence or cost changes.

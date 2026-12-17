@@ -9,6 +9,11 @@ plan, dispatching a new task or proposing a replacement. The CLI and
 the model see projections of the same decision. Only the operator sees
 private configuration. A local check cannot promise provider availability.
 
+Before selecting a new deployment for related work, compare [available
+agents](agent-continuity.md#choose-deliberately). A model choice and a
+conversation choice are separate. Show when a model change would require
+a new agent. Never transfer earlier history as a side effect of switching.
+
 ## 3H.1 · Establish what actually ran
 
 [Current one-off workers](../../../../apps/cli/src/delegation/catalog.ts)

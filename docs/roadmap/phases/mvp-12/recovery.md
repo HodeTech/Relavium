@@ -145,6 +145,14 @@ An explicit attachment cannot widen a source restriction. Apply the
 turn. If held, preserve the eligible chip for review and prevent automatic
 resend. A deletion or archive never creates a new attachment source.
 
+## Continue or attach
+
+[3J](agent-continuity.md) sends a new instruction to an eligible retained
+agent. The prior conversation stays with its owner. An attachment in 4D
+instead shares reviewed evidence with a new message. One does not imply
+the other. Invalidate a pending attachment when its selected version
+changes. Do not erase the preceding valid report if new work fails.
+
 ## Workflow handoff
 
 [3I](dynamic-workflows.md#failure-policy-and-selective-repair) owns

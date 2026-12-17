@@ -15,6 +15,7 @@ This register connects a reported observation to a work item and an observable o
 | December 16 review | [Seven acceptance cases](verification.md#repeatable-integration-journeys) assigned below. Record held decisions separately. | Units 3, 5 and 10 |
 | December 16 maintainer request · MVP-A40 | [Diagnose mode](diagnose-mode.md) assigned. Q18–Q19 and [two documentation checkpoints](manuals.md) remain open. | Units 10.6 and 11 |
 | December 17 maintainer request · MVP-A41 | [Investigation](../../../analysis/dynamic-workflows-2026-12-17.md) assigned to [3H](worker-choice.md) and [3I](dynamic-workflows.md). ADR-0240 and ADR-0241 accepted, implementation and Q20–Q25 open. | Units 3 and 11 |
+| December 17 follow-up · MVP-A42 | [Direct children already reopen](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task). Repeated workflow nodes do not. [3J](agent-continuity.md) covers selection, continuity, delivery and retention under ADR-0242. Q26–29 open. | Units 3, 4, 10.4 and 11 |
 | Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
 
 ## Dynamic workflows · 2026-12-17
@@ -26,6 +27,9 @@ This register connects a reported observation to a work item and an observable o
 | Six unsuccessful runs, one aggregate cause per run and four empty reports marked complete. | Engine and adapters · 3I.1 · Q22–23 |
 | Whole-run repetition risks charges and ambiguous outcomes. | CLI session and spending · 3I.3 · Q23–24 |
 | The final narrative disagreed with the run history. | CLI and authoring · 3I.4 · Q24–25 |
+| A completed worker can reopen but the current result slot is cleared. A status read can consume delivery. | Delegation and CLI · 3J · Q26 and Q28 |
+| A shared definition cannot resume a node conversation. A new assignment must keep a terminal workflow immutable. | Core and authoring · 3I and 3J · Q27 |
+| Idle context is different from display history. Reusing it can disclose old data or bias an independent review. | CLI host and security · 3H and 3J · Q28–29 |
 
 ### Planning review · 2026-12-17
 

@@ -131,6 +131,12 @@ reservations, planning calls, branch attempts, corrections and synthesis
 to parent totals. Preserve unknowns on cancellation and restart. Do not
 reset a limit with a new revision or count workflow nodes as specialists.
 
+For [3J](agent-continuity.md), keep the original worker totals across
+reopening, count the new assignment and its sends once, and keep workflow
+and worker counts disjoint. Q26–29 compare per-job, per-agent, original
+run and parent totals. Identify idle time separately and retain unknown
+coverage. A linked later job cannot rewrite earlier spend or bypass a cap.
+
 ## Implementation order and exit proof
 
 - [ ] Validate quantities, coverage and bounds in `packages/shared`, verify
