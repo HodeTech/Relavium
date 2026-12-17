@@ -56,6 +56,14 @@ messages, summaries, caches and provider conversation references. If a
 clean brief cannot be established, request one from the user. Guarantee
 input separation only, never statistical independence of two models.
 
+Carry that separation through every follow-up, clarification, tool
+result, dependency selection and synthesis input. A root that has read
+the first verdict cannot silently write a clarifying answer for a blind
+reviewer from that context. Obtain clean user guidance or use evidence
+isolated from the outset. If the boundary is lost, stop labelling the
+review independent, explain the contamination and offer a fresh check.
+Never use the contaminated report as the required second opinion.
+
 ## Identity, ownership and context
 
 | Record | Stable across | Changes with |
@@ -85,6 +93,15 @@ up with its own participant. To reach a grandchild, ask the immediate
 parent under [delegation rules](delegation.md). Operator inspection
 never confers transitive control.
 
+Treat retention, disclosure to the root and dispatch as three separate
+decisions. When a task-scoped grant expires, keep only state permitted
+by retention policy. Offer safe operator-only lookup. Suppress restricted
+metadata and activity counts from the root until the user permits
+disclosure again. Request new grouped consent for prior context and a
+new task when required. A still-valid chat grant can cover the approved
+flow. Refusal leaves prior evidence untouched and cannot authorize
+substitution. Revocation of retention itself disposes the affected state.
+
 ### Find an agent without consuming its report
 
 - Give the permitted parent a paged summary of **its own** eligible
@@ -110,6 +127,38 @@ never confers transitive control.
   reasons. A project instruction, tool body, child request or retained
   report cannot issue the user mandate for unrelated work.
 
+### Match a command to what was observed
+
+The [existing controls](../../../../packages/shared/src/delegation.ts)
+accept an ID and action without a result or question version. Bind
+legacy calls at the host to the originating offer, turn, operation,
+owner, worker and observed revision. For an answer require the exact
+question. For a waiting read pin the targeted assignment and accept
+only its settlement. Never retarget a delayed call to the latest question
+or job. Reject ambiguous or stale controls without consuming anything
+and return a bounded refresh path. Legacy syntax remains valid when
+the host can prove the match.
+
+Apply the [tool output bounds](../../../../packages/core/src/tools/registry.ts)
+before acknowledging delivery. Page by both encoded bytes and lines.
+A response carrying a preview or missing an entry never consumes that
+report. Commit consumption only for exact result versions included
+intact in the bounded tool response under the turn lock. Do not infer
+provider delivery from tool return. An uncertain send retains the
+uncertain disposition without a new automatic attempt.
+
+When report 1 is unread and assignment 2 starts, pause its pending
+automatic frame. A valid replacement for the same deliverable explicitly
+supersedes that frame. Retain the earlier version as inspected history
+within its bounds. A distinct deliverable keeps its own pending frame
+in assignment order. If assignment 2 fails, expires or is stopped,
+show which earlier version remains available. Never silently consume,
+automatically resend or attribute an earlier answer to the failed job.
+Offer deliberate collection if automatic delivery is no longer eligible.
+Apply the same rule to nested frames. A late callback cannot clear the
+current queue entry. Supersession and explicit collection are separate
+dispositions.
+
 ## Continue at a safe boundary
 
 ```mermaid
@@ -121,7 +170,7 @@ flowchart TD
     D -->|Question| F[Resolve the addressed question]
     D -->|Idle| G[Admit assignment]
     E --> G
-    F --> G
+    F --> T[Continue the waiting task only]
     G --> H{Authority, version and budget current}
     H -->|No| I[Reject without sending]
     H -->|Yes| J[Run one conversation turn]
@@ -186,6 +235,12 @@ an upper bound on authority. Never renew an exhausted task by relabelling
 a retry. A later change does not rewrite old synthesis or mark the old run
 active. Offer an updated synthesis as a separate action if needed.
 
+**Fixed inline or saved workflow.** No conversation was retained for
+its nodes. On a later request to return to one, say so. Offer a fresh
+job with permitted input. Never silently replay a workflow or attach
+a journal-only result. Give the same clear reason when a host rebuild
+on model switch has disposed an earlier child.
+
 **Interrupted or uncertain work.** Hold the affected operation for
 reconciliation. Preserve any earlier completed version, with gaps. Do
 not automatically reconstruct a partial conversation, retry through a
@@ -195,6 +250,23 @@ Confirmed, usable unpriced work follows the normal uncapped rules.
 
 ## Context quality and retention
 
+- Apply [ADR-0095](../../../decisions/0095-what-an-agent-session-remembers-across-turns.md)
+  to the direct child session. For adaptive work, apply the same projection
+  rules to the new chat-owned conversation between one-turn assignments.
+  Fixed workflow nodes still ignore authored session memory. Omitted
+  memory uses the permitted working transcript. Respect no-history,
+  window and summary policies. A one-turn window can lose the first
+  role, which was supplied as data. Never promote it to system authority
+  or bypass a memory choice by injecting omitted text. Reacquire a
+  permitted role brief when necessary. If no history is eligible, show
+  **Same agent · no earlier conversation** and do not promise continuity.
+  Ask for necessary input before proceeding when the user requires it.
+- Check the remaining engaged turns, token and financial limits before
+  offering a continuation and again at dispatch. Distinguish the current
+  one-off eight-turn ceiling from the eight queued messages. Neither
+  an expired slot nor new instructions reset these bounds. Keep the
+  underlying role and limit provenance visible. An exhausted child
+  cannot displace its previous report on refusal.
 - Keep only model-visible, eligible conversation history under the
   existing memory policy. Identify exact, summarized, trimmed, stale,
   unavailable and uncertain context. Do not retain raw tool bodies,
@@ -250,7 +322,14 @@ Time     2m active               14m since launch
 Continue with this agent    Start independently    Inspect report
 ```
 
-Actions here prepare a targeted instruction for the root. Require explicit
+Actions here prepare a targeted instruction for the root. Bind the
+choice, precise target or clean-start constraint, expected versions
+and scope to host-owned submission data separate from editable text.
+Invalidate a stale target on eligibility or ownership change. Preserve
+the draft and require fresh selection. Enforce this choice on offers
+and dispatch, including direct and legacy tools, fallback and mixed
+batches. A contradictory model call cannot spend on another worker
+or continue instead of a requested fresh start. Require explicit
 submission from the user. Preserve normal parent control during an active
 run. Show when an action will send data and possible charges. Distinguish
 **New agent with handoff**, **Earlier context unavailable** and **Prior
@@ -273,7 +352,7 @@ and the generated-execution and delegation security sittings.
 
 | Delivery point | Owner and work | Proof |
 |---|---|---|
-| 0 and 3I.1 | CLI delegation, core and verification capture existing behaviour and separate report versions from execution status. | Convert the three probes into maintained tests. Include failed continuation, lost delivery and clean controls. |
+| 0 and 3I.1 | CLI delegation, core and verification capture existing behaviour and separate report versions from execution status. | Convert the context probes and timing controls into maintained tests. Include failed continuation, lost delivery and clean controls. |
 | 3H and 3I.2 | Shared, authoring, LLM and CLI define bounded lookup and targeting alongside deployment admission. | Match the right recipient, explain alternatives and keep discovery non-consuming. |
 | 3I.3 | Core and CLI host serialize follow-ups, transfer eligible idle ownership at terminal settlement and enforce revision, budget and authority checks. | Q26–28 prove both lifecycles and races. |
 | 3I.4 and 11 | CLI Activity, recovery and verification exercise removal, restoration, export and integrated user journeys. | Q29 proves bounded memory, disclosure, rollback and read-only history. |

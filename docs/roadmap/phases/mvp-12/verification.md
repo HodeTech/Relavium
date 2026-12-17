@@ -14,7 +14,7 @@ The planning checks below establish a starting point. No proposed feature has pa
 6. **Set the first implementation boundary.** Land one fixture for a dim decision key, one for draft or queue loss, one for scrolling during a card and one for an unanswered parked text gate. Add the paired write fixture from [4A](recovery.md). Change the affected owner and its regression together. Keep unrelated suites green. Rebaseline visible text only after key, focus, timing and authority assertions pass.
 7. **Baseline the support journey.** Recheck [the dated inventory and focused tests](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence) on the integrated revision. Compare a successful fallback, a failed child with a successful parent, a skipped and failed sweep, an unavailable store and an observable fatal failure. Record current behaviour without a recorder. Keep two projects and concurrent CLI invocations under the same disposable home.
 8. **Baseline the project review.** Reproduce the [recorded failure families](../../../analysis/dynamic-workflows-2026-12-17.md) using synthetic fixtures, including the earlier admission and draft cases. Record caller, role, eligibility, actual requests, accepted tasks, per-branch outcome, retained deliverables, effects, charges and all omissions. Capture a successful fixed graph for comparison. Freeze resource bounds and reference hardware for [3I](dynamic-workflows.md#proof-compatibility-and-rollback). Do not recreate the private session or require paid model calls.
-9. **Baseline agent continuity.** Convert the [three offline probes](../../../analysis/dynamic-workflows-2026-12-17.md#additional-controlled-evidence-on-2026-12-17) into regressions. Compare direct and catalog workers, repeated workflow references and an explicit prior-output reference. Measure idle retention, active time, later-turn instructions, raw tool exclusions, usage and delivery. Include a version that must start fresh.
+9. **Baseline agent continuity.** Convert the [context probes and timing controls](../../../analysis/dynamic-workflows-2026-12-17.md#additional-controlled-evidence-on-2026-12-17) into regressions. Compare direct and catalog workers, repeated workflow references and an explicit prior-output reference. Measure idle retention, active time, later-turn instructions, raw tool exclusions, usage and delivery. Include a version that must start fresh.
 
 ### Planning checks on 2026-12-14
 
@@ -212,6 +212,34 @@ equivalent teams that cover the evidence and respect constraints. Exact
 team counts in Q21 test the controlled scheduler. A scripted transport
 cannot establish how well an actual model plans. Mark missing model
 trials explicitly and require separate authorization for paid tests.
+
+**Continuation boundary controls.** Include these negative cases in
+the corresponding journeys.
+
+- Q26 exercises no history, a one-turn window, a compacted summary and
+  a lost first-message role. Verify request content in each case.
+  Count the original child turn. Refuse the ninth at the current one-off
+  cap without egress or report loss. A separate fixture exhausts the
+  token budget at exactly 84. Block the next send before changing the
+  previous result. With controlled disposal, distinguish a full route
+  from the turn cap, key rotation and failed provider delivery. Test
+  progress after capacity returns without sleeping or replaying work.
+- Q27 expires a task-only grant between run completion and later lookup.
+  No unapproved metadata or sends. Compare new consent, explicit denial
+  without substitution and an existing compatible chat grant. Request
+  a reviewer from a fixed workflow and a disposed worker after a model
+  switch. Show unavailable context without a send or automatic replacement.
+- Q28 attempts a conflicting legacy launch after selecting Continue
+  and a conflicting reuse after selecting Start independently. Require
+  zero unintended sends. Inject a previous finding into a clarification,
+  changed input or tool result. Keep blind work isolated or explicitly
+  mark independence lost. Race an answer to question one against a
+  newer question and a delayed read against a different result.
+- Q28 also tests two large reports with an omitted middle entry in a
+  larger page and a separate line-limit case. A clipped result remains
+  unconsumed. Cover unread report 1 with a replacement, a distinct job,
+  failure and stop before report 2. Repeat on a nested worker. Compare
+  pending delivery, inspected history and actual parent input.
 
 **Integrated later-turn journey.** Run Q26–29 in hosted and standalone
 chat through the actual root tool offers. Seed independent markers for

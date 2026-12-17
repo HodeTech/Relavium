@@ -88,7 +88,12 @@ reading it in `/activity` or the agents dock does not consume it. A live worker'
 A successfully completed worker can accept `send` again while its
 [owning host](../../../apps/cli/src/delegation/host.ts) remains open.
 It reacquires a live slot, gets a new timeout and continues with the
-same child session, identity and cumulative usage. Starting or draining
+same child session, identity and cumulative usage. Its earlier text
+remains subject to the [session memory policy](../../decisions/0095-what-an-agent-session-remembers-across-turns.md).
+The [one-off definition](../../../apps/cli/src/delegation/catalog.ts)
+sets an eight-turn limit including the initial engaged turn. That limit
+is separate from the pending-message queue. A catalog definition can
+carry different memory and turn limits. Starting or draining
 workers must wait. Failed or actively stopped workers cannot reopen.
 A closed host releases the child. Restored Activity cannot receive a
 follow-up. A separate invocation of the same catalog definition starts

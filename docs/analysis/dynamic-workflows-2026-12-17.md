@@ -197,9 +197,13 @@ The 13 searches and two file reads are consistent with the root looking
 for additional guidance. The record cannot prove the motive for each
 call. A user working in an unrelated repository should get the same
 quality of authoring guidance. Keep the instructions, live schemas,
-examples, preflight and dispatch policy in agreement. For example, the
-earlier reported array and object inputs need a generated-subset check.
-Use supported input kinds and explicit data references. Never rely on a
+examples, preflight and dispatch policy in agreement. The [input declaration parser](../../packages/shared/src/workflow.ts)
+accepts string, number, boolean, file path, code diff and secret. Array
+and object are invalid at that boundary even if valid in a JSON schema.
+The generated policy further excludes file paths, secrets and authored
+validation patterns. The current skill correctly lists the four remaining
+kinds. That earlier validation error is separate from these six admitted
+runs. Use supported input kinds and explicit data references. Never rely on a
 general YAML example as proof of acceptance by the current host.
 
 ### Dynamic authoring and a fixed execution plan
@@ -428,12 +432,12 @@ a synthesis needs sources, verification status and explicit gaps.
 
 | Lead | Assessment at the inspected revision | Decisive follow-up |
 |---|---|---|
-| Duplicate spend | [Acknowledgement](../../packages/db/src/route-spend-store.ts) does not inspect every change count. Only certain priced receipts require a match. Double charging was unproven. | Repeat settlement with missing, matching and already acknowledged receipts. |
-| Invalid spend rows | Per-row checks and [aggregate replay](../../apps/cli/src/providers/route-spend-replay.ts) differ. | Inject inconsistent rows whose totals look valid. |
-| Capacity overflow | Non-negative checks and subtraction reject exhausted capacity in the inspected path. | Exercise boundary amounts before claiming a bypass. |
-| Cross-server tool collisions | [Discovery refresh](../../packages/mcp/src/manager.ts) builds a fresh set. Reviewed names also constrain dispatch. | Compare two servers across refresh and actual resolution. |
+| Duplicate spend in `acknowledgeRouteSessionCost` | [Acknowledgement](../../packages/db/src/route-spend-store.ts) does not inspect every change count. Only certain priced receipts require a match. Double charging was unproven. | Repeat settlement with missing, matching and already acknowledged receipts. |
+| Invalid spend rows in `readUsdExposure` | Per-row checks and [aggregate replay](../../apps/cli/src/providers/route-spend-replay.ts) differ. | Inject inconsistent rows whose totals look valid. |
+| Capacity overflow in `assertSessionCapacity` | Non-negative checks and subtraction reject exhausted capacity in the inspected path. | Exercise boundary amounts before claiming a bypass. |
+| Cross-server tool collisions in `refreshDiscovery` | [Discovery refresh](../../packages/mcp/src/manager.ts) builds a fresh set. Reviewed names also constrain dispatch. | Compare two servers across refresh and actual resolution. |
 | Misplaced comment | Confirmed in [limits](../../packages/core/src/limits.ts). | Correct at source during the limits review. |
-| Similar clamps | [Output cap](../../packages/llm/src/output-cap.ts) has different eligibility conditions. Similarity alone proves no defect. | Compare both paths against a shared set of route cases. |
+| Similar clamps around `cappedMaxTokens` | [Output cap](../../packages/llm/src/output-cap.ts) has different eligibility conditions. Similarity alone proves no defect. | Compare both paths against a shared set of route cases. |
 
 ## What survives a completed task
 
@@ -475,7 +479,12 @@ private reasoning memory or uninterrupted provider-side session.
 3. A later parent turn can use `delegation_status` to recover direct IDs
    and `delegation_control` with action `send`, that exact ID and a
    follow-up. An omitted ID list on the status tool enumerates the
-   parent's workers. The [built-in descriptions](../../packages/core/src/tools/builtins.ts)
+   parent's workers at the host boundary. The [registry](../../packages/core/src/tools/registry.ts)
+   bounds the result later. Reading many large reports can mark results
+   consumed before a middle item is clipped. The [default result budget](../../packages/core/src/tools/types.ts)
+   is 50 KiB and 2,000 lines. Two 32,000-character results can exceed it.
+   Host enumeration alone does not prove model receipt.
+   The [built-in descriptions](../../packages/core/src/tools/builtins.ts)
    emphasize “live” workers. They do not explain completed-worker reuse
    well. A model status read can consume pending delivery. Activity
    inspection is separate. A follow-up needs neither a fresh catalog
@@ -487,7 +496,10 @@ private reasoning memory or uninterrupted provider-side session.
    are different things. A failed follow-up can therefore leave the
    original good result unavailable from the current-result slot.
 5. At shutdown the host stops work, joins cleanup and disposes child
-   resources. Reopening chat builds a new host. The
+   resources. A model switch through `/models` can rebuild this host
+   within an otherwise continuous root conversation. The old worker is
+   no longer addressable when its owning host closes. Root session ID
+   equality alone is insufficient. Reopening chat builds a new host. The
    [Activity journal](../../apps/cli/src/chat/session-activity.ts)
    can display bounded results or omissions. The root may also have
    received a framed report. Neither constitutes a callable child.
@@ -508,7 +520,18 @@ for queued sends, timeouts, re-admission, descendant draining and stale
 delivery. The [shared bounds](../../packages/shared/src/delegation.ts)
 limit the worker's result to 32,000 characters. The operator transcript
 has separate entry and text bounds. None of these is a guarantee about
-what fits in the next model request. The host's elapsed interval starts
+what fits in the next model request. The [one-off builder](../../apps/cli/src/delegation/catalog.ts) sets
+`max_turns` to eight. The first engaged child turn counts. Tool requests
+within a turn do not each consume another turn. A queue of eight pending
+messages is a separate bound and offers no promise that all can run.
+A catalog child can have different authored limits. Its clamped
+definition also retains its [memory policy](../decisions/0095-what-an-agent-session-remembers-across-turns.md).
+Under `none` the next request has no earlier conversation. A window
+can exclude the original task. A summary is a lossy projection. The
+one-off role is labelled data in the first message and may leave the
+effective context. An ID alone cannot promise that role is still visible.
+
+The host's elapsed interval starts
 at original launch. Reopening after a long idle gap can include idle time
 in the displayed interval. Distinguish lifespan from active time.
 
@@ -561,7 +584,40 @@ files, account or live inference. They are separate from the original
 | Repeat with tools enabled and three successful reads in the first node. | The extra within-node round occurred. The second node still lacked the first prompt and answer. |
 
 The first two rows are one test. The other two are variants of one node
-fixture. All three passed. The driver addressed the host directly. This
+fixture. Three further controls checked the difference between passing
+an output and retaining a session, and what happens to the first report
+when a follow-up is refused.
+
+| Additional control | Observed outcome |
+|---|---|
+| Explicitly pass the first answer into the second node's prompt using a prior-output reference. Run once without tools and once with the earlier reads enabled. | Both requests included the referenced answer as part of a new user message. Each had only system and user roles. The first node's task was absent. Sharing output works without conversational continuity. |
+| Set the worker budget to 84 synthetic tokens. Let its first two calls consume exactly 60 input and 24 output tokens. Complete an unrelated parent turn, then ask the worker to continue. | The next worker send was blocked. The worker showed failed, and neither model status nor the host's current result returned the prior answer. Receiver count stayed at three including the parent. This does not establish that all historical copies were lost. |
+
+All six cases passed with the stated expectations. In the explicit
+reference pair the expected marker was the scripted first answer.
+
+Two additional timing controls separated the child turn limit from
+local transport saturation. With the same two-call initial child turn
+and one intervening parent request, adding a 40 ms interval in this
+fixture allowed child turns two through eight. Turn nine ended at the
+eight-turn cap. The receiver saw ten requests in total and none for
+turn nine. With back-to-back sends, the eighth child turn instead
+reported a generic route, credential or policy refusal. A transport
+observer identified `ProviderRouteCapacityError` before that send.
+There were nine receiver calls in that case.
+
+The [route transport](../../apps/cli/src/providers/route-transport.ts)
+has its own maximum of eight active permits per provider and route,
+independent of child turns or workflow concurrency. The [validated
+fetch](../../apps/cli/src/engine/validated-fetch.ts) releases a permit
+after retained work settles. The [adapter](../../apps/cli/src/providers/route-adapter.ts)
+maps capacity to `route_busy` but shares a generic human explanation
+with other admission failures. This is a scheduling-sensitive local
+control. It does not establish a provider outage, a permanent permit
+leak or a cause of either historical unconfirmed send. Use explicit
+disposal barriers to test it. Sleeping for 40 ms is no production remedy.
+
+The driver addressed the host directly. This
 proves context transport on the tested path, not that a model will choose
 the correct worker in natural conversation. The tests did not demonstrate
 long-history fidelity, reuse after restart or a live provider's response.

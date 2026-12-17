@@ -176,7 +176,9 @@ and the dispatch path. Apply it from the first recognized planning
 turn, including preview and the initial discovery request. A preview
 cannot dispatch any task. Keep the restriction on every continuation, observation,
 wake-up and final response through settlement. Permit only local model
-discovery, the current plan's typed controls and the root question relay.
+discovery, the current plan's typed controls including [scoped non-consuming
+agent lookup](agent-continuity.md#find-an-agent-without-consuming-its-report),
+and the root question relay.
 Reject a mixed batch atomically before dispatch, including a start plus
 an outside action. Reject direct calls, stale offers and attempts to
 start another run or specialist outside this plan. No ordinary write,
