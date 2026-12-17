@@ -197,3 +197,11 @@ Reproduce a late second file while the first file of a recalled message is being
 In a running Home chat type private text and recall the last submitted line with Up. End the chat with two interrupts. Open a chat without sending a first message, here through `/author`. Down retrieved the private text. Clear navigation when a writer leaves, including the temporary draft held by Up. The first rerun of both suites passed 166 tests before adding the four command checks.
 
 The expanded check passed 723 tests in 25 files. On `0f5ff3b62` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,663 tests with 84 skipped.
+
+### Enter during a file check
+
+The two independent checks of `47d02a402..bc253f9a0` found another way to send work while a recalled file was being checked. In both chats, hold Enter during the read and let a second file arrive. An unmarked repeat could queue or send the updated selection without a new decision. With an explicit second press, the waiting group could also remain unpaused when the check stopped. The six regression cases failed on the earlier code.
+
+Treat the check as the owner of the opening Enter. When the check loses its draft or a file is refused, guard the return and settle the group waiting for a turn that will never start. A fresh reported Enter can still send the reviewed draft. All 58 discard and transition checks passed on the combined tree.
+
+The integrated check of `06e2ae2a8` with the pending 2b implementation passed all 28 tasks and seven builds (24 and six cached). The CLI passed 34,717 tests with 84 skipped.
