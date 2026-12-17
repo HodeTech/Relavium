@@ -9,7 +9,8 @@ Use these groups to review changes that share a user journey. The unit numbers i
 | Step | Scope and first proof |
 |---|---|
 | 1 | Unit 0 and first changes in 1b, 1e, 6.1–2 and 4A. Pin a decision over a readable transcript and correct a missing parent before any effect. |
-| 2 | 2a, 1d and 6. Protect a draft and the waiting group on Home and in both chats, then answer the right parked gate through a measured editor. |
+| 2a | Transcript 2a and its 1d hints. Keep unsent messages local through a guarded discard or cancelled navigation. |
+| 2b | Remaining 1d and 6. Answer the right parked gate through a measured editor. Check durable decisions and withdrawal separately from the loss of transient work. |
 | 3 | Remaining 1, 10.1–2, 10.4 and 2. Fit the transcript, keyboard, usage and budget evidence together. Include compact monochrome, soft profiles, inline scrollback and renderer cost checks. |
 | 4 | 3C–F, 3A–B, 4B–D and 3I.1. Verify grants, assignments, terminal outcomes, delivery, origin and export before enabling reviewed workflow discovery. |
 | 5 | 5, 7–8, 10.3 and 3G. Exercise keyless entry, Resume and management across the three hosts. Match effective offers to grants before preferring a command. |
@@ -109,3 +110,14 @@ The same cumulative review reproduced two more jumps. A paused, 900-line fenced 
 After these corrections, 28 workspace tasks and seven builds passed. The CLI ran 34,564 passing tests with 84 skipped.
 
 Two independent reviewers then examined the cumulative committed range `a2dbd73e6..598011748`. The code reviewer reported no remaining finding and the separate defensive review passed by inspection. Both assessments apply to this increment. They leave the cross-platform, real terminal and integrated journey evidence tracked in [verification](verification.md) open.
+
+
+## Step 2a · Unsent work
+
+The original second review group split at the storage boundary. This part changes Home and both chat hosts, including setup, interrupted session changes and the common keyboard owner. The next part writes a durable workflow event and rechecks the identity under a lease. No pending message belongs in that event.
+
+Before changing the owners, two mounted 80×24 monochrome chats with no provider cleared the draft on the first idle interrupt. A second interrupt with two paused messages removed them. An empty composer and two waiting messages lost both on the first press. The six combinations of host and typed `/exit`, `/cancel` or `/clear` all reached the dispatcher immediately. The Home control appears under [Interactive fixtures](#interactive-fixtures).
+
+The [new tests](../../../../apps/cli/src/render/tui/discard-review.test.ts) exercise the measured decision, a stale editor, owner or queue, held and pasted input and the two distinct decisions when a draft and two waiting messages coexist. The first broad run exposed a real startup regression in Ctrl+D and an early adoption of a resumed chat during writer cleanup. Restored the startup exit route and the existing teardown barrier. Commit a reviewed discard after the transition has settled and retain the queue if the checked replacement loses authority. The keyless and setup fixtures now retire their returned test drafts explicitly before checking an empty Home exit.
+
+On `308162e72`, 28 workspace tasks and seven builds passed (24 and six cached respectively). The CLI passed 34,579 tests with 84 skipped. An isolated NO_COLOR tmux 3.7b PTY at 80×24 ran the built CLI without credentials. The first interrupt showed the draft review. An early affirmative left the locked question open. A second interrupt restored the synthetic draft. After reopening and waiting 2.5 seconds the affirmative cleared only the draft. Two subsequent interrupts armed and exited from the empty Home.
