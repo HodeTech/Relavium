@@ -37,6 +37,13 @@ model binding, node questions, result reuse and fixture isolation.
 [4D](recovery.md#workflow-handoff) and [Q20–25](verification.md#repeatable-integration-journeys)
 address these in the plan. Runtime evidence remains open.
 
+A fresh cumulative review through `c42f55e0e` found two further gaps.
+[Q21 and Q25](verification.md#repeatable-integration-journeys) now
+require proof of operator origin before a first adaptive launch and
+[export controls](recovery.md#protect-attachments-during-ordinary-session-export)
+for reviewed reports and session-only tools. Both are implementation
+requirements. The review did not authorize runtime activation.
+
 ## Readiness review · 2026-12-16
 
 Compared the December 14 plan with `development` at `27e098343`, the

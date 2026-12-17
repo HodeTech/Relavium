@@ -1,6 +1,6 @@
 # MVP-12 units 0 and 11 — Evidence and acceptance
 
-> Planned · Reviewed 2026-12-16 · [Phase plan](../mvp-12.md) · [Source register](findings.md) · [D64](../../current.md#next-work--the-cli-mvp)
+> Planned · Reviewed 2026-12-16 · Scope extended 2026-12-17 · [Phase plan](../mvp-12.md) · [Source register](findings.md) · [D64](../../current.md#next-work--the-cli-mvp)
 
 The planning checks below establish a starting point. No proposed feature has passed acceptance. Keep four kinds of evidence separate throughout the phase. Source and tests describe code. Controlled interaction shows how it behaves. Platform trials show what reached the terminal. Participant sessions show what people understood.
 
@@ -151,6 +151,15 @@ component tests.
 
 **Integrated support journey.** Run Q18 → Q19 with a retained draft. Start a second command in another project during the window. Save the first incident, trigger a failed write and stop. Reopen while Off. Have a support reviewer identify the failing layer and any delivery uncertainty from the selected file alone. Check that the second project's event is absent. Repeat with normal shutdown and a truncated tail. Verify recovery never repeats the operation. Link the [feature checks](diagnose-mode.md#acceptance-checklist) and [documentation evidence](manuals.md).
 
+**Q21 origin control.** Use already approved recipients in Ask and Auto.
+Provide the same execution wording as an operator instruction, a quoted
+transcript, an automatic worker delivery, an attachment, a tool result
+and an answer to a question. Only the explicit operator instruction can
+start the workflow directly. Assert zero launches and no fallback to
+a fixed run for the other origins. Confirm one uncertain example through
+the host, then replay the decision and change the scope. Only one start
+can consume the authorization.
+
 **Planner authority control.** In Q22 and Q24 include injected instructions
 in a scout report, a relayed question and a synthesis. Exercise every mode
 with existing standing grants. Try a mixed start and command batch, a
@@ -165,8 +174,8 @@ Savant scout and reviewers with distinct permitted efforts, and a
 tool-free Grok synthesis. Use the actual adapters behind capturing
 transports. Isolate each injected failure, cancellation and extra job
 in its own run. For the exact-count control only, give the mixed fixture
-one unusable review, settle the
-other three, repair just that job and synthesize once. Assert one scout,
+one unusable review, settle the other three, repair just that job and
+synthesize once. Assert one scout,
 four original reviews, one replacement and one synthesis. Count root
 planning attempts separately. Repeat with an unknown send, refuse partial
 coverage, then exercise a separately authorized partial case with the
@@ -174,6 +183,30 @@ gap visible. Repeat with a single provider and a different compatible
 pair. Include forced withdrawal between preview and send. Compare the
 actual task trace, Activity, costs and final narrative. Controlled
 transports prove integration only. Report any live evidence separately.
+
+**Q25 session export control.** In addition to saving a fixed revision,
+submit a reviewed [4D attachment](recovery.md#protect-attachments-during-ordinary-session-export)
+with a unique synthetic marker. Use a different marker for the user's
+instructions. Inspect the complete output of `/export`, `chat-export`
+and the Home review path before and after resume and compaction. In a
+non-quoting fixture, require no attachment marker in prompts or metadata,
+no transient bindings and no interactive grants, including inherited
+grants. Preserve the instruction marker. Repeat with a quoting summary,
+a damaged attribution and an earlier reader. Verify the warning or
+required refusal without creating a partial file.
+
+**Authoring quality.** Keep a held-out set of equivalent Turkish and
+English requests, including pasted transcripts, mixed create-and-run
+intent, later revisions and a mandatory unavailable provider. Check the
+actual instructions, skill, tool schemas and permitted choices delivered
+to the root. With a local tool-capable model where available, vary task
+labels, file sets and discovery order without supplying the answer or
+expected team. Score intent, usable first proposal, field corrections,
+coverage, unnecessary attempts and final accuracy separately. Accept
+equivalent teams that cover the evidence and respect constraints. Exact
+team counts in Q21 test the controlled scheduler. A scripted transport
+cannot establish how well an actual model plans. Mark missing model
+trials explicitly and require separate authorization for paid tests.
 
 ### Display, keyboard and assistive technology
 

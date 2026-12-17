@@ -164,6 +164,31 @@ pending, uncertain, stale, evicted, nested-only and journal-only results.
 A task grant ends with the task. Recheck current disclosure rights and
 obtain any required fresh permission. Reuse grants no execution rights.
 
+### Protect attachments during ordinary session export
+
+Keep the submitted excerpt as a distinct, validated part with durable
+source and disclosure information. Never flatten it into the user's
+typed instructions. Carry that distinction through retention, compaction,
+resume, recipient changes and every reader. Reject a new representation
+on older readers that could mistake it for user intent. Verify the
+reader and writer transition before enabling persistence. If a restriction
+cannot survive retention, refuse that attachment and preserve the draft.
+
+In the [session serializer](../../../../packages/core/src/export/serializer.ts)
+exclude the direct excerpt from both executable prompts and embedded
+transcript metadata. Preserve the person's own instructions when
+separable. Refuse the affected export with a safe reason when attribution
+is ambiguous. Check inherited agent grants, empty tool lists and turns
+without tool calls. Classify `list_workflows` and every chat-only 3H and
+3I control as session-only. No imported agent or node may inherit those
+powers. Never place a choice token or live handle in exported history.
+
+As with [recorded questions](../../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md#5-an-export-carries-none-of-it),
+ordinary replies and summaries can restate evidence. Explain that risk
+before attachment and export. Preserve any stricter source restrictions
+on derived content. Do not promise removal of all quotations. Refuse
+export when a binding restriction cannot be enforced.
+
 ## Acceptance and release evidence
 
 - [ ] Run the paired fixture through a scripted provider, real chat assembly, approval input, native publication and local database. Parameterize ignored and visible roots, existing and missing folders, option omitted, false and true, new file, overwrite, append and declined approval. Assert equal policy, exact bytes and permissions, a single publication, no early directory creation and no alternative destination. Verify undo and command-grant state.

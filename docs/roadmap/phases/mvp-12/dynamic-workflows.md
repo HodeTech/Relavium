@@ -148,9 +148,22 @@ without a loaded skill and adapters with weaker schema enforcement.
 
 ### Keep planning inside the authorized run
 
+Distinguish preview from execution before the first planning request.
+Bind a start to a fresh, explicit operator instruction to run this work
+or to a dedicated host decision on the exact proposed scope. A clear request to discover, plan and run
+needs no second start prompt. An uncertain request can produce a preview
+and a guarded **Run this plan** action. Verify origin at the input owner,
+retain the initiating chat, project, turn and scope, and consume the
+start once. A provider's user-role text alone proves no intent. A queued
+batch, quoted example, model proposal, automatic worker delivery, report,
+attachment, tool result or question answer cannot supply this authority.
+Recipient approval alone cannot start work. A refusal cannot switch to
+a fixed run to bypass the decision.
+
 Enforce the planner's read-only scope in both the root's tool offer
-and the dispatch path. Enter it before accepting an adaptive start or
-returning evidence. Bind it to every same-turn continuation, observation,
+and the dispatch path. Apply it from the first recognized planning
+turn, including preview and the initial discovery request. A preview
+cannot dispatch any task. Keep the restriction on every continuation, observation,
 wake-up and final response through settlement. Permit only local model
 discovery, the current plan's typed controls and the root question relay.
 Reject a mixed batch atomically before dispatch, including a start plus
@@ -196,7 +209,8 @@ requires a separate authorized action. A report cannot trigger either.
    Reject identity reuse with different input. Reject stale changes with
    the current safe difference. Serialize scheduling, decisions and
    settlement for a run. Recheck permission and reserve resources before
-   dispatch. A rejected revision creates no runnable subset or charge.
+   dispatch. A rejected revision launches no tasks. Preserve any charges
+   for planning already performed.
 5. Bound task count, depth, fan-out, revisions, evidence bytes, retries,
    idle waits, planning operations, requests per revision, wall time and concurrency
    across the entire run. Derive concrete defaults in unit 0 from existing
