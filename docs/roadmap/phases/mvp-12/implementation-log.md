@@ -244,3 +244,16 @@ The cumulative review also caught a Home draft containing only whitespace. Selec
 All 155 focused tests and all 327 tests on the staged source in a separate checkout passed. In a disposable keyless project under tmux at 80×24 with colour off, choose a project skill with Enter and repeat after 120 ms. Append `staging`, open discard and keep. The draft still read `/release staging`. In the next build, type `private draft @z` with no matching file. Enter and a repeat after 150 ms left the draft and its discard decision available. No setup opened.
 
 The integrated check of `d76bc9f71` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). CLI results were 34,743 passed and 84 skipped.
+
+### Activation, pending selection and row removal
+
+Two fresh checks of `47d02a402..f77340159` found four remaining handoffs. Reproduce each with delayed asynchronous completion and a direct assertion on what was sent or retained.
+
+- Pick a file with Tab on an empty Home. Enter before the read completed and a repeat after it started a chat. Keep the arriving attachment until an intentional press.
+- Remove the focused row from another terminal while Home holds a draft. Its Enter was swallowed only once. Protect the retained editor on returning from the row. With no work, the next Enter still opens the expected view.
+- During activation of a replacement writer in Home, type and queue a message. No turn will settle that group. Pause it on completing activation. Ctrl+C now reviews the group and a second interrupt keeps it.
+- On standalone activation with a group from a previous model, interrupt, start holding Enter and finish activation. A repeat released the group. Renew the handoff guard at activation completion.
+
+All four cases failed before correction. Seven focused suites passed 295 tests after correction. In a separate checkout the staged source passed all 405 tests across 13 suites.
+
+The integrated check of `97d701841` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). CLI results were 34,746 passed and 84 skipped.
