@@ -48,7 +48,7 @@ function hint(attention: number): string {
   return (
     frame
       .split('\n')
-      .find((row) => row.includes('[Ctrl+C] exit'))
+      .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft'))
       ?.trim() ?? ''
   );
 }

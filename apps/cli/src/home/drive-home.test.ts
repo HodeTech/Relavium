@@ -425,6 +425,12 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
             timeout: WAIT_MS,
           });
         }
+        // A failed first build restores the draft. Retire it before exercising empty Home exit.
+        if (cut === 'fresh') {
+          expect(ui.controller.getSnapshot().input.text).toBe('first');
+          for (let remaining = 'first'.length; remaining > 0; remaining--)
+            ui.controller.handleKey('', { backspace: true });
+        }
         ui.controller.handleKey('c', CTRL_C);
         ui.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
         await running;
@@ -1810,6 +1816,8 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       'hello',
     );
 
+    for (let remaining = 'hello'.length; remaining > 0; remaining--)
+      props.controller.handleKey('', { backspace: true });
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
     expect(await drivePromise).toBe(EXIT_CODES.success);

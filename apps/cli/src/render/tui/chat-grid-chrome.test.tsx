@@ -266,9 +266,9 @@ describe.each(HOSTS)('the margin of the chat is the host’s, in the %s host', (
         await m.until(() => m.text().includes('agent'));
         const draft = m.frame();
         expect(markedRows(draft, grid), draft.join('\n')).toEqual([]);
-        // clear the draft with Ctrl+C, then open the palette and type a hostile query into it
-        m.key('\u0003');
-        await m.until(() => !m.text().includes('agent'));
+        // Delete the line with the editor, then open the palette.
+        m.key('\u0015');
+        expect(await m.until(() => !m.text().includes('agent'))).toBe(true);
         m.key('/');
         await m.until(() => m.text().includes('Enter run'));
         m.key(`${CHEVRON}${TRIANGLE}`);

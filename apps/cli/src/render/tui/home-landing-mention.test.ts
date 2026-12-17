@@ -19,7 +19,6 @@ import type { AgentsPort } from '../../home/agents-port.js';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { HomePopupKind, HomePopupsPort } from '../../popups/home-port.js';
 import {
-  ATTACHMENTS_CLEARED,
   createHomeController,
   type HomeChatSession,
   type HomeControllerDeps,
@@ -492,13 +491,16 @@ describe('the landing’s send carries them into the FIRST message, by the chat�
 });
 
 describe('the attachments go with the draft', () => {
-  it('Esc on the landing drops them (the chat’s clear) and says so once; the draft stays', async () => {
+  it('Esc on the landing reviews the draft with its attachments and lets the person keep both', async () => {
     const r = rig();
     await pickNotes(r);
+    const before = r.c.getSnapshot();
     r.c.handleKey('', ESC);
-    expect(r.c.getSnapshot().attachments).toEqual([]);
-    expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
-    expect(r.announce).toHaveBeenCalledExactlyOnceWith(ATTACHMENTS_CLEARED);
+    expect(r.c.discard.getSnapshot()?.question).toBe('Discard this draft and 1 attachment?');
+    r.c.handleKey('', ESC);
+    expect(r.c.getSnapshot().input).toBe(before.input);
+    expect(r.c.getSnapshot().attachments).toBe(before.attachments);
+    expect(r.announce).not.toHaveBeenCalled();
   });
 
   it('the second Ctrl+C leaves the Home, and a read on its way lands nowhere', async () => {
@@ -687,17 +689,14 @@ describe.each(['the landing', 'the chat in front'] as const)(
       expect(await sentLine(r)).toContain(CONTENT);
     });
 
-    it('the first Ctrl+C: a draft it clears (in a chat) takes its files along; a draft it keeps (the landing arms the exit) keeps them', async () => {
+    it('the first Ctrl+C reviews the draft with its files and arms nothing', async () => {
       const r = await begin();
       await pickNotes(r);
       r.c.handleKey('c', CTRL);
-      if (where === 'the chat in front') {
-        expect(r.c.getSnapshot().input.text).toBe('');
-        expect(r.c.getSnapshot().attachments).toEqual([]);
-      } else {
-        expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
-        expect(r.c.getSnapshot().attachments).toHaveLength(1);
-      }
+      expect(r.c.discard.getSnapshot()?.question).toBe('Discard this draft and 1 attachment?');
+      expect(r.c.getSnapshot().interruptArmed).toBe(false);
+      expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+      expect(r.c.getSnapshot().attachments).toHaveLength(1);
     });
   },
 );

@@ -236,6 +236,10 @@ function setup(
       if (holdNotice && notices === 1) await held;
     });
   const end = async (p: RootAppProps): Promise<void> => {
+    // Failed builds give the draft back. Remove it before the empty Home exit.
+    for (let n = p.controller.getSnapshot().input.text.length; n > 0; n--)
+      p.controller.handleKey('', { backspace: true });
+    expect(p.controller.getSnapshot().input.text).toBe('');
     p.controller.handleKey('c', { ctrl: true });
     p.controller.handleKey('c', { ctrl: true }); // two presses leave: the first arms (ADR-0115 §1)
     await running;

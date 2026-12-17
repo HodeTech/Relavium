@@ -275,6 +275,10 @@ function journey(
         ui(p).input('c', { ...key, ctrl: true });
         await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
       }
+      // The scenario may intentionally leave an unsent draft on Home.
+      for (let n = p.controller.getSnapshot().input.text.length; n > 0; n--)
+        p.controller.handleKey('', { backspace: true });
+      expect(p.controller.getSnapshot().input.text).toBe('');
       p.controller.handleKey('c', { ctrl: true });
       p.controller.handleKey('c', { ctrl: true }); // two presses leave: the first arms (ADR-0115 §1)
       await running;

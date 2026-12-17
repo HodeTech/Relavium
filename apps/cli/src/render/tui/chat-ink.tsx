@@ -1,3 +1,5 @@
+import { createDiscardReview, navigationAction, type UnsentWork } from './discard-review.js';
+import { DiscardReviewView } from './discard-review-view.js';
 import { decisionReadingKey, useDecisionScroll } from './decision-scroll.js';
 import {
   NoteDraftMarkers,
@@ -662,7 +664,7 @@ const leavesTwice = (host: ChatHost): LegendExit =>
  * The idle prompt's hint bar (2.5.C S6, ADR-0146 §4): the second `Ctrl+C` while the first is armed, the `/` palette and `Shift+Tab`, which
  * changes the chat mode (`reduceChatKey` reads it as `cycle-mode`; the mode's own name is on the status line), at an empty prompt with the key
  * that leaves and where it leads (the Home, or the end of a stand-alone chat), else the draft's own keys. With a draft the first `Ctrl+C`
- * only clears it, so a hint that said `back to Home (twice)` there would be false.
+ * opens discard review, so a hint that said `back to Home (twice)` there would be false.
  */
 export function idleHint(
   interruptArmed: boolean,
@@ -684,8 +686,8 @@ export function idleHint(
           { keys: 'Enter', verb: 'send' },
           { keys: columns >= 76 ? 'Shift+Enter/Ctrl+J' : 'Ctrl+J', verb: 'newline' },
         ],
-        // Not a leaving key: with a draft the first `Ctrl+C` only clears it, so this stays the `close` class (the legend needs an exit key).
-        exitKey.close('Ctrl+C', 'clear the draft'),
+        // Not a leaving key: with a draft the first `Ctrl+C` opens discard review, so this stays the `close` class (the legend needs an exit key).
+        exitKey.close('Ctrl+C', 'review draft'),
       );
 }
 
@@ -1004,8 +1006,12 @@ function hintFor(props: PromptBlockProps): string {
   if (props.queueControls?.kind === 'remove')
     return props.queueRemovalVisible ? QUEUE_REMOVE_HINT : QUEUE_BACK_HINT;
   const hasQueue = props.queueCount > 0;
-  if (props.notification !== undefined && !(props.running && hasQueue)) return props.notification;
   if (props.interruptArmed) {
+    const draft = props.editor.text !== '' || props.attachments.length > 0;
+    if (draft) {
+      const waiting = hasQueue ? ' + ' + String(props.queueCount) + ' waiting' : '';
+      return legend([{ text: 'Lose draft' + waiting }], leavesAgain(props.host));
+    }
     if (!hasQueue) return runningHint(true, props.host);
     const warning = {
       text: `${props.queueCount} queued message${props.queueCount === 1 ? '' : 's'} will be discarded`,
@@ -1015,21 +1021,20 @@ function hintFor(props: PromptBlockProps): string {
     const destination = props.host === 'home-chat' ? 'Home' : 'end';
     return legend([], exitKey.leave(`${destination} · drop ${props.queueCount} queued`, 'Ctrl+C'));
   }
+  if (props.notification !== undefined && !(props.running && hasQueue)) return props.notification;
   if (props.running && !hasQueue) return runningHint(false, props.host);
   const empty = props.editor.text === '' && props.attachments.length === 0;
   if (!props.running && props.state.sessionTurnCap !== undefined) {
     const cap = { text: `Turn limit ${props.state.sessionTurnCap} reached` };
     if (empty && props.canTakeBack) {
-      const exit = exitKey.close('Ctrl+C', 'discards the queue');
+      const exit = exitKey.close('Ctrl+C', 'review queue');
       const required = [cap, { keys: '↑', verb: 'take back' }];
       const optional = props.queueActions
         ? [{ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 1 }]
         : [];
       return legend(fitLegend(required, optional, exit, props.grid.text, displayWidth), exit);
     }
-    const exit = empty
-      ? exitKey.close('/', 'commands')
-      : exitKey.close('Ctrl+C', 'clear the draft');
+    const exit = empty ? exitKey.close('/', 'commands') : exitKey.close('Ctrl+C', 'review draft');
     return legend([cap], exit);
   }
   if (props.running || (hasQueue && (empty || props.queueActions))) {
@@ -1040,9 +1045,9 @@ function hintFor(props: PromptBlockProps): string {
           ? exitKey.close('Esc', 'stop & continue')
           : STOP_THE_TURN
       : !empty
-        ? exitKey.close('Ctrl+C', 'clear the draft')
+        ? exitKey.close('Ctrl+C', 'review draft')
         : props.queuePaused
-          ? exitKey.close('Ctrl+C', 'discards the queue')
+          ? exitKey.close('Ctrl+C', 'review queue')
           : leavesTwice(props.host);
     if (props.notification !== undefined) {
       const exitHint = legend([], exit);
@@ -2124,6 +2129,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     props.modePrompt?.ui.getSnapshot().active !== true;
   const acceptsInput = (): boolean =>
     props.inputEnabled?.() !== false && holdsCustody(liveOverlays());
+  const [discard] = useState(() => createDiscardReview({ history: props.store.keyHistory }));
+  const discardPrompt = useSyncExternalStore(discard.subscribe, discard.getSnapshot);
+  useEffect(() => () => discard.keep(), [discard]);
   const storeRef = useRef(props.store);
   storeRef.current = props.store;
   const [acknowledgement] = useState(() => createTranscriptAcknowledgement(() => storeRef.current));
@@ -2671,13 +2679,54 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     });
   };
 
+  const readUnsent = (): UnsentWork | undefined => {
+    const snap = props.store.getSnapshot();
+    if (
+      props.store !== storeRef.current ||
+      !terminalOwned() ||
+      overlayOwnsKeyboard(liveOverlays()) ||
+      snap.state.status === 'running' ||
+      isQueueReleasing(snap.queue) ||
+      submitBusyRef.current ||
+      shellBusyRef.current
+    )
+      return undefined;
+    return {
+      owner: props.store,
+      editor: editorRef.current,
+      attachments: attachmentsRef.current,
+      queue: snap.queue,
+      revision: submitGenRef.current,
+    };
+  };
+  const reviewDraft = () => {
+    disarmInterrupt();
+    discard.open('draft', readUnsent, () => {
+      submitGenRef.current += 1;
+      historyRef.current = resetHistoryNav(historyRef.current);
+      applyEditor(() => emptyEditor());
+      applyAttachments([]);
+      props.store.note('Draft discarded.');
+    });
+  };
   const submit = (
     message: string,
     display?: string,
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
+    reviewed = false,
   ): Promise<void> | undefined => {
     if (!acceptsInput()) return;
+    const action = navigationAction(message);
+    if (
+      action &&
+      !reviewed &&
+      !admit &&
+      discard.open(action, readUnsent, () => {
+        void submit(message, display, source, undefined, true);
+      })
+    )
+      return;
     if (!activationReady.current && message !== '/cancel' && message !== '/exit') return;
     // `/doctor` (and `--deep`, ADR-0148 §8), `/agent`, `/cost` (and `--release`), `/workflows` and `/help` (§10) and the bare settings (`/effort`
     // on a model with a tier to choose, `/models` where this chat can switch, §3 and §6) open their popup here, BEFORE the submit is marked in flight: the popup host's open gate reads
@@ -2784,11 +2833,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // Bracketed paste on ink 7's native `usePaste` channel (separate from `useInput`, ADR-0068) — the whole paste is
   // ONE `text` event, so a multi-line block appends verbatim and a pasted approval token can never answer
   // the fail-closed floor (ADR-0057). Dropped unless the compose buffer is the active
-  // editable target (mirrors the keystroke gate + the Home's `pasteEditable`): no running turn / `!`-shell / submit
-  // in flight, no keyboard-owning overlay/submode, and NO pending approval (read FRESH from the store). This also
+  // editable target (mirrors the keystroke gate + the Home's `pasteEditable`): busy type-ahead allowed,
+  // no keyboard-owning overlay/submode, and NO pending approval (read FRESH from the store). This also
   // closes the standalone-chat paste gap — it never enabled DECSET 2004 before; usePaste enables it natively now.
   usePaste((text) => {
     doubleSpace.reset();
+    if (discard.paste()) return;
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (popupReads()) {
       popups?.paste(text);
@@ -2816,9 +2866,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const path = pathPastedInPalette(paletteRef.current, pasted);
     const overlayPaste = pasteFlagsFrom(liveOverlays());
     const editable = pasteIsEditable({
-      running: snap.state.status === 'running',
-      shellBusy: shellBusyRef.current,
-      submitBusy: submitBusyRef.current,
       ...overlayPaste,
       paletteOpen: path === undefined && overlayPaste.paletteOpen,
     });
@@ -2982,7 +3029,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (cancelFired.current) return;
     cancelFired.current = true;
     props.store.updateQueue(pauseQueue);
-    void submit('/cancel');
+    void submit('/cancel', undefined, undefined, undefined, true);
   };
   // What `Esc` does mid-turn: abort the turn and keep the session. A host wired without `onAbort` still must not leave a
   // pending approval hanging, so it rejects it directly: the stop key is never dead at a decision.
@@ -3017,7 +3064,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       ? { kind: 'work' }
       : {
           kind: 'prompt',
-          hasText: editorRef.current.text.length > 0,
+          hasText: editorRef.current.text.length > 0 || attachmentsRef.current.length > 0,
           pausedQueue: snap.queue.paused && snap.queue.items.length > 0,
         };
   };
@@ -3040,17 +3087,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         if (cardResult !== 'stop-answered') abortTurn();
         showInterruptHint(true);
         return 'consumed';
-      case 'clear-text':
-        // The buffer is being consumed: a pending `@` mention read must not splice its marker into the now-empty draft.
-        submitGenRef.current += 1;
-        applyEditor((current) => {
-          if (current.text.length === 0) return current;
-          historyRef.current = resetHistoryNav(historyRef.current);
-          return emptyEditor();
-        });
+      case 'review-draft':
+        reviewDraft();
         return 'consumed';
-      case 'discard-queue':
-        props.store.note(discardedQueueNotice(discardQueuedDrafts(props.store)));
+      case 'review-queue':
+        disarmInterrupt();
+        discard.open('queue', readUnsent, () =>
+          props.store.note(discardedQueueNotice(discardQueuedDrafts(props.store))),
+        );
         return 'consumed';
       case 'arm-hint':
         showInterruptHint(true);
@@ -3101,8 +3145,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const measuredSize = useWindowSize();
   useLayoutEffect(() => {
     const invalidate = props.store.invalidateQueueFrame;
+    stdout.on('resize', discard.keep);
     stdout.on('resize', invalidate);
     return () => {
+      stdout.off('resize', discard.keep);
       stdout.off('resize', invalidate);
     };
   }, [stdout, props.store]);
@@ -3122,6 +3168,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     apply: applyScroll,
   });
   const readChatKey = (char: string, key: Key): void => {
+    if (discard.getSnapshot()) {
+      if (char === '\x1a' || (key.ctrl && !key.meta && char.toLowerCase() === 'z')) discard.keep();
+      else {
+        discard.input(char, key);
+        return;
+      }
+    }
     if (!plainTypedSpace(char, key) || overlayOwnsKeyboard(liveOverlays())) doubleSpace.reset();
     if (popupReads()) {
       routePopupKey(char, key);
@@ -3428,7 +3481,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       applySelection(undefined);
       return;
     }
-    // Esc at an IDLE prompt with pending `@`/`!` attachments discards them (a clean cancel affordance — parity with
+    // Esc at an IDLE prompt with pending `@`/`!` attachments opens discard review (a clean cancel affordance — parity with
     // home-controller.ts; when a turn is running Esc is the mid-turn abort, reduced below).
     if (
       key.escape === true &&
@@ -3436,8 +3489,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       !approvalPending &&
       attachmentsRef.current.length > 0
     ) {
-      applyAttachments([]);
-      props.store.note('cleared pending attachments');
+      reviewDraft();
       return;
     }
     // Alt-screen transcript SCROLL (2.6.F Step 4b-2): PgUp/PgDn/Ctrl+Home/Ctrl+End reduce the scroll state against
@@ -3551,6 +3603,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           !isSlashCommandLine(trimmed)
         )
           return;
+        const navigation = navigationAction(trimmed);
+        if (navigation) {
+          const proceed = () => {
+            submitGenRef.current += 1;
+            applyEditor(() => emptyEditor());
+            void submit(action.line, action.line, undefined, undefined, true);
+          };
+          if (!discard.open(navigation, readUnsent, proceed)) proceed();
+          return;
+        }
         submitGenRef.current += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
         if (parsed !== undefined) {
           historyRef.current = recordHistory(historyRef.current, action.line);
@@ -3763,9 +3825,20 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   useLayoutEffect(() => {
     if (inspectionOverlay) acknowledgement.clearViewport();
   }, [inspectionOverlay, acknowledgement]);
+  const discardCard = discardPrompt ? (
+    <DiscardReviewView
+      review={discard}
+      frame={discardPrompt}
+      getSize={terminalSize}
+      hasCustody={() => acceptsInput() && terminalOwned() && !overlayOwnsKeyboard(liveOverlays())}
+      flush={flushVisible}
+      color={color}
+    />
+  ) : null;
   return (
     <>
       <BackdropDim dimmed={dimmed}>
+        {discardCard}
         {nativeActive && props.modePrompt !== undefined && (
           <NativePromptHost
             ui={props.modePrompt.ui}
@@ -3781,7 +3854,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           />
         )}
         <Box
-          display={occupiesRows(renderedOverlays) ? 'none' : 'flex'}
+          display={discardPrompt || occupiesRows(renderedOverlays) ? 'none' : 'flex'}
           flexDirection="column"
           width={layoutColumns(windowSize.columns)}
           {...(viewport === undefined ? {} : { height: viewport.rows })}

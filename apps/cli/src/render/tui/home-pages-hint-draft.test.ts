@@ -74,9 +74,9 @@ describe('a draft of nothing but spaces is no draft for the hint (CO77)', () => 
 });
 
 describe('with a draft on the landing at 80 columns the `↓ N need you` cue stays (OB73)', () => {
-  it('`[Ctrl+J] newline` gives way before the cue: `Enter start the chat · ↓ 3 need you · [Ctrl+C] exit (twice)`', () => {
+  it('`[Ctrl+J] newline` gives way before the cue: `Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft`', () => {
     const row = landing(editor('fix the flaky test'), THREE);
-    expect(row.text).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] exit (twice)');
+    expect(row.text).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft');
     expect(displayWidth(row.text)).toBeLessThanOrEqual(AT_80);
     expect(row.warn && row.text.slice(row.warn.from, row.warn.to), 'in the warning role').toBe(
       '↓ 3 need you',
@@ -85,13 +85,13 @@ describe('with a draft on the landing at 80 columns the `↓ N need you` cue sta
 
   it('with the room for all of it, `[Ctrl+J] newline` stays, before the cue', () => {
     expect(landing(editor('fix the flaky test'), THREE, 120).text).toBe(
-      'Enter start the chat · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] exit (twice)',
+      'Enter start the chat · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] review draft',
     );
   });
 
   it('a slash line keeps `[Ctrl+J] newline` and the cue at 80 columns, where both fit', () => {
     expect(landing(editor('/mod'), THREE).text).toBe(
-      'Enter run · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] exit (twice)',
+      'Enter run · [Ctrl+J] newline · ↓ 3 need you · [Ctrl+C] review draft',
     );
   });
 });

@@ -111,7 +111,7 @@ const hintOf = (home: HomeMount): string =>
   home
     .text()
     .split('\n')
-    .find((row) => row.includes('[Ctrl+C] exit')) ?? '';
+    .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft')) ?? '';
 
 describe('page 1: a deadline in the head counts down with no key', () => {
   it('`expires in 5m` becomes `expires in 4m` and then `expired`, the Home repainting itself', async () => {

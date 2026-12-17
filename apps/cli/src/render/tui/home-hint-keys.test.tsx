@@ -134,7 +134,7 @@ function hintOf(
 ): string {
   return (
     rowsOf(controller, hostedRun, size, keyless).findLast((row) =>
-      /\[Ctrl\+C\] exit|Esc start page$/u.test(row),
+      /\[Ctrl\+C\] (?:exit|review draft)|Esc start page$/u.test(row),
     ) ?? ''
   );
 }
@@ -266,7 +266,7 @@ describe('the Home hint bar at the prompt', () => {
     const { controller } = rig({ startChat: started });
     for (const char of 'hello') controller.handleKey(char, {});
     const hint = hintOf(controller);
-    expect(hint).toBe('Enter start the chat · [Ctrl+J] newline · [Ctrl+C] exit (twice)');
+    expect(hint).toBe('Enter start the chat · [Ctrl+J] newline · [Ctrl+C] review draft');
     expect(listedKeys(hint)).toEqual(['Enter', '[Ctrl+J]', '[Ctrl+C]']);
     controller.handleKey('\n', {});
     expect(controller.getSnapshot().input.text, 'Ctrl+J is a newline, not a submit').toBe(
@@ -287,7 +287,7 @@ describe('the Home hint bar for a draft that is a command', () => {
       controller.handleKey(line, {}); // a paste: one chunk, so it is a draft and not the palette
       expect(controller.getSnapshot().input.text).toBe(line);
       const hint = hintOf(controller);
-      expect(hint).toBe('Enter run · [Ctrl+J] newline · [Ctrl+C] exit (twice)');
+      expect(hint).toBe('Enter run · [Ctrl+J] newline · [Ctrl+C] review draft');
       expect(hint).not.toContain('start the chat');
       controller.handleKey('', ENTER);
       expect(started, 'Enter on a command line starts no chat').not.toHaveBeenCalled();
@@ -298,7 +298,7 @@ describe('the Home hint bar for a draft that is a command', () => {
     const { controller } = rig({});
     controller.handleKey('see /etc/hosts', {});
     expect(hintOf(controller)).toBe(
-      'Enter start the chat · [Ctrl+J] newline · [Ctrl+C] exit (twice)',
+      'Enter start the chat · [Ctrl+J] newline · [Ctrl+C] review draft',
     );
   });
 });

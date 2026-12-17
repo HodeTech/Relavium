@@ -279,7 +279,11 @@ function hintRowAt(workflow: string, cols: number, draft: string, color: boolean
   );
   const frame = view.lastFrame() ?? '';
   view.unmount();
-  return (frame.split('\n').find((row) => row.includes('[Ctrl+C] exit')) ?? '').replace(SGR, '');
+  return (
+    frame
+      .split('\n')
+      .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft')) ?? ''
+  ).replace(SGR, '');
 }
 
 /** The hint row at 120 columns, drawn by the surface matrix's terminal emulator. */
@@ -307,7 +311,7 @@ async function hintRowAt120(workflow: string, draft: string, color: boolean): Pr
       home
         .text()
         .split('\n')
-        .find((row) => row.includes('[Ctrl+C] exit')) ?? ''
+        .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft')) ?? ''
     );
   } finally {
     home.unmount();
@@ -326,7 +330,9 @@ function expectOnlyTheHintsOwn(row: string, cols: number, draft: string, label: 
   expect(displayWidth(text.trim()), label).toBeLessThanOrEqual(homeContentColumns(cols));
   const items = text.trim().split(' · ');
   expect(items[0], label).toBe(first);
-  expect(items.at(-1), label).toBe('[Ctrl+C] exit (twice)');
+  expect(items.at(-1), label).toBe(
+    draft === '' ? '[Ctrl+C] exit (twice)' : '[Ctrl+C] review draft',
+  );
   // the one arrow of the row is the head's `↓`: no other arrow, triangle or return key
   expect(text.match(ARROW) ?? [], `${label}: arrows`).toEqual(['↓']);
   // no bracket of another script, and no bracketed key but the hint's own

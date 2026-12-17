@@ -193,7 +193,7 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
       m.key('draft');
       await m.until(() => m.frame().at(-1)?.trimStart().startsWith('Enter send') === true);
       expect(m.frame().at(-1)).toBe(
-        indent(80, 'Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft'),
+        indent(80, 'Enter send · [Ctrl+J] newline · [Ctrl+C] review draft'),
       );
     } finally {
       m.unmount();
@@ -307,7 +307,7 @@ describe('the hint of a state, as the builders write it', () => {
     expect(idleHint(true, false, 'standalone-chat')).toBe('[Ctrl+C] end the session (again)');
     for (const host of ['home-chat', 'standalone-chat'] as const)
       expect(idleHint(false, false, host)).toBe(
-        'Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft',
+        'Enter send · [Ctrl+J] newline · [Ctrl+C] review draft',
       );
   });
 

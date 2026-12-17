@@ -285,7 +285,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /edit  Open the transcript in $EDITOR (read-only — to search or copy).',
     '  /scrollback  Dump the transcript into the terminal’s native scrollback (to copy or search).',
     '  /clear  End this conversation (saved + resumable) and start a fresh session.',
-    '  /cancel  Cancel the current turn and end the (resumable) session.',
+    '  /cancel  End this chat and stop its turn.',
     '  /exit  End the chat session.',
   ].join('\n')}\n`;
 

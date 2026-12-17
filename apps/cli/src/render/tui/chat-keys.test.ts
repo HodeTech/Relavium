@@ -1489,17 +1489,11 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
     try {
       m.key('draft text');
       await m.until(() => m.text().includes('draft text'));
-      // With a draft the first press clears it and arms nothing: the next press is a first press again.
       pressAll(m, 'interrupt');
-      await m.until(() => !m.text().includes('draft text'));
-      expect(m.text()).not.toContain('draft text');
+      expect(await m.until(() => m.text().includes('Discard this draft?'))).toBe(true);
+      pressAll(m, 'interrupt');
+      expect(await m.until(() => m.text().includes('draft text'))).toBe(true);
       expect(m.submitted).toEqual([]);
-      // Empty, the first press arms and the second ends the chat.
-      pressAll(m, 'interrupt');
-      await m.settle();
-      expect(m.submitted).not.toContain('/cancel');
-      pressAll(m, 'interrupt');
-      await vi.waitFor(() => expect(m.submitted).toContain('/cancel'));
     } finally {
       m.unmount();
     }
@@ -1554,7 +1548,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
       [
         'interrupt',
         'Ctrl+C',
-        'stop the turn and pause waiting messages. When idle, clear the draft, then a paused queue. Press twice when empty to leave',
+        'stop the turn and pause waiting messages. When idle, review the draft or paused queue. Press twice when empty to leave',
       ],
     ]);
   });

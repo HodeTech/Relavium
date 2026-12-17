@@ -105,7 +105,7 @@ describe('the keyless hint bar', () => {
 
   it('with a key the hints are the ones they were', () => {
     expect(frameOf('hello', false)).toContain(
-      'Enter start the chat · [Ctrl+J] newline · [Ctrl+C] exit (twice)',
+      'Enter start the chat · [Ctrl+J] newline · [Ctrl+C] review draft',
     );
     expect(frameOf('', false)).toContain(
       '[/] commands · Tab fill the example · [Ctrl+C] exit (twice)', // 80 columns: the standing sentence is what does not fit

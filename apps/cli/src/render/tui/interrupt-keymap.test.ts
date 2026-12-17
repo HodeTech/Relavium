@@ -42,7 +42,7 @@ const FIRST_PRESS: readonly {
   {
     row: 'idle, a draft in the prompt',
     context: { kind: 'prompt', hasText: true },
-    action: 'clear-text',
+    action: 'review-draft',
     arms: false,
   },
   {

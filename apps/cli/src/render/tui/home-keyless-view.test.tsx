@@ -148,7 +148,7 @@ describe('the Home hint bar', () => {
 
   it('says how to send once the person is composing', () => {
     expect(frameOf({ text: 'hello', sessions: [session] })).toContain(
-      'Enter start the chat · [Ctrl+J] newline · ↓ 1 session · [Ctrl+C] exit (twice)',
+      'Enter start the chat · [Ctrl+J] newline · ↓ 1 session · [Ctrl+C] review draft',
     );
   });
 
@@ -390,7 +390,7 @@ describe('the keyless Home hint bar by what the draft is', () => {
       expect(frame).not.toContain('Enter connect a provider ·');
       expect(frame).not.toContain('Enter connect ·');
       expect(frame).toContain('No provider key yet · /providers connects one');
-      expect(frame).toContain('Enter run · [Ctrl+J] newline · [Ctrl+C] exit (twice)');
+      expect(frame).toContain('Enter run · [Ctrl+J] newline · [Ctrl+C] review draft');
       expect(frame).not.toContain('Enter start the chat');
     },
   );

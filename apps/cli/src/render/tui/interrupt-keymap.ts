@@ -32,7 +32,7 @@ export type InterruptContext =
   | { readonly kind: 'work' }
   | { readonly kind: 'prompt'; readonly hasText: boolean; readonly pausedQueue?: boolean }
   | { readonly kind: 'overlay' }
-  | { readonly kind: 'home'; readonly loading: boolean };
+  | { readonly kind: 'home'; readonly loading: boolean; readonly hasDraft?: boolean };
 
 /** What the surface must do for a `Ctrl+C`. */
 export type InterruptAction =
@@ -40,9 +40,9 @@ export type InterruptAction =
   | 'end-session'
   /** The first press at a card or while work runs: stop it, then the keymap is armed. */
   | 'stop-and-arm'
-  /** The first press at an idle prompt holding a draft: clear the draft; nothing is armed (one stray press must not also arm an exit). */
-  | 'clear-text'
-  | 'discard-queue'
+  /** The first press at an idle prompt holding a draft: review the draft and attachments without arming (one stray press must not also arm an exit). */
+  | 'review-draft'
+  | 'review-queue'
   /** The first press at an idle empty prompt, or at the loaded Home: show the exit hint; the keymap is armed. */
   | 'arm-hint'
   /** The first press with an overlay open: close it; nothing is armed. */
@@ -66,7 +66,7 @@ export function isArmed(state: InterruptState, now: number): boolean {
  * The effect of a `Ctrl+C` at `now` in `context`.
  *
  * Armed first: a second press inside the window ends the session wherever the person is, because they have just said "stop" and
- * "stop" again. Otherwise the first press decides by context, and arms exactly when the table says so (a draft being cleared, an
+ * "stop" again. Otherwise the first press decides by context, and arms exactly when the table says so (a draft being reviewed, an
  * overlay being closed and a loading Home arm nothing).
  */
 export function pressInterrupt(
@@ -80,12 +80,13 @@ export function pressInterrupt(
     case 'work':
       return { state: { armedAt: now }, action: 'stop-and-arm' };
     case 'prompt':
-      if (context.hasText) return { state: DISARMED, action: 'clear-text' };
-      if (context.pausedQueue === true) return { state: DISARMED, action: 'discard-queue' };
+      if (context.hasText) return { state: DISARMED, action: 'review-draft' };
+      if (context.pausedQueue === true) return { state: DISARMED, action: 'review-queue' };
       return { state: { armedAt: now }, action: 'arm-hint' };
     case 'overlay':
       return { state: DISARMED, action: 'close-overlay' };
     case 'home':
+      if (!context.loading && context.hasDraft) return { state: DISARMED, action: 'review-draft' };
       return context.loading
         ? { state: DISARMED, action: 'exit-now' }
         : { state: { armedAt: now }, action: 'arm-hint' };

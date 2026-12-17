@@ -1,0 +1,195 @@
+import {
+  createChordGuard,
+  createLockDisplay,
+  reduceChordKey,
+  type ChordHistory,
+  type ChordKey,
+} from './chord-guard.js';
+import { isInterruptKey } from './interrupt-keymap.js';
+import { createChordCardGuard } from './native-prompt-guards.js';
+import type { ApprovalGuard } from './tool-review-model.js';
+import type { QueueState } from './type-ahead-queue.js';
+import type { EditorState } from './chat-input.js';
+import type { PendingAttachment } from './attachments.js';
+
+export type DiscardAction = 'draft' | 'queue' | 'exit' | 'cancel' | 'clear' | 'resume';
+export interface UnsentWork {
+  readonly owner: object;
+  readonly editor: EditorState;
+  readonly attachments: readonly PendingAttachment[];
+  readonly queue?: QueueState | undefined;
+  readonly revision: number;
+}
+export interface DiscardPrompt {
+  readonly question: string;
+  readonly detail?: string | undefined;
+  readonly verb: string;
+}
+
+function count(n: number, noun: string): string {
+  return String(n) + ' ' + noun + (n === 1 ? '' : 's');
+}
+
+export function navigationAction(line: string): DiscardAction | undefined {
+  switch (line.trim()) {
+    case '/exit':
+      return 'exit';
+    case '/cancel':
+      return 'cancel';
+    case '/clear':
+      return 'clear';
+    default:
+      return undefined;
+  }
+}
+
+function describe(
+  action: DiscardAction,
+  work: UnsentWork,
+  home: boolean,
+): DiscardPrompt | undefined {
+  const { editor, attachments, queue } = work;
+  const waiting = queue?.items.length ?? 0;
+  const losses: string[] = [];
+  if (action !== 'queue') {
+    if (editor.text.length > 0 && navigationAction(editor.text) !== action)
+      losses.push('this draft');
+    if (attachments.length > 0) losses.push(count(attachments.length, 'attachment'));
+  }
+  if (action !== 'draft' && waiting > 0) {
+    losses.push(count(waiting, 'waiting message'));
+    const linked = queue?.items.reduce((n, item) => n + item.attachments.length, 0) ?? 0;
+    if (linked > 0) losses.push(count(linked, 'queued attachment'));
+  }
+  if (losses.length === 0) return undefined;
+  const loss = losses.join(' and ');
+  if (action === 'draft' || action === 'queue')
+    return {
+      question: 'Discard ' + loss + '?',
+      detail:
+        action === 'draft' && waiting > 0
+          ? count(waiting, 'waiting message') + ' will stay paused.'
+          : undefined,
+      verb: action === 'draft' ? 'Discard draft' : 'Discard waiting messages',
+    };
+  const destination =
+    action === 'clear'
+      ? 'Start a new chat'
+      : action === 'resume'
+        ? 'Switch chats'
+        : home
+          ? 'Return Home'
+          : 'Exit Relavium';
+  return {
+    question: destination + ' and discard ' + loss + '?',
+    detail: action === 'cancel' ? 'End this chat and stop its turn.' : undefined,
+    verb: 'Discard and continue',
+  };
+}
+
+function sameWork(original: UnsentWork, current: UnsentWork | undefined): boolean {
+  return (
+    current !== undefined &&
+    original.owner === current.owner &&
+    original.editor === current.editor &&
+    original.attachments === current.attachments &&
+    original.queue === current.queue &&
+    original.revision === current.revision
+  );
+}
+
+/** A short-lived, local decision. Only host labels and counts enter its view.
+ * Neither the opening interrupt nor an answer transfers to another owner. */
+export function createDiscardReview(options: {
+  readonly history: ChordHistory;
+  readonly now?: (() => number) | undefined;
+  readonly guard?: ApprovalGuard | undefined;
+}) {
+  const now = options.now ?? (() => performance.now());
+  const chord = createChordGuard({ history: options.history, now, guard: options.guard });
+  const guard = createChordCardGuard({ now, chord });
+  const listeners = new Set<() => void>();
+  let pending:
+    | { frame: DiscardPrompt; valid: () => boolean; commit: () => void; visible?: () => boolean }
+    | undefined;
+  const lock = createLockDisplay({
+    now,
+    until: () => (pending ? guard.lockedUntil() : Number.NEGATIVE_INFINITY),
+    schedule: (callback, ms) => {
+      const timer = setTimeout(callback, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
+    },
+  });
+  function publish() {
+    lock.sync();
+    for (const listener of listeners) listener();
+  }
+  function keep() {
+    if (pending === undefined) return;
+    pending = undefined;
+    guard.open(false);
+    publish();
+  }
+  function check() {
+    if (pending && !pending.valid()) keep();
+  }
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => pending?.frame,
+    lock,
+    keep,
+    check,
+    open(
+      action: DiscardAction,
+      read: () => UnsentWork | undefined,
+      commit: () => void,
+      home = false,
+    ) {
+      if (pending) return true;
+      const work = read();
+      if (!work) return true;
+      const frame = describe(action, work, home);
+      if (!frame) return false;
+      pending = { frame, valid: () => sameWork(work, read()), commit };
+      chord.begin();
+      guard.open(true);
+      publish();
+      return true;
+    },
+    shown(frame: DiscardPrompt, visible: () => boolean) {
+      if (pending?.frame !== frame) return;
+      if (pending.visible === undefined) chord.shown();
+      pending.visible = visible;
+    },
+    input(input: string, key: ChordKey) {
+      const decision = pending;
+      if (!decision) return false;
+      const stamp = chord.stamp();
+      const answer = reduceChordKey(input, key);
+      if (!decision.valid() || key.escape || isInterruptKey(input, key) || answer === 'deny') {
+        chord.foreign(stamp);
+        keep();
+      } else if (answer === 'allow') {
+        if (guard.decide(stamp, answer, decision.visible?.() === true) === 'allow') {
+          keep();
+          if (decision.valid()) decision.commit();
+        }
+        lock.sync();
+      } else chord.foreign(stamp);
+      return true;
+    },
+    paste() {
+      if (!pending) return false;
+      chord.foreign(chord.stamp());
+      check();
+      return true;
+    },
+  };
+}
+export type DiscardReview = ReturnType<typeof createDiscardReview>;

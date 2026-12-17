@@ -1,3 +1,4 @@
+import { DiscardReviewView } from './discard-review-view.js';
 import { decisionReadingKey, useDecisionScroll } from './decision-scroll.js';
 import { createMeasuredFrameAcknowledgement } from './measured-frame-acknowledgement.js';
 import { ToolReviewHost } from './tool-review-view.js';
@@ -207,6 +208,7 @@ export interface RootAppProps {
  *  raw-mode owner and forwards keys to the controller. */
 function ChatRegion(
   props: Readonly<{
+    discardOpen: boolean;
     store: ChatStoreController;
     reviewSize: { cols: number; rows: number };
     inspectionOverlay: boolean;
@@ -313,6 +315,7 @@ function ChatRegion(
     // height to fill below any keyboard-owning overlay (palette / search / model-picker / …); inline ⇒ unbounded.
     <Box
       flexDirection="column"
+      display={props.discardOpen ? 'none' : 'flex'}
       width={layoutColumns(props.cols)}
       {...(boundedRows === undefined ? {} : { height: boundedRows, overflowY: 'hidden' })}
     >
@@ -572,6 +575,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   );
   useEffect(() => () => nativeAcknowledgement?.dispose(), [nativeAcknowledgement]);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const discardPrompt = useSyncExternalStore(
+    controller.discard.subscribe,
+    controller.discard.getSnapshot,
+  );
   // Only the open/closed bit crosses into the root; normal streaming frames stay in ChatRegion.
   const reviewStore = state.mode === 'chat' ? state.session?.store : undefined;
   const detailsOpen = useSyncExternalStore(
@@ -843,6 +850,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   useEffect(
     () =>
       subscribeResize(() => {
+        controller.discard.keep();
         nativeAcknowledgement?.invalidate();
         homeFrame.invalidate();
         cardFrame.invalidate();
@@ -1255,12 +1263,19 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       (key.ctrl === true && key.meta !== true && input.toLowerCase() === 'z')
     ) {
       chatStore?.noteForeignInput(input, key);
+      controller.discard.keep();
       chatStore?.invalidateToolReview();
       homeFrame.invalidate();
       cardFrame.invalidate();
       popupAcknowledgement?.invalidate();
       cancelSelectionDrag();
       props.onSuspend?.();
+      return;
+    }
+    if (controller.discard.getSnapshot()) {
+      if (props.nativePrompt?.getSnapshot().active || props.popups?.getSnapshot().open)
+        controller.discard.keep();
+      else controller.handleKey(input, key);
       return;
     }
     if (props.nativePrompt?.getSnapshot().active === true) {
@@ -1347,6 +1362,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // one `text` event, so a multi-line block appends verbatim and a pasted approval token never reaches the key
   // reducers (ADR-0068). The controller gates it (drops behind an overlay / pending approval / mid-turn).
   usePaste((text) => {
+    if (controller.discard.paste()) return;
     const current = controller.getSnapshot();
     if (props.inputEnabled?.() === false) {
       current.session?.store.noteForeignInput();
@@ -1427,11 +1443,23 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // In the overlay the root must be as tall as the screen less a row, so the absolutely positioned popup lies inside it.
   const overlayOpen =
     placement === 'overlay' && (popupSnapshot.open || (prompt.active && nativeFramed(prompt)));
+  const discardCard = discardPrompt ? (
+    <DiscardReviewView
+      review={controller.discard}
+      frame={discardPrompt}
+      getSize={getSize}
+      hasCustody={reviewCustody}
+      flush={flushVisible}
+      color={color}
+    />
+  ) : null;
   if (state.mode === 'chat' && state.session !== undefined) {
     return (
       <>
         <BackdropDim dimmed={dimmed}>
+          {discardCard}
           <ChatRegion
+            discardOpen={discardPrompt !== undefined}
             acknowledgement={acknowledgement}
             store={state.session.store}
             reviewSize={size}
@@ -1493,6 +1521,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       </>
     );
   }
+  if (discardCard) return discardCard;
   if (state.mode === 'loading') {
     return (
       <LoadingEcho

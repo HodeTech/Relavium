@@ -181,9 +181,6 @@ export function draftText(text: string): string {
  *  ref-shadows both project into these, so the two surfaces' paste gates can never drift. The overlay fields are NOT written out by a
  *  host: they come from its `OverlayFlags` record through `pasteFlagsFrom` (`overlay-flags.ts`), the one place that lists them. */
 export interface PasteEditableFlags {
-  readonly running: boolean; // a chat turn is streaming
-  readonly shellBusy: boolean; // a `!`-shell command in flight
-  readonly submitBusy: boolean; // a submit/compaction in flight (ADR-0062)
   readonly paletteOpen: boolean; // the `/` command palette
   readonly searchOpen: boolean; // Ctrl+R reverse-search
   readonly mentionOpen: boolean; // `@`-mention completion
@@ -193,9 +190,9 @@ export interface PasteEditableFlags {
 /**
  * Whether a native bracketed paste (ink 7 `usePaste`) may append to the compose buffer — the SINGLE source of truth
  * shared by both interactive surfaces (the Home's `HomeController.pasteEditable` and the standalone `ChatApp`), so
- * their paste gates can never drift. A paste appends ONLY when the main prompt is the active editable target: no
- * turn / `!`-shell / submit in flight, no keyboard-owning overlay/submode, and NO pending approval (a pasted approval
- * token must never reach the fail-closed floor — ADR-0057). The Home ANDs its own `mode !== 'loading'` build gate on top.
+ * their paste gates can never drift. A running turn, shell or submit may accept type-ahead in the
+ * composer. Each host first routes startup, screens and card owners. Overlay ownership then decides
+ * whether the composer can receive text. A pasted token can never answer an approval (ADR-0057).
  */
 export function pasteIsEditable(f: PasteEditableFlags): boolean {
   return !f.paletteOpen && !f.searchOpen && !f.mentionOpen && !f.approvalPending;

@@ -520,7 +520,7 @@ describe('the slide (alternate screen): frames on the scheduler, keys in order a
     expect(r.state().input.text).toBe('z');
   });
 
-  it('`Ctrl+C` does not wait: the slide arrives at once, what came before it is applied, and then it arms', () => {
+  it('`Ctrl+C` does not wait: the slide arrives at once, what came before it is applied, and then it reviews the draft', () => {
     const r = rig({ slides: true });
     r.press(DOWN);
     r.controller.handleKey('a', {});
@@ -528,8 +528,8 @@ describe('the slide (alternate screen): frames on the scheduler, keys in order a
     expect(r.state().slide).toBeUndefined();
     expect(r.slideTimers()).toBe(0);
     expect(r.state().input.text, 'the key before it, applied').toBe('a');
-    // ... and FIRST: the `Ctrl+C` after it armed the keymap (a key typed after it would have disarmed it, ADR-0115 §1)
-    expect(r.state().interruptArmed).toBe(true);
+    expect(r.controller.discard.getSnapshot()?.question).toBe('Discard this draft?');
+    expect(r.state().interruptArmed).toBe(false);
   });
 
   it('a second `Ctrl+C` during a slide with a run executing opens the exit guard over the page that has arrived', () => {

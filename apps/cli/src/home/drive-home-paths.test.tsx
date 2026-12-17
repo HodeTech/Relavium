@@ -333,6 +333,16 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
             expect(active.store.getSnapshot().queue.items).toHaveLength(2);
             expect(completion).not.toHaveBeenCalled();
             controller.handleKey('c', { ctrl: true });
+            expect(active.store.getSnapshot().queue.items).toHaveLength(2);
+            const review = controller.discard.getSnapshot();
+            if (!review) throw new Error('Missing discard review');
+            controller.discard.shown(review, () => true);
+            const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 3000);
+            try {
+              controller.handleKey('y', { ctrl: true });
+            } finally {
+              clock.mockRestore();
+            }
             const discarded = active.store.getSnapshot();
             expect(discarded.queue.items).toHaveLength(0);
             expect(discarded.state.warnings).toContain('2 queued messages discarded');

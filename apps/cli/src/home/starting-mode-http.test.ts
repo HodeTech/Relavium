@@ -228,8 +228,10 @@ describe('Home HTTP authority across session changes', () => {
           expect(queueDraft(original.store, 'Save this', [], true)).toBe(true);
           original.store.pauseQueueForStop();
         }
-        if (kind === 'clear') f.command('/clear');
-        else await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
+        if (kind === 'clear') {
+          f.command('/clear');
+          if (queued) await f.confirmDiscard();
+        } else await answerModelsPopup(f.props, 'claude-opus-5-5', { live: true });
         await waiting.promise;
         const controller = f.props.controller;
         await vi.waitFor(() => expect(controller.getSnapshot().nativeActionBusy).toBe(false));

@@ -124,7 +124,7 @@ const CARDS: readonly CardKind[] = [
 ];
 
 /** The words of the hints the chat itself draws on its hint row. */
-const CHAT_HINT = /\(twice\)|\(again\)|\[\/\] commands|clear the draft|Enter send/u;
+const CHAT_HINT = /\(twice\)|\(again\)|\[\/\] commands|review draft|Enter send/u;
 
 async function mountIn(
   host: (typeof HOSTS)[number],

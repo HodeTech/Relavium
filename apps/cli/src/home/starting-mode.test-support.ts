@@ -399,12 +399,28 @@ export async function fixture(
     mounted.controller.handleKey('', ENTER);
     return ready();
   };
+  const confirmDiscard = async () => {
+    const review = mounted.controller.discard.getSnapshot();
+    if (!review) throw new Error('Expected a discard review');
+    await vi.waitFor(
+      () => {
+        const frame = plain(stdout.frames.findLast((line) => plain(line).trim().length > 0) ?? '');
+        expect(frame).toContain(review.question);
+        expect(frame).not.toContain('(wait)');
+      },
+      { timeout: 5000 },
+    );
+    await instance?.waitUntilRenderFlush();
+    mounted.controller.handleKey('y', { ctrl: true });
+    expect(mounted.controller.discard.getSnapshot()).toBeUndefined();
+  };
   const close = async () => {
     try {
       if (error === undefined) {
         mounted.controller.handleKey('', { escape: true }); // release an open picker before normal exit
         if (mounted.controller.getSnapshot().session !== undefined) {
           command('/exit');
+          if (mounted.controller.discard.getSnapshot()) await confirmDiscard();
           await vi.waitFor(() => expect(mounted.controller.getSnapshot().mode).toBe('home'));
         }
         if (error === undefined) mounted.controller.handleKey('c', { ctrl: true });
@@ -441,6 +457,7 @@ export async function fixture(
     writeDomains,
     hintRecorded,
     command,
+    confirmDiscard,
     ready,
     resume,
     resize,

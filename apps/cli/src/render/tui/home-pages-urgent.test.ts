@@ -132,16 +132,16 @@ describe('the landing names the most urgent item', () => {
   it('with a draft: `[Ctrl+J] newline` gives way first, then the head shrinks as above, then it says the count, and only then does it go', () => {
     const at = (columns: number): string => landing({ columns, draft: DRAFT }).text;
     expect(at(200)).toBe(
-      'Enter start the chat · [Ctrl+J] newline · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] exit (twice)',
+      'Enter start the chat · [Ctrl+J] newline · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] review draft',
     );
     expect(at(112)).toBe(
-      'Enter start the chat · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] exit (twice)',
+      'Enter start the chat · ↓ release-notes needs approval · expires in 5m · +2 more need you · [Ctrl+C] review draft',
     );
     // 80: the name keeps exactly its floor; 74: below it, the count
-    expect(at(80)).toBe('Enter start the chat · ↓ relea… needs approval · 5m left · [Ctrl+C] exit (twice)');
-    expect(at(74)).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] exit (twice)');
-    expect(at(60)).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] exit (twice)');
-    expect(at(40)).toBe('Enter start the chat · [Ctrl+C] exit (twice)');
+    expect(at(80)).toBe('Enter start the chat · ↓ relea… needs approval · 5m left · [Ctrl+C] review draft');
+    expect(at(74)).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft');
+    expect(at(60)).toBe('Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft');
+    expect(at(40)).toBe('Enter start the chat · [Ctrl+C] review draft');
   }); // prettier-ignore
 
   it('with no key the call to connect gives way before any part of the head', () => {

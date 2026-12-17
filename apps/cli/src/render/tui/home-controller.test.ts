@@ -999,7 +999,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(c.getSnapshot().submitBusy).toBe(false);
   });
 
-  it('`Esc` at an IDLE prompt discards pending attachments — but is a no-op while a `!`-command runs (2.5.D chip model)', async () => {
+  it('`Esc` at an IDLE prompt reviews pending attachments — but is a no-op while a `!`-command runs (2.5.D chip model)', async () => {
     // A deferred runner so we can hold a command in flight (busy) and settle it on demand.
     const resolvers: ((o: UserCommandOutcome) => void)[] = [];
     const made = makeSession({
@@ -1032,16 +1032,16 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     c.handleKey('', { escape: true });
     expect(c.getSnapshot().attachments).toHaveLength(1); // not cleared while busy
 
-    // Settle it (now two chips), then `Esc` at the idle prompt discards ALL pending attachments + notes.
+    // Settle it (now two chips), then `Esc` at the idle prompt reviews both pending attachments.
     resolvers[1]?.({ kind: 'ran', exitCode: 0, stdout: 'y', stderr: '' });
     await flush();
     expect(c.getSnapshot().attachments).toHaveLength(2);
     c.handleKey('', { escape: true });
-    expect(c.getSnapshot().attachments).toEqual([]);
-    const cleared = made.store
-      .getSnapshot()
-      .state.warnings.some((w) => w.includes('cleared pending attachments'));
-    expect(cleared).toBe(true);
+    expect(c.discard.getSnapshot()?.question).toContain('2 attachments');
+    expect(c.getSnapshot().attachments).toHaveLength(2);
+    c.handleKey('n', { ctrl: true });
+    expect(c.discard.getSnapshot()).toBeUndefined();
+    expect(c.getSnapshot().attachments).toHaveLength(2);
   });
 
   it('a non-empty submit builds a chat, transitions loading→chat, and sends the first message', async () => {
@@ -1216,6 +1216,13 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
         },
       };
     };
+    function confirmDiscard(c: HomeController, at: (ms: number) => void) {
+      const frame = c.discard.getSnapshot();
+      if (!frame) throw new Error('Expected a discard decision');
+      c.discard.shown(frame, () => true);
+      at(2200);
+      c.handleKey('y', { ctrl: true });
+    }
     const intoChat = async (
       made: ReturnType<typeof makeSession>,
     ): Promise<{
@@ -1268,18 +1275,17 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(onExit).not.toHaveBeenCalled();
     });
 
-    it('a draft in the Home prompt is kept by the first press, which arms: only the second one exits', () => {
+    it('a second interrupt keeps the Home draft without arming exit', () => {
       const { c, onExit } = clocked();
       type(c, 'draft');
       c.handleKey('c', CTRL_C);
-      expect(c.getSnapshot().input.text).toBe('draft');
-      expect(c.getSnapshot().interruptArmed).toBe(true);
-      expect(onExit).not.toHaveBeenCalled();
+      expect(c.discard.getSnapshot()?.question).toBe('Discard this draft?');
+      expect(c.getSnapshot().interruptArmed).toBe(false);
       c.handleKey('c', CTRL_C);
-      expect(
-        onExit,
-        'the second press inside the window exits, draft or not',
-      ).toHaveBeenCalledTimes(1);
+      expect(c.discard.getSnapshot()).toBeUndefined();
+      expect(c.getSnapshot().input.text).toBe('draft');
+      expect(c.getSnapshot().interruptArmed).toBe(false);
+      expect(onExit).not.toHaveBeenCalled();
     });
 
     it('while the first message is still building (loading) Ctrl+C exits at once: nothing is loaded and nothing can be lost', () => {
@@ -1291,23 +1297,25 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(k.onExit).toHaveBeenCalledTimes(1);
     });
 
-    it('in an idle chat: a draft is cleared with nothing armed; an empty prompt arms; the second press sends /cancel once', async () => {
+    it('in an idle chat: a reviewed discard arms nothing; an empty prompt arms; the second press sends /cancel once', async () => {
       const made = makeSession();
       const { c, at } = await intoChat(made);
       type(c, 'half');
       c.handleKey('c', CTRL_C);
+      expect(c.getSnapshot().input.text).toBe('half');
+      confirmDiscard(c, at);
       expect(c.getSnapshot().input.text).toBe('');
       expect(c.getSnapshot().interruptArmed, 'clearing a draft arms nothing').toBe(false);
       c.handleKey('c', CTRL_C);
       expect(c.getSnapshot().interruptArmed).toBe(true);
       expect(made.lines).toEqual([]);
-      at(300);
+      at(2500);
       c.handleKey('c', CTRL_C); // ends the chat
       expect(made.lines).toEqual(['/cancel']);
       // Another pair of presses must not fire a second /cancel: the end is already under way (the latch). The first of the pair is a
       // fresh interrupt (it aborts the session's work and arms), the second ends the session again, and only the latch stops it.
       c.handleKey('c', CTRL_C);
-      at(400);
+      at(2600);
       c.handleKey('c', CTRL_C);
       expect(made.lines, 'one /cancel, however many presses').toEqual(['/cancel']);
     });
@@ -1411,13 +1419,14 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
           }),
       };
       const made = makeSession({ mentionReader });
-      const { c } = await intoChat(made);
+      const { c, at } = await intoChat(made);
       type(c, 'look at ');
       c.handleKey('@', {});
       await flush();
       c.handleKey('', ENTER); // accept the mention: the read is now PENDING
       expect(c.getSnapshot().input.text).toBe('look at '); // the marker arrives when the read resolves
-      c.handleKey('c', CTRL_C); // clear the draft
+      c.handleKey('c', CTRL_C);
+      confirmDiscard(c, at);
       expect(c.getSnapshot().input.text).toBe('');
       resolveRead({ content: '// app.ts', sizeBytes: 9 });
       await flush();
@@ -1425,7 +1434,7 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(c.getSnapshot().attachments, 'and queued no chip for it').toEqual([]);
     });
 
-    it('a paste is a key too: it ends the armed state, so a Ctrl+C after it is a first press that clears the pasted draft', async () => {
+    it('a paste is a key too: it ends the armed state, so a Ctrl+C after it is a first press that reviews the pasted draft', async () => {
       const made = makeSession();
       const { c } = await intoChat(made);
       c.handleKey('c', CTRL_C);
@@ -1433,7 +1442,9 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       c.handlePaste('pasted text');
       expect(c.getSnapshot().interruptArmed).toBe(false);
       c.handleKey('c', CTRL_C);
-      expect(c.getSnapshot().input.text, 'the draft is cleared, the session is not ended').toBe('');
+      expect(c.discard.getSnapshot()).toBeDefined();
+      c.handleKey('n', { ctrl: true });
+      expect(c.getSnapshot().input.text).toBe('pasted text');
       expect(made.lines).toEqual([]);
     });
 

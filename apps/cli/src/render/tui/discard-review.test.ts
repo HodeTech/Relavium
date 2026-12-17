@@ -1,0 +1,167 @@
+import './force-color.js';
+import { describe, expect, it, vi } from 'vitest';
+import { createChordHistory } from './chord-guard.js';
+import { editorFromText } from './chat-input.js';
+import { createDiscardReview, type UnsentWork } from './discard-review.js';
+import { EMPTY_QUEUE, enqueueDraft, pauseQueue } from './type-ahead-queue.js';
+import { mountHostedChat, mountStandaloneChat } from './surface-matrix/chat-host.js';
+import { queueDraft } from './queue-host.js';
+
+function reviewing() {
+  let time = 0;
+  const review = createDiscardReview({ history: createChordHistory(), now: () => time });
+  const enqueued = enqueueDraft(EMPTY_QUEUE, 'content withheld', [], false);
+  if (typeof enqueued === 'string') throw new Error('queue refused');
+  let current: UnsentWork | undefined = {
+    owner: {},
+    editor: editorFromText('private'),
+    attachments: [],
+    queue: pauseQueue(enqueued),
+    revision: 1,
+  };
+  const original = current;
+  const commit = vi.fn();
+  review.open('draft', () => current, commit);
+  const frame = review.getSnapshot();
+  if (!frame) throw new Error('missing review');
+  return {
+    review,
+    commit,
+    frame,
+    original,
+    replace: (work: UnsentWork | undefined) => {
+      current = work;
+    },
+    advance: () => {
+      time += 3000;
+    },
+  };
+}
+it('only grants a fresh chord on the measured decision, once', () => {
+  const { review, commit, frame, advance } = reviewing();
+  expect(frame).toEqual({
+    question: 'Discard this draft?',
+    verb: 'Discard draft',
+    detail: '1 waiting message will stay paused.',
+  });
+  advance();
+  review.input('y', { ctrl: true });
+  let visible = false;
+  review.shown(frame, () => visible);
+  advance();
+  review.input('y', { ctrl: true });
+  visible = true;
+  advance();
+  review.paste();
+  review.input('y', { ctrl: true });
+  advance();
+  review.input('y', { ctrl: true, eventType: 'repeat' });
+  advance();
+  review.input('y', { ctrl: true, eventType: 'release' });
+  advance();
+  review.input('y', { ctrl: true, meta: true });
+  advance();
+  review.input('', { return: true });
+  expect(commit).not.toHaveBeenCalled();
+  advance();
+  review.input('y', { ctrl: true });
+  expect(commit).toHaveBeenCalledOnce();
+  expect(review.input('y', { ctrl: true })).toBe(false);
+});
+it.each(['owner', 'editor', 'queue', 'revision', 'attachments', 'custody'])(
+  'forgets a decision after a change of %s',
+  (kind) => {
+    const { review, frame, original, replace, advance, commit } = reviewing();
+    review.shown(frame, () => true);
+    advance();
+    const changed: UnsentWork = {
+      owner: {},
+      editor: editorFromText('private'),
+      queue: EMPTY_QUEUE,
+      attachments: [],
+      revision: 2,
+    };
+    const work =
+      kind === 'custody'
+        ? undefined
+        : kind === 'owner'
+          ? { ...original, owner: changed.owner }
+          : kind === 'editor'
+            ? { ...original, editor: changed.editor }
+            : kind === 'queue'
+              ? { ...original, queue: changed.queue }
+              : kind === 'revision'
+                ? { ...original, revision: 2 }
+                : { ...original, attachments: [] };
+    replace(work);
+    expect(review.input('y', { ctrl: true })).toBe(true);
+    expect(review.getSnapshot()).toBeUndefined();
+    expect(commit).not.toHaveBeenCalled();
+  },
+);
+
+describe.each(['hosted', 'standalone'])('%s discard', (host) => {
+  const mount = () => {
+    const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+    return host === 'hosted' ? mountHostedChat(variant) : mountStandaloneChat(variant);
+  };
+  it('keeps the paused queue distinct from the editor through two measured decisions', async () => {
+    const m = await mount();
+    const clock = vi.spyOn(performance, 'now');
+    try {
+      await m.settle();
+      for (const text of ['one', 'two']) queueDraft(m.store, text, [], false);
+      m.store.updateQueue(pauseQueue);
+      await m.settle();
+      m.key('review 文字');
+      await m.settle();
+      m.key('\x03');
+      expect(await m.until(() => m.text().includes('2 waiting messages will stay paused.'))).toBe(
+        true,
+      );
+      await m.settle();
+      clock.mockReturnValue(performance.now() + 3000);
+      m.key('\x19');
+      await m.settle();
+      expect(m.text()).not.toContain('Discard this draft?');
+      expect(m.text()).not.toContain('review 文字');
+      expect(m.store.getSnapshot().queue.items).toHaveLength(2);
+      m.key('\x03');
+      expect(await m.until(() => m.text().includes('Discard 2 waiting messages?'))).toBe(true);
+      await m.settle();
+      clock.mockReturnValue(performance.now() + 3000);
+      m.key('\x19');
+      await m.settle();
+      expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+      expect(m.submitted).toEqual([]);
+    } finally {
+      clock.mockRestore();
+      m.unmount();
+    }
+  });
+  it.each(['/clear', '/cancel', '/exit'])(
+    'keeps the waiting group on refusing %s',
+    async (command) => {
+      const m = await mount();
+      try {
+        await m.settle();
+        queueDraft(m.store, 'one', [], false);
+        m.store.updateQueue(pauseQueue);
+        await m.settle();
+        m.key(command);
+        await m.settle();
+        m.key('\r');
+        expect(await m.until(() => m.text().includes('discard 1 waiting message?'))).toBe(true);
+        m.key('\r');
+        await m.settle();
+        m.key('\x0e');
+        await m.settle();
+        expect(m.text()).toContain(command);
+        expect(m.store.getSnapshot().queue.items).toHaveLength(1);
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+});

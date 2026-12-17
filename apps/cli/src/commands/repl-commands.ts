@@ -376,7 +376,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'end',
       rank: 20,
-      description: 'Cancel the current turn and end the (resumable) session.',
+      description: 'End this chat and stop its turn.',
       surface: 'instant',
     }),
   },

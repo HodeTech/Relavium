@@ -110,7 +110,7 @@ function rig() {
 }
 
 describe('`Ctrl+C` does not wait for a host whose arrival frame is not on screen', () => {
-  it('during the slide: it ends it, the keys before it are applied at once, and then it arms', () => {
+  it('during the slide: it ends it, the keys before it are applied at once, and then it reviews the draft', () => {
     const r = rig();
     r.controller.bindHomeFrame(() => false);
     r.press(DOWN);
@@ -119,7 +119,8 @@ describe('`Ctrl+C` does not wait for a host whose arrival frame is not on screen
     r.controller.handleKey('c', CTRL_C);
     expect(r.state().slide).toBeUndefined();
     expect(r.state().input.text, 'applied before the Ctrl+C, not after the bound').toBe('a');
-    expect(r.state().interruptArmed, 'the Ctrl+C itself was handled').toBe(true);
+    expect(r.controller.discard.getSnapshot()?.question).toBe('Discard this draft?');
+    expect(r.state().interruptArmed).toBe(false);
     r.advance(SLIDE_SETTLE_BOUND_MS * 2);
     expect(r.state().input.text, 'applied once').toBe('a');
   });
@@ -134,7 +135,8 @@ describe('`Ctrl+C` does not wait for a host whose arrival frame is not on screen
     expect(r.state().input.text, 'arrived, not shown: the key waits for it').toBe('');
     r.controller.handleKey('c', CTRL_C);
     expect(r.state().input.text, 'the wait was not served out').toBe('a');
-    expect(r.state().interruptArmed).toBe(true);
+    expect(r.controller.discard.getSnapshot()?.question).toBe('Discard this draft?');
+    expect(r.state().interruptArmed).toBe(false);
   });
 });
 

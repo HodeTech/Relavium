@@ -126,7 +126,7 @@ describe('idleHint — what the idle prompt tells the person to press', () => {
     );
     expect(idleHint(false, true)).not.toContain('[/exit]');
     expect(idleHint(false, false)).toBe(
-      'Enter send \u00b7 [Ctrl+J] newline \u00b7 [Ctrl+C] clear the draft',
+      'Enter send \u00b7 [Ctrl+J] newline \u00b7 [Ctrl+C] review draft',
     );
   });
 
@@ -134,7 +134,7 @@ describe('idleHint — what the idle prompt tells the person to press', () => {
     expect(END_THE_SESSION_TWICE).toMatchObject({ keys: 'Ctrl+C', class: 'leave' });
     expect(END_THE_SESSION_AGAIN).toMatchObject({ keys: 'Ctrl+C', class: 'leave' });
     // With a draft the first `Ctrl+C` only clears it and arms nothing: that is no leaving key, and the bar says so in its own class.
-    expect(idleHint(false, false)).toContain('[Ctrl+C] clear the draft');
+    expect(idleHint(false, false)).toContain('[Ctrl+C] review draft');
   });
 
   it('lists only keys the prompt answers, and each does what its word says (ADR-0145 §3: a test presses every key a legend lists)', () => {
@@ -164,7 +164,7 @@ describe('idleHint — what the idle prompt tells the person to press', () => {
     });
     expect(reduceChatKey('\n', {}, 'hello', false)).toEqual({ kind: 'newline' });
     const cleared = pressInterrupt(DISARMED, { kind: 'prompt', hasText: true }, now);
-    expect(cleared.action).toBe('clear-text');
+    expect(cleared.action).toBe('review-draft');
     expect(cleared.state, 'a draft cleared arms nothing').toEqual(DISARMED);
   });
 });

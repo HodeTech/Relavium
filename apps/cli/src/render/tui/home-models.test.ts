@@ -476,6 +476,15 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       expect(queueDraft(active.store, 'still here', [], true)).toBe(true);
       const items = active.store.getSnapshot().queue.items;
       typeLine('/clear');
+      const frame = c.discard.getSnapshot();
+      if (!frame) throw new Error('Expected review before clearing the queue');
+      c.discard.shown(frame, () => true);
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 3000);
+      try {
+        c.handleKey('y', { ctrl: true });
+      } finally {
+        clock.mockRestore();
+      }
       if (key === 'mention') c.handleKey('@', {});
       if (key === 'queue') c.handleKey('', { upArrow: true });
       if (key === 'paste') c.handlePaste('same read');

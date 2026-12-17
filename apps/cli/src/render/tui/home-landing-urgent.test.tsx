@@ -91,7 +91,9 @@ function hintRow(workflow: string, cols: number, draft: string, color = false): 
   const frame = view.lastFrame() ?? '';
   view.unmount();
   const rows = frame.split('\n');
-  return rows.find((row) => row.includes('[Ctrl+C] exit')) ?? '';
+  return (
+    rows.find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft')) ?? ''
+  );
 }
 
 /** The items of a hint row, at the legend's own separator. */
@@ -127,7 +129,7 @@ async function hintRowAt120(workflow: string, draft: string): Promise<string> {
       home
         .text()
         .split('\n')
-        .find((row) => row.includes('[Ctrl+C] exit')) ?? ''
+        .find((row) => row.includes('[Ctrl+C] exit') || row.includes('[Ctrl+C] review draft')) ?? ''
     );
   } finally {
     home.unmount();
@@ -144,7 +146,7 @@ function expectNoForgery(row: string, cols: number, draft: string): void {
   expect(displayWidth(text.trimEnd()), 'within the terminal').toBeLessThanOrEqual(cols);
   const items = itemsOf(text);
   expect(items[0]).toBe(first);
-  expect(items.at(-1)).toBe('[Ctrl+C] exit (twice)');
+  expect(items.at(-1)).toBe(draft === '' ? '[Ctrl+C] exit (twice)' : '[Ctrl+C] review draft');
   // The keys the row names are exactly the hint's own: its first item's, (with a draft, where it fits) `[Ctrl+J]`, the one `↓` and the exit.
   const keys = items.filter((item) => KEY_ITEM.test(item)).map((item) => item.split(' ')[0]);
   const own = draft === '' ? keys : keys.filter((key) => key !== '[Ctrl+J]');

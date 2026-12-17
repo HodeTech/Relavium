@@ -192,7 +192,7 @@ describe('the legend golden', () => {
       '[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)',
     );
     expect(row('chat-idle-hint', 'armed=false emptyDraft=false')).toBe(
-      'Enter send · [Ctrl+J] newline · [Ctrl+C] clear the draft',
+      'Enter send · [Ctrl+J] newline · [Ctrl+C] review draft',
     );
   });
 
