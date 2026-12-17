@@ -250,6 +250,16 @@ process (ADR-0105). A host lacking the required prepared-write capability fails
 closed for the new interactive contract; it never shows a diff then dispatches
 an unbound legacy write.
 
+For an admitted `write_file` without parent creation, the CLI can prove
+a parent folder is missing before any effect. On a surface with tool
+correction enabled, this consumes the ordinary no-progress allowance.
+A new call with `createDirs: true` needs fresh validation and approval
+under the current policy. No folder is created on refusal. The review
+uses the host's prepared folder count and distinguishes append from
+replacement. Git ignore rules affect discovery independently of direct
+write scope. Never move the report to a different location implicitly.
+See [ADR-0222](../../decisions/0222-inspect-delegated-work-and-recover-without-replay.md).
+
 <a id="ask-the-user--mvp-3d"></a>
 
 ## Ask the user — MVP-3d

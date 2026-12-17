@@ -394,6 +394,7 @@ export class ToolCancelledError extends ToolDispatchError {
 
 /** Correctable only at a registry boundary that can prove the effect never started. */
 export type ToolPreparationReason =
+  | 'missing_parent'
   | 'read_required'
   | 'stale_file'
   | 'match_not_found'
@@ -416,21 +417,23 @@ export class ToolPreparationError extends RelaviumError {
     options?: ErrorOptions,
   ) {
     super(
-      reason === 'undo_capture_failed'
-        ? 'The operation was not applied: its undo copy could not be kept.'
-        : reason === 'confinement_start_failed'
-          ? 'The command was not run: OS confinement could not start.'
-          : reason === 'confinement_start_cancelled'
-            ? 'The command was cancelled before it ran.'
-            : reason === 'confinement_release_declined'
-              ? 'The command was denied by the user before it ran.'
-              : reason === 'confinement_release_preparation_failed'
-                ? 'The approved command could not be prepared to run outside OS confinement.'
-                : reason === 'structural_in_use'
-                  ? 'The filesystem refused the operation because the target is in use or access is restricted.'
-                  : reason === 'structural_unavailable'
-                    ? 'The filesystem does not support this checked operation.'
-                    : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
+      reason === 'missing_parent'
+        ? 'The folder is missing. To create it with the file, set createDirs to true.'
+        : reason === 'undo_capture_failed'
+          ? 'The operation was not applied: its undo copy could not be kept.'
+          : reason === 'confinement_start_failed'
+            ? 'The command was not run: OS confinement could not start.'
+            : reason === 'confinement_start_cancelled'
+              ? 'The command was cancelled before it ran.'
+              : reason === 'confinement_release_declined'
+                ? 'The command was denied by the user before it ran.'
+                : reason === 'confinement_release_preparation_failed'
+                  ? 'The approved command could not be prepared to run outside OS confinement.'
+                  : reason === 'structural_in_use'
+                    ? 'The filesystem refused the operation because the target is in use or access is restricted.'
+                    : reason === 'structural_unavailable'
+                      ? 'The filesystem does not support this checked operation.'
+                      : `File preparation refused: ${reason}. Re-read the file, narrow the match or reduce the change.`,
       options,
     );
   }

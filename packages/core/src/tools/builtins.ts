@@ -545,6 +545,10 @@ async function prepareFile(
     const preview: ToolPreview = Object.freeze({
       kind: 'operation',
       target: prepared.path,
+      ...(request.kind === 'write' && request.append === true ? { append: true as const } : {}),
+      ...(prepared.foldersToCreate === undefined || prepared.foldersToCreate === 0
+        ? {}
+        : { foldersToCreate: prepared.foldersToCreate }),
       fields: Object.freeze([]),
       diff: Object.freeze({
         ...diff,
@@ -584,7 +588,8 @@ async function prepareFile(
 
 const writeFileTool = defineBuiltin({
   id: 'write_file',
-  description: 'Write or append content to a file, within the allowed FS scope only.',
+  description:
+    'Write or append within the allowed filesystem scope. Set createDirs to true to create missing parent folders. Keep a requested ignored destination when permitted. Ask before moving a report to a location with different visibility.',
   args: z
     .object({
       path: utf8String(4096, 1),

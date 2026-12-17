@@ -153,6 +153,41 @@ describe('built-in catalog', () => {
 });
 
 describe('built-in dispatch', () => {
+  it('binds folder creation to the prepared host plan and append to the parsed write', async () => {
+    const target = tool('write_file');
+    const fs = fullHost().fs;
+    if (fs === undefined) throw new Error('missing fixture');
+    for (const foldersToCreate of [0, 2]) {
+      const args = target.parseArgs({
+        path: 'a/b/c',
+        content: 'text',
+        append: true,
+        createDirs: true,
+      });
+      const prepared = await target.prepare?.(
+        args,
+        {
+          fs: {
+            ...fs,
+            prepareWrite: (request) =>
+              Promise.resolve({
+                path: request.path,
+                foldersToCreate,
+                before: null,
+                after: 'text',
+                execute: () => fs.writeFile(request.path, 'text', {}),
+                release: () => undefined,
+              }),
+          },
+        },
+        ctx,
+      );
+      expect(prepared?.preview.append).toBe(true);
+      expect(prepared?.preview.foldersToCreate).toBe(foldersToCreate === 0 ? undefined : 2);
+      await prepared?.release();
+    }
+  });
+
   it.each(CASES)('$id dispatches through the host capability', async ({ id, args }) => {
     const target = tool(id);
     const host = fullHost();

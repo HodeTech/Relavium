@@ -280,6 +280,9 @@ export interface ToolPreview {
   readonly target?: string;
   readonly fields: readonly { readonly name: string; readonly value: string }[];
   readonly diff?: ToolFileDiff;
+  /** Local, prepared operation only. Never infer append from a diff. */
+  readonly append?: true;
+  readonly foldersToCreate?: number;
 }
 export type FsPrepareWriteRequest =
   | {
@@ -299,6 +302,8 @@ export type FsPrepareWriteRequest =
     };
 /** Native authority remains private in the returned closures, never a public token. */
 export interface FsPreparedWrite {
+  /** Number of absent directories on the admitted path when known. */
+  readonly foldersToCreate?: number;
   readonly path: string;
   readonly before: string | null;
   readonly after: string;
