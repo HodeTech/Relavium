@@ -1,5 +1,11 @@
-import { MEMBER_MASK, maskText, maskedAsMember, scrubLeaves } from './output-masking.js';
-import { sanitizeInline, stripTerminalControls } from './sanitize.js';
+import {
+  MEMBER_MASK,
+  maskText,
+  maskedAsMember,
+  outputMember,
+  scrubLeaves,
+} from './output-masking.js';
+import { sanitizeInline, sanitizeOutput } from './sanitize.js';
 
 /**
  * The workflow's outputs on the HUMAN surfaces (MVP-A1): the `run` TUI final summary, the plain (no-TTY) line
@@ -66,13 +72,20 @@ export function formatRunOutputs(
     // Labels are leaves too; keep the original display order and mask before joining.
     const safeKey = leafRedactor === undefined ? key : leafRedactor(key);
     if (safeKey !== key) masked = true;
-    const label = `${indent}  ${sanitizeInline(safeKey)}:`;
+    const label = `${indent}  ${sanitizeInline(sanitizeOutput(safeKey))}:`;
     if (budget <= 0) {
       lines.push(`${label} …`);
       truncated = true;
       continue;
     }
-    const output = renderOutput(key, outputs[key], label, indent, budget, leafRedactor);
+    const output = renderOutput(
+      key,
+      outputMember(outputs, key),
+      label,
+      indent,
+      budget,
+      leafRedactor,
+    );
     for (const line of output.lines) lines.push(line);
     budget -= output.chars;
     masked ||= output.masked;
@@ -158,13 +171,13 @@ function displayValue(
   const member = maskedAsMember(key, value, onMask);
   if (typeof value === 'string') {
     const shown = member === value ? scrub(value) : member;
-    return { text: stripTerminalControls(typeof shown === 'string' ? shown : MEMBER_MASK), masked };
+    return { text: sanitizeOutput(typeof shown === 'string' ? shown : MEMBER_MASK), masked };
   }
   try {
     const json = JSON.stringify(
       member === value ? scrubLeaves(value, scrub, onMask, new Set()) : member,
     );
-    return { text: stripTerminalControls(json ?? String(value)), masked };
+    return { text: sanitizeOutput(json ?? String(value)), masked };
   } catch {
     // A value JSON cannot represent (a cycle, a BigInt, nesting too deep) — said, not thrown: the summary must
     // still print.

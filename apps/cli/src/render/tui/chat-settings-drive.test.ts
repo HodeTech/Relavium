@@ -131,7 +131,10 @@ describe('driveInk wires the settings popups and the announcer', () => {
       // openSettings lazily loads the popup implementation. Include the
       // real import in the test without racing a cold module transform.
       await vi.dynamicImportSettled();
-      await vi.waitFor(() => expect(output.frames.join('')).toContain('brief reasoning · current'));
+      await vi.waitFor(
+        () => expect(output.frames.join('')).toContain('brief reasoning · current'),
+        { timeout: 5_000 },
+      );
       expect(lines).toEqual([]); // the line never reached the session's dispatch
       // What the session announces is drawn on the chat's own hint row (the chat's channel), not written into the transcript.
       bound.at(-1)?.('Reasoning effort: high · applies to the next message');

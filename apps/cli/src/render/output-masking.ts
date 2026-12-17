@@ -142,7 +142,8 @@ export function scrubLeaves(
     if (Array.isArray(value))
       return value.map((item) => scrubLeaves(item, scrub, onMask, ancestors));
     const copy: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
+    for (const key of Object.keys(value)) {
+      const item = outputMember(value, key);
       const member = maskedAsMember(key, item, onMask);
       // `defineProperty`, not assignment: an own `__proto__` member (JSON.parse makes one) would otherwise hit the
       // prototype setter and vanish from the display. Two keys masked to the same text keep the later one; the
@@ -160,9 +161,18 @@ export function scrubLeaves(
   }
 }
 
+/** Never invoke an accessor to inspect a protected member. A missing
+ * value is masked like any other non-null credential. */
+export function outputMember(value: object, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  if (descriptor === undefined) return undefined;
+  if ('value' in descriptor) return descriptor.value;
+  return namesCredential(key) ? undefined : descriptor.get?.call(value);
+}
+
 /**
- * Decide before traversal so a credential container is never serialized or visited.
- * JSON null is absence. Listed flags include the engine's { secret: true, ref } marker.
+ * JSON null and listed boolean flags carry no value. A credential-labelled
+ * container is hidden whole, including a { secret: true, ref } marker.
  */
 export function maskedAsMember(key: string, member: unknown, onMask: () => void): unknown {
   if (member === null) return member;

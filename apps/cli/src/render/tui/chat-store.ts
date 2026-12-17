@@ -1,6 +1,5 @@
 import {
   plainTextRefusal,
-  redactSecretShapedText,
   ASK_USER_BOUNDS,
   type AskUserAnswer,
   type AskUserRequest,
@@ -16,6 +15,7 @@ import {
 import { createPickEnterLock } from './attachments.js';
 import {
   createReviewDocument,
+  maskedReviewTarget,
   networkReviewDocument,
   reviewBytes,
   type ReviewPage,
@@ -2220,11 +2220,15 @@ function denialAnswer(reason: string | undefined, unshowableCommand: boolean): A
  * stays in the transcript; `/details` and the card show them).
  */
 function rowTarget(event: Extract<ToolLiveEvent, { phase: 'preview' }>): string | undefined {
-  if (event.toolId !== 'run_command') return event.preview.target;
-  const raw = event.preview.fields[0]?.value ?? event.preview.target;
-  const program = raw === undefined ? undefined : redactSecretShapedText(raw);
+  const command = event.toolId === 'run_command';
+  const raw = (command ? event.preview.fields[0]?.value : undefined) ?? event.preview.target;
+  if (raw === undefined) return undefined;
+  const program = maskedReviewTarget(
+    raw,
+    command ? event.preview.fields.map((field) => field.value) : undefined,
+  );
   const count = event.preview.fields.length - 1;
-  if (program === undefined || count <= 0) return program;
+  if (!command || count <= 0) return program;
   const noun = count === 1 ? 'argument' : 'arguments';
   // The one word the row may add is a table entry, never the model's text (`command-row-verbs.ts`): `git commit (3 arguments)`.
   const verb = rowVerb(program, event.preview.fields[1]?.value);
@@ -2260,6 +2264,7 @@ function updateToolDisplay(
     const document = withDocument
       ? createReviewDocument(event.preview, { command: event.toolId === 'run_command' })
       : undefined;
+    const target = rowTarget(event);
     if (event.preview.kind === 'saved-result' || document === undefined) {
       const delivery = { ...next };
       delete delivery.document;
@@ -2270,9 +2275,7 @@ function updateToolDisplay(
       ...next,
       // A command's row names the PROGRAM only, as it always did: its arguments can carry a credential, and the card (which gates
       // secret-shaped spans behind a reveal) is where they are shown. The details view reads them from the retained document.
-      ...(rowTarget(event) === undefined
-        ? {}
-        : { target: boundedDisplayText(rowTarget(event) ?? '', 512) }),
+      ...(target === undefined ? {} : { target: boundedDisplayText(target, 512) }),
       ...(event.preview.diff === undefined ? {} : { stats: event.preview.diff.stats }),
       ...(document === undefined ? {} : { document }),
     };

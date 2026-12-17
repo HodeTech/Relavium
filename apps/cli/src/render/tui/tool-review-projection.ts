@@ -115,14 +115,12 @@ function unionRanges(
 /**
  * Compose the diagnostic floor without guessing where replacement strings came from.
  *
- * `command` adds what the engine's event preview masks in a command's text (`secretShapedRanges`): the two scrubbers do not
- * recognize the same shapes (`password=…`, `--api_key=…`, `secret=…` are the engine's), and what the event hides the card, its
- * masked copy and its details must hide as well. The floor below is checked against the diagnostic scrubber's own spans, so it
- * runs before the engine's are added.
+ * Targets and fields also carry the engine's event masks (`password=…`,
+ * `--api_key=…`, `secret=…`). A diff side keeps its own diagnostic scan.
  */
-function analyseText(text: string, command = false): TextAnalysis {
+function analyseText(text: string, diffSide = false): TextAnalysis {
   const diagnostic = untrustedSecretMaskRanges(text);
-  const spans = command ? unionRanges(diagnostic, secretShapedRanges(text)) : diagnostic;
+  const spans = diffSide ? diagnostic : unionRanges(diagnostic, secretShapedRanges(text));
   const byteIndex = [{ offset: 0, bytes: 0 }];
   let offset = 0,
     bytes = 0,
@@ -137,6 +135,38 @@ function analyseText(text: string, command = false): TextAnalysis {
     }
   }
   return { text, spans, byteIndex };
+}
+
+/** A row has no reveal. Preserve both readings of the original target
+ * before the store normalizes or shortens it, even without a retained document. */
+export function maskedReviewTarget(text: string, argv: readonly string[] | undefined): string {
+  const program = argv ? commandMaskPolicy([text]) : undefined;
+  if (program?.hideArguments) return '[redacted]';
+  let engine = program?.joinedSpans ?? secretShapedRanges(text);
+  if (argv && argv.length > 1) {
+    // A label in the program can span another argument. Never persist
+    // that part of the program when the complete preview would hide it.
+    const policy = commandMaskPolicy(argv);
+    const first = policy.joinedSpans
+      .filter((span) => span.start < text.length)
+      .map((span) => ({ start: span.start, end: Math.min(text.length, span.end) }));
+    engine = unionRanges(engine, first);
+    const boundary = quoteCommandLine([text]).length;
+    if (
+      secretShapedRanges(quoteCommandLine(argv)).some(
+        (span) => span.start < boundary && span.end > boundary,
+      )
+    )
+      return '[redacted]';
+  }
+  if (!engine.length) return text;
+  let shown = '';
+  let cursor = 0;
+  for (const span of unionRanges(engine, untrustedSecretMaskRanges(text))) {
+    shown += text.slice(cursor, span.start) + '[redacted]';
+    cursor = span.end;
+  }
+  return shown + text.slice(cursor);
 }
 
 /** Place an analysed text in a document: only the masks carry the field index and the running mask id. */
@@ -165,13 +195,13 @@ const diffAnalyses = new WeakMap<object, Partial<Record<DiffSide, TextAnalysis>>
 function analyseDiffSide(diff: object, side: DiffSide, text: string): TextAnalysis {
   const known = diffAnalyses.get(diff)?.[side];
   if (known?.text === text) return known;
-  const analysis = analyseText(text);
+  const analysis = analyseText(text, true);
   diffAnalyses.set(diff, { ...diffAnalyses.get(diff), [side]: analysis });
   return analysis;
 }
 
 const documents = new WeakMap<ToolPreview, ReviewDocument>();
-/** The previews of a command built with the engine's secret spans too (`command`), apart from the plain ones. */
+/** A command's document also considers argv boundaries and the quoted line. */
 const commandDocuments = new WeakMap<ToolPreview, ReviewDocument>();
 /** The same previews built with every mask required (a command card's), cached apart so none of the three answers for another. */
 const strictDocuments = new WeakMap<ToolPreview, ReviewDocument>();
@@ -281,13 +311,13 @@ function analyseArguments(
   // A multi-word value may first acquire a mask when quoted after its label.
   // A token rewritten by quoting has no one-to-one offsets, so hide that token whole.
   const argv = fields.filter((item) => item.name === '').map((item) => item.value);
-  const quotedSpans = hideArguments ? [] : secretShapedRanges(quoteCommandLine(argv));
+  const quotedSpans = secretShapedRanges(quoteCommandLine(argv));
   let argument = 0,
     joinedOffset = 0,
     quotedOffset = 0;
   return fields.map((item) => {
     const { value } = item;
-    const analysis = analyseText(value, true);
+    const analysis = analyseText(value);
     if (item.name !== '') return analysis;
     const quoted = quoteCommandLine([value]);
     const extra: SourceSpan[] = [];
@@ -314,7 +344,7 @@ function analyseArguments(
 
 /** The title, masked as a whole when its own scan does not hide what the argument rows hide. */
 function analyseTitle(title: string, args: readonly TextAnalysis[]): TextAnalysis {
-  const analysis = analyseText(title, true);
+  const analysis = analyseText(title);
   return titleHidesArguments(analysis, args)
     ? analysis
     : { ...analysis, spans: [{ start: 0, end: title.length }] };
@@ -382,7 +412,7 @@ function buildReviewDocument(
     const analysis =
       known ??
       (side === undefined || preview.diff === undefined
-        ? analyseText(text, command)
+        ? analyseText(text)
         : analyseDiffSide(preview.diff, side, text));
     const value = maskField(analysis, field, masks.length + 1);
     fields.push(value);
@@ -409,7 +439,7 @@ function buildReviewDocument(
     const title =
       policy?.hideArguments && preview.target.length > 0
         ? {
-            ...analyseText(preview.target, true),
+            ...analyseText(preview.target),
             spans: [{ start: 0, end: preview.target.length }],
           }
         : command
@@ -424,10 +454,7 @@ function buildReviewDocument(
     // A field with no name is a bare value (a command's arguments): one line, not a blank name line above it.
     if (item.name !== '') fieldLines(add(item.name), 'field name');
     const live = evidence?.has(item) === true;
-    // A page may include examples of command arguments. Apply the same
-    // masks to their values even when the surrounding tool is a read.
-    const analysis = live ? analyseText(item.value, true) : values[index];
-    fieldLines(add(item.value, undefined, analysis), 'field value', live);
+    fieldLines(add(item.value, undefined, values[index]), 'field value', live);
   });
   let changedBytes = 0,
     changedLines = 0;

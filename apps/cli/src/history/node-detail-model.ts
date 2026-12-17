@@ -9,7 +9,7 @@ import {
   maskedAsMember,
   type MaskedCut,
 } from '../render/output-masking.js';
-import { stripTerminalControls } from '../render/sanitize.js';
+import { sanitizeOutput } from '../render/sanitize.js';
 import { formatDuration, formatUsd } from '../render/notation.js';
 import {
   NODE_ROW_GLYPH,
@@ -314,7 +314,7 @@ export function buildOutputPreview(outputJson: string, nodeId?: string): OutputP
   }
   const whole =
     nullOffsets === undefined ? maskText(shown, onMask) : maskJsonText(shown, nullOffsets, onMask);
-  const bounded = boundText(stripTerminalControls(whole));
+  const bounded = boundText(sanitizeOutput(whole));
   // A walk that stopped early cut the document even if masking left the emitted text under the bound.
   return { ...bounded, truncated: bounded.truncated || dropped, masked };
 }

@@ -214,11 +214,15 @@ describe('readPermissions', () => {
     const rows =
       readPermissions(
         deps({
-          session: [['psql', 'password=hunter2']],
+          session: [
+            ['psql', 'password=hunter2'],
+            ['tool', '--password', 'hunter2'],
+          ],
         }),
       ).session ?? [];
     expect(rows[0]?.text).not.toContain('hunter2');
     expect(rows[0]?.text).toContain('[redacted]');
+    expect(rows[1]?.text).toBe('tool --password [redacted]');
   });
 
   it('has no session list on a surface with no chat', () => {

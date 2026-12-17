@@ -29,10 +29,17 @@ import { formatRunOutputs } from './run-outputs.js';
 // the same on every machine under every load, where a clock is not.
 vi.mock('@relavium/llm/scrub-secrets', async (importOriginal) => {
   const actual = await importOriginal<typeof scrubModule>();
-  return { ...actual, scrubSecrets: vi.fn(actual.scrubSecrets) };
+  return {
+    ...actual,
+    scrubSecrets: vi.fn(actual.scrubSecrets),
+    diagnosticMemberName: vi.fn(actual.diagnosticMemberName),
+  };
 });
 const scrubWork = (): { readonly calls: number; readonly chars: number } => {
-  const calls = vi.mocked(scrubModule.scrubSecrets).mock.calls;
+  const calls = [
+    ...vi.mocked(scrubModule.scrubSecrets).mock.calls,
+    ...vi.mocked(scrubModule.diagnosticMemberName).mock.calls,
+  ];
   return { calls: calls.length, chars: calls.reduce((sum, [text]) => sum + text.length, 0) };
 };
 
@@ -301,6 +308,7 @@ describe('the preview masks through the seam', () => {
     const over = JSON.stringify('x'.repeat(MAX_STORED_OUTPUT_BYTES - 1));
     expect(Buffer.byteLength(over)).toBe(MAX_STORED_OUTPUT_BYTES + 1);
     vi.mocked(scrubModule.scrubSecrets).mockClear();
+    vi.mocked(scrubModule.diagnosticMemberName).mockClear();
     const parse = vi.spyOn(JSON, 'parse');
     try {
       const refused = buildOutputPreview(over);
@@ -327,6 +335,7 @@ describe('the preview masks through the seam', () => {
 describe('a 1 MiB output costs a bound, not its size (the work is counted, not the time)', () => {
   beforeEach(() => {
     vi.mocked(scrubModule.scrubSecrets).mockClear();
+    vi.mocked(scrubModule.diagnosticMemberName).mockClear();
   });
 
   /**
@@ -383,7 +392,8 @@ describe('a 1 MiB output costs a bound, not its size (the work is counted, not t
     // The key is read whole and shown cut to 256 code points with its marker; the document itself fits the bounds.
     expect(preview.text).toBe(`{\n  "${'k'.repeat(MAX_KEY_SCRUB_CHARS)}…": 1\n}`);
     const { calls, chars } = scrubWork();
-    // The key as a key, the key as a name (twice: bare, then inside its one-member JSON), and the emitted text.
+    // Include the classifier's input. Its own two projections are internal to the LLM helper.
+    expect(scrubModule.diagnosticMemberName).toHaveBeenCalledWith(key);
     expect(calls).toBeLessThanOrEqual(5);
     expect(chars).toBeLessThanOrEqual(4 * MAX_STORED_OUTPUT_BYTES);
   });
@@ -650,6 +660,26 @@ describe('the preview and the final summary mask the same values (the differenti
     expect(summaryShows({ 'api-key': hidden, other: 1n }).masked).toBe(true);
   });
 
+  it('never reads a credential getter in a top-level or nested output', () => {
+    const get = vi.fn(() => {
+      throw new Error('sensitive accessor');
+    });
+    const output = Object.defineProperty({}, 'password', { enumerable: true, get });
+    expect(formatRunOutputs(output, '').join(' ')).toContain(MEMBER_MASK);
+    expect(summaryShows(output).text).toContain(MEMBER_MASK);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('escapes line separators in names and values before the terminal sees them', () => {
+    const value = { ['key\u2028next']: 'value\u2029next' };
+    for (const text of [summaryShows(value).text, buildOutputPreview(JSON.stringify(value)).text]) {
+      expect(text).not.toMatch(/[\u2028\u2029]/u);
+      expect(text).toContain('key\\u2028next');
+      expect(text).toContain('value\\u2029next');
+    }
+    expect(formatRunOutputs(value, '').join(' ')).not.toMatch(/[\u2028\u2029]/u);
+  });
+
   /** mulberry32: the same documents on every run and every machine. */
   const seeded = (seed: number): (() => number) => {
     let state = seed >>> 0;
@@ -744,7 +774,7 @@ describe('a member named like a credential is masked whole, by an exact list of 
       expect(maskedAsMember(name, 12_345, onMask)).toBe(MEMBER_MASK);
       expect(maskedAsMember(name, 12n, onMask)).toBe(MEMBER_MASK);
       expect(told).toEqual([name, name, name]);
-      // A flag or a null carries no credential, and `{ secret: true, ref }` is how a masked secret input is already shown.
+      // Null and listed boolean flags remain visible. Containers are always masked.
       expect(maskedAsMember(name, true, never)).toBe(true);
       expect(maskedAsMember(name, false, never)).toBe(false);
       expect(maskedAsMember(name, null, never)).toBeNull();

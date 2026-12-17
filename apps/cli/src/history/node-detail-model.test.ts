@@ -684,7 +684,7 @@ describe('buildNodeDetailModel', () => {
       // The page shows exactly what the summary shows after `x-api-key: `.
       expect(summary).toBe(`  x-api-key: ${model.outputPreview?.text ?? ''}`);
     }
-    // A node whose id labels nothing keeps its value, and an object under a credential-named id is walked member by member.
+    // A node whose id labels nothing keeps its value, and a credential-named id hides the whole object.
     const plain = buildNodeDetailModel({
       detail: stepDetail({ nodeId: 'writer', outputJson: JSON.stringify('opaqueMEMBER') }),
       attempts: [],
