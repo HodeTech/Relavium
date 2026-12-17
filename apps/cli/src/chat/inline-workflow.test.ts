@@ -302,6 +302,43 @@ workflow:
     }
   });
 
+  it('keeps completed outputs but marks both totals unverified when departure fails', async () => {
+    const { cwd, home } = root();
+    const onListenerError = vi.fn();
+    const spy = vi.spyOn(WorkflowEngine.prototype, 'start');
+    spy.mockImplementationOnce(function (this: WorkflowEngine, input) {
+      spy.mockRestore();
+      const handle = this.start(input);
+      return {
+        ...handle,
+        depart: async () => {
+          await handle.depart();
+          throw new Error('private /path/to/history.db');
+        },
+      };
+    });
+    try {
+      const result = await runInlineWorkflow({
+        yaml: WORKFLOW,
+        providers: scriptedResolver([textTurn('answer')]),
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+        onListenerError,
+      });
+      if (result.status !== 'completed') throw new Error('Expected a completed workflow');
+      expect(result.costComplete).toBe(false);
+      expect(result.usageComplete).toBe(false);
+      expect(JSON.stringify(result.outputs)).toContain('answer');
+      expect(result.note).toContain('Cleanup could not be confirmed');
+      expect(onListenerError).toHaveBeenCalledOnce();
+      expect(JSON.stringify([result, onListenerError.mock.calls])).not.toContain('private /path');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('does not report a clean completion when the parent cost write rejects', async () => {
     const { cwd, home } = root();
     const result = await runInlineWorkflow({
@@ -311,12 +348,13 @@ workflow:
       fsScopeTier: 'sandboxed',
       homeDir: home,
       parentSpentMicrocents: () => 0,
-      onCost: () => Promise.reject(new Error('the ledger is unavailable')),
+      onCost: () => Promise.reject(new Error('private /path/to/history.db')),
     });
     expect(result.status).toBe('failed');
     if (result.status !== 'failed') return;
     expect(result.cancelled).toBeUndefined();
     expect(result.reason).toContain('cost could not be recorded');
+    expect(JSON.stringify(result)).not.toContain('private /path');
   });
 
   it('does not report a clean completion when a parent commitment write rejects', async () => {
@@ -340,12 +378,13 @@ workflow:
       fsScopeTier: 'sandboxed',
       homeDir: home,
       parentSpentMicrocents: () => 0,
-      onCommitment: () => Promise.reject(new Error('the commitment ledger is unavailable')),
+      onCommitment: () => Promise.reject(new Error('private /path/to/history.db')),
     });
     expect(result.status, result.status === 'refused' ? result.reason : '').toBe('failed');
     if (result.status !== 'failed') return;
     expect(result.cancelled).toBeUndefined();
     expect(result.reason).toContain('cost could not be recorded');
+    expect(JSON.stringify(result)).not.toContain('private /path');
   });
 
   it('refuses an effectful grant and a human gate before building an engine', async () => {

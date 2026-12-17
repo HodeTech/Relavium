@@ -1,10 +1,12 @@
 import { RunEventSchema, type UsageInvocation } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
+import type { InlineWorkflowInput } from './inline-workflow.js';
 import { InlineUsageRunStore } from './inline-usage.js';
 
-it('keeps partial token evidence until a retired attempt settles after its fallback', async () => {
-  const onCost = vi.fn();
-  const store = new InlineUsageRunStore({ onCost });
+function usageRun(
+  parent: Pick<InlineWorkflowInput, 'onCost' | 'onUsagePending' | 'onUsageDisposition'> = {},
+) {
+  const store = new InlineUsageRunStore(parent);
   let sequenceNumber = 0;
   const append = (payload: Record<string, unknown>) =>
     store.persistEvent(
@@ -16,9 +18,7 @@ it('keeps partial token evidence until a retired attempt settles after its fallb
         ...payload,
       }),
     );
-  const first = { producerId: 'run', ordinal: 1, dispatchId: 'node', round: 0, chainAttempt: 1 };
-  const fallback = { ...first, ordinal: 2, chainAttempt: 2 };
-  const settle = (invocation: UsageInvocation, inputTokens: number) =>
+  const settle = (invocation: UsageInvocation, inputTokens: number, priced = true) =>
     append({
       type: 'cost:attempt_settled',
       invocation,
@@ -27,10 +27,19 @@ it('keeps partial token evidence until a retired attempt settles after its fallb
       outputTokens: 5,
       cacheReadTokens: 3,
       cacheWriteTokens: 0,
-      costMicrocents: 10,
+      costMicrocents: priced ? 10 : 0,
       cumulativeCostMicrocents: 20,
-      priced: true,
+      priced,
     });
+  return { store, append, settle };
+}
+
+const first = { producerId: 'run', ordinal: 1, dispatchId: 'node', round: 0, chainAttempt: 1 };
+
+it('keeps partial token evidence until a retired attempt settles after its fallback', async () => {
+  const onCost = vi.fn();
+  const { store, append, settle } = usageRun({ onCost });
+  const fallback = { ...first, ordinal: 2, chainAttempt: 2 };
   await append({ type: 'cost:coverage_started', basis: 'complete' });
   await append({ type: 'cost:usage_pending', invocation: first });
   await append({
@@ -49,7 +58,7 @@ it('keeps partial token evidence until a retired attempt settles after its fallb
   });
   await append({ type: 'cost:usage_pending', invocation: fallback });
   await settle(fallback, 9);
-  await append({ type: 'run:cancelled' });
+  await append({ type: 'run:cancelled', cumulativeCostMicrocents: 10 });
   expect(store.summary()).toMatchObject({
     usageComplete: false,
     costMicrocents: 10,
@@ -68,4 +77,82 @@ it('keeps partial token evidence until a retired attempt settles after its fallb
     2,
     expect.objectContaining({ invocation: first, cacheReadTokens: 3, cacheWriteTokens: 0 }),
   );
+});
+
+it('refuses provider-managed work when the parent cannot register pending usage', async () => {
+  const { store, append } = usageRun();
+  await expect(
+    append({ type: 'cost:usage_pending', invocation: first, providerManaged: true }),
+  ).rejects.toThrow('Durable usage');
+  expect(store.summary().failure).toBeInstanceOf(Error);
+  expect(store.summary().costComplete).toBe(false);
+});
+
+it.each(['pending', 'disposition'] as const)(
+  'retains a parent %s failure and rejects the append',
+  async (step) => {
+    const failure = new Error('private ledger failure');
+    const reject = () => Promise.reject(failure);
+    const { store, append } = usageRun(
+      step === 'pending' ? { onUsagePending: reject } : { onUsageDisposition: reject },
+    );
+    await append({ type: 'cost:coverage_started', basis: 'complete' });
+    const pending = append({ type: 'cost:usage_pending', invocation: first });
+    if (step === 'pending') await expect(pending).rejects.toBe(failure);
+    else {
+      await pending;
+      await expect(
+        append({
+          type: 'cost:usage_disposition',
+          invocation: first,
+          disposition: {
+            kind: 'incomplete',
+            evidence: { kind: 'missing', reason: 'not_reported' },
+          },
+        }),
+      ).rejects.toBe(failure);
+    }
+    expect(store.summary().failure).toBe(failure);
+    expect(store.summary().costComplete).toBe(false);
+  },
+);
+
+it('retains a coverage fold failure as an accounting fault', async () => {
+  const { store, append } = usageRun();
+  const start = { type: 'cost:coverage_started', basis: 'complete' };
+  await append(start);
+  await expect(append(start)).rejects.toThrow();
+  expect(store.summary().failure).toBeInstanceOf(Error);
+  expect(store.summary().costComplete).toBe(false);
+});
+
+it('distinguishes complete tokens from an unpriced attempt', async () => {
+  const { store, append, settle } = usageRun();
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append({ type: 'cost:usage_pending', invocation: first });
+  await settle(first, 12, false);
+  expect(store.summary()).toMatchObject({
+    tokens: { input: 12, output: 5 },
+    usageComplete: true,
+    costComplete: false,
+  });
+});
+
+it('does not report a verified cost when a closing total includes charges outside the attempt ledger', async () => {
+  const { store, append, settle } = usageRun();
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append({ type: 'cost:usage_pending', invocation: first });
+  await settle(first, 12);
+  await append({
+    type: 'run:completed',
+    outputs: {},
+    totalTokensUsed: { input: 12, output: 5 },
+    totalCostMicrocents: 20,
+    durationMs: 5,
+  });
+  expect(store.summary()).toMatchObject({
+    costMicrocents: 10,
+    usageComplete: true,
+    costComplete: false,
+  });
 });

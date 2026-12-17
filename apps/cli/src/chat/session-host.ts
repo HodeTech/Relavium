@@ -88,6 +88,7 @@ import {
   type InlineWorkflowActivity,
   type InlineWorkflowDefinition,
 } from './inline-activity.js';
+import { inlineReceiptId } from './inline-usage.js';
 import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
 import { requiresVerifiedChatPricing, type ResolvedChatConfig } from '../config/resolve.js';
 import { admitNestedAttempt } from '../engine/parent-budget.js';
@@ -1578,8 +1579,6 @@ function buildSessionRuntime(
    * still counts the amount, because an unrecorded bill must not buy headroom.
    */
   const inlineUsageReceipts = new Map<string, UsageInvocation>();
-  const inlineReceiptId = ({ producerId, ordinal }: UsageInvocation) =>
-    JSON.stringify([producerId, ordinal]);
   const recordInlineUsagePending = async (
     pending: import('./inline-workflow.js').InlineWorkflowUsagePending,
   ): Promise<void> => {

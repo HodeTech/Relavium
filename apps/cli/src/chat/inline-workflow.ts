@@ -304,7 +304,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   let budgetPaused = false;
   let aborted = false;
   let costFailure: string | undefined;
-  let departureFault: string | undefined;
+  let departureFault = false;
   const stop = (): void => {
     if (aborted) return;
     aborted = true;
@@ -337,8 +337,8 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
                 model: event.model,
                 estimateMicrocents: event.estimateMicrocents,
               });
-            } catch (cause) {
-              costFailure = reasonOf(cause);
+            } catch {
+              costFailure = 'The conversation budget commitment could not be saved.';
               stop();
             }
           }
@@ -369,30 +369,29 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       const departure = await handle.depart();
       if (departure.kind !== 'continue' && departure.moneyDurability === 'uncertain')
         costFailure ??= 'The engine could not verify the final cost record.';
-    } catch (cause) {
-      departureFault = reasonOf(cause);
+    } catch {
+      departureFault = true;
       try {
-        input.onListenerError?.(
-          `An inline workflow could not confirm its cleanup: ${departureFault}`,
-        );
+        input.onListenerError?.('An inline workflow could not confirm its cleanup.');
       } catch {
         // A report failure cannot replace the run's own result.
       }
     }
   }
   const { failure, ...usage } = store.summary();
-  if (failure) costFailure = reasonOf(failure);
+  // The model, Activity and listener notices are public sinks. A storage
+  // exception may contain database details or absolute paths.
+  if (failure) costFailure = 'The conversation usage ledger could not be updated.';
   const accounting = {
     ...usage,
-    usageComplete: usage.usageComplete && departureFault === undefined,
-    costComplete: usage.costComplete && costFailure === undefined && departureFault === undefined,
+    usageComplete: usage.usageComplete && !departureFault,
+    costComplete: usage.costComplete && costFailure === undefined && !departureFault,
   };
   const costNote = accounting.costComplete
     ? ''
     : ' Total cost is unverified. The amount includes known charges only.';
   const usageNote = accounting.usageComplete ? '' : ' Token counts are incomplete.';
-  const cleanupNote =
-    departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`;
+  const cleanupNote = departureFault ? ' Cleanup could not be confirmed.' : '';
   if (costFailure !== undefined)
     return {
       status: 'failed',
@@ -400,7 +399,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
         completed === undefined
           ? 'was stopped because its cost could not be recorded'
           : 'completed, but its cost could not be recorded'
-      }: ${costFailure}`,
+      }: ${costFailure}${cleanupNote}`,
       ...(completed?.outputs === undefined ? {} : { partialOutputs: completed.outputs }),
       summary: summaryOf(),
       ...accounting,

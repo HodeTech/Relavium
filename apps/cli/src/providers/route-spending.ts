@@ -225,7 +225,7 @@ export function createGovernedRouteAdapter(
   if (contextLimit === undefined) return undefined;
   // Portable profiles have no trusted tokenizer. Keep the serialized input within
   // the reviewed charged-context bound before DNS, credential custody or native I/O.
-  const inputLimit =
+  const grantedInputLimit =
     unpriced && grant !== undefined ? Math.min(contextLimit, grant.max_input_tokens) : contextLimit;
   const catalogModel = connection.catalogManaged === true;
   const account = readRegistry((db) => readRouteAccountLimits(db, connection, model, catalogModel));
@@ -254,8 +254,9 @@ export function createGovernedRouteAdapter(
         assertDeployment?.(tx);
       }),
   };
-  // Discovery can narrow only the context (e.g. EVREN). Keep the wire
-  // output cap and the reservation within it even with a published maximum.
+  // Discovery can narrow only the context (e.g. EVREN). The wire bounds,
+  // quote, reservation and settlement must all use that same account limit.
+  const inputLimit = Math.min(grantedInputLimit, account.context ?? grantedInputLimit);
   const accountOutputLimit =
     account.context === undefined
       ? account.output
@@ -264,7 +265,7 @@ export function createGovernedRouteAdapter(
     guarded,
     model,
     runtime.transport,
-    Math.min(inputLimit, account.context ?? inputLimit),
+    inputLimit,
     accountOutputLimit,
     account.context,
     account.capabilities,
@@ -312,6 +313,8 @@ export function createGovernedRouteAdapter(
       owner.reviewer === undefined &&
       owner.rootChatDeployment === undefined;
     const checkTurn = (owner: typeof preparingOwner) => {
+      if (media && owner?.kind === 'run')
+        refuse('Workflow catalog attempts support text only. Choose a model qualified for media.');
       if (workflowNode(owner)) return;
       if (runtime.workflowOnly && attemptRequired)
         refuse('This model needs an approved workflow agent node for this request.');
@@ -361,7 +364,8 @@ export function createGovernedRouteAdapter(
           'Use the main chat’s selected model and connection for this worker, or choose a model qualified for independent use.',
         );
     };
-    if (preparingOwner?.reviewer === true) checkTurn(preparingOwner);
+    if (preparingOwner?.reviewer === true || (media && preparingOwner?.kind === 'run'))
+      checkTurn(preparingOwner);
     const now = clock();
     const requestedOutput = plan.effectiveCap ?? declaredOutputLimit;
     const outputLimit =
@@ -537,7 +541,7 @@ export function createGovernedRouteAdapter(
         mediaOutput: [],
       },
       limits: {
-        inputTokens: contextLimit,
+        inputTokens: inputLimit,
         outputTokens: outputLimit,
         requests: 1,
         media: {},
@@ -558,7 +562,7 @@ export function createGovernedRouteAdapter(
         reserved,
         routeKey: connection.routeKey,
         priceSha256: admittedPriceSha256,
-        inputLimit: contextLimit,
+        inputLimit,
         outputLimit,
       },
       open: ({ owner, invocation }) => {

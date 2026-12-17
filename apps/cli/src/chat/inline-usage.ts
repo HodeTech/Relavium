@@ -1,7 +1,15 @@
 import { InMemoryRunStore } from '@relavium/core';
-import { isUsageCoverageComplete, UsageCoverageFold, type RunEvent } from '@relavium/shared';
+import {
+  isUsageCoverageComplete,
+  UsageCoverageFold,
+  type RunEvent,
+  type UsageInvocation,
+} from '@relavium/shared';
 
 import type { InlineWorkflowInput } from './inline-workflow.js';
+
+export const inlineReceiptId = ({ producerId, ordinal }: UsageInvocation) =>
+  JSON.stringify([producerId, ordinal]);
 
 type Parent = Pick<InlineWorkflowInput, 'onUsagePending' | 'onUsageDisposition' | 'onCost'>;
 
@@ -12,11 +20,12 @@ type Parent = Pick<InlineWorkflowInput, 'onUsagePending' | 'onUsageDisposition' 
 export class InlineUsageRunStore extends InMemoryRunStore {
   readonly #parent: Parent;
   readonly #coverage = new UsageCoverageFold();
-  readonly #partial = new Map<number, { input: number; output: number }>();
+  readonly #partial = new Map<string, { input: number; output: number }>();
   #cost = 0;
   #input = 0;
   #output = 0;
   #unpriced = false;
+  #unmatchedCost = false;
   #failure?: Error;
 
   constructor(parent: Parent) {
@@ -29,9 +38,20 @@ export class InlineUsageRunStore extends InMemoryRunStore {
     context?: Parameters<InMemoryRunStore['persistEvent']>[1],
   ): Promise<void> {
     await super.persistEvent(event, context);
-    this.#coverage.apply(event);
     try {
+      this.#coverage.apply(event);
       switch (event.type) {
+        // Compare at the terminal boundary. A later receipt can add to the
+        // subtotal, but cannot account for an earlier non-attempt charge.
+        case 'run:completed':
+          this.#unmatchedCost = event.totalCostMicrocents !== this.#cost;
+          break;
+        case 'run:cancelled':
+        case 'run:failed':
+          this.#unmatchedCost =
+            event.cumulativeCostMicrocents !== undefined &&
+            event.cumulativeCostMicrocents !== this.#cost;
+          break;
         case 'cost:usage_pending':
           if (event.providerManaged === true && this.#parent.onUsagePending === undefined)
             throw new Error('Durable usage for the inline request is unavailable.');
@@ -47,12 +67,13 @@ export class InlineUsageRunStore extends InMemoryRunStore {
           if (disposition.kind === 'incomplete') {
             const known =
               disposition.evidence.kind === 'partial' ? disposition.evidence.known : undefined;
-            const prior = this.#partial.get(invocation.ordinal);
+            const key = inlineReceiptId(invocation);
+            const prior = this.#partial.get(key);
             const input = known?.inputTokens ?? prior?.input ?? 0;
             const output = known?.outputTokens ?? prior?.output ?? 0;
-            if (event.receiptPending) this.#partial.set(invocation.ordinal, { input, output });
+            if (event.receiptPending) this.#partial.set(key, { input, output });
             else {
-              this.#partial.delete(invocation.ordinal);
+              this.#partial.delete(key);
               this.#input += input;
               this.#output += output;
             }
@@ -80,7 +101,7 @@ export class InlineUsageRunStore extends InMemoryRunStore {
           } = event;
           // A late complete receipt replaces its own partial counts. Other
           // attempts on this node may already have finished in the meantime.
-          if (invocation) this.#partial.delete(invocation.ordinal);
+          if (invocation) this.#partial.delete(inlineReceiptId(invocation));
           this.#cost += costMicrocents;
           this.#input += inputTokens;
           this.#output += outputTokens;
@@ -118,7 +139,7 @@ export class InlineUsageRunStore extends InMemoryRunStore {
       usageComplete,
       costMicrocents: this.#cost,
       failure: this.#failure,
-      costComplete: usageComplete && !this.#unpriced && !this.#failure,
+      costComplete: usageComplete && !this.#unpriced && !this.#unmatchedCost && !this.#failure,
     };
   }
 }
