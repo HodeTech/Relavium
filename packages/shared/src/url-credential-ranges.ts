@@ -42,7 +42,7 @@ function uncertainPort(user: string, value: string): boolean {
 
 // A list separator may belong to a password. Only a public host or an
 // explicit HTTP path gives us a boundary after an ambiguous authority.
-function possiblePassword(part: string, publicContact: PublicContact): boolean {
+function possiblePassword(part: string): boolean {
   const list = /[,;|][a-z][\w+.-]*$/i.exec(part);
   const colon = part.indexOf(':');
   const slash = part.indexOf('/');
@@ -55,12 +55,6 @@ function possiblePassword(part: string, publicContact: PublicContact): boolean {
     return !list || !hostShaped(prefix);
   }
   if (/[/?#]/.test(part.slice(0, colon))) return false;
-  // A public assignment must precede the first possible password split
-  // or userinfo terminator. Never borrow '=' from a later field.
-  const boundary = prefix.search(/[,;|@]/);
-  const contact = boundary < 0 ? prefix : prefix.slice(0, boundary);
-  const query = contact.search(/[?#]/);
-  if (query >= 0 && publicContact(contact, query)) return false;
   if (slash < 0) return true;
   if (/^\/https?$/i.test(part.slice(slash)) && !/[,@]/.test(prefix)) return false;
   return !isPort(prefix.slice(colon + 1));
@@ -71,16 +65,28 @@ function possiblePassword(part: string, publicContact: PublicContact): boolean {
 // The final @ also covers passwords containing an earlier @.
 function splitBeforeScheme(text: string, publicContact: PublicContact): boolean {
   for (const [token] of text.matchAll(/:\/\/[^\s"'}\]]*/g)) {
-    const last = token.lastIndexOf('://', token.lastIndexOf('@'));
+    const at = token.lastIndexOf('@');
+    const last = token.lastIndexOf('://', at);
+    let afterPublicQuery = false;
     for (let separator = 0; separator < last; ) {
       const start = separator + 3;
       separator = token.indexOf('://', start);
       const part = token.slice(start, separator);
       // A bare username followed by :// can open a password beginning
       // with two slashes. Another separator before the final @ would
-      // otherwise discard the username and expose that password.
-      if (separator < last && !/[:/,;|?#@]/.test(part)) return true;
-      if (possiblePassword(part, publicContact)) return true;
+      // otherwise discard the username and expose that password. The
+      // same risk applies to the final pair inside a public redirect.
+      if ((separator < last || afterPublicQuery) && !/[:/,;|?#@]/.test(part)) return true;
+      if (!possiblePassword(part)) continue;
+      // Never borrow '=' after a possible password split or userinfo terminator.
+      const boundary = part.search(/[,;|/@]/);
+      const contact = boundary < 0 ? part : part.slice(0, boundary);
+      const query = contact.search(/[?#]/);
+      if (query < 0 || !publicContact(contact, query)) return true;
+      // A public redirect can contain inner user:password text that the
+      // older scheme-specific masks miss. Check the suffix once per token.
+      if (!afterPublicQuery && /:(?!\/\/)/.test(token.slice(separator + 3, at))) return true;
+      afterPublicQuery = true;
     }
   }
   return false;

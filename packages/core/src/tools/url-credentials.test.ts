@@ -132,6 +132,10 @@ describe('additive userinfo masks (ADR-0237)', () => {
 
   it('refuses ambiguous nested credentials even when a fragment resembles a URL list', () => {
     for (const text of [
+      'https://h.test:443?url=123://u://Canary881@h',
+      'https://h.test:443?url=rtsp://u:Canary881@h',
+      'https://h.test:443?url=rtsp://u:Canary881@h.test/a://d@e',
+      'https://h.test:443?url=https://u:Canary881\r\n@h.test',
       'https://svc.reader:443?pw@x=a://Canary881@host',
       'https://svc.reader:443?pw,Canary881=ab://tail@host',
       'https://svc.reader:443#pw,Canary881=ab://tail@host',
