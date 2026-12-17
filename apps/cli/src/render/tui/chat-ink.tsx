@@ -2546,6 +2546,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     void reader.read(path).then(
       ({ content, sizeBytes, canonicalTouch }) => {
         if (!currentDraft()) return;
+        if (interruptRef.current.emptyPrompt) disarmInterrupt();
         const offset = editorRef.current.cursor;
         const marker = mentionMarker(path);
         applyEditor((current) => {

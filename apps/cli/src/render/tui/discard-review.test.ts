@@ -143,6 +143,48 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
     const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
     return host === 'hosted' ? mountHostedChat(variant) : mountStandaloneChat(variant);
   };
+  it('retires an empty exit hint when a pending file becomes the draft', async () => {
+    const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+    let finish = (): void => undefined;
+    const read = vi.fn(
+      () =>
+        new Promise<{ content: string; sizeBytes: number }>((resolve) => {
+          finish = () => resolve({ content: 'x', sizeBytes: 1 });
+        }),
+    );
+    const ports = {
+      mentionReader: {
+        list: () => Promise.resolve([{ type: 'file' as const, name: 'notes', path: 'notes' }]),
+        read,
+      },
+    };
+    const setup = { standalone: ports, hosted: { session: ports } };
+    const m =
+      host === 'hosted'
+        ? await mountHostedChat(variant, setup)
+        : mountStandaloneChat(variant, setup);
+    try {
+      await m.settle();
+      m.key('@');
+      await m.settle();
+      m.key('\r');
+      await m.settle();
+      expect(read).toHaveBeenCalledOnce();
+      m.key('\x03');
+      await m.settle();
+      expect(m.text()).toContain('again');
+      finish();
+      await m.settle();
+      expect(m.text()).toContain('@notes');
+      m.key('\x03');
+      await m.settle();
+      expect(m.text()).toContain('Discard this draft and 1 attachment?');
+      expect(m.submitted).toEqual([]);
+    } finally {
+      finish();
+      m.unmount();
+    }
+  });
   it.each(['draft', 'queue'])(
     'does not send the %s on a reported Enter repeat after Keep',
     async (kind) => {
@@ -164,8 +206,20 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
         m.key('\x0e');
         await m.settle();
         expect(m.text()).not.toContain('Discard ');
+        const history = m.store.keyHistory;
+        let latest = history.previousKeyAt;
+        let recorded = 0;
+        Object.defineProperty(history, 'previousKeyAt', {
+          configurable: true,
+          get: () => latest,
+          set: (time: number) => {
+            latest = time;
+            recorded += 1;
+          },
+        });
         m.key('\x1b[13;1:2u');
         await m.settle();
+        expect(recorded).toBe(1);
         expect(m.submitted).toEqual([]);
         if (kind === 'queue') expect(m.store.getSnapshot().queue.items).toHaveLength(1);
         else expect(m.text()).toContain('unsent');

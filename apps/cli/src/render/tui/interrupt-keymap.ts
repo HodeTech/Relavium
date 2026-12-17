@@ -61,6 +61,9 @@ export type InterruptAction =
 /** The keymap's whole state: when it was armed, on the injected clock, or `undefined` when it is not. */
 export interface InterruptState {
   readonly armedAt: number | undefined;
+  /** An empty composer may acquire work while a file selection is reading.
+   * Only a real stop keeps its armed exit through that asynchronous edit. */
+  readonly emptyPrompt?: true;
 }
 
 export const DISARMED: InterruptState = { armedAt: undefined };
@@ -90,7 +93,7 @@ export function pressInterrupt(
     case 'prompt':
       if (context.hasText) return { state: DISARMED, action: 'review-draft' };
       if (context.pausedQueue === true) return { state: DISARMED, action: 'review-queue' };
-      return { state: { armedAt: now }, action: 'arm-hint' };
+      return { state: { armedAt: now, emptyPrompt: true }, action: 'arm-hint' };
     case 'overlay':
       return { state: DISARMED, action: 'close-overlay' };
     case 'home':
@@ -98,7 +101,7 @@ export function pressInterrupt(
       if (!context.loading && context.recovery) return { state: DISARMED, action: 'review-exit' };
       return context.loading
         ? { state: DISARMED, action: 'exit-now' }
-        : { state: { armedAt: now }, action: 'arm-hint' };
+        : { state: { armedAt: now, emptyPrompt: true }, action: 'arm-hint' };
   }
 }
 

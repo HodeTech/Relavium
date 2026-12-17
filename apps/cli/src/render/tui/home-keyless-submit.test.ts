@@ -419,12 +419,43 @@ describe('a chat that fails to build for any other reason (G6)', () => {
     expect(f.c.getSnapshot().notice).toBe('Couldn’t start the chat: boom');
   });
 
-  it('records an ordinary message that failed to build, so Up still recalls it', async () => {
-    const f = fixture({ keyless: false, startChat: () => Promise.reject(new Error('refused')) });
-    type(f.c, 'hello');
-    f.c.handleKey('', ENTER);
+  it('keeps a failed first message out of later recall and search after discard', async () => {
+    let now = 0;
+    const lines: string[] = [];
+    const startChat = vi
+      .fn<() => Promise<HomeChatSession>>()
+      .mockRejectedValueOnce(new Error('refused'))
+      .mockResolvedValueOnce(session(lines));
+    const c = createHomeController({
+      homeStore: { read: () => SNAPSHOT },
+      startChat,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+      now: () => now,
+    });
+    type(c, 'unsent-failed');
+    c.handleKey('', ENTER);
     await flush();
-    expect(f.c.getSnapshot().historyEntries).toEqual(['hello']);
+    expect(c.getSnapshot().input.text).toBe('unsent-failed');
+    c.handleKey('c', { ctrl: true });
+    const frame = c.discard.getSnapshot();
+    if (!frame) throw new Error('missing discard decision');
+    c.discard.shown(frame, () => true);
+    now += 3000;
+    c.handleKey('y', { ctrl: true });
+    expect(c.getSnapshot().input.text).toBe('');
+    type(c, 'other-chat');
+    c.handleKey('', ENTER);
+    await flush();
+    expect(lines).toEqual(['other-chat']);
+    c.handleKey('', { upArrow: true });
+    c.handleKey('', { upArrow: true });
+    expect(c.getSnapshot().input.text).toBe('other-chat');
+    expect(c.getSnapshot().historyEntries).toEqual(['other-chat']);
+    c.handleKey('r', { ctrl: true });
+    type(c, 'failed');
+    c.handleKey('', ENTER);
+    expect(c.getSnapshot().input.text).not.toBe('unsent-failed');
   });
 
   it('draws the failure as ONE bounded line with the host glyphs blanked, whatever the error carries', async () => {

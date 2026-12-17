@@ -536,7 +536,7 @@ describe('the keyless journey', () => {
       await j.end(p);
     }
   });
-  it('skip, type, Enter, close, store a key, Enter: the draft survives every step and is sent only by the last Enter', async () => {
+  it('skip, type, Enter, close, store a key, Enter: the draft survives setup and the last Enter attempts the build', async () => {
     generate.mockClear();
     const j = journey();
     const p = await j.ready();
@@ -629,9 +629,10 @@ describe('the keyless journey', () => {
         p.controller.getSnapshot().input.text,
         'the message is back after a failed build',
       ).toBe('hello');
-      expect(p.controller.getSnapshot().historyEntries, 'recorded when it was sent').toEqual([
-        'hello',
-      ]);
+      expect(
+        p.controller.getSnapshot().historyEntries,
+        'a refused build never sent the draft',
+      ).toEqual([]);
 
       // The key is nowhere: not in a frame of the card, not in an output line, not in the controller's state, not in a notification.
       expect(

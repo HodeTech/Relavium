@@ -4273,8 +4273,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const draftSource = notesSource(draft);
     const source = withSubmittedFileTouches(draftSource, consumed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
-    // The message that starts the chat is recallable via Up in it (the input history is in memory only).
-    history = recordHistory(history, trimmed);
     // `palette: undefined` makes the loading-state invariant explicit (the palette is never open during a build)
     // rather than only implied by the key-routing order — mirroring the `endChat` reset.
     set({
@@ -4288,14 +4286,19 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       search: undefined,
       mention: undefined,
       attachments: [],
-      historyEntries: history.entries,
     });
     awaitBuild(
       deps.startChat(),
       (built) => {
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
         activateSession(built, () => {
-          const send = () => sendChatLine(built, submitted, display, source);
+          // A failed build returns an unsent draft. It must not be
+          // recallable after the person decides to discard it on Home.
+          const send = () => {
+            history = recordHistory(history, trimmed);
+            set({ historyEntries: history.entries });
+            return sendChatLine(built, submitted, display, source);
+          };
           const catalog = startSkill ? built.reports?.skills : undefined;
           if (catalog === undefined) {
             void send();
@@ -4981,7 +4984,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           markerStarts: [offset],
           ...(canonicalTouch === undefined ? {} : { canonicalTouch }),
         });
-        if (state.mode === 'home') disarmInterrupt();
+        if (interrupt.emptyPrompt) disarmInterrupt();
         set({ input, attachments: list });
         if (!noteMarkers.add(state.input.text, offset, marker)) invalidateNoteInput();
         if (dropped > 0) {

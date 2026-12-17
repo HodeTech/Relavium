@@ -1286,6 +1286,9 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       else controller.handleKey(input, key);
       return;
     }
+    // A held Enter still belongs to the dismissed decision. Consume it
+    // before the chat store records the same key on the shared clock.
+    if (key.return && controller.discard.input(input, key)) return;
     if (props.nativePrompt?.getSnapshot().active === true) {
       cancelSelectionDrag();
       if (consumeMouseReport(input)) return;
