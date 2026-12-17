@@ -187,3 +187,13 @@ A second reproduction sent a file in both chats and both display modes. Select a
 The first return guard also ran when a popup closed over an empty prompt with no file in flight. The integrated test of reopening a run row after Escape timed out (34,643 other CLI tests passed). Count the unfinished reads in both hosts. Guard an empty prompt on return only while a read is outstanding. Preserve immediate navigation on an empty work page. The four focused suites passed 171 tests.
 
 On `8c05d4549` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,644 tests with 84 skipped.
+
+### Search, commands and checking a recalled file
+
+The reviews of `47d02a402..84165b973` showed that the pre-existing search and recall routes also need the 2a protections. Six mounted cases sent a draft, a search match or a waiting group on an unmarked Enter repeat after reverse search. Four more sent the group after an unknown command, entered via the palette or the prompt. Both chat hosts now keep the closing Enter with its owner. Test a fresh reported press separately from a repeat.
+
+Reproduce a late second file while the first file of a recalled message is being checked. In both hosts it went missing after either a refusal or a stop. When it arrived before the check returned, the incomplete draft was sent in both. Retire the editor only after the check succeeds and the same request still owns it. An intervening edit keeps both files for review. Exercise a successful send as a control.
+
+In a running Home chat type private text and recall the last submitted line with Up. End the chat with two interrupts. Open a chat without sending a first message, here through `/author`. Down retrieved the private text. Clear navigation when a writer leaves, including the temporary draft held by Up. The first rerun of both suites passed 166 tests before adding the four command checks.
+
+The expanded check passed 723 tests in 25 files. On `0f5ff3b62` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,663 tests with 84 skipped.

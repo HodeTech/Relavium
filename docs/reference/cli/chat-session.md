@@ -819,7 +819,7 @@ The TTY prompt is a first-class line editor. All of these are **interactive-only
 |-----|--------|
 | `Shift+Enter` / `Ctrl+J` | Insert a newline (the latter works on legacy terminals); `Enter` sends. |
 | `↑` / `↓` | Recall the previous / next submitted line (at the top/bottom edge of a multi-line buffer); mid-buffer they move the cursor by line. History is per-session (not persisted; a `chat-resume` starts fresh). |
-| `Ctrl+R` | Reverse-incremental search of the session history — type to match, `Ctrl+R` steps older, `Enter` accepts, `Esc` cancels. |
+| `Ctrl+R` | Search earlier submissions. Type to match and press `Ctrl+R` for an older match. `Enter` puts the match in the editor or returns to the draft if nothing matched. `Esc` cancels. Release Enter before sending. |
 | `Ctrl+T` | Toggle the collapsible **reasoning ("thinking") panel** (**2.5.H**; same as `/thinking`) — works mid-turn, so you can expand the model's thinking while it streams. |
 | `Ctrl+A`/`Ctrl+E`, `Ctrl+←`/`Ctrl+→`, `Ctrl+W`, `Ctrl+U`/`Ctrl+K` | readline cursor / word / line motions + kills (word-back, to-line-start, to-line-end). |
 | `Backspace` / `Delete` | erase the char **before** the cursor. (ink 7 reports the physical Backspace as `key.backspace` and the forward-Delete key as `key.delete`; both fold to a backward delete.) |
@@ -1024,7 +1024,7 @@ One keymap applies to every raw-mode interactive surface: the standalone chat, t
 
 The chat accepts type-ahead during ordinary turns. Once a command begins closing or replacing a chat, the old composer stops accepting new edits, queued messages and paste. A model switch waits for an idle, empty prompt, including any pending command output. Send that work or review its discard first. A failed switch can leave [work held for recovery on Home](home.md).
 
-Release Enter before sending work retained by a picker or a session change. Reported key repeats never send or enqueue a prompt. Terminals that cannot distinguish repeats use a short quiet interval when work returns. This includes a selected file still being read when the popup closes. Typing a new character or pasting into the draft ends that interval. Erasing the last character retires any unfinished file selection for that draft. Partial edits and a turn stop keep it with the same draft.
+Release Enter before sending work retained by a search, command, picker or session change. Reported key repeats never send or enqueue a prompt. Terminals that cannot distinguish repeats use a short quiet interval when work returns. This includes a selected file still being read when the popup closes. Typing a new character or pasting into the draft ends that interval. Erasing the last character retires any unfinished file selection for that draft. Partial edits and a turn stop keep it with the same draft. If another selected file arrives during a queued file check, review the updated draft and send again. A draft that Up temporarily put aside for Down belongs only to the current chat.
 
 The draft and waiting messages live in memory. An armed second interrupt and abrupt process termination can still lose them. See the [queue keys](surface-language.md#8-glyphs-and-keys).
 - **Ending a session works as `/cancel` does**: the in-flight work is aborted, the session is persisted and resumable, and the exit code is 4. In the Home, the chat returns to a freshly read Home.
