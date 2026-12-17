@@ -219,3 +219,18 @@ The three focused suites passed 133 tests after correction. The six changed sour
 In isolation the staged change passed TypeScript checking and 218 tests across six files. The wider run then failed three exit tests (34,724 other CLI tests passed). The new palette check blocked the existing two-stage exit before its own draft decision. Let that route keep its guard, and let Resume keep its draft. All 204 focused tests passed. Repeating the isolated test on the revised staged code, including the workflow exit suite, passed all 289 checks.
 
 The integrated check of `4a847454c` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). CLI results were 34,727 passed and 84 skipped.
+
+### A cancelled change, palette selection and the startup warning
+
+Two reviewers inspected `47d02a402..918db56a4`. The cumulative check found an interrupt still armed after a consumed Enter. Both checks found the skill and absolute-path cases and work missing from the startup warning. The cumulative check also found the local refusal of a line with arguments in hosted chat.
+
+Replay the revised cases against the previous source in isolation. Ten failed and eight controls passed.
+
+- Pause a queue and cancel a writer change. When the prompt returns, an unmarked Enter consumes the repeat and disarms exit. The next interrupt leaves the queue and writer intact.
+- In all three prompts hold Enter on a file-backed skill row. Keep the inserted invocation ready for arguments. In both chats type the arguments and check the actual editor. On Home continue into the skill review.
+- Let a file selection finish under the palette. Pasting an absolute path preserves the original file and marker. Refusing `/resume extra` in hosted chat cannot replace them either.
+- Start an agent with a Home read completing during selection or during startup. Count parked Home work in the loading warning, distinguish an unfinished read and invalidate any earlier workflow exit scope when the read settles. Keep the one-interrupt startup exit.
+
+The four focused suites passed 194 tests with the next increment present. In isolation eight older skill import tests failed to copy because the disposable checkout lacked the compiled filesystem adapter. With the workspace's native assets and migrations available, the staged 2a source passed 303 tests in nine suites.
+
+The integrated check of `ff6efc4f7` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). CLI results were 34,734 passed and 84 skipped.
