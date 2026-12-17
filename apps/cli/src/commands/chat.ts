@@ -3080,6 +3080,9 @@ export function createChatLineHandler(
   // and undo awaits), so two turns could race and the loser — possibly the person's message — surfaced as a
   // `not_active` fault. The chain serializes them instead; the second turn waits for the first to settle.
   let turnSerial: Promise<void> = Promise.resolve();
+  // The engine can only abort a running turn. A user message may still
+  // be waiting for the turn slot, instructions, the journal or a file.
+  let userStop = new AbortController();
   let delegatedDeliveryRunning = false;
   let workflowLaunchRunning = false;
   let delegatedDeliveryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -3461,12 +3464,13 @@ export function createChatLineHandler(
     },
     showNotes: () => emitOutput('Open /notes in an interactive terminal to review your notes.'),
     showSkills: async (input, display) => {
+      const { signal } = userStop;
       const actor = built.skills;
       if (actor === undefined) {
         emitOutput('Skills are unavailable for this chat.');
         return;
       }
-      if ((await built.instructions?.ready()) === false || stop) return;
+      if ((await built.instructions?.ready()) === false || stop || signal.aborted) return;
       if (input === '') {
         const listed = availableSkillLines(actor.inventory);
         emitOutput(listed.length === 0 ? 'No available skills.' : listed.join('\n'));
@@ -3894,6 +3898,7 @@ export function createChatLineHandler(
   // cognitive-complexity ceiling). Returns after emitting any error/echo through the notice channel — an
   // interactive error belongs in-view (ink), not on stderr behind the live view.
   const handleSlashCommand = async (line: string): Promise<void> => {
+    const { signal } = userStop;
     // Split the post-slash string into a command name + arg tokens, so `/doctor --deep` dispatches `doctor`
     // with `['--deep']`. A zero-arg command takes no tokens (so `/exit now` is rejected), preserving the prior
     // exact-match strictness while admitting declared flags.
@@ -3914,7 +3919,7 @@ export function createChatLineHandler(
         built.skills !== undefined &&
         parseSkillInvocation(line.slice(1)) !== undefined
       ) {
-        if ((await built.instructions?.ready()) === false || stop) return;
+        if ((await built.instructions?.ready()) === false || stop || signal.aborted) return;
         const skill = skillInvocationFromLine(line, built.skills?.inventory);
         if (skill !== undefined) {
           await replCtx.showSkills?.(skill.input, skill.display);
@@ -3967,7 +3972,10 @@ export function createChatLineHandler(
     skillName?: string,
     admit?: QueuedTurnAdmission,
   ): Promise<void> {
-    await withTurnSlot(() => sendUserTurnNow(line, display, source, skillName, admit, 'user'));
+    const { signal } = userStop;
+    await withTurnSlot(() =>
+      sendUserTurnNow(line, display, source, skillName, admit, 'user', signal),
+    );
   }
 
   async function withTurnSlot(work: () => Promise<void>): Promise<void> {
@@ -3991,7 +3999,9 @@ export function createChatLineHandler(
     skillName?: string,
     admit?: QueuedTurnAdmission,
     kind: 'user' | 'delegated' = 'user',
+    preparing?: AbortSignal,
   ): Promise<void> {
+    if (preparing?.aborted) return;
     const refusal = wiring.sendGuard?.();
     if (refusal !== undefined) {
       emitOutput(refusal);
@@ -4020,6 +4030,7 @@ export function createChatLineHandler(
     }
     const cancelled = (): boolean =>
       stop ||
+      preparing?.aborted === true ||
       admit?.signal.aborted === true ||
       (admit !== undefined && persister.durabilityFailure !== undefined);
     if (cancelled() || (await built.instructions?.ready()) === false || cancelled()) return;
@@ -4072,7 +4083,11 @@ export function createChatLineHandler(
       for (const path of source?.fileTouches ?? []) {
         if (cancelled()) return;
         try {
-          const touched = await built.instructions?.touchFile(path, true, admit?.signal);
+          const touched = await built.instructions?.touchFile(
+            path,
+            true,
+            admit?.signal ?? preparing,
+          );
           if (cancelled()) return;
           for (const { kind, path: name } of touched?.activated ?? []) {
             const notice = `${kind} active: ${instructionDisplayPath(name)} · in this request · /context`;
@@ -4359,6 +4374,7 @@ export function createChatLineHandler(
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
   ): Promise<void> => {
+    const { signal } = userStop;
     const line = raw.trim();
     if (line.length === 0) return;
     if (built.undo?.busy === true) {
@@ -4380,7 +4396,7 @@ export function createChatLineHandler(
       (await handleLiteralAuthoring(authoring, source?.text ?? raw, line))
     )
       return;
-    await sendUserTurn(line, display, source, undefined, admit);
+    if (!signal.aborted) await sendUserTurn(line, display, source, undefined, admit);
   };
 
   function useSkillRow(entry: SkillPopupRow): { readonly used: boolean; readonly text: string } {
@@ -4559,6 +4575,9 @@ export function createChatLineHandler(
       announcer = next;
     },
     onAbort: () => {
+      const prior = userStop;
+      userStop = new AbortController();
+      prior.abort();
       if (foregroundDraftAbort !== undefined) foregroundDraftAbort.abort();
       else modeControl.onAbort();
     },

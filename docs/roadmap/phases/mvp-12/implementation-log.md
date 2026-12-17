@@ -317,3 +317,13 @@ Held that flush in the effect-journal fixture. Ctrl+C, Escape, a stop with later
 Three suites passed 167 tests. Verified the return to Home and both branches of the delayed skill lookup. The staged code passed type checking and 328 tests across eight suites.
 
 The integrated run with step 2b passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,771 passed and 84 skipped.
+
+### A stop while the command prepares a turn
+
+Followed the first message past the Home handoff. Pausing the undo journal's open operation, stopping once and releasing it produced one scripted request instead of zero, even with the Home fix. The engine had no running turn to abort yet. The same preparation serves both chat hosts.
+
+Keep a stop signal across the wait for the turn slot, skill lookup, instructions, journal and file context. An abort retires that signal. A deliberate later send gets a fresh one. Keep the worker result route separate. The [preparation tests](../../../../apps/cli/src/commands/chat-preparation-stop.test.ts) check immediate interruption, a delayed journal and two submissions contending for one slot. In each case the stopped submission left zero receiver calls and no saved messages. The next deliberate submit produced one request. Three focused suites with delegation and nested consent passed 19 tests. No live provider ran.
+
+The first integrated check reported an invalid TypeScript parameter order. Restored the existing default on the turn kind. The staged source then passed type checking.
+
+The fresh integrated run with step 2b passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,774 passed and 84 skipped. Repeated the reduced-screen and held Enter check in the keyless PTY. It kept the draft and accepted the later deliberate press.
