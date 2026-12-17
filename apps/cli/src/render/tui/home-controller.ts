@@ -250,6 +250,7 @@ import {
   activePollPausedByOverlay,
   cardFlagsFrom,
   interruptContextFrom,
+  overlayOwnsKeyboard,
   pasteFlagsFrom,
   screenSlotBlocked,
   type OverlayFlags,
@@ -1160,6 +1161,8 @@ export interface HomeController {
    * answer, with one timer at the instant it opens. A display value beside the controller's state, never a field of it.
    */
   readonly discard: DiscardReview;
+  /** Root-owned prompts and popups bypass the controller's key router. */
+  readonly holdOverlayEnter: () => void;
   readonly promptRestored: () => void;
   readonly exitGuardLock: LockDisplay;
   /**
@@ -2296,14 +2299,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // go into history, the snapshot used by the Home view or another chat.
   const recovered = new Map<string, UnsentWork>();
   let fileReads = 0;
+  const hasPendingInput = () =>
+    fileReads > 0 ||
+    state.input.text.length > 0 ||
+    state.attachments.length > 0 ||
+    (state.session?.store.getSnapshot().queue.items.length ?? 0) > 0;
   function promptRestored(): void {
-    if (
-      fileReads > 0 ||
-      state.input.text ||
-      state.attachments.length ||
-      state.session?.store.getSnapshot().queue.items.length
-    )
-      discard.restored();
+    if (hasPendingInput()) discard.restored();
   }
   const pendingWork = (): UnsentWork => ({
     owner: state.session ?? chordHistory,
@@ -4984,7 +4986,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         set({ palette: undefined });
         return;
       case 'draft': {
-        if (key.return) pickEnter.chosen(interruptNow());
         const clean = draftText(step.text);
         if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput = true;
@@ -5001,7 +5002,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         return;
       }
       case 'run':
-        if (key.return) pickEnter.chosen(interruptNow());
         set({ palette: undefined });
         if (step.command !== undefined) {
           chooseCommand(step.command, active);
@@ -5231,10 +5231,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (open === undefined) return false;
     // The picker owns Enter even when the directory is loading or no
     // row matches. Restoring a literal filter must not send the draft.
-    if (key.return) {
-      pickEnter.chosen(interruptNow());
-      state.session?.store.noteClaimedEnter();
-    }
+    if (key.return) state.session?.store.noteClaimedEnter();
     if (owner === undefined) {
       set({ mention: undefined });
       return true;
@@ -5265,7 +5262,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const routeSearchKey = (input: string, key: ChatKey): boolean => {
     const open = state.search;
     if (open === undefined) return false;
-    if (key.return) pickEnter.chosen(interruptNow());
     const step = foldReverseSearchKey(input, key, open, history.entries);
     if (step.kind === 'close') {
       set({ search: undefined });
@@ -6109,9 +6105,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!plainTypedSpace(input, key)) doubleSpace.reset();
     const focusDropped = focusJustDropped;
     focusJustDropped = false;
-    // A directory can take Enter without closing the picker. Its
-    // navigation and cancellation keys do not edit the underlying draft.
-    if (key.return ? key.eventType === 'press' : state.mention === undefined) pickEnter.typed();
+    pickEnter.observe(
+      key,
+      state.mode === 'loading' || overlayOwnsKeyboard(homeOverlayFlags(state)),
+      interruptNow,
+    );
     // The exit-guard card (ADR-0139 §6) owns every key while it is open, `Ctrl+C` included: there it is a cancel, not the keymap's.
     if (state.exitGuard !== undefined) {
       routeExitGuardKey(state.exitGuard, input, key);
@@ -6179,7 +6177,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (discard.paste() || exiting || state.nativeActionBusy || swapOwnsInput('')) return;
     disarmInterrupt(); // a paste is a key too: it ends the armed state (ADR-0115 §1)
     focusJustDropped = false; // and the one ignored `Enter` after a dropped focus
-    if (state.mention === undefined) pickEnter.typed();
+    if (!overlayOwnsKeyboard(overlayFlags())) pickEnter.typed();
     if (state.exitGuard !== undefined) return; // the exit-guard card answers to keys only, never to a paste
     if (state.screen !== undefined) {
       // A screen answers to keys only: a paste reaches neither it nor the prompt behind it. A card counts it as typing, so a chord
@@ -6389,6 +6387,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       // `useInput`), so a pasted multi-line block never arrives here char-by-char and a pasted approval token can
       // never reach the approval reducer. Every real keystroke is dispatched by the open-overlay + mode router; while the
       // pages slide it waits in order (a `Ctrl+C` ends the slide and does not wait: MVP-11 unit 7).
+      if (key.return && (state.nativeActionBusy || state.slide !== undefined))
+        pickEnter.chosen(interruptNow());
       if (exiting || state.nativeActionBusy || queuedForSlide({ kind: 'key', input, key })) return;
       routeKey(input, key);
     },
@@ -6428,6 +6428,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       homeFrameVisible = visible;
     },
     discard,
+    holdOverlayEnter: () => {
+      if (hasPendingInput()) pickEnter.chosen(interruptNow());
+    },
     promptRestored,
     exitGuardLock,
     homeFrameShown(shown) {

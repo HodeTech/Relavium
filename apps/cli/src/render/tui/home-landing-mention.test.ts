@@ -600,6 +600,33 @@ describe('the attachments go with the draft', () => {
     },
   );
 
+  it.each(['arrived', 'pending'])(
+    'keeps a disabled row’s Enter on the palette with an %s file',
+    async (when) => {
+      const r = rig({ manualReads: true });
+      await openPicker(r);
+      r.c.handleKey('', DOWN);
+      r.c.handleKey('', { tab: true });
+      r.c.handleKey('/', {});
+      r.type('clear');
+      const finish = async () => {
+        r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+        await settle();
+      };
+      if (when === 'arrived') await finish();
+      r.c.handleKey('', ENTER);
+      expect(r.c.getSnapshot().palette).toBeDefined();
+      r.c.handleKey('', { escape: true });
+      if (when === 'pending') await finish();
+      r.c.handleKey('', ENTER);
+      expect(r.startChat).not.toHaveBeenCalled();
+      expect(r.c.getSnapshot().input.text).toBe('@notes.md ');
+      expect(r.c.getSnapshot().attachments).toHaveLength(1);
+      r.c.handleKey('', { return: true, eventType: 'press' });
+      expect(r.startChat).toHaveBeenCalledOnce();
+    },
+  );
+
   it('retires the loading exit confirmation when a failed agent returns the same Home files', async () => {
     const build = deferred<HomeChatSession>();
     const cancel = vi.fn(() => true);

@@ -2,6 +2,7 @@ import { scrubbedCommandDisplay } from '@relavium/core';
 
 import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 
+import type { ChatKey } from './chat-input.js';
 import { MAX_PENDING_ATTACHMENTS } from './attachment-limits.js';
 import { boundInjection, injectionNonce, INJECT_MAX_CHARS } from './injection.js';
 import {
@@ -149,6 +150,13 @@ export const PICK_ENTER_LOCKOUT_MS = 2000;
  * typing: the next `Enter` is theirs. Pure but for the clock the caller passes, so the Home's controller and `ChatApp` share it.
  */
 export interface PickEnterLock {
+  /** Track the owner before reducing a key. Even a disabled row or a key
+   * that leaves the picker open can precede an unmarked repeat on return. */
+  readonly observe: (
+    key: Pick<ChatKey, 'return' | 'eventType'>,
+    overlay: boolean,
+    now: () => number,
+  ) => void;
   /** An `Enter` chose a file in the picker at `at`. */
   readonly chosen: (at: number) => void;
   /** A key other than `Enter`, or a paste: the window ends. */
@@ -160,6 +168,11 @@ export interface PickEnterLock {
 export function createPickEnterLock(): PickEnterLock {
   let since: number | undefined;
   return {
+    observe: (key, overlay, now) => {
+      if (overlay) {
+        if (key.return) since = now();
+      } else if (!key.return || key.eventType === 'press') since = undefined;
+    },
     chosen: (at) => {
       since = at;
     },

@@ -1220,8 +1220,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const current = controller.getSnapshot();
     if (current.mode === 'chat') return false;
     const live = getSizeRef.current();
-    if (enterOnUnseenRow(current, key)) return true;
+    if (enterOnUnseenRow(current, key)) {
+      controller.holdOverlayEnter();
+      return true;
+    }
     if (!homeFitsTerminal(live.cols, live.rows)) {
+      if (key.return) controller.holdOverlayEnter();
       routeBelowFloor(current, input, key);
       return true;
     }
@@ -1260,7 +1264,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 
   const readHomeKey = (input: string, key: Key): void => {
     const chatStore = controller.getSnapshot().session?.store;
-    if (props.inputEnabled?.() === false) {
+    const disabled = props.inputEnabled?.() === false;
+    if (key.return && (disabled || overlayOwnsKeyboard(liveOverlays())))
+      controller.holdOverlayEnter();
+    if (disabled) {
       cancelSelectionDrag();
       chatStore?.noteForeignInput(input, key);
       return;

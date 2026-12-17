@@ -2952,7 +2952,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const ineligible = oversizedNotePaste(text) || lossy;
     if (text.length === 0) return;
     disarmInterrupt();
-    if (mentionRef.current === undefined) pickEnter.typed();
+    if (!overlayOwnsKeyboard(liveOverlays())) pickEnter.typed();
     if (pasted.length === 0) return; // nothing but controls: a key that edits nothing
     const snap = props.store.getSnapshot();
     // An open `ask_user` card owns a paste (ADR-0132): it goes into the card's own-answer field or is dropped — never the composer.
@@ -3278,7 +3278,20 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       if (!isInterruptKey(char, key)) disarmInterrupt();
       return;
     }
-    if (!plainTypedSpace(char, key) || overlayOwnsKeyboard(liveOverlays())) doubleSpace.reset();
+    const flags = liveOverlays();
+    const overlay = overlayOwnsKeyboard(flags);
+    // A native preference prompt over an empty editor returns to the
+    // normal empty-submit route. Pickers can themselves create a draft.
+    const protectsDraft =
+      flags.palette ||
+      flags.mention ||
+      flags.search ||
+      fileReads.current > 0 ||
+      editorRef.current.text.length > 0 ||
+      attachmentsRef.current.length > 0 ||
+      props.store.getSnapshot().queue.items.length > 0;
+    pickEnter.observe(key, protectsDraft && (overlay || !acceptsInput()), () => performance.now());
+    if (!plainTypedSpace(char, key) || overlay) doubleSpace.reset();
     if (popupReads()) {
       routePopupKey(char, key);
       return;
@@ -3355,10 +3368,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     }
     cancelSelectionDrag();
     if (!interrupt) disarmInterrupt();
-    // A directory can take Enter without closing the picker. Its
-    // navigation and cancellation keys do not edit the underlying draft.
-    if (key.return ? key.eventType === 'press' : mentionRef.current === undefined)
-      pickEnter.typed();
+
     if (props.alternateScreen === true && decisionScroll.key(key)) return;
     const reviewAction = props.store.handleReviewInput(char, key);
     if (reviewAction === 'handled') {
@@ -3406,10 +3416,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (activeMention !== undefined) {
       // A loading or empty list can return a literal filter to the
       // composer. Its Enter belongs to the picker just like a choice.
-      if (key.return) {
-        pickEnter.chosen(performance.now());
-        props.store.noteClaimedEnter();
-      }
+      if (key.return) props.store.noteClaimedEnter();
       const step = foldMentionKey(char, key, activeMention);
       if (step.kind === 'close') {
         if (key.escape === true) props.store.noteQueueOverlayEscape();
@@ -3442,7 +3449,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // exclusive with the palette (only one submode opens at a time) and yields to a pending approval (below).
     const openSearch = searchRef.current;
     if (openSearch !== undefined) {
-      if (key.return) pickEnter.chosen(performance.now());
       const step = foldReverseSearchKey(char, key, openSearch, historyRef.current.entries);
       if (step.kind === 'close') {
         if (key.escape === true) props.store.noteQueueOverlayEscape();
@@ -3472,7 +3478,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       const step = foldPaletteKey(char, key, paletteNow);
       if (step.kind === 'draft') {
         if (retainPaletteFile()) return;
-        if (key.return) pickEnter.chosen(performance.now());
         const clean = draftText(step.text);
         if (clean !== step.text) invalidateNoteInput();
         if (step.unmarkedBulk === true) reviewerBulkInput.current = true;
@@ -3487,7 +3492,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         return;
       }
       if (step.kind === 'run') {
-        if (key.return) pickEnter.chosen(performance.now());
         applyPalette(undefined);
         if (step.command !== undefined) {
           void submit(`/${step.command.name}`); // reuse the S3a slash dispatch

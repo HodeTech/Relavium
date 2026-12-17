@@ -107,6 +107,30 @@ function mount(
 }
 
 describe('the exit-guard card through RootApp', () => {
+  it('holds Enter on the resize screen until the restored draft is edited', async () => {
+    const { controller, harness, shrink, restore, startChat } = mount();
+    await settleFrames();
+    controller.handlePaste('private');
+    harness.stdin.write(CTRL_C);
+    await waitFor(() => controller.discard.getSnapshot() !== undefined);
+    shrink();
+    await waitFor(() => harness.lastFrame()?.includes('Terminal too small') === true);
+    expect(controller.discard.getSnapshot()).toBeUndefined();
+    harness.stdin.write('\r');
+    await settleFrames();
+    restore();
+    await settleFrames();
+    harness.stdin.write('\r');
+    await settleFrames();
+    expect(startChat).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().input.text).toBe('private');
+    harness.stdin.write('x');
+    await settleFrames();
+    harness.stdin.write('\r');
+    await settleFrames();
+    expect(startChat).toHaveBeenCalledOnce();
+  });
+
   it('does not promise a hidden destructive answer or a two-key exit after a shrink', async () => {
     const { controller, harness, shrink, cancel } = mount();
     await settleFrames();
