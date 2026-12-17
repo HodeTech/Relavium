@@ -295,6 +295,37 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(c.getSnapshot().input).toEqual({ text: 'abX\n', cursor: 4 });
   });
 
+  it('leaves a recalled draft behind when a different writer starts without a first message', async () => {
+    let stopped = false;
+    const first = makeSession({ running: true, stop: () => stopped });
+    const second = makeSession({ sessionId: 'next' });
+    const c = createHomeController({
+      startChat: () => Promise.resolve(stopped ? second.session : first.session),
+      createArtifact: vi.fn(),
+      homeStore,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    type(c, 'published');
+    c.handleKey('', ENTER);
+    await flush();
+    type(c, 'private');
+    expect(c.getSnapshot().input.text).toBe('private');
+    c.handleKey('', { upArrow: true });
+    expect(c.getSnapshot().input.text).toBe('published');
+    c.handleKey('c', { ctrl: true });
+    stopped = true;
+    c.handleKey('c', { ctrl: true });
+    await flush();
+    expect(c.getSnapshot().mode).toBe('home');
+    type(c, '/author');
+    c.handleKey('', ENTER);
+    await flush();
+    expect(c.getSnapshot().session).toBe(second.session);
+    c.handleKey('', { downArrow: true });
+    expect(c.getSnapshot().input.text).toBe('');
+  });
+
   it('the in-Home chat recalls history with Up/Down and reverse-searches with Ctrl+R (2.5.D step 3)', async () => {
     const made = makeSession();
     const c = createHomeController({

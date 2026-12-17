@@ -1732,6 +1732,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       )
     )
       invalidateNoteInput();
+    // Up saves the unsent editor for Down. That private scratch value
+    // belongs to this writer, even when the next one has no first message.
+    if (before.session !== undefined && before.session !== state.session)
+      history = resetHistoryNav(history);
     // A returned prompt can expose a draft, a file, or a paused group.
     // Protect all handbacks, whether a transition completed or was refused.
     if (
@@ -4921,6 +4925,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         return;
       }
       case 'run':
+        if (key.return) pickEnter.chosen(interruptNow());
         set({ palette: undefined });
         if (step.command !== undefined) {
           chooseCommand(step.command, active);
@@ -5162,6 +5167,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const routeSearchKey = (input: string, key: ChatKey): boolean => {
     const open = state.search;
     if (open === undefined) return false;
+    if (key.return) pickEnter.chosen(interruptNow());
     const step = foldReverseSearchKey(input, key, open, history.entries);
     if (step.kind === 'close') {
       set({ search: undefined });
@@ -5327,6 +5333,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     const source = notesSource(line);
     const trimmed = line.trim();
+    // A command can leave a paused group or command output on the prompt.
+    if (isSlashCommandLine(trimmed) || isShellLine(trimmed)) pickEnter.chosen(interruptNow());
     const shellLine =
       active.runShellCommand !== undefined && isShellLine(trimmed)
         ? parseShellLine(trimmed.slice(1))
@@ -5355,6 +5363,39 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       void sendChatLine(active, line, line, source);
       return;
     }
+    if (
+      parsed === undefined &&
+      !isSlashCommandLine(trimmed) &&
+      state.attachments.some((item) => item.kind === 'file' && item.needsRefresh === true)
+    ) {
+      const draft = state.input;
+      const pending = state.attachments;
+      const epoch = submitEpoch;
+      const stop = deliveryStop;
+      const current = (): boolean =>
+        queueCanCommit(active) &&
+        deliveryStop === stop &&
+        submitEpoch === epoch &&
+        state.input === draft &&
+        state.attachments === pending;
+      set({ submitBusy: true });
+      void refreshAttachments(pending, chatMentions(active)?.reader, current)
+        .then((prepared) => {
+          if (isCurrentChat(active)) set({ submitBusy: false });
+          if (!current()) return;
+          if (prepared === undefined) {
+            active.store.note(QUEUE_FILE_REFUSED);
+            return;
+          }
+          submitEpoch += 1;
+          const { message, display, consumed } = buildOutbound(line, prepared);
+          history = recordHistory(history, line);
+          set({ input: emptyEditor(), historyEntries: history.entries, attachments: [] });
+          return sendChatLine(active, message, display, withSubmittedFileTouches(source, consumed));
+        })
+        .catch(failHome);
+      return;
+    }
     submitEpoch += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
     if (managementCommand(trimmed)) return;
     if (parsed !== undefined) {
@@ -5375,34 +5416,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });
       void sendChatLine(active, line, line, source);
-      return;
-    }
-    if (state.attachments.some((item) => item.kind === 'file' && item.needsRefresh === true)) {
-      const draft = state.input;
-      const pending = state.attachments;
-      const epoch = submitEpoch;
-      const stop = deliveryStop;
-      const current = (): boolean =>
-        queueCanCommit(active) &&
-        deliveryStop === stop &&
-        submitEpoch === epoch &&
-        state.input === draft &&
-        state.attachments === pending;
-      set({ submitBusy: true });
-      void refreshAttachments(pending, chatMentions(active)?.reader, current)
-        .then((prepared) => {
-          if (isCurrentChat(active)) set({ submitBusy: false });
-          if (!current()) return;
-          if (prepared === undefined) {
-            active.store.note(QUEUE_FILE_REFUSED);
-            return;
-          }
-          const { message, display, consumed } = buildOutbound(line, prepared);
-          history = recordHistory(history, line);
-          set({ input: emptyEditor(), historyEntries: history.entries, attachments: [] });
-          return sendChatLine(active, message, display, withSubmittedFileTouches(source, consumed));
-        })
-        .catch(failHome);
       return;
     }
     // a message WITH attachments → expand into the outbound frame; the transcript shows the compact display.
@@ -5987,7 +6000,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const focusDropped = focusJustDropped;
     focusJustDropped = false;
     // Any key but `Enter` is the person typing: an `Enter` after it is theirs, never a repeat of the one that chose a file.
-    if (key.return !== true) pickEnter.typed();
+    if (key.return !== true || key.eventType === 'press') pickEnter.typed();
     // The exit-guard card (ADR-0139 §6) owns every key while it is open, `Ctrl+C` included: there it is a cancel, not the keymap's.
     if (state.exitGuard !== undefined) {
       routeExitGuardKey(state.exitGuard, input, key);

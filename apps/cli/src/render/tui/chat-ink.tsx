@@ -2903,6 +2903,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           props.store.note(QUEUE_FILE_REFUSED);
           return;
         }
+        submitGenRef.current += 1;
         const { message, display, consumed } = buildOutbound(line, prepared);
         historyRef.current = recordHistory(historyRef.current, line);
         applyAttachments([]);
@@ -3336,7 +3337,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     cancelSelectionDrag();
     if (!interrupt) disarmInterrupt();
     // Any key but `Enter` is the person typing: an `Enter` after it is theirs, never a repeat of the one that chose a file.
-    if (!key.return) pickEnter.typed();
+    if (!key.return || key.eventType === 'press') pickEnter.typed();
     if (props.alternateScreen === true && decisionScroll.key(key)) return;
     const reviewAction = props.store.handleReviewInput(char, key);
     if (reviewAction === 'handled') return;
@@ -3414,6 +3415,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // exclusive with the palette (only one submode opens at a time) and yields to a pending approval (below).
     const openSearch = searchRef.current;
     if (openSearch !== undefined) {
+      if (key.return) pickEnter.chosen(performance.now());
       const step = foldReverseSearchKey(char, key, openSearch, historyRef.current.entries);
       if (step.kind === 'close') {
         if (key.escape === true) props.store.noteQueueOverlayEscape();
@@ -3456,6 +3458,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         return;
       }
       if (step.kind === 'run') {
+        if (key.return) pickEnter.chosen(performance.now());
         applyPalette(undefined);
         if (step.command !== undefined) {
           void submit(`/${step.command.name}`); // reuse the S3a slash dispatch
@@ -3673,6 +3676,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         // A leading `!` (with a runner wired + a non-empty command) runs the shell escape instead of sending a
         // message; a bare `!` or an absent runner falls through to a normal message send.
         const trimmed = action.line.trim();
+        // A command can leave a paused group or command output on the prompt.
+        if (isSlashCommandLine(trimmed) || isShellLine(trimmed))
+          pickEnter.chosen(performance.now());
         const shellLine =
           props.runShellCommand !== undefined && isShellLine(trimmed)
             ? parseShellLine(trimmed.slice(1))
@@ -3701,8 +3707,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           if (!discard.open(navigation, readUnsent, proceed)) proceed();
           return;
         }
-        submitGenRef.current += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
         if (parsed !== undefined) {
+          submitGenRef.current += 1;
           historyRef.current = recordHistory(historyRef.current, action.line);
           applyEditor(() => emptyEditor());
           runShell(parsed); // a `!command` → the shell escape (carried outputs stay pending; a file goes with the line)
@@ -3724,6 +3730,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
                 ),
               };
         if (isSlashCommandLine(trimmed) || attachmentsRef.current.length === 0) {
+          submitGenRef.current += 1;
           // a slash command, or a plain message with no attachments — the simple path (message === display)
           historyRef.current = recordHistory(historyRef.current, action.line);
           applyEditor(() => emptyEditor());
@@ -3736,6 +3743,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           refreshDraftForSubmit(action.line, source);
           return;
         }
+        submitGenRef.current += 1;
         // a message WITH attachments → expand into the outbound frame; the transcript shows the compact display.
         const { message, display, consumed } = buildOutbound(action.line, attachmentsRef.current);
         if (message.trim().length === 0) {

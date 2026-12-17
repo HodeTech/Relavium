@@ -143,6 +143,158 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
     const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
     return host === 'hosted' ? mountHostedChat(variant) : mountStandaloneChat(variant);
   };
+  it.each(['draft', 'queue', 'recall'])(
+    'requires a new Enter after reverse search over %s',
+    async (kind) => {
+      const m = await mount();
+      try {
+        await m.settle();
+        if (kind === 'queue') {
+          queueDraft(m.store, 'waiting', [], false);
+          m.store.updateQueue(pauseQueue);
+        } else if (kind === 'recall') await m.typeLine('earlier');
+        else m.key('unsent');
+        await m.settle();
+        const before = [...m.submitted];
+        m.key('\x12');
+        await m.settle();
+        if (kind === 'recall') m.key('e');
+        await m.settle();
+        expect(m.text()).toContain('reverse-i-search');
+        m.key('\r');
+        await m.settle();
+        expect(m.text()).not.toContain('reverse-i-search');
+        m.key('\r');
+        await m.settle();
+        expect(m.submitted).toEqual(before);
+        if (kind === 'queue') expect(m.store.getSnapshot().queue.items).toHaveLength(1);
+        else expect(m.text()).toContain(kind === 'recall' ? 'earlier' : 'unsent');
+        m.key('\x1b[13;1:1u');
+        await m.settle();
+        expect(m.submitted).toEqual([
+          ...before,
+          kind === 'recall' ? 'earlier' : kind === 'queue' ? 'waiting' : 'unsent',
+        ]);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  it.each(['stop', 'refuse', 'send', 'change'])(
+    'keeps pending file reads bound to the draft through a queued file check (%s)',
+    async (outcome) => {
+      const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+      let finish = (): void => undefined;
+      let checked = (): void => undefined;
+      const read = vi.fn(
+        (path: string) =>
+          new Promise<{ content: string; sizeBytes: number; canonicalTouch: string }>((resolve) => {
+            const done = () =>
+              resolve({
+                content: 'x',
+                sizeBytes: 1,
+                canonicalTouch: path === 'first' && outcome === 'refuse' ? 'changed' : path,
+              });
+            if (path === 'first') checked = done;
+            else finish = done;
+          }),
+      );
+      const ports = {
+        mentionReader: {
+          list: () => Promise.resolve([{ type: 'file' as const, name: 'second', path: 'second' }]),
+          read,
+        },
+      };
+      const setup = { standalone: ports, hosted: { session: ports } };
+      const m =
+        host === 'hosted'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      try {
+        await m.settle();
+        queueDraft(
+          m.store,
+          '@first',
+          [
+            {
+              kind: 'file',
+              path: 'first',
+              content: 'x',
+              sizeBytes: 1,
+              markerStarts: [0],
+              canonicalTouch: 'first',
+            },
+          ],
+          false,
+        );
+        m.store.updateQueue(pauseQueue);
+        await m.settle();
+        m.key('\x1b[A');
+        await m.settle();
+        expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+        m.key(' ');
+        await m.settle();
+        m.key('@');
+        await m.settle();
+        m.key('\t');
+        await m.settle();
+        expect(read).toHaveBeenCalledWith('second');
+        m.key('\r');
+        await m.settle();
+        expect(read).toHaveBeenCalledWith('first');
+        if (outcome === 'stop') m.key('\x03');
+        if (outcome === 'change') finish();
+        await m.settle();
+        checked();
+        await m.settle();
+        finish();
+        await m.settle();
+        expect(m.submitted).toHaveLength(outcome === 'send' ? 1 : 0);
+        if (outcome === 'send') expect(m.text()).not.toContain('@second');
+        else {
+          expect(m.text()).toContain('@first');
+          expect(m.text()).toContain('@second');
+        }
+      } finally {
+        checked();
+        finish();
+        m.unmount();
+      }
+    },
+  );
+
+  it.each(['palette', 'line'])(
+    'does not release the waiting group with Enter held after a %s command',
+    async (kind) => {
+      const m = await mount();
+      try {
+        await m.settle();
+        queueDraft(m.store, 'waiting', [], false);
+        m.store.updateQueue(pauseQueue);
+        await m.settle();
+        if (kind === 'palette') {
+          for (const ch of '/unknown') {
+            m.key(ch);
+            await m.settle();
+          }
+          m.key('\r');
+        } else await m.typeLine('/unknown');
+        await m.settle();
+        expect(m.submitted).toEqual(['/unknown']);
+        m.key('\r');
+        await m.settle();
+        expect(m.submitted).toEqual(['/unknown']);
+        expect(m.store.getSnapshot().queue.items).toHaveLength(1);
+        m.key('\x1b[13;1:1u');
+        await m.settle();
+        expect(m.submitted).toEqual(['/unknown', 'waiting']);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
   it('retires an empty exit hint when a pending file becomes the draft', async () => {
     const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
     let finish = (): void => undefined;
