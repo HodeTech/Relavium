@@ -177,3 +177,13 @@ On `47d02a402..51c2fdf6c` the two reviews traced Enter across a popup close, a c
 A delayed file read also followed a completely erased draft. Reproduced on Home with Ctrl+U and in both chats with Ctrl+U and Backspace. A stop or partial edit still keeps the read. Retire it when the operator erases the last character. The focused rerun passed 366 tests before adding four independent reducer checks for repeat and release.
 
 The first integrated run passed 34,636 CLI tests with two keyless tests still assuming a held unmarked Enter could immediately submit after setup. Both now check reported and legacy repeats and a fresh press. On `39f926bb0` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,638 tests with 84 skipped.
+
+### A group during activation and a file after dismissal
+
+Both checks of `47d02a402..b56919316` traced an interrupt across a standalone model change. The new mounted test observed one `/cancel` before activation returned, with one waiting message already present. Preserve [the startup shortcut](../../../decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md) when there is nothing to lose. A carried group belongs to the [unsent work decision](../../../decisions/0221-protect-unsent-work-and-keep-decisions-in-context.md) and stays paused during activation. Test the first review after activation too. Specifying the 80×24 frame for the test allowed it to check the complete question in place of the small-terminal refusal.
+
+A second reproduction sent a file in both chats and both display modes. Select a file, open the model popup through the palette, change only effort and close with Enter. Complete the file read and repeat Enter. Guard the return even if the prompt was empty at dismissal. The six focused checks passed. The additional queue-release concern was withdrawn after verifying that an eligible group already counts as releasing before a claim.
+
+The first return guard also ran when a popup closed over an empty prompt with no file in flight. The integrated test of reopening a run row after Escape timed out (34,643 other CLI tests passed). Count the unfinished reads in both hosts. Guard an empty prompt on return only while a read is outstanding. Preserve immediate navigation on an empty work page. The four focused suites passed 171 tests.
+
+On `8c05d4549` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,644 tests with 84 skipped.

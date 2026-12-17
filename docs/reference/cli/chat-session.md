@@ -1012,7 +1012,8 @@ One keymap applies to every raw-mode interactive surface: the standalone chat, t
 | Idle with an empty prompt and paused messages | Review the whole waiting group. Use `Ctrl+X` then `q` to manage individual messages. | Keep the group and close the review |
 | Idle chat with nothing pending | Arm exit | End the session. A hosted chat returns to Home. |
 | A details view (`/details`, no approval pending) or any overlay (palette, picker, `@` mention, reverse search, confirmation) | Close it, as it always did; nothing is armed. A confirmation card treats `Ctrl+C` as cancel, never as confirm | — |
-| The chat has not finished activating (the standalone chat, before its first frame is acknowledged) | End the session at once: nothing is on screen yet that could be lost | — |
+| Standalone chat starting with no waiting messages | End the session at once | — |
+| Standalone chat returning from a model change with paused messages | Keep the group through startup. Once the chat is ready, press Ctrl+C to review it. | Repeated interrupts during startup keep the group. |
 | A model switch in Home after the picker closes | Editing and queue controls pause during the switch. Press `Esc` or `Ctrl+C` to cancel. During cleanup the hint shows **Cancelling** unless a second `Ctrl+C` can end the session. In that case it warns about returning to Home and counts any queued messages that would be lost. While the old chat is live, keep it and arm. If its writer is already closing, return to Home without arming. Resume the conversation there on its previous model with queued messages paused. | End the live session. A closing writer receives no further commands. |
 | Home with nothing pending | Arm exit | Exit with code 0, subject to the running workflow exit guard |
 | Home starting a chat | Leave immediately unless a hosted workflow still needs an exit decision. An unsent first message can be lost. | — |
@@ -1023,7 +1024,7 @@ One keymap applies to every raw-mode interactive surface: the standalone chat, t
 
 The chat accepts type-ahead during ordinary turns. Once a command begins closing or replacing a chat, the old composer stops accepting new edits, queued messages and paste. A model switch waits for an idle, empty prompt, including any pending command output. Send that work or review its discard first. A failed switch can leave [work held for recovery on Home](home.md).
 
-Release Enter before sending work retained by a picker or a session change. Reported key repeats never send or enqueue a prompt. Terminals that cannot distinguish repeats use a short quiet interval when work returns. Typing a new character or pasting into the draft ends that interval. Erasing the last character retires any unfinished file selection for that draft. Partial edits and a turn stop keep it with the same draft.
+Release Enter before sending work retained by a picker or a session change. Reported key repeats never send or enqueue a prompt. Terminals that cannot distinguish repeats use a short quiet interval when work returns. This includes a selected file still being read when the popup closes. Typing a new character or pasting into the draft ends that interval. Erasing the last character retires any unfinished file selection for that draft. Partial edits and a turn stop keep it with the same draft.
 
 The draft and waiting messages live in memory. An armed second interrupt and abrupt process termination can still lose them. See the [queue keys](surface-language.md#8-glyphs-and-keys).
 - **Ending a session works as `/cancel` does**: the in-flight work is aborted, the session is persisted and resumable, and the exit code is 4. In the Home, the chat returns to a freshly read Home.
