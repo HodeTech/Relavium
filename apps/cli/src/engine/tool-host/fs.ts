@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, type BigIntStats, type Dirent, type Stats } from 'node:fs';
-import { lstat, mkdir, open, opendir, realpath, stat } from 'node:fs/promises';
+import { access, lstat, mkdir, open, opendir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import {
@@ -1091,7 +1091,10 @@ function assertLexicalPathNotProtected(
 ): void {
   const views =
     policy === undefined ? [lexicalTarget] : fsPolicyLexicalFloorPaths(policy, lexicalTarget);
-  if (views.some(isProtectedLexicalPath)) {
+  if (
+    views.some(isProtectedLexicalPath) ||
+    (tool === 'write_file' && views.some(protectedWriteParent))
+  ) {
     throw new FsScopeDeniedError(protectedPathRefusal(tool), { recoverable: true });
   }
   if (policy !== undefined && fsPolicyOperatorSkillPath(policy, lexicalTarget)) return;
@@ -1186,26 +1189,38 @@ export function isSensitiveReadPath(absoluteTarget: string): boolean {
   const significant = folded.filter((_, index) => raw[index] !== '' && raw[index] !== '.');
   if (SENSITIVE_READ_DIR_RUNS.some((run) => hasSegmentRun(significant, run))) return true;
   const base = folded.at(-1) ?? '';
-  // GitHub CLI `hosts.yml` holds the OAuth token; pinned to its `gh` parent (`GitHub CLI` on Windows) so an ordinary
-  // `hosts.yml` (an Ansible inventory, say) elsewhere stays readable.
-  if (base === 'hosts.yml' && GITHUB_CLI_DIRECTORIES.has(significant.at(-2) ?? '')) return true;
-  // dotenv secret files — `.env`, `.env.local`, `.env.production`, … (foldPathComponent strips a trailing dot, so
-  // `.env.` folds to `.env`). The single most common in-repo secret store.
+  return sensitiveFileName(base, significant.at(-2), folded);
+}
+
+// A proposed directory can itself occupy the name of a credential file.
+// Check the lexical components before the first lookup, including the
+// absent, regular-file and alias cases. Scratch exemptions apply to views.
+function protectedWriteParent(path: string): boolean {
+  const parts = path.split(/[\\/]/).map((part) => foldPathComponent(part));
+  return parts.some(
+    (base, index) =>
+      index < parts.length - 1 &&
+      (PROTECTED_RC_BASENAMES.has(base) || sensitiveFileName(base, parts[index - 1], parts, index)),
+  );
+}
+
+function sensitiveFileName(
+  base: string,
+  parent: string | undefined,
+  folded: readonly string[],
+  end = folded.length,
+): boolean {
+  if (base === 'hosts.yml' && GITHUB_CLI_DIRECTORIES.has(parent ?? '')) return true;
   if (base === '.env' || base.startsWith('.env.')) return true;
-  // Docker registry auth (`~/.docker/config.json` or a project `.docker/config.json`) — base64-embedded creds.
-  if (base === 'config.json' && folded.includes('.docker')) return true;
-  // Git `config` and `config.worktree` can embed remote-URL credentials: catch either under a `.git` dir
-  // (repo / submodule / linked worktree) or a bare-repo dir. Over-denying a stray `x.git/config.worktree`
-  // that isn't a repo is the safe direction for a read floor.
+  if (base === 'config.json' && folded.indexOf('.docker') >= 0 && folded.indexOf('.docker') < end)
+    return true;
   if (
     (base === 'config' || base === 'config.worktree') &&
-    folded.some((segment) => segment === '.git' || segment.endsWith('.git'))
-  ) {
+    folded.some((segment, index) => index < end && (segment === '.git' || segment.endsWith('.git')))
+  )
     return true;
-  }
-  // git's XDG credential store `$XDG_CONFIG_HOME/git/credentials` — same plaintext `user:TOKEN@host` lines as
-  // `.git-credentials`, but the basename is a bare `credentials` under a `git` dir (no leading dot).
-  if (base === 'credentials' && folded.includes('git')) return true;
+  if (base === 'credentials' && folded.indexOf('git') >= 0 && folded.indexOf('git') < end)
+    return true;
   return SENSITIVE_READ_BASENAMES.has(base);
 }
 
@@ -1421,12 +1436,17 @@ async function missingParentChain(start: string): Promise<{ existing: string; mi
 async function predictCreatedParent(
   parent: string,
   deepest: string,
-): Promise<{ existing: string; canonical: string; count: number }> {
+): Promise<{ existing: string; canonical: string; count: number; missing: readonly string[] }> {
   const { existing, missing } = await missingParentChain(parent);
   // `deepest` came from the same lexical climb; if the two disagree the tree changed under us.
   if ((await realpath(existing).catch(() => undefined)) !== deepest)
     throw new ToolPreparationError('stale_file');
-  return { existing, canonical: join(deepest, relative(existing, parent)), count: missing.length };
+  return {
+    existing,
+    canonical: join(deepest, relative(existing, parent)),
+    count: missing.length,
+    missing,
+  };
 }
 
 async function admitWriteTarget(
@@ -1472,7 +1492,7 @@ async function admitWriteTarget(
   const predicted =
     parentReal === undefined
       ? await predictCreatedParent(parent, deepest)
-      : { existing: parent, canonical: parentReal, count: 0 };
+      : { existing: parent, canonical: parentReal, count: 0, missing: [] };
   const intendedParent = predicted.canonical;
   const intendedTarget = join(intendedParent, basename(lexical));
   function admitTarget(targetPath: string): void {
@@ -1500,6 +1520,21 @@ async function admitWriteTarget(
   // Same floors on the predicted canonical path as an existing parent gets: a credential store or protected location
   // that only the canonical spelling reveals is refused here, before the card exists.
   if (target === undefined) admitTarget(intendedTarget);
+  if (tool === 'write_file') {
+    // Resolve the *entire* plan before disclosing absence or offering to
+    // create anything. An alias can expose a protected compound name.
+    for (const directory of predicted.missing) {
+      const resolved = join(deepest, relative(predicted.existing, directory));
+      nativeFloor.assertPath(directory);
+      nativeFloor.assertPath(resolved);
+      assertInScope(inScope, resolved);
+      assertFsPolicyPath(config.pathPolicy, directory, resolved);
+      for (const path of [directory, resolved]) {
+        assertNotProtectedPath(path, config.pathPolicy);
+        assertNotSensitiveReadPath(path, config.pathPolicy);
+      }
+    }
+  }
   return {
     lexical,
     inScope,
@@ -2260,32 +2295,16 @@ async function prepareWrite(
     stage,
     request.kind === 'edit' ? 'edit_file' : 'write_file',
   );
-  if (parentReal === undefined && (request.kind === 'edit' || request.createDirs !== true)) {
-    // Only a fresh, ordinary write can offer a correction. A broken link, a
-    // different ancestor or a concurrent mkdir is not evidence of absence.
+  if (parentReal === undefined) {
     if (
-      managed === undefined &&
-      request.kind === 'write' &&
-      ancestor.isDirectory() &&
-      predicted.count > 0 &&
-      ancestor.ino !== 0n
-    ) {
-      const chain = await missingParentChain(parent);
-      const current = await stat(chain.existing, { bigint: true });
-      if (
-        chain.existing === predicted.existing &&
-        chain.missing.length === predicted.count &&
-        current.isDirectory() &&
-        current.dev === ancestor.dev &&
-        current.ino === ancestor.ino &&
-        current.birthtimeNs === ancestor.birthtimeNs &&
-        (await realpath(chain.existing)) === deepest
-      ) {
-        throwIfAborted(signal);
-        throw new ToolPreparationError('missing_parent');
-      }
-    }
-    throw new FsCapabilityError('The target directory is unavailable.');
+      managed !== undefined ||
+      request.kind !== 'write' ||
+      !ancestor.isDirectory() ||
+      predicted.count === 0
+    )
+      throw new FsCapabilityError('The target directory is unavailable.');
+    // This is only an early refusal. The native operation rechecks at use.
+    await access(deepest, constants.W_OK | constants.X_OK);
   }
   const proposedText = request.kind === 'write' ? request.content : request.newString;
   if (Buffer.byteLength(proposedText, 'utf8') > maxBytes)
@@ -2461,7 +2480,34 @@ async function prepareWrite(
     }
     return nativePrepared;
   }
+  if (parentReal === undefined) {
+    if (
+      !supportsStructuralChanges(native) ||
+      typeof native.makeCheckedDirectory !== 'function' ||
+      typeof native.prepareSkillNewMetadata !== 'function'
+    )
+      throw new HostDeniedError('checked parent creation is unavailable');
+    undoIdentity(ancestor);
+  }
   let nativePrepared = await prepareNative();
+  if (parentReal === undefined && request.kind === 'write' && request.createDirs !== true) {
+    // Native preparation captured the ancestor without creating anything.
+    // Release it first, then confirm that the same admitted plan is missing.
+    await releaseFailedPreparation(nativePrepared);
+    const chain = await missingParentChain(parent);
+    const current = await stat(chain.existing, { bigint: true });
+    throwIfAborted(signal);
+    if (
+      chain.existing !== predicted.existing ||
+      chain.missing.length !== predicted.count ||
+      !current.isDirectory() ||
+      !sameUndoIdentity(undoIdentity(current), undoIdentity(ancestor)) ||
+      (await realpath(chain.existing)) !== deepest
+    )
+      throw new FsCapabilityError('The target directory is unavailable.');
+    throwIfAborted(signal);
+    throw new ToolPreparationError('missing_parent');
+  }
   let claimed = false;
   let used = false;
   let pending: Promise<FileWritten> | undefined;
@@ -2580,9 +2626,9 @@ async function prepareWrite(
         else capture = captured;
       }
     }
-    async function createParents(): Promise<void> {
+    async function createParents(): Promise<UndoIdentity> {
       const missing = await reviewedDirectories();
-      let parentIdentity = capture === undefined ? undefined : undoIdentity(freshAncestor);
+      let parentIdentity = undoIdentity(ancestor);
       for (const directory of missing.reverse()) {
         throwIfAborted(executeSignal);
         const mask = await executionCreationMask();
@@ -2599,25 +2645,22 @@ async function prepareWrite(
         const expectedParent = dirname(join(deepest, relative(predicted.existing, directory)));
         if ((await realpath(dirname(directory)).catch(() => undefined)) !== expectedParent)
           throw new ToolPreparationError('stale_file');
-        let created = false;
-        let witnessed: UndoIdentity | undefined;
+        let witnessed: UndoIdentity;
         try {
-          if (parentIdentity === undefined) await mkdir(directory, { mode: 0o700 });
-          else
-            witnessed = await makeNativeDirectory(
-              config,
-              native,
-              join(expectedParent, basename(directory)),
-              parentIdentity,
-              executeSignal,
-            );
-          created = true;
+          witnessed = await makeNativeDirectory(
+            config,
+            native,
+            join(expectedParent, basename(directory)),
+            parentIdentity,
+            executeSignal,
+          );
           createdParent = true;
         } catch (error) {
-          const nativeFailure = nativeWriteFailureFacts(error);
-          if (nativeFailure?.primary === 'possibly_published') createdParent = true;
-          if (errnoCode(error) !== 'EEXIST' && nativeFailure?.primary !== 'changed') throw error;
-          if ((await statIfPresent(directory))?.isDirectory() !== true) throw error;
+          // A concurrent mkdir does not belong to this operation. Its
+          // permissions and identity have never been reviewed.
+          const facts = nativeWriteFailureFacts(error);
+          if (facts === undefined || facts.primary === 'possibly_published') createdParent = true;
+          throw error;
         }
         const actual = await realpath(directory);
         executionNativeFloor.assertPath(actual);
@@ -2627,18 +2670,12 @@ async function prepareWrite(
         const info = await lstat(directory, { bigint: true });
         if (!info.isDirectory() || info.isSymbolicLink())
           throw new ToolPreparationError('stale_file');
+        parentIdentity = undoIdentity(info);
+        if (!sameUndoIdentity(witnessed, parentIdentity)) throw nativeWriteAttentionFailure();
         if (capture !== undefined) {
-          parentIdentity = undoIdentity(info);
-          if (created) {
-            if (
-              witnessed === undefined ||
-              !plannedDirs.includes(actual) ||
-              !sameUndoIdentity(witnessed, parentIdentity)
-            )
-              throw nativeWriteAttentionFailure();
-            createdDirs.push({ path: actual, identity: witnessed });
-            await capture.createdDirectory({ path: actual, identity: witnessed });
-          }
+          if (!plannedDirs.includes(actual)) throw nativeWriteAttentionFailure();
+          createdDirs.push({ path: actual, identity: witnessed });
+          await capture.createdDirectory({ path: actual, identity: witnessed });
         }
         try {
           await native.recheckNewMetadata(nativePrepared, mask);
@@ -2646,9 +2683,10 @@ async function prepareWrite(
           throw nativeWriteAttentionFailure(error);
         }
       }
+      return parentIdentity;
     }
     try {
-      if (target === undefined) await createParents();
+      const createdIdentity = target === undefined ? await createParents() : undefined;
       const jailed = await jailWriteTarget(config, inScope, request.path, false);
       const finalTarget = jailed.finalTarget;
       executionNativeFloor.assertPath(finalTarget);
@@ -2665,8 +2703,21 @@ async function prepareWrite(
           // A new parent can only be pinned after it has been created. Retain the original
           // native handle when the destination already had a parent at preparation.
           if (parentReal === undefined) {
+            if (
+              !createdIdentity ||
+              !supportsStructuralChanges(native) ||
+              !native.prepareSkillNewMetadata
+            )
+              throw nativeWriteAttentionFailure();
             await native.releaseNewMetadata(nativePrepared);
-            nativePrepared = await native.prepareNewMetadata(finalTarget, stageMask);
+            // This native entry point verifies dev, inode and birth time on
+            // the opened parent handle. Use ordinary non-executable output.
+            nativePrepared = await native.prepareSkillNewMetadata(
+              finalTarget,
+              stageMask,
+              createdIdentity,
+              false,
+            );
           }
         } catch (error) {
           throw nativeWriteAttentionFailure(error);

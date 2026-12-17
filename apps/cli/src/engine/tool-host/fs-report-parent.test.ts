@@ -1,6 +1,18 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import {
   BUILTIN_TOOLS,
@@ -10,7 +22,7 @@ import {
 } from '@relavium/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { createNodeFsCapability } from './fs.js';
+import { createNodeFsCapability, PROTECTED_PATH_REFUSAL } from './fs.js';
 
 let base: string;
 let project: string;
@@ -129,3 +141,72 @@ it('refuses a different folder plan after approval', async () => {
   expect(confirm).toHaveBeenCalledOnce();
   await expect(stat(join(project, 'changed/new'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
+
+it.each(['.npmrc', '.bashrc', '.env.local', '.docker/config.json', 'gh/hosts.yml'])(
+  'refuses %s as a parent before lookup or creating an earlier directory',
+  async (name) => {
+    const { write, confirm } = fixture();
+    const path = 'nested/' + name + '/report.md';
+    const refusal = {
+      runErrorCode: 'tool_denied',
+      recoverable: true,
+      message: PROTECTED_PATH_REFUSAL,
+    };
+    await expect(write(path)).rejects.toMatchObject(refusal);
+    await expect(write(path, true)).rejects.toMatchObject(refusal);
+    await expect(stat(join(project, 'nested'))).rejects.toMatchObject({ code: 'ENOENT' });
+    const file = join(project, 'nested', name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, 'untouched');
+    await expect(write(path)).rejects.toMatchObject(refusal);
+    await rm(file);
+    await symlink(project, file, process.platform === 'win32' ? 'junction' : 'dir');
+    await expect(write(path, true)).rejects.toMatchObject(refusal);
+    expect(confirm).not.toHaveBeenCalled();
+  },
+);
+
+it('checks the resolved name of a proposed parent under an alias', async () => {
+  const { write, confirm } = fixture();
+  await mkdir(join(project, '.docker'));
+  await symlink(
+    join(project, '.docker'),
+    join(project, 'alias'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  for (const createDirs of [false, true]) {
+    await expect(write('alias/config.json/report.md', createDirs)).rejects.toMatchObject({
+      recoverable: false,
+    });
+  }
+  expect(confirm).not.toHaveBeenCalled();
+  await expect(stat(join(project, '.docker/config.json'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
+});
+
+it.skipIf(process.platform === 'win32')(
+  'never offers a correction under an unwritable ancestor',
+  async (ctx) => {
+    const { write, confirm } = fixture();
+    const dir = join(project, 'read-only');
+    await mkdir(dir, { mode: 0o555 });
+    try {
+      if (
+        await access(dir, constants.W_OK).then(
+          () => true,
+          () => false,
+        )
+      )
+        ctx.skip();
+      for (const createDirs of [false, true]) {
+        await expect(write('read-only/new/report.md', createDirs)).rejects.toMatchObject({
+          recoverable: false,
+        });
+      }
+      expect(confirm).not.toHaveBeenCalled();
+    } finally {
+      await chmod(dir, 0o700);
+    }
+  },
+);

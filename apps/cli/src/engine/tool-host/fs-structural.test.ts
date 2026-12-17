@@ -8,6 +8,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -69,6 +70,51 @@ afterEach(async () => {
 });
 
 describe('checked structural file tools', () => {
+  it.each(['next', 'last'] as const)(
+    'never adopts a concurrent replacement for the %s reviewed directory',
+    async (race) => {
+      const { undo, workspace, prepareWrite } = await fixture();
+      const begin = undo.begin.bind(undo);
+      const path = race === 'next' ? 'base/new/report.md' : 'base/report.md';
+      const original = vi.spyOn(undo, 'begin').mockImplementation(async (...args) => {
+        const capture = await begin(...args);
+        if ('state' in capture) return capture;
+        return {
+          ...capture,
+          createdDirectory: async (dir) => {
+            await capture.createdDirectory(dir);
+            if (race === 'next') await mkdir(join(dir.path, 'new'));
+            else {
+              await rename(dir.path, dir.path + '-old');
+              await mkdir(dir.path);
+            }
+          },
+        };
+      });
+      try {
+        const prepared = await prepareWrite({
+          kind: 'write',
+          path,
+          content: 'hello',
+          createDirs: true,
+        });
+        try {
+          expect(prepared.foldersToCreate).toBe(race === 'next' ? 2 : 1);
+          await expect(prepared.execute()).rejects.toMatchObject({
+            runErrorCode: 'effect_needs_attention',
+          });
+          expect(existsSync(join(workspace, path))).toBe(false);
+          expect(undo.readOnlyIndex.entries.get(1)?.settled).toBeUndefined();
+        } finally {
+          await prepared.release();
+        }
+      } finally {
+        original.mockRestore();
+        await undo.close();
+      }
+    },
+  );
+
   it('retires a proved native mkdir refusal without claiming that an effect needs inspection', async () => {
     const { undo, workspace, prepare } = await fixture();
     const native = await nativeMetadata.loadNativeMetadataWriteAdapter();
