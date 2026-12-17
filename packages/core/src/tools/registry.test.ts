@@ -2423,6 +2423,129 @@ describe('workflow outcome reporting', () => {
     expect(authorWorkflow).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    undefined,
+    {},
+    { status: 'unknown' },
+    { status: 'saved' },
+    { status: 'saved', slug: 'other', path: 'ok', display: 'ok', note: 'ok' },
+    { status: 'saved', slug: 'probe', path: '', display: '  ', note: '' },
+  ])('never confirms an invalid save result %j, including replay', async (invalid) => {
+    const reg = registry();
+    const live = vi.fn();
+    // A plain JavaScript delegate can violate the TypeScript return contract.
+    const authorWorkflow = vi.fn(() => Promise.resolve(invalid));
+    const context = Object.assign(ctx({ onToolLiveEvent: live }), { authorWorkflow });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const out = await reg.dispatch(
+        call('author_workflow', { slug: 'probe', yaml: 'bad' }),
+        context,
+      );
+      expect(unwrapUntrusted(out.toolResult)).toMatchObject({ isError: true });
+      expect(out.events.result).toMatchObject({
+        success: false,
+        outputSummary: 'Workflow save unconfirmed',
+      });
+      expect(live).toHaveBeenLastCalledWith(
+        expect.objectContaining({ phase: 'completed', outcome: 'failure' }),
+      );
+    }
+    expect(authorWorkflow).toHaveBeenCalledOnce();
+  });
+
+  it.each([12, 4096])(
+    'preserves both projections of an unconfirmed save at %i bytes',
+    async (maxBytes) => {
+      const reg = registry();
+      const authorWorkflow = vi.fn(() => Promise.resolve({}));
+      const context = Object.assign(
+        ctx({
+          limits: { maxBytes, maxLines: 5 },
+          config: { outputMapping: { code: 'status' } },
+        }),
+        { authorWorkflow },
+      );
+      const request = call('author_workflow', { slug: 'probe', yaml: 'bad' });
+      const first = await reg.dispatch(request, context);
+      const replay = await reg.dispatch(request, context);
+      expect(first.output).toEqual({ code: 'unconfirmed' });
+      expect(first.truncated).toBe(maxBytes === 12);
+      expect(replay.replayed).toBe(true);
+      expect(replay.output).toEqual(first.output);
+      expect(replay.truncated).toBe(first.truncated);
+      expect(unwrapUntrusted(replay.toolResult)).toEqual(unwrapUntrusted(first.toolResult));
+      expect(authorWorkflow).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('does not treat a legacy truncated save label as a validated receipt', async () => {
+    const authorWorkflow = vi.fn();
+    const outputMapping = { code: 'status' };
+    const context = ctx({ authorWorkflow, config: { outputMapping } });
+    const replay = () =>
+      Promise.resolve({
+        outcome: 'replay' as const,
+        result: {
+          v: 2,
+          hasValue: true,
+          value: 'truncated',
+          truncated: true,
+          summary: 'Workflow saved',
+          outputMapping,
+          hasMappedValue: true,
+          mapped: { code: 'failed' },
+        },
+      });
+    const out = await registry().dispatch(call('author_workflow', { slug: 'probe', yaml: 'bad' }), {
+      ...context,
+      effects: { ...context.effects, inspectReplay: replay, prepare: replay },
+    });
+    expect(out.replayed).toBe(true);
+    expect(out.output).toEqual({ code: 'unconfirmed' });
+    expect(unwrapUntrusted(out.toolResult).isError).toBe(true);
+    expect(out.events.result).toMatchObject({
+      success: false,
+      outputSummary: 'Workflow save unconfirmed',
+    });
+    expect(authorWorkflow).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'keeps a truncated workflow save outcome on replay (saved=%s)',
+    async (saved) => {
+      const reg = registry();
+      const detail = 'detail'.repeat(300);
+      const authorWorkflow = vi.fn(() =>
+        Promise.resolve(
+          saved
+            ? {
+                status: 'saved' as const,
+                slug: 'probe',
+                path: 'file',
+                display: 'probe',
+                note: detail,
+              }
+            : { status: 'refused' as const, reason: detail },
+        ),
+      );
+      const context = ctx({ authorWorkflow, limits: { maxBytes: 100, maxLines: 5 } });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const out = await reg.dispatch(
+          call('author_workflow', { slug: 'probe', yaml: 'probe' }),
+          context,
+        );
+        expect(out.truncated).toBe(true);
+        expect(out.replayed === true).toBe(attempt === 1);
+        expect(unwrapUntrusted(out.toolResult).isError).toBe(saved ? undefined : true);
+        expect(out.events.result).toMatchObject({
+          success: saved,
+          outputSummary: saved ? 'Workflow saved' : 'Workflow save refused',
+        });
+      }
+      expect(authorWorkflow).toHaveBeenCalledOnce();
+    },
+  );
+
   const results: RunWorkflowResult[] = [
     {
       status: 'completed',
@@ -2439,33 +2562,36 @@ describe('workflow outcome reporting', () => {
     { status: 'failed', reason: 'Stopped', cancelled: true },
     { status: 'refused', reason: 'Invalid input type' },
   ];
-  it.each(results)('preserves the $status result and reports its outcome', async (result) => {
-    const live = vi.fn();
-    const success = result.status === 'completed' || result.status === 'queued';
-    const out = await registry().dispatch(
-      call(
-        'run_workflow',
-        result.status === 'queued' ? { workflow: 'probe' } : { yaml: 'fixture' },
-      ),
-      ctx({ onToolLiveEvent: live, runWorkflow: () => Promise.resolve(result) }),
-    );
-    expect(unwrapUntrusted(out.toolResult)).toEqual({
-      type: 'tool_result',
-      toolCallId: 'c1',
-      result,
-      ...(!success ? { isError: true } : {}),
-    });
-    expect(out.events.result).toMatchObject({
-      success,
-      outputSummary: 'Workflow ' + result.status,
-    });
-    expect(live).toHaveBeenCalledWith(
-      expect.objectContaining({
-        phase: 'completed',
-        outcome: success ? 'success' : 'failure',
-        summary: 'Workflow ' + result.status,
-        workflowStatus: result.status,
-      }),
-    );
-  });
+  it.each(results.map((result, index) => ({ result, index })))(
+    'preserves the $result.status result and reports its outcome (case $index)',
+    async ({ result }) => {
+      const live = vi.fn();
+      const success = result.status === 'completed' || result.status === 'queued';
+      const out = await registry().dispatch(
+        call(
+          'run_workflow',
+          result.status === 'queued' ? { workflow: 'probe' } : { yaml: 'fixture' },
+        ),
+        ctx({ onToolLiveEvent: live, runWorkflow: () => Promise.resolve(result) }),
+      );
+      expect(unwrapUntrusted(out.toolResult)).toEqual({
+        type: 'tool_result',
+        toolCallId: 'c1',
+        result,
+        ...(!success ? { isError: true } : {}),
+      });
+      expect(out.events.result).toMatchObject({
+        success,
+        outputSummary: 'Workflow ' + result.status,
+      });
+      expect(live).toHaveBeenCalledWith(
+        expect.objectContaining({
+          phase: 'completed',
+          outcome: success ? 'success' : 'failure',
+          summary: 'Workflow ' + result.status,
+          workflowStatus: result.status,
+        }),
+      );
+    },
+  );
 });

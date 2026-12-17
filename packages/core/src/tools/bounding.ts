@@ -704,7 +704,7 @@ function secretRanges(
     // key still gets its own reading through the full masked value.
     const colon = source.indexOf(':', start);
     const username = colon < start || colon >= end ? '' : source.slice(start, colon);
-    const split = username.search(/[\n\t]/);
+    const split = username.search(/[\r\n\t\u2028\u2029]/);
     const length = /[?#]/.test(username) ? 0 : split < 0 ? username.length : split;
     report(start, end, replacement, { schemeStart: start, ownsUntil: start + length });
   }
@@ -1538,31 +1538,54 @@ function redactArgVector(
   whole: WholeMask,
 ): unknown[] {
   const out: unknown[] = [];
-  let redactNext: string | undefined;
+  let previous: unknown;
   for (const item of items) {
-    // A credential flag in value position may be the previous flag's value (`--password -MySecret`) or a flag
-    // of its own (`--ask-password --password <pw>`): it is masked as a value and still masks the element after
-    // it, so neither reading leaks. A `-u`/`--user` value that is no user:password pair is processed as any
-    // element (D64 round-1 to round-3 findings on the PR #96 correction).
-    const flag = typeof item === 'string' && isCredentialFlag(item);
-    const masked =
-      redactNext === undefined ? undefined : redactCredentialArgument(redactNext, item, whole);
-    redactNext = undefined;
-    if (masked !== undefined) {
-      out.push(masked);
-      if (flag) redactNext = item;
-      continue;
-    }
-    const inline =
-      typeof item === 'string' ? redactInlineCredential(item, project, whole) : undefined;
-    if (inline !== undefined) {
-      out.push(inline);
-      continue;
-    }
-    if (flag) redactNext = item;
-    out.push(redactSecretShapedWalk(item, seen, project, collide, whole));
+    const masked = credentialArgument(previous, item, project, whole);
+    out.push(masked ?? redactSecretShapedWalk(item, seen, project, collide, whole));
+    previous = item;
   }
   return out;
+}
+
+// Read the original previous element even if it was masked as a value:
+// --ask-password --password <pw> must hide both the second flag and <pw>.
+function credentialArgument(
+  previous: unknown,
+  item: unknown,
+  project: TextProjection,
+  whole: WholeMask,
+): string | undefined {
+  if (typeof previous === 'string' && isCredentialFlag(previous)) {
+    const masked = redactCredentialArgument(previous, item, whole);
+    if (masked !== undefined) return masked;
+  }
+  return typeof item === 'string' ? redactInlineCredential(item, project, whole) : undefined;
+}
+
+/** Read argv boundaries before quoting. Keep the independent text masks. If the
+ * vector rule adds protection, hide the argument in both display and source
+ * coordinates, without inferring offsets from a replacement string. */
+export function commandArgumentMasks(
+  argv: readonly string[],
+  joined: readonly SecretShapedRange[],
+) {
+  const additional: SecretRange[] = [];
+  let offset = 0;
+  const elements = argv.map((item, index) => {
+    const start = offset;
+    offset += item.length + 1;
+    const own = redactSecretShapedText(item);
+    const masked = credentialArgument(argv[index - 1], item, () => own, maskWhole);
+    if (masked === undefined || masked === item || masked === own || !item) return own;
+    additional.push({ start, end: start + item.length, replacement: '[redacted]' });
+    return '[redacted]';
+  });
+  if (!additional.length) return { elements, joinedSpans: joined };
+  const joinedSpans = replacedRuns([
+    ...additional,
+    ...joined.map((range) => ({ ...range, replacement: '[redacted]' })),
+  ]).map(({ start, end }) => ({ start, end }));
+  return { elements, joinedSpans };
 }
 
 /**
@@ -1824,9 +1847,9 @@ function jsonText(value: () => unknown): string {
 }
 
 function makeSummary(text: string): string {
-  // Recognize LF/TAB-split shapes in the complete materialized text before one-line normalization. Clip only after recognition: a closing quote or URL
+  // Recognize line- and tab-split shapes in the complete materialized text before one-line normalization. Clip only after recognition: a closing quote or URL
   // authority separator can be beyond the preview. Raw model/spill text stays unchanged.
-  const recognized = /[\n\t]/.test(text) ? redactSecretShapedSummaryText(text) : text;
+  const recognized = /[\r\n\t\u2028\u2029]/.test(text) ? redactSecretShapedSummaryText(text) : text;
   const oneLine = redactSecretShapedSummaryText(recognized.replace(/\s+/g, ' ').trim());
   return oneLine.length <= SUMMARY_MAX ? oneLine : `${oneLine.slice(0, SUMMARY_MAX)}…`;
 }

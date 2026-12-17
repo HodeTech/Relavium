@@ -1462,6 +1462,9 @@ describe('PR95 raw ?/# userinfo in the journal projection', () => {
     for (const [input, expected] of [
       ['https://user:pa,ssword@host.example/', 'https://[redacted]@host.example/'],
       ['https://user:pa/ss@host.example/x', 'https://[redacted]@host.example/x'],
+      [`https://user:pa/${'s'.repeat(600)}@host.example/`, 'https://[redacted]@host.example/'],
+      ['https://user:pa,ss?1@host.example/', 'https://[redacted]@host.example/'],
+      ['https://user:pa/ss#1@host.example/', 'https://[redacted]@host.example/'],
       // A comma after digits may be part of a valid password.
       ['https://host.example:8080,bob@x.example', 'https://[redacted]@x.example'],
       ['https://u:p?x/y@h.example/', 'https://[redacted]@h.example/'],
@@ -1682,7 +1685,8 @@ describe('PR95 review round 5: an ambiguous userinfo masked with exactly the val
         'https://[redacted]',
         'secretpw',
       ],
-      ['https://svc:pw?x=1@ftp://user:pw2secret@h.example/', 'https://[redacted]', 'pw2secret'],
+      // The inner scheme could also be a password continuation (ADR-0237).
+      ['https://svc:pw?x=1@ftp://user:pw2secret@h.example/', '[redacted]', 'pw2secret'],
     ]);
     // A value no later rule masks leaves the userinfo mask where it was.
     for (const [input, expected] of [

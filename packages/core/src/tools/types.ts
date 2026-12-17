@@ -369,7 +369,7 @@ export type ToolLiveEvent =
       readonly callId: string;
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
-      /** An accepted saved launch is still awaiting confirmation. */
+      /** The host workflow result's status. A queued launch still awaits confirmation. */
       readonly workflowStatus?: RunWorkflowResult['status'];
       /** The registry or host confirmed that this reviewed request was not sent. */
       readonly networkNotSent?: true;

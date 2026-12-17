@@ -124,12 +124,66 @@ describe('additive userinfo masks (ADR-0237)', () => {
     expect(projectSecretShapedValue(url).settled).toBe(false);
   });
 
+  it('refuses ambiguous nested credentials even when a fragment resembles a URL list', () => {
+    for (const text of [
+      'https://u:p@Canary881://tail@host',
+      'https://u:pa,Canary881://u:v@host',
+      'https://u:p@ss://user:Canary881@host',
+      'https://u:pa/Canary881,x://u:v@host',
+      'https://u:Canary881,pa,http://u:v@host',
+      'https://u:p@Canary881.example://tail@host',
+      'https://u,ser://Canary881@host',
+      'https://u@ser://Canary881@host',
+      'postgres://app://Canary881/123://tail@db.example',
+      'postgres://app://Canary881://tail@db.example',
+      'postgres://app://Canary881/12:\n//tail@db.example',
+    ]) {
+      expect(
+        additionalUrlCredentials(text, () => false),
+        'SECRETS_URL_AMBIGUITY',
+      ).toEqual([{ start: 0, end: text.length, ambiguous: true, overlaps: true }]);
+      expect(redactSecretShapedText(text)).toBe('[redacted]');
+      expect(scrubSecrets(text)).toBe('[REDACTED]');
+      expect(projectSecretShapedValue(text)).toEqual({ value: '[redacted]', settled: false });
+    }
+  });
+
+  it('joins a split password before its last @ and refuses replay across fields', async () => {
+    for (const separator of ['\t', '\n', '\r', '\r\n', '\u2028', '\u2029']) {
+      const text = 'mongodb+srv://user:p@ss/Canary881' + separator + '@db.example';
+      const start = text.indexOf('Canary881');
+      expect(redactSecretShapedText(text)).not.toContain('Canary881');
+      expect(scrubSecrets(text)).not.toContain('Canary881');
+      for (const ranges of [secretShapedRanges(text), secretMaskRanges(text)])
+        expect(
+          ranges.some((span) => span.start <= start && span.end >= text.lastIndexOf('@')),
+        ).toBe(true);
+      expect(projectSecretShapedValue({ text }).settled).toBe(false);
+      for (const value of [text, { text }, { text, password: 'secret' }]) {
+        const result = await boundForModel(value, { maxBytes: 5000, maxLines: 40 }, {});
+        expect(result.summary).not.toContain('Canary881');
+      }
+    }
+  });
+
   it('preserves distinct public paths and refuses ambiguous journal identities', () => {
     expect(
       projectSecretShapedValue('https://proxy.example:https://user:p@ss@target.example/').settled,
     ).toBe(false);
     for (const prefix of [
       'http://localhost:$PORT',
+      'http://localhost:PORT',
+      'http://localhost:port',
+      'https://registry.example:65536',
+      'https://registry.example:8a',
+      'https://registry.example:placeholder',
+      'https://host:65536',
+      'https://host:8a',
+      'https://host:-1',
+      'https://host:+8080',
+      'https://host::8080',
+      'https://host:HTTP_PORT',
+      'https://host:PORT',
       'http://localhost:%PORT%',
       'http://localhost:$(PORT)',
       'https://registry.example:$env:PORT',
@@ -142,7 +196,7 @@ describe('additive userinfo masks (ADR-0237)', () => {
       for (const path of ['one', 'two']) {
         const text = prefix + '/' + path + '@h';
         expect(redactSecretShapedText(text)).not.toContain(path);
-        expect(projectSecretShapedValue(text).settled).toBe(false);
+        expect(projectSecretShapedValue(text).settled, 'SECRETS_URL_JOURNAL').toBe(false);
         expect(projectSecretShapedValue({ content: text }).settled).toBe(false);
       }
     }
@@ -200,14 +254,18 @@ describe('additive userinfo masks (ADR-0237)', () => {
   });
 
   it('scans a dense one-MiB scheme list without crossing links', () => {
-    const text = 'https://u:p,'.repeat(87381) + 'tail@h';
+    const ambiguous = 'https://u:p,'.repeat(87381) + 'tail@h';
+    expect(additionalUrlCredentials(ambiguous, () => false)).toEqual([
+      { start: 0, end: ambiguous.length, ambiguous: true, overlaps: true },
+    ]);
+    const text = 'https://h.example,'.repeat(58254) + 'https://u:p,tail@h';
     expect(additionalUrlCredentials(text, () => false)).toEqual([
       { start: text.length - 10, end: text.length - 2 },
     ]);
   });
 
   it('keeps the two nearest separators across dense misses and advances past each host', () => {
-    const misses = 'https://u:p,'.repeat(500);
+    const misses = 'https://h.example,'.repeat(500);
     const first = 'postgres://app://Canary881@db.example';
     const second = 'git+ssh://u:p/Canary882@host';
     const text = misses + first + ' ' + misses + second;
