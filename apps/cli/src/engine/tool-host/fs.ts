@@ -2313,6 +2313,10 @@ async function prepareWrite(
       predicted.count === 0
     )
       throw new FsCapabilityError('The target directory is unavailable.');
+    // Native preparation uses a temporary name in the ancestor. Check
+    // the actual destination before offering or creating a missing parent.
+    assertStructuralPath(lexical);
+    assertStructuralPath(intendedTarget);
     // This is only an early refusal. The native operation rechecks at use.
     // Only check proposed names. Existing paths have already been resolved
     // by the host. Reject impossible leaves before creating any parent.
@@ -2327,6 +2331,12 @@ async function prepareWrite(
     for (const component of [...predicted.missing, intendedTarget]) {
       const name = basename(component);
       const length = process.platform === 'linux' ? Buffer.byteLength(name, 'utf8') : name.length;
+      if (
+        process.platform === 'win32' &&
+        (/[<>"|?*]|[. ]$/u.test(name) ||
+          Array.from(name).some((character) => character.charCodeAt(0) < 32))
+      )
+        throw new HostDeniedError('The target name is unsupported.');
       if (length > 255) throw new HostDeniedError('The target name is too long.');
     }
     try {

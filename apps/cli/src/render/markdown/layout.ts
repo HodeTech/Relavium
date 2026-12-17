@@ -76,6 +76,7 @@ function wrap(
   continuation = firstPrefix,
   tabOffset = 0,
   dropBreakSpace = false,
+  markLine?: (at: number, index: number, first: number, rest: number) => void,
 ): MarkdownDisplayLine[] {
   if (columns < 1 || !Number.isFinite(columns)) return [];
   const limit = Math.trunc(columns);
@@ -115,7 +116,8 @@ function wrap(
   }
   const result: MarkdownDisplayLine[] = [];
   let prefix = firstPrefix;
-  for (const group of logical) {
+  for (const [index, group] of logical.entries()) {
+    markLine?.(result.length, index, prefix.length, continuation.length);
     if (!group.length) {
       result.push(line(prefix ? [{ text: prefix, dim: true }] : []));
       prefix = continuation;
@@ -523,18 +525,33 @@ function records(
   return result;
 }
 
+/** Numeric layout metadata only. Prefixes belong to the renderer and can repeat on each soft wrap. */
+export type MarkMarkdownRow = (
+  start: number,
+  block: number,
+  row: number,
+  first?: number,
+  rest?: number,
+) => void;
+
 /** Lay out parsed blocks into terminal rows, without emitting ANSI. */
 export function layoutMarkdown(
   blocks: readonly MarkdownBlock[],
   columns: number,
   // The transcript can follow one authored block or table record
   // independently of grid rules, wrapping and repeated field labels.
-  mark?: (start: number, block: number, row: number) => void,
+  mark?: MarkMarkdownRow,
 ): readonly MarkdownDisplayLine[] {
   if (!Number.isFinite(columns) || columns < 1) return [];
   const result: MarkdownDisplayLine[] = [];
   for (const [blockIndex, block] of blocks.entries()) {
-    mark?.(result.length, blockIndex, 0);
+    const markLine =
+      mark &&
+      ((at: number, index: number, first: number, rest: number) =>
+        mark(result.length + at, blockIndex, index + 1, first, rest));
+    // Header, separator, fence language and rules precede any authored body row.
+    if (block.kind === 'table' || block.kind === 'rule' || (block.kind === 'code' && block.info))
+      mark?.(result.length, blockIndex, 0);
     const containerPrefix = block.prefix ?? '';
     if (block.kind === 'table') {
       const continuationPrefix = block.continuation ?? containerPrefix;
@@ -561,7 +578,23 @@ export function layoutMarkdown(
           );
         continue;
       }
-      appendRows(result, wrap([{ text: block.source }], columns, '', '', block.tabOffset, true));
+      // The literal source starts with a header and delimiter. Its third
+      // logical line is the same first record as in both grid projections.
+      appendRows(
+        result,
+        wrap(
+          [{ text: block.source }],
+          columns,
+          '',
+          '',
+          block.tabOffset,
+          true,
+          mark &&
+            ((at, index) => {
+              if (index >= 2) mark(result.length + at, blockIndex, index - 1);
+            }),
+        ),
+      );
       continue;
     }
     if (block.kind === 'rule') {
@@ -578,7 +611,10 @@ export function layoutMarkdown(
     }
     const prefix = block.kind === 'code' ? containerPrefix + '│ ' : containerPrefix;
     if (prefix && displayWidth(prefix) >= columns) {
-      appendRows(result, wrap([{ text: block.source }], columns, '', '', block.tabOffset));
+      appendRows(
+        result,
+        wrap([{ text: block.source }], columns, '', '', block.tabOffset, false, markLine),
+      );
       continue;
     }
     if (block.kind === 'code') {
@@ -595,6 +631,8 @@ export function layoutMarkdown(
           block.info && block.continuation ? block.continuation + '│ ' : prefix,
           block.continuation ? block.continuation + '│ ' : prefix,
           block.tabOffset,
+          false,
+          markLine,
         ),
       );
       continue;
@@ -625,6 +663,7 @@ export function layoutMarkdown(
         continuation,
         block.tabOffset,
         !literal || block.tableSource === true || block.prose === true,
+        markLine,
       ),
     );
   }

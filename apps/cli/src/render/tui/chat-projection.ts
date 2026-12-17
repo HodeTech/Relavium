@@ -13,6 +13,7 @@ import {
 
 import { sanitizeInline, sanitizeUntrustedInline, stripTerminalControls } from '../sanitize.js';
 import { parseMarkdown, layoutMarkdown, type MarkdownBlock } from '../markdown/index.js';
+import type { MarkMarkdownRow } from '../markdown/layout.js';
 import type { MarkdownSpan } from '../markdown/types.js';
 import { formatCacheShare, formatReportedCost, formatTokens } from './format.js';
 import { blankMarkerGlyphs, glyph, glyphWithWord, withGlyphForm } from './glyphs.js';
@@ -483,7 +484,7 @@ function replyBodyRows(
   source: string,
   cols: number,
   color: boolean,
-  mark: (start: number, block: number, row: number) => void,
+  mark: MarkMarkdownRow,
 ): DisplayLine[] {
   if (!color) return hangingRows(source, 'assistant', cols);
   let blocks = entryParseCache.get(entry);
@@ -639,7 +640,7 @@ function entryRows(
   cols: number,
   color: boolean,
   displays: ReadonlyMap<string, ToolDisplay> | undefined,
-  mark: (start: number, block: number, row: number) => void,
+  mark: MarkMarkdownRow,
 ): DisplayLine[] {
   if (entry.role === 'tools') return toolCallRows(entry, cols, displays);
   const source = entryLines(entry, displays);
@@ -738,8 +739,8 @@ function wrapEntry(
 ): DisplayLine[] {
   const marks: SourceGroup[] = [];
   const rows = withGlyphForm(!color, () =>
-    entryRows(entry, cols, color, displays, (start, block, row) => {
-      marks.push({ start, block, row });
+    entryRows(entry, cols, color, displays, (start, block, row, first, rest) => {
+      marks.push({ start, block, row, first, rest });
     }),
   );
   const speaker = speakerOf(entry.role);
@@ -847,6 +848,8 @@ interface SourceGroup {
   readonly start: number;
   readonly block: number;
   readonly row: number;
+  readonly first: number | undefined;
+  readonly rest: number | undefined;
 }
 const sourceGroups = new WeakMap<readonly DisplayLine[], readonly SourceGroup[]>();
 const entryStarts = new WeakMap<readonly DisplayLine[], readonly number[]>();
@@ -859,8 +862,13 @@ export interface TranscriptAnchor {
 
 // Soft wrapping consumes separators. Measure the content of each row
 // independently of omitted spaces and hanging indentation.
-function rowUnits(line: DisplayLine | undefined): number {
-  return Math.max(1, line?.text.replace(/\s/gu, '').length ?? 0);
+function rowUnits(
+  rows: readonly DisplayLine[],
+  index: number,
+  group: SourceGroup | undefined,
+): number {
+  const prefix = index === group?.start ? group.first : group?.rest;
+  return Math.max(1, rows[index]?.text.slice(prefix ?? 0).replace(/\s/gu, '').length ?? 0);
 }
 
 export function transcriptAnchor(
@@ -883,7 +891,7 @@ export function transcriptAnchor(
   const group = groups?.findLast((item) => item.start >= start && item.start <= offset);
   let position = 0;
   for (let index = group?.start ?? start; index < offset; index++)
-    position += rowUnits(rows[index]);
+    position += rowUnits(rows, index, group);
   return { entry, position, source: group };
 }
 
@@ -896,6 +904,7 @@ export function reflowTranscriptOffset(
   if (!starts || start === undefined) return undefined;
   let end = starts[anchor.entry + 1] ?? rows.length;
   let first = start;
+  let target: SourceGroup | undefined;
   if (anchor.source) {
     const source = anchor.source;
     const groups = sourceGroups.get(rows);
@@ -907,13 +916,14 @@ export function reflowTranscriptOffset(
         group.row === source.row,
     );
     if (groups && at !== undefined && at >= 0) {
-      first = groups[at]?.start ?? start;
+      target = groups[at];
+      first = target?.start ?? start;
       end = Math.min(end, groups[at + 1]?.start ?? end);
     }
   }
   let position = anchor.position;
   for (let index = first; index < end; index++) {
-    position -= rowUnits(rows[index]);
+    position -= rowUnits(rows, index, target);
     if (position < 0) return index;
   }
   return Math.max(first, end - 1);

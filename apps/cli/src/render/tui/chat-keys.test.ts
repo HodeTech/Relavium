@@ -302,22 +302,42 @@ it.each(['standalone-chat', 'chat'] as const)(
 );
 
 describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard ownership', (host) => {
-  it.each(['prose', 'table'])(
+  it.each(['prose', 'table', 'code', 'quote', 'literal'])(
     'holds the same words in a long %s answer through consecutive reflows',
     async (kind) => {
       const table = kind === 'table';
-      const variant = { ...ALT, color: table };
-      const text = table
-        ? '| Index | First | Second | Third |\n|---|---|---|---|\n' +
-          Array.from(
-            { length: 100 },
-            (_, i) =>
-              '| ' + i + ' | ' + (String(i).padStart(3, '0') + 'x'.repeat(15) + ' | ').repeat(3),
-          ).join('\n')
-        : Array.from(
-            { length: 6040 },
-            (_, i) => String(i).padStart(4, '0') + 'abcde'.repeat((i % 3) + 1),
-          ).join(' ');
+      const variant = { ...ALT, color: kind !== 'prose' };
+      const source = Array.from(
+        { length: 900 },
+        (_, i) => String(i).padStart(4, '0') + 'abcde' + 'x'.repeat(61),
+      );
+      const text =
+        kind === 'code'
+          ? ['~~~', ...source, '~~~'].join('\n')
+          : kind === 'quote'
+            ? '> ' + source.join(' ')
+            : kind === 'literal'
+              ? '|' +
+                ('ColumnName'.repeat(3) + '|').repeat(3) +
+                '\n|---|---|---|\n' +
+                Array.from(
+                  { length: 100 },
+                  (_, i) => '|' + String(i).padStart(3, '0') + '|a|b|',
+                ).join('\n')
+              : table
+                ? '| Index | First | Second | Third |\n|---|---|---|---|\n' +
+                  Array.from(
+                    { length: 100 },
+                    (_, i) =>
+                      '| ' +
+                      i +
+                      ' | ' +
+                      (String(i).padStart(3, '0') + 'x'.repeat(15) + ' | ').repeat(3),
+                  ).join('\n')
+                : Array.from(
+                    { length: 6040 },
+                    (_, i) => String(i).padStart(4, '0') + 'abcde'.repeat((i % 3) + 1),
+                  ).join(' ');
       const seed: SessionViewSeed = { transcript: [{ role: 'assistant', text }] };
       let size = ALT.size;
       let resized = () => {};
@@ -339,9 +359,26 @@ describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard owners
             })
           : mountStandaloneChat(variant, { seed });
       const stop = new AbortController();
-      const first = () => (table ? /\d{3}xxxxx/u : /\d{4}abcde/u).exec(m.text())?.[0];
+      const first = () =>
+        (table ? /\d{3}xxxxx/u : kind === 'literal' ? /\b0\d{2}\b/u : /\d{4}abcde/u).exec(
+          m.text(),
+        )?.[0];
       try {
-        expect(await m.until(() => m.text().includes(table ? '099xxxxx' : '6039abcde'))).toBe(true);
+        expect(
+          await m.until(() =>
+            m
+              .text()
+              .includes(
+                table
+                  ? '099xxxxx'
+                  : kind === 'literal'
+                    ? '099'
+                    : kind === 'prose'
+                      ? '6039abcde'
+                      : '0899abcde',
+              ),
+          ),
+        ).toBe(true);
         void m.store
           .requestApproval(
             { toolId: 'write_file', action: 'fs_write', preview: { path: 'notes.md' } },

@@ -263,3 +263,16 @@ it.skipIf(process.platform === 'win32')(
     await expect(stat(join(long, 'new'))).rejects.toMatchObject({ code: 'ENOENT' });
   },
 );
+
+it.runIf(process.platform === 'win32')(
+  'checks Windows targets before a surrogate name can pass preparation',
+  async () => {
+    const { write, confirm } = fixture();
+    for (const path of ['new/report:part', 'new/aux.log', 'new/bad?/report', 'new/report.']) {
+      for (const createDirs of [false, true])
+        await expect(write(path, createDirs)).rejects.toMatchObject({ recoverable: false });
+    }
+    expect(confirm).not.toHaveBeenCalled();
+    await expect(stat(join(project, 'new'))).rejects.toMatchObject({ code: 'ENOENT' });
+  },
+);
