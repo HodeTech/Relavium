@@ -13,7 +13,15 @@ import { flowLine } from './flow-text.js';
 import { expiryLabel } from './home-deadline.js';
 import { formatCostShort } from './format.js';
 import { glyph, glyphOf } from './glyphs.js';
-import { exitKey, keyLabel, legend, waitMark, type LegendExit, type LegendKey } from './legend.js';
+import { exitRow } from './legend-row.js';
+import {
+  exitKey,
+  keyLabel,
+  type LegendRender,
+  waitMark,
+  type LegendExit,
+  type LegendKey,
+} from './legend.js';
 import { clipLine } from './sheet-frame.js';
 import { displayWidth } from './viewport.js';
 
@@ -525,17 +533,20 @@ export function exitGuardLines(
   /** The columns the card's rows are drawn in (the width of its rule); unset, the lines are not fitted. */
   width?: number,
 ): readonly string[] {
-  const lines = exitGuardText(phase, snapshot, boundSeconds, waitMark(locked), width);
+  const lines = exitGuardContent(phase, snapshot, boundSeconds, locked, width).map((row) =>
+    typeof row === 'string' ? row : row.text,
+  );
   return width === undefined ? lines : lines.map((line) => clipLine(line, width));
 }
 
-function exitGuardText(
+export function exitGuardContent(
   phase: ExitGuardPhase,
   snapshot: RunHostSnapshot | undefined,
   boundSeconds: number,
-  wait: ReturnType<typeof waitMark>,
+  locked: boolean,
   width: number | undefined,
-): readonly string[] {
+): readonly (string | LegendRender)[] {
+  const wait = waitMark(locked);
   const active = hostedRunIsLive(snapshot) ? snapshot?.active : undefined;
   // `: <run id>` for a leg that has named its run, nothing for one that has not: the card's title names the run when it can.
   const named = active?.runId === undefined ? '' : `: ${sanitizeInline(active.runId)}`;
@@ -547,20 +558,25 @@ function exitGuardText(
   if (!hostedRunIsLive(snapshot))
     return [
       `${glyph('ended')} The run has ended.`,
-      legend([{ keys: 'Ctrl+Y', verb: 'leave the Home', ...wait }], EXIT_GUARD_STAY),
+      exitRow([{ keys: 'Ctrl+Y', verb: 'leave the Home', ...wait }], EXIT_GUARD_STAY),
     ];
   if (active?.cancelling === true) {
-    const leave = (verb: string): string =>
-      legend([{ keys: 'Ctrl+Y', verb, ...wait }], EXIT_GUARD_STAY);
+    const leave = (verb: string): LegendRender =>
+      exitRow([{ keys: 'Ctrl+Y', verb, ...wait }], EXIT_GUARD_STAY);
     const whole = leave(`leave once it stops (about ${formatElapsed(boundSeconds * 1000)})`);
     return [
       `${glyph('warning')} The run is stopping${named}.`,
-      width === undefined || displayWidth(whole) <= width ? whole : leave('leave once it stops'),
+      width === undefined || displayWidth(whole.text) <= width
+        ? whole
+        : leave('leave once it stops'),
     ];
   }
   return [
     `${glyph('warning')} A workflow run is executing${named}.`,
     'Leaving stops it, and a stopped run cannot be resumed.',
-    legend([{ keys: 'Ctrl+Y', verb: 'stop the run and leave', ...wait }], EXIT_GUARD_STAY),
+    exitRow(
+      [{ keys: 'Ctrl+Y', verb: 'stop the run and leave', role: 'danger', ...wait }],
+      EXIT_GUARD_STAY,
+    ),
   ];
 }

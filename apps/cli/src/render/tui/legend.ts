@@ -317,19 +317,30 @@ export function legendRows(
   columns: number,
   width: (text: string) => number,
 ): readonly string[] {
+  return renderedLegendRows(items, exit, columns, width).map((row) => row.text);
+}
+
+/** Keep key spans through wrapping so the painter never has to parse a label. */
+export function renderedLegendRows(
+  items: readonly LegendItem[],
+  exit: LegendExit,
+  columns: number,
+  width: (text: string) => number,
+): readonly LegendRender[] {
   const dot = LEGEND_SEPARATOR.trimEnd();
-  const rows: string[] = [];
+  const rows: LegendRender[] = [];
   let row: LegendItem[] = [];
   for (const item of [...items, exit]) {
     // an item that is not the last may end a row, which then carries the dot of the separator it stands in front of
     const trailing = item === exit ? 0 : width(LEGEND_SEPARATOR) - width(' ');
     if (row.length === 0 || width(keyHint([...row, item])) + trailing <= columns) row.push(item);
     else {
-      rows.push(`${keyHint(row)}${dot}`);
+      const part = render(row);
+      rows.push({ ...part, text: part.text + dot });
       row = [item];
     }
   }
-  rows.push(keyHint(row));
+  rows.push(render(row));
   return rows;
 }
 

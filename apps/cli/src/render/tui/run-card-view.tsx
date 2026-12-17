@@ -1,3 +1,4 @@
+import { DecisionLegend } from './decision-legend.js';
 import { Box, type DOMElement } from 'ink';
 import { Text } from './text.js';
 import { useLayoutEffect, useRef, type ReactElement } from 'react';
@@ -6,7 +7,7 @@ import { EmphText } from './emphasis-view.js';
 import { SELECTED_ROW, type EmphasisSet } from './emphasis.js';
 import { withGlyphForm } from './glyphs.js';
 import { layoutColumns } from './layout-columns.js';
-import { colorProps, dimProps } from './projection.js';
+import { colorProps } from './projection.js';
 import {
   projectRunCard,
   type RunCardProjection,
@@ -61,7 +62,7 @@ function rowProps(
       return projection.state === 'not-answered' ? colorProps(color, 'red') : {};
     case 'fact':
     case 'keys':
-      return dimProps(color);
+      return {};
     case 'amount':
     case 'author':
     case 'list':
@@ -104,16 +105,20 @@ export function RunCardView(props: Readonly<RunCardViewProps>): ReactElement {
           {projection.tooSmall}
         </Text>
       )}
-      {projection.rows.map((row, index) => (
-        <EmphText
-          key={`${String(index)}:${row.role}:${row.text}`}
-          {...rowProps(color, row, projection)}
-          emphasis={rowEmphasis(row)}
-          wrap="truncate-end"
-        >
-          {row.text}
-        </EmphText>
-      ))}
+      {projection.rows.map((row, index) =>
+        row.legend ? (
+          <DecisionLegend key={index} row={row.legend} color={color} />
+        ) : (
+          <EmphText
+            key={`${String(index)}:${row.role}:${row.text}`}
+            {...rowProps(color, row, projection)}
+            emphasis={rowEmphasis(row)}
+            wrap="truncate-end"
+          >
+            {row.text}
+          </EmphText>
+        ),
+      )}
     </Box>
   );
 }

@@ -1,3 +1,4 @@
+import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import { Text } from './text.js';
 import {
@@ -19,7 +20,7 @@ import { sanitizeInline } from '../sanitize.js';
 import { EmphText } from './emphasis-view.js';
 import { SELECTED_ROW, type EmphasisSet } from './emphasis.js';
 import { withGlyphForm } from './glyphs.js';
-import { colorProps, dimProps } from './projection.js';
+import { colorProps } from './projection.js';
 import { legend, legendRows } from './legend.js';
 import { displayWidth } from './viewport.js';
 import {
@@ -40,7 +41,7 @@ function toneProps(tone: QuestionRowTone, color: boolean): Record<string, unknow
     case 'description':
     case 'own':
     case 'pending':
-      return dimProps(color);
+      return {};
     case 'hint':
       return colorProps(color, 'yellow');
     default:
@@ -172,10 +173,8 @@ export function QuestionCardHost(
           {sanitizeInline(row.text) || ' '}
         </EmphText>
       ))}
-      {view.keys.map((row, index) => (
-        <Text key={`keys-${String(index)}`} {...dimProps(color)} wrap="truncate-end">
-          {row}
-        </Text>
+      {view.keyRows.map((row, index) => (
+        <DecisionLegend key={index} row={row} color={color} />
       ))}
     </Box>
   );

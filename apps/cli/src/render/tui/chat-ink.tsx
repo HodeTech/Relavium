@@ -1,3 +1,4 @@
+import { useDecisionScroll } from './decision-scroll.js';
 import {
   NoteDraftMarkers,
   hasLossyNoteInput,
@@ -263,6 +264,7 @@ import {
   exitKey,
   fitLegend,
   inertLegendText,
+  keyHint,
   legend,
   LEGEND_SEPARATOR,
   type LegendExit,
@@ -755,7 +757,13 @@ export function ChromeColumn(
  * The title is already scrubbed and bounded by {@link headerRow}; with none (before the first message, inline) the wordmark stands alone.
  */
 function ChatHeaderView(
-  props: Readonly<{ title: string; columns: number; color: boolean; accent: boolean }>,
+  props: Readonly<{
+    title: string;
+    columns: number;
+    color: boolean;
+    accent: boolean;
+    reading?: boolean;
+  }>,
 ): ReactElement {
   const grid = chromeGridFor(props.columns);
   const row = headerRow(props.title, grid.content);
@@ -784,7 +792,11 @@ function ChatHeaderView(
           </Text>
         )}
       </Box>
-      <Text> </Text>
+      <Text wrap="truncate-end">
+        {props.reading
+          ? keyHint([{ text: 'Reading earlier messages' }, { keys: 'PgDn', verb: 'to latest' }])
+          : ' '}
+      </Text>
     </Box>
   );
 }
@@ -1535,7 +1547,13 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       {/* The header (ADR-0146 §4): the wordmark and the session title, then a blank row. Full-screen it is the first child; inline it is the
           first item of the scrollback (below), because inline has no fixed top row. */}
       {viewport !== undefined && (
-        <ChatHeaderView title={title} columns={viewport.cols} color={color} accent />
+        <ChatHeaderView
+          title={title}
+          columns={viewport.cols}
+          color={color}
+          reading={props.cardDocked === true && !viewport.scroll.following}
+          accent
+        />
       )}
       {/* Completed transcript. Inline: ink `<Static>` prints each entry once → native scrollback. Alt-screen: the
           {@link TranscriptViewport} flex-grows to the leftover height and renders only the visible window (tail-
@@ -3058,6 +3076,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       props.store.noteQueueOverlayEscape();
   };
 
+  const decisionScroll = useDecisionScroll({
+    store: props.store,
+    overlays: liveOverlays,
+    measured: scrollGeomRef,
+    geometry: chatLiveGeom,
+    scroll: scrollRef,
+    apply: applyScroll,
+  });
   const readChatKey = (char: string, key: Key): void => {
     if (!plainTypedSpace(char, key) || overlayOwnsKeyboard(liveOverlays())) doubleSpace.reset();
     if (popupReads()) {
@@ -3104,6 +3130,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           cancelSelectionDrag();
           return;
         }
+        if (mouse?.kind === 'wheel' && decisionScroll.wheel(mouse)) {
+          disarmInterrupt();
+          cancelSelectionDrag();
+          return;
+        }
         if (mouse !== undefined && !pointerBlocked(liveOverlays())) {
           if (mouse.kind === 'wheel') {
             groups.cancelClick();
@@ -3132,6 +3163,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!interrupt) disarmInterrupt();
     // Any key but `Enter` is the person typing: an `Enter` after it is theirs, never a repeat of the one that chose a file.
     if (!key.return) pickEnter.typed();
+    if (props.alternateScreen === true && decisionScroll.key(key)) return;
     const reviewAction = props.store.handleReviewInput(char, key);
     if (reviewAction === 'handled') return;
     if (
@@ -3374,8 +3406,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // Alt-screen transcript SCROLL (2.6.F Step 4b-2): PgUp/PgDn/Ctrl+Home/Ctrl+End reduce the scroll state against
     // the lifted viewport geometry. Only in the alt renderer (`props.alternateScreen`) — inline keeps native
     // scrollback, so these keys fall through to the editor there. The overlays `return` ABOVE this, so they keep
-    // their keys; a plain pending approval is still REACHED here (it is consumed by
-    // reduceChatKey below), which is safe because scroll keys never overlap the Ctrl+Y/Ctrl+G/Ctrl+N answer set. Read the REF
+    // their keys. Docked questions route paging separately above. Read the REF
     // for coalesced-chunk safety. Not gated on `isRunning` — you can scroll history WHILE a turn streams.
     if (props.alternateScreen === true) {
       // (Mouse reports are consumed at the TOP of this handler, ahead of the overlay routing — see above.) The scroll

@@ -158,7 +158,7 @@ describe.each(PATHS)('a write to a path with %s', (_name, path, token) => {
       await mount.settle();
       const frame = mount.frame();
       const label = frame.join('\n');
-      const title = frame.find((row) => row.includes('Create report')) ?? '';
+      const title = frame.find((row) => row.includes('Create file report')) ?? '';
       // escaped, never dropped: the code points are on the card as tokens
       expect(title, label).toContain(`report${token}`);
       expect(label).toContain('+1 -0 · 2 bytes');

@@ -301,7 +301,7 @@ const NAV_CASES = [
   },
 ] as const;
 
-/** An overwrite of `target`: the longest verb the card prints before the target (`Overwrite `). */
+/** An overwrite of `target`: the longest verb the card prints before the target (`Replace file `). */
 function overwritePreview(target: string): ToolPreview {
   return {
     kind: 'operation',
@@ -334,9 +334,9 @@ function overwritePreview(target: string): ToolPreview {
 /** The target as the card's title rows show it: the first row minus its verb, then the indented continuations. */
 function cardTitleTarget(frame: string): string {
   const rows = frame.split('\n');
-  const first = rows.findIndex((row) => row.startsWith('Overwrite '));
+  const first = rows.findIndex((row) => row.startsWith('Replace file '));
   if (first < 0) return '';
-  const parts = [rows[first]?.slice('Overwrite '.length) ?? ''];
+  const parts = [rows[first]?.slice('Replace file '.length) ?? ''];
   for (const row of rows.slice(first + 1)) {
     if (!row.startsWith('  ')) break;
     parts.push(row.slice(2));
@@ -654,7 +654,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
     await settle();
     const frame = f.lastFrameWith('Esc stops the turn');
     expect(frame).toContain('EARLIER-CONVERSATION-LINE');
-    expect(frame).toContain('Create merhaba.md');
+    expect(frame).toContain('Create file merhaba.md');
     // The old takeover chrome is gone.
     expect(frame).not.toContain('Review tool operation');
     expect(frame).not.toContain('fs_write');
@@ -674,7 +674,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
     const frame = f.lastFrameWith('Esc stops the turn') ?? '';
     expect(frame).toContain('+1 line 1 of the new file');
     // The title line (ADR-0147 §1): what it is on the left, the numbers on the right; the summary row keeps the tool's identity.
-    expect(frame).toMatch(/^Create \S+ {2,}\+3 -0 \u00b7 \d+ bytes$/mu);
+    expect(frame).toMatch(/^Create file \S+ {2,}\+3 -0 \u00b7 \d+ bytes$/mu);
     expect(frame).toMatch(/^write_file$/mu);
     expect(frame).not.toMatch(/masked/u);
     expect(frame).not.toContain('<LF>');
@@ -3985,13 +3985,13 @@ describe.each(['chat', 'home'] as const)(
         await pause(100);
         const refused = f.output.frames.some((frame) => frame.includes('Review unavailable'));
         const card = strip(f.lastFrameWith('Approval needed') ?? '').split('\n');
-        const first = card.findIndex((row) => row.startsWith('Overwrite '));
+        const first = card.findIndex((row) => row.startsWith('Replace file '));
         const continuation: string[] = [];
         for (const row of card.slice(first + 1)) {
           if (!row.startsWith('  ')) break;
           continuation.push(row.trimEnd().slice(2));
         }
-        const title = `${card[first]?.trimEnd().slice('Overwrite '.length) ?? ''}${continuation.join('')}`;
+        const title = `${card[first]?.trimEnd().slice('Replace file '.length) ?? ''}${continuation.join('')}`;
         expect(title === target || refused, 'the whole path on the title rows, or no card').toBe(
           true,
         );

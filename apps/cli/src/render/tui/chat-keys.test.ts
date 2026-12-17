@@ -248,6 +248,106 @@ async function mount(
 
 const ALT: Variant = { renderer: 'alt', color: false, size: { cols: 100, rows: 30 } };
 
+it.each(['standalone-chat', 'chat'] as const)(
+  'pins a pending approval while paging in %s',
+  async (host) => {
+    const { m, onAbort } = await mount(host, ALT, LONG);
+    try {
+      await m.until(() => m.text().includes('answer 39'));
+      m.store.apply({
+        type: 'session:turn_started',
+        sessionId: 'matrix-session',
+        sequenceNumber: 1,
+        timestamp: '2026-12-17T00:00:00.000Z',
+      });
+      const decision = m.store.requestApproval(
+        {
+          toolId: 'write_file',
+          action: 'fs_write',
+          preview: { path: 'notes.md' },
+          unredactedPreview: { path: 'notes.md' },
+        },
+        false,
+      );
+      await m.until(() => m.text().includes('Ctrl+Y'));
+      const target = m.store.getSnapshot().approval;
+      expect(target).toBeDefined();
+      expect(m.text()).toContain('answer 39');
+      pressAll(m, 'wheel', 0);
+      await m.until(() => m.text().includes('Reading earlier messages'));
+      expect(m.store.getSnapshot().approval).toBe(target);
+      pressAll(m, 'wheel', 1);
+      await m.until(() => m.text().includes('answer 39'));
+      for (let i = 0; i < 12; i++) {
+        pressAll(m, 'scroll', 0);
+        await m.settle();
+      }
+      expect(m.text()).toContain('question 0 ');
+      expect(m.text()).not.toContain('answer 39');
+      expect(m.text()).toContain('Reading earlier messages');
+      expect(m.text()).toContain('Ctrl+Y');
+      expect(m.store.getSnapshot().approval).toBe(target);
+      expect(m.submitted).toEqual([]);
+      expect(onAbort).not.toHaveBeenCalled();
+      m.key('\x03');
+      await expect(decision).resolves.toEqual({ outcome: 'reject' });
+      await m.until(() => m.text().includes('answer 39'));
+      expect(m.text()).toContain('answer 39');
+    } finally {
+      m.unmount();
+    }
+  },
+);
+
+describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard ownership', (host) => {
+  it.each(['question', 'checkpoint'] as const)(
+    'pages behind a %s without answering',
+    async (kind) => {
+      const { m, onAbort } = await mount(host, ALT, LONG);
+      const stop = new AbortController();
+      try {
+        await m.until(() => m.text().includes('answer 39'));
+        const answer =
+          kind === 'checkpoint'
+            ? m.store.requestCheckpoint({ rounds: 8, interval: 8 }, stop.signal)
+            : m.store.requestQuestion(
+                {
+                  questions: [
+                    {
+                      header: 'Pick',
+                      question: 'Continue?',
+                      multiSelect: false,
+                      options: [
+                        { label: 'One', description: 'First' },
+                        { label: 'Two', description: 'Second' },
+                      ],
+                    },
+                  ],
+                },
+                stop.signal,
+              );
+        const settled = vi.fn();
+        void answer.then(settled, settled);
+        await m.settle();
+        const pending = m.store.getSnapshot()[kind];
+        expect(pending).toBeDefined();
+        pressAll(m, 'scroll', 0);
+        await m.until(() => m.text().includes('Reading earlier messages'));
+        expect(m.text()).not.toContain('answer 39');
+        expect(m.store.getSnapshot()[kind]).toBe(pending);
+        pressAll(m, 'scroll', 1);
+        await m.until(() => m.text().includes('answer 39'));
+        expect(settled).not.toHaveBeenCalled();
+        expect(onAbort).not.toHaveBeenCalled();
+        expect(m.submitted).toEqual([]);
+      } finally {
+        stop.abort();
+        m.unmount();
+      }
+    },
+  );
+});
+
 describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host) => {
   const event = { sessionId: 'matrix-session', timestamp: '2026-12-02T00:00:00.000Z' };
   const startTurn = (m: ChatMount, sequenceNumber: number) =>

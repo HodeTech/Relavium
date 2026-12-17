@@ -1,3 +1,4 @@
+import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import { Text } from './text.js';
 import {
@@ -19,7 +20,7 @@ import {
   reviewTerminalFits,
   TERMINAL_TOO_SMALL_TEXT,
 } from './measured-frame-acknowledgement.js';
-import { colorProps, dimProps } from './projection.js';
+import { colorProps } from './projection.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 
 /**
@@ -129,10 +130,8 @@ export function CheckpointCardHost(
         {withGlyphForm(props.color === false, () => checkpointRule(props.size.cols, clock))}
       </Text>
       <Text wrap="truncate-end">{view.fact}</Text>
-      {view.keys.map((row, index) => (
-        <Text key={`keys-${String(index)}`} {...dimProps(color)} wrap="truncate-end">
-          {row}
-        </Text>
+      {view.keyRows.map((row, index) => (
+        <DecisionLegend key={index} row={row} color={color} />
       ))}
     </Box>
   );

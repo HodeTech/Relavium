@@ -144,6 +144,9 @@ describe('the answer applies to the gate under the cursor only', () => {
   it('offers only what the gate accepts: an input gate takes a rejection, and Ctrl+Y answers nothing there', () => {
     const input = gate('typed', { gateType: 'input', accepts: ['input_provided', 'rejected'] });
     const { card, resume } = rig([input]);
+    card.input('', { return: true });
+    card.paste('0042');
+    card.input('', { return: true });
     expect(press(card, ctrl('y'))).toEqual({ kind: 'ignored' });
     expect(resume).not.toHaveBeenCalled();
     expect(state(card).phase, 'the card is still open').toBe('open');

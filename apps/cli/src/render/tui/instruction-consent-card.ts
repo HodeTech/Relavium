@@ -9,7 +9,7 @@ import type { InstructionRiskReason } from '../../instructions/risk.js';
 import { formatLineChanges } from '../notation.js';
 import { redactSourceExcerpt } from '../sanitize.js';
 import type { ChatKey } from './chat-input.js';
-import { exitKey, legendRows, waitMark } from './legend.js';
+import { exitKey, renderedLegendRows, type LegendRender, waitMark } from './legend.js';
 import { scrubConsentText } from './run-card-model.js';
 import {
   initialToolReview,
@@ -63,10 +63,16 @@ export interface InstructionCardRequest {
 export interface InstructionCardFrame {
   readonly rows: readonly string[];
   readonly keys: readonly string[];
+  readonly keyRows: readonly LegendRender[];
   readonly required: readonly string[];
   readonly disclosed: string | undefined;
   readonly lastPage: number;
   readonly review?: ReviewPage;
+}
+
+function instructionKeys(...args: Parameters<typeof renderedLegendRows>) {
+  const keyRows = renderedLegendRows(...args);
+  return { keyRows, keys: keyRows.map((row) => row.text) };
 }
 
 const COUNT = new Intl.NumberFormat('en-US');
@@ -375,7 +381,7 @@ export function projectInstructionCard(
         `Instruction ${card.textKind === 'changes' ? 'changes' : 'text'} · ${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${shown}`,
         ...(page?.rows ?? []),
       ],
-      keys: legendRows(
+      ...instructionKeys(
         [
           { keys: 'Tab', verb: 'next file' },
           { keys: ['↑/↓', 'PgUp/PgDn'], verb: 'scroll' },
@@ -412,7 +418,7 @@ export function projectInstructionCard(
           ? `${String(card.selected)}/${String(page)}`
           : undefined,
       lastPage,
-      keys: legendRows(
+      ...instructionKeys(
         [
           { keys: 'Tab', verb: 'next file' },
           { keys: '↑/↓', verb: 'page' },
@@ -518,13 +524,14 @@ export function projectInstructionCard(
   const pending = required.some((item) => !card.inspected.has(item));
   if (pending && rows.length < MAX_SHEET_ROWS - 3)
     rows.push('Review the listed details before approving.');
-  const keys = legendRows(
+  const keys = instructionKeys(
     [
       ...(pending
         ? []
         : [
             {
               keys: 'Ctrl+Y',
+              role: 'ok' as const,
               verb: hidden
                 ? 'Approve anyway'
                 : previouslyApproved
@@ -533,7 +540,7 @@ export function projectInstructionCard(
               ...waitMark(locked),
             },
           ]),
-      { keys: 'Ctrl+N', verb: 'Skip this session' },
+      { keys: 'Ctrl+N', role: 'danger', verb: 'Skip this session' },
       {
         keys: 'v',
         verb: pending ? 'review details' : hasChanges ? 'read the changes' : 'read the text',
@@ -543,7 +550,7 @@ export function projectInstructionCard(
     width,
     displayWidth,
   );
-  return { rows, required, disclosed: undefined, lastPage: 0, keys };
+  return { rows, required, disclosed: undefined, lastPage: 0, ...keys };
 }
 
 export type InstructionKeyResult =

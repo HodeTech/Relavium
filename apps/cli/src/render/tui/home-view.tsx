@@ -1,3 +1,5 @@
+import { clipLine } from './sheet-frame.js';
+import { DecisionLegend } from './decision-legend.js';
 import { Box, type DOMElement } from 'ink';
 import { Text } from './text.js';
 import { useLayoutEffect, useRef, type ReactElement, type RefObject } from 'react';
@@ -10,7 +12,7 @@ import type { EditorState } from './chat-input.js';
 import { EmphText } from './emphasis-view.js';
 import { withGlyphForm } from './glyphs.js';
 import {
-  exitGuardLines,
+  exitGuardContent,
   homeFitsTerminal,
   homeIsEmpty,
   HOSTED_RUN_ENTER_ITEM,
@@ -160,7 +162,7 @@ export function ExitGuardCard(
   // are fitted to the rule's width, so no row runs past the rule's end (unit 8 fix wave, S-11).
   const width = Math.max(1, (props.columns ?? 80) - 2);
   const lines = withGlyphForm(!props.color, () =>
-    exitGuardLines(
+    exitGuardContent(
       props.phase,
       props.hostedRun,
       HOSTED_RUN_EXIT_BOUND_MS / 1000,
@@ -174,16 +176,20 @@ export function ExitGuardCard(
       <Text {...colorProps(props.color, 'yellow')} wrap="truncate-end">
         {rule}
       </Text>
-      {lines.map((line, row) => (
-        <EmphText
-          key={line}
-          {...(row === 0 ? colorProps(props.color, 'yellow') : dimProps(props.color))}
-          emphasis={row === 0 ? 'bold' : undefined}
-          wrap="truncate-end"
-        >
-          {line}
-        </EmphText>
-      ))}
+      {lines.map((line, row) =>
+        typeof line !== 'string' ? (
+          <DecisionLegend key={row} row={line} color={props.color} />
+        ) : (
+          <EmphText
+            key={line}
+            {...(row === 0 ? colorProps(props.color, 'yellow') : {})}
+            emphasis={row === 0 ? 'bold' : undefined}
+            wrap="truncate-end"
+          >
+            {clipLine(line, width)}
+          </EmphText>
+        ),
+      )}
     </Box>
   );
 }

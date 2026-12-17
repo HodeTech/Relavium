@@ -4,6 +4,7 @@
  * active, a glyph and a word with colour off, and never more than the 80×24 floor of
  * [ADR-0122](../../../../../docs/decisions/0122-the-home-is-the-interactive-product.md) §7.
  */
+import { withoutStyles } from './harness-util.js';
 import { render } from 'ink-testing-library';
 import { describe, expect, it } from 'vitest';
 
@@ -221,8 +222,8 @@ describe('the exit-guard card', () => {
       keyless: true,
     });
     expect(frame).toContain(`A workflow run is executing: ${RUN_ID}.`);
-    expect(frame).toContain('[Ctrl+Y] stop the run and leave');
-    expect(frame).toContain('Esc / [Ctrl+C] / [Ctrl+N] stay');
+    expect(withoutStyles(frame)).toContain('[Ctrl+Y] stop the run and leave');
+    expect(withoutStyles(frame)).toContain('Esc / [Ctrl+C] / [Ctrl+N] stay');
     expect(frame, 'no prompt hint behind the card').not.toContain('[Ctrl+C] exit (twice)');
     expect(frame, 'the notice waits behind the card').not.toContain('notice notice');
     expect(rowsOf(frame).length).toBeLessThanOrEqual(24);
@@ -251,7 +252,7 @@ describe('the exit-guard card', () => {
   it('is drawn in the below-minimum degrade too, where the Home cannot show anything else', () => {
     const frame = frameOf({ hostedRun: running(), exitGuard: 'confirm', cols: 60, rows: 20 });
     expect(frame).toContain('Terminal too small (60×20)');
-    expect(frame).toContain('[Ctrl+Y] stop the run and leave');
+    expect(withoutStyles(frame)).toContain('[Ctrl+Y] stop the run and leave');
   });
 
   it('is absent when it is not open', () => {

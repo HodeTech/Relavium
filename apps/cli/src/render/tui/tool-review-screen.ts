@@ -15,6 +15,7 @@ import { exitRow, sentenceRow } from './legend-row.js';
 import {
   cardKeyLegend,
   commandFactRows,
+  directoryFacts,
   endingsWarning,
   wrapWords,
   type CardKeyInput,
@@ -125,6 +126,7 @@ export function fullWarnings(input: FullWarningInput): readonly string[] {
       ? [...commandFactRows(input.commandFacts, usableColumns(input.columns), false, input.paths)]
       : [];
   if (input.kind === 'approval') {
+    warnings.push(...directoryFacts(input.document));
     if (input.pending.target) {
       // A target that hides a masked value is only "on screen" once that value is revealed too: say both keys.
       const targetField =

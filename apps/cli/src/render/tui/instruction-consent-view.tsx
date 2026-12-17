@@ -1,3 +1,4 @@
+import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import {
   useEffect,
@@ -18,7 +19,7 @@ import {
   reviewTerminalFits,
   TERMINAL_TOO_SMALL_TEXT,
 } from './measured-frame-acknowledgement.js';
-import { colorProps, dimProps } from './projection.js';
+import { colorProps } from './projection.js';
 import { sheetRule } from './sheet-frame.js';
 import { withGlyphForm } from './glyphs.js';
 import { Text } from './text.js';
@@ -168,10 +169,8 @@ export function InstructionConsentHost(
           {row}
         </Text>
       ))}
-      {projection.keys.map((row, index) => (
-        <Text key={`keys-${String(index)}`} {...dimProps(color)} wrap="truncate-end">
-          {row}
-        </Text>
+      {projection.keyRows.map((row, index) => (
+        <DecisionLegend key={index} row={row} color={color} />
       ))}
     </Box>
   );

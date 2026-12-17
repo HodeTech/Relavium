@@ -1,3 +1,4 @@
+import { exitRow } from './legend-row.js';
 /**
  * The Home's human-gate card
  * ([ADR-0139](../../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §3, §4): what a run parked at a human gate
@@ -61,7 +62,13 @@ import { blankHostGlyphs, glyph, toneOf, type StatusGlyphRole } from './glyphs.j
 import { formatUsdExact } from '../notation.js';
 import { deadlinePassed, expiryLabel } from './home-deadline.js';
 import { homeFitsTerminal, tooSmallMessage } from './home-floor.js';
-import { exitKey, inertLegendText, legend, waitMark, type LegendItem } from './legend.js';
+import {
+  exitKey,
+  inertLegendText,
+  type LegendRender,
+  waitMark,
+  type LegendItem,
+} from './legend.js';
 import type { NativePromptFlow } from './native-prompt-channel.js';
 import type { ApprovalGuard } from './tool-review-model.js';
 import { screenText } from './screen-text.js';
@@ -585,6 +592,7 @@ export type RunCardRole =
 export interface RunCardRow {
   readonly text: string;
   readonly role: RunCardRole;
+  readonly legend?: LegendRender;
 }
 
 export interface RunCardProjection {
@@ -820,25 +828,25 @@ function keysFor(
   fits: boolean,
   locked: boolean,
   width: number,
-): string {
+): LegendRender {
   switch (snapshot.phase) {
     case 'answering':
-      return legend([{ text: 'Answering…' }], exitKey.leave('leaves the view'));
+      return exitRow([{ text: 'Answering…' }], exitKey.leave('leaves the view'));
     case 'answered':
     case 'settled':
     case 'empty':
-      return legend([], exitKey.close());
+      return exitRow([], exitKey.close());
     case 'open': {
       const pending = exitKey.leave('leaves it pending');
       // Below the minimum the Home delivers no answer key and no cursor key (only its way out is live), so the line offers none.
-      if (!fits) return legend([], pending);
+      if (!fits) return exitRow([], pending);
       const items = answerItems(gate, locked);
       // `↑/↓ choose a gate` is the one item that gives way when the line does not fit (a `(wait)` makes it longer): the answers and the way
       // back are never the part a narrow line cuts (ADR-0145 §2, the fit rule unit 6 built).
       const choose: LegendItem[] =
         snapshot.gates.length > 1 ? [{ keys: '↑/↓', verb: 'choose a gate' }] : [];
-      const whole = legend([...choose, ...items], pending);
-      return displayWidth(whole) <= width ? whole : legend(items, pending);
+      const whole = exitRow([...choose, ...items], pending);
+      return displayWidth(whole.text) <= width ? whole : exitRow(items, pending);
     }
   }
 }
@@ -1065,9 +1073,11 @@ export function projectRunCard(
   const mark = glyph(appearance.role);
   const overdue = state === 'overdue';
   const width = Math.max(1, Math.floor(input.columns) - 2);
+  const keyRow = keysFor(snapshot, gate, fits, input.locked === true, width);
   const keys: RunCardRow = {
     role: 'keys',
-    text: clipLine(keysFor(snapshot, gate, fits, input.locked === true, width), width),
+    text: clipLine(keyRow.text, width),
+    ...(fits ? { legend: keyRow } : {}),
   };
   if (!fits) {
     return {

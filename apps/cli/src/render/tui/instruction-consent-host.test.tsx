@@ -1,3 +1,4 @@
+import { withoutStyles } from './harness-util.js';
 import { sanitizeModelBoundText } from '@relavium/shared';
 import { render } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -99,7 +100,7 @@ function mount(cols: number, rows: number, alternateScreen: boolean) {
     store,
     onError,
     onSubmit,
-    text: () => output.frames.join(''),
+    text: () => withoutStyles(output.frames.join('')),
     settle: () => new Promise<void>((resolve) => setTimeout(resolve, 1_650)),
     request: (questions: readonly InstructionQuestion[]) =>
       store.requestInstructionConsent(

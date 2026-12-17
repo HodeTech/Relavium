@@ -1,3 +1,4 @@
+import { useDecisionScroll } from './decision-scroll.js';
 import { createMeasuredFrameAcknowledgement } from './measured-frame-acknowledgement.js';
 import { ToolReviewHost } from './tool-review-view.js';
 import { QuestionCardHost } from './question-card-view.js';
@@ -1100,6 +1101,14 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     return true;
   };
 
+  const decisionScroll = useDecisionScroll({
+    store: state.session?.store,
+    overlays: liveOverlays,
+    measured: scrollGeomRef,
+    geometry: liveGeom,
+    scroll: scrollRef,
+    apply: applyScroll,
+  });
   const consumeMouseReport = (input: string): boolean => {
     if (props.alternateScreen !== true) return false;
     const read = mouseReaderRef.current.read(input);
@@ -1109,6 +1118,16 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const latest = controller.getSnapshot();
     if (wheelOverPopup(mouse)) return true;
     if (wheelToolDetails(mouse, latest)) return true;
+    if (
+      mouse?.kind === 'wheel' &&
+      latest.mode === 'chat' &&
+      latest.session?.store === state.session?.store &&
+      decisionScroll.wheel(mouse)
+    ) {
+      controller.disarmInterrupt();
+      cancelSelectionDrag();
+      return true;
+    }
     if (
       mouse !== undefined &&
       controller.getSnapshot().session?.store === state.session?.store &&
@@ -1279,6 +1298,15 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     }
     if (consumeMouseReport(input)) return;
     cancelSelectionDrag();
+    if (
+      props.alternateScreen === true &&
+      controller.getSnapshot().mode === 'chat' &&
+      chatStore === state.session?.store &&
+      decisionScroll.key(key)
+    ) {
+      controller.disarmInterrupt();
+      return;
+    }
     if (routeKeyThroughCards(controller, chatStore, input, key)) return;
     if (routeHomeInput(input, key)) return;
     if (altChat) {

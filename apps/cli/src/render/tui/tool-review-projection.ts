@@ -79,6 +79,7 @@ export interface ReviewCursor {
   readonly line: number;
   readonly offset: number;
 }
+export const MIN_REVIEW_COLUMNS = 32;
 export const REVIEW_START: ReviewCursor = Object.freeze({ line: 0, offset: 0 });
 const encoder = new TextEncoder();
 export const reviewBytes = (text: string): number => encoder.encode(text).byteLength;
@@ -667,7 +668,7 @@ export function projectReviewPage(
     shown: [],
     lineIndex: cursor.line,
     offset: cursor.offset,
-    valid: document.valid && columns >= 32 && rowLimit >= 1,
+    valid: document.valid && columns >= MIN_REVIEW_COLUMNS && rowLimit >= 1,
     work: 0,
   };
   // The skip set in force: the card leaves out every before copy; the deduplicated full view only the unmasked ones.

@@ -18,7 +18,7 @@ import { ChatApp } from './chat-ink.js';
 import { RootApp } from './home-app.js';
 import { createHomeController } from './home-controller.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND, INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
-import { bracketed } from './harness-util.js';
+import { bracketed, withoutStyles } from './harness-util.js';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -136,7 +136,7 @@ function fixture(
     store,
     errors,
     ready,
-    text: () => output.frames.join(''),
+    text: () => withoutStyles(output.frames.join('')),
     /** The most recent complete frame (control sequences stripped) that contains `needle`. */
     lastFrameWith: (needle: string): string | undefined =>
       output.frames

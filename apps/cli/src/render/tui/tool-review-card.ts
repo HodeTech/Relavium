@@ -93,9 +93,10 @@ export function sheetTranscriptRows(terminalRows: number): number {
 
 /** Every word the card's title can open with, so the room it takes is derived from the words, not assumed. */
 export const CARD_VERBS = [
-  'Create',
+  'Create file',
   'Edit',
-  'Overwrite',
+  'Replace file',
+  'Append',
   'Run',
   'Request',
   'Use',
@@ -109,7 +110,7 @@ export type CardVerb = (typeof CARD_VERBS)[number];
  */
 export const CARD_VERB_COLUMNS = Math.max(...CARD_VERBS.map((verb) => displayWidth(verb))) + 1;
 
-/** What the call does, in one word: the first thing the person needs to know. */
+/** What the call does, in the title: the first thing the person needs to know. */
 export function cardVerb(
   toolId: string,
   action: string,
@@ -117,8 +118,9 @@ export function cardVerb(
 ): CardVerb {
   const diff = preview?.diff;
   if (diff !== undefined) {
-    if (diff.before === null) return 'Create';
-    return toolId === 'edit_file' ? 'Edit' : 'Overwrite';
+    if (diff.before === null) return 'Create file';
+    if (preview?.append === true) return 'Append';
+    return toolId === 'edit_file' ? 'Edit' : 'Replace file';
   }
   switch (action) {
     case 'process':
@@ -296,6 +298,13 @@ export function wrapWords(text: string, width: number): readonly string[] {
   return rows;
 }
 
+export function directoryFacts(document: ReviewDocument | undefined): readonly string[] {
+  const folders = document?.preview.foldersToCreate;
+  return folders !== undefined && Number.isSafeInteger(folders) && folders > 0
+    ? [`Creates ${String(folders)} folder${folders === 1 ? '' : 's'}.`]
+    : [];
+}
+
 /**
  * The warning rows, each warning only when it applies and already wrapped to the card's width. A clean change
  * carries none: a zero is not displayed as a fact, and the full view always lists the counts (ADR-0129 §3).
@@ -313,6 +322,7 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
             input.paths,
           ),
         ];
+  warnings.push(...directoryFacts(document));
   const factRows = warnings.length;
   // The lock sentence is the instruction for getting Allow back, so it is only true until the person has
   // inspected: afterwards the key rows offer Allow, and a warning that still says "locked" would contradict them

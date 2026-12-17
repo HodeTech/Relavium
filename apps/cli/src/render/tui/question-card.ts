@@ -1,3 +1,4 @@
+import { exitRow } from './legend-row.js';
 /**
  * The `ask_user` card's PURE projection: state in, rows out
  * ([ADR-0132](../../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md) §2–§3). Ink-free, so the
@@ -25,6 +26,7 @@ import {
   exitKey,
   fitLegend,
   type LegendExit,
+  type LegendRender,
   type LegendItem,
   type OptionalItem,
   LEGEND_SEPARATOR,
@@ -61,6 +63,7 @@ export interface QuestionCardView {
   readonly body: readonly QuestionCardRow[];
   /** Always two rows: the answer keys, then the stop keys. */
   readonly keys: readonly [string, string];
+  readonly keyRows: readonly LegendRender[];
 }
 
 const RULE_LABEL = 'Question from the agent · not an approval';
@@ -288,22 +291,22 @@ function answerRow(
   essentials: readonly LegendItem[],
   optional: readonly OptionalItem[],
   width: number,
-): string {
+): LegendRender {
   const exitRoom = LEGEND_SEPARATOR.length + displayWidth(legend([], QUESTION_STOP));
   const kept = fitLegend(essentials, optional, QUESTION_STOP, width + exitRoom, displayWidth);
-  return head(legendItems(kept).text, width);
+  return legendItems(kept);
 }
 
 function keyRows(
   state: QuestionCardState,
   columns: number,
   guideNote: boolean,
-): readonly [string, string] {
+): readonly [LegendRender, LegendRender] {
   const width = columns - 2;
   const several = hasReview(state);
   const skip: LegendItem = { keys: 'Ctrl+S', verb: 'skip all' };
   const questions: LegendItem = { keys: '←/→', verb: 'questions' };
-  let first: string;
+  let first: LegendRender;
   if (isReview(state)) {
     first = answerRow([{ keys: 'Enter', verb: 'send answers' }, questions, skip], [], width);
   } else if (state.field !== undefined) {
@@ -336,7 +339,7 @@ function keyRows(
       width,
     );
   }
-  return [first, head(stopRow(state, guideNote, width), width)];
+  return [first, stopRow(state, guideNote, width)];
 }
 
 /**
@@ -344,12 +347,12 @@ function keyRows(
  * the note is the one thing that gives way, so in a narrow terminal it is the note that is dropped and the exit that stays whole (the old
  * order cut the exit and kept the note: `…Esc / [Ctrl…`). Written by {@link fitLegend}, the one fit-to-width rule.
  */
-function stopRow(state: QuestionCardState, guideNote: boolean, width: number): string {
+function stopRow(state: QuestionCardState, guideNote: boolean, width: number): LegendRender {
   const inField = state.field !== undefined && !isReview(state);
   const exit = inField ? FIELD_EXIT : QUESTION_STOP;
   const required = inField ? [FIELD_STOP_KEY] : [];
   const note: readonly OptionalItem[] = guideNote ? [{ item: GUIDE_NOTE, priority: 1 }] : [];
-  return legend(fitLegend(required, note, exit, width, displayWidth), exit);
+  return exitRow(fitLegend(required, note, exit, width, displayWidth), exit);
 }
 
 /** The Review tab's rows for answers: the body bound minus its title, and minus its closing hint when it has one (otherwise the row is theirs). */
@@ -463,9 +466,10 @@ export function projectQuestionCard(
 ): QuestionCardView {
   const width = Math.max(1, columns - 2);
   const gutterWidth = displayWidth(GUTTER);
-  const keys = keyRows(state, columns, options.guideNote === true);
+  const rows = keyRows(state, columns, options.guideNote === true);
+  const keys = [head(rows[0].text, width), head(rows[1].text, width)] as const;
   if (isReview(state))
-    return { rule: questionRule(columns), body: projectReview(state, width), keys };
+    return { rule: questionRule(columns), body: projectReview(state, width), keys, keyRows: rows };
   const question = currentQuestion(state);
   const entry = currentEntry(state);
   const body: QuestionCardRow[] = [
@@ -491,5 +495,5 @@ export function projectQuestionCard(
       tone: 'description',
     });
   }
-  return { rule: questionRule(columns), body, keys };
+  return { rule: questionRule(columns), body, keys, keyRows: rows };
 }

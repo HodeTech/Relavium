@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { commandsOf, placementOf } from '../../../commands/repl-commands.js';
 import { ALL_SURFACES } from './all-surfaces.js';
 import { NOT_COVERED_YET, PRODUCT_SURFACES } from './product-surfaces.js';
 import { knownFailuresOf } from './registry.js';
@@ -58,3 +59,79 @@ describe('the surface matrix is complete', () => {
     }
   });
 });
+
+// A popup placement is an entry point. A mounted state under it is a witness,
+// not a claim that the matrix exercises the whole flow or its dispatcher.
+const homeEntry = {
+  resume: 'resume-picker',
+  run: 'run-launch',
+  workflows: 'workflows-list',
+  agents: 'agents-list',
+  providers: 'native-provider-list',
+  models: 'settings-models',
+  mode: 'mode-flow',
+  permissions: 'permissions-popup',
+  pricing: 'pricing-card',
+  settings: 'settings-operator',
+  init: 'init-card',
+  import: 'import-card',
+  doctor: 'doctor-checks',
+  help: 'help',
+};
+const chatEntry = {
+  models: 'settings-models',
+  mode: 'settings-mode',
+  effort: 'settings-effort',
+  permissions: 'permissions-list',
+  settings: 'settings-operator',
+  context: 'report-context',
+  cost: 'report-cost',
+  details: 'details-list',
+  agent: 'report-agent',
+  workflows: 'report-workflows',
+  doctor: 'doctor-checks',
+  help: 'report-help',
+  export: 'export-confirm',
+};
+// MVP-12 unit 1e tracks these missing entry witnesses separately from the
+// non-command exceptions in PRODUCT_SURFACES. Shrink this list on registration.
+const sharedGaps = ['create', 'author', 'library', 'skills', 'notes', 'mcp'];
+const chatInstant = [
+  'thinking',
+  'remember',
+  'trim',
+  'compact',
+  'copy',
+  'copy-last',
+  'edit',
+  'scrollback',
+  'cancel',
+];
+
+it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+  'accounts for each / command on %s, including unmounted popups',
+  (surface) => {
+    const host = surface === 'home-chat' ? 'chat' : surface;
+    const witnesses = surface === 'home' ? homeEntry : chatEntry;
+    const gaps = [...sharedGaps];
+    const instant = ['clear', 'exit'];
+    if (surface !== 'home') {
+      instant.push(...chatInstant);
+      gaps.push('undo', 'activity');
+      if (surface === 'home-chat') gaps.push('resume');
+    }
+    const commands = commandsOf(surface);
+    const placed = (kind: string) =>
+      commands
+        .filter(({ name }) => placementOf(name, surface)?.surface === kind)
+        .map(({ name }) => name)
+        .sort();
+    expect(placed('instant')).toEqual(instant.sort());
+    expect(placed('popup')).toEqual([...Object.keys(witnesses), ...gaps].sort());
+    expect(commands.length).toBe(instant.length + gaps.length + Object.keys(witnesses).length);
+    const registered = new Set(ALL_SURFACES.map(({ id }) => id));
+    for (const [name, witness] of Object.entries(witnesses)) {
+      expect(registered.has(`${host}.${witness}`), name + ' → ' + witness).toBe(true);
+    }
+  },
+);

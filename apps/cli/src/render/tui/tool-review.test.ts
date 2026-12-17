@@ -967,15 +967,15 @@ describe('the target budget leaves room for the verb the card prints before it',
       rows.forEach((row, index) => {
         // The card strips the `target ` label and prints `<verb> <row>` first, `  <row>` after it.
         const drawn = row.slice('target '.length);
-        const title = index === 0 ? `Overwrite ${drawn}` : `  ${drawn}`;
+        const title = index === 0 ? `Replace file ${drawn}` : `  ${drawn}`;
         expect(displayWidth(title), `row ${index}`).toBeLessThanOrEqual(80 - 2);
       });
     },
   );
 
   it('marks the target shortened — and requires inspecting it — exactly when it no longer fits the title rows', () => {
-    // 80 columns: 78 drawable − 10 for `Overwrite ` − 7 for the `target ` label inside the projection, over two rows.
-    const fits = 2 * (80 - 2 - CARD_VERB_COLUMNS - 'target '.length);
+    // 80 columns: 78 drawable − 13 for `Replace file `, which replaces the internal label.
+    const fits = 2 * (80 - 2 - CARD_VERB_COLUMNS);
     const whole = toolReviewPage(stateFor('d'.repeat(fits)), 80, 24);
     expect(whole?.requiredTarget, 'a target that fits needs no extra inspection').toBeUndefined();
     const cut = toolReviewPage(stateFor('d'.repeat(fits + 1)), 80, 24);
@@ -3908,6 +3908,8 @@ describe('reviewRequiredTarget fails closed when the target cannot be drawn (ADR
     const state = stateFor(safe());
     // The target projection gets `columns - 2 - verb` columns and needs at least 32: 40 columns leaves too few.
     expect(toolReviewTarget(state, 40, 24)?.valid).toBe(false);
+    expect(toolReviewTarget(state, 46, 24)?.valid).toBe(false);
+    expect(toolReviewTarget(state, 47, 24)?.valid).toBe(true);
     expect(reviewRequiredTarget(state, 40, 24)).toEqual({
       field: 0,
       start: 0,

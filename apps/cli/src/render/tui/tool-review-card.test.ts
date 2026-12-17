@@ -99,8 +99,11 @@ describe('cardRowBudget (ADR-0129 §2)', () => {
 
 describe('cardVerb', () => {
   it('says what the call does in one word', () => {
-    expect(cardVerb('write_file', 'fs_write', preview({ before: null }))).toBe('Create');
-    expect(cardVerb('write_file', 'fs_write', preview({ before: 'old\n' }))).toBe('Overwrite');
+    expect(cardVerb('write_file', 'fs_write', { ...preview({ before: 'a' }), append: true })).toBe(
+      'Append',
+    );
+    expect(cardVerb('write_file', 'fs_write', preview({ before: null }))).toBe('Create file');
+    expect(cardVerb('write_file', 'fs_write', preview({ before: 'old\n' }))).toBe('Replace file');
     expect(cardVerb('edit_file', 'fs_write', preview({ before: 'old\n' }))).toBe('Edit');
     expect(cardVerb('run_command', 'process', undefined)).toBe('Run');
     expect(cardVerb('http_request', 'egress', undefined)).toBe('Request');
@@ -119,6 +122,9 @@ describe('cardStats', () => {
 
 describe('cardWarnings — only what applies (ADR-0129 §3)', () => {
   it('is empty for a clean change: a zero is not displayed as a fact', () => {
+    expect(
+      warn(createReviewDocument({ ...preview({ before: null }), foldersToCreate: 2 })),
+    ).toEqual(['Creates 2 folders.']);
     expect(warn(createReviewDocument(preview({})))).toEqual([]);
     expect(warn(createReviewDocument(preview({ before: 'a\n', beforeEndings: 'lf' })))).toEqual([]);
   });

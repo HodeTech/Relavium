@@ -92,6 +92,14 @@ const linesOf = (frame: string | undefined): string[] => (frame ?? '').split('\n
 const TITLE = 1;
 
 describe('at 80×24', () => {
+  it('captures the contrast of the actual decision keys separately from their wording', () => {
+    const keys = linesOf(rawView({ color: true }).lastFrame()).find((row) =>
+      withoutStyles(row).includes('[Ctrl+Y] Approve'),
+    );
+    expect(keys).toContain(`${ESC}[1m`);
+    expect(keys).not.toContain(`${ESC}[2m`);
+  });
+
   it('shows the title, the author`s message behind the gutter, the gate`s facts and the keys it accepts', () => {
     const { lastFrame } = view({
       snapshot: snapshot({ gates: [gate('a', { message: 'Ship build 42 to production?' })] }),

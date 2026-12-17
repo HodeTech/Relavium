@@ -17,6 +17,11 @@ D59 still blocks publication.
 
 ### Added
 
+- In full-screen chat, read earlier messages behind a pending approval,
+  question or checkpoint. Decision keys and their actions remain readable
+  while locked. A write with a missing folder can be corrected by a new
+  request to create it. Review shows how many folders would be created.
+
 - [PR #108](https://github.com/HodeTech/Relavium/pull/108) adds
   [manual signed setup updates](../../docs/reference/shared-core/signed-model-catalog.md#current-stable-scope).
   Generation 1/4 covers 138 deployments. Use a current development build and

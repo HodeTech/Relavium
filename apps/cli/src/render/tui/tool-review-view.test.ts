@@ -6,7 +6,7 @@ import { cardKeyLegend } from './tool-review-card.js';
 import { FULL_DENY_LEGEND } from './tool-review-screen.js';
 import { cardTitleRows, keyTone, reviewUnavailableText } from './tool-review-view.js';
 
-/** How a key legend's stretches are coloured, by the role its builder gave them: the answers stand out, the words stay dim. */
+/** How a key legend's stretches are coloured, by the role its builder gave them: the answers stand out, the words keep normal contrast. */
 describe('keyTone — a legend stretch, coloured by its role', () => {
   it('draws allow in green, deny in red, a stop in yellow and any other key in cyan, all bold', () => {
     expect(keyTone('ok', true)).toEqual({ color: 'green', bold: true });
@@ -15,8 +15,8 @@ describe('keyTone — a legend stretch, coloured by its role', () => {
     expect(keyTone('strong', true)).toEqual({ color: 'cyan', bold: true });
   });
 
-  it('dims the words, and draws no colour with colour off, where a key keeps its weight (ADR-0145 §5)', () => {
-    expect(keyTone('dim', true)).toEqual({ dimColor: true });
+  it('preserves the foreground for verbs, and draws no colour with colour off, where a key keeps its weight (ADR-0145 §5)', () => {
+    expect(keyTone('dim', true)).toEqual({});
     expect(keyTone('dim', false)).toEqual({});
     for (const role of ['ok', 'danger', 'warn', 'strong'] as const)
       expect(keyTone(role, false), role).toEqual({ bold: true });

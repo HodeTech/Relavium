@@ -18,6 +18,7 @@ import {
 } from './tool-review-card.js';
 import {
   CARD_CONTEXT_LINES,
+  MIN_REVIEW_COLUMNS,
   cardStartLine,
   projectReviewPage,
   REVIEW_START,
@@ -512,12 +513,17 @@ export function toolReviewTarget(
       0,
     ],
   };
+  // The title replaces the projection's literal "target " prefix with the
+  // operation. Check usable space before crediting a label that is never drawn.
+  const available = Math.max(0, columns - 2 - (rows === undefined ? 0 : CARD_VERB_COLUMNS));
+  const removed =
+    rows !== undefined && line.label === 'target' && available >= MIN_REVIEW_COLUMNS
+      ? 'target '.length
+      : 0;
   return projectReviewPage(
     target,
     REVIEW_START,
-    // The card's title row is `<verb> <target>`: project into what the longest verb leaves, so nothing the
-    // projection calls shown is cut by the row it is drawn in.
-    Math.max(0, columns - 2 - (rows === undefined ? 0 : CARD_VERB_COLUMNS)),
+    available + removed,
     // Full network inspection reserves the complete bounded ASCII title.
     rows === undefined ? 12 : Math.max(1, Math.min(2, rows - 16)),
     false,

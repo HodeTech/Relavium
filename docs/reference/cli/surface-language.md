@@ -89,11 +89,11 @@ Every hint line is built by [`legend.ts`](../../../apps/cli/src/render/tui/legen
 | Verb | A lower-case imperative that states the effect; no full stop. A key of an approval's answer row keeps the capitalised word of its family ([ADR-0145 §4](../../decisions/0145-the-cli-has-one-surface-language.md#4-approval-words)) | `[Ctrl+Y] Allow once` |
 | Count | In parentheses after the verb | `[Ctrl+C] exit (twice)` |
 | Separator | One, ` · `, on every row | `Enter apply · Esc close` |
-| Text | A status, a reason, a position or live text between the keys is a `LegendText`, dim | `Notice 1–17 of 60 · PgUp/PgDn read` |
-| A locked key | The whole item is dim and its verb is followed by `(wait)` in the same text. Set by a surface from its guard only (`waitMark`); nothing reads it back from a label | `[Ctrl+Y] Create them (wait)` |
+| Text | A status, a reason, a position or live text between the keys is a `LegendText`, at full intensity on decision cards | `Notice 1–17 of 60 · PgUp/PgDn read` |
+| A locked key | The verb is followed by `(wait)` in the same text. Decision cards keep it readable. Set by a surface from its guard only (`waitMark`); nothing reads it back from a label | `[Ctrl+Y] Create them (wait)` |
 | The key that leaves | **Last**, with its effect written. `exit` is a required argument of `legend(items, exit)`, built by one of four constructors | below |
 
-Keys are drawn in a role: `strong` by default, `ok` for an answer that allows, `danger` for one that denies or destroys, `warn` for a stop. Verbs, texts and separators are dim.
+Keys are drawn in a role: `strong` by default, `ok` for an answer that allows, `danger` for one that denies or destroys, `warn` for a stop. The shared decision legend uses full foreground for verbs, text, separators and wait marks. Other surfaces may dim them.
 
 ### 2.1 The required exit label, four classes
 
@@ -204,7 +204,7 @@ A sheet opens with **one rule**, built by `sheetRule(label, clock, width)` in [`
 | Repaint | One `unref`'d one-second timer owned by the sheet's host, drawn only when the quantised text changed | None: nothing repaints on a timer |
 | Width | The rule reserves `WAIT_CLOCK_COLUMNS` (26) for the widest form, so a tick never changes the rule's geometry | The same |
 
-Where a lockout holds a key, the card's legend draws it dim with `(wait)` (§2). The guards, their constants and the answer chords are [chat-session.md](chat-session.md#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27)'s.
+Where a lockout holds a key, the card's legend draws it at normal intensity with `(wait)` (§2). The guards, their constants and the answer chords are [chat-session.md](chat-session.md#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27)'s.
 
 ### 4.2 The popup
 

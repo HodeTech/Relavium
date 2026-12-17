@@ -62,12 +62,12 @@ import {
   legendRows,
   type LegendExit,
   type LegendItem,
-  type LegendRender,
 } from './legend.js';
-import { rowSegments } from './legend-row.js';
+import { DecisionLegend as KeyRow } from './decision-legend.js';
+export { keyTone } from './decision-legend.js';
 import { EmphText } from './emphasis-view.js';
-import { emphasisDescription, SELECTED_ROW, type EmphasisSet } from './emphasis.js';
-import { inkRows, sheetRule, type SheetRole } from './sheet-frame.js';
+import { SELECTED_ROW, type EmphasisSet } from './emphasis.js';
+import { inkRows, sheetRule } from './sheet-frame.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 import { colorProps, dimProps } from './projection.js';
 import {
@@ -778,37 +778,6 @@ function approvalRule(
   return sheetRule(command ? `${label} · no undo` : label, clock, Math.max(1, columns - 1)).text;
 }
 
-/** The colour of a key stretch by the role its builder gave it: allow green, deny red, a stop yellow, other keys cyan, the words dim; nothing with colour off. */
-function keyColour(role: SheetRole, color: boolean): Record<string, unknown> {
-  if (!color) return {};
-  switch (role) {
-    case 'ok':
-      return { color: 'green' };
-    case 'danger':
-      return { color: 'red' };
-    case 'warn':
-      return { color: 'yellow' };
-    case 'strong':
-      return { color: 'cyan' };
-    case 'dim':
-      return { dimColor: true };
-  }
-}
-
-/** The weight of a key stretch, with colour on and off alike: a key is bold, the words around it are not. */
-function keyEmphasis(role: SheetRole): EmphasisSet | undefined {
-  return role === 'dim' ? undefined : 'bold';
-}
-
-/**
- * A key legend's stretch as a description: its colour (none with colour off) and its weight, which is there with colour off too. The view
- * draws the colour as a prop and the weight with the one emphasis rule ({@link keyColour}, {@link keyEmphasis}); the description is what
- * a test and the legend golden read.
- */
-export function keyTone(role: SheetRole, color: boolean): Record<string, unknown> {
-  return { ...keyColour(role, color), ...emphasisDescription(keyEmphasis(role)) };
-}
-
 /**
  * Rows of text with a React key made of the text and the number of equal rows before it, so a key never depends on where a row
  * sits among the others. (`index` is handed back for the few rows whose look depends on their place, such as a title.)
@@ -824,32 +793,6 @@ function keyed<T>(
     seen.set(text, earlier + 1);
     return { key: `${earlier}:${text}`, item, index };
   });
-}
-
-function KeyRow({
-  row,
-  color,
-  question = false,
-}: Readonly<{ row: LegendRender; color: boolean; question?: boolean }>): ReactElement {
-  if (question)
-    return (
-      <EmphText wrap="truncate-end" emphasis="bold">
-        {row.text}
-      </EmphText>
-    );
-  return (
-    <Text wrap="truncate-end">
-      {keyed(rowSegments(row), (segment) => segment.text).map(({ key, item: segment }) => (
-        <EmphText
-          key={key}
-          {...keyColour(segment.role, color)}
-          emphasis={keyEmphasis(segment.role)}
-        >
-          {segment.text}
-        </EmphText>
-      ))}
-    </Text>
-  );
 }
 
 /** Strip a framing label (`target `, `tool `) from a projected row: it is generated text, never source. */
