@@ -229,6 +229,12 @@ the corresponding journeys.
   without substitution and an existing compatible chat grant. Request
   a reviewer from a fixed workflow and a disposed worker after a model
   switch. Show unavailable context without a send or automatic replacement.
+- Q27 also settles a task-scoped child with its parent busy. Exercise
+  an authorized delayed return, a nested return through each parent
+  and a mixed batch with one withdrawn report. Race withdrawal against
+  dispatch, expire the return window and inject an uncertain send.
+  Assert at most one permitted delivery turn per version, no renewed
+  worker authority and a visible disposition for withheld work.
 - Q28 attempts a conflicting legacy launch after selecting Continue
   and a conflicting reuse after selecting Start independently. Require
   zero unintended sends. Inject a previous finding into a clarification,
@@ -236,10 +242,22 @@ the corresponding journeys.
   mark independence lost. Race an answer to question one against a
   newer question and a delayed read against a different result.
 - Q28 also tests two large reports with an omitted middle entry in a
-  larger page and a separate line-limit case. A clipped result remains
-  unconsumed. Cover unread report 1 with a replacement, a distinct job,
-  failure and stop before report 2. Repeat on a nested worker. Compare
-  pending delivery, inspected history and actual parent input.
+  larger page. Cross the encoded byte limit using compact JSON. Separately
+  exceed the pager's decoded line limit with escaped newlines below the
+  byte limit. Confirm the physical line count seen by the registry.
+  A clipped result remains unconsumed. Cover unread report 1 with a
+  replacement, a distinct job, failure and stop before report 2. Repeat
+  on a nested worker. Compare pending delivery, inspected history and
+  actual parent input.
+- Q29 delivers restricted reports and questions automatically without
+  a 4D attachment. Use different markers for each frame, a nested
+  quotation, a summary and real user text mimicking a notice. Verify
+  actual recipient input at first delivery, after expiry on an unrelated
+  turn, during compaction, on model change and after resume. Repeat
+  the Q25 export checks for prompts, metadata, inherited grants and
+  3J controls. No unauthorized marker, empty synthetic step or lost
+  user instruction. Corrupt attribution and test older readers. Require
+  safe omission or refusal. Keep a still-authorized replay control.
 
 **Integrated later-turn journey.** Run Q26–29 in hosted and standalone
 chat through the actual root tool offers. Seed independent markers for

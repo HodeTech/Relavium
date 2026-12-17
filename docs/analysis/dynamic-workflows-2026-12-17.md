@@ -483,7 +483,10 @@ private reasoning memory or uninterrupted provider-side session.
    bounds the result later. Reading many large reports can mark results
    consumed before a middle item is clipped. The [default result budget](../../packages/core/src/tools/types.ts)
    is 50 KiB and 2,000 lines. Two 32,000-character results can exceed it.
-   Host enumeration alone does not prove model receipt.
+   Host enumeration alone does not prove model receipt. The
+   [encoder](../../packages/core/src/tools/bounding.ts) escapes line
+   breaks inside compact JSON. A report with thousands of lines can
+   occupy one encoded line. Test the byte and decoded line limits apart.
    The [built-in descriptions](../../packages/core/src/tools/builtins.ts)
    emphasize “live” workers. They do not explain completed-worker reuse
    well. A model status read can consume pending delivery. Activity
@@ -504,6 +507,24 @@ private reasoning memory or uninterrupted provider-side session.
    can display bounded results or omissions. The root may also have
    received a framed report. Neither constitutes a callable child.
    Saving a specialist saves a reviewed definition, never this conversation.
+
+**Where a copy can survive.** The [chat host](../../apps/cli/src/commands/chat.ts)
+formats a worker result or question as data and batches frames at the
+next safe boundary. The operator sees a notice. Parent history can
+contain a user-role message with the worker name, identifier, assignment
+and answer or question. The child may have finished long before that
+delivery if the parent was busy. Even without a manual attachment,
+there can be evidence in the parent after the child disappears.
+
+The [session exporter](../../packages/core/src/export/serializer.ts)
+builds an executable prompt from user text and also keeps ordinary text
+in transcript metadata. Excluding a delegation tool from grants does
+not remove an already embedded report. This is a code path to test,
+not a claim that the incident produced an exported file. New permissions
+need an explicit [end to the original return path](../roadmap/phases/mvp-12/worker-choice.md#return-a-settled-result)
+and [origin checks on later use](../roadmap/phases/mvp-12/recovery.md#preserve-the-origin-of-automatic-worker-messages).
+For example, a parent allowed to receive a review once should not
+silently forward it to a different provider after a model switch.
 
 | Child state | Current response to follow-up |
 |---|---|
@@ -740,7 +761,13 @@ return control to the root between decisions, expose current eligible
 models and give each branch a verifiable outcome. Keep ordinary saved
 workflows predictable. For exploratory work let the scout determine the
 next tasks, preserve accepted work, repair only a proven gap and let the
-person decide whether incomplete coverage is acceptable. The
+person decide whether incomplete coverage is acceptable.
+
+Completing a task should release execution capacity. Keep the eligible
+conversation available separately so a later instruction can go back to
+the reviewer who investigated the issue. Tell the user what that agent
+can still see. For an independent review start with clean evidence. If
+only a report survives, offer inspection or a deliberate handoff. The
 [delivery plan](../roadmap/phases/mvp-12/dynamic-workflows.md) owns the
 work and the [integration checks](../roadmap/phases/mvp-12/verification.md#repeatable-integration-journeys)
 own the evidence.

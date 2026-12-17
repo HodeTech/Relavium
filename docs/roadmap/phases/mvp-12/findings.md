@@ -48,6 +48,16 @@ require proof of operator origin before a first adaptive launch and
 for reviewed reports and session-only tools. Both are implementation
 requirements. The review did not authorize runtime activation.
 
+Two reviewers of the continuity plan at `49d2d4598` identified missing
+checks for context loss, task ownership, independent guidance, turn
+limits, stale controls and unread reports. A second pair reviewed the
+cumulative changes through `f4fae866d`. The plan now separates [delayed
+return](worker-choice.md#return-a-settled-result) from later disclosure,
+tracks [automatic messages](recovery.md#preserve-the-origin-of-automatic-worker-messages)
+through history and export, and tests decoded report lines separately
+from encoded bytes. [Q26–29](verification.md#repeatable-integration-journeys)
+remain open for implementation and verification.
+
 ## Readiness review · 2026-12-16
 
 Compared the December 14 plan with `development` at `27e098343`, the

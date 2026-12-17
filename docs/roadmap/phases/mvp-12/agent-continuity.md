@@ -94,10 +94,11 @@ parent under [delegation rules](delegation.md). Operator inspection
 never confers transitive control.
 
 Treat retention, disclosure to the root and dispatch as three separate
-decisions. When a task-scoped grant expires, keep only state permitted
-by retention policy. Offer safe operator-only lookup. Suppress restricted
-metadata and activity counts from the root until the user permits
-disclosure again. Request new grouped consent for prior context and a
+decisions. A reviewed [return to a busy parent](worker-choice.md#return-a-settled-result)
+can outlast dispatch for one exact report. When that scope expires,
+keep only state permitted by retention policy. Offer safe operator-only
+lookup. Suppress restricted metadata and activity counts from the root
+until the user permits disclosure again. Request new grouped consent for prior context and a
 new task when required. A still-valid chat grant can cover the approved
 flow. Refusal leaves prior evidence untouched and cannot authorize
 substitution. Revocation of retention itself disposes the affected state.
@@ -115,8 +116,9 @@ substitution. Revocation of retention itself disposes the affected state.
   Introduce non-consuming lookup separate from the current result-reading
   semantics of `delegation_status`. Preserve old callers. Discovery
   cannot suppress automatic delivery, change focus, queue work or cause
-  a model request. Only explicit exact-result consumption can affect
-  pending delivery. A prior read never consumes a later result.
+  a model request. A read can acknowledge only the exact, intact
+  report it returns. Supersession and cancellation remain separate.
+  A prior read never consumes a later result.
 - Use current host state after compaction or when the root loses an ID.
   Match by identity and evidence. Disambiguate same-named workers using
   purpose, last job and origin. Never guess an account or select by
@@ -140,7 +142,8 @@ and return a bounded refresh path. Legacy syntax remains valid when
 the host can prove the match.
 
 Apply the [tool output bounds](../../../../packages/core/src/tools/registry.ts)
-before acknowledging delivery. Page by both encoded bytes and lines.
+before acknowledging delivery. Limit decoded report lines separately
+from the bytes and physical lines of the encoded response.
 A response carrying a preview or missing an entry never consumes that
 report. Commit consumption only for exact result versions included
 intact in the bounded tool response under the turn lock. Do not infer
@@ -282,8 +285,9 @@ Confirmed, usable unpriced work follows the normal uncapped rules.
 - Apply recipient restrictions to the full old and new context, summaries,
   tool continuations, questions, compaction and outputs. Do not send old
   history to another receiver on fallback. A transferred summary needs a
-  verified permitted source and destination. For evidence crossing into
-  a new user message use [4D](recovery.md#workflow-handoff). An explicit
+  verified permitted source and destination. Protect [automatic frames](recovery.md#preserve-the-origin-of-automatic-worker-messages)
+  even after they enter parent history. For evidence crossing into a
+  new user message use [4D](recovery.md#workflow-handoff). An explicit
   independent check never carries that handoff.
 - Release the active slot and stop the execution clock at settlement.
   Keep a separate bounded idle set by count and bytes, shared across

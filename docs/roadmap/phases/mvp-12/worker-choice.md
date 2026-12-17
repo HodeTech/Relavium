@@ -115,10 +115,31 @@ request. Do not repeatedly reopen a declined card in the same turn.
 An idle user may narrow effort or restore inheritance. While busy,
 provide inspect, withdraw and stop through the active decision or
 Activity. Fence new calls on withdrawal even if Settings is unavailable.
-Explain already sent data and costs. Expire on completion for task scope,
-and on reset, replacement, exit, resume, project or root change for both.
-A changed credential, route, grant or catalog requires recomputation.
+Explain already sent data and costs. End task dispatch at settlement.
+End both scopes on reset, replacement, exit, resume, project or root
+change. A changed credential, route, grant or catalog requires recomputation.
 Never export references, recipient permissions or account bindings.
+
+### Return a settled result
+
+Show the return path and its expiry in the grouped decision. A busy
+parent can receive a result after its child has released the live slot.
+For task scope reserve only the reviewed return of that exact result
+version to the bound immediate parent for the original purpose. Validate
+each nested hop separately, including any derived report. The right covers
+one bounded delivery turn under the existing mode and spending rules.
+It cannot start work, change recipients, renew a task or disclose the
+roster. Questions require an active assignment.
+
+Recheck each frame inside the parent turn lock and before every send.
+End the reservation on explicit consumption, supersession, stop,
+withdrawal, owner loss, the displayed return deadline or the delivery
+outcome, whichever comes first. Bound the wait by count, bytes and time
+even while the parent is busy. Use the original deadline where stricter.
+An uncertain attempt stays uncertain. Never auto-retry it. Hold expired
+or ineligible results for permitted local inspection. Require fresh
+authority for any later disclosure outside a valid chat grant. Show
+the disposition without exposing a withheld report to the parent model.
 
 ## 3H.3 · Select, explain and revalidate
 

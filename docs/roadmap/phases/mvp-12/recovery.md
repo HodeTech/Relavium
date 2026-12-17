@@ -169,8 +169,30 @@ fresh inputs, settled delivery and permitted return path. Require the
 same review, total size bound, Ask ceiling, Plan preservation and explicit
 send. Only the submitted frame enters normal chat history. Refuse partial,
 pending, uncertain, stale, evicted, nested-only and journal-only results.
-A task grant ends with the task. Recheck current disclosure rights and
-obtain any required fresh permission. Reuse grants no execution rights.
+The [reviewed return path](worker-choice.md#return-a-settled-result)
+cannot authorize later attachment. Recheck current disclosure rights
+and obtain any required fresh permission. Reuse grants no execution rights.
+
+### Preserve the origin of automatic worker messages
+
+Apply the same separation to automatic reports and questions, even if
+the operator never attaches anything. Before batching, keep host-owned
+origin, assignment, report or question version, intended recipient and
+use restrictions per frame. A display label or user-role string cannot
+prove origin. Persist only permitted history and its restrictions, never
+a grant, live target or new child transcript. Keep the current operator
+notice distinct from both message content and authority.
+
+Recheck before projecting any part to a model, including on an unrelated
+later turn, compaction, fallback, model switch and resume. A permitted
+first delivery cannot authorize replay. Track restrictions on quotations,
+answers and summaries. When sources cannot be separated, apply their
+combined restrictions to the whole affected item. Omit ineligible data
+and show the operator a gap. If safe continuation needs that data,
+hold the request for a decision. Missing or damaged origin cannot become
+a less restricted user message. Keep ordinary typed text that merely
+resembles a worker notice. Test migration with old readers and writers
+before admitting restricted work.
 
 ### Protect attachments during ordinary session export
 
@@ -183,13 +205,16 @@ reader and writer transition before enabling persistence. If a restriction
 cannot survive retention, refuse that attachment and preserve the draft.
 
 In the [session serializer](../../../../packages/core/src/export/serializer.ts)
-exclude the direct excerpt from both executable prompts and embedded
-transcript metadata. Preserve the person's own instructions when
-separable. Refuse the affected export with a safe reason when attribution
+exclude direct excerpts and automatic frames from both executable
+prompts and embedded transcript metadata. Skip a synthetic delivery
+turn entirely as an executable step. Do not create an empty agent call
+or carry its text to a later prompt. Preserve the person's own instructions
+when separable. Refuse the affected export with a safe reason when attribution
 is ambiguous. Check inherited agent grants, empty tool lists and turns
-without tool calls. Classify `list_workflows` and every chat-only 3H and
-3I control as session-only. No imported agent or node may inherit those
-powers. Never place a choice token or live handle in exported history.
+without tool calls. Classify `list_workflows` and every chat-only 3H,
+3I and 3J lookup or control as session-only. No imported agent or node
+may inherit those powers. Never place a choice token or live handle in
+exported history.
 
 As with [recorded questions](../../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md#5-an-export-carries-none-of-it),
 ordinary replies and summaries can restate evidence. Explain that risk
