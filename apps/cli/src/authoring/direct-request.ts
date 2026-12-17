@@ -111,8 +111,14 @@ const NESTED_DIRECTIVE =
 const OTHER_TARGET =
   /\b(?:program|script|binary|command|executable|app|application|installer|tool)\b/iu;
 
-function coordinatedRun(action: string): boolean {
-  if (/:|\bhow\b/iu.test(action)) return false;
+function coordinatedRun(clause: string): boolean {
+  if (/:|\bhow\b/iu.test(clause)) return false;
+  // Exclude a declared name such as "Will" only in the syntax probe.
+  // A subsequent modal still introduces a dependent clause.
+  const action = clause.replace(
+    /\b(named|called)[ \t]+(?:can|could|should|must|will|would)\b/giu,
+    '$1 …',
+  );
   const dependent = DEPENDENT.test(action.replace(/^(?:can|could|would|will)\s+you\s+/iu, ''));
   const nested = dependent || /\b(?:that|which|to)\b/iu.test(action);
   const wrap = action.lastIndexOf('\n');
