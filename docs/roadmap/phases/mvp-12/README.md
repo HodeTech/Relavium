@@ -1,8 +1,8 @@
 # MVP-12 · Implementation guide
 
-> Planned · Reviewed 2026-12-16 · [Phase and decisions](../mvp-12.md) · [Current order](../../current.md#next-work--the-cli-mvp) · [Phase 2.6](../phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04)
+> Planned · Reviewed 2026-12-16 · Scope extended 2026-12-17 · [Phase and decisions](../mvp-12.md) · [Current order](../../current.md#next-work--the-cli-mvp) · [Phase 2.6](../phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04)
 
-Check [readiness and the three proposed decisions](../mvp-12.md#readiness-on-2026-12-16) first. Use the [finding register](findings.md) for the reason behind a change. Follow the [delivery order](../mvp-12.md#delivery-order) for dependencies. For each slice reproduce the issue, change the owning behaviour, test it in context and attach a result to the [evidence record](verification.md). The files below are implementation plans. The [CLI reference](../../../reference/cli/README.md) describes what can be used today.
+Check [readiness and the proposed decisions](../mvp-12.md#readiness-on-2026-12-16) first. Use the [finding register](findings.md) for the reason behind a change. Follow the [delivery order](../mvp-12.md#delivery-order) for dependencies. For each slice reproduce the issue, change the owning behaviour, test it in context and attach a result to the [evidence record](verification.md). The files below are implementation plans. The [CLI reference](../../../reference/cli/README.md) describes what can be used today.
 
 | Unit | Start here | First proof |
 |---|---|---|
@@ -11,7 +11,9 @@ Check [readiness and the three proposed decisions](../mvp-12.md#readiness-on-202
 | 2 | [Chat](transcript.md) | Keep a draft after an accidental interrupt and distinguish an error from a success. |
 | 3 | [Delegation and Activity](delegation.md) | Open one compact group and find the actual assignment of a grandchild. |
 | 3G | [Command preference](tool-choice.md) | Use an eligible direct command once and respect a declined action. |
-| 3H | [Worker choice](worker-choice.md) | Verify inherited settings first, then match an approved alternative to the actual request. |
+| 3H | [Live model choice](worker-choice.md) | Compare eligible capabilities for an agent node and a specialist, then verify the recipient and effort actually used. |
+| 3I | [Dynamic workflows](dynamic-workflows.md) · [Analysis](../../../analysis/dynamic-workflows-2026-12-17.md) | Change the scout output, see a different team, steer work in flight and repair one gap. |
+| 3J | [Agent continuity](agent-continuity.md) | Revisit the same agent after several turns, compare a fresh independent review and verify retained context boundaries. |
 | 4 | [File failure and continuity](recovery.md) | Check the intended destination, retained work and actual recipient before continuing. |
 | 5 | [Home and discovery](entry-and-discovery.md) | Run a local workflow before setup and find a saved run. |
 | 5.4 and 10.5 | [Chat history](chat-history.md) | Reach chat seven with Down. Remove two eligible chats and restore one without affecting a run. |
@@ -21,6 +23,10 @@ Check [readiness and the three proposed decisions](../mvp-12.md#readiness-on-202
 | 9 | [Shell and scripting](scripting.md) | Read the run outcome and preserve machine output. |
 | 10 | [Settings inventory and terminology](management.md) | Match an editor's promise to the effective model, mode and charge. |
 | 10.4 | [Usage and budgets](usage-and-budgets.md) | Explain recorded tokens, estimated charges and the actual stop condition. |
-| 11 | [Integrated acceptance](verification.md) | Replay all three journeys, record failures and verify rollback. |
+| 10.6 | [Diagnose mode](diagnose-mode.md) · [Analysis and Settings designs](../../../analysis/diagnose-mode-2026-12-16.md) | Record a controlled failure, stop across commands and preview the exact local support copy. |
+| 10.7a | [Local and editable names](chat-titles.md#107a--local-and-editable-names) | Rename in chat or Resume, find the saved name and preserve the export target. |
+| 10.7b | [Optional model titles](chat-titles.md#107b--optional-model-titles) | Enable one automatic request for a new chat. Confirm a fresh suggestion separately. Verify privacy, priority and cost. |
+| 10.6d and 11 | [User manuals and website Docs](manuals.md) | Update English and Turkish guides and regenerate Docs after Diagnose mode. Check every unit again on the final build. |
+| 11 | [Integrated acceptance](verification.md) | Replay all five journeys, record failures and verify rollback. |
 
 The first implementation pass protects decisions and unsent work. The second brings the worker, recovery and first-use journeys together. The third finishes access, management and shell parity after the corresponding service and model handovers. Each pass uses the same fixtures and keeps the [existing review rules](../../current.md#next-work--the-cli-mvp).

@@ -1,5 +1,6 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   ADMISSION_CEILINGS,
@@ -14,6 +15,7 @@ import type { AgentSessionRecord, SessionMessage } from '@relavium/shared';
 
 import { confineToProjectConfig, isWindowsDeviceName } from '../authoring/authoring.js';
 import { CliError } from '../process/errors.js';
+import { canonicalProjectPath } from '../config/paths.js';
 import { assertProjectArtifactPath, resolveProjectDirectory } from '../config/project-directory.js';
 import {
   mkdirForStorage,
@@ -132,33 +134,50 @@ const WORKFLOW_ID_GRAMMAR = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
  * `relavium run <id>` finds it — never a UUID-named file in the working directory.
  *
  * It never overwrites another workflow. The id is the first of `<slug>`, `<slug>-2`, … that no catalog entry or
- * file stem already holds ({@link takenWorkflowIds}), and the file is created with `wx`, so a file that appears
- * in between is skipped too. The chosen id is written INTO the file as `workflow.id`, keeping the file name and
- * the id one thing.
+ * file stem already holds ({@link takenWorkflowIds}). A flushed temporary file is published by exclusive hard link.
+ * The chosen id is written into the file as `workflow.id`.
  *
  * The one overwrite is this session's OWN earlier export, recognized from the file itself rather than from
  * memory: a candidate file whose `metadata.relaviumExport` names this session ({@link ownExport}). So a second
  * `/export` updates the scaffold in place across a `/models` reseat, a `chat-resume` or a Home reopen, and a file
  * that merely sits at an old export's path — the scaffold renamed away and another workflow put there — is never
  * mistaken for it. The rewrite is atomic, and it replaces only the file it recognized: one changed or replaced
- * after the check is left alone, and the export moves on through the same names, rewriting another of this
- * session's own exports there or else taking the next free id.
+ * after the check is left alone. The plain path can try other candidates. A reviewed export is bound to
+ * the exact target shown in the popup and requires a new preview on change.
  *
  * The write is PINNED to the directory the confinement computed: every file operation names the canonical
  * `workflows` directory (`confineToProjectConfig`), not the project's spelling of it, and a guard refuses the write once that
  * directory stops resolving to itself (a link put in its place after the catalog scan). The pin narrows a swap of the directory's
- * name and, on the rewrite, reports what got through (the file may have gone to another directory); it does not close it, as a true
+ * name and, after placement, reports what got through (the file may have gone to another directory); it does not close it, as a true
  * pin needs `openat` and `renameat`, which Node lacks (see `forced-write.ts`). The path the result and the labels name stays the
  * project's own spelling.
  */
-export function exportSessionToProject(opts: ExportToProjectOptions): ExportResult {
-  const { dir, realDir, scaffold, loaded, candidates, taken, base } = planProjectExport(opts);
-  // The guard that holds the writes to the canonical directory.
-  const guard = pinnedDirectoryGuard(realDir);
+export function exportSessionToProject(
+  opts: ExportToProjectOptions,
+  shown?: ExportView,
+): ExportResult {
+  const plan = planProjectExport(opts);
+  const { dir, realDir, scaffold, loaded, taken, base } = plan;
+  // A typed, immediate export can try the next free id. An answered popup
+  // can write only the reviewed id and only with the reviewed disposition.
+  const ticket = shown === undefined ? undefined : reviewedWrites.get(shown);
+  if (shown !== undefined) {
+    reviewedWrites.delete(shown);
+    if (!ticket || !isDeepStrictEqual(ticket, reviewWrite(plan, opts.sessionId)))
+      throw changedExport();
+  }
+  const candidates = ticket ? [ticket.workflowId] : plan.candidates;
+  const pinned = pinnedDirectoryGuard(realDir);
+  const guard = () => {
+    pinned();
+    if (ticket) checkDirectories(ticket, plan);
+  };
+  guard();
   for (const id of candidates) {
     const path = join(dir, `${id}.relavium.yaml`);
     const real = join(realDir, `${id}.relavium.yaml`);
     const own = ownExport(real, opts.sessionId);
+    if (ticket && !isDeepStrictEqual(ticket.identity, own?.identity)) throw changedExport();
     if (own === undefined) continue;
     const definition = withWorkflowId(scaffold, id);
     assertProjectArtifactPath(path, opts.homeDir);
@@ -170,11 +189,15 @@ export function exportSessionToProject(opts: ExportToProjectOptions): ExportResu
     } catch (err) {
       // Changed since it was recognized: no longer known to be ours, so it stays and the export moves on. Its id
       // is in `taken`, so the next loop never writes there either.
-      if (err instanceof StorageTargetChangedError) continue;
+      if (err instanceof StorageTargetChangedError) {
+        if (ticket) throw changedExport();
+        continue;
+      }
       throw storageBoundaryError(err);
     }
     return exportResult(path, definition, loaded);
   }
+  if (ticket?.identity) throw changedExport();
   for (const id of candidates) {
     if (taken.has(id) || isWindowsDeviceName(id)) continue;
     const path = join(dir, `${id}.relavium.yaml`);
@@ -186,6 +209,7 @@ export function exportSessionToProject(opts: ExportToProjectOptions): ExportResu
       return exportResult(path, definition, loaded);
     }
   }
+  if (ticket) throw changedExport();
   throw noFreeWorkflowId(base);
 }
 
@@ -236,17 +260,15 @@ function planProjectExport(opts: ExportToProjectOptions): ProjectExportPlan {
   if (!WORKFLOW_ID_GRAMMAR.test(base)) {
     throw new CliError('cli_internal', 'the export produced an unusable workflow id');
   }
-  // The catalog scan comes first: it also refuses a workflows directory that resolves outside the project, which
-  // the own-export rewrite must not write into either.
-  const taken =
-    opts.projectConfigDir === undefined
-      ? new Set<string>()
-      : takenWorkflowIds(opts.projectConfigDir, opts.cwd, opts.homeDir);
   // The canonical directory the writes go through.
   const realDir = dirname(
     confineToProjectConfig(root, join(dir, `${base}.relavium.yaml`), relative(opts.cwd, dir))
       .writeTarget,
   );
+  const taken =
+    opts.projectConfigDir === undefined
+      ? new Set<string>()
+      : takenWorkflowIds(opts.projectConfigDir, opts.cwd, opts.homeDir);
   return { root, dir, realDir, scaffold, loaded, base, candidates, taken };
 }
 
@@ -265,7 +287,7 @@ function projectRelativeOf(root: string, path: string): string {
   return relative(dirname(root), path).split(sep).join('/');
 }
 
-/** Whether something already sits at `path` (a file, a link, a directory): the write's `wx` would refuse it and move on to the next id. */
+/** Whether something already sits at `path` (a file, a link, a directory): exclusive publication would refuse it and move on to the next id. */
 function occupied(path: string): boolean {
   try {
     lstatSync(path);
@@ -284,19 +306,73 @@ function occupied(path: string): boolean {
  * unknown session, no free id). A preview is evidence of the disk at the moment it was taken, so a caller that writes later asks again.
  */
 export function prepareSessionExport(opts: ExportToProjectOptions): SessionExportPreview {
-  const { root, dir, realDir, candidates, taken, base } = planProjectExport(opts);
-  const preview = (id: string, overwrites: boolean): SessionExportPreview => ({
-    target: projectRelativeOf(root, join(dir, `${id}.relavium.yaml`)),
-    workflowId: id,
-    overwrites,
-  });
-  for (const id of candidates) {
-    if (ownExport(join(realDir, `${id}.relavium.yaml`), opts.sessionId) !== undefined)
-      return preview(id, true);
+  const plan = planProjectExport(opts);
+  const ticket = reviewWrite(plan, opts.sessionId);
+  const { workflowId, identity } = ticket;
+  const shown = {
+    target: projectRelativeOf(plan.root, join(plan.dir, `${workflowId}.relavium.yaml`)),
+    workflowId,
+    overwrites: identity !== undefined,
+  };
+  reviewedWrites.set(shown, ticket);
+  return shown;
+}
+
+type ExportView = Pick<SessionExportPreview, 'target' | 'overwrites'>;
+
+// Keep paths, inode numbers and the file digest private. The popup hands the
+// exact view it displayed back at commit. A copied view carries no authority.
+const reviewedWrites = new WeakMap<ExportView, ReturnType<typeof reviewWrite>>();
+
+function changedExport(): CliError {
+  return new CliError(
+    'invalid_invocation',
+    'The export destination changed. Run /export again to review it.',
+  );
+}
+
+function directoryStamp(path: string) {
+  const real = canonicalProjectPath(path);
+  if (real === undefined) throw changedExport();
+  try {
+    const stat = statSync(real, { bigint: true, throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) throw changedExport();
+    return { real, dev: stat?.dev, ino: stat?.ino };
+  } catch {
+    throw changedExport();
   }
-  for (const id of candidates) {
-    if (taken.has(id) || isWindowsDeviceName(id)) continue;
-    if (!occupied(join(realDir, `${id}.relavium.yaml`))) return preview(id, false);
+}
+
+function stampDirectories(plan: ProjectExportPlan) {
+  const paths = [dirname(plan.root), plan.root, plan.dir].map(directoryStamp);
+  if (paths[2]?.real !== plan.realDir) throw changedExport();
+  return paths;
+}
+
+function checkDirectories(ticket: ReturnType<typeof reviewWrite>, plan: ProjectExportPlan): void {
+  const now = stampDirectories(plan);
+  // The write itself may create a missing marker or workflows directory.
+  if (
+    ticket.directories.some(
+      (stamp, index) =>
+        stamp.real !== now[index]?.real ||
+        (stamp.ino !== undefined && !isDeepStrictEqual(stamp, now[index])),
+    )
+  )
+    throw changedExport();
+}
+
+function reviewWrite(plan: ProjectExportPlan, sessionId: string) {
+  const { realDir, candidates, taken, base } = plan;
+  const directories = stampDirectories(plan);
+  for (const workflowId of candidates) {
+    const own = ownExport(join(realDir, `${workflowId}.relavium.yaml`), sessionId);
+    if (own) return { workflowId, sessionId, directories, identity: own.identity };
+  }
+  for (const workflowId of candidates) {
+    if (taken.has(workflowId) || isWindowsDeviceName(workflowId)) continue;
+    if (!occupied(join(realDir, `${workflowId}.relavium.yaml`)))
+      return { workflowId, sessionId, directories, identity: undefined };
   }
   throw noFreeWorkflowId(base);
 }
@@ -444,8 +520,10 @@ function writeScaffold(
     throw storageBoundaryError(err);
   }
   try {
-    // Atomic create: `wx` fails with EEXIST if the target already exists — no TOCTOU window between a
-    // separate existence check and the write. Under `force` the target is looked at without being followed and a plain file is replaced
+    // Avoid staging private content for a known conflict. The hard link
+    // still refuses a target that appears after this early check.
+    if (!force && occupied(path)) return 'exists';
+    // Under `force` the target is looked at without being followed and a plain file is replaced
     // through a temporary and a rename (never opened by path with `w`, which follows a link, waits on a FIFO and truncates first); a
     // link, a FIFO or a device is refused in fixed words (review P0-1; the security sitting's M1).
     writeFileForStorage(path, yaml, force, guard);

@@ -359,7 +359,7 @@ async function sweep(
 function lineSliceBounds(
   bytes: Buffer,
   range: NonNullable<FsReadOpts['range']>,
-): { startByte: number; endByte: number } {
+): { startByte: number; endByte: number; endLine: number } {
   if (bytes.length === 0 || range.start < 1 || range.end < range.start) fail('invalid_range');
   let line = 1;
   let start: number | undefined = range.start === 1 ? 0 : undefined;
@@ -372,8 +372,8 @@ function lineSliceBounds(
       if (line === range.start) start = i + 1;
     }
   }
-  if (start === undefined || range.end > line) fail('invalid_range');
-  return { startByte: start, endByte: end ?? bytes.length };
+  if (start === undefined) fail('invalid_range');
+  return { startByte: start, endByte: end ?? bytes.length, endLine: Math.min(line, range.end) };
 }
 
 function slice(bytes: Buffer, opts: FsReadOpts): Pick<FileRead, 'content' | 'range'> {
@@ -389,13 +389,14 @@ function slice(bytes: Buffer, opts: FsReadOpts): Pick<FileRead, 'content' | 'ran
   if (!Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end)) fail('invalid_range');
   let startByte: number;
   let endByte: number;
+  let actualEnd = range.end;
   if (range.unit === 'bytes') {
     if (range.start < 0 || range.end < range.start || range.end > bytes.length)
       fail('invalid_range');
     startByte = range.start;
     endByte = range.end;
   } else if (range.unit === 'lines') {
-    ({ startByte, endByte } = lineSliceBounds(bytes, range));
+    ({ startByte, endByte, endLine: actualEnd } = lineSliceBounds(bytes, range));
   } else fail('invalid_range');
   // Empty ranges at the middle of a code point are also refused.
   for (const boundary of [startByte, endByte])
@@ -410,7 +411,13 @@ function slice(bytes: Buffer, opts: FsReadOpts): Pick<FileRead, 'content' | 'ran
   }
   return {
     content,
-    range: { ...range, startByte, endByte, omittedBytes: bytes.length - (endByte - startByte) },
+    range: {
+      ...range,
+      ...(actualEnd < range.end ? { end: actualEnd, requestedEnd: range.end } : {}),
+      startByte,
+      endByte,
+      omittedBytes: bytes.length - (endByte - startByte),
+    },
   };
 }
 

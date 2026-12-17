@@ -244,9 +244,9 @@ function isJsonScalar(value: unknown): value is JsonScalar {
 }
 
 /**
- * Compile an untrusted JSON Schema into a Zod validator. Never throws — any unsupported construct,
- * malformed shape, or budget overrun returns `{ ok: false, reason }` so the caller drops the tool at
- * discovery rather than admitting it unvalidated.
+ * Compile an untrusted JSON Schema into a Zod validator. A refusal or budget overrun
+ * returns `{ ok: false, reason }`. Lenient discovery ignores unrecognised assertions
+ * on supported typed nodes. Strict authored output schemas reject them.
  */
 export function compileJsonSchemaToZod(
   input: unknown,

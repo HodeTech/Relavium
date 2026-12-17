@@ -77,7 +77,7 @@ the PR and on `main`. **PR #100 (`1e71f652`, merged 2026-11-18) then put the nat
 processes on one operator home wait for the staging inventory's allocation claim instead of failing a write,
 [ADR-0135](docs/decisions/0135-concurrent-processes-on-one-operator-home-wait-for-the-allocation-claim.md)) with CI once per commit and a coverage run narrowed to
 `packages/`. Its final-head run `2ce6a252` passed all 29 jobs; the docs-only final head `639134b2` was merged before its own run finished, and that run
-(`44424575691`) and the merge commit's (`44424607930`) then completed and passed; a separate security sitting on the Linux parent-snapshot change is still owed (the
+(`44424575691`) and the merge commit's (`44424607930`) then completed and passed. The separate [Linux parent snapshot review](docs/roadmap/deferred-tasks-history.md#native-adapter-review) closed on 2026-12-16 (the
 [PR #100 merge checkpoint](docs/roadmap/phases/phase-2.6-conversational-authoring.md#pr-100-merge-checkpoint-2026-11-18) owns the evidence). **MVP-4 is complete and on `main` through PR #101 (`0a599a36`, merged 2026-11-21):** steps 1–7 (steps 1–4 on 2026-11-19; step 5, the `/permissions` sheet, on 2026-11-20 and 21; step 6, `Esc` out of the full view, on 2026-11-21 with two review rounds and two security sittings; step 7, the Home entry points, on 2026-11-21 with two review rounds and two security sittings; [ADR-0137](docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md), Accepted 2026-11-20, steps 5 to 7), with
 [ADR-0115](docs/decisions/0115-one-interrupt-keymap-for-the-interactive-cli.md),
 [ADR-0118](docs/decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) and
@@ -117,13 +117,12 @@ implementation into `main` on 2026-12-15 (`859cc1df5`). Read the
 and [integration results](docs/roadmap/phases/mvp-7/results.md) before changing Web or built-in network MCP.
 [ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md) governs interactive research.
 Auto requires [version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md)
-for unattended research. [MVP-9 handover](docs/roadmap/phases/mvp-9/handover-2026-12-15.md)
-is complete on `development` for the packaged scope under
-[ADR-0227](docs/decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
-[PR #108](https://github.com/HodeTech/Relavium/pull/108) remains open.
-The [CI run for `fd2a00cd4`](https://github.com/HodeTech/Relavium/actions/runs/49682777001)
-failed after cancellation of the macOS arm64 native job. See the
-[current roadmap](docs/roadmap/current.md) for review and verification status.
+for unattended research.
+[PR #108](https://github.com/HodeTech/Relavium/pull/108) merged the remaining
+[MVP-9](docs/roadmap/phases/mvp-9.md) work into `main` on 2026-12-16
+(`6d7f4c291`). The [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
+records the packaged catalog, signed setup, worker and Auto reviewer changes,
+the site deployment and the [open installer finding](docs/roadmap/deferred-tasks.md#website-installer-lifecycle-scripts).
 [MVP-12](docs/roadmap/phases/mvp-12.md) comes next under D106, with Web
 production checks in parallel and the MVP-10 release afterward.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child

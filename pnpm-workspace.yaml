@@ -17,7 +17,7 @@ catalog:
   # maintainer reviewed it and KEPT the pin on 2026-11-21; that decision is the recorded justification (no reason for
   # the original bump was written down). The 72-hour window ended 2026-11-21T15:28:52Z, the 7-day patch bar of §9a
   # ends 2026-11-25T15:28:52Z and the 14-day preference ends 2026-12-02T15:28:52Z.
-  turbo: 2.11.13
+  turbo: 2.11.17
   typescript: ^5.7.2
   typescript-eslint: ^8.18.1
   vitest: ^3.0.0

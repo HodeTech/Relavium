@@ -1,4 +1,4 @@
-import { scrubSecrets } from '@relavium/llm/scrub-secrets';
+import { diagnosticMemberName, scrubSecrets, secretMaskRanges } from '@relavium/llm/scrub-secrets';
 
 /**
  * The one masking seam for a node's or a run's OUTPUT, on every human surface (ADR-0140 §2 and §4, MVP-8 step 4): the final summary
@@ -11,7 +11,7 @@ import { scrubSecrets } from '@relavium/llm/scrub-secrets';
  * first can leave a prefix of a secret that the scrubber no longer recognizes, so no cap (a line bound, a character bound, a leaf bound, a
  * key bound) is applied to text the scrubber has not read in full. Each string leaf is read on its own, so one field's text never joins
  * its neighbour's into a false match and a line break inside a leaf keeps its word boundary (a serialized `\n` would hide it). A leaf alone
- * cannot show a shape whose name is the member's KEY (`"x-api-key": "…"`), so a member with a primitive value also has its NAME read
+ * cannot show a shape whose name is the member's KEY (`"x-api-key": "…"`), so each member also has its NAME read
  * ({@link namesCredential}); when the name labels a credential the member's value is masked whole ({@link maskedAsMember}), however long
  * it is and whatever a later cap would have shown of it. A name labels a credential in two ways: the scrubber's own header and query
  * rules read it as one (`x-api-key`, `?token=`), or it is one of the exact names in {@link CREDENTIAL_MEMBER_NAMES} (`apiKey`, `password`,
@@ -24,9 +24,6 @@ import { scrubSecrets } from '@relavium/llm/scrub-secrets';
 
 /** The text a member masked whole shows — the shared scrubber's own mask. */
 export const MEMBER_MASK = '[REDACTED]';
-/** The stand-in value a member's name is read with: one character, which the scrubber's header rule masks. */
-const NAME_PROBE = 'v';
-
 /**
  * The member names that label a credential WITHOUT the scrubber's header or query form, as a JSON document writes them
  * (`apiKey`, `api_key`, `password`, `client_secret`, `Authorization`). A name is compared as it stands once it is lower-cased
@@ -71,6 +68,32 @@ export function maskText(text: string, onMask: () => void): string {
   return out;
 }
 
+/**
+ * Preserve literal JSON nulls reported by the writer. Never exempt a substring of
+ * a broader credential range, a quoted string or a whole-text fallback.
+ */
+export function maskJsonText(
+  text: string,
+  nullOffsets: ReadonlySet<number>,
+  onMask: () => void,
+): string {
+  if (!nullOffsets.size) return maskText(text, onMask);
+  const ranges = secretMaskRanges(text);
+  let copied = 0;
+  const parts: string[] = [];
+  for (const { start, end } of ranges) {
+    if (end === start + 4 && nullOffsets.has(start) && text.slice(start, end) === 'null') continue;
+    // A query label can also match just the writer's closing quote and
+    // colon before a null. Never discount any part of a key's own text.
+    if (end === start + 2 && nullOffsets.has(end + 1) && text.slice(start, end + 1) === '": ')
+      continue;
+    onMask();
+    parts.push(text.slice(copied, start), MEMBER_MASK);
+    copied = end;
+  }
+  return parts.length === 0 ? text : parts.join('') + text.slice(copied);
+}
+
 /** A masked text, and whether it was cut to a limit AFTER it was masked. */
 export interface MaskedCut {
   readonly text: string;
@@ -98,8 +121,8 @@ export function codePointBoundary(text: string, limit: number): number {
 }
 
 /**
- * A copy of `value` with every string, and every object key, passed through `scrub`, and every object member with a
- * primitive value masked whole when its name labels a credential ({@link maskedAsMember}). It follows `JSON.stringify`'s
+ * A copy of `value` with every string, and every object key, passed through `scrub`, and credential members
+ * protected before visiting their values ({@link maskedAsMember}). It follows `JSON.stringify`'s
  * own reading of an object that defines `toJSON`, and throws on a cycle, as `JSON.stringify` would. This is the EAGER form of the rule,
  * for a surface that prints every value; a surface that shows only the head of a large document applies {@link maskText} and
  * {@link maskedAsMember} as it walks, and masks no more than it shows.
@@ -112,20 +135,21 @@ export function scrubLeaves(
 ): unknown {
   if (typeof value === 'string') return scrub(value);
   if (typeof value !== 'object' || value === null) return value;
-  if (hasToJson(value)) return scrubLeaves(value.toJSON(), scrub, onMask, ancestors);
   if (ancestors.has(value)) throw new TypeError('a cyclic output value');
   ancestors.add(value);
   try {
+    if (hasToJson(value)) return scrubLeaves(value.toJSON(), scrub, onMask, ancestors);
     if (Array.isArray(value))
       return value.map((item) => scrubLeaves(item, scrub, onMask, ancestors));
     const copy: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      const member = scrubLeaves(item, scrub, onMask, ancestors);
+    for (const key of Object.keys(value)) {
+      const item = outputMember(value, key);
+      const member = maskedAsMember(key, item, onMask);
       // `defineProperty`, not assignment: an own `__proto__` member (JSON.parse makes one) would otherwise hit the
       // prototype setter and vanish from the display. Two keys masked to the same text keep the later one; the
       // block's note then says it was masked.
       Object.defineProperty(copy, scrub(key), {
-        value: maskedAsMember(key, member, onMask),
+        value: member === item ? scrubLeaves(item, scrub, onMask, ancestors) : member,
         enumerable: true,
         configurable: true,
         writable: true,
@@ -137,24 +161,24 @@ export function scrubLeaves(
   }
 }
 
+/** Never invoke an accessor to inspect a protected member. A missing
+ * value is masked like any other non-null credential. */
+export function outputMember(value: object, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  if (descriptor === undefined) return undefined;
+  if ('value' in descriptor) return descriptor.value;
+  return namesCredential(key) ? undefined : descriptor.get?.call(value);
+}
+
 /**
- * `member` (already masked leaf by leaf), or {@link MEMBER_MASK} in its place when its name labels a credential
- * ({@link namesCredential}); `onMask` is told. Only a value JSON prints as itself is read this way: an object or
- * array is read member by member by the walk itself, and `JSON.stringify` drops `undefined`, a function or a symbol.
- * A name only the exact list knows ({@link CREDENTIAL_MEMBER_NAMES}) masks a string or a number, not a boolean or a
- * null: neither carries a credential, and `{ secret: true, ref }` is how the engine already shows a masked secret
- * input, which must stay readable. A name the scrubber reads as a label masks every such value, as it always did.
- * The node page's output preview applies the same member rule as the summary (MVP-8 step 1).
+ * JSON null and listed boolean flags carry no value. A credential-labelled
+ * container is hidden whole, including a { secret: true, ref } marker.
  */
 export function maskedAsMember(key: string, member: unknown, onMask: () => void): unknown {
-  if (typeof member === 'object' && member !== null) return member;
-  if (member === undefined || typeof member === 'function' || typeof member === 'symbol') {
-    return member;
-  }
+  if (member === null) return member;
   const label = credentialLabel(key);
   if (label === undefined) return member;
   if (label === 'listed' && typeof member === 'boolean') return member;
-  if (label === 'listed' && member === null) return member;
   onMask();
   return MEMBER_MASK;
 }
@@ -180,10 +204,9 @@ export function namesCredential(key: string): boolean {
  * stand-in. It is shown masked and masks only itself, not its value.
  */
 function credentialLabel(key: string): 'scrubber' | 'listed' | undefined {
-  const own = scrubSecrets(key);
-  if (own !== key && own.endsWith(MEMBER_MASK)) return undefined;
-  const tail = `:${JSON.stringify(NAME_PROBE)}}`;
-  if (!scrubSecrets(JSON.stringify({ [key]: NAME_PROBE })).endsWith(tail)) return 'scrubber';
+  const kind = diagnosticMemberName(key);
+  if (kind === 'shape') return undefined;
+  if (kind === 'label') return 'scrubber';
   return CREDENTIAL_MEMBER_NAMES.has(normalizedMemberName(key)) ? 'listed' : undefined;
 }
 

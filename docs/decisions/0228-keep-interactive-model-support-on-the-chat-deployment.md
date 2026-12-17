@@ -6,6 +6,8 @@
 
 > Amended 2026-12-16. [ADR-0230](0230-bind-the-reviewer-to-the-selected-chat-connection.md) extends session-model review to the selected chat connection and isolates typed intent across switches.
 
+> Amended 2026-12-16. [ADR-0239](0239-allow-bounded-catalog-attempts-in-workflows.md) allows workflow agent nodes to use independently approved catalog connections.
+
 ## Context
 
 An interactive chat can use a reviewed model before a paid tool test or

@@ -32,6 +32,41 @@ const admit = (
 ): ReturnType<typeof resolveAndValidateWorkflowInputs> => resolveAndValidateWorkflowInputs(wf, raw);
 
 describe('resolveAndValidateWorkflowInputs (ADR-0083 §1, §2, §7)', () => {
+  it('refuses a historical pattern/default pair on fresh admission only (ADR-0236)', () => {
+    const original = workflowWith('    - { name: a, type: string, default: aaa }');
+    const wf = {
+      ...original,
+      workflow: {
+        ...original.workflow,
+        inputs: original.workflow.inputs?.map((entry) => ({
+          ...entry,
+          validation: { pattern: 'a+' },
+        })),
+      },
+    };
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost({ store: new InMemoryRunStore() }),
+      executor: new Stub(),
+    });
+    for (const raw of [{}, { a: 'aaa' }]) {
+      expect(admit(wf, raw).ok).toBe(false);
+      try {
+        engine.start({ workflow: wf, inputs: raw });
+        expect.fail('Historical inputs cannot start a new run');
+      } catch (error) {
+        expect(error).toBeInstanceOf(EngineStateError);
+        expect(error).toMatchObject({ code: 'input_admission_failed' });
+      }
+    }
+    for (const raw of [{}, { a: 'old' }]) {
+      expect(resolveAndValidateWorkflowInputs(wf, raw, 'verify')).toEqual({
+        ok: true,
+        inputs: raw,
+      });
+    }
+    expect(resolveAndValidateWorkflowInputs(wf, { a: 1 }, 'verify').ok).toBe(false);
+  });
+
   it('a missing required input fails; one satisfied by a default does not', () => {
     const wf = workflowWith(
       `    - { name: a, type: string, required: true }

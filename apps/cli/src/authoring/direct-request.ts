@@ -1,4 +1,5 @@
 import type { AuthoredKind } from '@relavium/authoring';
+import { redactSourceExcerpt } from '../render/sanitize.js';
 import { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
 
 /** A literal user request, not a model response or permission to generate or run. */
@@ -95,21 +96,121 @@ function selectedCreation(
   };
 }
 
-/**
- * Recognize an explicit creation action, never a request to execute.
- * Preserve the complete original description for review.
- */
+const ENGLISH_RUN =
+  /^(?:(?:and|then|and then)\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:now\s+)?(?:run|execute|launch)\s+(?:it|(?:this|the)\s+workflow)(?:\s+(?:now|immediately|right away))?(?:,?\s+please)?$/iu;
+const TURKISH_RUN =
+  /^(?:lütfen\s+)?(?:(?:workflow['’‘]?u|iş akışını|bunu|onu)\s+)?(?:(?:şimdi|hemen)\s+)?çalıştır(?:ın|ır\s+mısın(?:ız)?|abilir\s+misin(?:iz)?)?(?:\s+lütfen)?$/u;
+
+function runInstruction(action: string): boolean {
+  return ENGLISH_RUN.test(action) || TURKISH_RUN.test(action.toLocaleLowerCase('tr'));
+}
+
+const DEPENDENT = /\b(?:who|whose|where|can|could|should|must|will|would)\b/iu;
+const NESTED_DIRECTIVE =
+  /\b(?:(?:tell|ask|instruct|show|direct|prompt|guide|let)s?|teach(?:es)?)\b/iu;
+const OTHER_TARGET =
+  /\b(?:program|script|binary|command|executable|app|application|installer|tool)\b/iu;
+
+function coordinatedRun(clause: string): boolean {
+  if (/:|\bhow\b/iu.test(clause)) return false;
+  // A proper name immediately before the run instruction can look like
+  // a modal. Keep passive descriptions such as "the first agent called will".
+  const action = clause.replace(
+    /\b((?:agent|assistant|reviewer|specialist|worker|workflow)[ \t]+(?:named|called))[ \t]+(can|will)\b(?=[ \t]+(?:and|then)\b|[ \t]*\n)/giu,
+    (declaration: string, role: string, name: string) =>
+      name === 'Will' || name === 'Can' ? role + ' …' : declaration,
+  );
+  const dependent = DEPENDENT.test(action.replace(/^(?:can|could|would|will)\s+you\s+/iu, ''));
+  const nested = dependent || /\b(?:that|which|to)\b/iu.test(action);
+  const wrap = action.lastIndexOf('\n');
+  if (wrap >= 0) {
+    // A complete purpose or relative clause may precede a new instruction.
+    // Match the whole last line so "Run it\ntomorrow" stays a description.
+    const first = action.slice(0, wrap).trimEnd();
+    const last = action.slice(wrap + 1).trim();
+    if (
+      runInstruction(last) &&
+      !/^(?:and|then)\b/iu.test(last) &&
+      !DEPENDENT.test(first.split(/\s+/u).at(-1) ?? '') &&
+      !/(?:\b(?:not|cannot)|n['’]t)$/iu.test(first) &&
+      !/\b(?:and|or|then|for|with|using|that|which|to|from|in|named|called|says?|prints?|echo(?:es)?|outputs?|displays?|writes?)$/iu.test(
+        first,
+      )
+    )
+      return (
+        !nested ||
+        (!NESTED_DIRECTIVE.test(first) &&
+          (!OTHER_TARGET.test(first) || /\bworkflow\b/iu.test(last)))
+      );
+  }
+  if (dependent) return false;
+  const conjunction = action.search(
+    /\b(?:and(?:\s+then)?|then)\s+(?:please\s+)?(?:run|execute|launch)\s+/iu,
+  );
+  if (conjunction < 0) return false;
+  const tail = action.slice(conjunction);
+  // Even "now" can belong to instructions for a user or refer to an app
+  // being built. A direct reference to the workflow resolves the pronoun.
+  if (nested && !/\bworkflow\b/iu.test(tail)) {
+    const description = action.slice(0, conjunction);
+    if (
+      !/\b(?:now|immediately|right away)\b/iu.test(tail) ||
+      OTHER_TARGET.test(description) ||
+      NESTED_DIRECTIVE.test(description)
+    )
+      return false;
+  }
+  return ENGLISH_RUN.test(tail);
+}
+
+// A labelled block may contain several sentences, including literal commands.
+const EXAMPLE_LABEL =
+  /(?:^|[^\p{L}])(?:examples?|steps?|commands?|descriptions?|instructions?|prompts?|text|samples?|örnek(?:ler)?|alıntı(?:lar)?|adım(?:lar)?|açıklama|metin|talimat(?:lar)?|yönerge(?:ler)?)(?=\s|:|$)/iu;
+
+function labelledBlock(clause: string): boolean {
+  if (clause.includes(':') && EXAMPLE_LABEL.test(clause)) return true;
+  return clause.split('\n').some((line, index, lines) => {
+    const label = line.trim();
+    if (EXAMPLE_LABEL.exec(label)?.[0] === label) return true;
+    // An introductory label can terminate a line without a colon.
+    if (index + 1 === lines.length) return false;
+    const last = label.split(/\s+/u).at(-1);
+    return last !== undefined && EXAMPLE_LABEL.test(last);
+  });
+}
+
+/** Match a separate instruction, not a description of what the workflow does.
+ * Leave examples, quoted material and credential-shaped requests on the isolated path. */
+function requestsWorkflowRun(text: string): boolean {
+  const request = text.trim();
+  if (/["“”«»]|`{3}|~~~|(?:^|[^\p{L}\p{N}])['‘’]|\n(?: {4}| {0,3}[\t>])/u.test(request))
+    return false;
+  if (/(?:^|[\n:;.!?])[ \t]*\d+[.)]\s/u.test(request)) return false;
+  // Mask inline code before looking for sentence boundaries. Keep soft wraps
+  // inside a sentence so "Run it\ntomorrow" never becomes "Run it".
+  const prose = request.replace(/`[^`\r\n]+`/gu, '…');
+  if (prose.includes('`') || /\bverbatim\b/iu.test(prose)) return false;
+  // Keep periods within filenames and model versions.
+  const clauses = prose.split(/[!?;]|\.(?=\s|$)/u);
+  if (clauses.some(labelledBlock)) return false;
+  const asksToRun = clauses.some((clause, index) =>
+    index === 0 ? coordinatedRun(clause.trim()) : runInstruction(clause.trim()),
+  );
+  return asksToRun && redactSourceExcerpt(text) === text;
+}
+
+/** Recognize draft preparation only. A mixed request stays in ordinary chat
+ * where tool selection, permissions and launch confirmation still apply. */
 export function directAuthoringRequest(text: string): DirectAuthoringRequest | undefined {
   if (text.length > MAX_AUTHORING_REQUEST_CHARS) return undefined;
   const selected = selectedCreation(text);
   if (selected === undefined) return undefined;
-  // Leave a one-off worker or an ambiguous request for immediate tool calls
-  // with the chat. Draft preparation can only produce a tool-free preview.
   if (
-    selected.kind === 'agent' &&
     !selected.project &&
     !explicitlyReplacesDraft(text) &&
-    (TEMPORARY_AGENT.test(creationClause(text)) || IMMEDIATE_TOOL_CALLS.test(text))
+    (selected.kind === 'workflow'
+      ? requestsWorkflowRun(text)
+      : TEMPORARY_AGENT.test(creationClause(text)) || IMMEDIATE_TOOL_CALLS.test(text))
   )
     return undefined;
   return { kind: selected.kind, description: text };

@@ -1,3 +1,4 @@
+import { additionalUrlCredentials } from '@relavium/shared/url-credential-ranges';
 import { stripTerminalControls } from '@relavium/shared/terminal-safe';
 
 import { toFixedPoint } from './fixed-point.js';
@@ -29,6 +30,46 @@ const MASKED = '[REDACTED]';
  * specified in docs/reference/shared-core/diagnostic-secret-backstop.md.
  */
 export function scrubSecrets(text: string): string {
+  const original = originalProjection(text);
+  if (original === MASKED || !text.includes('@') || text.indexOf(':') === text.lastIndexOf(':'))
+    return original;
+  const extra = additionalUrlCredentials(text, isPublicQueryContact);
+  if (extra.some((span) => span.overlaps)) return MASKED;
+  const normalized = normalizeSecretProbe(text);
+  if (normalized !== text && additionalUrlCredentials(normalized, isPublicQueryContact).length)
+    return MASKED;
+  if (!extra.length)
+    return original === text || !additionalUrlCredentials(original, isPublicQueryContact).length
+      ? original
+      : MASKED;
+  const prior = SECRET_RULES.flatMap((rule) => ruleRanges(text, rule));
+  if (maskRanges(text, prior) !== original) return MASKED;
+  const merged = maskRanges(text, [...prior, ...extra]);
+  return scrubOnce(merged) === merged &&
+    !additionalUrlCredentials(merged, isPublicQueryContact).length
+    ? merged
+    : MASKED;
+}
+
+/**
+ * Read a JSON member name independently of supplemental URL masks. An
+ * ambiguous URL can hide the whole key, including a final header or query
+ * label. Its diagnostic must never decide that the member value is public.
+ */
+export function diagnosticMemberName(key: string): 'shape' | 'label' | 'other' {
+  const own = originalProjection(key);
+  // Only a located trailing token proves the name is its own shape.
+  // A whole-key fallback can conceal a label after a split URL.
+  if (own !== key && own !== MASKED && own.endsWith(MASKED)) return 'shape';
+  const probe = 'v';
+  const expected = ':' + JSON.stringify(probe) + '}';
+  return originalProjection(JSON.stringify({ [key]: probe })).endsWith(expected)
+    ? 'other'
+    : 'label';
+}
+
+/** Keep the earlier fixed point independent of new URL spans (ADR-0237). */
+function originalProjection(text: string): string {
   return toFixedPoint(scrubOnce, text, MASKED);
 }
 
@@ -71,14 +112,15 @@ export interface SecretMaskRange {
 export function secretMaskRanges(text: string): readonly SecretMaskRange[] {
   const masked = scrubSecrets(text);
   if (masked === text) return Object.freeze([]);
-  const ranges = SECRET_RULES.flatMap((rule) => ruleRanges(text, rule)).sort(
-    (left, right) => left.start - right.start || left.end - right.end,
-  );
+  const ranges = [
+    ...SECRET_RULES.flatMap((rule) => ruleRanges(text, rule)),
+    ...additionalUrlCredentials(text, isPublicQueryContact),
+  ].sort((left, right) => left.start - right.start || left.end - right.end);
   const merged: { start: number; end: number }[] = [];
   for (const range of ranges) {
     const last = merged.at(-1);
     if (last !== undefined && range.start < last.end) last.end = Math.max(last.end, range.end);
-    else merged.push({ ...range });
+    else merged.push({ start: range.start, end: range.end });
   }
   const exact = maskRanges(text, merged) === masked;
   return Object.freeze(

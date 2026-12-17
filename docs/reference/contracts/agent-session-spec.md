@@ -1276,7 +1276,16 @@ reproducible; snapshots satisfying current authored validation round-trip):
   111 characters (ordinary UUIDs survive unchanged). Other external ids use `exported-session-id-` plus
   four-digit hexadecimal UTF-16 encoding of their first 24 code units. Generated workflow ids are bounded
   and renameable, not guaranteed unique: normalisation and truncation can collide. Full original identity
-  stays in metadata; the default export filename still uses the session id, not the generated workflow id.
+  stays in metadata. `relavium chat-export` defaults to `<sessionId>.relavium.yaml`.
+  Live `/export` uses the first available title slug (`<slug>`, `<slug>-2`, …) for both
+  the workflow id and the file stem in `.relavium/workflows/`. It may update its own earlier
+  export after verifying session ownership. The canonical `.relavium` directory must stay
+  strictly below the real project directory at both preview and publication.
+  The popup binds its first preview to the project, marker and destination directories,
+  the workflow id and the identity of any earlier export. If a directory or file changes,
+  it asks for a new review. The confirmed write cannot fall through to a different slug.
+  Directory checks narrow the race between a check and the actual filesystem operation.
+  They do not provide a descriptor-relative atomic write.
 - **`agents`** — the session's frozen `agentSnapshot` (an inline `Agent`) is emitted as the sole `agents[]`
   entry so `agent_ref` resolves. For an opted-in session, the exporter materializes the authored
   system prompt and removes `session_context`; it does not replay or copy named invocation data.

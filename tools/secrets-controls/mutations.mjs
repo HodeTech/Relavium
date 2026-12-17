@@ -351,7 +351,7 @@ function coreProjectionControl(id, before, after, targets, marker = coreProjecti
   );
 }
 /** The complete registry test file the journal-identity control runs. */
-const REGISTRY_CASES = 136;
+const REGISTRY_CASES = 153;
 /** The complete scrubber test file every LLM diagnostic control runs. */
 const LLM_SCRUB_CASES = 224;
 function diagnosticControl(id, before, after, targets, marker = diagnosticMarker) {
@@ -666,8 +666,8 @@ export const mutations = [
     'run-lazy-native-services',
     'apps/cli/src/commands/dispatch.ts',
     `    // ADR-0107: construct native credential services only after complete input admission.
-    resolveKeys: () => keyResolvers(ctx),`,
-    '    ...keyResolvers(ctx),',
+    resolveKeys: () => keyResolvers(ctx, 'workflow'),`,
+    "    ...keyResolvers(ctx, 'workflow'),",
     nativeRunCases,
     131,
     'refuses malformed ordinary input before native effects (human)',
@@ -914,7 +914,7 @@ export const mutations = [
     '  warnSnapshotLiterals(parsed.definition, {\n    writeErr: (text) => {\n      warnings.push(text);\n    },\n  });\n',
     '',
     ['apps/cli/src/commands/import.test.ts'],
-    11,
+    12,
     'warns value-free on imported metadata and defaults while preserving JSON stdout and the file',
     'SNAPSHOT_CAUSAL_IMPORT_CALLER',
   ),
@@ -1578,8 +1578,8 @@ export const mutations = [
   ),
   coreProjectionControl(
     'core-summary-fixed-point',
-    String.raw`  const recognized = /[\n\t]/.test(text) ? redactSecretShapedSummaryText(text) : text;`,
-    String.raw`  const recognized = /[\n\t]/.test(text) ? redactSecretShapedOnce(text, true) : text;`,
+    String.raw`  const recognized = /[\r\n\t\u2028\u2029]/.test(text) ? redactSecretShapedSummaryText(text) : text;`,
+    String.raw`  const recognized = /[\r\n\t\u2028\u2029]/.test(text) ? redactSecretShapedOnce(text, true) : text;`,
     ["summarizes with the projection's fixed point before one-line normalization"],
     'SECRETS_B7_CORE_SUMMARY',
   ),
@@ -1589,6 +1589,26 @@ export const mutations = [
     "      return '[redacted]';",
     ['reports whether a journal projection settled'],
     'SECRETS_B7_CORE_JOURNAL_SETTLED',
+  ),
+  control(
+    'url-nested-ambiguity',
+    'packages/shared/src/url-credential-ranges.ts',
+    "  if (text.includes('://', first + 3) && splitBeforeScheme(text, publicContact))",
+    '  if (false)',
+    ['packages/core/src/tools/url-credentials.test.ts'],
+    45,
+    'refuses ambiguous nested credentials even when a fragment resembles a URL list',
+    'SECRETS_URL_AMBIGUITY',
+  ),
+  control(
+    'url-journal-ambiguity',
+    coreProjection,
+    '  if (journal && extra.some((span) => span.ambiguous)) return undefined;',
+    '  if (false) return undefined;',
+    ['packages/core/src/tools/url-credentials.test.ts'],
+    45,
+    'preserves distinct public paths and refuses ambiguous journal identities',
+    'SECRETS_URL_JOURNAL',
   ),
   control(
     'core-unsettled-refusal',

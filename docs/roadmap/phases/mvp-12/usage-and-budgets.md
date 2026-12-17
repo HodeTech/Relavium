@@ -123,6 +123,66 @@ cannot erase usage, clear a provider receipt or reset a limit.
   first. Recheck performs no generation. A successful check still needs
   a new submit. Never clear durable uncertainty to make the check pass.
 
+## Dynamic workflow accounting
+
+[3I](dynamic-workflows.md#resource-and-disclosure-checks) shares the
+existing financial owner across revisions. Q24 must reconcile simultaneous
+reservations, planning calls, branch attempts, corrections and synthesis
+to parent totals. Preserve unknowns on cancellation and restart. Do not
+reset a limit with a new revision or count workflow nodes as specialists.
+
+For [3J](agent-continuity.md), keep the original worker totals across
+reopening, count the new assignment and its sends once, and keep workflow
+and worker counts disjoint. Q26–29 compare per-job, per-agent, original
+run and parent totals. Identify idle time separately and retain unknown
+coverage. A linked later job cannot rewrite earlier spend or bypass a cap.
+
+## Chat title requests
+
+Apply these rules to [both title requests](chat-titles.md#request-cost-and-privacy).
+Local naming, editing, preview and cancellation before dispatch use no
+model. Automatic naming and each confirmed suggestion require independent
+admission on the reviewed deployment.
+
+**Optional token check (M1).** Before each title request read live policy.
+If a chat token cap applies, use saved chat input plus output from the
+existing checkpoint, plus disjoint, settled title input and output since
+session creation, including rejected titles and discarded suggestions.
+Use the same token units as saved turns. Never add cache or reasoning
+twice. Persist the title subtotal and completeness with root accounting.
+Hold both title paths at or above the cap. A dispatched call may overshoot.
+Show this additional title check and both numerators in the usage detail.
+The ordinary user-turn and worker checkpoints retain their own bases.
+
+An unreadable policy, unknown scope or unprovable binding limit blocks
+title dispatch. Under a token cap this includes missing, pending, corrupt
+or incomplete evidence. Exclude only this exact attempt's own unsent
+reservation at the final recheck. With no verifiable historical title
+coverage, keep capped suggestions unavailable. Serialize overlapping
+suggestions and check again after settlement. Apply all monetary checks
+independently, including existing holds and strict pricing. No budget
+prompt, limit increase or automatic replay. Show a local reason on a
+requested suggestion. A broader checkpoint change stays with
+[10.4c](#104c--make-the-limit-enforceable-and-understandable).
+
+**Attribution (H5).** Bind automatic or requested purpose to the session,
+attempt and durable invocation before dispatch. Preserve the association
+through cancellation, uncertainty and settlement. Update bounded purpose
+totals in the same transaction as the existing root ledger. They are a
+subset of the root total. Never infer purpose from timing, text or model.
+Use receipt ownership for deduplication. Preserve the ordinary
+`cost:updated` event and sequence. Route late title events to the session
+total only. Keep them out of the foreground model, cache counters and
+transcript. Update the canonical contract if purpose needs event metadata.
+
+Record charge and commitment times in accounting. All title-only writes,
+including conservative reserve, release, reconciliation and late receipts,
+must leave the conversation activity timestamp, list cursors, `--continue`
+target and export metadata unchanged. Do not restore timestamps after the
+fact, which can erase concurrent user activity. Q33 checks these invariants
+against [existing writers](../../../../packages/db/src/session-store.ts)
+and the [turn projection](../../../../apps/cli/src/render/tui/session-view-model.ts).
+
 ## Implementation order and exit proof
 
 - [ ] Validate quantities, coverage and bounds in `packages/shared`, verify

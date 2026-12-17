@@ -70,7 +70,7 @@ workflow:
 | `webhook` | Run on an inbound HTTP call. | `webhook: { path: string, secret_env: string }` |
 | `schedule` | Run on a cron schedule. | `schedule: <cron_expression>` |
 | `file_change` | Run when matching files change. | `file_change: { glob: string, debounce_ms: number }` |
-| `mcp_call` | Run when invoked as an MCP tool by an external client. | — (see [../shared-core/mcp-integration.md](../shared-core/mcp-integration.md)) |
+| `mcp_call` | Reserved syntax for [outbound MCP](../shared-core/mcp-integration.md#agents-as-mcp-servers-outbound). No server or trigger dispatch is implemented. | — |
 
 > **Phase note.** `webhook` and `schedule` triggers are declarable in the file but require an always-on listener to fire automatically. In Phase 1 (local-first) they are honored when the workflow is invoked manually or by a watcher the user runs; cloud-hosted automatic firing is a **Phase 2** capability. See [../../ideas/scheduled-and-webhook-triggers.md](../../ideas/scheduled-and-webhook-triggers.md).
 
@@ -162,8 +162,8 @@ contract every surface shares cannot leave them to interpretation.
 | `format` | A **closed** vocabulary: `email`, `uri`, `uuid`, `date-time`. An unrecognised format is an authoring error at parse. |
 | `pattern` | Compiled at **parse**, so an invalid regex fails loudly rather than at run. **Anchored** (a full match, not a search) and **flagless**. Its source is length-capped, and must be a complete regex on its own: a source that leaves a parenthesis unmatched would close the anchoring group early (`x)|(?:.*` anchors to a pattern matching *every* string) and is rejected at parse. |
 | `enum` | Every member must satisfy the declared `type` at parse. A supplied value matches by `Object.is` — so `NaN` matches `NaN`, and `0` does not match `-0`. |
-| `min` / `max` | Numeric bounds, inclusive. A `number` must additionally be **finite**: `NaN` and `±Infinity` are rejected, because no bound can express them. |
-| `min_length` / `max_length` | Inclusive string-length bounds, applied **before** `pattern` — which is what bounds the input a catastrophic authored regex can chew on. |
+| `min` / `max` | Finite numeric bounds, inclusive. An infinite bound would serialize to `null` in the frozen workflow. A `number` must additionally be **finite**: `NaN` and `±Infinity` are rejected, because no bound can express them. |
+| `min_length` / `max_length` | Inclusive string-length bounds, applied **before** `pattern` for explicit run inputs. A length bound alone does not guarantee fast matching. |
 
 **Absent means absent.** A missing key and an own property whose value is `undefined` are both *omitted* and
 take the declared `default`. **`null` is a value**, not an omission, and fails type validation for every
@@ -171,6 +171,8 @@ declared type. A `required` input with a `default` is satisfied by that default.
 
 **A `default` is validated against its own `validation` block at parse** — an authored default that violates
 its own rules fails when the workflow is read, not the first time someone omits that input.
+
+**A default and a pattern cannot appear on the same input**, even with `max_length`. Catalog discovery must never run a project-supplied pattern on a project-supplied default. Remove `default` before supplying the value at run time, or replace the pattern with a suitable `format` or `enum`. A historical snapshot keeps both fields without executing that match. Resume uses recorded inputs ([ADR-0236](../../decisions/0236-keep-authored-defaults-out-of-pattern-matching.md)).
 
 **A `secret` input may not declare a `default`.** Such a value is written verbatim into the durable workflow
 snapshot, which nothing masks.

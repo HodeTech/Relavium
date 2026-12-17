@@ -579,9 +579,33 @@ change a `v5:` projection only for the arguments they project differently, such 
 previously treated as public or a credential an earlier mask had hidden: a resumed run whose
 committed effect carried one now computes a different digest and refuses matching prepare instead of
 replaying, which is the fail-closed outcome of any digest difference. Every other `v5:` row keeps
-its digest. Text a rule reads as part of a credential's value — such as the host, path and query a
-password-position key's value runs through — is that credential's, so calls that differ only there
-share a projection, as recognized credentials always do. A projection that has not settled after
+its digest. [ADR-0237](../../decisions/0237-add-url-credential-masks-on-original-text.md)
+applies the same comparison to [additional URL masks](built-in-tools.md#finite-diagnostic-credential-masking).
+A token-like username is owned by its URL. For an additional mask, ambiguity about
+an empty, invalid, out-of-range or placeholder port, a numeric prefix before a comma, an additional `@`,
+a nested scheme, a query, fragment or backslash before the split, or a mask
+crossing a line or tab makes the identity unsettled. Port checks include composed
+expansions such as `8$PORT`, `$env:PORT`, `9%PORT%` and `!PORT!`, signed
+numbers, a repeated colon and placeholders such as `HTTP_PORT`.
+Outside the additional userinfo, the prior and username-aware readings must agree.
+If either hides a host or path visible to the other, the journal refuses the call before
+prepare. This covers a short host that could be part of a split password (`u:p@ss/word@host`)
+and a password-position key that only one reading extends past a comma through the host.
+When both readings include that text in the credential, calls that differ only there
+share a projection.
+
+For `run_command` the executable and arguments form a single vector during
+credential detection. A key and its value may occupy different elements. When a
+joined or quoted mask adds coverage, its source ranges must reproduce the
+stable text projection and retain the individual masks. An inserted pair of
+quotes can be removed when translating offsets. If an embedded apostrophe
+rewrites the token, a partial mask cannot establish its identity.
+The journal keeps the original
+argument boundaries and the remaining public text. A disputed projection
+stops before prepare. A display fallback that hides every argument cannot
+stand in for this identity.
+
+A projection that has not settled after
 three passes becomes the constant `[redacted]` in diagnostics, but it never becomes a journal
 identity: the registry refuses such a tiered call with `ToolArgsInvalidError` before its prepare
 ([tool registry](tool-registry.md#resolution--the-dispatch-lifecycle)), so two different calls

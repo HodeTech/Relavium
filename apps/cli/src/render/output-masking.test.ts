@@ -29,10 +29,17 @@ import { formatRunOutputs } from './run-outputs.js';
 // the same on every machine under every load, where a clock is not.
 vi.mock('@relavium/llm/scrub-secrets', async (importOriginal) => {
   const actual = await importOriginal<typeof scrubModule>();
-  return { ...actual, scrubSecrets: vi.fn(actual.scrubSecrets) };
+  return {
+    ...actual,
+    scrubSecrets: vi.fn(actual.scrubSecrets),
+    diagnosticMemberName: vi.fn(actual.diagnosticMemberName),
+  };
 });
 const scrubWork = (): { readonly calls: number; readonly chars: number } => {
-  const calls = vi.mocked(scrubModule.scrubSecrets).mock.calls;
+  const calls = [
+    ...vi.mocked(scrubModule.scrubSecrets).mock.calls,
+    ...vi.mocked(scrubModule.diagnosticMemberName).mock.calls,
+  ];
   return { calls: calls.length, chars: calls.reduce((sum, [text]) => sum + text.length, 0) };
 };
 
@@ -48,7 +55,7 @@ const USERINFO_URL = 'postgres://app:S3cr3tPassw0rdValue@db.internal';
 /**
  * Names the scrubber's own rule reads as labels of a credential (`namesCredential` asks it, as the final summary does): the header form
  * (`x-api-key`) and the query form (`?token=`). These are the names the scrubber masks the stand-in value behind, so they mask every
- * primitive value, a boolean and a null included.
+ * non-null value, including containers and booleans.
  *
  * Until PR #102's review (P1-14) this list was also the WHOLE rule, and a name such as `Authorization` or `password` was deliberately
  * "not a label": the scrubber does not mask the stand-in behind it, so neither surface masked that member on the strength of its name,
@@ -161,10 +168,33 @@ describe('the seam: what a masked value is', () => {
     }
   });
 
-  it('leaves an object, an array and a value JSON drops to their own walk, and does not take a secret-shaped name for a label', () => {
-    expect(maskedAsMember('x-api-key', { nested: 1 }, never)).toEqual({ nested: 1 });
-    expect(maskedAsMember('x-api-key', [1, 2], never)).toEqual([1, 2]);
-    expect(maskedAsMember('x-api-key', undefined, never)).toBeUndefined();
+  it('keeps a credential label hidden by a whole-key fallback and a null below a query label', () => {
+    for (const value of [
+      { '\x1b[32mhttps://user:pa/word@example.com?token=': 'MARKER6863' },
+      { 'https://u:pa,\nword@host?token=': { opaque: 'MARKER6863' } },
+    ]) {
+      for (const display of [summaryShows(value), buildOutputPreview(JSON.stringify(value))]) {
+        expect(display.text).not.toContain('MARKER6863');
+        expect(display.masked).toBe(true);
+      }
+    }
+    expect(buildOutputPreview(JSON.stringify({ '?token=': null, other: 'public' }))).toMatchObject({
+      text: JSON.stringify({ '?token=': null, other: 'public' }, null, 2),
+      masked: false,
+    });
+  });
+
+  it('masks containers before inspecting them and leaves a secret-shaped name separate', () => {
+    for (const member of [{ nested: 1 }, [1, 2], undefined, 1n]) {
+      let told = false;
+      expect(
+        maskedAsMember('x-api-key', member, () => {
+          told = true;
+        }),
+      ).toBe(MEMBER_MASK);
+      expect(told).toBe(true);
+    }
+    expect(maskedAsMember('x-api-key', null, never)).toBeNull();
     // A name the scrubber masks up to its end is a secret shape of its own, not a label: it is masked, and it masks only itself.
     expect(namesCredential(SECRET)).toBe(false);
     expect(maskedAsMember(SECRET, 'plain value', never)).toBe('plain value');
@@ -278,6 +308,7 @@ describe('the preview masks through the seam', () => {
     const over = JSON.stringify('x'.repeat(MAX_STORED_OUTPUT_BYTES - 1));
     expect(Buffer.byteLength(over)).toBe(MAX_STORED_OUTPUT_BYTES + 1);
     vi.mocked(scrubModule.scrubSecrets).mockClear();
+    vi.mocked(scrubModule.diagnosticMemberName).mockClear();
     const parse = vi.spyOn(JSON, 'parse');
     try {
       const refused = buildOutputPreview(over);
@@ -304,6 +335,7 @@ describe('the preview masks through the seam', () => {
 describe('a 1 MiB output costs a bound, not its size (the work is counted, not the time)', () => {
   beforeEach(() => {
     vi.mocked(scrubModule.scrubSecrets).mockClear();
+    vi.mocked(scrubModule.diagnosticMemberName).mockClear();
   });
 
   /**
@@ -360,7 +392,8 @@ describe('a 1 MiB output costs a bound, not its size (the work is counted, not t
     // The key is read whole and shown cut to 256 code points with its marker; the document itself fits the bounds.
     expect(preview.text).toBe(`{\n  "${'k'.repeat(MAX_KEY_SCRUB_CHARS)}…": 1\n}`);
     const { calls, chars } = scrubWork();
-    // The key as a key, the key as a name (twice: bare, then inside its one-member JSON), and the emitted text.
+    // Include the classifier's input. Its own two projections are internal to the LLM helper.
+    expect(scrubModule.diagnosticMemberName).toHaveBeenCalledWith(key);
     expect(calls).toBeLessThanOrEqual(5);
     expect(chars).toBeLessThanOrEqual(4 * MAX_STORED_OUTPUT_BYTES);
   });
@@ -403,16 +436,13 @@ const LEAKS: readonly string[] = [
 
 /**
  * Whether the page may DRAW `value` differently from the summary (see {@link expectSameMasking}): some object in it has a query-shaped
- * credential name, or a header-shaped credential name whose member is itself an object or an array.
+ * credential name.
  */
 function mayBeDrawnDifferently(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false;
   if (Array.isArray(value)) return value.some(mayBeDrawnDifferently);
   return Object.entries(value).some(
-    ([key, member]) =>
-      QUERY_NAMES.includes(key) ||
-      (HEADER_NAMES.includes(key) && typeof member === 'object' && member !== null) ||
-      mayBeDrawnDifferently(member),
+    ([key, member]) => QUERY_NAMES.includes(key) || mayBeDrawnDifferently(member),
   );
 }
 
@@ -426,9 +456,7 @@ function mayBeDrawnDifferently(value: unknown): boolean {
  * One known difference in how a masked value is DRAWN, never in what is masked: the page scrubs the text it has emitted once more as a
  * whole (a floor the page keeps, and `node-detail-model.test.ts` pins), and on its indented text the scrubber takes a credential name's
  * closing quote and its `: ` for the start of a value. For a query-shaped name (`?token=`) the page shows `"?token=[REDACTED] "[REDACTED]",`
- * where the summary shows `"?token=":"[REDACTED]"`, and for a header-shaped name that holds an object or an array it can drop the quotes
- * of a mask. The page masks MORE than the summary there, never less, so the text of a document that carries such a name is not compared
- * (see {@link mayBeDrawnDifferently}); a follow-up for the maintainer, since removing the pass edits the tests that pin it.
+ * where the summary shows `"?token=":"[REDACTED]"`. Compare the masks alone for those names.
  */
 function expectSameMasking(value: unknown, label: string): 'same' | 'cut' | 'masks-only' {
   const summary = summaryShows(value);
@@ -575,7 +603,13 @@ describe('the preview and the final summary mask the same values (the differenti
 
   it('masks the value of an output whose NAME labels a credential on both surfaces: the page is given the node id the summary reads as the output key', () => {
     for (const name of CREDENTIAL_NAMES) {
-      for (const value of ['opaqueMEMBER', 12_345, false, null]) {
+      for (const value of [
+        'opaqueMEMBER',
+        12_345,
+        false,
+        { raw: 'opaqueMEMBER' },
+        ['opaqueMEMBER'],
+      ]) {
         const preview = buildOutputPreview(JSON.stringify(value), name);
         const summary = summaryShows(value, name);
         expect([name, value, preview.text.includes('opaqueMEMBER')]).toEqual([name, value, false]);
@@ -600,6 +634,50 @@ describe('the preview and the final summary mask the same values (the differenti
       expect([name, preview.masked, summary.masked]).toEqual([name, true, true]);
       expect([name, preview.text.includes('"after": "plain"')]).toEqual([name, true]);
     }
+  });
+
+  it('does not traverse credential containers or hide adjacent literal nulls', () => {
+    const obj = {
+      icon: '😀',
+      'api-key': null,
+      data: [{ 'x-api-key': ['opaqueMEMBER'] }],
+      keep: 'visible',
+    };
+    for (const shown of [buildOutputPreview(JSON.stringify(obj)), summaryShows(obj)]) {
+      expect(shown.masked).toBe(true);
+      expect(JSON.parse(shown.text)).toEqual({ ...obj, data: [{ 'x-api-key': MEMBER_MASK }] });
+    }
+    for (const key of ['x-api-key', 'api-key']) {
+      expect(buildOutputPreview(JSON.stringify({ [key]: null })).masked).toBe(false);
+      expect(summaryShows(null, key).masked).toBe(false);
+    }
+    const hidden = {
+      toJSON() {
+        throw new Error('must not run');
+      },
+    };
+    expect(summaryShows({ 'api-key': hidden }).text).toContain(MEMBER_MASK);
+    expect(summaryShows({ 'api-key': hidden, other: 1n }).masked).toBe(true);
+  });
+
+  it('never reads a credential getter in a top-level or nested output', () => {
+    const get = vi.fn(() => {
+      throw new Error('sensitive accessor');
+    });
+    const output = Object.defineProperty({}, 'password', { enumerable: true, get });
+    expect(formatRunOutputs(output, '').join(' ')).toContain(MEMBER_MASK);
+    expect(summaryShows(output).text).toContain(MEMBER_MASK);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('escapes line separators in names and values before the terminal sees them', () => {
+    const value = { ['key\u2028next']: 'value\u2029next' };
+    for (const text of [summaryShows(value).text, buildOutputPreview(JSON.stringify(value)).text]) {
+      expect(text).not.toMatch(/[\u2028\u2029]/u);
+      expect(text).toContain('key\\u2028next');
+      expect(text).toContain('value\\u2029next');
+    }
+    expect(formatRunOutputs(value, '').join(' ')).not.toMatch(/[\u2028\u2029]/u);
   });
 
   /** mulberry32: the same documents on every run and every machine. */
@@ -686,7 +764,7 @@ describe('a member named like a credential is masked whole, by an exact list of 
     for (const name of LISTED_NAMES) expect([name, namesCredential(name)]).toEqual([name, true]);
   });
 
-  it('masks a string or a number under a listed name, keeps a boolean and a null, and leaves an object to its own walk', () => {
+  it('masks a string or a number under a listed name, keeps a boolean and a null, and hides an object whole', () => {
     for (const name of LISTED_NAMES) {
       const told: string[] = [];
       const onMask = (): void => {
@@ -696,18 +774,15 @@ describe('a member named like a credential is masked whole, by an exact list of 
       expect(maskedAsMember(name, 12_345, onMask)).toBe(MEMBER_MASK);
       expect(maskedAsMember(name, 12n, onMask)).toBe(MEMBER_MASK);
       expect(told).toEqual([name, name, name]);
-      // A flag or a null carries no credential, and `{ secret: true, ref }` is how a masked secret input is already shown.
+      // Null and listed boolean flags remain visible. Containers are always masked.
       expect(maskedAsMember(name, true, never)).toBe(true);
       expect(maskedAsMember(name, false, never)).toBe(false);
       expect(maskedAsMember(name, null, never)).toBeNull();
-      expect(maskedAsMember(name, { nested: 'opaqueSECRETvalue' }, never)).toEqual({
-        nested: 'opaqueSECRETvalue',
-      });
-      expect(maskedAsMember(name, undefined, never)).toBeUndefined();
+      expect(maskedAsMember(name, { nested: 'opaqueSECRETvalue' }, onMask)).toBe(MEMBER_MASK);
+      expect(maskedAsMember(name, undefined, onMask)).toBe(MEMBER_MASK);
     }
-    // The scrubber's own labels keep masking a flag and a null, as they always did.
     expect(maskedAsMember('x-api-key', false, () => undefined)).toBe(MEMBER_MASK);
-    expect(maskedAsMember('x-api-key', null, () => undefined)).toBe(MEMBER_MASK);
+    expect(maskedAsMember('x-api-key', null, never)).toBeNull();
   });
 
   it('keeps a name that only looks like a label visible: the list is exact, not a pattern', () => {
@@ -850,6 +925,7 @@ describe('the rule only adds masks: nothing masked before the exact list is unma
   interface MarkedLeaf {
     readonly name: string;
     readonly marker: string | number;
+    readonly insideCredential: boolean;
   }
 
   const NAME_POOL: readonly string[] = [
@@ -878,19 +954,24 @@ describe('the rule only adds masks: nothing masked before the exact list is unma
     const documents: { document: unknown; leaves: MarkedLeaf[] }[] = [];
     for (let at = 0; at < count; at += 1) {
       const leaves: MarkedLeaf[] = [];
-      const build = (depth: number, name: string): unknown => {
+      const build = (depth: number, name: string, insideCredential = false): unknown => {
+        const protectedChildren = insideCredential || namesCredential(name);
         const roll = next();
         if (depth === 0 || roll < 0.5) {
           serial += 1;
           const marker = roll < 0.25 ? `MARKER-${String(serial)}-zz` : 9_000_000 + serial;
-          leaves.push({ name, marker });
+          leaves.push({ name, marker, insideCredential });
           return marker;
         }
         // An item of an array is not a member: no name labels it, whatever the member that holds the array is called.
         if (roll < 0.65)
-          return Array.from({ length: 1 + Math.floor(next() * 3) }, () => build(depth - 1, ''));
+          return Array.from({ length: 1 + Math.floor(next() * 3) }, () =>
+            build(depth - 1, '', protectedChildren),
+          );
         const names = [...NAME_POOL].sort(() => next() - 0.5).slice(0, 1 + Math.floor(next() * 5));
-        return Object.fromEntries(names.map((member) => [member, build(depth - 1, member)]));
+        return Object.fromEntries(
+          names.map((member) => [member, build(depth - 1, member, protectedChildren)]),
+        );
       };
       documents.push({ document: { root: build(4, 'root') }, leaves });
     }
@@ -946,7 +1027,11 @@ describe('the rule only adds masks: nothing masked before the exact list is unma
     let hiddenByTheList = 0;
     for (const { document, leaves } of documents) {
       const hidden = hiddenMarkers(document, leaves, realShow);
-      for (const { name, marker } of leaves) {
+      for (const { name, marker, insideCredential } of leaves) {
+        if (insideCredential) {
+          expect(hidden.has(marker)).toBe(true);
+          continue;
+        }
         if (LISTED_NAMES.includes(name) && !legacyNamesCredential(name)) {
           expect([name, marker, hidden.has(marker)]).toEqual([name, marker, true]);
           hiddenByTheList += 1;

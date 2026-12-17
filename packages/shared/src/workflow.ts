@@ -76,8 +76,8 @@ export const InputValidationSchema = z
     format: nonEmptyString.optional(), // e.g. 'email'
     pattern: nonEmptyString.optional(), // a regex source
     enum: z.array(z.unknown()).optional(),
-    min: z.number().optional(),
-    max: z.number().optional(),
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
     min_length: nonNegativeInt.optional(),
     max_length: nonNegativeInt.optional(),
   })
@@ -468,7 +468,7 @@ export function matchesDeclaredType(
   }
 }
 
-export const WorkflowInputSchema = z
+const workflowInputFields = z
   .object({
     name: interpolationNameSchema, // must be referenceable as `{{inputs.<name>}}`
     type: InputTypeSchema,
@@ -477,74 +477,94 @@ export const WorkflowInputSchema = z
     description: z.string().optional(),
     validation: InputValidationSchema.optional(),
   })
-  .strict()
-  // ADR-0083 §3/§6 — the three parse-time tightenings, each an authored mistake failing loudly (ADR-0023).
-  .superRefine((input, ctx) => {
-    // 1. **No interpolation in a `default`.** At admission — which must precede run creation — none of the
-    //    three referenceable scopes exists: `{{inputs.*}}` is what admission is resolving, `{{ctx.*}}` is
-    //    resolved at run start, and `{{secrets.*}}` may never enter a default at all. It breaks nothing that
-    //    works: the engine applied no defaults, so a templated one was already dead.
-    if (containsInterpolation(input.default)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          'an input `default` may not use `{{ }}` interpolation — it is resolved before any run exists, ' +
-          'so `inputs`, `ctx` and `secrets` are all unavailable to it',
-        path: ['default'],
-      });
-    }
-    // 2. **No `default` on a `secret`.** Such a value is written verbatim into the durable
-    //    `workflow_definition_snapshot` — a plaintext credential at rest.
-    if (input.type === 'secret' && input.default !== undefined) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          'a `secret` input may not declare a `default` — it would be persisted verbatim in the workflow ' +
-          'snapshot; supply the value at run time instead',
-        path: ['default'],
-      });
-    }
-    // 3. The `validation` block's own semantics (§4), checked here because they need the declared `type`.
-    validateValidationBlock(input, ctx);
-    // 4. **A declared `default` must satisfy its own declared contract.** The ADR and the spec both said so
-    //    and the first implementation did not do it — a review measured a `number` input defaulting to
-    //    `'not a number'`, and a `string` default outside its own `enum`, both accepted. That default is the
-    //    value §1's admission will hand to a run, and it is unsatisfiable in exactly the way a mistyped
-    //    `enum` member is, which this same refine already rejects.
-    if (input.default !== undefined) {
-      const reason = violatesInputContract(input.default, input.type, input.validation);
-      if (reason !== undefined) {
+  .strict();
+
+/** ADR-0236 also applies to direct starts with a historical document. */
+export function inputDefaultConflict(
+  input: z.infer<typeof workflowInputFields>,
+): string | undefined {
+  return input.default !== undefined && input.validation?.pattern !== undefined
+    ? 'an input cannot combine a default with a pattern. Remove the default and supply the value at run time, or replace the pattern with a format or enum'
+    : undefined;
+}
+
+const workflowInputSchema = (mode: 'authored' | 'snapshot') =>
+  workflowInputFields
+    // ADR-0083 §3/§6 — the three parse-time tightenings, each an authored mistake failing loudly (ADR-0023).
+    .superRefine((input, ctx) => {
+      // 1. **No interpolation in a `default`.** At admission — which must precede run creation — none of the
+      //    three referenceable scopes exists: `{{inputs.*}}` is what admission is resolving, `{{ctx.*}}` is
+      //    resolved at run start, and `{{secrets.*}}` may never enter a default at all. It breaks nothing that
+      //    works: the engine applied no defaults, so a templated one was already dead.
+      if (containsInterpolation(input.default)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: `the declared default violates this input's own contract: ${reason}`,
+          message:
+            'an input `default` may not use `{{ }}` interpolation — it is resolved before any run exists, ' +
+            'so `inputs`, `ctx` and `secrets` are all unavailable to it',
           path: ['default'],
         });
       }
-    }
-  })
-  // Per-type validation-key compatibility (workflow-yaml-spec.md): a numeric bound on a string, or a
-  // *_length on a number, is an authored mistake — reject it. (Bound-ordering is on InputValidationSchema.)
-  .superRefine((input, ctx) => {
-    if (!input.validation) {
-      return;
-    }
-    const allowedKeys = VALIDATION_KEYS_BY_TYPE[input.type];
-    // Defensive: if `type` itself failed enum validation, Zod still runs this refine — bail rather
-    // than crash (the type error is already reported on the `type` field).
-    if (allowedKeys === undefined) {
-      return;
-    }
-    const allowed = new Set<string>(allowedKeys);
-    for (const key of Object.keys(input.validation)) {
-      if (!allowed.has(key)) {
+      // 2. **No `default` on a `secret`.** Such a value is written verbatim into the durable
+      //    `workflow_definition_snapshot` — a plaintext credential at rest.
+      if (input.type === 'secret' && input.default !== undefined) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: `validation key '${key}' is not allowed for input type '${input.type}'`,
-          path: ['validation', key],
+          message:
+            'a `secret` input may not declare a `default` — it would be persisted verbatim in the workflow ' +
+            'snapshot; supply the value at run time instead',
+          path: ['default'],
         });
       }
-    }
-  });
+      // 3. The `validation` block's own semantics (§4), checked here because they need the declared `type`.
+      validateValidationBlock(input, ctx);
+      // 4. **A declared `default` must satisfy its own declared contract.** The ADR and the spec both said so
+      //    and the first implementation did not do it — a review measured a `number` input defaulting to
+      //    `'not a number'`, and a `string` default outside its own `enum`, both accepted. That default is the
+      //    value §1's admission will hand to a run, and it is unsatisfiable in exactly the way a mistyped
+      //    `enum` member is, which this same refine already rejects.
+      if (input.default !== undefined) {
+        // Never execute an authored regex on an authored value, even after a syntax issue.
+        // A snapshot keeps the original fields for identity but never applies its default.
+        const conflict = mode === 'authored' ? inputDefaultConflict(input) : undefined;
+        const violation = violatesInputContract(input.default, input.type, {
+          ...input.validation,
+          pattern: undefined,
+        });
+        for (const reason of [conflict, violation]) {
+          if (reason === undefined) continue;
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `the declared default violates this input's own contract: ${reason}`,
+            path: ['default'],
+          });
+        }
+      }
+    })
+    // Per-type validation-key compatibility (workflow-yaml-spec.md): a numeric bound on a string, or a
+    // *_length on a number, is an authored mistake — reject it. (Bound-ordering is on InputValidationSchema.)
+    .superRefine((input, ctx) => {
+      if (!input.validation) {
+        return;
+      }
+      const allowedKeys = VALIDATION_KEYS_BY_TYPE[input.type];
+      // Defensive: if `type` itself failed enum validation, Zod still runs this refine — bail rather
+      // than crash (the type error is already reported on the `type` field).
+      if (allowedKeys === undefined) {
+        return;
+      }
+      const allowed = new Set<string>(allowedKeys);
+      for (const key of Object.keys(input.validation)) {
+        if (!allowed.has(key)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `validation key '${key}' is not allowed for input type '${input.type}'`,
+            path: ['validation', key],
+          });
+        }
+      }
+    });
+export const WorkflowInputSchema = workflowInputSchema('authored');
 export type WorkflowInput = z.infer<typeof WorkflowInputSchema>;
 
 /** A shared variable exposed as `{{ctx.key}}`. */
@@ -754,6 +774,7 @@ export const WorkflowSchema = WorkflowDocumentFields.superRefine(validateWorkflo
  */
 export const WorkflowSnapshotSchema = WorkflowDocumentFields.extend({
   workflow: WorkflowSpecSchema.extend({
+    inputs: z.array(workflowInputSchema('snapshot')).optional(),
     agents: z.array(z.union([AgentSnapshotSchema, AgentRefSchema])).optional(),
     nodes: z.array(NodeSnapshotSchema).min(1, 'a workflow must declare at least one node'),
   }),

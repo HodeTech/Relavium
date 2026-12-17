@@ -87,7 +87,8 @@ function fingerprint(data: unknown): string {
 
 interface RuntimeSpending {
   readonly facts?: CatalogFeatures;
-  readonly chatOnly?: 'tools' | 'all';
+  readonly workflowOnly?: boolean;
+  readonly attemptRequired?: 'tools' | 'all';
   readonly directory: string;
   readonly ownerScopeSha256: string;
   readonly clock?: () => number;
@@ -224,7 +225,7 @@ export function createGovernedRouteAdapter(
   if (contextLimit === undefined) return undefined;
   // Portable profiles have no trusted tokenizer. Keep the serialized input within
   // the reviewed charged-context bound before DNS, credential custody or native I/O.
-  const inputLimit =
+  const grantedInputLimit =
     unpriced && grant !== undefined ? Math.min(contextLimit, grant.max_input_tokens) : contextLimit;
   const catalogModel = connection.catalogManaged === true;
   const account = readRegistry((db) => readRouteAccountLimits(db, connection, model, catalogModel));
@@ -253,12 +254,19 @@ export function createGovernedRouteAdapter(
         assertDeployment?.(tx);
       }),
   };
+  // Discovery can narrow only the context (e.g. EVREN). The wire bounds,
+  // quote, reservation and settlement must all use that same account limit.
+  const inputLimit = Math.min(grantedInputLimit, account.context ?? grantedInputLimit);
+  const accountOutputLimit =
+    account.context === undefined
+      ? account.output
+      : Math.min(account.output ?? account.context, account.context);
   const raw = buildProviderRouteAdapter(
     guarded,
     model,
     runtime.transport,
-    Math.min(inputLimit, account.context ?? inputLimit),
-    account.output,
+    inputLimit,
+    accountOutputLimit,
     account.context,
     account.capabilities,
     runtime.facts,
@@ -281,7 +289,7 @@ export function createGovernedRouteAdapter(
           part.type === 'media' || (part.type === 'tool_result' && (part.media?.length ?? 0) > 0),
       ),
     );
-    const chatOnly =
+    const attemptRequired =
       media ||
       (runtime.facts &&
         ((request.responseFormat?.type === 'json' &&
@@ -290,9 +298,26 @@ export function createGovernedRouteAdapter(
           (request.toolChoice !== undefined &&
             request.toolChoice !== 'auto' &&
             profile.compat.tool_choice === 'omit'))) ||
-      runtime.chatOnly === 'all' ||
-      (runtime.chatOnly === 'tools' && (request.tools?.length ?? 0) > 0);
+      runtime.attemptRequired === 'all' ||
+      (runtime.attemptRequired === 'tools' && (request.tools?.length ?? 0) > 0);
+    // An inline ledger pays for the run. Only the node's own approved
+    // deployment can supply its capabilities, including on fallback (ADR-0239).
+    const workflowNode = (owner: typeof preparingOwner) =>
+      runtime.facts !== undefined &&
+      !media &&
+      owner?.kind === 'run' &&
+      owner.id.length > 0 &&
+      !!owner.runNodeId &&
+      Number.isSafeInteger(owner.runStartedAt) &&
+      owner.chatTurn === undefined &&
+      owner.reviewer === undefined &&
+      owner.rootChatDeployment === undefined;
     const checkTurn = (owner: typeof preparingOwner) => {
+      if (media && owner?.kind === 'run')
+        refuse('Workflow catalog attempts support text only. Choose a model qualified for media.');
+      if (workflowNode(owner)) return;
+      if (runtime.workflowOnly && attemptRequired)
+        refuse('This model needs an approved workflow agent node for this request.');
       if (owner?.reviewer === true) {
         const root = owner.rootChatDeployment;
         if (
@@ -312,9 +337,9 @@ export function createGovernedRouteAdapter(
         return;
       }
       if (owner?.kind !== 'session' || owner.chatTurn !== true) {
-        if (chatOnly)
+        if (attemptRequired)
           refuse(
-            'This request needs interactive chat support. Choose a model qualified for this operation.',
+            'This request needs an interactive chat or a workflow agent node on an approved connection.',
           );
         return;
       }
@@ -334,14 +359,19 @@ export function createGovernedRouteAdapter(
           );
         return;
       }
-      if (chatOnly)
+      if (attemptRequired)
         refuse(
           'Use the main chat’s selected model and connection for this worker, or choose a model qualified for independent use.',
         );
     };
-    if (preparingOwner?.reviewer === true) checkTurn(preparingOwner);
+    if (preparingOwner?.reviewer === true || (media && preparingOwner?.kind === 'run'))
+      checkTurn(preparingOwner);
     const now = clock();
-    const outputLimit = plan.effectiveCap ?? declaredOutputLimit;
+    const requestedOutput = plan.effectiveCap ?? declaredOutputLimit;
+    const outputLimit =
+      requestedOutput === undefined
+        ? undefined
+        : Math.min(requestedOutput, accountOutputLimit ?? requestedOutput);
     if (
       outputLimit === undefined ||
       (limits?.max_output_tokens === undefined &&
@@ -454,12 +484,14 @@ export function createGovernedRouteAdapter(
       };
     };
     // A shorthand window cannot bound a metered reservation. Use the same
-    // provider-managed path as the picker for uncapped foreground chat only.
+    // provider-managed path for eligible uncapped requests.
     if (current !== undefined && limits?.context_tokens === undefined) {
       checkTurn(preparingOwner);
       if (
         !runtime.facts ||
-        (preparingOwner?.chatTurn !== true && preparingOwner?.reviewer !== true)
+        (preparingOwner?.chatTurn !== true &&
+          preparingOwner?.reviewer !== true &&
+          !workflowNode(preparingOwner))
       )
         return refuse();
       return providerManagedQuote();
@@ -509,7 +541,7 @@ export function createGovernedRouteAdapter(
         mediaOutput: [],
       },
       limits: {
-        inputTokens: contextLimit,
+        inputTokens: inputLimit,
         outputTokens: outputLimit,
         requests: 1,
         media: {},
@@ -530,7 +562,7 @@ export function createGovernedRouteAdapter(
         reserved,
         routeKey: connection.routeKey,
         priceSha256: admittedPriceSha256,
-        inputLimit: contextLimit,
+        inputLimit,
         outputLimit,
       },
       open: ({ owner, invocation }) => {

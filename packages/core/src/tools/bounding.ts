@@ -18,6 +18,7 @@ import {
 } from '@relavium/shared';
 
 import { utf8ByteLength } from '@relavium/shared';
+import { additionalUrlCredentials } from '@relavium/shared/url-credential-ranges';
 
 // Re-exported so this module's existing consumers (`engine/size-bounds.ts`, the tests) keep one import path
 // while the IMPLEMENTATION lives in `@relavium/shared` — see its header for why it moved.
@@ -523,6 +524,10 @@ function fillRanges(text: string, ranges: readonly SecretRange[]): string {
  * no-backtracking-RegExp / no-ReDoS posture.
  */
 export function redactSecretShapedText(text: string): string {
+  return addPasswordMasks(text, originalTextProjection(text), false) ?? '[redacted]';
+}
+
+function originalTextProjection(text: string): string {
   // One pass can change the context a later pass decides on, so the projection repeats until it is
   // stable and fails closed otherwise: its output is stable under another projection.
   return toFixedPoint(redactSecretShapedOnce, text, '[redacted]');
@@ -539,7 +544,58 @@ export function redactSecretShapedText(text: string): string {
  * rules a separator decides behind escaped separators (`visitEscapedSeparators`).
  */
 function redactSecretShapedSummaryText(text: string): string {
+  return addPasswordMasks(text, originalSummaryProjection(text), true) ?? '[redacted]';
+}
+
+function originalSummaryProjection(text: string): string {
   return toFixedPoint((value) => redactSecretShapedOnce(value, true), text, '[redacted]');
+}
+
+function passwordMasks(text: string, summary = false) {
+  const escaped = summary ? escapedSeparatorView(text) : text;
+  const spans = additionalUrlCredentials(text, isPublicQueryContact);
+  const combined =
+    escaped === text
+      ? spans
+      : [...spans, ...additionalUrlCredentials(escaped, isPublicQueryContact)];
+  return combined.map((span) => ({ ...span, replacement: '[redacted]' }));
+}
+
+// Only combine masks on original coordinates after the independent projection
+// has settled. Never let a newly hidden label erase another rule's evidence.
+// A failed mapping hides the display and refuses journal admission.
+function addPasswordMasks(
+  text: string,
+  original: string | undefined,
+  summary: boolean,
+  journal = false,
+): string | undefined {
+  if (original === undefined) return undefined;
+  const extra = passwordMasks(text, summary);
+  // Overlapping schemes disagree about username ownership. A key masked
+  // in one reading can run through the other URL and beyond its host.
+  if (extra.some((span) => span.overlaps)) return undefined;
+  if (journal && extra.some((span) => span.ambiguous)) return undefined;
+  if (!extra.length)
+    return original === text || !passwordMasks(original, summary).length ? original : undefined;
+  if (joinSplitHeaderLabels(text) !== text) return undefined;
+  const prior = secretRanges(text, summary);
+  if (replaceRanges(text, prior) !== original) return undefined;
+  // A key in the password may run through the new mask and beyond the
+  // host. Keep this contextual reading alongside, never instead of, prior.
+  const extended = secretRanges(text, summary, extra);
+  const merged = replaceRanges(text, [...prior, ...extended]);
+  // Both readings must agree outside the extra userinfo. A key in either
+  // reading can otherwise swallow a public host or path needed for replay.
+  if (
+    journal &&
+    (replaceRanges(text, extended) !== merged ||
+      replaceRanges(text, [...prior, ...extra]) !== merged)
+  )
+    return undefined;
+  if (redactSecretShapedOnce(merged, summary) !== merged || passwordMasks(merged, summary).length)
+    return undefined;
+  return merged;
 }
 
 function redactSecretShapedOnce(text: string, throughCloser = false): string {
@@ -570,7 +626,9 @@ export function secretShapedRanges(text: string): readonly SecretShapedRange[] {
   if (projected === text) return [];
   const whole = [{ start: 0, end: text.length }];
   if (joinSplitHeaderLabels(text) !== text) return whole;
-  const firstPass = secretRanges(text, false);
+  const extra = passwordMasks(text);
+  const prior = secretRanges(text, false);
+  const firstPass = extra.length ? [...prior, ...secretRanges(text, false, extra)] : prior;
   if (replaceRanges(text, firstPass) !== projected) return whole;
   const masked: SecretShapedRange[] = [];
   for (const run of replacedRuns(firstPass)) {
@@ -609,7 +667,11 @@ function hiddenSpan(text: string, run: SecretRange): SecretShapedRange | undefin
  * Every span the projection masks in `text`; each rule is described at its visitor. `throughCloser` selects
  * the summary's decisions (`redactSecretShapedSummaryText`).
  */
-function secretRanges(text: string, throughCloser: boolean): readonly SecretRange[] {
+function secretRanges(
+  text: string,
+  throughCloser: boolean,
+  extra: readonly SecretRange[] = [],
+): readonly SecretRange[] {
   const ranges: SecretRange[] = [];
   // Ranges merge instead of erasing context, yet some reads see the text as already masked: a key or
   // parameter in a URL userinfo's own text (`UrlUserinfo.ownsUntil`) is that userinfo's, a key's
@@ -636,6 +698,16 @@ function secretRanges(text: string, throughCloser: boolean): readonly SecretRang
   const schemes: SecretRange[] = [];
   visitSplitCredentials(text, report);
   visitUrlUserinfo(text, report);
+  const source = throughCloser && extra.length ? escapedSeparatorView(text) : text;
+  for (const { start, end, replacement } of extra) {
+    // A token-like username belongs to this authority. A password-position
+    // key still gets its own reading through the full masked value.
+    const colon = source.indexOf(':', start);
+    const username = colon < start || colon >= end ? '' : source.slice(start, colon);
+    const split = username.search(/[\r\n\t\u2028\u2029]/);
+    const length = /[?#]/.test(username) ? 0 : split < 0 ? username.length : split;
+    report(start, end, replacement, { schemeStart: start, ownsUntil: start + length });
+  }
   const names = fillRanges(text, owned);
   visitOpaqueQueryValues(names, text, report);
   visitPemBlocks(text, report, throughCloser);
@@ -1275,7 +1347,7 @@ export function projectSecretShapedValue(value: unknown): {
     value,
     new WeakSet<object>(),
     (text) => {
-      const fixed = fixedPointOf(redactSecretShapedOnce, text);
+      const fixed = addPasswordMasks(text, fixedPointOf(redactSecretShapedOnce, text), false, true);
       if (fixed !== undefined) return fixed;
       settled = false;
       return '[redacted]';
@@ -1356,6 +1428,9 @@ function structuredSummaryText(safe: unknown): string {
   }
   parts.push(marked.slice(copied));
   const text = parts.join('');
+  const extra = passwordMasks(text, true);
+  if (extra.some((span) => span.overlaps)) return `[redacted]`;
+  if (extra.length) for (const range of secretRanges(text, true, extra)) masks.push(range);
   return replaceRanges(text, [...secretRanges(text, true), ...masks]);
 }
 
@@ -1463,31 +1538,54 @@ function redactArgVector(
   whole: WholeMask,
 ): unknown[] {
   const out: unknown[] = [];
-  let redactNext: string | undefined;
+  let previous: unknown;
   for (const item of items) {
-    // A credential flag in value position may be the previous flag's value (`--password -MySecret`) or a flag
-    // of its own (`--ask-password --password <pw>`): it is masked as a value and still masks the element after
-    // it, so neither reading leaks. A `-u`/`--user` value that is no user:password pair is processed as any
-    // element (D64 round-1 to round-3 findings on the PR #96 correction).
-    const flag = typeof item === 'string' && isCredentialFlag(item);
-    const masked =
-      redactNext === undefined ? undefined : redactCredentialArgument(redactNext, item, whole);
-    redactNext = undefined;
-    if (masked !== undefined) {
-      out.push(masked);
-      if (flag) redactNext = item;
-      continue;
-    }
-    const inline =
-      typeof item === 'string' ? redactInlineCredential(item, project, whole) : undefined;
-    if (inline !== undefined) {
-      out.push(inline);
-      continue;
-    }
-    if (flag) redactNext = item;
-    out.push(redactSecretShapedWalk(item, seen, project, collide, whole));
+    const masked = credentialArgument(previous, item, project, whole);
+    out.push(masked ?? redactSecretShapedWalk(item, seen, project, collide, whole));
+    previous = item;
   }
   return out;
+}
+
+// Read the original previous element even if it was masked as a value:
+// --ask-password --password <pw> must hide both the second flag and <pw>.
+function credentialArgument(
+  previous: unknown,
+  item: unknown,
+  project: TextProjection,
+  whole: WholeMask,
+): string | undefined {
+  if (typeof previous === 'string' && isCredentialFlag(previous)) {
+    const masked = redactCredentialArgument(previous, item, whole);
+    if (masked !== undefined) return masked;
+  }
+  return typeof item === 'string' ? redactInlineCredential(item, project, whole) : undefined;
+}
+
+/** Read argv boundaries before quoting. Keep the independent text masks. If the
+ * vector rule adds protection, hide the argument in both display and source
+ * coordinates, without inferring offsets from a replacement string. */
+export function commandArgumentMasks(
+  argv: readonly string[],
+  joined: readonly SecretShapedRange[],
+) {
+  const additional: SecretRange[] = [];
+  let offset = 0;
+  const elements = argv.map((item, index) => {
+    const start = offset;
+    offset += item.length + 1;
+    const own = redactSecretShapedText(item);
+    const masked = credentialArgument(argv[index - 1], item, () => own, maskWhole);
+    if (masked === undefined || masked === item || masked === own || !item) return own;
+    additional.push({ start, end: start + item.length, replacement: '[redacted]' });
+    return '[redacted]';
+  });
+  if (!additional.length) return { elements, joinedSpans: joined };
+  const joinedSpans = replacedRuns([
+    ...additional,
+    ...joined.map((range) => ({ ...range, replacement: '[redacted]' })),
+  ]).map(({ start, end }) => ({ start, end }));
+  return { elements, joinedSpans };
 }
 
 /**
@@ -1749,9 +1847,9 @@ function jsonText(value: () => unknown): string {
 }
 
 function makeSummary(text: string): string {
-  // Recognize LF/TAB-split shapes in the complete materialized text before one-line normalization. Clip only after recognition: a closing quote or URL
+  // Recognize line- and tab-split shapes in the complete materialized text before one-line normalization. Clip only after recognition: a closing quote or URL
   // authority separator can be beyond the preview. Raw model/spill text stays unchanged.
-  const recognized = /[\n\t]/.test(text) ? redactSecretShapedSummaryText(text) : text;
+  const recognized = /[\r\n\t\u2028\u2029]/.test(text) ? redactSecretShapedSummaryText(text) : text;
   const oneLine = redactSecretShapedSummaryText(recognized.replace(/\s+/g, ' ').trim());
   return oneLine.length <= SUMMARY_MAX ? oneLine : `${oneLine.slice(0, SUMMARY_MAX)}…`;
 }

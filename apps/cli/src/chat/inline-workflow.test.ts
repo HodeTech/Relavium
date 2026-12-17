@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { WorkflowEngine } from '@relavium/core';
 import { ownUsageEvidence, type LlmProvider, type StreamChunk } from '@relavium/llm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -61,6 +62,8 @@ describe('an inline generated workflow', () => {
     });
     expect(result.status).toBe('completed');
     if (result.status !== 'completed') return;
+    expect(result.costComplete).toBe(true);
+    expect(result.note).not.toContain('unverified');
     expect(started).toEqual(['inline-review']);
     expect(nodes).toEqual(expect.arrayContaining(['start', 'review', 'result']));
     expect(result.workflowId).toBe('inline-review');
@@ -233,8 +236,106 @@ workflow:
       if (result.status !== 'failed') return;
       expect(result.reason).toContain('time limit');
       expect(result.costMicrocents).toBeGreaterThan(0);
+      expect(result.tokens?.input).toBeGreaterThan(0);
+      expect(result.tokens?.output).toBeGreaterThan(0);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('preserves a partial receipt without claiming a known total', async () => {
+    const { cwd, home } = root();
+    const usage = ownUsageEvidence({
+      kind: 'partial',
+      reason: 'missing_fields',
+      known: { inputTokens: 37 },
+    });
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([
+        [
+          { type: 'text_delta', text: 'partial' },
+          { type: 'stop', stopReason: 'stop', usage },
+        ],
+      ]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+    });
+    expect(result).toMatchObject({
+      costComplete: false,
+      usageComplete: false,
+      tokens: { input: 37, output: 0 },
+    });
+  });
+
+  it('keeps outputs but reports uncertain money durability at host departure', async () => {
+    const { cwd, home } = root();
+    const spy = vi.spyOn(WorkflowEngine.prototype, 'start');
+    spy.mockImplementationOnce(function (this: WorkflowEngine, input) {
+      spy.mockRestore();
+      const handle = this.start(input);
+      return {
+        ...handle,
+        depart: async () => {
+          await handle.depart();
+          return { kind: 'closed', moneyDurability: 'uncertain', effectNeedsAttention: false };
+        },
+      };
+    });
+    try {
+      const result = await runInlineWorkflow({
+        yaml: WORKFLOW,
+        providers: scriptedResolver([textTurn('answer')]),
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+      });
+      expect(result).toMatchObject({ status: 'failed', costComplete: false });
+      if (result.status !== 'failed') throw new Error('Missing cost error');
+      expect(result.reason).toContain('could not verify the final cost record');
+      expect(result.partialOutputs).toBeDefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('keeps completed outputs but marks both totals unverified when departure fails', async () => {
+    const { cwd, home } = root();
+    const onListenerError = vi.fn();
+    const spy = vi.spyOn(WorkflowEngine.prototype, 'start');
+    spy.mockImplementationOnce(function (this: WorkflowEngine, input) {
+      spy.mockRestore();
+      const handle = this.start(input);
+      return {
+        ...handle,
+        depart: async () => {
+          await handle.depart();
+          throw new Error('private /path/to/history.db');
+        },
+      };
+    });
+    try {
+      const result = await runInlineWorkflow({
+        yaml: WORKFLOW,
+        providers: scriptedResolver([textTurn('answer')]),
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+        onListenerError,
+      });
+      if (result.status !== 'completed') throw new Error('Expected a completed workflow');
+      expect(result.costComplete).toBe(false);
+      expect(result.usageComplete).toBe(false);
+      expect(JSON.stringify(result.outputs)).toContain('answer');
+      expect(result.note).toContain('Cleanup could not be confirmed');
+      expect(onListenerError).toHaveBeenCalledOnce();
+      expect(JSON.stringify([result, onListenerError.mock.calls])).not.toContain('private /path');
+    } finally {
+      spy.mockRestore();
     }
   });
 
@@ -247,12 +348,13 @@ workflow:
       fsScopeTier: 'sandboxed',
       homeDir: home,
       parentSpentMicrocents: () => 0,
-      onCost: () => Promise.reject(new Error('the ledger is unavailable')),
+      onCost: () => Promise.reject(new Error('private /path/to/history.db')),
     });
     expect(result.status).toBe('failed');
     if (result.status !== 'failed') return;
     expect(result.cancelled).toBeUndefined();
     expect(result.reason).toContain('cost could not be recorded');
+    expect(JSON.stringify(result)).not.toContain('private /path');
   });
 
   it('does not report a clean completion when a parent commitment write rejects', async () => {
@@ -276,12 +378,13 @@ workflow:
       fsScopeTier: 'sandboxed',
       homeDir: home,
       parentSpentMicrocents: () => 0,
-      onCommitment: () => Promise.reject(new Error('the commitment ledger is unavailable')),
+      onCommitment: () => Promise.reject(new Error('private /path/to/history.db')),
     });
     expect(result.status, result.status === 'refused' ? result.reason : '').toBe('failed');
     if (result.status !== 'failed') return;
     expect(result.cancelled).toBeUndefined();
     expect(result.reason).toContain('cost could not be recorded');
+    expect(JSON.stringify(result)).not.toContain('private /path');
   });
 
   it('refuses an effectful grant and a human gate before building an engine', async () => {

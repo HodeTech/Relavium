@@ -420,7 +420,7 @@ export { createInputNodeExecutor, createOutputNodeExecutor } from './engine/node
 // Built-in ToolRegistry + dispatch (1.T) — the engine-side registry the AgentRunner (1.O) and
 // AgentSession (1.V) invoke; side effects go through the injected ToolHost seam (ADR-0037;
 // tool-registry.md). Pure: zero platform imports, unit-testable against a stub host.
-export { createToolRegistry, scrubbedCommandDisplay } from './tools/registry.js';
+export { commandMaskPolicy, createToolRegistry, scrubbedCommandDisplay } from './tools/registry.js';
 // Where the event preview's secret projection masks a text, as ranges of that text (the command card hides the same spans).
 export { redactSecretShapedText, secretShapedRanges } from './tools/bounding.js';
 export type { SecretShapedRange } from './tools/bounding.js';

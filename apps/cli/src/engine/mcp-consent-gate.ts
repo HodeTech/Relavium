@@ -6,6 +6,7 @@ import type { GlobalOptions } from '../process/options.js';
 import { isInteractiveTerminal } from '../process/output-mode.js';
 import { INVISIBLE_CHARS } from '../render/invisible-chars.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
+import { screenText } from '../render/tui/screen-text.js';
 import type { ResolvedServerRef, StdioConsentGate } from './mcp-servers.js';
 import {
   appendGrant,
@@ -583,7 +584,28 @@ const MAX_DISPLAYED_ENTRIES = 12;
 /** Every displayed field goes through this: terminal controls stripped, length bounded. */
 function safe(text: string): string {
   const cleaned = clean(text);
-  return cleaned.length <= MAX_FIELD_CHARS ? cleaned : `${cleaned.slice(0, MAX_FIELD_CHARS)}…`;
+  // Keep a literal escape distinguishable from an actual separator. Neither
+  // clipping nor display escaping changes the argv used for approval or launch.
+  // Home folds compatibility characters and omits invisible characters.
+  // Keep the unmodified field for rendering, testing both readings for
+  // a literal escape before inserting any of our own.
+  const normalized = cleaned.normalize('NFKC');
+  const escapeSlashes =
+    /[\u2028\u2029]|\\u202[89]/.test(normalized) ||
+    (normalized.includes('\\') &&
+      /\\u202[89]/.test(screenText(normalized.replace(INVISIBLE_CHARS, ''))));
+  let shown = '';
+  for (const point of cleaned) {
+    const visible =
+      escapeSlashes && point.normalize('NFKC') === '\\'
+        ? '\\\\'
+        : point === '\u2028' || point === '\u2029'
+          ? escapeOf(point)
+          : point;
+    if (shown.length + visible.length > MAX_FIELD_CHARS) return shown + '…';
+    shown += visible;
+  }
+  return shown;
 }
 
 /** {@link safe} before its length bound: terminal controls stripped, secrets masked, zero-width characters removed. */

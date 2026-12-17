@@ -282,12 +282,13 @@ test('every declared filesystem and secrets anchor matches current production so
 });
 
 test('secrets workload corrections retain independent complete-count and reader-witness pins', () => {
-  assert.equal(secretsControls.length, 139);
+  assert.equal(secretsControls.length, 141);
   assert.equal(
     secretsControls.reduce((count, control) => count + 1 + (control.witnesses ?? []).length, 0),
     // ADR-0172 combines initial source read and inspection failures. Both witnesses remain
     // covered, and two more pin mode observation on conflicting publication-time reads.
-    554,
+    // ADR-0237 also pins ambiguous URL display and journal refusal independently.
+    556,
   );
   for (const [id, file, expectedTests] of [
     ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 85],
@@ -381,7 +382,9 @@ test('secrets workload corrections retain independent complete-count and reader-
       'core-summary-escape-view',
       'core-summary-pem-markers',
     ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 234]),
-    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 136],
+    ['url-nested-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
+    ['url-journal-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
+    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 153],
     ...[
       'diagnostic-joined-before-masking',
       'diagnostic-joined-original-boundary',

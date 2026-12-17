@@ -1,5 +1,11 @@
-import { MEMBER_MASK, maskText, maskedAsMember, scrubLeaves } from './output-masking.js';
-import { sanitizeInline, stripTerminalControls } from './sanitize.js';
+import {
+  MEMBER_MASK,
+  maskText,
+  maskedAsMember,
+  outputMember,
+  scrubLeaves,
+} from './output-masking.js';
+import { sanitizeInline, sanitizeOutput } from './sanitize.js';
 
 /**
  * The workflow's outputs on the HUMAN surfaces (MVP-A1): the `run` TUI final summary, the plain (no-TTY) line
@@ -12,13 +18,13 @@ import { sanitizeInline, stripTerminalControls } from './sanitize.js';
  * serialized**: `JSON.stringify` turns a newline into the two characters `\n`, and a key right after it would then
  * have no word boundary for the scrubber to see. Masking leaves also keeps one field's text from joining the next
  * field's into a false match. A leaf alone cannot show a shape whose name is the member's KEY (`"x-api-key": "…"`),
- * so each member with a primitive value, a top-level output included, also has its NAME read: as the one-member JSON
+ * so each member, a top-level output included, also has its NAME read: as the one-member JSON
  * text `{"<key>":"v"}` with a stand-in value, the form the scrubber reads in a serialized object. When the scrubber
  * masks the stand-in, the member's value is masked whole, unless the name is a secret shape of its own that the
  * scrubber masks up to its end (`Basic plan`): that name is not a label. The value's own text never joins its name
  * or a neighbour, so it cannot turn a token already masked in place into a whole-value mask. Top-level keys are
  * authored ids, so they get the one-line {@link sanitizeInline}. A secret input the engine already masked (`{ secret: true, ref }`)
- * is rendered as that masked object, never unwrapped. The masking rules themselves live in `output-masking.ts`, the one
+ * stays masked and a credential name hides even that object. The masking rules themselves live in `output-masking.ts`, the one
  * seam this summary and the node page's output preview both mask through.
  *
  * Outputs are the run's deliverable, not a diagnostic, so they do NOT get `sanitizeUntrusted`'s whole-text
@@ -66,13 +72,20 @@ export function formatRunOutputs(
     // Labels are leaves too; keep the original display order and mask before joining.
     const safeKey = leafRedactor === undefined ? key : leafRedactor(key);
     if (safeKey !== key) masked = true;
-    const label = `${indent}  ${sanitizeInline(safeKey)}:`;
+    const label = `${indent}  ${sanitizeInline(sanitizeOutput(safeKey))}:`;
     if (budget <= 0) {
       lines.push(`${label} …`);
       truncated = true;
       continue;
     }
-    const output = renderOutput(key, outputs[key], label, indent, budget, leafRedactor);
+    const output = renderOutput(
+      key,
+      outputMember(outputs, key),
+      label,
+      indent,
+      budget,
+      leafRedactor,
+    );
     for (const line of output.lines) lines.push(line);
     budget -= output.chars;
     masked ||= output.masked;
@@ -137,7 +150,7 @@ function noteCause(truncated: boolean, masked: boolean): string {
 /**
  * Output `key`'s value as display text: secret shapes masked on the original text, then terminal controls stripped.
  * A string is itself; anything else is compact JSON over a copy whose every string — keys included — was masked
- * first (see the module note). A primitive value's output key is also read, as a nested member's is.
+ * first (see the module note). Each output key is also read, as a nested member's is.
  * `masked` says whether anything was masked.
  */
 function displayValue(
@@ -155,19 +168,20 @@ function displayValue(
     if (shown !== maskedText) onMask();
     return shown;
   };
+  const member = maskedAsMember(key, value, onMask);
   if (typeof value === 'string') {
-    const shown = maskedAsMember(key, scrub(value), onMask);
-    return { text: stripTerminalControls(typeof shown === 'string' ? shown : MEMBER_MASK), masked };
+    const shown = member === value ? scrub(value) : member;
+    return { text: sanitizeOutput(typeof shown === 'string' ? shown : MEMBER_MASK), masked };
   }
   try {
     const json = JSON.stringify(
-      maskedAsMember(key, scrubLeaves(value, scrub, onMask, new Set()), onMask),
+      member === value ? scrubLeaves(value, scrub, onMask, new Set()) : member,
     );
-    return { text: stripTerminalControls(json ?? String(value)), masked };
+    return { text: sanitizeOutput(json ?? String(value)), masked };
   } catch {
     // A value JSON cannot represent (a cycle, a BigInt, nesting too deep) — said, not thrown: the summary must
     // still print.
-    return { text: '[unrepresentable value]', masked: false };
+    return { text: '[unrepresentable value]', masked };
   }
 }
 

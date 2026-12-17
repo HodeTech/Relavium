@@ -23,6 +23,7 @@ import { CliError, toCliError } from './errors.js';
 import {
   assertHolds,
   carryOwnership,
+  createReviewedExclusive,
   identityOfDescriptor,
   verifyPlaced,
   writeForced,
@@ -53,11 +54,11 @@ export function chmodForStorage(path: string, mode: number): void {
 }
 
 /**
- * The session-export file write. Without `force` it is `wx`: atomic no-overwrite admission, never following a link. With `force` it is
+ * The session-export file write. Without `force`, flush a staged file and publish it with an exclusive hard link. With `force` it is
  * the forced-write sequence ({@link writeForced}): the target is looked at without being followed, a plain file is replaced through a
  * temporary and a rename, and a link, a FIFO or a device is refused. The `w` open it replaces followed a link swapped in after a look,
  * waited on a FIFO swapped in, and truncated before it wrote (security sitting on PR #102, M1). `guard`, when given, is run before the
- * `wx` create and at the forced write's steps ({@link DirectoryGuard}); it narrows a swap of the directory's name and cannot close it.
+ * staging, during placement checks and at the forced write's steps ({@link DirectoryGuard}); it narrows a swap of the directory's name and cannot close it.
  */
 export function writeFileForStorage(
   path: string,
@@ -69,8 +70,7 @@ export function writeFileForStorage(
     if (force) {
       writeForced(path, content, guard);
     } else {
-      guard?.();
-      writeFileSync(path, content, { encoding: 'utf8', flag: 'wx' });
+      createReviewedExclusive(path, content, guard ?? (() => undefined));
     }
   } catch (error) {
     throwOwnedFilesystemFailure(error);

@@ -554,8 +554,12 @@ reconnect in `/models` before starting a worker on the new account.
 A saved agent that uses a different connection still needs a model
 qualified for that use.
 
-When a reviewed model lacks a numeric output maximum, the interactive
-adapter bounds the request locally. A shorthand context label cannot
+Inline and saved workflow agents can use these capabilities on their
+[own approved connection](../shared-core/provider-and-model-resolution.md#ordered-entries-and-saved-choices).
+A workflow may use a different account from the chat. Each agent and fallback
+must have an eligible route. The inline run shares the chat's spending limit.
+
+When a reviewed model lacks a numeric output maximum, the adapter bounds the request locally. A shorthand context label cannot
 support an exact monetary reservation. A USD budget or strict price
 policy still requires a usable USD tariff and numeric bounds. A credit
 cap requires applicable native-credit evidence. See

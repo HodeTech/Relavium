@@ -123,8 +123,8 @@ export interface SessionExportView {
 export interface SessionExportPort {
   /** Where an export would write NOW, worked out and not written (`prepareSessionExport`). May throw (no project, no free id, …). */
   readonly prepare: () => SessionExportView;
-  /** Write the scaffold now: the session's own `/export` (`exportSessionToProject`), and the file it wrote, project-relative. May throw. */
-  readonly commit: () => { readonly target: string };
+  /** Pass the exact view returned by prepare, once. A stale or reconstructed view requires a new review. */
+  readonly commit: (shown: SessionExportView) => { readonly target: string };
   /** What a fault of either says, in the product's words (never the fault's own message). */
   readonly failure: (cause: unknown) => string;
   /** The review notice's sentence (`SESSION_EXPORT_REVIEW_NOTICE`'s): what the scaffold is, and what to review before committing it. */

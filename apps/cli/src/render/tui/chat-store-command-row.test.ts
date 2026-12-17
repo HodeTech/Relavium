@@ -63,6 +63,19 @@ describe("a command's row names its program and counts its arguments", () => {
     expect(row).not.toContain(SECRET);
   });
 
+  it('masks a credential in the program itself before adding the argument count', () => {
+    expect(rowOf('run_command', command('./sk-proj-' + SECRET.repeat(3), '--help'))).toBe(
+      './[redacted] (1 argument)',
+    );
+    expect(rowOf('run_command', command('./password=' + SECRET))).toBe('./[redacted]');
+    expect(rowOf('run_command', command("password='x " + SECRET, "rest'"))).toBe(
+      '[redacted] (1 argument)',
+    );
+    expect(rowOf('run_command', command('-ualice:' + SECRET, '-n'))).toBe(
+      '[redacted] (1 argument)',
+    );
+  });
+
   it('falls back to the preview target when a command has no field, and leaves any other tool its own target', () => {
     expect(rowOf('run_command', { kind: 'operation', target: 'git', fields: [] })).toBe('git');
     expect(rowOf('write_file', { kind: 'operation', target: 'src/a.ts', fields: [] })).toBe(

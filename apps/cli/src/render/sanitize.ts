@@ -25,6 +25,11 @@ export function sanitizeInline(text: string): string {
   return stripTerminalControls(text).replace(/[\t\n]+/g, ' ');
 }
 
+/** Escape Unicode line separators after masking, before measuring display limits. */
+export function sanitizeOutput(text: string): string {
+  return stripTerminalControls(text).replace(/[\u2028\u2029]/gu, escapeAsJsonUnicode);
+}
+
 /**
  * The sanitizer for text this process did NOT author — a rejection message, a provider response body, an MCP
  * error, a tool result, a stack trace.

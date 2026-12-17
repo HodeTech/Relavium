@@ -10,18 +10,44 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 
-import type { FsCapability, FsScopeTier } from '@relavium/core';
+import {
+  BUILTIN_TOOLS,
+  createToolRegistry,
+  unwiredEffectJournal,
+  type FsCapability,
+  type FsScopeTier,
+} from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { assembleToolEnv } from './assemble.js';
 import { FsPolicyError, admitInvocationFsGrants, selectInvocationFsPolicy } from './fs-policy.js';
 import { createNodeFsCapability } from './fs.js';
 
-const observed = vi.hoisted(() => ({ open: vi.fn(), readdir: vi.fn(), realpath: vi.fn() }));
+const observed = vi.hoisted(() => ({
+  syntheticWalk: false,
+  extra: false,
+  open: vi.fn(),
+  readdir: vi.fn(),
+  realpath: vi.fn(),
+}));
 vi.mock('node:fs/promises', async (original) => {
   const native = await original<typeof import('node:fs/promises')>();
   return {
     ...native,
+    opendir: (...args: Parameters<typeof native.opendir>) => {
+      if (!observed.syntheticWalk) return native.opendir(...args);
+      return Promise.resolve({
+        close: async () => {},
+        *[Symbol.iterator]() {
+          // Protected names cannot change the result of a walk at its exact matcher ceiling.
+          yield { name: '.npmrc', isDirectory: () => false };
+          for (let index = 0; index < 4096; index++) {
+            const extra = observed.extra && index === 4095 ? 'x' : '';
+            yield { name: String(index).padStart(5, '0') + extra, isDirectory: () => false };
+          }
+        },
+      });
+    },
     open: (...args: Parameters<typeof native.open>) => {
       observed.open(args[0]);
       return native.open(...args);
@@ -161,6 +187,46 @@ describe.each(['sandboxed', 'project'] as const)('literal glob scope in %s', (ti
   });
 });
 
+it('charges a whole walk for list and read globs through the last allowed matcher step', async () => {
+  const fs = capability();
+  // 5 path units + 1 segment + 4085 stars + 5 failed literal checks = 4096 units per name, times 4096 names.
+  const glob = '*'.repeat(4085) + 'z';
+  observed.syntheticWalk = true;
+  try {
+    expect((await fs.listDirectory('.', { glob })).entries).toEqual([]);
+    await expect(fs.readFile(glob, { glob: true })).rejects.toThrow(/matched no files/);
+    observed.extra = true;
+    const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: { fs } });
+    for (const [name, args] of [
+      ['list_directory', { path: '.', glob }],
+      ['read_file', { path: glob, glob: true }],
+    ] as const) {
+      await expect(
+        registry.dispatch(
+          { type: 'tool_call', id: 'globs', name, args },
+          {
+            nodeId: 'n',
+            grantedToolIds: new Set([name]),
+            config: {},
+            toolPolicy: {},
+            fsScope: 'project',
+            gateApproved: false,
+            effects: unwiredEffectJournal(),
+            effectSlot: 0,
+          },
+        ),
+      ).rejects.toMatchObject({
+        message: `${name}: matcher work limit reached. Narrow the directory or simplify the glob.`,
+        recoverable: true,
+        retryable: false,
+      });
+    }
+  } finally {
+    observed.syntheticWalk = false;
+    observed.extra = false;
+  }
+});
+
 it('sandboxed still ignores invocation extra roots with absent selectors', async () => {
   const fs = capability('sandboxed');
   await expect(fs.readFile('../grant/ok.txt', { glob: true })).rejects.toThrow(/scope/);
@@ -281,3 +347,24 @@ it.runIf(process.platform !== 'win32')(
     }
   },
 );
+
+it('does not charge protected names to either discovery matcher', async () => {
+  const fs = capability();
+  // 5+5+3 path units, one segment, 4077 stars and 5 retries per public name.
+  const glob = '*'.repeat(4077) + 'z';
+  observed.syntheticWalk = true;
+  try {
+    for (const extra of [false, true]) {
+      observed.extra = extra;
+      const found = await fs.findFiles?.('.', { glob });
+      const searched = await fs.searchFiles?.('.', { glob, pattern: 'unused' });
+      for (const result of [found, searched]) {
+        expect(result?.stats.limit).toBe(extra ? 'work' : undefined);
+        expect(result?.stats.entriesVisited).toBe(4097);
+      }
+    }
+  } finally {
+    observed.syntheticWalk = false;
+    observed.extra = false;
+  }
+});

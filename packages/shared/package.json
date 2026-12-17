@@ -60,6 +60,11 @@
       "import": "./dist/signed-catalog.js",
       "default": "./dist/signed-catalog.js"
     },
+    "./url-credential-ranges": {
+      "types": "./dist/url-credential-ranges.d.ts",
+      "import": "./dist/url-credential-ranges.js",
+      "default": "./dist/url-credential-ranges.js"
+    },
     "./terminal-safe": {
       "types": "./dist/terminal-safe.d.ts",
       "import": "./dist/terminal-safe.js",

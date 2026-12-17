@@ -24,6 +24,10 @@ it('the installed stdio client closes on a resource beyond its receive buffer', 
   try {
     expect(connection.childPid).toBeDefined();
     expect(connection.discoveryIdentity?.()).toBeDefined();
+    await expect(connection.callTool('sample', { large: false })).rejects.toMatchObject({
+      reason: 'not_started',
+    });
+    await connection.listTools();
     expect(await connection.callTool('sample', { large: false })).toMatchObject({
       isError: false,
       content: [

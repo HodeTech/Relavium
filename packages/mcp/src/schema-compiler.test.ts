@@ -109,6 +109,22 @@ describe('compileJsonSchemaToZod — supported subset (happy paths)', () => {
     expect(s.safeParse('a').success).toBe(false);
   });
 
+  it('enforces the lenient dialect at each visited nested schema (ADR-0092)', () => {
+    const envelope = (items: unknown) => ({
+      type: 'object',
+      properties: { values: { type: 'array', minItems: 1, items } },
+    });
+    const numeric = compileOk(
+      envelope({ type: 'number', minimum: 1, exclusiveMinimum: 5, multipleOf: 3 }),
+    );
+    expect(numeric.safeParse({ values: [2] }).success).toBe(true);
+    expect(numeric.safeParse({ values: [0] }).success).toBe(false);
+    expect(numeric.safeParse({ values: [] }).success).toBe(false);
+    expect(compileJsonSchemaToZod(envelope({ type: 'number', oneOf: [] })).ok).toBe(false);
+    const text = compileOk(envelope({ type: 'string', pattern: '['.repeat(4097) }));
+    expect(text.safeParse({ values: ['a'] }).success).toBe(true);
+  });
+
   it('accepts a string `pattern` but does NOT enforce it (no untrusted-regex ReDoS surface)', () => {
     // A catastrophic-backtracking regex from a hostile server is never compiled/run — the string is accepted
     // and the server validates server-side. We only assert the value is treated as a plain string here.

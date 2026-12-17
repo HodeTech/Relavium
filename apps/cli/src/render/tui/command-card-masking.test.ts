@@ -59,6 +59,13 @@ const readableDocument = (document: ReviewDocument): string =>
 
 /** The cases of the finding: the shapes the engine masks and the card did not, a header both mask, and an embedded quote. */
 const CASES: readonly (readonly [string, readonly string[], string])[] = [
+  ['a bare password flag', ['tool', '--password', SECRET], SECRET],
+  ['a bare token flag', ['tool', '--token', SECRET, 'tail'], SECRET],
+  ['a bare API key', ['tool', '--api-key', SECRET], SECRET],
+  ['a short password flag', ['docker', 'login', '-p', SECRET], SECRET],
+  ['a flag with a quoted value', ['tool', '--password', "it's " + SECRET], SECRET],
+  ['a user and password', ['curl', '-u', 'alice:' + SECRET], SECRET],
+  ['a nested scheme', ['tool', 'https://u:p@' + SECRET + '://tail@host'], SECRET],
   ['password=<value>', ['tool', `password=${SECRET}`], SECRET],
   ['--api_key=<value>', ['tool', '--api_key=abcd1234efgh5678ijkl'], 'abcd1234efgh5678ijkl'],
   ['secret=<value>', ['tool', 'secret=hunter2'], 'hunter2'],
@@ -69,6 +76,29 @@ const CASES: readonly (readonly [string, readonly string[], string])[] = [
   ],
   ["a password='<value>' element with an embedded quote", ['psql', `password='${SECRET}'`], SECRET],
   ['a quote elsewhere in the element', ['tool', `it's password='${SECRET}' ok`, 'second'], SECRET],
+  [
+    'an outer password beside a URL in quotes',
+    ['tool', "password='" + SECRET + " https://u:p/foo@h'"],
+    SECRET,
+  ],
+  ['a sensitive program name', ['./password=' + SECRET, '--help'], SECRET],
+  [
+    'a split password beside two other masks',
+    ['tool', 'secret=aaaaaa password=', SECRET + ' token=bbbbbb'],
+    SECRET,
+  ],
+  [
+    'a split password beside a masked URL',
+    ['tool', 'Bearer Other936q password=', SECRET + ' https://u:p/AB@h'],
+    SECRET,
+  ],
+  ['a split assignment with quotes', ['psql', 'PGPASSWORD', "=''" + SECRET + "'"], SECRET],
+  [
+    'a quoted split header between public arguments',
+    ['tool', 'public', 'Authorization:', 'a b ' + SECRET, '-n'],
+    SECRET,
+  ],
+  ['a split token with a multi-word value', ['tool', 'token:', 'a b ' + SECRET], SECRET],
   ['a secret split from its key across two arguments', ['tool', 'password=', SECRET], SECRET],
 ];
 
@@ -188,7 +218,9 @@ describe('a command card hides what the event preview of the command hides', () 
       const { store, frame, showList } = openStore();
       const preview = commandPreview(argv);
       store.applyToolLiveEvent({ phase: 'preview', callId: 'c1', toolId: 'run_command', preview });
-      const document = store.getSnapshot().toolDisplays.get('c1')?.document;
+      const display = store.getSnapshot().toolDisplays.get('c1');
+      expect(display?.target).not.toContain(secret);
+      const document = display?.document;
       expect(document?.valid).toBe(true);
       expect(readableDocument(document as ReviewDocument)).not.toContain(secret);
       if (summary !== undefined)
@@ -213,15 +245,14 @@ describe('a command card hides what the event preview of the command hides', () 
     },
   );
 
-  it('does not mask an ordinary command, and a file edit keeps its own masks', () => {
+  it('leaves an ordinary command readable and applies engine masks to other targets too', () => {
     const argv = ['git', 'log', '--oneline', '-n', '5', 'a b'];
     const document = createReviewDocument(commandPreview(argv), { requireAllMasks: true });
     expect(document.masks).toEqual([]);
     expect(document.required).toEqual([]);
     expect(readableDocument(document)).toContain("git log --oneline -n 5 'a b'");
-    // A document that is not a command's is built exactly as before: the engine's spans are added to a command only.
     const plain = createReviewDocument(commandPreview(['tool', `password=${SECRET}`]));
-    expect(plain.masks).toEqual([]);
+    expect(readableDocument(plain)).not.toContain(SECRET);
   });
 
   it('masks the whole title when the quoting hides a secret from a scan of the title alone', () => {
@@ -242,6 +273,55 @@ describe('a command card hides what the event preview of the command hides', () 
     );
     expect(readable(located.fields[0] as ReviewField)).toBe('tool -n 5 \u0000');
   });
+});
+
+describe('file approval targets and path fields have the engine and diagnostic masks', () => {
+  it.each(['write_file', 'edit_file'])(
+    '%s hides the path in the card, list and details',
+    (toolId) => {
+      const target = 'notes/password=' + SECRET + '.txt';
+      const preview: ToolPreview = {
+        kind: 'operation',
+        target,
+        fields: [{ name: 'Path', value: 'notes/secret=' + SECRET }],
+      };
+      const { store, frame, showList } = openStore();
+      store.applyToolLiveEvent({ phase: 'started', callId: 'c1', toolId });
+      store.applyToolLiveEvent({ phase: 'preview', callId: 'c1', toolId, preview });
+      expect(store.getSnapshot().toolDisplays.get('c1')?.target).toBe('notes/[redacted]');
+      void store.requestApproval(
+        {
+          toolId,
+          action: 'fs_write',
+          preview: { path: 'notes/[redacted]' },
+          unredactedPreview: { path: target },
+        },
+        true,
+        undefined,
+        { callId: 'c1', preview },
+      );
+      const card = frame();
+      expect(card.page.rows.join('\n')).not.toContain(SECRET);
+      expect(card.page.maskedRows.join('\n')).not.toContain(SECRET);
+      expect(card.review.document?.masks).toHaveLength(2);
+      store.answerApproval({ outcome: 'reject' });
+      store.applyToolLiveEvent({
+        phase: 'completed',
+        callId: 'c1',
+        toolId,
+        outcome: 'denied',
+        summary: 'Denied',
+      });
+      store.openDetails();
+      showList();
+      store.handleReviewInput('', { return: true });
+      const details = frame();
+      expect(details.review.kind).toBe('details');
+      expect(details.review.document?.masks).toHaveLength(2);
+      expect(details.page.rows.join('\n')).not.toContain(SECRET);
+      expect(details.page.maskedRows.join('\n')).not.toContain(SECRET);
+    },
+  );
 });
 
 describe('everything the event preview masks of a command is masked in the card document', () => {

@@ -369,6 +369,8 @@ export type ToolLiveEvent =
       readonly callId: string;
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      /** The host workflow result's status. A queued launch still awaits confirmation. */
+      readonly workflowStatus?: RunWorkflowResult['status'];
       /** The registry or host confirmed that this reviewed request was not sent. */
       readonly networkNotSent?: true;
       /** Display only. Local exhaustion stopped the request before review. */
@@ -810,6 +812,10 @@ export type RunWorkflowResult =
       readonly workflowId: string;
       readonly outputs: Readonly<Record<string, unknown>>;
       readonly summary: readonly InlineWorkflowNodeStatus[];
+      /** False when the number covers only known charges. */
+      readonly costComplete?: boolean;
+      /** False for partial or missing usage, independently of price. */
+      readonly usageComplete?: boolean;
       readonly costMicrocents: number;
       readonly tokens: { readonly input: number; readonly output: number };
       readonly durationMs: number;
@@ -821,7 +827,13 @@ export type RunWorkflowResult =
       /** The turn's own abort or a cooperative cancellation, not a schema, execution or accounting failure. */
       readonly cancelled?: true;
       readonly partialOutputs?: Readonly<Record<string, unknown>>;
+      /** Known usage before failure, including completed nodes. */
+      readonly tokens?: { readonly input: number; readonly output: number };
       readonly summary?: readonly InlineWorkflowNodeStatus[];
+      /** False when the number covers only known charges. */
+      readonly costComplete?: boolean;
+      /** False for partial or missing usage, independently of price. */
+      readonly usageComplete?: boolean;
       readonly costMicrocents?: number;
     }
   | { readonly status: 'queued'; readonly workflow: string; readonly note: string }
@@ -1194,6 +1206,7 @@ export interface ToolDispatchOutcome {
   readonly truncated: boolean;
   /** The question record of an `ask_user` call that showed a card (ADR-0133); absent for every other call. */
   readonly ask?: SessionAskRecord;
+  readonly workflowStatus?: RunWorkflowResult['status'];
   /** Sanitized payloads the bus envelopes into `agent:tool_call` / `agent:tool_result`. */
   readonly events: { readonly call: ToolCallEventData; readonly result: ToolResultEventData };
 }

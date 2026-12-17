@@ -1,24 +1,13 @@
 # MCP Integration
 
-- **Status**: Stable
-- **Canonical home**: how Relavium integrates the Model Context Protocol (MCP) — in both directions
+- **Status**: Stable for inbound tools. Outbound serving is unimplemented.
+- **Canonical home**: how Relavium agents consume tools on [MCP](https://modelcontextprotocol.io) servers. The host discovers namespaced tools and checks their arguments against the supported subset before dispatch.
 - **Related**: [built-in-tools.md](built-in-tools.md), [../contracts/agent-yaml-spec.md](../contracts/agent-yaml-spec.md), [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md), [../contracts/config-spec.md](../contracts/config-spec.md), [../../architecture/shared-core-engine.md](../../architecture/shared-core-engine.md)
-
-Relavium integrates [MCP](https://modelcontextprotocol.io) **bidirectionally**:
-
-1. **Agents consuming MCP tools** (inbound) — an agent declares MCP servers and the engine exposes their tools to the LLM.
-2. **Agents as MCP servers** (outbound) — a Relavium workflow is itself published as an MCP tool that external clients (Claude Desktop, Cursor, other MCP hosts) can invoke.
 
 ```mermaid
 flowchart LR
-  subgraph Inbound["Agents consume MCP tools"]
-    A[Agent] -->|tools/call| MS[(MCP server)]
-    MS -->|tool result| A
-  end
-  subgraph Outbound["Workflows as MCP servers"]
-    EXT[Claude Desktop / Cursor] -->|tools/call relavium_*| AD[Relavium MCP adapter]
-    AD --> ENG["@relavium/core run"]
-  end
+  A[Agent] -->|tools/call| MS[(MCP server)]
+  MS -->|tool result| A
 ```
 
 ## Agents consuming MCP tools (inbound)
@@ -270,7 +259,7 @@ text, re-sent to the provider on every subsequent turn of the session.
 | --- | --- | --- |
 | Tools admitted per server (across all `tools/list` pages) | **256** | application |
 | One tool's `description` | **8 KiB** | application |
-| One server's whole discovery payload (names + descriptions + schemas) | **1 MiB** | application |
+| One server's whole discovery payload (names, descriptions, input and output schemas) | **1 MiB** | application |
 | One string literal or `enum` member inside a schema | **4 KiB** | application |
 | One schema property name | **256 B** | application |
 | One `tools/call` result's text, summed across parts | **1 MiB** | application |
@@ -303,9 +292,11 @@ stays open for the whole session, so a body cap would fire on a healthy one. The
 event boundary — a blank line, terminated by `\n`, `\r\n` or a lone `\r`.
 
 Every bound counts **UTF-8 bytes**, and a schema is measured as its canonical JSON serialization — the form
-that actually travels. An over-bound **tool** is dropped and reported through the same `SkippedTool` channel
-an unsupported `inputSchema` uses, so the server stays usable; an over-bound **result or message fails the
-call**, because half a tool result reaching the model is a wrong answer that looks like a right one. Once a
+that actually travels. An over-bound tool definition normally goes through the same
+`SkippedTool` channel as an unsupported `inputSchema`, so the server stays usable.
+The SDK checks output contracts first. An `outputSchema` containing a string over
+4 KiB stops the whole startup group (see [Tool discovery](#tool-discovery)).
+An over-bound **result or message fails the call** because a partial result could mislead the model. Once a
 server's aggregate budget is spent the remaining tools are refused too, in declaration order, so the same
 catalogue always yields the same tool set.
 
@@ -316,7 +307,56 @@ catalogue always yields the same tool set.
 | **Dynamic** | no `tools_allowlist` | the host calls `tools/list` at connect and admits every discovered tool. |
 | **Allowlisted** | a `tools_allowlist` is declared on the server entry | the host still calls `tools/list`, then **narrows** the admitted set to the named tools (the rest are skipped + surfaced) — deterministic in *which* tools an agent may call. |
 | **Conflict resolution** | two servers expose the same tool name | the host namespaces every tool as `mcp_{server}_{tool}` (`mcp_github_create_issue` vs `mcp_jira_create_issue`), which disambiguates the collision; a residual collision *after* namespacing **fails closed** (the colliding tool is skipped, never silently shadowing another). |
-| **Schema validation** | every call | the host compiles the server-reported JSON Schema into a validator at discovery — an `inputSchema` outside the supported subset **drops the tool** (fail-closed, never admitted unvalidated) — and each call's args are validated against it before dispatch. |
+| **Schema validation** | each discovered namespaced call | Discovery compiles the [lenient MCP subset](json-schema-subset.md#per-keyword-matrix). Forbidden constructs such as `$ref` at visited schema nodes, unsupported shapes and compiler budget overruns drop that tool. Dispatch checks the admitted constraints. |
+
+On typed schemas this includes nested `minimum` and `minItems`. Other assertions such as `exclusiveMinimum` and `multipleOf` are ignored even inside properties and arrays. The input compiler never executes a server's `inputSchema.pattern`. Servers remain responsible for their full contract. [ADR-0092](../../decisions/0092-output-schema-is-validated-by-the-compiler-we-already-own.md) keeps strict validation for authored output schemas separate.
+
+**SDK output contracts.** The SDK requests a validator for each optional
+`outputSchema` before returning the discovery page, even for a tool outside the
+host allowlist. Under [ADR-0238](../../decisions/0238-guard-mcp-output-patterns-before-sdk-compilation.md),
+the owned client's validator hook inspects the schema before compilation. It
+refuses the assertions `pattern` and `patternProperties`, asynchronous validators,
+unsupported formats (including `regex`), schema identifiers, non-local references
+and direct reference chains that cycle or exceed 32 links. A link to a
+boolean schema also counts. Discovery rejects reference cycles through
+combinators, conditionals or schema dependencies that revisit the same data.
+Recursion through a child property or array item remains possible.
+A second raw `#`, raw U+2028 or U+2029, or an isolated surrogate in a local
+reference can change the SDK's target and is refused. Spell a literal hash
+in a key as `%23` and percent-encode line separators.
+Two output contracts for the same tool name also stop discovery because
+the binding is ambiguous.
+
+The hook distinguishes assertion keywords from property names and literal data.
+For example, a field called `pattern` in a `properties` map or a key in an object
+under `const` can carry data. A local JSON pointer that selects such a map or
+literal as a schema subjects the target to the same checks. An unrelated pointer
+does not change how the map is interpreted.
+
+Each server's discovery walk has one budget across all pages. The hook allows
+256 validators, 2,000 JSON entries and 1 MiB of serialized output schemas in
+total. It counts literal data too. Each contract may contain up to 32 levels of
+containers, 256 UTF-8 bytes per key and 4 KiB per string. A refresh starts with a
+fresh budget. An unsafe, over-budget or uncompilable output contract stops the
+whole MCP startup group, including sibling servers. The diagnostic names the
+server and omits the schema and compiler details. Remove the unsupported contract
+or disable the server to retry.
+
+The connection retains the SDK validators and task requirements from every page
+of a successful walk. A tool requiring task-based execution cannot run through
+the ordinary call path. A successful result for a tool with an output contract
+must include `structuredContent`. The client validates any supplied structured
+content, including on a tool error, before projecting the result.
+
+Direct SDK connections require a successful `listTools` or `discoverTools` before
+the first call. The managed client performs discovery at startup. Repeating a
+tool name within or across pages fails discovery even when neither entry
+declares an output schema. Give each tool on the server a unique name.
+
+The connection blocks calls during discovery. A failure in any overlapping walk
+keeps calls blocked until a fresh walk succeeds. If discovery starts during a
+call, the connection rejects the late result or error without invalidating the
+new listing. The tool may already have acted, so check the outcome before retrying.
 
 > **Not yet shipped (2.R):** tool-list **caching** (re-spawn avoidance via a `(command, args)` hash) is a tracked follow-up — 2.R re-runs `tools/list` on each connect. There is no curated catalog of "built-in" servers either; any server is declared explicitly (a `command: npx …` entry is fetched on first spawn by `npx` itself, not by Relavium). Common choices: `@modelcontextprotocol/server-filesystem`, `…-github`, `…-postgres`, `…-brave-search`, `…-puppeteer`.
 
@@ -324,24 +364,7 @@ On the desktop, stdio MCP servers are managed as child processes by the Rust bac
 
 ## Agents as MCP servers (outbound)
 
-Any loaded workflow can be **exposed as an MCP server** so external MCP clients can invoke your agents as tools. The engine ships an MCP adapter:
-
-```ts
-import { createMcpAdapter } from '@relavium/core/mcp';
-
-const adapter = createMcpAdapter(engine, {
-  workflows: ['security-review', 'refactor-agent'],
-  transport: 'stdio',   // or 'http' / 'websocket' (outbound is a later workstream)
-});
-adapter.listen();        // registers each workflow as an MCP tool
-```
-
-- Each workflow appears as an MCP tool named `relavium_{workflow_id}`.
-- The tool's `inputSchema` is derived from the workflow's `inputs[]` declarations (see [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md)).
-- The MCP tool call blocks until the run emits `run:completed`, then returns the workflow `outputs`.
-- A **human gate** inside the workflow emits a special MCP notification asking the client to prompt the user — this bridges MCP's request/response model with Relavium's suspend/resume gates (see [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md)).
-
-This is also how the `mcp_call` workflow **trigger** works: a workflow with `trigger.type: mcp_call` is one made invocable by external MCP clients through the adapter. See the trigger table in [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md#triggers).
+**Unimplemented.** The workflow trigger vocabulary reserves `mcp_call`. No server adapter is exported and no host publishes workflows or starts a listener for this trigger. Calling tools on a configured MCP server uses the inbound path above.
 
 ## Consent before a local stdio spawn (cross-surface contract)
 
@@ -354,6 +377,11 @@ This section is the contract, not one surface's implementation. The Node hosts (
 today; the line above naming the **desktop Rust backend** as the owner of stdio child processes means that
 backend must implement the same contract against the same file before it spawns — a second reading of this
 page, verified against the golden vectors below, not a second design.
+
+In the CLI consent prompt each field stays on one line. Unicode line and paragraph
+separators appear as `\u2028` and `\u2029`, with literal backslashes escaped where
+necessary to distinguish that text. The display limit keeps each escape and code
+point intact. The fingerprint and launch still use the original arguments.
 
 ### What identifies "the same server I approved"
 
@@ -482,8 +510,7 @@ it. See [../cli/commands.md](../cli/commands.md).
 - MCP server credentials are injected from the secret store via a **stdio** server's `env` (e.g. `{{secrets.github_token}}`, resolved from the isolated `mcp-secret:*` namespace) and are **never** written into the workflow file or any event payload. See [../desktop/keychain-and-secrets.md](../desktop/keychain-and-secrets.md). `env` applies to the spawned stdio child only — a network (`http`, its deprecated `sse` alias, or `websocket`) transport has no process to inject into, so `env` is **rejected at parse** there (the separate Bearer contract is [specified below](#network-authentication) for MVP-9).
 - **A server's tool DEFINITIONS are untrusted content** ([ADR-0088](../../decisions/0088-the-mcp-boundary-is-hostile.md) §7). The engine's `Untrusted<T>` brand covers tool *results*; a `description` and an `inputSchema` are equally attacker-controlled and reach the model in the tool spec itself, which is the channel real "MCP tool poisoning" uses. They are **not** routed through that brand — its guarantee is that a value cannot reach prompt assembly without an explicit unwrap, and a tool definition's whole purpose is to reach the model, so a brand there would imply a property that does not exist. What holds instead: **presentation text is sanitized at discovery** (terminal-control and Trojan-Source bidi bytes are stripped from a `description` before it can reach a render, an approval prompt, a log or the provider), and a **semantic field is never rewritten** — a property name, a `const`/`enum` value or a `required` entry is simultaneously the model-visible schema, the compiled validator's expectation and the wire contract, so one carrying such a byte **drops the tool**, fail-closed. The line is drawn by key: a `description` or `title` — including one nested inside the schema — is cleaned into the copy the provider receives, while any other string, and every property NAME, is semantic. A semantic field is refused on **any** C0/C1 control (a TAB or a NEWLINE included, which a display sanitizer deliberately preserves and which therefore used to slip through) or bidi character. **The model is also told where the text came from**: a discovered tool's description is presented with a line naming it as external-server text (§7.2). The mitigation is advisory where the model itself is what is being steered; that limit is stated rather than papered over.
 - **A local stdio spawn requires the user's consent on that machine** ([ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md)) — an artifact chooses the program, so the decision cannot belong to the artifact. The fingerprint, the grant store and the shared environment denylist are specified above as a cross-surface contract; a host that spawns without consulting it is the bypass. No credential enters the digest or the grant line.
-- Outbound (workflow-as-MCP) exposure is opt-in per workflow (only those listed in the adapter config are published).
-- All inbound MCP tool calls are schema-validated before dispatch, and tool inputs in events are sanitized — see [built-in-tools.md](built-in-tools.md) and [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md).
+- Discovered namespaced tools enforce the [MCP subset](json-schema-subset.md#per-keyword-matrix). The generic `mcp_call` checks the call envelope. On an unrestricted server it can forward arguments without a discovered tool validator. It cannot call authenticated or listing-only servers. Event inputs are sanitized — see [built-in-tools.md](built-in-tools.md) and [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md).
 
 ## MVP-9 credential, discovery and authority contract
 

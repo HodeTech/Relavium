@@ -28,7 +28,7 @@ import { AgentSchema, type AgentSessionRecord, type SessionMessage } from '@rela
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isCliError } from '../process/errors.js';
-import { exportSessionToProject } from './export.js';
+import { exportSessionToProject, prepareSessionExport } from './export.js';
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -186,6 +186,42 @@ describe.skipIf(process.platform === 'win32')(
       expect(readdirSync(join(decoy, '.relavium', 'workflows')), 'the decoy stayed empty').toEqual(
         [],
       );
+    });
+
+    it.each([false, true])(
+      'refuses a linked project root after preview (rewrite %s)',
+      (rewrite) => {
+        const projectConfigDir = join(cwd, '.relavium');
+        const preview = () =>
+          prepareSessionExport({ store, sessionId: 's1', cwd, homeDir, projectConfigDir });
+        if (rewrite) exportNow();
+        expect(preview().overwrites).toBe(rewrite);
+        const displaced = join(outside, 'config');
+        realFs.renameSync(projectConfigDir, displaced);
+        const contents = () =>
+          readdirSync(join(displaced, 'workflows')).map((entry) =>
+            readFileSync(join(displaced, 'workflows', entry), 'utf8'),
+          );
+        const before = contents();
+        symlinkSync(displaced, projectConfigDir);
+        for (const operation of [preview, exportNow]) {
+          const message = messageOf(operation);
+          expect(message).toContain('leaves the project');
+          expect(message).not.toContain(outside);
+        }
+        expect(contents()).toEqual(before);
+      },
+    );
+
+    it('allows a marker linked to a project subdirectory but refuses an alias of the project itself', () => {
+      const marker = join(cwd, '.relavium');
+      const inner = join(cwd, 'config');
+      realFs.renameSync(marker, inner);
+      symlinkSync(inner, marker);
+      expect(exportNow().path).toBe(join(workflows(), 'my-session.relavium.yaml'));
+      realFs.unlinkSync(marker);
+      symlinkSync(cwd, marker);
+      expect(messageOf(exportNow)).toContain('leaves the project');
     });
 
     it('writes by the canonical directory and reports by the project’s own spelling', () => {

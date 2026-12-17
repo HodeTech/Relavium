@@ -1,5 +1,5 @@
 import { prepareOutputCapPlan, type MediaJobStatus } from '@relavium/llm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { collectDurableMediaHandles, RUN_LEASE_TTL_MS } from '@relavium/shared';
 import type {
@@ -282,6 +282,33 @@ function stubMediaStore(): {
   };
   return { store, puts };
 }
+
+it('refuses an oversized run:started before sequencing, persistence and delivery', async () => {
+  const store = new InMemoryRunStore();
+  const writes = vi.spyOn(store, 'persistEvent');
+  const handle = engineWith({}, createInMemoryHost({ store })).start({
+    workflow: workflow(`  id: durable-bound
+  inputs: [{ name: text, type: string }]
+  nodes: [{ id: begin, type: input }]
+  edges: []`),
+    inputs: { text: 'x'.repeat(SIZE_BOUNDS.durableEventBytes + 1) },
+  });
+  const events = await drain(handle);
+  expect(events.map((event) => event.type)).toEqual(['run:failed']);
+  expect(events[0]).toMatchObject({
+    sequenceNumber: 0,
+    error: {
+      code: 'internal',
+      retryable: false,
+    },
+  });
+  const failed = events[0];
+  if (failed?.type !== 'run:failed') throw new Error('expected a terminal failure');
+  expect(failed.error.message).toContain('run:started');
+  expect(failed.error.message).toContain(`limit of ${String(SIZE_BOUNDS.durableEventBytes)}`);
+  expect(writes.mock.calls.map(([event]) => event)).toEqual(events);
+  expect(store.eventsFor(handle.runId)).toEqual(events);
+});
 
 describe('WorkflowEngine — host admission barrier (ADR-0195)', () => {
   it('awaits the first owned durable version 2 event before any node dispatch', async () => {

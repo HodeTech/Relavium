@@ -85,6 +85,25 @@ D59 still blocks publication.
 
 ### Changed
 
+- [`models --json`](../../docs/reference/cli/commands.md) includes
+  `attemptScopes` for eligible chat and workflow routes. Existing readers
+  can continue using `attemptScope` for interactive chat.
+- Workflow saves and runs report refusals and failures in chat. A queued
+  saved workflow still requires confirmation. Reviewed session exports
+  require a fresh preview if their target changes. New files use exclusive
+  hard-link publication and require filesystem support for hard links.
+- For a new run, a [workflow input](../../docs/reference/contracts/workflow-yaml-spec.md#inputs)
+  cannot combine `default` and `validation.pattern`, even with a length limit.
+  Remove the default and supply the value at launch, or replace the pattern
+  with a suitable format or enumeration. Existing snapshots keep both fields.
+  Numeric input bounds must be finite.
+- An unsupported [MCP tool output schema](../../docs/reference/shared-core/mcp-integration.md#tool-discovery)
+  can stop all servers in the same startup group, even if the tool is outside
+  the allowlist. Remove the unsupported output constraint on the server or
+  disable the named server before retrying.
+- If a directory listing or glob read exhausts its matching budget, narrow
+  the directory or pattern. A session output range that starts on a valid
+  line and ends past the output now returns through the last line.
 - Static HTML reads use the CLI-only `parse5-sax-parser`. The MCP SDK moved
   from 1.29.0 to 1.32.2 and `smol-toml` from 1.7.0 to 1.9.1. See the
   [dependency review](../../docs/roadmap/phases/mvp-7/implementation-log.md#dependency-maintenance).
@@ -97,6 +116,11 @@ D59 still blocks publication.
   the result contains very little text.
 
 ### Fixed
+
+- Inline and saved workflow agents can use approved catalog models such as
+  SubQ Savant 1.4 without a published output maximum or a paid tool test.
+  Failed and refused inline runs now show as errors. Activity marks
+  unverified costs, and the authoring guide lists the accepted input types.
 
 - Standalone chat keeps the selected project connection. Model changes
   preserve reviewer limits and clear the previous recipient's message window.
@@ -116,6 +140,18 @@ D59 still blocks publication.
 - Native picker input survives output backpressure, pasted drafts leave Continue
   focus, diagnostics remain readable, and cancelled restoration stops new work
   while retaining actual cleanup and the existing conversation.
+
+### Security
+
+- Live `/export` checks that the destination stays inside the project. If the
+  reviewed directory or replacement target changes, run `/export` again.
+- Command previews hide arguments when different readings disagree about
+  a credential. Run summaries and node previews mask nested credential values.
+  MCP consent shows Unicode line and paragraph separators as escapes.
+- URL passwords containing a comma or slash receive additional masking.
+  [Effect replay](../../docs/reference/shared-core/effect-journal.md) can be refused
+  if a public destination is ambiguous or a previously saved digest differs.
+  Percent-encode delimiters in credentials.
 
 ### MVP-5 (project context, verification and chat controls)
 

@@ -113,7 +113,11 @@ The incremental fold retains only unresolved and explicitly receipt-eligible ide
 incomplete disposition's optional literal `receiptPending: true` retains that correlation for
 an exact, process-local late receipt; it is not permission to charge after restart. A final
 incomplete disposition retires it without incrementing unknown usage again. Completed identities
-retire into aggregate counts. `cost:attempt_settled.invocation` correlates run completion;
+retire into aggregate counts. A settled attempt can include `cacheReadTokens`
+and `cacheWriteTokens`. Absence preserves unknown usage. Inline runs pass
+the settled child invocation and its counters to the parent ledger, including
+receipts arriving after the terminal event and before host departure.
+`cost:attempt_settled.invocation` correlates run completion;
 `cost:updated.invocation` does so on live session streams, after the direct actual write. Terminal
 closure never reopens the primary stream for late receipts. The append-only disk ledger keeps its
 existing run retention policy; bounded fold state does not imply a global disk cap.
@@ -203,7 +207,7 @@ export type RunEvent =
 | `run:completed` | The run finished. | `outputs` (a record **keyed by each terminal `output` vertex's node id**, the value being that vertex's captured output — see [run-plan.md §output capture](../shared-core/run-plan.md)), `totalTokensUsed`, `totalCostMicrocents` (integer micro-cents closing total for the whole run), `durationMs` |
 | `run:failed` | The run failed. | `error: {code, message, retryable, nodeId?, correlationId?}` (`code` is an [`ErrorCode`](#error-code-taxonomy); `nodeId` is the root-cause node; `correlationId` joins to the internal log — ADR-0036), `partialOutputs`, `cumulativeCostMicrocents?` (the run-wide running total at failure — the durable fail-cost for a **paid media job** a sibling node's failure abandoned, whose lone estimate addend is folded just before this terminal _after_ the root-cause `node:failed` snapshot, 2.S/D-GC [ADR-0045](../../decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §5; mirrors `run:cancelled` and the `run:completed` counterpart `totalCostMicrocents`) |
 | `run:cancelled` | The run was cancelled. | `cumulativeCostMicrocents?` (the run-wide running total at cancellation — the durable fail-cost for a **paid media job** pending at the cancel, whose lone estimate addend is folded just before this terminal, 2.S/D-GC [ADR-0045](../../decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §5; the `run:completed` counterpart is `totalCostMicrocents`) |
-| `cost:attempt_settled` | **One settled provider attempt's REALIZED charge, made durable** ([ADR-0076](../../decisions/0076-durable-per-attempt-realized-cost-ledger.md)) — the realized twin of `budget:estimate_committed`, emitted from the same callback and joined at the same barriers ([ADR-0077](../../decisions/0077-realized-cost-ledger-uses-the-conservative-commitment-barrier.md)). It exists because `cost:updated` is streamed and never persisted, so before this event a crash mid-agent-loop discarded every charge since the last node boundary — and the resumed run spent it AGAIN, against a cap understated by exactly that amount. **RUN-ONLY** (`runId` always, never `sessionId`), unlike `cost:updated` and unlike its estimate twin: the session path already records the same per-attempt increment into `session_costs` synchronously (ADR-0070 + `#W15-4`), so it needs no arm here. **Scope:** it covers the provider attempts of an AGENT TURN. A media job's realized cost (ADR-0045 §5) does **not** emit one and does not need to — it is already durable through the `node:completed` / `node:failed` / `run:*` cumulative snapshots. And no cost event of any kind makes a TOOL EFFECT idempotent; that is a separate decision about a separate failure. | `nodeId`, `model`, `attemptNumber` (**required**, 1-based within-chain — optional on `cost:updated` only because that event predates this one and has historical rows; a per-attempt ledger row that cannot say which attempt it is, is not a ledger), `inputTokens`, `outputTokens`, `costMicrocents` (**this attempt's delta**, not a cumulative — `0` is reachable for an unpriced or genuinely free model; a delta a restoring reader must **never sum** — see the fold rule below), `cumulativeCostMicrocents` (the run-wide total **after** this attempt — a durable ABSOLUTE total, and one of the inputs a restoring reader takes `Math.max` over; the fold rule below is the canonical statement), `priced` (**required**, same reason as `attemptNumber`: without it `costMicrocents: 0` with real tokens cannot distinguish *could not price* from *genuinely free*, which is the ambiguity a ledger exists to remove) |
+| `cost:attempt_settled` | **One settled provider attempt's REALIZED charge, made durable** ([ADR-0076](../../decisions/0076-durable-per-attempt-realized-cost-ledger.md)) — the realized twin of `budget:estimate_committed`, emitted from the same callback and joined at the same barriers ([ADR-0077](../../decisions/0077-realized-cost-ledger-uses-the-conservative-commitment-barrier.md)). It exists because `cost:updated` is streamed and never persisted, so before this event a crash mid-agent-loop discarded every charge since the last node boundary — and the resumed run spent it AGAIN, against a cap understated by exactly that amount. **RUN-ONLY** (`runId` always, never `sessionId`), unlike `cost:updated` and unlike its estimate twin: the session path already records the same per-attempt increment into `session_costs` synchronously (ADR-0070 + `#W15-4`), so it needs no arm here. **Scope:** it covers the provider attempts of an AGENT TURN. A media job's realized cost (ADR-0045 §5) does **not** emit one and does not need to — it is already durable through the `node:completed` / `node:failed` / `run:*` cumulative snapshots. And no cost event of any kind makes a TOOL EFFECT idempotent; that is a separate decision about a separate failure. | `nodeId`, `model`, `attemptNumber` (**required**, 1-based within-chain — optional on `cost:updated` only because that event predates this one and has historical rows; a per-attempt ledger row that cannot say which attempt it is, is not a ledger), `inputTokens`, `outputTokens`, optional `cacheReadTokens` and `cacheWriteTokens`, `costMicrocents` (**this attempt's delta**, not a cumulative — `0` is reachable for an unpriced or genuinely free model; a delta a restoring reader must **never sum** — see the fold rule below), `cumulativeCostMicrocents` (the run-wide total **after** this attempt — a durable ABSOLUTE total, and one of the inputs a restoring reader takes `Math.max` over; the fold rule below is the canonical statement), `priced` (**required**, same reason as `attemptNumber`: without it `costMicrocents: 0` with real tokens cannot distinguish *could not price* from *genuinely free*, which is the ambiguity a ledger exists to remove) |
 
 A failed managed command can carry `managedCommandAttention` on its tool result even when the turn is cancelled.
 Its optional `progress` has the observed exit code, number of confirmed writes, whether a later write needs verification, and the publication and cleanup states. It carries no paths or command output. The operator can see what needs inspection before repeating the command.
@@ -382,6 +386,9 @@ export interface RunTimeoutEvent extends BaseEvent {
 
 export interface CostAttemptSettledEvent extends BaseEvent {
   type: 'cost:attempt_settled';
+  invocation?: UsageInvocation; // producer, ordinal, dispatch, round and chain attempt
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   // RUN-ONLY: `runId` always, `sessionId` never — unlike its estimate twin and unlike cost:updated.
   nodeId: string;           // required — on the run path every attempt has an owning vertex
   model: string;            // canonical model id this attempt actually ran on
@@ -823,7 +830,7 @@ interface CostUpdatedEvent {
 - **Both envelopes, one durable home.** The event is dual-envelope and the fields are populated wherever the producer holds complete usage
   evidence, on a run and on a session. The durable counterpart is two additive columns on `session_costs` (`cache_read_tokens`,
   `cache_write_tokens`; DDL in the [database schema](../shared-core/database-schema.md)), accumulated per model like the net token columns.
-  `cost:attempt_settled` and the run cost tables are not changed by this design (`proposed — OD-SSE3`). The migration that adds the two
+  Settled attempts now allow both counters for late receipts. Run cost tables remain unchanged. The migration that adds the two
   columns takes the **next free number at landing** (0024 for whichever of units 1, 2 and 5 lands first) and is never shared with another unit's
   migration.
 - **No purpose field, no new column.** A side request made through a narrow engine entry (the reviewer call of
@@ -841,7 +848,7 @@ Each is a proposal of the drafting pass, not a maintainer ruling.
 |---|---|---|
 | OD-SSE1 | The `rules` group (the same shape as `instructions`) and the closed `consent` set (`none`, `ledger`, `trust_flag`, `declined`) | adopt; the set is the smallest that tells a consumer why a source did not load |
 | OD-SSE2 | What `totalTokens` counts | the estimated size of the whole region as sent, wrappers and the active skills and rules included, so it can exceed the sum of the group figures |
-| OD-SSE3 | Whether `cost:attempt_settled` and the run cost tables gain the cache fields | no: only `cost:updated` and `session_costs` do; recording the fields for workflow runs is a later decision |
+| OD-SSE3 | Whether `cost:attempt_settled` and the run cost tables gain the cache fields | Adopted for the event as optional counters. The run cost tables retain their existing columns. |
 
 ### Pins the units must carry
 

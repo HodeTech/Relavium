@@ -114,19 +114,26 @@ export class DiscoveryBudget {
   }
 }
 
-/**
- * Measure one discovered tool's contribution to the discovery budget: its name, its description, and the
- * serialized schema a provider will actually receive.
- */
+// Keep only the size on our projection. Neither the server's raw output schema
+// nor its compiled validator belongs in the registry or the discovery cache.
+const outputBytes = new WeakMap<object, number>();
+
+export function accountOutputSchema(tool: object, schema: object): void {
+  outputBytes.set(tool, jsonByteLength(schema));
+}
+
+/** Charge the name, description and both serialized schemas at paging and admission. */
 export function toolDefinitionBytes(tool: {
   readonly name: string;
   readonly description?: string | undefined;
   readonly inputSchema: unknown;
 }): number {
+  const output = 'outputSchema' in tool ? jsonByteLength(tool.outputSchema) : outputBytes.get(tool);
   return (
     utf8ByteLength(tool.name) +
     utf8ByteLength(tool.description ?? '') +
-    jsonByteLength(tool.inputSchema)
+    jsonByteLength(tool.inputSchema) +
+    (output ?? 0)
   );
 }
 

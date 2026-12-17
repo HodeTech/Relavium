@@ -3,15 +3,22 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createInMemoryEffectJournal } from '@relavium/core';
+import { createSessionUsageStore } from '@relavium/db';
+import { WorkflowEngine, createInMemoryEffectJournal } from '@relavium/core';
 import type { LlmProvider } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
 import { resolveConfig } from '../config/resolve.js';
 import { createDelegationPort } from '../delegation/port.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
+import { openSessionStore } from '../history/session-open.js';
+import { createSessionPersister } from './persister.js';
 import { noInstructions } from '../instructions/options.js';
-import { buildChatSession, type BuiltChatSession } from './session-host.js';
+import {
+  buildChatSession,
+  type BuiltChatSession,
+  type SessionUsageWriter,
+} from './session-host.js';
 import { scriptedProvider, stop, textTurn } from './test-support.js';
 
 const workflow = `schema_version: '1.0'
@@ -174,7 +181,13 @@ async function overlap(
     await firstTurn;
     expect(root.governor?.realizedCostMicrocents).toBe(total);
     expect(total).toBeLessThanOrEqual(capacity);
-    return { calls, charged, workerResults, inlineResults };
+    return {
+      calls,
+      charged,
+      workerResults,
+      inlineResults,
+      inlineRun: root.inlineWorkflows?.list()[0],
+    };
   } finally {
     finish.release();
     for (const built of sessions.reverse()) {
@@ -194,7 +207,9 @@ describe('the root session owns concurrent inline and delegated admissions (ADR-
       const result = await overlap('worker', 9_000_000, policy);
       expect(result.calls).toEqual(['worker']);
       expect(result.workerResults).toEqual(['stop']);
-      expect(result.inlineResults[0]).toMatch(/budget/i);
+      expect(result.inlineResults[0]).toBe('Workflow failed');
+      expect(result.inlineRun?.status).toBe('failed');
+      expect(result.inlineRun?.reason).toMatch(/budget/i);
       expect(result.charged).not.toContain('inline:review');
     },
   );
@@ -215,4 +230,138 @@ describe('the root session owns concurrent inline and delegated admissions (ADR-
       'worker',
     ]);
   });
+});
+
+it('settles a cancelled inline call during departure against its original parent receipt', async () => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-inline-late-')));
+  const opened = openSessionStore(cwd);
+  const started = gate();
+  const finish = gate();
+  let requested = false;
+  const provider: LlmProvider = {
+    ...scriptedProvider([]),
+    async *stream(request) {
+      if (request.maxTokens === 4096) {
+        started.release();
+        await finish.promise;
+        yield stop();
+      } else if (!requested) {
+        requested = true;
+        const id = 'call-inline';
+        yield { type: 'tool_call_start', id, name: 'run_workflow' };
+        yield { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ yaml: workflow }) };
+        yield { type: 'tool_call_end', id };
+        yield stop('tool_use');
+      } else yield* textTurn('Summary.');
+    },
+  };
+  const parent = await buildChatSession({
+    cwd,
+    projectConfigDir: undefined,
+    providers: { resolveProvider: () => provider, keyFor: () => 'test-key' },
+    now: Date.now,
+    uuid: randomUUID,
+    chat: {
+      ...resolveConfig({}).chat,
+      defaultProvider: 'anthropic',
+      defaultModel: 'claude-sonnet-4-6',
+      maxTokens: 256,
+      maxCostMicrocents: 20_000_000,
+      onExceed: 'fail',
+    },
+    requestContext: 'none',
+    instructions: noInstructions,
+    agentRef: undefined,
+    outputStoreFactory: () => Promise.resolve(undefined),
+    operatorHomeDir: cwd,
+    delegation: createDelegationPort().delegates,
+  });
+  const dispositions: Parameters<SessionUsageWriter['disposition']>[0][] = [];
+  const charges: Parameters<SessionUsageWriter['record']>[0][] = [];
+  const persistence = createSessionPersister({
+    store: opened.store,
+    usageStore: createSessionUsageStore(opened.db),
+    mode: 'fresh',
+    sessionId: parent.sessionId,
+    agent: parent.agent,
+    context: parent.context,
+    handle: parent.handle,
+    governor: parent.governor,
+    attachUsageWriter: (writer) =>
+      parent.attachUsageWriter({
+        ...writer,
+        disposition: (draft) => {
+          dispositions.push(draft);
+          return writer.disposition(draft);
+        },
+        record: (draft, cumulative) => {
+          if (draft.nodeId === 'inline:review') charges.push(draft);
+          return writer.record(draft, cumulative);
+        },
+      }),
+    attachDurabilityProbe: parent.attachDurabilityProbe,
+    attachEffectTurnAllocator: parent.attachEffectTurnAllocator,
+    now: Date.now,
+    uuid: randomUUID,
+  });
+  const read = () => opened.store.loadSessionCostBreakdown(parent.sessionId);
+  let atDeparture: ReturnType<typeof read> | undefined;
+  const spy = vi.spyOn(WorkflowEngine.prototype, 'start');
+  spy.mockImplementationOnce(function (this: WorkflowEngine, input) {
+    spy.mockRestore();
+    const handle = this.start(input);
+    return {
+      ...handle,
+      depart: async () => {
+        const closing = handle.depart();
+        atDeparture = read();
+        finish.release();
+        return closing;
+      },
+    };
+  });
+  try {
+    persistence.start();
+    parent.session.start();
+    const input = 'Run a workflow.';
+    persistence.beginUserTurn(input);
+    const turn = parent.session.sendMessage(input);
+    await Promise.race([turn, started.promise]);
+    const run = parent.inlineWorkflows?.list()[0];
+    if (!run || run.status !== 'running') throw new Error('Expected a running inline workflow');
+    expect(parent.inlineWorkflows?.stop(run.id)).toBe(true);
+    await turn;
+    expect(dispositions).toMatchObject([
+      {
+        nodeId: 'inline:review',
+        receiptPending: true,
+        disposition: { kind: 'incomplete' },
+      },
+    ]);
+    expect(atDeparture?.coverage).toMatchObject({ unknownCalls: 1, pendingInvocations: 0 });
+    expect(charges).toHaveLength(1);
+    expect(charges[0]?.invocation).toBe(dispositions[0]?.invocation);
+    expect(parent.inlineWorkflows?.list()).toMatchObject([
+      {
+        status: 'cancelled',
+        costComplete: true,
+        usageComplete: true,
+        tokens: { input: 10, output: 5 },
+      },
+    ]);
+    const after = read();
+    expect(after.coverage).toEqual({ unverified: false, unknownCalls: 0, pendingInvocations: 0 });
+    expect(after.rows).toMatchObject([{ inputTokens: 30, outputTokens: 15 }]);
+    expect(after.totalCostMicrocents).toBe(parent.governor?.realizedCostMicrocents);
+  } finally {
+    finish.release();
+    spy.mockRestore();
+    parent.session.cancel();
+    await parent.whenHostSafeToClose();
+    await parent.closeMcp?.();
+    await parent.closeOutputStore?.();
+    persistence.close();
+    opened.close();
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });

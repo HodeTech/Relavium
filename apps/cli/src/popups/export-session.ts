@@ -109,7 +109,7 @@ export function openExportPopup(
       }
       let written: { readonly target: string };
       try {
-        written = port.commit();
+        written = port.commit(shown);
       } catch (cause) {
         owner?.failure(cause);
         finish(context, exportFailedContent(port.failure(cause)));

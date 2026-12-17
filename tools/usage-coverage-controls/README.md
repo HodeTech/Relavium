@@ -70,7 +70,7 @@ shared 100,000-case scale files run separately from repeated small mutation coho
 crash, lock, receipt and scale tests remain part of ordinary package CI.
 
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 627 cases and 71 joined native children, including Wave 2's two DB readiness
+cohort pins 631 cases and 71 joined native children, including Wave 2's two DB readiness
 controls. PR #108 adds two plain chat diagnostic cases in `commands/chat` for HTTP 400
 and unconfirmed delivery with invalid reasoning metadata. Both use captured output
 and add no native child. The PR #107 review adds one collected `commands/chat` case for the bounded

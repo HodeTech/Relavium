@@ -138,13 +138,16 @@ describe('the /export popup’s port, as the chat builds it', () => {
           .state.transcript.filter((entry) => entry.role === 'notice')
           .map((entry) => entry.text);
       const noticesBefore = notices();
-      const written = port.commit();
+      // Copying the relative display text cannot authorize a destination.
+      expect(() => port.commit({ ...preview })).toThrow(/changed/);
+      const written = port.commit(preview);
+      expect(() => port.commit(preview)).toThrow(/changed/);
       expect(written.target).toBe(preview.target);
       expect(existsSync(join(cwd, written.target))).toBe(true);
       // No residue (ADR-0148 §6): the popup's Done step says it; the transcript is as it was.
       expect(notices()).toEqual(noticesBefore);
       // The second time it is this session's own earlier export, rewritten in place.
-      expect(port.prepare()).toEqual({ target: preview.target, overwrites: true });
+      expect(port.prepare()).toEqual({ ...preview, overwrites: true });
     });
   });
 

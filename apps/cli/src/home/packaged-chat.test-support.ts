@@ -25,6 +25,7 @@ export async function withPackagedChat(
     routeKey: string;
     approvalRevision: number;
     rotateKey: () => Promise<void>;
+    addAccount: (provider: string) => Promise<void>;
     replaceKeyExternally: () => void;
   }) => void | Promise<void>,
   simulateCustody = process.platform === 'win32',
@@ -59,15 +60,15 @@ export async function withPackagedChat(
     set: (account, value) => void keys.set(account, value),
     delete: (account) => keys.delete(account),
   });
-  try {
-    const definition = bundledProviderSetup(provider);
+  const enrol = async (id: string) => {
+    const definition = bundledProviderSetup(id);
     if (!definition) throw new Error('Missing packaged setup');
     const drafts = createProviderDraftStore(opened.db);
     const saved = drafts.stage(definition, { catalogManaged: true });
     const route = prepareProviderRouteReview(definition, 'default');
     if (!route || saved.kind !== 'created') throw new Error('Missing fixture draft');
     const approved = await drafts.approveRoute({
-      provider,
+      provider: id,
       route: 'default',
       routeKey: route.routeKey,
       definitionSha256: saved.draft.definitionSha256,
@@ -75,7 +76,7 @@ export async function withPackagedChat(
       expectedApprovalRevision: null,
       authority: { kind: 'interactive', credentialSource: 'keychain' },
     });
-    const providerUuid = drafts.inspect(provider)?.providerUuid;
+    const providerUuid = drafts.inspect(id)?.providerUuid;
     if (!providerUuid || approved.kind !== 'approved') throw new Error('Missing fixture approval');
     const flow: NativePromptFlow = {
       begin: () => signal,
@@ -93,10 +94,10 @@ export async function withPackagedChat(
     const bind = async (revision: number) => {
       const prompt = {
         ...flow,
-        password: () => Promise.resolve('fixture-account-' + String(revision)),
+        password: () => Promise.resolve(`fixture-${id}-${String(revision)}`),
       };
       expect(
-        await changePortableProviderKey(directory, provider, 'default', 'key', {
+        await changePortableProviderKey(directory, id, 'default', 'key', {
           flow,
           prompt,
           signal,
@@ -105,15 +106,22 @@ export async function withPackagedChat(
       ).toMatchObject({ kind: 'saved', revision });
     };
     await bind(1);
-
-    await run({
-      home,
-      directory,
-      opened,
+    return {
       providerUuid,
       routeKey: route.routeKey,
       approvalRevision: approved.approval.revision,
       rotateKey: () => bind(2),
+    };
+  };
+  try {
+    await run({
+      home,
+      directory,
+      opened,
+      ...(await enrol(provider)),
+      addAccount: async (id) => {
+        await enrol(id);
+      },
       replaceKeyExternally: () => {
         if (keys.size !== 1) throw new Error('Expected one test credential');
         for (const account of keys.keys()) keys.set(account, 'fixture-external-replacement');

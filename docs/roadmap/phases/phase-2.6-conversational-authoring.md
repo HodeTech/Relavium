@@ -10,6 +10,15 @@
 > planned in its own file, [mvp-11.md](mvp-11.md). It builds the CLI-internal tables that 2.6.L's theme and locale catalogue will
 > consume and takes none of 2.6.L's scope.
 > **[MVP-12](mvp-12.md) · 2026-12-14.** D106 adds the bounded CLI display, worker inspection and recovery slices of 2.6.L/N/O alongside the existing MVP workstreams. Full localization, general themes and the wider child-session lifecycle remain open.
+>
+> **MVP-A40 · 2026-12-16.** Add [Diagnose mode](mvp-12/diagnose-mode.md) under 2.6.L. [Update the user manuals and website Docs](mvp-12/manuals.md) after the feature and after all MVP-12 changes.
+
+> **MVP-A41 · 2026-12-17.** Include [live model choice](mvp-12/worker-choice.md) and [dynamic workflows](mvp-12/dynamic-workflows.md) in MVP-12. The interactive root coordinates read-only tasks. D57 and authored subworkflows keep their separate scope.
+
+> **MVP-A42 · 2026-12-17.** [Agent continuity](mvp-12/agent-continuity.md) covers follow-ups across turns of the same open chat for direct specialists and dynamic workflow participants. Durable child recovery after restart remains separate.
+
+> **MVP-A43 · 2026-12-17.** Include [local names, manual editing and optional title generation](mvp-12/chat-titles.md) in the CLI. Keep the same session and workflow identity through a rename.
+>
 > Live progress is canonical in [../current.md](../current.md); the rest of the phase follows. Depends on the Phase 2.5
 > spine (the wired tool-environment and the per-tool approval / mode system), which is **complete** (M2.5-4,
 > PR #69, 2026-07-08), so this phase is unblocked.
@@ -393,9 +402,8 @@ step's central change — had **zero test coverage** at any layer. All folded, e
   a usage-capture gap in the seam, filed against **2.6.Q** (ADR-0070 §3) as its
   [usage-capture item](#26q--dynamic-model-catalog-enrichment-modelsdev-per-model-capability-matrix--pricing-long-tail---p1p5-landed-pr-76-2026-07-26-p6-and-the-settings--models-toggle-open).
 - **Cross-turn tool-call memory** — a "the reseat forgets tool calls" report turned out to be an *engine* property,
-  not a reseat one: tool pairs never cross **any** turn boundary (ADR-0062 §6). Deferred behind a default-off toggle,
-  but **three already-live bugs gate it** (no pre-egress context-window check; overflow is a fatal, non-retryable
-  `bad_request`; the budget gate prices only output tokens) — see [deferred-tasks-history.md](../deferred-tasks-history.md#cross-turn-tool-call-memory-as-a-default-off-toggle-26c-spin-off-2026-07-12) (superseded by ADR-0095 and ADR-0096).
+  not a reseat one: tool pairs never cross **any** turn boundary (ADR-0062 §6). The measurement and recovery prerequisite has landed.
+  [CR-70](../deferred-tasks-parked.md#phase-265-deferrals--cr-93-and-cr-95-long-half-recorded-2026-09-06-cr-70-cr-94-remainder-and-the-in-turn-overflow-continuation-recorded-2026-09-14-the-errored-or-aborted-turn-residual-the-pre-upgrade-free-page-bytes-and-the-estimators-calibration-recorded-2026-09-18) still requires observing recovery after v0.2.0 and a surface that needs cross-turn tool-call memory.
 - **The CLI e2e suite migrates the developer's real `~/.relavium/history.db`** — verified, and it is what let a
   broken migration reach real data while staying invisible to CI. Tracked in [deferred-tasks-history.md](../deferred-tasks-history.md#the-cli-e2e-suite-opens-and-migrates-the-developers-real-relaviumhistorydb-26c-spin-off-2026-07-13) (done 2026-07-13).
 
@@ -774,6 +782,9 @@ ADR-0036 additively).
 delivered provider and model management and the local MCP lifecycle on `main`.
 [PR #107](mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
 delivered the [network portion of MVP-A21](mvp-7/network-mcp.md) on `main`.
+[PR #108](mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
+completed the packaged catalog, interactive model selection, worker accounting
+and reviewer integration on 2026-12-16.
 [Production qualification](mvp-7/results.md#what-remains-to-qualify) remains open.
 
 This workstream addressed two gaps in the original CLI, provider and key management
@@ -895,6 +906,8 @@ the security review is the gate.
 ### 2.6.L — `/settings`, the theme system, and localization
 
 **Scope update · 2026-12-14.** [MVP-12](mvp-12.md) takes shared CLI roles, two opt-in [colour profiles](mvp-12/palette.md), reduced motion and the [settings inventory](mvp-12/management.md). Reuse that implementation here. Leave the broader theme and localization work in this workstream. The planning decision does not qualify a renderer.
+
+**Scope update · 2026-12-16.** [MVP-A40](mvp-12/diagnose-mode.md) adds opt-in local recording to Settings, with a private directory, adjustable write interval, stop and expiry, review before manual sharing and a warning about personal data. The [analysis](../../analysis/diagnose-mode-2026-12-16.md) covers the CLI stack. The [technical decisions](mvp-12.md#readiness-on-2026-12-16) remain proposed.
 
 > **D102 (2026-12-02).** The [Unit 10 popup](mvp-5/unit-10-settings.md) owns the single `/settings` entry point under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md). This workstream extends that popup for its later preferences.
 
@@ -1561,8 +1574,10 @@ on 2026-11-08, when MVP-2 was re-planned around the Home
 [MVP-2 plan](#mvp-2-plan--home-first-2026-11-08)).
 MVP-A31 through MVP-A35 were assigned to [MVP-12](mvp-12.md) on 2026-12-14.
 The [2026-12-16 review](mvp-12.md#readiness-on-2026-12-16) adds MVP-A36
-through MVP-A39. The [evidence protocol](mvp-12/verification.md) covers
-all nine. Proposed decisions remain open for the affected work.
+through MVP-A39. The maintainer added [MVP-A40](mvp-12/diagnose-mode.md)
+on the same date and [MVP-A41](mvp-12/dynamic-workflows.md) on 2026-12-17.
+The maintainer also added [MVP-A42](mvp-12/agent-continuity.md) and [MVP-A43](mvp-12/chat-titles.md) on 2026-12-17.
+The [evidence protocol](mvp-12/verification.md) covers MVP-A31 through MVP-A43. Proposed decisions remain open for the affected work.
 
 | ID | Workstream | Item and acceptance |
 |---|---|---|
@@ -1602,9 +1617,13 @@ all nine. Proposed decisions remain open for the affected work.
 | MVP-A34 | 2.6.I/L/Q | [Access](mvp-12/access.md), [MCP](mvp-12/mcp.md) and [management](mvp-12/management.md). Configure from Settings, inspect access, browse checked tools offline and verify withdrawal. |
 | MVP-A35 | 2.6.G/H | [Human output](mvp-12/scripting.md). Read the outcome and next action on a plain terminal. Preserve machine output and the paused compatibility boundaries. |
 | MVP-A36 | 2.6.I/M | [Tool choice](mvp-12/tool-choice.md). Prefer an eligible direct command for equivalent work, preserve explicit user choices and prevent duplicate effects after refusal or uncertainty. Q11. |
-| MVP-A37 | 2.6.N/O | [Activity](mvp-12/delegation.md#counting-workers) and [worker models](mvp-12/worker-choice.md). Reconcile counts, return with Up and prove the actual authorized recipient and effort. Q12–13. |
+| MVP-A37 | 2.6.N/O | [Activity](mvp-12/delegation.md#counting-workers) and [live model choice](mvp-12/worker-choice.md). Reconcile counts, return with Up and prove the actual authorized recipient and effort. Q12–13. |
 | MVP-A38 | 2.6.E/G | [Chat history](mvp-12/chat-history.md). Reach older chats by arrow, remove only reviewed chats and restore one without affecting workflow runs. Q14–15. |
 | MVP-A39 | 2.6.N/Q | [Usage and budgets](mvp-12/usage-and-budgets.md). Display tokens without a price, qualify estimates and prove independent limit checks across restart. Q16–17. |
+| MVP-A40 | 2.6.L | [Diagnose mode](mvp-12/diagnose-mode.md). Configure and stop local recording, prove privacy and save a reviewed incident without sending it. Q18–19. Require [manuals and website Docs](mvp-12/manuals.md) after this feature and across all MVP-12 work before closure. |
+| MVP-A41 | 2.6.N/O | [Live model selection](mvp-12/worker-choice.md) for specialists and workflow nodes, [adaptive planning and execution](mvp-12/dynamic-workflows.md), root control, selective repair and evidence-based synthesis. Q20–25. |
+| MVP-A42 | 2.6.N/O | [Agent continuity](mvp-12/agent-continuity.md). Reuse a retained reviewer after completion or choose a new one. Verify context quality, identity, independent reviews, handoff, terminal runs and safe release. Q26–29. |
+| MVP-A43 | 2.6.E/G/Q | [Chat titles](mvp-12/chat-titles.md). Rename locally in chat or Resume. Offer one optional automatic title on the selected connection. Verify search, export stability, manual priority, privacy and cost. Q30–Q33. |
 
 **Done:** MVP-A1, MVP-A2, MVP-A3, MVP-A4 and MVP-A7 shipped with MVP-1, accepted 2026-11-06 and on `main` since
 PR #97 (merged 2026-11-07); the acceptance record is [current.md](../current.md#next-work--the-cli-mvp) item 1.
@@ -6131,7 +6150,10 @@ What the PR carried, each with its record in [deferred-tasks.md](../deferred-tas
   after its push, while its run (`44424575691`) was still in progress, and the merge commit's own `push` run (`44424607930`) had also not finished when this was written. The required checks were
   therefore pending at the merge (admins are not enforced, as for PR #99); this checkpoint does not turn that into a pass.
 
-**Still owed, not claimed.** A separate security sitting (D64) on the `capture_parent` change and on the ADR-0135 delta since round 4 (both touch the filesystem-write path); the maintainer's
+**Update 2026-12-16.** The [separate review and ADR-0135 disposition](../deferred-tasks-history.md#native-adapter-review)
+cover the Linux snapshot and post-round-4 changes. The other native investigations remain [parked](../deferred-tasks-parked.md#native-adapter-follow-ups).
+
+**Outstanding at merge.** A separate security sitting (D64) on the `capture_parent` change and on the ADR-0135 delta since round 4 (both touch the filesystem-write path); the maintainer's
 reading of ADR-0135; a multi-process probe kept in the repository (the writers run in one process on separate file descriptions); Linux musl, Windows and the other targets are evidenced only by the
 eight-target CI (a Windows scan meeting a delete-pending entry is not claimed); Inc 2 (Linux and Windows parity) and Inc 3 (SAFETY comments), each its own increment; an ADR for reclaiming entries that
 a crashed producer leaked (found by a security sitting; pre-existing); four installed-CLI and shard failures of 2026-11-15 and 2026-11-16 that the CI review did not re-investigate; and a watch list of

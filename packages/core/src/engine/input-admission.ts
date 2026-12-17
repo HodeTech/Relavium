@@ -16,6 +16,7 @@
  */
 
 import {
+  inputDefaultConflict,
   isReferenceableInputName,
   violatesDeclaredType,
   violatesInputContract,
@@ -55,10 +56,9 @@ export type InputAdmissionResult =
 /**
  * Which of the two callers is asking (ADR-0083 §8).
  *
- * §8 requires `start` and `resume` to apply the SAME admission, so that a rule cannot hold on one path and
- * not the other — and one axis genuinely differs, so it is NAMED here rather than left to two divergent
- * copies of the walk. The value contract (`violatesInputContract`) and the map-building discipline (§7) are
- * identical in both modes; only presence semantics differ.
+ * Both use the same own-property walk and map-building discipline (§7).
+ * Fresh admission applies the full contract and ADR-0236. Verification
+ * checks recorded values against declared types only, preserving old runs.
  */
 export type InputAdmissionMode =
   /** `start()`: the caller's map is the input. Declared defaults are applied and `required` is enforced. */
@@ -157,6 +157,10 @@ function admitOne(
   supplied: Readonly<Record<string, unknown>>,
   mode: InputAdmissionMode,
 ): AdmissionOutcome {
+  if (mode === 'admit') {
+    const conflict = inputDefaultConflict(input);
+    if (conflict !== undefined) return { kind: 'issue', message: conflict };
+  }
   let provided: unknown;
   try {
     provided = Object.hasOwn(supplied, input.name) ? supplied[input.name] : undefined;

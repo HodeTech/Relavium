@@ -48,7 +48,7 @@ Older and authored conversations retain their frozen grants; the
   ([ADR-0131](../../decisions/0131-a-round-that-made-progress-resets-the-correction-budget.md)
   §2): the result's `range.end` is the last line actually delivered and
   `range.requestedEnd` carries the end that was asked for, present only when the
-  request was clipped. Return source range/size and explicit omitted counts
+  request was clipped. The same clipping and range metadata apply to session output references. Return source range/size and explicit omitted counts
   alongside text. The CLI continues to refuse binary/media reads: the catalog's generic
   media-handle description does not activate CLI media support.
 - Successful model-facing reads establish source-identity/content-version and
@@ -189,7 +189,7 @@ An exhausted ancestor check reports the depth limit rather than a complete scan.
 | Candidate files / results (search: files scanned; find: files opened) | search 10,000, find 1,000 / 200 |
 | Search bytes per file / call | 1 MiB / 64 MiB |
 | Literal search work units per call (`search_files`, ADR-0142) | 67,108,864 |
-| Conservative matcher work units (ignore and glob rules) | 16,777,216 |
+| Conservative matcher work units (ignore and glob rules) | 16,777,216 per call, including failed matches. The same limit applies to `list_directory` and `read_file` globs. Those tools refuse an exhausted walk. |
 | Bytes / rules per root ignore file | 64 KiB / 256 |
 | UTF-8 bytes per search excerpt | 2,048 |
 | Ordinary directory entries | 200 by default; a host-selected limit cannot exceed 1,000 |
@@ -451,7 +451,7 @@ changes no permission; and know that the question and the answer are kept with t
 | `delegation_control` | Send a labelled follow-up to a live worker, answer the question it waits on, or stop it. | the worker's current snapshot/result | Follow-ups and answers are data with sender and ordering; they are never approval and cannot widen a tool grant. A stop spends no parent turn. |
 | `save_agent` | Save a completed ephemeral specialist as a reusable agent definition. | `{ status: 'saved', destination, path }` or a typed refusal | `fs_write`-governed, but chat cannot supply the separate human gate: model-driven saves **fail closed in every chat mode** with `gate_required`. A persistent definition comes from operator-owned authoring. Project accepts any validated definition; the personal library accepts a tool-free generated definition only. |
 | `author_workflow` | Create one new project workflow from strict model-supplied YAML. | `{ status: 'saved', slug, path, display, note }` or a typed refusal | `fs_write`-governed reviewed write to the protected `.relavium/workflows/<slug>.relavium.yaml`, so the approval card is shown in every acting mode, including `auto`; an existing file is never overwritten. It declares the tier-3 native-write effect. The YAML is parsed and validated as a **generated** workflow: read-only project tools only, no secrets, no MCP servers, manual trigger, text output only, sandboxed project scope. Before authoring, the model is told to open the `workflow-authoring` built-in skill for the generated subset. The approval card names the destination; review the saved YAML with `/workflows`. |
-| `run_workflow` | Run a generated workflow inline, or request a saved project workflow by its catalog slug. | `{ status: 'completed', workflowId, outputs, summary, costMicrocents, tokens, durationMs, note }`, `{ status: 'failed', reason, cancelled?, partialOutputs?, summary?, costMicrocents? }`, `{ status: 'queued', workflow, note }` or a typed refusal | With `yaml`, the YAML is validated as a **generated** read-only workflow, its tool grants are clamped to the read-only tools this chat itself offers, and it runs inside the turn on a `chat-read-only` host (no write, command, egress or MCP), returning its output nodes and node summary; a human gate, secret, output write, effectful grant or a tool outside the parent's offer is refused. It creates no project file and the host records its spend in the parent session's durable ledger, so the cap and a resume both see it. Before authoring, the model is told to open the `workflow-authoring` built-in skill. With `workflow`, it is a catalog slug, never a path: the host queues it and the ordinary launch view takes the operator's confirmation, inputs and secret prompts after the turn. |
+| `run_workflow` | Run a generated workflow inline, or request a saved project workflow by its catalog slug. | `{ status: 'completed', workflowId, outputs, summary, costMicrocents, costComplete?, usageComplete?, tokens, durationMs, note }`, `{ status: 'failed', reason, cancelled?, partialOutputs?, summary?, tokens?, costMicrocents?, costComplete?, usageComplete? }`, `{ status: 'queued', workflow, note }` or a typed refusal | With `yaml`, the YAML is validated as a **generated** read-only workflow, its tool grants are clamped to the read-only tools this chat itself offers, and it runs inside the turn on a `chat-read-only` host (no write, command, egress or MCP), returning its output nodes and node summary; a human gate, secret, output write, effectful grant or a tool outside the parent's offer is refused. It creates no project file and the host records its spend in the parent session's durable ledger, so the cap and a resume both see it. Before authoring, the model is told to open the `workflow-authoring` built-in skill. With `workflow`, it is a catalog slug, never a path: the host queues it and the ordinary launch view takes the operator's confirmation, inputs and secret prompts after the turn. |
 | `text_perspectives` | Two or three distinct fixed benign text assessment perspectives on the host-captured current literal user turn. | `{ status, results }` with bounded per-perspective text/status; [chat behavior](../cli/chat-session.md#independent-text-perspectives-in-auto-chat) | One batch per interactive built-in Auto turn, no model-supplied source or instructions, tool-free accounted requests, no general child-session authority (ADR-0199). |
 | `ask_user` | Ask the person one to four structured questions mid-turn (two to four options each, multi-select, always a type-your-own row) and return the selection. | `{ status: 'answered', answers }`, `{ status: 'skipped' }` or `{ status: 'not_asked' }` — see [Ask the user](#ask-the-user--mvp-3d) | **Not governed** (no approval, effect or cache) and never a permission. Dispatches through the `askUser` engine delegate, so it is offered **only** on a surface with a person at it (the standalone chat and the Home); a workflow node or a one-shot run never sees it. A delegated worker's `ask_user` is a host relay to its parent model (ADR-0203), not a direct card. |
 | `read_media` | Read a produced/received media asset by its durable `media://sha256-…` handle (**whole handle** — no byte range), so a media-capable model can look at it. | a short **text descriptor** (mime type, byte length, handle) as the `tool_result`; the media itself arrives as a top-level `media` part on a **marked, engine-synthesized `user` message** appended right after it ([ADR-0089](../../decisions/0089-media-correctness-four-boundaries.md) §1) | **Scope-set authz** — the requesting `session`/`workspace` must be in the handle's `allowedScopes` ([ADR-0044](../../decisions/0044-media-access-governance-read-media-save-to-cost.md) §1); knowing a sha256 is **not** authorization; read-only (bypasses the action gate), secret-free `media_scope_denied`. The tool never touches bytes: it authorizes a handle and describes it, and the chain's egress re-materialization resolves the handle per attempt (ADR-0043 §1), so a failover or a resume re-resolves from the canonical handle. The synthesized message carries a fixed engine-authored preamble naming the tool — it must never present as the user's own words. Because the media rides the ordinary media-INPUT rail it is bounded by it: `read_media` **refuses** a video, a PDF (never inline at any size) or an image/audio handle over `INLINE_MEDIA_CEILING`, with a correctable `invalid_args` naming the limit — so the model picks another handle instead of the next request dying on a schema error after the tool has already run. A response's tool calls may deliver at most `ADMISSION_CEILINGS.mediaAttachmentsPerResponse` attachments, refused by the engine before the seam's own per-message cap. All of a response's attachments arrive on **one** synthesized message appended after the FINAL tool result — after every one of them, never interleaved between two — a tool result must stay contiguous with its siblings or the providers reject the turn. And a model that does not accept image input refuses the turn rather than being handed a descriptor for something it never received. *(The delivery path ships as of `W5`/`CR-50`. The host `MediaReadAccess` delegate and the `session`/`workspace` scope population remain unwired in production — see [deferred-tasks.md](../../roadmap/deferred-tasks.md); absent the delegate the tool fails closed with `tool_unavailable`.)* |
@@ -681,15 +681,42 @@ user, so its value does not run on through the public host and path
 (`https://x-access-token:<t>@github.com/o/r` → `https://[redacted]@github.com/o/r`), and a key on
 the line after a split URL masks its value to its own end
 (`see https://\nDB_PASSWORD=P@ssw0rd123 now` → `see https://\n[redacted] now`). The projection
-otherwise differs from that backstop by design: its authority also ends at `"`, `'`, `,`, `}` and
-`]`, so userinfo that contains one of them — an already-masked `[REDACTED]` password among them — is
-left as it is; it recognizes any scheme of up to 32 characters rather than a finite list; and a
+uses an initial authority scan that stops at `"`, `'`, `,`, `}` and `]`.
+Additional scans can still require masking across those boundaries.
+The initial scan recognizes schemes of up to 32 characters. A
 userinfo with no password is kept as a vanity handle below 16 characters and masked from 16 on,
-under every scheme. A `,` or `/` in a password therefore ends the authority, and the whole userinfo stays
-public unless another rule reads it (`https://user:pa,ss@host` keeps `user:pa,ss`; the backstop masks that comma
-spelling), a recorded limit (the PR #96 review's A4). A reading past the delimiter was tried and removed on 2026-11-05:
-under the repeated projection its masks could change the text other rules read, so it could not be shown to
-only add masks.
+under every scheme.
+
+[ADR-0237](../../decisions/0237-add-url-credential-masks-on-original-text.md) adds a separate scan
+for a comma or slash inside a password. It reads the source and a copy
+joined across CR, LF, tab, U+2028 and U+2029,
+stopping at whitespace, a quote, a closing object or array bracket, or a separate URL.
+When a split resembles a scheme (`u:p://tail@host`) or the password begins with
+two slashes (`postgres://app://tail@host`), the scan includes one more segment.
+The scan masks an intact inner `user:password` even when a diagnostic rule
+does not recognize the inner scheme. The journal refuses that ambiguity.
+Before skipping to the last two separators before an `@`, the scan checks
+whether a slash in a password precedes another `://`. If the credential
+boundary is unclear, it hides the entire diagnostic and refuses replay.
+It masks through the last applicable `@`, keeping the host and any subsequent path, query
+or fragment. This includes `postgres://app:/pw@db` and `https://user:pa,ss@host`. It preserves
+a numeric port followed by a path (`host:8080/a@b`), a dotted authority or `localhost` after
+userinfo, and public query contacts. These finite rules cannot distinguish a numeric password
+prefix before a slash from a port. A comma can occur in either username or password.
+A dotted username with a numeric password prefix followed by a comma is still masked.
+Structured summaries also scan the equal-length view of JSON-escaped tabs and line breaks.
+Percent-encode delimiters in credentials.
+
+The extra scan advances linearly, including on dense lists of schemes. Core combines the
+earlier masks and the additional reading on original offsets, including keys whose values
+run through a URL. If it cannot reconcile them with the independent stable projection,
+it hides the text. [Journal admission](effect-journal.md) also refuses ambiguous identities.
+
+For `run_command`, the approval preview and the `agent:tool_call` event check the
+executable and arguments together. If a credential is only visible after joining
+or quoting arguments, the event can hide the entire argument list. The process
+still receives the approved vector. The [journal](effect-journal.md) checks its
+own stable projection before execution.
 
 In an argument vector, the element after a credential flag, or the value of its `--flag=value`
 spelling, is masked whole. A flag is a credential flag when it is one of the anchored names (`-p`,

@@ -1,5 +1,5 @@
 import { AuthoringError, detectAndParse, validateGeneratedArtifact } from '@relavium/authoring';
-import { InMemoryRunStore } from '@relavium/core';
+import { InlineUsageRunStore } from './inline-usage.js';
 import type {
   FsScopeTier,
   InlineWorkflowNodeStatus,
@@ -100,31 +100,6 @@ export interface InlineWorkflowCost {
   readonly cacheWriteTokens?: number | undefined;
   readonly costMicrocents: number;
   readonly priced: boolean;
-}
-
-class InlineUsageRunStore extends InMemoryRunStore {
-  readonly #onUsagePending: InlineWorkflowInput['onUsagePending'];
-
-  constructor(onUsagePending: InlineWorkflowInput['onUsagePending']) {
-    super();
-    this.#onUsagePending = onUsagePending;
-  }
-
-  override async persistEvent(
-    event: RunEvent,
-    context?: Parameters<InMemoryRunStore['persistEvent']>[1],
-  ): Promise<void> {
-    await super.persistEvent(event, context);
-    if (event.type !== 'cost:usage_pending') return;
-    if (event.providerManaged === true && this.#onUsagePending === undefined)
-      throw new Error('Durable usage for the inline request is unavailable.');
-    await this.#onUsagePending?.({
-      invocation: event.invocation,
-      nodeId: event.nodeId,
-      model: event.model,
-      ...(event.providerManaged === true ? { providerManaged: true } : {}),
-    });
-  }
 }
 
 /** A blocking inline run must end; a person can always stop the parent turn to cancel it earlier. */
@@ -276,6 +251,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     },
   };
   input.onStart?.(workflow.workflow.id, inlineDefinition(workflow));
+  const store = new InlineUsageRunStore(input);
   let engine: Awaited<ReturnType<typeof buildEngine>>;
   try {
     engine = await buildEngine({
@@ -285,7 +261,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       ...(input.maxTokensEstimate === undefined
         ? {}
         : { maxTokensEstimate: input.maxTokensEstimate }),
-      host: createCliHost(new InlineUsageRunStore(input.onUsagePending)),
+      host: createCliHost(store),
       toolProfile: 'chat-read-only',
       toolEnv: {
         workspaceDir: input.workspaceDir,
@@ -323,14 +299,12 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   }
   let completed: Extract<RunEvent, { type: 'run:completed' }> | undefined;
   let failed: Extract<RunEvent, { type: 'run:failed' }> | undefined;
-  let cancelled: Extract<RunEvent, { type: 'run:cancelled' }> | undefined;
   let timedOut = false;
   let paused = false;
   let budgetPaused = false;
   let aborted = false;
-  let terminalCostMicrocents = 0;
   let costFailure: string | undefined;
-  let departureFault: string | undefined;
+  let departureFault = false;
   const stop = (): void => {
     if (aborted) return;
     aborted = true;
@@ -353,45 +327,12 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
           summary.set(event.nodeId, 'skipped');
           input.onNode?.(event.nodeId, 'skipped');
           break;
-        case 'cost:usage_disposition':
-          if (input.onUsageDisposition !== undefined) {
-            try {
-              await input.onUsageDisposition({
-                invocation: event.invocation,
-                nodeId: event.nodeId,
-                model: event.model,
-                disposition: event.disposition,
-                ...(event.receiptPending === true ? { receiptPending: true as const } : {}),
-              });
-            } catch (cause) {
-              costFailure = reasonOf(cause);
-              stop();
-            }
-          }
-          break;
         case 'cost:updated':
-          terminalCostMicrocents = event.cumulativeCostMicrocents;
-          if (input.onCost !== undefined) {
-            try {
-              await input.onCost({
-                ...(event.invocation === undefined ? {} : { invocation: event.invocation }),
-                nodeId: event.nodeId,
-                model: event.model,
-                inputTokens: event.inputTokens,
-                outputTokens: event.outputTokens,
-                ...(event.cacheReadTokens === undefined
-                  ? {}
-                  : { cacheReadTokens: event.cacheReadTokens }),
-                ...(event.cacheWriteTokens === undefined
-                  ? {}
-                  : { cacheWriteTokens: event.cacheWriteTokens }),
-                costMicrocents: event.costMicrocents,
-                priced: event.priced !== false,
-              });
-            } catch (cause) {
-              costFailure = reasonOf(cause);
-              stop();
-            }
+          try {
+            await store.recordUsage(event);
+          } catch {
+            // The store retains the ledger error for the safe diagnostic below.
+            stop();
           }
           break;
         case 'budget:estimate_committed':
@@ -404,8 +345,8 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
                 model: event.model,
                 estimateMicrocents: event.estimateMicrocents,
               });
-            } catch (cause) {
-              costFailure = reasonOf(cause);
+            } catch {
+              costFailure = 'The conversation budget commitment could not be saved.';
               stop();
             }
           }
@@ -415,9 +356,6 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
           break;
         case 'run:failed':
           failed = event;
-          break;
-        case 'run:cancelled':
-          cancelled = event;
           break;
         case 'run:timeout':
           timedOut = true;
@@ -436,20 +374,32 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   } finally {
     input.signal?.removeEventListener('abort', stop);
     try {
-      await handle.depart();
-    } catch (cause) {
-      departureFault = reasonOf(cause);
+      const departure = await handle.depart();
+      if (departure.kind !== 'continue' && departure.moneyDurability === 'uncertain')
+        costFailure ??= 'The engine could not verify the final cost record.';
+    } catch {
+      departureFault = true;
       try {
-        input.onListenerError?.(
-          `An inline workflow could not confirm its cleanup: ${departureFault}`,
-        );
+        input.onListenerError?.('An inline workflow could not confirm its cleanup.');
       } catch {
         // A report failure cannot replace the run's own result.
       }
     }
   }
-  const cleanupNote =
-    departureFault === undefined ? '' : ` Cleanup could not be confirmed: ${departureFault}`;
+  const { failure, ...usage } = store.summary();
+  // The model, Activity and listener notices are public sinks. A storage
+  // exception may contain database details or absolute paths.
+  if (failure) costFailure = 'The conversation usage ledger could not be updated.';
+  const accounting = {
+    ...usage,
+    usageComplete: usage.usageComplete && !departureFault,
+    costComplete: usage.costComplete && costFailure === undefined && !departureFault,
+  };
+  const costNote = accounting.costComplete
+    ? ''
+    : ' Total cost is unverified. The amount includes known charges only.';
+  const usageNote = accounting.usageComplete ? '' : ' Token counts are incomplete.';
+  const cleanupNote = departureFault ? ' Cleanup could not be confirmed.' : '';
   if (costFailure !== undefined)
     return {
       status: 'failed',
@@ -457,10 +407,10 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
         completed === undefined
           ? 'was stopped because its cost could not be recorded'
           : 'completed, but its cost could not be recorded'
-      }: ${costFailure}`,
+      }: ${costFailure}${cleanupNote}`,
       ...(completed?.outputs === undefined ? {} : { partialOutputs: completed.outputs }),
       summary: summaryOf(),
-      costMicrocents: completed?.totalCostMicrocents ?? terminalCostMicrocents,
+      ...accounting,
     };
   if (completed !== undefined)
     return {
@@ -468,10 +418,9 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       workflowId: workflow.workflow.id,
       outputs: completed.outputs,
       summary: summaryOf(),
-      costMicrocents: completed.totalCostMicrocents,
-      tokens: completed.totalTokensUsed,
+      ...accounting,
       durationMs: completed.durationMs,
-      note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are in this result; the run used read-only project tools and is inspectable in /activity → Workflows.${cleanupNote}`,
+      note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are in this result; the run used read-only project tools and is inspectable in /activity → Workflows.${costNote}${usageNote}${cleanupNote}`,
     };
   if (aborted || isAborted())
     return {
@@ -479,7 +428,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       reason: `The turn was stopped; the inline workflow was cancelled.${cleanupNote}`,
       cancelled: true,
       summary: summaryOf(),
-      costMicrocents: cancelled?.cumulativeCostMicrocents ?? terminalCostMicrocents,
+      ...accounting,
     };
   if (paused)
     return {
@@ -487,19 +436,16 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       reason: budgetPaused
         ? 'The inline workflow would exceed the conversation budget. Review /cost before retrying.'
         : 'The inline workflow paused on a gate or media job, which an inline run cannot answer.',
-      costMicrocents: cancelled?.cumulativeCostMicrocents ?? terminalCostMicrocents,
       summary: summaryOf(),
+      ...accounting,
     };
   if (timedOut)
     return {
       status: 'failed',
       reason: `The inline workflow exceeded its ${String(timeoutMs)} ms time limit.`,
-      costMicrocents: terminalCostMicrocents,
       summary: summaryOf(),
+      ...accounting,
     };
-  const failureCost =
-    failed?.cumulativeCostMicrocents ??
-    (terminalCostMicrocents > 0 ? terminalCostMicrocents : undefined);
   if (failed !== undefined)
     return {
       status: 'failed',
@@ -508,11 +454,13 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       ).slice(0, MAX_REASON_CHARS),
       partialOutputs: failed.partialOutputs,
       summary: summaryOf(),
-      ...(failureCost === undefined ? {} : { costMicrocents: failureCost }),
+      ...accounting,
     };
   return {
     status: 'failed',
     reason: 'The inline workflow ended without a terminal event.',
     summary: summaryOf(),
+    ...accounting,
+    costComplete: false,
   };
 }

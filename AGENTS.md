@@ -40,7 +40,7 @@ The [MVP-3 merge checkpoint](docs/roadmap/phases/phase-2.6-conversational-author
 `coverage` job stopped at its 45-minute limit on the final head in both runs, so no green final-head coverage run exists (the merge
 commit's identical tree passed it); and one acceptance-tool test timed out in the first attempt of the merge commit's push run, which a re-run cleared.
 PR #100 (`1e71f652`, merged 2026-11-18) then put the native adapter's first increment on `main` (concurrent processes on one operator home wait for the allocation claim, ADR-0135),
-with CI once per commit and a coverage run narrowed to `packages/`; a separate security sitting on its Linux parent-snapshot change is still owed
+with CI once per commit and a coverage run narrowed to `packages/`. The separate [Linux parent snapshot review](docs/roadmap/deferred-tasks-history.md#native-adapter-review) closed on 2026-12-16
 ([merge checkpoint](docs/roadmap/phases/phase-2.6-conversational-authoring.md#pr-100-merge-checkpoint-2026-11-18)).
 MVP-4 is complete and on `main` through PR #101 (`0a599a36`, merged 2026-11-21; ADR-0115, ADR-0118 and ADR-0136 accepted 2026-11-19, ADR-0137 2026-11-20, ADR-0138 2026-11-21); MVP-8 (the Home as hub) is complete and on `main` through [PR #102](https://github.com/HodeTech/Relavium/pull/102) (`c17e9763`, merged 2026-11-24; its independent review is answered in the phase record, and its [merge checkpoint](docs/roadmap/phases/phase-2.6-conversational-authoring.md#pr-102-merge-checkpoint-2026-11-24) lists what is still owed). MVP-11 (one surface language for the CLI: popups for reports and settings, sheets, an ordered palette, a speaker marker, the Home and the first run) followed MVP-8 and came before MVP-5 (its four ADRs, 0145 to 0148, are Accepted); the plan is [docs/roadmap/phases/mvp-11.md](docs/roadmap/phases/mvp-11.md). CLAUDE.md carries the full summary.
 MVP-11 (one surface language for the CLI) is complete and on `main` through [PR #103](https://github.com/HodeTech/Relavium/pull/103) (`79479a62`, merged 2026-11-28; its [merge checkpoint](docs/roadmap/phases/phase-2.6-conversational-authoring.md#pr-103-merge-checkpoint-2026-11-28) records the evidence and what is still owed): units 1 to 10 were built (unit 8: the sheets with a wait clock, the inspection popup, the Home's management popups and the Runs screen, the one-list `/mode`; unit 9: the transcript grid, a margin the host owns and a content column; unit 10: the close-out evidence and the pull request); see [docs/roadmap/current.md](docs/roadmap/current.md) and [docs/roadmap/phases/mvp-11/implementation-log.md](docs/roadmap/phases/mvp-11/implementation-log.md). The Home is the interactive product (ADR-0122).
@@ -66,13 +66,12 @@ implementation into `main` on 2026-12-15 (`859cc1df5`). Read the
 and [integration results](docs/roadmap/phases/mvp-7/results.md) before changing Web or built-in network MCP.
 [ADR-0224](docs/decisions/0224-review-built-in-web-requests-at-use.md) governs interactive research.
 Auto requires [version 6 acceptance](docs/decisions/0226-make-web-turn-limits-optional.md)
-for unattended research. [MVP-9 handover](docs/roadmap/phases/mvp-9/handover-2026-12-15.md)
-is complete on `development` for the packaged scope under
-[ADR-0227](docs/decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
-[PR #108](https://github.com/HodeTech/Relavium/pull/108) remains open.
-The [CI run for `fd2a00cd4`](https://github.com/HodeTech/Relavium/actions/runs/49682777001)
-failed after cancellation of the macOS arm64 native job. See the
-[current roadmap](docs/roadmap/current.md) for review and verification status.
+for unattended research.
+[PR #108](https://github.com/HodeTech/Relavium/pull/108) merged the remaining
+[MVP-9](docs/roadmap/phases/mvp-9.md) work into `main` on 2026-12-16
+(`6d7f4c291`). The [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
+records the packaged catalog, signed setup, worker and Auto reviewer changes,
+the site deployment and the [open installer finding](docs/roadmap/deferred-tasks.md#website-installer-lifecycle-scripts).
 [MVP-12](docs/roadmap/phases/mvp-12.md) comes next under D106, with Web
 production checks in parallel and the MVP-10 release afterward.
 

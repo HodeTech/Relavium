@@ -149,9 +149,8 @@ export function verifyResumeIdentity(params: {
   const extraRefusal = unexpectedSuppliedRefusal(supplied, recordedInputs, secretNames);
   if (extraRefusal !== undefined) return { ok: false, refusal: extraRefusal };
 
-  // The SAME contract check `start()` runs (§8), in `verify` mode: the record is the authority, so no
-  // default is invented and no presence rule is re-litigated — but every value present is held to the
-  // workflow's declared contract, which is what stops a record and a workflow from silently disagreeing.
+  // Verify declared types on recorded inputs only. Never apply a fresh
+  // default, pattern or authored admission rule to a historical run.
   const admitted = resolveAndValidateWorkflowInputs(params.workflow, effective, 'verify');
   if (!admitted.ok) {
     return {

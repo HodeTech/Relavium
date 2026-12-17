@@ -97,6 +97,8 @@ import {
 } from './test-support.js';
 import { errorRecoveryHint } from '../render/tui/chat-projection.js';
 import { createInMemoryEffectJournal } from '@relavium/core';
+import { createDelegationPort } from '../delegation/port.js';
+import * as inlineWorkflow from './inline-workflow.js';
 import { acceptanceStub } from './auto-acceptance.test-support.js';
 import type { Announce } from '../popups/notifications.js';
 import { AUTO_NEEDS_ACCEPTANCE_NOTICE, AUTO_WITHDRAWN_NOTICE } from './auto-risks-text.js';
@@ -408,6 +410,53 @@ workflow:
     }
   });
 
+  it('keeps sibling receipts independent when an uncorrelated charge arrives for the same node', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'relavium-inline-siblings-'));
+    const node = { nodeId: 'review', model: 'claude-sonnet-4-6' };
+    const first = { producerId: 'run-one', ordinal: 1, dispatchId: 'a', round: 1, chainAttempt: 1 };
+    const sibling = { ...first, producerId: 'run-two' };
+    const charge = { ...node, inputTokens: 5, outputTokens: 2, priced: true, costMicrocents: 10 };
+    const inline = vi
+      .spyOn(inlineWorkflow, 'runInlineWorkflow')
+      .mockImplementationOnce(async (input) => {
+        await input.onUsagePending?.({ ...node, invocation: first });
+        await input.onUsagePending?.({ ...node, invocation: sibling });
+        await input.onCost?.(charge);
+        await input.onCost?.({ ...charge, invocation: first });
+        await input.onCost?.({ ...charge, invocation: sibling });
+        return { status: 'failed', reason: 'fixture' };
+      });
+    try {
+      const built = await build({
+        cwd: base,
+        operatorHomeDir: base,
+        providers: scriptedResolver([
+          callWithArgs('call-inline', 'run_workflow', { yaml: 'fixture' }),
+          textTurn('summary'),
+        ]),
+        delegation: createDelegationPort().delegates,
+      });
+      built.session.start();
+      await built.session.sendMessage('Run the workflow.');
+      // The parent turn is receipt one. Both pending children keep their
+      // own receipts, and the charge without an invocation gets a fresh one.
+      expect(built.receipts).toMatchObject([
+        { invocation: { ordinal: 1 } },
+        { nodeId: 'inline:review', invocation: { ordinal: 4 } },
+        { nodeId: 'inline:review', invocation: { ordinal: 2 }, inlineUsageInvocation: first },
+        { nodeId: 'inline:review', invocation: { ordinal: 3 }, inlineUsageInvocation: sibling },
+        { invocation: { ordinal: 5 } },
+      ]);
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      await built.closeOutputStore?.();
+      await built.closeMcp?.();
+    } finally {
+      inline.mockRestore();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it('records an inline run’s conservative commitment in the parent governor and writer', async () => {
     const base = mkdtempSync(join(tmpdir(), 'relavium-inline-commitment-'));
     const yaml = `schema_version: '1.0'
@@ -491,6 +540,7 @@ workflow:
       });
       built.session.start();
       await built.session.sendMessage('run the workflow');
+      expect(built.inlineWorkflows?.list()[0]?.costComplete).toBe(false);
       expect(commitments).toHaveLength(1);
       expect(commitments[0]?.model).toBe('claude-sonnet-4-6');
       expect(commitments[0]?.estimateMicrocents).toBeGreaterThan(0);
@@ -2600,6 +2650,62 @@ describe('buildResumedChatSession (2.N)', () => {
     const built = await resume([]);
     expect(built.nextSequenceNumber).toBe(0);
     expect(built.resumeState.turnCount).toBe(0);
+  });
+
+  it('keeps separate inline workflow activity identities across repeated resumes', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'relavium-inline-resume-'));
+    const yaml = `schema_version: '1.0'
+workflow:
+  id: check
+  nodes:
+    - { id: start, type: input }
+    - { id: result, type: output }
+  edges:
+    - { from: start, to: result }
+`;
+    const saved = record({ context: { workingDir: base, fsScopeTier: 'project' } });
+    const ids = new Set<string>();
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const built = await buildResumedChatSession({
+          record: saved,
+          messages: [],
+          operatorHomeDir: base,
+          requestContext: 'none',
+          instructions: noInstructions,
+          chat: EMPTY_CHAT,
+          now: () => Date.parse(ISO),
+          providers: scriptedResolver([
+            callWithArgs('call-inline', 'run_workflow', { yaml }),
+            textTurn('done'),
+          ]),
+          delegation: {
+            invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'no catalog' }),
+            listAgents: () => Promise.resolve([]),
+            delegateTask: (spec) => Promise.resolve({ status: 'refused', reason: spec.name }),
+            delegationStatus: () => Promise.resolve([]),
+            delegationControl: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+            saveAgent: () => Promise.resolve({ status: 'refused', reason: 'none' }),
+          },
+        });
+        try {
+          await built.session.sendMessage('run the workflow');
+          const run = built.inlineWorkflows?.list()[0];
+          expect(run).toMatchObject({
+            workflowId: 'check',
+            status: 'completed',
+            costComplete: true,
+          });
+          if (run) ids.add(run.id);
+        } finally {
+          built.session.cancel();
+          await built.recordedEvents;
+        }
+      }
+      expect(ids.size).toBe(2);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it('the resumed session lands at idle and continues WITHOUT re-emitting session:started', async () => {

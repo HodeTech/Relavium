@@ -54,6 +54,16 @@ built-in target cannot silently redirect to the built-in default.
 This in-memory comparison ends with the host. Durable choices and accepted
 jobs still require their own recorded evidence on restart.
 
+[ADR-0239](../../decisions/0239-allow-bounded-catalog-attempts-in-workflows.md)
+allows text operations in inline and saved workflow agent nodes on the
+same packaged, personally approved keychain routes as interactive attempts.
+Each node and fallback resolves its own deployment. Check the run, node and
+start time at dispatch. The parent session pays for an inline run without
+lending its selection or widening its grants. A local request bound can
+cover a missing output maximum. A missing context size still precludes
+a metered reservation. Keep the [billing rules](#budget-and-billing-admission)
+and explicit account or provider restrictions.
+
 Version 1 local selections are separate from portable YAML. Match the
 owner, plan revision, length and every ordered entry before consulting a
 deployment. A native reference fixes the default protocol. A reviewed

@@ -53,11 +53,11 @@ function fakeExport(
     if (view instanceof Error) throw view;
     return view;
   });
-  const commit = vi.fn((): { readonly target: string } => {
+  const commit = vi.fn((shown: SessionExportView): { readonly target: string } => {
     calls.push('commit');
     if (over.commit !== undefined) return over.commit();
     if (view instanceof Error) throw view;
-    return { target: view.target };
+    return { target: shown.target };
   });
   const failure = vi.fn((cause: unknown) =>
     cause instanceof Error ? `the product’s words for ${cause.name}` : 'unexpected',
@@ -207,8 +207,11 @@ describe('the confirmation says where the scaffold goes before anything is writt
 
 describe('only Ctrl+Y answers it, through the host’s chord guard', () => {
   it('Ctrl+Y after the guards writes once, and goes to the Done step that names the file; nothing is notified', async () => {
-    const { r, fake } = await opened();
+    const shown = { target: TARGET, overwrites: false };
+    const { r, fake } = await opened(fakeExport(shown));
+    fake.move({ ...shown });
     ctrlY(r);
+    expect(fake.commit.mock.calls[0]?.[0]).toBe(shown);
     expect(fake.calls).toEqual(['prepare', 'prepare', 'commit']);
     expect(r.step()).toBe(EXPORT_STEP.done);
     // what was exported, then the file on a row of its own (as every flow's last step names its target), once

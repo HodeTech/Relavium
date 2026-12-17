@@ -1924,3 +1924,11 @@ describe('run admission contract event (ADR-0195)', () => {
     },
   );
 });
+
+it('keeps optional cache counters on the exact settled attempt, including known zero', () => {
+  const settled = valid['cost:attempt_settled'];
+  expect(RunEventSchema.parse(settled)).not.toHaveProperty('cacheReadTokens');
+  const cached = { ...settled, cacheReadTokens: 12, cacheWriteTokens: 0 };
+  expect(RunEventSchema.parse(cached)).toEqual(cached);
+  expect(RunEventSchema.safeParse({ ...cached, cacheReadTokens: -1 }).success).toBe(false);
+});

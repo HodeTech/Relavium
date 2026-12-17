@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import {
+  ErrorCode,
   JSONRPCMessageSchema,
   isJSONRPCRequest,
   isJSONRPCNotification,
   type JSONRPCMessage,
 } from '@modelcontextprotocol/sdk/types.js';
 import { openHttpConnection, startMcpClient, type HttpServerSpec } from './index.js';
+import { McpDiscoveryStateError } from './errors.js';
+import { INGRESS_BOUNDS } from './ingress-bounds.js';
+import { MAX_DEPTH, MAX_NODES } from './schema-compiler.js';
+import { sdkOutputValidator } from './sdk-output-validator.js';
 type McpFetch = HttpServerSpec['fetch'];
 import type { ToolHostCallOptions } from '@relavium/core';
 
@@ -81,6 +87,668 @@ function requestId(message: JSONRPCMessage) {
   return message.id;
 }
 
+describe('SDK output contracts (ADR-0238)', () => {
+  const refusal = {
+    name: 'McpDiscoveryStateError',
+    reason: 'unsupported_output',
+    serverId: 'fixture',
+    message:
+      'MCP discovery stopped for this group. Remove unsupported or oversized tool output schemas on "fixture" or disable that server.',
+  };
+  const read = {
+    name: 'read',
+    inputSchema: { type: 'object' },
+    outputSchema: { type: 'object', properties: { count: { type: 'number' } } },
+  };
+
+  function openWithOutput(outputSchema: Record<string, unknown>) {
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      const result =
+        message.method === 'tools/list'
+          ? { tools: [{ name: 'read', inputSchema: { type: 'object' }, outputSchema }] }
+          : { ...textResult, structuredContent: { pattern: 'wrong' } };
+      return Promise.resolve(jsonReply(message.id, result));
+    });
+    return openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+  }
+
+  it.each([
+    ...['properties', 'definitions', '$defs'].map((field) => ({
+      type: 'object',
+      dependencies: { [field]: { patternProperties: { '^label$': { type: 'number' } } } },
+    })),
+    { type: 'object', $async: true },
+    { pattern: ['private'] },
+    { patternProperties: null },
+    { format: ['private'] },
+    { id: 'private' },
+    { dependentRequired: { $id: 'private' } },
+    { type: 'object', $ref: '#/properties/value/type' },
+    { $ref: '#/properties/value' },
+    {
+      $ref: '#/properties/value/definitions/a',
+      definitions: { a: { $ref: '#/properties/value' } },
+    },
+    { $ref: '#/properties/value/const', const: { pattern: 'private' } },
+    { $ref: '#/properties/value/examples/0', examples: [{ format: 'regex' }] },
+    {
+      $ref: '#/properties/value/%70roperties',
+      properties: { patternProperties: { type: 'string' } },
+    },
+    { $ref: '#/properties/value/default', default: { $async: true } },
+    {
+      $ref: '#/properties/value/default/child',
+      default: { $id: 'private', child: { type: 'string' } },
+    },
+    { $ref: '#/properties/value/default/%2', default: {} },
+    ...['\u2028', '\u2029', '\ud800', '\udfff'].map((suffix) => ({
+      $ref: '#/properties/value/default/a' + suffix,
+      default: { a: { type: 'number' }, ['a' + suffix]: true, 'a\ufffd': true },
+    })),
+    ...['allOf', 'anyOf', 'oneOf'].map((keyword) => ({
+      [keyword]: [{ $ref: '#/properties/value' }],
+    })),
+    { not: { $ref: '#/properties/value' } },
+    { if: { type: 'object' }, then: { $ref: '#/properties/value' } },
+    { dependencies: { name: { $ref: '#/properties/value' } } },
+    ...['#', '#/'].map((suffix) => ({
+      $ref: '#/properties/value/default/a' + suffix,
+      default: { a: { type: 'number' }, 'a#': { type: 'string', '': { type: 'string' } } },
+    })),
+    { $ref: '#/properties/value/enum/0', enum: [{ patternProperties: {} }] },
+    {
+      $ref: '#/properties/value/x',
+      x: { $ref: '#/properties/value/const' },
+      const: { pattern: 'private' },
+    },
+    { $ref: '#/properties/value/missing' },
+    { type: 'string', description: 'é'.repeat(2049) },
+    { type: 'string', format: 'unsupported-server-format' },
+    { type: 'string', pattern: 'abc' },
+    { type: 'array', items: { type: 'string', format: 'regex' } },
+    { type: 'object', patternProperties: { abc: { type: 'string' } } },
+    { $ref: 'https://example.invalid/schema' },
+    { $ref: 'http://json-schema.org/draft-07/schema#' },
+    { type: 'string', description: 'x'.repeat(4097) },
+    {
+      type: 'object',
+      $ref: '#/properties/value/properties',
+      properties: { patternProperties: { type: 'string' } },
+    },
+    { type: 'string', enum: Array.from({ length: 2001 }, (_, i) => String(i)) },
+    { $id: 'https://example.invalid/schema', type: 'number' },
+  ])('refuses a nested output assertion before SDK compilation (%#)', async (nested) => {
+    const connection = await openWithOutput({ type: 'object', properties: { value: nested } });
+    const compile = vi.spyOn(AjvJsonSchemaValidator.prototype, 'getValidator');
+    try {
+      await expect(connection.listTools()).rejects.toMatchObject(refusal);
+      expect(compile).not.toHaveBeenCalled();
+    } finally {
+      compile.mockRestore();
+      await connection.close();
+    }
+  });
+
+  it('refuses validation outside an owned discovery walk', () => {
+    expect(() => sdkOutputValidator.getValidator({ type: 'object' })).toThrow(
+      McpDiscoveryStateError,
+    );
+  });
+
+  it.each([
+    { type: 'invalid-private' },
+    { type: 'object', properties: { private: { type: 'invalid-private' } } },
+  ])('normalizes SDK parsing and compilation errors without server data (%#)', async (schema) => {
+    const connection = await openWithOutput(schema);
+    try {
+      const listing = connection.listTools();
+      await expect(listing).rejects.toMatchObject(refusal);
+      await expect(listing).rejects.not.toHaveProperty('cause');
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('refuses ambiguous tool validators instead of replacing one by name', async () => {
+    const fixture = wire(({ message }) =>
+      Promise.resolve(
+        jsonReply(requestId(message), {
+          tools: [read, { ...read, outputSchema: { type: 'object' } }],
+        }),
+      ),
+    );
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await expect(connection.listTools()).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'duplicate_tool',
+      });
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it.each([
+    {
+      label: 'depth',
+      create: (delta: number) => {
+        let nested: object = { type: 'object' };
+        for (let i = 1; i < MAX_DEPTH * 2 + delta; i++) nested = { type: 'object', items: nested };
+        return nested;
+      },
+    },
+    ...['a', 'é'].map((char) => ({
+      label: 'key ' + char,
+      create: (delta: number) => ({
+        type: 'object',
+        properties: {
+          [char.repeat(INGRESS_BOUNDS.schemaPropertyNameBytes / Buffer.byteLength(char)) +
+          'a'.repeat(delta)]: { type: 'string' },
+        },
+      }),
+    })),
+  ])('checks the exact $label bound before invoking the compiler', async ({ create }) => {
+    for (const delta of [0, 1]) {
+      const connection = await openWithOutput({ ...create(delta) });
+      const compile = vi.spyOn(AjvJsonSchemaValidator.prototype, 'getValidator');
+      try {
+        if (delta) {
+          await expect(connection.listTools()).rejects.toMatchObject(refusal);
+          expect(compile).not.toHaveBeenCalled();
+        } else {
+          await expect(connection.listTools()).resolves.toHaveLength(1);
+          expect(compile).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        compile.mockRestore();
+        await connection.close();
+      }
+    }
+  });
+
+  it.each(['validators', 'entries', 'bytes'] as const)(
+    'charges %s across two pages and resets the budget on refresh',
+    async (bound) => {
+      let overflow = false;
+      const fixture = wire(({ message }) => {
+        if (!isJSONRPCRequest(message)) throw new Error('expected request');
+        const second = message.params?.['cursor'] === 'next';
+        const extra = second && overflow ? 1 : 0;
+        const count = bound === 'validators' ? (second ? (overflow ? 100 : 56) : 200) : 1;
+        const outputSchema =
+          bound === 'entries'
+            ? {
+                type: 'object',
+                examples: Array.from({ length: MAX_NODES / 2 - 2 + extra }, () => 1),
+              }
+            : bound === 'bytes'
+              ? {
+                  type: 'object',
+                  examples: Array.from({ length: 127 + extra * 2 }, () => 'é'.repeat(2048)),
+                }
+              : { type: 'object' };
+        const tools = Array.from({ length: count }, (_, i) => ({
+          ...read,
+          name: (second ? 'last' : 'first') + String(i),
+          outputSchema,
+        }));
+        return Promise.resolve(
+          jsonReply(message.id, second ? { tools } : { tools, nextCursor: 'next' }),
+        );
+      });
+      const connection = await openHttpConnection('fixture', {
+        url: 'https://offline.example/mcp',
+        fetch: fixture.fetch,
+      });
+      try {
+        const expected = bound === 'validators' ? 256 : 2;
+        await expect(connection.listTools()).resolves.toHaveLength(expected);
+        overflow = true;
+        await expect(connection.listTools()).rejects.toMatchObject(refusal);
+        overflow = false;
+        await expect(connection.listTools()).resolves.toHaveLength(expected);
+      } finally {
+        await connection.close();
+      }
+    },
+  );
+
+  it('refuses an output schema whose JSON escapes take it over the walk limit', async () => {
+    const connection = await openWithOutput({
+      type: 'object',
+      examples: Array.from({ length: 129 }, () => '"'.repeat(4096)),
+    });
+    const compile = vi.spyOn(AjvJsonSchemaValidator.prototype, 'getValidator');
+    try {
+      await expect(connection.listTools()).rejects.toMatchObject(refusal);
+      expect(compile).not.toHaveBeenCalled();
+    } finally {
+      compile.mockRestore();
+      await connection.close();
+    }
+  });
+
+  it('retains both pages of validators and required-task metadata, then replaces them on refresh', async () => {
+    let refresh = false;
+    let result: object = textResult;
+    let calls = 0;
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list') {
+        if (refresh)
+          return Promise.resolve(
+            jsonReply(message.id, { tools: [{ name: 'read', inputSchema: read.inputSchema }] }),
+          );
+        return Promise.resolve(
+          jsonReply(
+            message.id,
+            message.params?.['cursor'] === 'next'
+              ? { tools: [{ ...read, name: 'last' }] }
+              : {
+                  tools: [read, { ...read, name: 'task', execution: { taskSupport: 'required' } }],
+                  nextCursor: 'next',
+                },
+          ),
+        );
+      }
+      calls++;
+      return Promise.resolve(jsonReply(message.id, result));
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await expect(connection.listTools()).resolves.toHaveLength(3);
+      await expect(connection.callTool('task', {})).rejects.toMatchObject({
+        code: ErrorCode.InvalidRequest,
+      });
+      expect(calls).toBe(0);
+      for (const name of ['read', 'last']) {
+        result = textResult;
+        await expect(connection.callTool(name, {})).rejects.toMatchObject({
+          code: ErrorCode.InvalidRequest,
+        });
+        result = { ...textResult, isError: true };
+        await expect(connection.callTool(name, {})).resolves.toMatchObject({ isError: true });
+        result = { ...textResult, structuredContent: { count: 'bad' } };
+        const revision = connection.discoveryIdentity?.()?.toolListRevision;
+        await expect(connection.callTool(name, {})).rejects.toMatchObject({
+          code: ErrorCode.InvalidParams,
+        });
+        expect(connection.discoveryIdentity?.()?.toolListRevision).not.toBe(revision);
+        result = { ...result, isError: true };
+        await expect(connection.callTool(name, {})).rejects.toMatchObject({
+          code: ErrorCode.InvalidParams,
+        });
+        result = { ...textResult, structuredContent: { count: 1 } };
+        await expect(connection.callTool(name, {})).resolves.toMatchObject(textResult);
+      }
+      refresh = true;
+      await connection.listTools();
+      result = textResult;
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+      expect(calls).toBe(11);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('allows literal data and ordinary field names beside a recursive local pointer', async () => {
+    const connection = await openWithOutput({
+      type: 'object',
+      $async: false,
+      dependentRequired: { pattern: ['patternProperties'] },
+      properties: {
+        pattern: { type: 'string' },
+        patternProperties: { $ref: '#' },
+        email: { type: 'string', format: 'email' },
+        payload: {
+          const: { pattern: 'data' },
+          enum: [{ patternProperties: true }],
+          default: { pattern: 'data' },
+          examples: [{ format: 'regex', pattern: 'data' }],
+        },
+      },
+    });
+    try {
+      await expect(connection.listTools()).resolves.toHaveLength(1);
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('shares failure across overlapping walks until a new listing succeeds', async () => {
+    const started = deferred<string | number>();
+    const reply = deferred<Response>();
+    let listings = 0;
+    let calls = 0;
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list') {
+        listings++;
+        if (listings === 1) {
+          started.resolve(message.id);
+          return reply.promise;
+        }
+        const outputSchema =
+          listings === 2 ? { type: 'object', pattern: 'bad' } : read.outputSchema;
+        return Promise.resolve(jsonReply(message.id, { tools: [{ ...read, outputSchema }] }));
+      }
+      calls++;
+      return Promise.resolve(
+        jsonReply(message.id, { ...textResult, structuredContent: { count: 1 } }),
+      );
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      const first = connection.listTools();
+      const id = await started.promise;
+      await expect(connection.listTools()).rejects.toMatchObject(refusal);
+      reply.resolve(jsonReply(id, { tools: [read] }));
+      await expect(first).resolves.toHaveLength(1);
+      await expect(connection.callTool('read', {})).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'failed',
+      });
+      expect(calls).toBe(0);
+      await connection.listTools();
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+      expect(calls).toBe(1);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it.each([true, false, { type: 'string' }])(
+    'counts the last edge in a local reference chain ending in %j',
+    async (terminal) => {
+      for (const length of [32, 33]) {
+        const definitions = Object.fromEntries(
+          Array.from({ length }, (_, index) => [
+            'n' + index,
+            index === length - 1 ? terminal : { $ref: '#/definitions/n' + (index + 1) },
+          ]),
+        );
+        const connection = await openWithOutput({
+          type: 'object',
+          definitions,
+          properties: { value: { $ref: '#/definitions/n0' } },
+        });
+        try {
+          if (length === 32) await expect(connection.listTools()).resolves.toHaveLength(1);
+          else await expect(connection.listTools()).rejects.toMatchObject(refusal);
+        } finally {
+          await connection.close();
+        }
+      }
+    },
+  );
+
+  it('accepts a local pointer to an inspected definition', async () => {
+    const connection = await openWithOutput({
+      type: 'object',
+      definitions: {
+        'value/with~escapes': { type: 'string' },
+        allow: true,
+        'a#': true,
+        'a\u2028': true,
+        'a\u{1f680}': true,
+      },
+      properties: {
+        pattern: { $ref: '#/definitions/value~1with~0escapes' },
+        $id: { $ref: '#/definitions/allow' },
+        hash: { $ref: '#/definitions/a%23' },
+        separator: { $ref: '#/definitions/a%E2%80%A8' },
+        pair: { $ref: '#/definitions/a\u{1f680}' },
+      },
+    });
+    try {
+      expect(await connection.listTools()).toHaveLength(1);
+      expect((await connection.callTool('read', {})).content).toEqual(textResult.content);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('blocks calls after a partial validator rebuild until successful rediscovery', async () => {
+    const refused = {
+      ...read,
+      name: 'refused',
+      outputSchema: { type: 'object', properties: { value: { type: 'string', pattern: 'x' } } },
+    };
+    let rejectListing = false;
+    let calls = 0;
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list') {
+        const tools = rejectListing ? [{ ...read, name: 'first' }, refused, read] : [read];
+        return Promise.resolve(jsonReply(message.id, { tools }));
+      }
+      calls++;
+      return Promise.resolve(
+        jsonReply(message.id, { ...textResult, structuredContent: { count: 'bad' } }),
+      );
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await connection.listTools();
+      rejectListing = true;
+      await expect(connection.listTools()).rejects.toMatchObject(refusal);
+      await expect(connection.callTool('read', {})).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'failed',
+      });
+      await expect(connection.callTool('first', {})).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'failed',
+      });
+      expect(calls).toBe(0);
+      rejectListing = false;
+      await connection.listTools();
+      await expect(connection.callTool('read', {})).rejects.toThrow(/structured|schema/i);
+      expect(calls).toBe(1);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('requires initial discovery even for a tool with no output schema', async () => {
+    let calls = 0;
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list')
+        return Promise.resolve(
+          jsonReply(message.id, { tools: [{ name: 'read', inputSchema: read.inputSchema }] }),
+        );
+      calls++;
+      return Promise.resolve(jsonReply(message.id, textResult));
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await expect(connection.callTool('read', {})).rejects.toBeInstanceOf(McpDiscoveryStateError);
+      expect(calls).toBe(0);
+      await connection.listTools();
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+      expect(calls).toBe(1);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it.each(['schema', 'task', 'plain'])(
+    'rejects duplicate tool names across discovery pages (%s)',
+    async (kind) => {
+      const plain = { name: read.name, inputSchema: read.inputSchema };
+      const second =
+        kind === 'schema'
+          ? read
+          : kind === 'task'
+            ? { ...plain, execution: { taskSupport: 'required' } }
+            : plain;
+      const fixture = wire(({ message }) => {
+        if (!isJSONRPCRequest(message) || message.method !== 'tools/list')
+          throw new Error('expected listing');
+        return Promise.resolve(
+          jsonReply(
+            message.id,
+            message.params?.['cursor'] === 'next'
+              ? { tools: [second] }
+              : { tools: [plain], nextCursor: 'next' },
+          ),
+        );
+      });
+      const connection = await openHttpConnection('fixture', {
+        url: 'https://offline.example/mcp',
+        fetch: fixture.fetch,
+      });
+      try {
+        await expect(connection.listTools()).rejects.toMatchObject({
+          name: 'McpDiscoveryStateError',
+          reason: 'duplicate_tool',
+        });
+        await expect(connection.callTool('read', {})).rejects.toMatchObject({
+          name: 'McpDiscoveryStateError',
+          reason: 'failed',
+        });
+      } finally {
+        await connection.close();
+      }
+    },
+  );
+
+  it('does not invalidate a new listing when an older validator rejects a late reply', async () => {
+    const started = deferred<string | number>();
+    const reply = deferred<Response>();
+    let refreshed = false;
+    const result = { ...textResult, structuredContent: { count: 'one' } };
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list') {
+        const current = refreshed
+          ? { ...read, outputSchema: { type: 'object', properties: { count: { type: 'string' } } } }
+          : read;
+        return Promise.resolve(jsonReply(message.id, { tools: [current] }));
+      }
+      if (refreshed) return Promise.resolve(jsonReply(message.id, result));
+      started.resolve(message.id);
+      return reply.promise;
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await connection.listTools();
+      const old = connection.callTool('read', {});
+      const id = await started.promise;
+      refreshed = true;
+      await connection.listTools();
+      const identity = connection.discoveryIdentity?.();
+      reply.resolve(jsonReply(id, result));
+      await expect(old).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        reason: 'changed',
+      });
+      expect(connection.discoveryIdentity?.()).toEqual(identity);
+      await expect(connection.callTool('read', {})).resolves.toMatchObject(textResult);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('blocks calls during a refresh and discards results that crossed it', async () => {
+    const started = deferred<string | number>();
+    const reply = deferred<Response>();
+    const fixture = wire(({ message }) => {
+      if (!isJSONRPCRequest(message)) throw new Error('expected request');
+      if (message.method === 'tools/list')
+        return Promise.resolve(jsonReply(message.id, { tools: [] }));
+      started.resolve(message.id);
+      return reply.promise;
+    });
+    const connection = await openHttpConnection('fixture', {
+      url: 'https://offline.example/mcp',
+      fetch: fixture.fetch,
+    });
+    try {
+      await connection.listTools();
+      const call = connection.callTool('read', {});
+      const id = await started.promise;
+      const refresh = connection.listTools();
+      await expect(connection.callTool('read', {})).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'pending',
+      });
+      await refresh;
+      reply.resolve(jsonReply(id, textResult));
+      await expect(call).rejects.toMatchObject({
+        name: 'McpDiscoveryStateError',
+        serverId: 'fixture',
+        reason: 'changed',
+      });
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it('retains structural validation for ordinary field names', async () => {
+    const connection = await openWithOutput({
+      type: 'object',
+      properties: {
+        pattern: { type: 'number' },
+        patternProperties: { type: 'string' },
+        format: { type: 'boolean' },
+      },
+    });
+    try {
+      expect(await connection.listTools()).toHaveLength(1);
+      await expect(connection.callTool('read', {})).rejects.toThrow(/structured|schema/i);
+    } finally {
+      await connection.close();
+    }
+  });
+});
+
+// Lifetime fixtures exercise calls after an ordinary text-only listing.
+function callWire(onCall: (send: Send) => Promise<Response>) {
+  return wire((send) => {
+    const { message } = send;
+    if (isJSONRPCRequest(message) && message.method === 'tools/list')
+      return Promise.resolve(
+        jsonReply(message.id, {
+          tools: ['lookup', 'echo', 'hold'].map((name) => ({
+            name,
+            inputSchema: { type: 'object' },
+          })),
+        }),
+      );
+    return onCall(send);
+  });
+}
+
 describe('one initialized SDK HTTP session, independent request ownership', () => {
   it.each([true, false])(
     'withholds exact tools from an ordinary fetch (reviewed %s)',
@@ -122,7 +790,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
   it.each(['before', 'during', 'continuation'] as const)(
     'withholds a late dispatch %s admission without waiting for the timer',
     async (when) => {
-      const fixture = wire(() => {
+      const fixture = callWire(() => {
         throw new Error('unexpected unguarded call');
       });
       const controller = new AbortController();
@@ -151,6 +819,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
         fetch: Object.assign(fixture.fetch, { guarded }),
       });
       try {
+        await connection.listTools();
         expect(
           connection.installNetworkToolAdmission?.(() => {
             if (when === 'during') now += 60_001;
@@ -167,7 +836,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
   );
 
   it('never gives the envelope to a guarded fetch that skips admission', async () => {
-    const fixture = wire(() => {
+    const fixture = callWire(() => {
       throw new Error('unexpected unguarded call');
     });
     let late: (() => string | undefined) | undefined;
@@ -181,6 +850,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       fetch: Object.assign(fixture.fetch, { guarded }),
     });
     try {
+      await connection.listTools();
       expect(connection.installNetworkToolAdmission?.(() => {})).toBe(true);
       await expect(connection.callTool('lookup', {})).rejects.toThrow();
       expect(late).toBeDefined();
@@ -344,7 +1014,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
   it('success keeps an independently retained transport tail and reuses handshake/session', async () => {
     const native = deferred<void>();
     const host = parent();
-    const fixture = wire(({ message, options }) => {
+    const fixture = callWire(({ message, options }) => {
       if (options?.retainWork === undefined) throw new Error('missing HTTP scope');
       void options.retainWork(() => native.promise);
       return Promise.resolve(jsonReply(requestId(message), textResult));
@@ -359,6 +1029,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       setup.signal,
     );
     try {
+      await connection.listTools();
       setup.abort();
       expect(fixture.sent[0]?.options?.signal?.aborted).toBe(false);
       expect((await connection.callTool('echo', {}, undefined, host.options)).content).toEqual(
@@ -393,7 +1064,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
     const host = parent();
     const abort = new AbortController();
     let cancellationSignalAborted: boolean | undefined;
-    const fixture = wire(({ message, options }) => {
+    const fixture = callWire(({ message, options }) => {
       if (isJSONRPCNotification(message) && message.method === 'notifications/cancelled') {
         cancellationSignalAborted = options?.signal?.aborted;
         if (options?.retainWork === undefined) throw new Error('missing cancellation scope');
@@ -424,6 +1095,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       fetch: fixture.fetch,
     });
     try {
+      await connection.listTools();
       const call = connection.callTool('hold', {}, abort.signal, host.options);
       const outcome = call.catch((error: unknown) => error);
       await entered.promise;
@@ -456,7 +1128,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       const native = deferred<void>();
       const host = parent();
       let replies = 0;
-      const fixture = wire(({ message, options }) => {
+      const fixture = callWire(({ message, options }) => {
         if (!isJSONRPCRequest(message)) {
           replies += 1;
           if (options?.retainWork === undefined) throw new Error('missing server reply scope');
@@ -488,6 +1160,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
         fetch: fixture.fetch,
       });
       try {
+        await connection.listTools();
         expect((await connection.callTool('echo', {}, undefined, host.options)).content).toEqual(
           textResult.content,
         );
@@ -511,7 +1184,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
     const host = parent();
     const abort = new AbortController();
     const methods: string[] = [];
-    const fixture = wire(({ message }) => {
+    const fixture = callWire(({ message }) => {
       if ('method' in message) methods.push(message.method);
       return Promise.resolve(new Response(null, { status: 202 }));
     });
@@ -520,6 +1193,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       fetch: fixture.fetch,
     });
     try {
+      await connection.listTools();
       const call = connection.callTool('echo', {}, abort.signal, host.options);
       const outcome = call.catch((error: unknown) => error);
       abort.abort();
@@ -594,7 +1268,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
       const host = parent();
       let replies = 0;
       let calls = 0;
-      const fixture = wire(({ message }) => {
+      const fixture = callWire(({ message }) => {
         if (!isJSONRPCRequest(message)) {
           replies += 1;
           return Promise.resolve(new Response(null, { status: 202 }));
@@ -635,6 +1309,7 @@ describe('one initialized SDK HTTP session, independent request ownership', () =
         fetch: fixture.fetch,
       });
       try {
+        await connection.listTools();
         expect((await connection.callTool('echo', {}, undefined, host.options)).content).toEqual(
           textResult.content,
         );

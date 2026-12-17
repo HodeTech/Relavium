@@ -771,6 +771,45 @@ describe('WorkflowInputSchema — the ADR-0083 tightenings', () => {
     expect(input({ default: deep }).success).toBe(false);
   });
 
+  it.each(['min', 'max'])('only accepts a finite %s that survives a snapshot', (key) => {
+    const number = { name: 'n', type: 'number' };
+    for (const value of [-Infinity, Infinity]) {
+      expect(
+        WorkflowInputSchema.safeParse({ ...number, validation: { [key]: value } }).success,
+      ).toBe(false);
+    }
+    const finite = { ...number, validation: { [key]: -1.25 } };
+    expect(
+      WorkflowInputSchema.parse(JSON.parse(JSON.stringify(WorkflowInputSchema.parse(finite)))),
+    ).toEqual(finite);
+  });
+
+  it('refuses even a matching default and pattern, independently of author-selected limits', () => {
+    for (const validation of [
+      { pattern: '(a+)+' },
+      { pattern: 'a+', max_length: 100000 },
+      { pattern: '[' },
+    ]) {
+      const result = input({ default: 'aaa', validation });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        const issue = result.error.issues.find(({ path }) => path[0] === 'default');
+        expect(issue?.message).toContain('supply the value');
+      }
+    }
+  });
+
+  it('reports the authored conflict and still checks the other default constraints', () => {
+    const result = input({ default: 'toolong', validation: { pattern: '(a+)+', max_length: 3 } });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toEqual([
+        expect.stringContaining('supply the value'),
+        expect.stringContaining('longer than max_length'),
+      ]);
+    }
+  });
+
   it('rejects a declared default that violates its own contract', () => {
     // The ADR and the spec both claimed this and the first implementation did not do it. A review measured
     // a `number` defaulting to `'not a number'` and a `string` default outside its own `enum`, both
@@ -1042,6 +1081,22 @@ describe('frozen workflow structural compatibility', () => {
       ],
     },
   };
+
+  it('preserves a frozen pattern and default without matching, still checking other constraints', () => {
+    const old = (pattern: string, max_length = 10) => ({
+      ...historical,
+      workflow: {
+        ...historical.workflow,
+        inputs: [
+          { name: 's', type: 'string', default: 'abc', validation: { pattern, max_length } },
+        ],
+      },
+    });
+    // A non-matching synthetic record makes accidental execution observable without a slow regex.
+    expect(WorkflowSnapshotSchema.parse(old('z+'))).toEqual(old('z+'));
+    expect(WorkflowSnapshotSchema.safeParse(old('[')).success).toBe(false);
+    expect(WorkflowSnapshotSchema.safeParse(old('z+', 2)).success).toBe(false);
+  });
 
   it('keeps a historical inline model spelling and validates newly authored overrides', () => {
     const makeDocument = (model: string) => ({

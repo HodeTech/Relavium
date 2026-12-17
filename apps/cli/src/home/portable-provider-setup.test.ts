@@ -866,11 +866,26 @@ it.each([
         if (!attempt) throw new Error('Missing governed worker attempt');
         return attempt.quote.open({ owner: scope });
       };
-      for (const scope of [owner, delegated]) {
+      const run = {
+        kind: 'run' as const,
+        id: 'fixture-run',
+        runNodeId: 'summarize',
+        runStartedAt: Date.now(),
+      };
+      const inline = { ...run, inlineSessionId: owner.id };
+      for (const scope of [owner, delegated, run, inline]) {
         for (const tools of [false, true]) {
           expect(open(scope, tools).finish({ kind: 'unsent' })).toEqual({ kind: 'unsent' });
         }
       }
+      for (const restriction of [
+        { sessionUsdMaximum: 1 },
+        { requiresVerifiedPricing: true as const },
+        { creditCaps: [] },
+      ])
+        expect(() => open({ ...inline, ...restriction })).toThrow(
+          'Review the price and token limits',
+        );
       expect(() => open({ ...delegated, sessionUsdMaximum: 1 })).toThrow(
         'Review the price and token limits',
       );
@@ -930,6 +945,24 @@ it.each([
           ).toThrow('selected model and connection');
         }
         expect(() => open({ ...delegated, kind: 'run' })).toThrow('interactive chat');
+        expect(() => open({ ...run, runNodeId: '' })).toThrow('interactive chat');
+        expect(() => open({ ...run, rootChatDeployment })).toThrow('interactive chat');
+        expect(() => open({ ...inline, chatTurn: true })).toThrow('interactive chat');
+        const shell = createProviderResolver({}, undefined, {
+          reviewedRoutes: { home, cwd: home, workflow: true },
+        }).resolveProvider(provider, model);
+        if (!shell) throw new Error('Missing workflow connection');
+        const shellQuote = prepareScopedSpend(shell, { model, messages: [] }, plan, run)?.quote;
+        if (!shellQuote) throw new Error('Missing workflow attempt');
+        expect(shellQuote.open({ owner: run }).finish({ kind: 'unsent' })).toEqual({
+          kind: 'unsent',
+        });
+        expect(() => shellQuote.open({ owner })).toThrow('workflow agent node');
+        expect(
+          createProviderResolver({}, undefined, {
+            reviewedRoutes: { home, cwd: home },
+          }).resolveProvider(provider, model),
+        ).toBeUndefined();
         expect(() =>
           open({ kind: 'session', id: 'worker', inlineSessionId: owner.id, rootChatDeployment }),
         ).toThrow('interactive chat');

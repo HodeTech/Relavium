@@ -70,7 +70,7 @@ describe('supported compiled dependency leaves', () => {
     }
   });
 
-  it('loads the actual supported compiled leaf with only terminal-safe and its own probe reachable', () => {
+  it('loads the actual supported compiled leaf with only its two pure shared leaves and local helpers reachable', () => {
     const require = createRequire(import.meta.url);
     const leaf = pathToFileURL(require.resolve('@relavium/llm/scrub-secrets')).href;
     const allowed = [
@@ -80,6 +80,7 @@ describe('supported compiled dependency leaves', () => {
       new URL('./split-credential-probe.js', leaf).href,
       new URL('./fixed-point.js', leaf).href,
       pathToFileURL(require.resolve('@relavium/shared/terminal-safe')).href,
+      pathToFileURL(require.resolve('@relavium/shared/url-credential-ranges')).href,
     ];
     // An isolated ESM loader refuses every other module, including schema/provider barrels.
     // This tests evaluation without relying on bundler tree shaking or warm module caches.
@@ -97,6 +98,7 @@ describe('supported compiled dependency leaves', () => {
         '--input-type=module',
         '--eval',
         `import { scrubSecrets } from ${JSON.stringify(allowed[0])};
+         if (scrubSecrets('https://u:p/opaque@h') !== 'https://[REDACTED]@h') process.exit(1);
          if (scrubSecrets('?api_key=opaque') !== '?api_key=[REDACTED]') process.exit(1);`,
       ],
       { encoding: 'utf8', timeout: 10_000 },

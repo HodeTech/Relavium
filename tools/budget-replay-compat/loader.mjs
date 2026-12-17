@@ -51,6 +51,10 @@ const aliases = Object.fromEntries(
     // Only today's producer has these leaves. Keep the predecessor's alias set frozen.
     ...(mode === 'producer'
       ? [
+          [
+            '@relavium/shared/url-credential-ranges',
+            'packages/shared/src/url-credential-ranges.ts',
+          ],
           ['@relavium/shared/media-store', 'packages/shared/src/media-store.ts'],
           ['@relavium/shared/provider-definition', 'packages/shared/src/provider-definition.ts'],
           ['@relavium/shared/route-price', 'packages/shared/src/route-price.ts'],

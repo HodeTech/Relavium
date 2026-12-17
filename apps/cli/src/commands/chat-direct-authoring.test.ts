@@ -17,6 +17,7 @@ import { parseReportLine } from '../popups/report-port.js';
 import { reportRig } from '../popups/report.test-support.js';
 import type { QueuedTurnAdmission } from '../render/tui/queue-host.js';
 import { captureIo, CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
+import { inertTerminal } from './chat-terminal.test-support.js';
 import { chatCommand, type ChatDriveContext } from './chat.js';
 
 const REQUEST = 'PR açıklamasını inceleyen bir workflow oluştur.';
@@ -42,23 +43,6 @@ const NONE: Key = {
   capsLock: false,
   numLock: false,
 };
-const inertTerminal = {
-  writeControl: (): void => undefined,
-  lifecycle: {
-    onProcessExit: (): (() => void) => () => undefined,
-    onTerminationSignal: (): (() => void) => () => undefined,
-    onInterrupt: (): (() => void) => () => undefined,
-    setRawMode: (): void => undefined,
-    exit: (): void => undefined,
-  },
-  jobControlLifecycle: {
-    supported: false,
-    onSuspend: (): (() => void) => () => undefined,
-    onContinue: (): (() => void) => () => undefined,
-    suspendSelf: (): void => undefined,
-  },
-} as const;
-
 let cwd: string;
 let home: string;
 let client: DbClient;

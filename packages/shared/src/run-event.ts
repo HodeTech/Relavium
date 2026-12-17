@@ -899,6 +899,9 @@ export const CostAttemptSettledEventSchema = z.object({
   attemptNumber: positiveInt,
   inputTokens: nonNegativeInt,
   outputTokens: nonNegativeInt,
+  // A late settlement may have no corresponding live cost update.
+  cacheReadTokens: nonNegativeInt.max(Number.MAX_SAFE_INTEGER).optional(),
+  cacheWriteTokens: nonNegativeInt.max(Number.MAX_SAFE_INTEGER).optional(),
   /**
    * THIS attempt's realized charge — the exact per-attempt record, and what the derived `run_costs` row and
    * any "why did this run cost that" answer are built from. **It is NOT the restore path**: reconstruction

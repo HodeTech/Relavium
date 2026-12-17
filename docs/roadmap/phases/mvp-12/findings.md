@@ -1,6 +1,6 @@
 # MVP-12 · Finding register
 
-> Planning inventory · Updated 2026-12-16 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
+> Planning inventory · Updated 2026-12-17 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
 
 This register connects a reported observation to a work item and an observable outcome. **Assigned** means covered by a plan. Only a reviewed implementation with an evidence row can mark a finding resolved. Preserve the original source key when attaching a regression, correction of premise or explicit deferral. A single regression can cover multiple sources.
 
@@ -13,7 +13,79 @@ This register connects a reported observation to a work item and an observable o
 | F | Assigned for measured typography and layout tests | CLI renderer and chat, units 1–2 |
 | E and W | Assigned for reproduction, grant checks and delivery evidence | CLI delegation and session host, units 3–4 |
 | December 16 review | [Seven acceptance cases](verification.md#repeatable-integration-journeys) assigned below. Record held decisions separately. | Units 3, 5 and 10 |
+| December 16 maintainer request · MVP-A40 | [Diagnose mode](diagnose-mode.md) assigned. Q18–Q19 and [two documentation checkpoints](manuals.md) remain open. | Units 10.6 and 11 |
+| December 17 maintainer request · MVP-A41 | [Investigation](../../../analysis/dynamic-workflows-2026-12-17.md) assigned to [3H](worker-choice.md) and [3I](dynamic-workflows.md). ADR-0240 and ADR-0241 accepted, implementation and Q20–Q25 open. | Units 3 and 11 |
+| December 17 follow-up · MVP-A42 | [Direct children already reopen](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task). Repeated workflow nodes do not. [3J](agent-continuity.md) covers selection, continuity, delivery and retention under ADR-0242. Q26–29 open. | Units 3, 4, 10.4 and 11 |
+| December 17 maintainer request · MVP-A43 | [Naming probes](chat-titles.md#baseline-and-failure-controls) cover repeated prefixes, attachment framing, lost edits, coverage and workflow identity. Both stages are in scope. ADR-0243 and ADR-0244 proposed. Q30–Q33 open. | CLI, database, core and provider owners in 5.4, 10.4, 10.7 and 11 |
 | Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
+
+## Chat title review
+
+The 2026-12-17 design review at `c3b936743` covered [10.7](chat-titles.md)
+and both proposed ADRs. Three independent reviews and controlled checks
+identified six high and six medium items. The 522 existing tests in 17
+focused suites passed. Examples included a changed latest chat after
+billing, two project files for one session, delayed input under a write
+lock and a missing Unicode search match. These are baseline observations.
+No new behaviour has passed acceptance.
+
+| Lead | Plan disposition | Required evidence |
+|---|---|---|
+| 10.7a · CLI and database | H1–H2 and M2–M5 assigned to [ADR-0243](../../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md), safe projections, first export, keyboard ownership, search and a known reference. | Q30–31 and the history part of M6. Open. |
+| 10.7b · CLI, core, providers and database | H3–H6, M1 and M6 assigned to [ADR-0244](../../../decisions/0244-generate-chat-titles-on-the-selected-connection.md), revocation, foreground priority, qualified responses, accounting, optional admission and rollback. | Q32–33. H6 applies to each admitted route. Open. |
+
+**Second design review · 2026-12-17.** Three fresh reviewers checked
+the revised working tree against the same base. Follow-up corrections
+covered hidden fragments in export paths, legacy exports in either
+naming direction, deliberate same-text ownership and account changes
+between processes. Rechecks found no remaining blocker, high or medium
+design issue in scope. All 522 baseline tests passed again. Both ADRs
+remain Proposed. Require implementation evidence, independent code
+review and a separate security sitting before closing either stage.
+
+Use [the twelve controls](verification.md#title-review-controls) for individual
+evidence and [the exit checklist](chat-titles.md#exit-checklist) for phase
+review. Planning disposition grants no new authority.
+
+## Dynamic workflows · 2026-12-17
+
+| Observation | Owner and proof |
+|---|---|
+| Model selection can miss operation-specific eligibility and effective effort. | CLI and provider resolution · 3H · Q13 and Q20 |
+| The team was fixed before discovery. The root could not intervene in flight. | Authoring and core · 3I.2–3 · Q21–22 |
+| Six unsuccessful runs, one aggregate cause per run and four empty reports marked complete. | Engine and adapters · 3I.1 · Q22–23 |
+| Whole-run repetition risks charges and ambiguous outcomes. | CLI session and spending · 3I.3 · Q23–24 |
+| The final narrative disagreed with the run history. | CLI and authoring · 3I.4 · Q24–25 |
+| A completed worker can reopen but the current result slot is cleared. A status read can consume delivery. | Delegation and CLI · 3J · Q26 and Q28 |
+| A shared definition cannot resume a node conversation. A new assignment must keep a terminal workflow immutable. | Core and authoring · 3I and 3J · Q27 |
+| Idle context is different from display history. Reusing it can disclose old data or bias an independent review. | CLI host and security · 3H and 3J · Q28–29 |
+
+### Planning review · 2026-12-17
+
+Two independent reviews of `f333c1f58` identified gaps in the planner's
+authority, unknown charges versus uncertain execution, per-occurrence
+model binding, node questions, result reuse and fixture isolation.
+[3H](worker-choice.md#bind-a-choice-to-a-plan-entry),
+[3I](dynamic-workflows.md#keep-planning-inside-the-authorized-run),
+[4D](recovery.md#workflow-handoff) and [Q20–25](verification.md#repeatable-integration-journeys)
+address these in the plan. Runtime evidence remains open.
+
+A fresh cumulative review through `c42f55e0e` found two further gaps.
+[Q21 and Q25](verification.md#repeatable-integration-journeys) now
+require proof of operator origin before a first adaptive launch and
+[export controls](recovery.md#protect-attachments-during-ordinary-session-export)
+for reviewed reports and session-only tools. Both are implementation
+requirements. The review did not authorize runtime activation.
+
+Two reviewers of the continuity plan at `49d2d4598` identified missing
+checks for context loss, task ownership, independent guidance, turn
+limits, stale controls and unread reports. A second pair reviewed the
+cumulative changes through `f4fae866d`. The plan now separates [delayed
+return](worker-choice.md#return-a-settled-result) from later disclosure,
+tracks [automatic messages](recovery.md#preserve-the-origin-of-automatic-worker-messages)
+through history and export, and tests decoded report lines separately
+from encoded bytes. [Q26–29](verification.md#repeatable-integration-journeys)
+remain open for implementation and verification.
 
 ## Readiness review · 2026-12-16
 
@@ -27,13 +99,23 @@ without the indicated change. Each row is assigned, with implementation open.
 
 | Priority and observation | Required action and exit case |
 |---|---|
-| High · [Worker choice](../../../../apps/cli/src/delegation/catalog.ts) currently inherits provider, model and effort. Catalog visibility alone cannot authorize a new recipient. | [3H](worker-choice.md) proves actual requests and gates the optional selection on [ADR-0231](../../../decisions/0231-offer-reviewed-model-choices-to-the-chat-orchestrator.md). Q13 checks account changes, nested scope and unsupported choices. |
+| High · [Worker choice](../../../../apps/cli/src/delegation/catalog.ts) currently inherits provider, model and effort. Catalog visibility alone cannot authorize a new recipient. | [3H](worker-choice.md) proves actual requests under [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md), which replaced the proposal on December 17. Q13 checks account changes, nested scope and unsupported choices. |
 | High · [Archive](../../../../packages/db/src/history-archive-store.ts) already uses the deletion marker and spans chats and runs. A generic delete could hide unrelated work or be reversed by the wrong restore. | [10.5](chat-history.md) isolates chat selection and recovery under [ADR-0232](../../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md). Q15 covers concurrent use, restoration and direct access. |
 | High · [Token admission](../../../../apps/cli/src/commands/chat.ts) and [usage presentation](../../../../apps/cli/src/chat/repl-info.ts) use different evidence. Missing counters can be mistaken for no use. | [10.4](usage-and-budgets.md) reconciles the counters, prioritizes tokens and preserves explicit financial limits. Q16–17 include the proposed missing-evidence rule in [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md). |
 | High · [Command guidance](../../../../apps/cli/src/chat/default-agent.ts) could conflict with Web review, command approval or a previously declined action. | [3G](tool-choice.md) prefers an eligible direct command at initial selection. Q11 proves no bypass or duplicate effect. |
 | Medium · [Dock](../../../../apps/cli/src/render/tui/agents-panel.tsx) hides older settlements without naming the window. Its host list and restored Activity also have different scopes. | [3A–B](delegation.md#counting-workers) aligns current counts and provides Up to return. Q12 verifies boundary timing, ancestry, focus and repeat handling. |
 | Medium · [Resume](../../../../apps/cli/src/render/tui/native-picker.ts) already pages. Arrow behavior and missing continuation cues can make the sixth row look like the end. | [5.4](chat-history.md) makes longer lists navigable. Q14 covers all three entry points, failure and stale selection. |
 | Medium · The original baseline predates [signed manual setup](../../../decisions/0229-publish-signed-setup-metadata-on-request.md) and [connection-bound review](../../../decisions/0230-bind-the-reviewer-to-the-selected-chat-connection.md). | Refresh unit 0 after MVP-9. [10.2–3](management.md) separates local prices, setup updates and live account checks. Q09 covers model changes. The Settings reference now lists the catalog section. |
+
+## Diagnose mode · 2026-12-16
+
+The maintainer added the [CLI support analysis](../../../analysis/diagnose-mode-2026-12-16.md) and its recommendations to MVP-12 after the readiness review. The seven earlier cases retain their identifiers.
+
+| Finding | Owner, decision and evidence |
+|---|---|
+| A recovered attempt, failed cleanup or child can disappear from the final command outcome. Raw output can contain user data. | CLI runtime and producer owners · 10.6a–b · [ADR-0234](../../../decisions/0234-record-classified-cli-failures-without-user-content.md) proposed. Q18 requires a source register, an allowed-field test and producer-to-file evidence. |
+| A second command can outlive a recording. A folder can change between review and writing. Saved reports can expose unrelated activity. | CLI storage and Settings · 10.6b–c · [ADR-0235](../../../decisions/0235-keep-diagnostic-recordings-under-local-operator-control.md) proposed. Q19 requires revocation, private custody, gap handling and reviewed bytes. |
+| Readers need safe instructions for support and an accurate account of every changed CLI journey at handover. | 10.6d updates both language editions and website Docs after the feature. Unit 11 repeats the [documentation review](manuals.md) for the entire milestone after the last correction. |
 
 ## Input inventory
 

@@ -660,6 +660,7 @@ function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer, ctx: Resu
       (entry, frozen) => {
         const resolve = createReviewedModelResolver({
           ...reviewedRouteOptions(ctx.host.homeDir, cwd, env),
+          workflow: true,
           env,
         });
         const adapter = resolve(entry.provider, entry.model);
@@ -675,7 +676,12 @@ function assertAnswerAdmissible(parked: ParkedRun, answer: GateAnswer, ctx: Resu
           adapter,
           { model: entry.model, messages: [], maxTokens: frozen.outputLimit },
           plan,
-          { kind: 'run', id: ctx.runId, runStartedAt: parked.checkpoint.startedAtMs },
+          {
+            kind: 'run',
+            id: ctx.runId,
+            runNodeId: pending.nodeId,
+            runStartedAt: parked.checkpoint.startedAtMs,
+          },
         );
         return (
           scope?.routeKey === frozen.routeKey &&

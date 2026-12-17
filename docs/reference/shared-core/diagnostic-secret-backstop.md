@@ -9,6 +9,13 @@ Moved here from [error-handling.md](../../standards/error-handling.md#diagnostic
 review found an exact specification in a standard, against the rule that one lives only in its
 `docs/reference/` home. The standard keeps the rule and links here.
 
+- **Supplemental URL masks** ([ADR-0237](../../decisions/0237-add-url-credential-masks-on-original-text.md)).
+  The [comma and slash scan](built-in-tools.md#finite-diagnostic-credential-masking) applies
+  independently of the scheme list below. It reads the source and a copy with tabs, CR,
+  LF, U+2028 and U+2029 removed. The spans from both readings use source offsets.
+  If terminal normalization exposes such a match, nested schemes leave a password boundary
+  unclear, or the independent projection cannot be safely mapped or stabilized, the whole
+  diagnostic is hidden.
 - **Shapes.** OpenAI/Anthropic `sk-…` and Google `AIza…` key prefixes; a finite list of literal
   secret query names, after `?`, `&` or `#` (an OAuth implicit-flow `#access_token=`); the exact
   `api-key`, `x-api-key` and `x-goog-api-key` header names, also in quoted, JSON-encoded and
@@ -84,8 +91,12 @@ review found an exact specification in a standard, against the rule that one liv
   its nearest non-whitespace character is a word character, `-` or `_`, the diagnostic stays in
   place (the last label masks any token); otherwise, the start of the text included, it is blanked.
   No token is visible either way, and the output is stable under a second scrub.
-- **Limits.** Userinfo under an unlisted scheme is not masked, including driver-qualified spellings
-  such as `postgresql+psycopg2://`. Opaque `Bearer`/`Basic` values, `api-key` header values and
+- **Limits.** Under an unlisted scheme such as `postgresql+psycopg2://`, the scheme rule alone
+  leaves plain `user:pass@host` visible. The supplemental scan still masks a password split by a
+  comma or slash, as in `postgresql+psycopg2://user:pa,ss@host`. A host-shaped suffix after
+  an earlier `@` can look like a completed authority. For example, the scan reads
+  `https://u:p@db.example/tail@host` as a public path after `db.example` and leaves `tail`
+  visible. Percent-encode delimiters in passwords. Opaque `Bearer`/`Basic` values, `api-key` header values and
   literal secret query values end at any whitespace, LF and TAB included, so a fragment after such a
   break stays visible, as it does after an ordinary space; a label glued to a quoted token without
   whitespace (`Bearer"<token>"`) is likewise outside the shape, as is a token after a JSON escape
@@ -102,7 +113,7 @@ review found an exact specification in a standard, against the rule that one liv
   to a scheme the same way, and reading it as `ftp` would blank an ordinary
   `connect to sftp://user@host` diagnostic. (A word that ends a line before `ftp://` is no such
   glue: an LF/TAB-split ftp credential after it blanks the diagnostic.) Malformed URLs
-  (`https:/u:p@h`), a raw `/` inside a password, invisible characters inside a scheme and JSON whose
+  (`https:/u:p@h`), invisible characters inside a scheme and JSON whose
   quotes are themselves escaped as `\u0022` are outside the finite shapes. In a JSON-encoded
   diagnostic, an escape written as two characters (`\n`, `\t`, `\r`) and glued before a key prefix,
   a header name or a label defeats that shape's word boundary, so the credential after it stays

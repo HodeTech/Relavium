@@ -245,7 +245,7 @@ describe('verified catalog install', () => {
             uptimeMs: catalogUptimeMs,
             catalogProfile: policy,
             facts,
-            chatOnly: 'all',
+            attemptRequired: 'all',
           });
           if (!adapter) throw new Error('Missing governed adapter');
           const plan = prepareOutputCapPlan({

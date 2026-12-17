@@ -16,6 +16,31 @@ export class McpError extends RelaviumError {
   }
 }
 
+/** No schema, validator exception or tool result belongs in a discovery diagnostic. */
+export class McpDiscoveryStateError extends McpError {
+  constructor(
+    readonly serverId: string,
+    readonly reason:
+      | 'unsupported_output'
+      | 'duplicate_tool'
+      | 'not_started'
+      | 'pending'
+      | 'failed'
+      | 'changed',
+  ) {
+    super(
+      reason === 'unsupported_output'
+        ? `MCP discovery stopped for this group. Remove unsupported or oversized tool output schemas on "${serverId}" or disable that server.`
+        : reason === 'duplicate_tool'
+          ? `MCP discovery stopped for this group. Give each tool on "${serverId}" a unique name or disable that server.`
+          : reason === 'changed'
+            ? 'MCP discovery changed during the call. Check the outcome before retrying.'
+            : 'MCP tool discovery must finish successfully before calling a tool.',
+    );
+    this.name = 'McpDiscoveryStateError';
+  }
+}
+
 /**
  * Why a connect failed — the discriminant `#204` asks for, derived by inspecting the caught error's SHAPE at
  * the point of catch rather than by parsing a sentence.

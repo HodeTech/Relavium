@@ -44,7 +44,8 @@ describe('formatRunOutputs (MVP-A1)', () => {
       '  outputs:',
       '    summary: all green',
       '    count: 3',
-      '    token: {"secret":true,"ref":"inputs.token"}',
+      '    token: "[REDACTED]"',
+      '    (outputs masked — the full record: `relavium logs <runId> --json`)',
     ]);
   });
 
@@ -213,10 +214,11 @@ describe('formatRunOutputs (MVP-A1)', () => {
     expect(formatRunOutputs({ v: { 'https://h.example/a?token=': 'plainvalue' } }, '')[1]).toBe(
       '  v: {"https://h.example/a?token=":"[REDACTED]"}',
     );
-    // A member JSON drops is still dropped under a header name, never shown as a masked value.
+    // Even a value JSON would omit reports a mask when its name labels a credential.
     expect(formatRunOutputs({ v: { 'x-api-key': undefined, y: 1 } }, '')).toEqual([
       'outputs:',
-      '  v: {"y":1}',
+      '  v: {"x-api-key":"[REDACTED]","y":1}',
+      '  (outputs masked — the full record: `relavium logs <runId> --json`)',
     ]);
   });
 

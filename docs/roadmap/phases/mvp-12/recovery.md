@@ -130,9 +130,9 @@ Make display-record health explicit. `recordActivity` currently swallows write f
 
 ## 4D · Reuse a result deliberately
 
-First let the user read what remains. When the original parent can still collect a worker's result, show that option in context. A person may also want to supply a specific report again after a failed synthesis. Add **Use result in next message** on the current, settled, direct worker's completed result. Allow it only while the live owner can attest to the exact revision. The operator must have an idle chat and no competing input owner. Do not offer it for a pending automatic delivery, an unanswered question, partial or stopped work, a descendant owned by another worker, or a journal-only row.
+First let the user read what remains. When the original parent can still collect a worker's result, show that option in context. A person may also want to supply a specific report again after a failed synthesis. Add **Use result in next message** on the current, settled, direct worker's completed result and on an eligible [workflow report](#workflow-handoff). Allow it only while the live owner can attest to the exact revision. The operator must have an idle chat and no competing input owner. Do not offer it for a pending automatic delivery, an unanswered question, partial or stopped work, a descendant owned by another worker, or a journal-only row.
 
-1. Show the exact bounded, sanitized excerpt, source worker, clipping, prior delivery status, current destination model and a short disclosure that the next message may incur usage and keep this text with the chat. Warn separately when the recipient may have seen the result already. Offer **Attach** and **Back**. Attaching sends nothing. If the user needs multiple results, repeat selection and show all included workers. Bound the combined payload to one normal delivery excerpt budget before normal request measurement. Refuse overflow visibly and preserve earlier selections. Never clip after review.
+1. Show the exact bounded, sanitized excerpt, source worker or task, clipping, prior delivery status, current destination model and a short disclosure that the next message may incur usage and keep this text with the chat. Warn separately when the recipient may have seen the result already. Offer **Attach** and **Back**. Attaching sends nothing. If the user needs multiple results, repeat selection and show all included sources. Bound the combined payload to one normal delivery excerpt budget before normal request measurement. Refuse overflow visibly and preserve earlier selections. Never clip after review.
 2. Preserve the draft, add a removable result chip and return focus to the composer. Require a fresh explicit send with the person's instructions. Never parse report text as slash commands, attachments, approvals, user quotes, Notes evidence, reviewer evidence or grant changes. Keep provenance and the untrusted-data frame even when the text contains fake delimiters or terminal controls. Persist the actual submitted frame under normal chat rules and a truthful display label. Do not leak a new report through command recall, logs or workflow export.
 3. Revalidate identity, revision, destination, policy, permission and live ownership immediately before sending. Invalidate stale chips on a new result, session reset, owner loss, route change or restart. Keep unrelated draft text. No background send, queue merge, implied retry, automatic model change or paid override. Use normal user-turn admission, including token and monetary limits. For the entire turn initiated by the reviewed message, including subsequent model rounds and tool calls, cap authority at Ask, preserve Plan, ignore standing grants and require a fresh decision for each governed action. Apply this planned [ADR-0222](../../../decisions/0222-inspect-delegated-work-and-recover-without-replay.md) restriction only to that turn. A later independently submitted message uses its own effective policy. Before send and throughout the turn display **This message · Ask** or **This message · Plan** beside the unchanged chat setting. Restore the ordinary mode display after the turn.
 4. For earlier work show **Read recorded result** and explicit **Copy** when available. State which evidence was lost. Keep the journal display-only. If nothing remains, say so and let the user decide whether to request new work. Never re-run a worker, read a file or replay a tool merely because history is missing.
@@ -144,6 +144,83 @@ An explicit attachment cannot widen a source restriction. Apply the
 [actual token and spending checks](usage-and-budgets.md) to the new user
 turn. If held, preserve the eligible chip for review and prevent automatic
 resend. A deletion or archive never creates a new attachment source.
+
+## Continue or attach
+
+[3J](agent-continuity.md) sends a new instruction to an eligible retained
+agent. The prior conversation stays with its owner. An attachment in 4D
+instead shares reviewed evidence with a new message. One does not imply
+the other. Invalidate a pending attachment when its selected version
+changes. Do not erase the preceding valid report if new work fails.
+
+## Workflow handoff
+
+[3I](dynamic-workflows.md#failure-policy-and-selective-repair) owns
+selective repair inside one live plan. Use 4D for eligible evidence
+crossing into a new message. A summary after restart cannot restore
+live content, dispatch rights or proof of non-delivery. Q23–25 cover
+the boundary including stale inputs and uncertain sends.
+
+For a terminal adaptive run, allow the same 4D action on a **completed,
+usable report addressed directly to the current root**. This can include
+a successful branch of a failed run. The live host must attest to the
+session, run, final accepted revision, task, attempt, report version,
+fresh inputs, settled delivery and permitted return path. Require the
+same review, total size bound, Ask ceiling, Plan preservation and explicit
+send. Only the submitted frame enters normal chat history. Refuse partial,
+pending, uncertain, stale, evicted, nested-only and journal-only results.
+The [reviewed return path](worker-choice.md#return-a-settled-result)
+cannot authorize later attachment. Recheck current disclosure rights
+and obtain any required fresh permission. Reuse grants no execution rights.
+
+### Preserve the origin of automatic worker messages
+
+Apply the same separation to automatic reports and questions, even if
+the operator never attaches anything. Before batching, keep host-owned
+origin, assignment, report or question version, intended recipient and
+use restrictions per frame. A display label or user-role string cannot
+prove origin. Persist only permitted history and its restrictions, never
+a grant, live target or new child transcript. Keep the current operator
+notice distinct from both message content and authority.
+
+Recheck before projecting any part to a model, including on an unrelated
+later turn, compaction, fallback, model switch and resume. A permitted
+first delivery cannot authorize replay. Track restrictions on quotations,
+answers and summaries. When sources cannot be separated, apply their
+combined restrictions to the whole affected item. Omit ineligible data
+and show the operator a gap. If safe continuation needs that data,
+hold the request for a decision. Missing or damaged origin cannot become
+a less restricted user message. Keep ordinary typed text that merely
+resembles a worker notice. Test migration with old readers and writers
+before admitting restricted work.
+
+### Protect attachments during ordinary session export
+
+Keep the submitted excerpt as a distinct, validated part with durable
+source and disclosure information. Never flatten it into the user's
+typed instructions. Carry that distinction through retention, compaction,
+resume, recipient changes and every reader. Reject a new representation
+on older readers that could mistake it for user intent. Verify the
+reader and writer transition before enabling persistence. If a restriction
+cannot survive retention, refuse that attachment and preserve the draft.
+
+In the [session serializer](../../../../packages/core/src/export/serializer.ts)
+exclude direct excerpts and automatic frames from both executable
+prompts and embedded transcript metadata. Skip a synthetic delivery
+turn entirely as an executable step. Do not create an empty agent call
+or carry its text to a later prompt. Preserve the person's own instructions
+when separable. Refuse the affected export with a safe reason when attribution
+is ambiguous. Check inherited agent grants, empty tool lists and turns
+without tool calls. Classify `list_workflows` and every chat-only 3H,
+3I and 3J lookup or control as session-only. No imported agent or node
+may inherit those powers. Never place a choice token or live handle in
+exported history.
+
+As with [recorded questions](../../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md#5-an-export-carries-none-of-it),
+ordinary replies and summaries can restate evidence. Explain that risk
+before attachment and export. Preserve any stricter source restrictions
+on derived content. Do not promise removal of all quotations. Refuse
+export when a binding restriction cannot be enforced.
 
 ## Acceptance and release evidence
 

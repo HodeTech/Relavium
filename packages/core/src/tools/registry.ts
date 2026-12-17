@@ -29,6 +29,7 @@ import { isPrivateContextTool } from '../skills/tools.js';
 
 import {
   boundForModel,
+  commandArgumentMasks,
   projectSecretShapedValue,
   redactInlineMedia,
   redactSecretShapedText,
@@ -81,6 +82,37 @@ import { journaledTier } from './effect-predicate.js';
  * result, and conflating the two would re-dispatch a genuinely-nothing-returning effect on every resume.
  */
 const NOT_REPLAYED: unique symbol = Symbol('not-replayed');
+// Truncation replaces the structured value with a preview. Only the
+// registry's own closed labels survive that boundary on journal replay.
+const WORKFLOW_SAVE_REFUSED = 'Workflow save refused';
+const WORKFLOW_SAVED = 'Workflow saved';
+// Earlier registries used the public success label for any non-refusal.
+const VERIFIED_TRUNCATED_SAVE = 'Workflow saved (validated receipt)';
+const WORKFLOW_SAVE_UNKNOWN = 'Workflow save unconfirmed';
+const UNKNOWN_SAVE_RESULT = {
+  status: 'unconfirmed',
+  reason: 'Check the destination before trying to save again.',
+};
+
+function workflowSaveSummary(value: unknown, slug: unknown, truncatedSummary?: string): string {
+  if (truncatedSummary !== undefined) {
+    if (truncatedSummary === VERIFIED_TRUNCATED_SAVE) return WORKFLOW_SAVED;
+    return truncatedSummary === WORKFLOW_SAVE_REFUSED
+      ? WORKFLOW_SAVE_REFUSED
+      : WORKFLOW_SAVE_UNKNOWN;
+  }
+  if (!isRecord(value)) return WORKFLOW_SAVE_UNKNOWN;
+  if (value['status'] === 'refused' && typeof value['reason'] === 'string')
+    return WORKFLOW_SAVE_REFUSED;
+  return value['status'] === 'saved' &&
+    value['slug'] === slug &&
+    ['slug', 'path', 'display', 'note'].every((key) => {
+      const field = value[key];
+      return typeof field === 'string' && field.trim().length > 0;
+    })
+    ? WORKFLOW_SAVED
+    : WORKFLOW_SAVE_UNKNOWN;
+}
 
 interface ReplayEnvelope {
   readonly value: unknown;
@@ -217,6 +249,7 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
           toolId: toolCall.name,
           outcome: result.events.result.success ? 'success' : 'failure',
           summary: result.events.result.outputSummary,
+          ...(result.workflowStatus ? { workflowStatus: result.workflowStatus } : {}),
         });
         return result;
       } catch (error) {
@@ -628,6 +661,8 @@ async function dispatch(
   let outputMapped: unknown;
   let bounded: Awaited<ReturnType<typeof boundForModel>>;
   let failedResponse = false;
+  let saveSummary: string | undefined;
+  let workflowStatus: ToolDispatchOutcome['workflowStatus'];
   let mediaAttachments: readonly DurableMediaPart[] = [];
   let ask: SessionAskRecord | undefined;
   const publish = (value: ToolPreview): ToolApprovalLiveContext => {
@@ -810,6 +845,21 @@ async function dispatch(
               { recoverable: false, retryable: false },
             );
           output = dispatched.value;
+          // A workflow can settle normally with failed nodes. Classify the host
+          // result before mapping or bounding can hide its status or reason.
+          if (def.source === 'builtin' && def.id === 'run_workflow') {
+            const status = isRecord(output) ? output['status'] : undefined;
+            workflowStatus =
+              status === 'completed' || status === 'queued' || status === 'refused'
+                ? status
+                : 'failed';
+            failedResponse = workflowStatus === 'failed' || workflowStatus === 'refused';
+          }
+          if (def.source === 'builtin' && def.id === 'author_workflow') {
+            saveSummary = workflowSaveSummary(output, effective['slug']);
+            failedResponse = saveSummary !== WORKFLOW_SAVED;
+            if (saveSummary === WORKFLOW_SAVE_UNKNOWN) output = { ...UNKNOWN_SAVE_RESULT };
+          }
           mediaAttachments = dispatched.media;
         } catch (cause) {
           if (
@@ -862,6 +912,8 @@ async function dispatch(
         // value the model receives.
         if (def.displaySummary !== undefined && def.source === 'builtin')
           bounded = { ...bounded, summary: contentFreeSummary(def.displaySummary, output) };
+        if (saveSummary !== undefined) bounded = { ...bounded, summary: saveSummary };
+        if (workflowStatus) bounded = { ...bounded, summary: 'Workflow ' + workflowStatus };
         // The person's own words are kept with the session (ADR-0133) — in the typed tool history only, never on an event.
         ask = questionRecord(def, args, output);
         if (
@@ -879,21 +931,52 @@ async function dispatch(
           bounded = { ...bounded, summary: receipt?.summary ?? 'Network request completed.' };
         }
         if (tier !== undefined) {
-          if (network === undefined)
-            await settleCommitted(ctx, def.id, bounded, outputMapped, outputMapping);
-          else await settleCommitted(ctx, def.id, { ...bounded, value: null }, null, null);
+          if (network === undefined) {
+            const evidence =
+              saveSummary === WORKFLOW_SAVED && bounded.truncated
+                ? { ...bounded, summary: VERIFIED_TRUNCATED_SAVE }
+                : bounded;
+            await settleCommitted(ctx, def.id, evidence, outputMapped, outputMapping);
+          } else await settleCommitted(ctx, def.id, { ...bounded, value: null }, null, null);
         }
         throwIfAborted(ctx, def.id);
         // Provisional always authority is committed only once a real non-replay call succeeds.
         if (!failedResponse && prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
       } else {
         const retained: ReplayEnvelope = replayed;
-        outputMapped = retained.outputMapping === null ? retained.value : retained.mapped;
-        bounded = {
-          value: retained.value,
-          truncated: retained.truncated,
-          summary: retained.summary,
-        };
+        if (def.source === 'builtin' && def.id === 'author_workflow') {
+          saveSummary = workflowSaveSummary(
+            retained.value,
+            effective['slug'],
+            retained.truncated ? retained.summary : undefined,
+          );
+          failedResponse = saveSummary !== WORKFLOW_SAVED;
+        }
+        // New unconfirmed results already carry the registry's bounded
+        // preview and separately mapped output. Replace only legacy evidence
+        // whose uncontrolled value was never classified on the way in.
+        const legacyUnknown =
+          saveSummary === WORKFLOW_SAVE_UNKNOWN && retained.summary !== WORKFLOW_SAVE_UNKNOWN;
+        if (legacyUnknown) {
+          const safe = { ...UNKNOWN_SAVE_RESULT };
+          bounded = {
+            ...(await boundForModel(
+              safe,
+              ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS,
+              {},
+              ctx.signal,
+            )),
+            summary: WORKFLOW_SAVE_UNKNOWN,
+          };
+          outputMapped = applyOutputMapping(safe, outputMapping ?? undefined);
+        } else {
+          bounded = {
+            value: retained.value,
+            truncated: retained.truncated,
+            summary: saveSummary ?? retained.summary,
+          };
+          outputMapped = retained.outputMapping === null ? bounded.value : retained.mapped;
+        }
       }
       throwIfAborted(ctx, def.id);
       const toolResult: ToolResultPart = {
@@ -909,6 +992,7 @@ async function dispatch(
         mediaAttachments: markUntrusted(mediaAttachments),
         truncated: bounded.truncated,
         ...(ask === undefined ? {} : { ask }),
+        ...(workflowStatus ? { workflowStatus } : {}),
         events: {
           call: {
             toolId: def.id,
@@ -1390,34 +1474,93 @@ const REDACTED = '[redacted]';
  * (over-masking is the safe direction: the in-process copy and the full card keep the real text for the person).
  */
 function scrubbedCommandLine(target: PolicyTarget, quoted: string): string {
-  const argv = target.argv ?? [target.command ?? ''];
-  const elementwise = redactSecretShapedText(quoteCommandLine(argv.map(redactSecretShapedText)));
-  const scrubbedQuoted = redactSecretShapedText(quoted);
-  const masks = (text: string): number => text.split(REDACTED).length - 1;
-  const candidate = masks(scrubbedQuoted) > masks(elementwise) ? scrubbedQuoted : elementwise;
-  const fallback =
-    argv.length > 1
-      ? quoteCommandLine([redactSecretShapedText(argv[0] ?? ''), REDACTED])
-      : candidate;
-  if (masks(redactSecretShapedText(argv.join(' '))) > masks(candidate)) return fallback;
-  // Counting masks does not say WHICH text is masked: a secret split over two arguments (`api_key:` then `'S3cr3t'`) gives the joined
-  // line one mask and the candidate one, on a different argument. So the joined line's masks are also located, and an argument one of
-  // them touches that the element-by-element scrub left as it was (neither the label nor the bare value is a secret on its own)
-  // falls back too. Only ever adds a mask: the fallback is the same output the count comparison already chooses.
-  return joinedMasksLeaveAnArgument(argv) ? fallback : candidate;
+  return commandMaskPolicy(target.argv ?? [target.command ?? ''], quoted).display;
 }
 
-/** Whether a mask of the joined line touches an argument that scrubbing that argument alone changes nothing in. */
-function joinedMasksLeaveAnArgument(argv: readonly string[]): boolean {
+/** The same fallback decision and original joined spans for the event and the host's review. */
+export function commandMaskPolicy(
+  argv: readonly string[],
+  quoted = quoteCommandLine(argv),
+): {
+  readonly display: string;
+  readonly hideArguments: boolean;
+  readonly joinedSpans: ReturnType<typeof secretShapedRanges>;
+} {
+  const { display, hideArguments, joinedSpans } = commandMasks(argv, quoted);
+  return { display, hideArguments, joinedSpans };
+}
+
+function commandMasks(argv: readonly string[], quoted: string) {
   const joined = argv.join(' ');
-  const ranges = secretShapedRanges(joined);
-  if (ranges.length === 0) return false;
+  const textSpans = secretShapedRanges(joined);
+  const { elements, joinedSpans } = commandArgumentMasks(argv, textSpans);
+  const quotedElements = quoteCommandLine(elements);
+  const elementwise = redactSecretShapedText(quotedElements);
+  const scrubbedQuoted = redactSecretShapedText(quoted);
+  const masks = (text: string): number => text.split(REDACTED).length - 1;
+  // Quoting can both expose an outer password and add masks inside it.
+  // A higher count cannot prove coverage. Where both readings changed
+  // the command but disagree, no spelling has a reliable offset map.
+  const disputed =
+    quotedElements !== quoted && scrubbedQuoted !== quoted && scrubbedQuoted !== elementwise;
+  const program = argv[0] ?? '';
+  const hideProgram =
+    (textSpans[0]?.start ?? program.length) < program.length &&
+    joinedMasksLeaveAnArgument([program], textSpans);
+  const safeProgram = hideProgram ? REDACTED : (elements[0] ?? '');
+  const fallback = argv.length > 1 ? quoteCommandLine([safeProgram, REDACTED]) : REDACTED;
+  const hideArguments =
+    disputed ||
+    (elementwise !== quotedElements && elementwise !== scrubbedQuoted) ||
+    (argv.length > 1 && elementwise === fallback && elementwise !== quoted) ||
+    (argv.length > 1 &&
+      (masks(redactSecretShapedText(joined)) > masks(elementwise) ||
+        joinedMasksLeaveAnArgument(argv, textSpans)));
+  return {
+    display: hideArguments ? fallback : elementwise,
+    hideArguments,
+    joinedSpans,
+    // Text masks introduced by quoting have no offsets in the raw vector.
+    event:
+      elementwise !== quotedElements
+        ? [REDACTED, REDACTED]
+        : hideArguments
+          ? argv.length > 1
+            ? [safeProgram, REDACTED]
+            : [REDACTED]
+          : elements,
+  };
+}
+
+// A different mask in the same argument proves nothing about the joined
+// span. Walk both sets of ordered ranges on the argument's own offsets.
+function joinedMasksLeaveAnArgument(
+  argv: readonly string[],
+  ranges: ReturnType<typeof secretShapedRanges>,
+): boolean {
+  if (!ranges.length) return false;
   let start = 0;
+  let cursor = 0;
   for (const element of argv) {
     const end = start + element.length;
-    const touched = ranges.some((range) => range.start < end && range.end > start);
-    if (touched && redactSecretShapedText(element) === element) return true;
-    start = end + 1; // the separating space
+    while (cursor < ranges.length && (ranges[cursor]?.end ?? 0) <= start) cursor++;
+    if ((ranges[cursor]?.start ?? end) < end) {
+      const own = secretShapedRanges(element);
+      let covered = 0;
+      for (let i = cursor; i < ranges.length; i++) {
+        const span = ranges[i];
+        if (!span || span.start >= end) break;
+        let pos = Math.max(start, span.start) - start;
+        const until = Math.min(end, span.end) - start;
+        while (pos < until) {
+          const range = own[covered];
+          if (!range || range.start > pos) return true;
+          pos = Math.max(pos, range.end);
+          if (range.end <= until) covered++;
+        }
+      }
+    }
+    start = end + 1;
   }
   return false;
 }
@@ -1427,7 +1570,7 @@ function joinedMasksLeaveAnArgument(argv: readonly string[]): boolean {
  * command (the `/permissions` sheet lists the commands approved for the session). Pure; the one scrub, exported rather than copied.
  */
 export function scrubbedCommandDisplay(argv: readonly string[]): string {
-  return scrubbedCommandLine({ command: argv[0] ?? '', argv }, quoteCommandLine(argv));
+  return commandMaskPolicy(argv).display;
 }
 
 /** The DISPLAY copy: {@link rawPreviewFor}'s field selection with every string scrubbed. */
@@ -1542,6 +1685,108 @@ function readPath(value: unknown, path: string): unknown {
  * Arbitrary user/model/tool content can still be sensitive (ADR-0050's at-rest correction).
  * ------------------------------------------------------------------------------------------------ */
 
+function coversOriginalMasks(
+  item: string,
+  prior: string | undefined,
+  covered: ReturnType<typeof secretShapedRanges>,
+): boolean {
+  // A joined header may cover a scheme as well as its value. Never
+  // drop a separate flag mask or expose a prior text mask.
+  if (prior !== redactSecretShapedText(item)) return false;
+  let i = 0;
+  for (const own of secretShapedRanges(item)) {
+    while ((covered[i]?.end ?? Infinity) <= own.start) i++;
+    const range = covered[i];
+    if (!range || range.start > own.start || range.end < own.end) return false;
+  }
+  return true;
+}
+
+// A key and its value can be separate arguments. Preserve argument boundaries
+// and all public text for replay. A display fallback that hides every argument
+// is never an effect identity.
+function journalCommand(argv: readonly string[]): readonly string[] | undefined {
+  const vector = projectSecretShapedValue(argv);
+  const masked = vector.value;
+  if (
+    !vector.settled ||
+    !Array.isArray(masked) ||
+    !masked.every((s: unknown): s is string => typeof s === 'string')
+  )
+    return undefined;
+  const plain = maskJoinedCommand(argv, argv, masked);
+  if (!plain) return undefined;
+  const quoted = argv.map((item) => quoteCommandLine([item]));
+  return quoted.some((item, index) => item !== argv[index])
+    ? maskJoinedCommand(argv, quoted, plain)
+    : plain;
+}
+
+function maskJoinedCommand(
+  original: readonly string[],
+  argv: readonly string[],
+  masked: string[],
+): string[] | undefined {
+  const joined = argv.join(' ');
+  const spans = secretShapedRanges(joined);
+  if (!joinedMasksLeaveAnArgument(argv, spans)) return masked;
+  const projection = projectSecretShapedValue(joined);
+  if (!projection.settled) return undefined;
+
+  // The ranges API may return a whole-line display fallback. Only trust
+  // source offsets if replacing the ranges reproduces the settled mask.
+  let end = 0;
+  let check = '';
+  for (const span of spans) {
+    check += joined.slice(end, span.start) + REDACTED;
+    end = span.end;
+  }
+  if (check + joined.slice(end) !== projection.value) return undefined;
+
+  let offset = 0;
+  let cursor = 0;
+  for (const [index, token] of argv.entries()) {
+    const item = original[index];
+    if (item === undefined) return undefined;
+    const wrapped = token !== item && token.slice(1, -1) === item;
+    const start = offset + (wrapped ? 1 : 0);
+    const limit = offset + token.length - (wrapped ? 1 : 0);
+    let from = start;
+    let value = '';
+    const covered: { start: number; end: number }[] = [];
+    while (cursor < spans.length) {
+      const span = spans[cursor];
+      if (!span || span.start >= limit) break;
+      if (span.end > start) {
+        covered.push({
+          start: Math.max(0, span.start - start),
+          end: Math.min(item.length, span.end - start),
+        });
+        value += joined.slice(from, Math.max(from, span.start)) + REDACTED;
+        from = Math.min(limit, span.end);
+      }
+      if (span.end > limit) break;
+      cursor++;
+    }
+    value += joined.slice(from, limit);
+    if (covered.length && value !== item && masked[index] !== REDACTED) {
+      // Generated quoting can split one input character across several
+      // runs. Only a full-token mask is safe to transfer in that case.
+      if (item !== token && !wrapped && value !== REDACTED) return undefined;
+      if (
+        masked[index] !== item &&
+        masked[index] !== value &&
+        value !== REDACTED &&
+        !coversOriginalMasks(item, masked[index], covered)
+      )
+        return undefined;
+      masked[index] = value;
+    }
+    offset += token.length + 1;
+  }
+  return masked;
+}
+
 function sanitizeInput(
   def: ToolDef,
   effective: Record<string, unknown>,
@@ -1583,6 +1828,19 @@ function projectInput(
     }
     for (const key of secretArgKeys) {
       delete out[key];
+    }
+  }
+  if (isModelCommand(def) && typeof out['command'] === 'string') {
+    const args = out['args'] ?? [];
+    if (Array.isArray(args) && args.every((s: unknown): s is string => typeof s === 'string')) {
+      const argv = [out['command'], ...args];
+      const masked =
+        purpose === 'display'
+          ? commandMasks(argv, quoteCommandLine(argv)).event
+          : journalCommand(argv);
+      if (!masked) return { input: {}, unsettled: ['command', 'args'] };
+      out['command'] = masked[0];
+      if ('args' in out) out['args'] = masked.slice(1);
     }
   }
   // Redact inline media bytes AND secret-shaped values from every surviving arg before it becomes

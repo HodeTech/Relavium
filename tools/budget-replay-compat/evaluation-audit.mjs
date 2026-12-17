@@ -89,6 +89,7 @@ export function auditRequiredEvaluations(owned, processes) {
         'packages/shared/src/route-spend.ts',
         'packages/shared/src/route-spend-basis.ts',
         'packages/shared/src/signed-catalog.ts',
+        'packages/shared/src/url-credential-ranges.ts',
         'packages/shared/src/terminal-safe.ts',
         'packages/llm/src/scrub-secrets.ts',
         'packages/core/src/tools/dispatch-error.ts',

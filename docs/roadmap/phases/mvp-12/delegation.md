@@ -208,10 +208,27 @@ Link the package summary in the repository guides to [project structure](../../.
 ## 3G and 3H · Select an eligible tool and worker
 
 Apply the [command preference](tool-choice.md) to the built-in root after
-3C inventories effective tools. [Worker choice](worker-choice.md) uses
+3C inventories effective tools. [Live model choice](worker-choice.md) uses
 that same inventory and [usage evidence](usage-and-budgets.md). Build
-inspection of inherited settings first. A requested alternative requires
-the proposed decision. Catalog agents keep their authored selection.
+inspection of inherited settings first. Apply [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
+to explicit choices. Catalog agents keep their authored selection.
+
+## 3I · Coordinate dynamic workflows
+
+[Unit 3I](dynamic-workflows.md) uses 3E for fixed workflows and 3H for
+current capabilities. Preserve separate counts for attempts, workflow
+nodes and delegated workers. Link a question or decision to its exact
+owner. Keep the root able to inspect and steer adaptive work without
+giving a node the root's tools.
+
+## 3J · Continue after a completed assignment
+
+Use [agent continuity](agent-continuity.md) across later parent turns.
+Retain the existing direct worker send and immediate parent boundary.
+Add non-consuming lookup. Offer the same agent, a new agent with an
+authorized handoff or a blind independent assignment. Keep idle contexts
+discoverable after dock expiry. Show prior and current report versions
+separately. Operator-only tree inspection never grants transitive control.
 
 ## Acceptance and evidence
 

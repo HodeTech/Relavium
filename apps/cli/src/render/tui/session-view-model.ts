@@ -1,4 +1,4 @@
-import type { SessionStreamHandleEvent, ToolLiveEvent } from '@relavium/core';
+import type { RunWorkflowResult, SessionStreamHandleEvent, ToolLiveEvent } from '@relavium/core';
 import { contextWindowForModel } from '@relavium/llm';
 import {
   isUsageCoverageComplete,
@@ -37,6 +37,7 @@ export interface ToolCallView {
   readonly success?: boolean;
   readonly outcome?: 'success' | 'failure' | 'denied' | 'unknown';
   /** In-memory outcome facts outlive the 64 detailed previews. No addresses, source IDs or result text. */
+  readonly workflowStatus?: RunWorkflowResult['status'];
   readonly webLimit?: 'search' | 'page';
   readonly pageExcerpt?: true;
   readonly networkNotSent?: true;
@@ -1000,6 +1001,7 @@ export function reduceToolLiveEvent(
     resolved: true,
     outcome: event.outcome,
     success: event.outcome === 'success',
+    ...(event.workflowStatus ? { workflowStatus: event.workflowStatus } : {}),
     ...(webLimit ? { webLimit } : {}),
     ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
     ...(observation?.guidedSearch ? { guidedSearch: observation.guidedSearch } : {}),

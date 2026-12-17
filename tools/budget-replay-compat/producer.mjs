@@ -17,6 +17,7 @@ import { admitCatalogRoutePrice } from '@relavium/shared/route-price-admission';
 import { reserveRouteSpend } from '@relavium/shared/route-spend';
 import { RouteSpendBasisSchema } from '@relavium/shared/route-spend-basis';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
+import { additionalUrlCredentials } from '@relavium/shared/url-credential-ranges';
 import { stripTerminalControls } from '@relavium/shared/terminal-safe';
 import { scrubSecrets as rootScrubSecrets } from '@relavium/llm';
 import { scrubSecrets } from '@relavium/llm/scrub-secrets';
@@ -39,6 +40,11 @@ assert.equal(typeof RouteSpendBasisSchema.parse, 'function');
 assert.equal(typeof catalogDeploymentId, 'function');
 assert.deepEqual(FS_ROOT_LIMITS, { count: 16, characters: 4096 });
 assert.equal(stripTerminalControls('\u001b[31mvisible\u001b[0m'), 'visible');
+assert.deepEqual(
+  additionalUrlCredentials('https://u:p/opaque@h', () => false),
+  [{ start: 8, end: 18 }],
+);
+assert.equal(scrubSecrets('https://u:p/opaque@h'), 'https://[REDACTED]@h');
 assert.equal(scrubSecrets('?api_key=synthetic'), '?api_key=[REDACTED]');
 await assert.rejects(import('@relavium/shared/not-exported'), {
   message: 'Unowned Relavium subpath forbidden: @relavium/shared/not-exported',

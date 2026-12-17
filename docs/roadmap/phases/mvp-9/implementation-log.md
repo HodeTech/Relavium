@@ -2,6 +2,84 @@
 
 [MVP-9](../mvp-9.md) · [Plan and acceptance gates](provider-model-redesign.md#implementation-and-review-plan) · [Reproduction inputs](provider-model-evidence.md)
 
+## PR #108 merge checkpoint (2026-12-16)
+
+[PR #108](https://github.com/HodeTech/Relavium/pull/108) merged `development`
+into `main` at 06:40:01 UTC. The [merge commit](https://github.com/HodeTech/Relavium/commit/6d7f4c291829dd3fefe405ff2283b3583fa27ad9)
+`6d7f4c291` joins `859cc1df5` and `36b0f6182`. The PR head and merge share
+tree `8a8d7e9ff`. The PR covered 88 commits and 347 files.
+
+**MVP-9 is complete under [ADR-0227](../../../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).**
+[PR #106](#pr-106-merge-checkpoint-2026-12-13) delivered the foundation.
+[PR #107](../mvp-7/implementation-log.md#pr-107-merge-checkpoint-2026-12-15)
+integrated the network tools. PR #108 completed the following work.
+
+- [x] Integrate provider and model selection, account limits, capability
+  evidence and effort controls. Preserve project choices and recheck
+  retained adapters when signed evidence changes.
+- [x] Bind worker spending and optional Auto review to the selected
+  connection. Recheck withdrawals and account changes before using a verdict.
+- [x] Reconcile streamed responses and usage, correct price history and
+  protect retained model restrictions. See the [review corrections](#pr-108-corrections-2026-12-16).
+- [x] Integrate [manual signed setup](#manual-setup-14-2026-12-16) and
+  the [packaged handover](handover-2026-12-15.md). The current profile
+  keeps bundled prices and requires an explicit update.
+
+### Verification by revision
+
+[CI for the review corrections](https://github.com/HodeTech/Relavium/actions/runs/49726837648/attempts/2)
+passed all 30 jobs at `fcdd3d914` after retrying a macOS arm64 runner
+allocation failure. The [final commit](https://github.com/HodeTech/Relavium/commit/36b0f61829eb4dae5abb4c1cf0db9b579afdc2f0)
+added the installer, manuals and site tooling. Its [website checks](https://github.com/HodeTech/Relavium/actions/runs/49736825422)
+passed. The final PR and merge Sonar quality gates failed on the
+[installer lifecycle finding](../../deferred-tasks.md#website-installer-lifecycle-scripts).
+The website publication decision leaves that finding open.
+
+The [final development run](https://github.com/HodeTech/Relavium/actions/runs/49736818361)
+was [cancelled by the maintainer](https://github.com/HodeTech/Relavium/runs/153217393121).
+The [merge run](https://github.com/HodeTech/Relavium/actions/runs/49736851443)
+passed all 30 CI jobs on its first attempt. These included eight native
+profiles, the package build, four installed CLI checks, Windows tests,
+engine coverage, workspace checks and the filesystem, secrets, wire and
+usage controls. Sonar reported separately.
+
+### Website and catalog verification
+
+The [website deployment](https://github.com/HodeTech/Relavium/actions/runs/49737498898)
+published `6d7f4c291` after the receiver and Caddy upgrade. The previous
+release passed preview and restoration before the switch. The approved
+archive and local package shared SHA-256
+`88c0fef9c6471dbb3095f0f992a15a420408d50696b44c0719144943b6258cf7`.
+HTTPS readback matched the 37 files, including the custom 404, plus
+`/docs` and `/docs/?lang=tr`. The [manual](https://relavium.ai/docs)
+and [installer](https://relavium.ai/install.sh) are live.
+
+The existing www DNS alias lacked a TLS host. The [site configuration](../../../../infra/hetzner/website-public.caddy)
+in `87a64851f` was applied separately after publication. Both HTTP and HTTPS
+returned 308 directly to the apex, preserving paths and queries across
+ten checks. The [public check](../../../runbooks/deploy-website-to-hetzner.md#verify-the-www-redirect)
+also passed locally against the published archive. The .com apex still
+redirects to [relavium.ai](https://relavium.ai/).
+
+The [catalog merge](https://github.com/HodeTech/relavium-catalog/pull/9)
+at `9237056` reproduced the [live catalog](https://catalog.relavium.ai/catalog/).
+All 43 browser files matched over HTTPS, including the custom 404.
+The five stable 1/4 files and three immutable 1/3 files matched the
+[release receipts](https://github.com/HodeTech/relavium-catalog/tree/9237056888eeec8d7a75b5fb080e88770146bece/releases/stable).
+The compiled CLI installed the live setup in a fresh home. A second
+home imported the export. Each verified the 1/4 manifest digest,
+20 providers, 138 deployments and zero signed price rows. The existing
+operator profile was untouched. No catalog redeployment or signing was needed.
+
+### Remaining work
+
+Start [MVP-12 unit 0](../mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
+from the integrated tree. Continue [Web qualification](../mvp-7/results.md#what-remains-to-qualify)
+in parallel. Full pricing migration, automatic updates and further
+[live provider checks](#live-protocol-checks-2026-12-16) remain distinct
+from the packaged scope. MVP-10 owns CLI publication. The website
+installer still targets the published package, currently `0.1.1`.
+
 ## PR 108 corrections (2026-12-16)
 
 The [review](https://github.com/HodeTech/Relavium/pull/108)
@@ -9,8 +87,8 @@ covered `fd2a00cd4`. At that revision the PR reported 47,641 passing
 workspace tests, 96 skipped and 1,226 acceptance-tool tests. The counts
 in the [handover](handover-2026-12-15.md) belong to earlier checkouts.
 The [CI run](https://github.com/HodeTech/Relavium/actions/runs/49682777001)
-lost its macOS arm64 job before runner assignment. Check the current
-[head](https://github.com/HodeTech/Relavium/pull/108/checks) before merging.
+lost its macOS arm64 job before runner assignment. The
+[merge checkpoint](#pr-108-merge-checkpoint-2026-12-16) records the later runs.
 
 - Keep the project deployment through standalone startup. A retained
   plan cannot adopt a replacement credential. Check the reviewer
@@ -68,7 +146,7 @@ evaluations, isolated wire controls and the catalog contract passed.
 
 The local package check stopped at `INCOMPLETE` with only the development
 macOS ARM64 asset installed. Use the [CI package and consumer checks](https://github.com/HodeTech/Relavium/pull/108/checks)
-for the eight native target receipts. No release or merge was performed.
+for the eight native target receipts. This local check preceded the merge.
 
 ## Session review and Responses compatibility (2026-12-16)
 

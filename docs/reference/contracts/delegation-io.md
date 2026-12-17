@@ -7,6 +7,10 @@
 > [ADR-0201](../../decisions/0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) and
 > [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md).
 
+[ADR-0240](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
+supersedes ADR-0201 for the [planned MVP-12 selection work](../../roadmap/phases/mvp-12/worker-choice.md).
+The current one-off path still inherits the verified parent selection.
+
 ## What it is
 
 A **delegated worker** is an independent `AgentSession` started by the main chat agent (or by another worker
@@ -80,6 +84,21 @@ reading it in `/activity` or the agents dock does not consume it. A live worker'
   is pending.
 - `stop` stops the worker without spending a parent turn. A stopped worker keeps its recorded result and spend
   and is readable afterwards; it is not auto-delivered.
+
+A successfully completed worker can accept `send` again while its
+[owning host](../../../apps/cli/src/delegation/host.ts) remains open.
+It reacquires a live slot, gets a new timeout and continues with the
+same child session, identity and cumulative usage. Its earlier text
+remains subject to the [session memory policy](../../decisions/0095-what-an-agent-session-remembers-across-turns.md).
+The [one-off definition](../../../apps/cli/src/delegation/catalog.ts)
+sets an eight-turn limit including the initial engaged turn. That limit
+is separate from the pending-message queue. A catalog definition can
+carry different memory and turn limits. Starting or draining
+workers must wait. Failed or actively stopped workers cannot reopen.
+A closed host releases the child. Restored Activity cannot receive a
+follow-up. A separate invocation of the same catalog definition starts
+another worker. The [MVP-12 continuity plan](../../roadmap/phases/mvp-12/agent-continuity.md)
+describes the planned discovery and dynamic workflow extensions.
 
 At most `DELEGATION_MAX_PENDING` follow-ups (8) may wait on one worker. A send while the worker is waiting on a
 question is refused: the model answers it first.
@@ -177,7 +196,9 @@ An account change on the same route requires reconnection. Keep the
 binding out of model input, receipts and history.
 Other deployments, including fallbacks, need their own qualification.
 Sharing the root's usage ledger alone gives no interactive permissions.
-The same restriction applies to auxiliary requests and inline workflows.
+Auxiliary requests retain their own checks. Inline agent nodes use the
+[workflow-specific admission](../../decisions/0239-allow-bounded-catalog-attempts-in-workflows.md)
+for each deployment, including a fallback. A chat grant never qualifies a node.
 
 When the worker's depth is below `delegation_max_depth`, the allowed set also contains
 `DELEGATION_CHILD_TOOLS` — `list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`,

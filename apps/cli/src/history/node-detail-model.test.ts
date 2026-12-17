@@ -676,12 +676,15 @@ describe('buildNodeDetailModel', () => {
         events: [],
       });
       const summary = formatRunOutputs({ 'x-api-key': value }, '')[1] ?? '';
-      expect(model.outputPreview, String(value)).toMatchObject({ masked: true, truncated: false });
+      expect(model.outputPreview, String(value)).toMatchObject({
+        masked: value !== null,
+        truncated: false,
+      });
       expect(model.outputPreview?.text).not.toContain('opaqueMEMBER');
       // The page shows exactly what the summary shows after `x-api-key: `.
       expect(summary).toBe(`  x-api-key: ${model.outputPreview?.text ?? ''}`);
     }
-    // A node whose id labels nothing keeps its value, and an object under a credential-named id is walked member by member.
+    // A node whose id labels nothing keeps its value, and a credential-named id hides the whole object.
     const plain = buildNodeDetailModel({
       detail: stepDetail({ nodeId: 'writer', outputJson: JSON.stringify('opaqueMEMBER') }),
       attempts: [],
@@ -696,7 +699,7 @@ describe('buildNodeDetailModel', () => {
       attempts: [],
       events: [],
     });
-    expect(object.outputPreview?.text).toContain('"title": "plain text"');
+    expect(object.outputPreview).toMatchObject({ text: '"[REDACTED]"', masked: true });
   });
 
   it('masks an over-long value under a credential-named node id whole, and does not call it cut', () => {

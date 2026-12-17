@@ -128,9 +128,9 @@ Offer **Enter a hostname**, **Paste an HTTPS link**, and **From recent results**
 Reuse `web-access-session.ts`, `search-session.ts` and `page-session.ts` with a shared return path. Preserve [MVP-7's execution boundaries](../mvp-7/web-execution.md) and the [live evidence decision](../../../decisions/0219-read-static-pages-as-bounded-live-evidence.md). Keep evolving code in MVP-7 authoritative for transport facts.
 
 **Adjacent routes.** Check [direct command preference](tool-choice.md)
-and [worker model selection](worker-choice.md) against these same
+and [specialist and workflow model selection](worker-choice.md) against these same
 decisions. A withdrawn or declined request cannot be rerouted to a
-command. A new worker choice cannot become a recipient for evidence
+command. A new model choice cannot become a recipient for evidence
 shared under a different approval. Keep [model budgets](usage-and-budgets.md)
 separate from service fees and optional Web request limits.
 

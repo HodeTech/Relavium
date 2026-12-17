@@ -26,11 +26,12 @@ import {
   toAbortSignal,
   type DeadlineWindow,
 } from './deadlines.js';
-import { McpConnectError, McpError } from './errors.js';
-import { INGRESS_BOUNDS, toolDefinitionBytes } from './ingress-bounds.js';
+import { McpConnectError, McpDiscoveryStateError, McpError } from './errors.js';
+import { accountOutputSchema, INGRESS_BOUNDS, toolDefinitionBytes } from './ingress-bounds.js';
 import { shapeToolResult } from './result.js';
 import { SdkTransportOwner, type SdkRequestInvocation } from './sdk-work.js';
 import { McpLifetimeError, McpWorkScope, mcpWorkEntryFailure } from './work-scope.js';
+import { withOutputContracts, type OutputContracts } from './sdk-output-validator.js';
 import { OwnedSdkClient } from './sdk-client.js';
 
 /**
@@ -147,6 +148,7 @@ export interface ToolListPage {
     readonly name: string;
     readonly description?: string | undefined;
     readonly inputSchema: JsonSchema;
+    readonly outputSchema?: object | undefined;
   }>;
   readonly nextCursor?: string | undefined;
 }
@@ -165,12 +167,14 @@ export async function collectAllTools(
   for (let page = 0; page < MAX_TOOL_PAGES; page += 1) {
     const result = await listPage(cursor);
     for (const tool of result.tools) {
-      tools.push({
+      const discovered = {
         name: tool.name,
         ...(tool.description === undefined ? {} : { description: tool.description }),
         inputSchema: tool.inputSchema,
-      });
-      bytes += toolDefinitionBytes(tool);
+      };
+      if (tool.outputSchema !== undefined) accountOutputSchema(discovered, tool.outputSchema);
+      tools.push(discovered);
+      bytes += toolDefinitionBytes(discovered);
     }
     // **Stop PAGING, not just admitting** ([ADR-0088](../../../docs/decisions/0088-the-mcp-boundary-is-hostile.md)
     // §5.2: "dropped along with every tool after it, and paging stops").
@@ -490,6 +494,12 @@ class SdkConnection implements McpConnection {
   readonly #owner: SdkTransportOwner;
   readonly #childPid: number | undefined;
   readonly #stdio: boolean;
+  // Publish a whole walk at once. Overlapping walks share a failure until
+  // a fresh walk succeeds on its own.
+  #discovery: { pending: number; failed: boolean; contracts?: OutputContracts } = {
+    pending: 0,
+    failed: false,
+  };
 
   constructor(
     serverId: string,
@@ -550,11 +560,27 @@ class SdkConnection implements McpConnection {
 
   async discoverTools(signal?: AbortSignalLike): Promise<McpToolListing> {
     const window = openWindow(MCP_DEADLINES.discoveryMs, requestNow);
-    return collectAllTools((cursor) =>
-      this.#request('discovery', window, signal, (options) =>
-        this.#client.listTools(cursor === undefined ? undefined : { cursor }, options),
-      ),
-    );
+    if (!this.#discovery.pending) this.#discovery = { pending: 0, failed: false };
+    const discovery = this.#discovery;
+    discovery.pending++;
+    try {
+      const { result, contracts } = await withOutputContracts(this.#serverId, (retain) =>
+        collectAllTools(async (cursor) => {
+          const page = await this.#request('discovery', window, signal, (options) =>
+            this.#client.listTools(cursor === undefined ? undefined : { cursor }, options),
+          );
+          retain(page.tools);
+          return page;
+        }),
+      );
+      discovery.contracts = contracts;
+      return result;
+    } catch (error) {
+      discovery.failed = true;
+      throw error;
+    } finally {
+      discovery.pending--;
+    }
   }
 
   async callTool(
@@ -563,6 +589,11 @@ class SdkConnection implements McpConnection {
     signal?: AbortSignalLike,
     callOptions?: McpNetworkCallOptions,
   ): Promise<McpToolResult> {
+    const discovery = this.#discovery;
+    if (discovery.pending || discovery.failed)
+      throw new McpDiscoveryStateError(this.#serverId, discovery.pending ? 'pending' : 'failed');
+    const { contracts } = discovery;
+    if (contracts === undefined) throw new McpDiscoveryStateError(this.#serverId, 'not_started');
     const window = openWindow(MCP_DEADLINES.callMs, requestNow);
     const result = await this.#request(
       'call',
@@ -570,13 +601,19 @@ class SdkConnection implements McpConnection {
       signal,
       (options) =>
         this.#client
-          .callTool({ name, arguments: assertRecordArgs(name, args) }, undefined, options)
+          .callListedTool({ name, arguments: assertRecordArgs(name, args) }, options, contracts)
           .catch((error: unknown) => {
+            // A stale validator must not invalidate its replacement.
+            if (discovery !== this.#discovery)
+              throw new McpDiscoveryStateError(this.#serverId, 'changed');
             this.#client.observeToolCallFailure(error);
             throw error;
           }),
       callOptions,
     );
+    // Validation happens after the response arrives. The tool may already
+    // have acted, so never silently retry a call that crossed a refresh.
+    if (discovery !== this.#discovery) throw new McpDiscoveryStateError(this.#serverId, 'changed');
     return shapeToolResult(result);
   }
 
