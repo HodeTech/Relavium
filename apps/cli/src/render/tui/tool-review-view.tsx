@@ -581,7 +581,7 @@ function buildFullChrome(
   const targetRows = networkTitle ? (toolReviewTarget(review, columns, undefined)?.rows ?? []) : [];
   const chrome = fullChrome({
     kind: review.kind,
-    title: reviewTitle(review),
+    title: reviewTitle(review, snapshot.approval?.request.toolId),
     transcriptDetails: review.detailsOrigin === 'transcript',
     columns,
     document,
@@ -1026,10 +1026,13 @@ function reviewIdentity(
     columns,
   );
 }
-function reviewTitle(review: ToolReviewState): string {
+function reviewTitle(review: ToolReviewState, toolId: string | undefined): string {
   if (review.kind !== 'approval') return 'Details';
   if (review.document?.preview.kind === 'saved-result')
     return 'Deliver saved result — no new filesystem operation';
+  const preview = review.document?.preview;
+  if (toolId === 'delete_file' || (toolId === 'write_file' && preview?.diff !== undefined))
+    return `Review · ${cardVerb(toolId, 'fs_write', preview)}`;
   return 'Review';
 }
 /** The tool-call list ([ADR-0134](../../../../../docs/decisions/0134-the-full-view-and-the-tool-details-are-one-readable-inspection-screen.md) §5). */

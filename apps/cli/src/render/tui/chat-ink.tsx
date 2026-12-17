@@ -1,4 +1,4 @@
-import { useDecisionScroll } from './decision-scroll.js';
+import { decisionReadingKey, useDecisionScroll } from './decision-scroll.js';
 import {
   NoteDraftMarkers,
   hasLossyNoteInput,
@@ -578,6 +578,7 @@ interface ChatViewProps {
    * line and the hint) is not drawn while it is open, and the rows it took go to the conversation.
    */
   readonly cardDocked?: boolean | undefined;
+  readonly readingKey?: 'End' | 'PgDn' | undefined;
   /**
    * The one notification of the host's channel (`popups/notifications.ts`), drawn on the hint row in place of the idle hint for its few seconds
    * (ADR-0148 §2). Never appended to the transcript: a notification leaves nothing behind.
@@ -762,7 +763,8 @@ function ChatHeaderView(
     columns: number;
     color: boolean;
     accent: boolean;
-    reading?: boolean;
+    reading?: 'End' | 'PgDn' | 'Ctrl+End' | undefined;
+    newContent?: boolean;
   }>,
 ): ReactElement {
   const grid = chromeGridFor(props.columns);
@@ -794,7 +796,10 @@ function ChatHeaderView(
       </Box>
       <Text wrap="truncate-end">
         {props.reading
-          ? keyHint([{ text: 'Reading earlier messages' }, { keys: 'PgDn', verb: 'to latest' }])
+          ? keyHint([
+              { text: props.newContent ? 'New messages below' : 'Reading earlier messages' },
+              { keys: props.reading, verb: 'to latest' },
+            ])
           : ' '}
       </Text>
     </Box>
@@ -1484,6 +1489,10 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // appended (immutable session-view-model), so the memo hits across ticks and busts on a real append or a resize.
   // The rows are the grid's (`transcriptRows`, at the content column's width): the scroll, the copy and the acknowledgement read the same rows.
   const fullScreen = viewport !== undefined;
+  const lastSeen = useRef(state.transcript.length);
+  useLayoutEffect(() => {
+    if (viewport?.scroll.following !== false) lastSeen.current = state.transcript.length;
+  }, [viewport?.scroll.following, state.transcript.length]);
   const presentedTranscript =
     viewport?.expandedToolGroups === undefined
       ? state.transcript
@@ -1551,7 +1560,16 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           title={title}
           columns={viewport.cols}
           color={color}
-          reading={props.cardDocked === true && !viewport.scroll.following}
+          reading={
+            viewport.scroll.following
+              ? undefined
+              : props.cardDocked === true
+                ? props.readingKey
+                : state.transcript.length > lastSeen.current
+                  ? 'Ctrl+End'
+                  : undefined
+          }
+          newContent={state.transcript.length > lastSeen.current}
           accent
         />
       )}
@@ -3076,7 +3094,26 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       props.store.noteQueueOverlayEscape();
   };
 
+  // Observe the captured output stream on resize, as the Home does. Ink's
+  // useWindowSize supplies defaults when dimensions are unavailable, but also
+  // normalizes explicit 0/NaN widths to 80. Preserve those raw widths so a
+  // suspended transcript cannot admit invisible entries or acknowledge them.
+  const measuredSize = useWindowSize();
+  useLayoutEffect(() => {
+    const invalidate = props.store.invalidateQueueFrame;
+    stdout.on('resize', invalidate);
+    return () => {
+      stdout.off('resize', invalidate);
+    };
+  }, [stdout, props.store]);
+  const rawColumns = useRawTerminalColumns();
+  const windowSize = {
+    columns: rawColumns === undefined ? measuredSize.columns : rawColumns,
+    rows: measuredSize.rows,
+  };
   const decisionScroll = useDecisionScroll({
+    columns: windowSize.columns,
+    expanded: groups.currentExpanded,
     store: props.store,
     overlays: liveOverlays,
     measured: scrollGeomRef,
@@ -3600,23 +3637,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // `Ctrl+Y`).
   useInput(pressesOnly(readChatKey));
 
-  // Observe the captured output stream on resize, as the Home does. Ink's
-  // useWindowSize supplies defaults when dimensions are unavailable, but also
-  // normalizes explicit 0/NaN widths to 80. Preserve those raw widths so a
-  // suspended transcript cannot admit invisible entries or acknowledge them.
-  const measuredSize = useWindowSize();
-  useLayoutEffect(() => {
-    const invalidate = props.store.invalidateQueueFrame;
-    stdout.on('resize', invalidate);
-    return () => {
-      stdout.off('resize', invalidate);
-    };
-  }, [stdout, props.store]);
-  const rawColumns = useRawTerminalColumns();
-  const windowSize = {
-    columns: rawColumns === undefined ? measuredSize.columns : rawColumns,
-    rows: measuredSize.rows,
-  };
   liveToolFrameRef.current = () => {
     const snapshot = props.store.getSnapshot();
     const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
@@ -3819,6 +3839,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             }
             notification={hintRowNotification(notification.current?.text, drawing)}
             cardDocked={dockedCardOpen(renderedOverlays)}
+            readingKey={decisionReadingKey(props.store.getSnapshot())}
             terminalRows={windowSize.rows}
           />
           {/* Approval remains docked or in-flow; read-only inspection is drawn only by the slot in the alternate screen. */}

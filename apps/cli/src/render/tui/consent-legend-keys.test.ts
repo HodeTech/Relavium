@@ -138,9 +138,13 @@ const CARD_EFFECTS: Readonly<Record<string, (at: Reviewed) => void>> = {
   '[Ctrl+G] Allow this session': (at) =>
     expect(press(at, 'g', CTRL)).toEqual({ kind: 'approve', scope: 'always' }),
   '[Ctrl+N] Deny': (at) => expect(press(at, 'n', CTRL)).toEqual({ kind: 'deny' }),
-  '[Ctrl+R] Deny + reason': (at) => expect(nextState(press(at, 'r', CTRL)).denial).toBe(''),
-  '[v] full diff': (at) => expect(nextState(press(at, 'v', {})).screen).toBe('full'),
-  '[v] full view': (at) => expect(nextState(press(at, 'v', {})).screen).toBe('full'),
+  '[Ctrl+R] Deny + why': (at) => expect(nextState(press(at, 'r', CTRL)).denial).toBe(''),
+  '[v] diff': (at) => expect(nextState(press(at, 'v', {})).screen).toBe('full'),
+  '[v] view': (at) => expect(nextState(press(at, 'v', {})).screen).toBe('full'),
+  '[Ctrl+C] / Esc stops the turn': (at) => {
+    expect(press(at, 'c', CTRL)).toEqual({ kind: 'abort' });
+    expect(press(at, '', { escape: true })).toEqual({ kind: 'abort' });
+  },
   'Esc stops the turn': (at) => expect(press(at, '', { escape: true })).toEqual({ kind: 'abort' }),
 };
 
@@ -173,14 +177,14 @@ describe('the approval card: every key its legend names does what it says (ADR-0
     const [grants, refusals] = cardKeyLegend(input);
     const at = review(SMALL);
     expect(everyKeyDoesWhatItSays(grants, at, CARD_EFFECTS)).toEqual([
-      '[Ctrl+Y] Allow',
+      '[Ctrl+Y] Allow once',
       '[Ctrl+G] Allow all file writes this session',
     ]);
     expect(everyKeyDoesWhatItSays(refusals, at, CARD_EFFECTS)).toEqual([
       '[Ctrl+N] Deny',
-      '[Ctrl+R] Deny + reason',
-      '[v] full diff',
-      'Esc stops the turn',
+      '[Ctrl+R] Deny + why',
+      '[v] diff',
+      '[Ctrl+C] / Esc stops the turn',
     ]);
   });
 
@@ -255,7 +259,7 @@ describe('the full view of an approval: every key its answer rows name does what
       scope: 'file writes',
     });
     expect(everyKeyDoesWhatItSays(grants, at, FULL_EFFECTS)).toEqual([
-      '[Ctrl+Y] Allow',
+      '[Ctrl+Y] Allow once',
       '[Ctrl+G] Allow all file writes this session',
     ]);
     expect(everyKeyDoesWhatItSays(refusals, at, FULL_EFFECTS)).toEqual([

@@ -173,7 +173,7 @@ describe('the legend golden', () => {
     const golden = readGolden();
     const row = (id: string, state: string): string | undefined => golden[id]?.[state];
     expect(row('approval-host', 'card: a change colour=off [1]')).toBe(
-      '[Ctrl+Y] Allow · [Ctrl+G] Allow all file writes this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Allow all file writes this session',
     );
     expect(row('approval-host', 'card: a command colour=off [1]')).toBe(
       '[Ctrl+Y] Allow once · [Ctrl+G] Allow this session',

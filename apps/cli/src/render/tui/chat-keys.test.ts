@@ -253,7 +253,7 @@ it.each(['standalone-chat', 'chat'] as const)(
   async (host) => {
     const { m, onAbort } = await mount(host, ALT, LONG);
     try {
-      await m.until(() => m.text().includes('answer 39'));
+      expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
       m.store.apply({
         type: 'session:turn_started',
         sessionId: 'matrix-session',
@@ -269,15 +269,16 @@ it.each(['standalone-chat', 'chat'] as const)(
         },
         false,
       );
-      await m.until(() => m.text().includes('Ctrl+Y'));
+      expect(await m.until(() => m.text().includes('Ctrl+Y'))).toBe(true);
       const target = m.store.getSnapshot().approval;
       expect(target).toBeDefined();
       expect(m.text()).toContain('answer 39');
-      pressAll(m, 'wheel', 0);
-      await m.until(() => m.text().includes('Reading earlier messages'));
+      // Column three is inside the speaker margin, left of the text.
+      m.key('\u001b[<64;3;5M');
+      expect(await m.until(() => m.text().includes('Reading earlier messages'))).toBe(true);
       expect(m.store.getSnapshot().approval).toBe(target);
       pressAll(m, 'wheel', 1);
-      await m.until(() => m.text().includes('answer 39'));
+      expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
       for (let i = 0; i < 12; i++) {
         pressAll(m, 'scroll', 0);
         await m.settle();
@@ -285,13 +286,14 @@ it.each(['standalone-chat', 'chat'] as const)(
       expect(m.text()).toContain('question 0 ');
       expect(m.text()).not.toContain('answer 39');
       expect(m.text()).toContain('Reading earlier messages');
+      expect(m.text()).toContain('End to latest');
       expect(m.text()).toContain('Ctrl+Y');
       expect(m.store.getSnapshot().approval).toBe(target);
       expect(m.submitted).toEqual([]);
       expect(onAbort).not.toHaveBeenCalled();
       m.key('\x03');
       await expect(decision).resolves.toEqual({ outcome: 'reject' });
-      await m.until(() => m.text().includes('answer 39'));
+      expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
       expect(m.text()).toContain('answer 39');
     } finally {
       m.unmount();
@@ -300,13 +302,86 @@ it.each(['standalone-chat', 'chat'] as const)(
 );
 
 describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard ownership', (host) => {
+  it('preserves the top turn over reflow, inspection and new messages', async () => {
+    const seed: SessionViewSeed = {
+      transcript: Array.from({ length: 40 }, (_, turn) => [
+        { role: 'user' as const, text: `question ${turn} ` + 'x'.repeat(63) },
+        { role: 'assistant' as const, text: `answer ${turn}` },
+      ]).flat(),
+    };
+    let size = ALT.size;
+    let resized = () => {};
+    const m =
+      host === 'chat'
+        ? await mountHostedChat(ALT, {
+            seed,
+            hosted: {
+              home: {
+                getSize: () => size,
+                subscribeResize: (notify) => {
+                  resized = notify;
+                  return () => {
+                    resized = () => {};
+                  };
+                },
+              },
+            },
+          })
+        : mountStandaloneChat(ALT, { seed });
+    const first = () => /question (\d+) /u.exec(m.text())?.[1];
+    const stop = new AbortController();
+    try {
+      expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
+      pressAll(m, 'scroll', 0);
+      await m.settle();
+      void m.store
+        .requestApproval(
+          { toolId: 'write_file', action: 'fs_write', preview: { path: 'notes.md' } },
+          false,
+          stop.signal,
+          {
+            callId: 'pinned-approval',
+            preview: { kind: 'operation', target: 'notes.md', fields: [] },
+          },
+        )
+        .catch(() => undefined);
+      expect(await m.until(() => m.text().includes('Ctrl+Y'))).toBe(true);
+      pressAll(m, 'scroll', 0);
+      await m.settle();
+      const turn = first();
+      expect(turn).toBeDefined();
+      size = { cols: 80, rows: 30 };
+      m.resize(size.cols, size.rows);
+      resized();
+      await m.settle();
+      expect(first()).toBe(turn);
+      const active = m.store.getSnapshot().approval;
+      m.key('v');
+      expect(await m.until(() => m.store.getSnapshot().review?.screen === 'full')).toBe(true);
+      m.key('b');
+      expect(await m.until(() => m.store.getSnapshot().review?.screen === 'card')).toBe(true);
+      expect(await m.until(() => first() === turn)).toBe(true);
+      expect(m.store.getSnapshot().approval).toBe(active);
+      m.store.appendUser('late message');
+      expect(await m.until(() => m.text().includes('New messages below'))).toBe(true);
+      expect(first()).toBe(turn);
+      stop.abort();
+      await m.settle();
+      expect(first()).toBe(turn);
+      expect(m.text()).toContain('New messages below');
+    } finally {
+      stop.abort();
+      m.unmount();
+    }
+  });
+
   it.each(['question', 'checkpoint'] as const)(
     'pages behind a %s without answering',
     async (kind) => {
       const { m, onAbort } = await mount(host, ALT, LONG);
       const stop = new AbortController();
       try {
-        await m.until(() => m.text().includes('answer 39'));
+        expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
         const answer =
           kind === 'checkpoint'
             ? m.store.requestCheckpoint({ rounds: 8, interval: 8 }, stop.signal)
@@ -332,11 +407,11 @@ describe.each(['standalone-chat', 'chat'] as const)('%s decision keyboard owners
         const pending = m.store.getSnapshot()[kind];
         expect(pending).toBeDefined();
         pressAll(m, 'scroll', 0);
-        await m.until(() => m.text().includes('Reading earlier messages'));
+        expect(await m.until(() => m.text().includes('Reading earlier messages'))).toBe(true);
         expect(m.text()).not.toContain('answer 39');
         expect(m.store.getSnapshot()[kind]).toBe(pending);
         pressAll(m, 'scroll', 1);
-        await m.until(() => m.text().includes('answer 39'));
+        expect(await m.until(() => m.text().includes('answer 39'))).toBe(true);
         expect(settled).not.toHaveBeenCalled();
         expect(onAbort).not.toHaveBeenCalled();
         expect(m.submitted).toEqual([]);

@@ -1,4 +1,4 @@
-import { useDecisionScroll } from './decision-scroll.js';
+import { decisionReadingKey, useDecisionScroll } from './decision-scroll.js';
 import { createMeasuredFrameAcknowledgement } from './measured-frame-acknowledgement.js';
 import { ToolReviewHost } from './tool-review-view.js';
 import { QuestionCardHost } from './question-card-view.js';
@@ -366,6 +366,7 @@ function ChatRegion(
         }
         notification={props.notification}
         cardDocked={sheetDocked}
+        readingKey={decisionReadingKey(props.store.getSnapshot())}
         terminalRows={props.reviewSize.rows}
       />
       {/* The docked approval card (ADR-0129), below the live region like the other overlays. */}
@@ -1102,6 +1103,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   };
 
   const decisionScroll = useDecisionScroll({
+    columns: size.cols,
+    expanded: groups.currentExpanded,
     store: state.session?.store,
     overlays: liveOverlays,
     measured: scrollGeomRef,

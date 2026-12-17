@@ -254,7 +254,8 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     expect(frame).toContain('Standing: not pre-approved \u00b7 Runs in: /work/project');
     expect(frame).toContain('[Ctrl+Y] Allow once Â· [Ctrl+G] Allow this session');
     expect(frame, 'no answer remembers a command').not.toContain('[Ctrl+O]');
-    expect(frame).toContain('[v] full view');
+    expect(frame).toContain('[v] view');
+    expect(frame).toContain('[Ctrl+C] / Esc stops the turn');
     expect(frame).not.toContain('Allow all');
     expect(frame, 'a command card has no tool-identity row').not.toMatch(/^run_command/mu);
     for (const row of frame.split('\n')) expect(row.length, row).toBeLessThanOrEqual(80);

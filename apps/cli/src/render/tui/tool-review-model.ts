@@ -647,7 +647,12 @@ export function toolReviewPage(
   return {
     ...page,
     ...(requiredTarget === undefined ? {} : { requiredTarget }),
-    valid: page.valid && (state.screen !== 'card' || target?.valid !== false),
+    valid:
+      page.valid &&
+      (!card ||
+        (target?.valid !== false &&
+          (document.preview.foldersToCreate === undefined ||
+            cardRowsFor(page.hiddenChanges, page.hiddenLines) >= page.rows.length))),
   };
 }
 

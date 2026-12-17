@@ -829,6 +829,48 @@ function* walkTranscript(
 }
 
 /**
+ * Map the reader's first visible row through a resize. Match each entry by
+ * occurrence, including repeated messages. Within that entry find the row
+ * containing the prior text position. Never match on untrusted text.
+ * Only a resize of a paused viewport pays for this walk.
+ */
+export function reflowTranscriptOffset(
+  transcript: readonly TranscriptEntry[],
+  from: number,
+  to: number,
+  offset: number,
+  color: boolean,
+  displays: ReadonlyMap<string, ToolDisplay>,
+): number {
+  if (from === to || from < 1 || to < 1 || offset === 0) return offset;
+  const next = walkTranscript(transcript, to, color, displays, undefined);
+  let oldStart = 0;
+  let newStart = 0;
+  for (const before of walkTranscript(transcript, from, color, displays, undefined)) {
+    const current = next.next();
+    if (current.done) break;
+    const after = current.value;
+    if (before.gap && offset === oldStart) return newStart;
+    if (before.gap) oldStart++;
+    if (after.gap) newStart++;
+    if (offset < oldStart + before.rows.length) {
+      const row = offset - oldStart;
+      if (row === 0) return newStart;
+      let position = 0;
+      for (let i = 0; i < row; i++) position += Math.max(1, before.rows[i]?.text.length ?? 0);
+      for (let i = 0; i < after.rows.length; i++) {
+        position -= Math.max(1, after.rows[i]?.text.length ?? 0);
+        if (position < 0) return newStart + i;
+      }
+      return newStart + Math.max(0, after.rows.length - 1);
+    }
+    oldStart += before.rows.length;
+    newStart += after.rows.length;
+  }
+  return offset;
+}
+
+/**
  * Whether `entry` draws a row on `grid` (a reply with neither words nor a summary, or a tool entry with no call, draws none): the inline renderer
  * prints one entry at a time and skips such an entry when it looks for the one its next entry follows, as {@link transcriptRows} does.
  */

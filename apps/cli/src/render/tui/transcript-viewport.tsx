@@ -110,6 +110,7 @@ export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): Re
       width: measured.width,
       top,
       // The left edge of the rows' TEXT: a selection's columns are content columns (`selection.ts` is unchanged by the grid).
+      boxLeft: left,
       left: left + props.grid.margin,
     });
     if (measured.height !== height) setHeight(measured.height);

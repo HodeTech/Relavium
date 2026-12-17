@@ -7,6 +7,7 @@
 import './force-color.js';
 
 import type { DOMElement } from 'ink';
+import { ScreenEmulator } from './surface-matrix/terminal.js';
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -54,6 +55,7 @@ function snapshot(over: Partial<RunCardSnapshot> = {}): RunCardSnapshot {
 }
 
 interface ViewOptions {
+  readonly locked?: boolean;
   readonly snapshot?: RunCardSnapshot;
   readonly columns?: number;
   readonly rows?: number;
@@ -70,6 +72,7 @@ function rawView(options: ViewOptions = {}) {
       rows={options.rows ?? 24}
       nowMs={options.nowMs ?? 0}
       color={options.color ?? false}
+      locked={options.locked}
       onFrame={options.onFrame}
     />,
   );
@@ -92,12 +95,23 @@ const linesOf = (frame: string | undefined): string[] => (frame ?? '').split('\n
 const TITLE = 1;
 
 describe('at 80×24', () => {
-  it('captures the contrast of the actual decision keys separately from their wording', () => {
-    const keys = linesOf(rawView({ color: true }).lastFrame()).find((row) =>
-      withoutStyles(row).includes('[Ctrl+Y] Approve'),
-    );
-    expect(keys).toContain(`${ESC}[1m`);
-    expect(keys).not.toContain(`${ESC}[2m`);
+  it.each([true, false])('checks the actual key, verb and wait cells with colour %s', (color) => {
+    for (const locked of [true, false]) {
+      const screen = new ScreenEmulator();
+      screen.feed(rawView({ color, locked }).lastFrame() ?? '');
+      const label = '[Ctrl+Y] Approve' + (locked ? ' (wait)' : '');
+      const index = screen.lines().findIndex((line) => line.includes(label));
+      expect(index).toBeGreaterThanOrEqual(0);
+      const from = screen.lines()[index]?.indexOf(label) ?? -1;
+      const cells = screen.cells()[index]?.slice(from, from + label.length) ?? [];
+      expect(cells).toHaveLength(label.length);
+      for (const [position, cell] of cells.entries()) {
+        const key = !locked && position < '[Ctrl+Y]'.length;
+        expect(cell.style.dim).toBe(false);
+        expect(cell.style.bold).toBe(key);
+        expect(cell.style.fg).toBe(color && key ? '32' : undefined);
+      }
+    }
   });
 
   it('shows the title, the author`s message behind the gutter, the gate`s facts and the keys it accepts', () => {

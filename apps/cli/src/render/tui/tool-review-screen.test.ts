@@ -1364,7 +1364,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
   it('keeps the card’s grants row and replaces the second row with the refusals and the way back that exist here', () => {
     const input: CardKeyInput = { inspected: true, cacheable: true, scope: 'file edits' };
     expect(fullAnswerRows(input)).toEqual([
-      '[Ctrl+Y] Allow · [Ctrl+G] Allow all file edits this session',
+      '[Ctrl+Y] Allow once · [Ctrl+G] Allow all file edits this session',
       DENY_ROW,
     ]);
     expect(fullAnswerRows(input)[0]).toBe(cardKeyRows(input)[0]);
@@ -1372,7 +1372,7 @@ describe('fullAnswerRows — the card’s two rows, without the keys only the ca
 
   it('says only Allow when an "always" answer would not be remembered', () => {
     expect(fullAnswerRows({ inspected: true, cacheable: false, scope: 'x' })).toEqual([
-      '[Ctrl+Y] Allow',
+      '[Ctrl+Y] Allow once',
       DENY_ROW,
     ]);
   });

@@ -38,7 +38,9 @@ export interface ScrollGeometry {
 export interface ViewportGeometry extends ScrollGeometry {
   /** The viewport's first rendered row, as a 0-based row in ink's frame. */
   readonly top: number;
-  /** The viewport's left edge, as a 0-based column in ink's frame. */
+  /** Full viewport origin, including the speaker gutter, for wheel events. */
+  readonly boxLeft?: number;
+  /** Origin of the content column for selection. */
   readonly left: number;
   /** The viewport's width in cells — the column a drag past the right edge clamps to. */
   readonly width: number;

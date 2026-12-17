@@ -96,6 +96,7 @@ export const CARD_VERBS = [
   'Create file',
   'Edit',
   'Replace file',
+  'Delete file',
   'Append',
   'Run',
   'Request',
@@ -116,6 +117,7 @@ export function cardVerb(
   action: string,
   preview: ToolPreview | undefined,
 ): CardVerb {
+  if (toolId === 'delete_file') return 'Delete file';
   const diff = preview?.diff;
   if (diff !== undefined) {
     if (diff.before === null) return 'Create file';
@@ -322,12 +324,17 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
             input.paths,
           ),
         ];
-  warnings.push(...directoryFacts(document));
+  const folders = directoryFacts(document);
+  warnings.push(...folders);
   const factRows = warnings.length;
   // The lock sentence is the instruction for getting Allow back, so it is only true until the person has
   // inspected: afterwards the key rows offer Allow, and a warning that still says "locked" would contradict them
   //. The fact itself stays — it is what the person was shown.
-  if (input.shortenedTarget) {
+  if (input.shortenedTarget && folders.length && !input.inspected) {
+    warnings.push(
+      `${glyph('warning')} Target shortened · ${input.targetHiddenBytes} bytes omitted. ${keyToken('v')} inspect before Allow.`,
+    );
+  } else if (input.shortenedTarget) {
     warnings.push(
       input.inspected
         ? `${glyph('warning')} Target shortened \u2014 ${input.targetHiddenBytes} bytes omitted.`
@@ -339,9 +346,11 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
     // A command's masked value can show up in two places (its quoted line and its own row), and it is not a "change".
     const values = `${count} masked value${count === 1 ? '' : 's'} in this ${input.commandFacts === undefined ? 'change' : 'command'}.`;
     warnings.push(
-      input.inspected
-        ? `${glyph('warning')} ${values}`
-        : `${glyph('warning')} ${values} Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}; Allow stays locked until you do.`,
+      folders.length && !input.inspected
+        ? `${glyph('warning')} ${values} ${keyToken('v')} then ${keyToken('r')} inspect before Allow.`
+        : input.inspected
+          ? `${glyph('warning')} ${values}`
+          : `${glyph('warning')} ${values} Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}; Allow stays locked until you do.`,
     );
   }
   // A change the body cannot reach is the one thing the person must not approve unseen, so it is named — with the
@@ -442,7 +451,7 @@ function allowItems(input: CardKeyInput): readonly LegendItem[] {
   const items: LegendItem[] = [
     {
       keys: 'Ctrl+Y',
-      verb: command || input.network === true ? 'Allow once' : 'Allow',
+      verb: 'Allow once',
       role: 'ok',
     },
   ];
@@ -521,10 +530,10 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
     exitRow(
       [
         { keys: 'Ctrl+N', verb: 'Deny', role: 'danger' },
-        { keys: 'Ctrl+R', verb: 'Deny + reason' },
-        { keys: 'v', verb: command || input.network === true ? 'full view' : 'full diff' },
+        { keys: 'Ctrl+R', verb: 'Deny + why' },
+        { keys: 'v', verb: command || input.network === true ? 'view' : 'diff' },
       ],
-      stop,
+      exitKey.decide(STOPS_THE_TURN, ['Ctrl+C', 'Esc']),
     ),
   ];
 }
