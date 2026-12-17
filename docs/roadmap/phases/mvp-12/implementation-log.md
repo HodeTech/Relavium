@@ -257,3 +257,11 @@ Two fresh checks of `47d02a402..f77340159` found four remaining handoffs. Reprod
 All four cases failed before correction. Seven focused suites passed 295 tests after correction. In a separate checkout the staged source passed all 405 tests across 13 suites.
 
 The integrated check of `97d701841` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). CLI results were 34,746 passed and 84 skipped.
+
+### Enter during a sheet and a failed agent launch
+
+The next complete review and separate safeguard check of `47d02a402..d05af9d74` found two handoffs. Mounted both chat hosts with an unsent draft. The checkpoint ignored Enter, Escape stopped the turn and a repeat sent the draft in both. The shared store now keeps the key with the sheet through dismissal, including when a different key answers it. The next edit and press still send. On Home, let a file arrive while choosing an agent. With a workflow running, interrupt the launch and fail it before answering. Returning the very same editor and attachment left the loading confirmation alive. Retire it on leaving startup. An already confirmed stop remains in progress.
+
+All three cases failed before correction. Thirteen focused suites passed 523 tests. A separate checkout of the staged files passed 592 tests in 14 suites.
+
+The combined check of `2e7c6203e` and the pending 2b work passed all 28 tasks and seven builds (24 and six cached). The CLI reported 34,749 passed and 84 skipped.
