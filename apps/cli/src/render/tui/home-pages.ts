@@ -349,6 +349,11 @@ function hintRow(
 /** `Ctrl+C` twice leaves the Home (ADR-0115): the key that leaves the landing, last in every state of its hint. */
 export const EXIT_TWICE = exitKey.leave('exit (twice)', 'Ctrl+C');
 const REVIEW_DRAFT = exitKey.close('Ctrl+C', 'review draft');
+const REVIEW_EXIT = exitKey.close('Ctrl+C', 'review exit');
+function landingInterrupt(state: LandingHintState) {
+  if (state.draft.text || state.hasAttachments) return REVIEW_DRAFT;
+  return state.recovery ? REVIEW_EXIT : EXIT_TWICE;
+}
 /** The same key once it is armed: the second press leaves. */
 export const EXIT_AGAIN = exitKey.leave('exit (again)', 'Ctrl+C');
 /** `Esc` on the work page goes back up to the landing: one step back, nothing changes (the draft stays). */
@@ -436,6 +441,8 @@ function draftItems(
 
 /** What the landing's hint row reads (page 1). */
 export interface LandingHintState {
+  readonly hasAttachments?: boolean | undefined;
+  readonly recovery?: boolean | undefined;
   readonly interruptArmed: boolean;
   readonly draft: EditorState;
   readonly keyless: boolean;
@@ -631,7 +638,7 @@ function urgentHint(
           ...indicator.extras.map((item): HintPart => ({ item, priority: 'required' })),
         ]
       : emptyLandingParts(state, indicator);
-    const exit = hasDraft(state.draft) ? REVIEW_DRAFT : EXIT_TWICE;
+    const exit = landingInterrupt(state);
     const items = fitInOrder(parts, exit, state.columns, width);
     if (width(legend(items, exit)) <= state.columns)
       return hintRow(items, exit, [indicator.head, ...indicator.extras], indicator.tone);
@@ -673,7 +680,7 @@ export function landingHint(state: LandingHintState, width: (text: string) => nu
         ...(indicator === undefined ? [] : [{ item: indicator.head, priority: 2 }]),
       ]
     : emptyLandingParts(state, indicator);
-  const exit = hasDraft(state.draft) ? REVIEW_DRAFT : EXIT_TWICE;
+  const exit = landingInterrupt(state);
   return hintRow(fitInOrder(parts, exit, state.columns, width), exit, warnHead);
 }
 

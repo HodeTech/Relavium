@@ -59,7 +59,10 @@ it('only grants a fresh chord on the measured decision, once', () => {
   advance();
   review.input('y', { ctrl: true, eventType: 'release' });
   advance();
-  review.input('y', { ctrl: true, meta: true });
+  for (const modifier of [{ meta: true }, { super: true }, { hyper: true }, { shift: true }]) {
+    advance();
+    review.input('y', { ctrl: true, ...modifier });
+  }
   advance();
   review.input('', { return: true });
   expect(commit).not.toHaveBeenCalled();
@@ -100,11 +103,99 @@ it.each(['owner', 'editor', 'queue', 'revision', 'attachments', 'custody'])(
   },
 );
 
+it.each(['/exit', '/cancel', '/clear'])(
+  'blocks standalone type-ahead and paste until %s settles',
+  async (command) => {
+    let release = (): void => undefined;
+    const m = mountStandaloneChat(
+      { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } },
+      {
+        afterSubmit: () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      },
+    );
+    try {
+      await m.settle();
+      await m.typeLine(command);
+      m.key('late');
+      m.key('\x1b[200~injected\x1b[201~');
+      m.key('\r');
+      await m.settle();
+      expect(m.submitted).toEqual([command]);
+      expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+      expect(m.text()).not.toContain('injected');
+      release();
+      await m.settle();
+      m.key('restored');
+      await m.settle();
+      expect(m.text()).toContain('restored');
+    } finally {
+      release();
+      m.unmount();
+    }
+  },
+);
+
 describe.each(['hosted', 'standalone'])('%s discard', (host) => {
   const mount = () => {
     const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
     return host === 'hosted' ? mountHostedChat(variant) : mountStandaloneChat(variant);
   };
+  it('retains a selected file when an ordinary turn is stopped', async () => {
+    const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+    let stop = (): void => undefined;
+    let finish = (): void => undefined;
+    const read = vi.fn(
+      () =>
+        new Promise<{ content: string; sizeBytes: number }>((resolve) => {
+          finish = () => resolve({ content: 'x', sizeBytes: 1 });
+        }),
+    );
+    const ports = {
+      onAbort: vi.fn(() => stop()),
+      mentionReader: {
+        list: () => Promise.resolve([{ type: 'file' as const, name: 'notes', path: 'notes' }]),
+        read,
+      },
+    };
+    const setup = {
+      standalone: ports,
+      hosted: { session: ports },
+      afterSubmit: (line: string) =>
+        line === 'work'
+          ? new Promise<void>((resolve) => {
+              stop = resolve;
+            })
+          : Promise.resolve(),
+    };
+    const m =
+      host === 'hosted'
+        ? await mountHostedChat(variant, setup)
+        : mountStandaloneChat(variant, setup);
+    try {
+      await m.settle();
+      await m.typeLine('work');
+      m.key('@');
+      await m.settle();
+      m.key('\r');
+      await m.settle();
+      expect(read).toHaveBeenCalledOnce();
+      m.key('\x03');
+      await m.settle();
+      expect(ports.onAbort).toHaveBeenCalledOnce();
+      finish();
+      await m.settle();
+      expect(m.text()).toContain('@notes');
+      expect(m.text()).toContain('Esc review draft');
+    } finally {
+      stop();
+      finish();
+      m.unmount();
+    }
+  });
+
   it('keeps the paused queue distinct from the editor through two measured decisions', async () => {
     const m = await mount();
     const clock = vi.spyOn(performance, 'now');

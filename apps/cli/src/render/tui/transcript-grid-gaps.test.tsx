@@ -450,7 +450,7 @@ describe('the one-line rows have the room the terminal leaves right of the margi
     );
     mounts.push(mount);
     await mount.settle();
-    const bar = mount.frame().find((row) => row.includes('Esc clears them')) ?? '';
+    const bar = mount.frame().find((row) => row.includes('Esc review draft')) ?? '';
     expect(displayWidth(bar) - grid.margin).toBeLessThanOrEqual(grid.content);
     expect(bar).toContain('1 attachment');
     expect(bar).not.toContain('xxxx');

@@ -127,6 +127,7 @@ const PERMISSIONS_PORT: PermissionsPort = {
 function mount(
   initial: RunHostSnapshot,
   options: {
+    mentionReader?: HomeControllerDeps['mentionReader'];
     cancelEndsLeg?: boolean;
     startChat?: HomeControllerDeps['startChat'];
     launchRun?: () => Promise<string>;
@@ -155,6 +156,7 @@ function mount(
     // By default a chat never arrives: the sites that build one say so, and the others never ask for one.
     startChat: options.startChat ?? (() => new Promise<HomeChatSession>(() => {})),
     homeStore: { read: () => EMPTY },
+    ...(options.mentionReader ? { mentionReader: options.mentionReader } : {}),
     permissions: PERMISSIONS_PORT,
     announce: () => undefined, // the settings port needs the Home's one channel to be built
     openSettings: (request) => {
@@ -175,6 +177,37 @@ function mount(
   };
   return { controller, run, clock, log, onExit, pass, settingsRequests };
 }
+
+it('a late selection invalidates the separate workflow exit decision', async () => {
+  let finish = (): void => undefined;
+  const {
+    controller: c,
+    pass,
+    run,
+    onExit,
+  } = mount(RUNNING, {
+    mentionReader: {
+      list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+      read: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ content: 'x', sizeBytes: 1 });
+        }),
+    },
+  });
+  c.handleKey('@', {});
+  await flush();
+  c.handleKey('', ENTER);
+  ctrl(c, 'd');
+  expect(c.getSnapshot().exitGuard).toBe('confirm');
+  finish();
+  await flush();
+  expect(c.getSnapshot().attachments).toHaveLength(1);
+  pass();
+  ctrl(c, 'y');
+  expect(run.host.cancel).not.toHaveBeenCalled();
+  expect(c.getSnapshot().exitGuard).toBeUndefined();
+  expect(onExit).not.toHaveBeenCalled();
+});
 
 /** Every way to end the Home, each one a function of a fresh Home. `armed` ones are driven with a leg live and with none. */
 const SITES: readonly {

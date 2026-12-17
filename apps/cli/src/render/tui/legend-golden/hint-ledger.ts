@@ -17,6 +17,7 @@ export const HINT_LITERAL_FILES: Readonly<Record<string, number>> = {
   'render/tui/tool-review-screen.ts': 2,
   // The compact newline key label the legend builder receives, not a sentence of its own.
   'render/tui/chat-ink.tsx': 1,
+  'render/tui/discard-review-view.tsx': 1,
 };
 
 /**

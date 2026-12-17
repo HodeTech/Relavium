@@ -6,7 +6,7 @@ import './force-color.js';
  * controller) and `relavium chat` (`ChatApp`), mounted on the real Ink renderer. One rule, `attachmentsOfDraft`, and one guard,
  * `PickEnterLock`, serve both owners, so each is pressed in each:
  *
- * - a file whose `@path` marker left the draft is dropped at that edit: its chip (`📎 @notes.md · Esc clears them`) goes from the screen, and
+ * - a file whose `@path` marker left the draft is dropped at that edit: its chip (`📎 @notes.md · Esc review draft`) goes from the screen, and
  *   a marker pasted later sends plain text (the sitting's `atbschat`);
  * - a held `Enter` that chose the file in the picker sends nothing, over the terminal's held-key grid (the first repeat after 250 to 1800 ms,
  *   then every 30 or 100 ms: `atheldchat`), and a patient `Enter` after the key was let go for the whole window sends the message with it.

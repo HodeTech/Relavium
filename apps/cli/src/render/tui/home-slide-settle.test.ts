@@ -73,6 +73,10 @@ function rig() {
         timers.delete(id);
       };
     },
+    mentionReader: {
+      list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+      read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
+    },
     slideTransitions: true,
     now: () => now,
     onExit: () => undefined,
@@ -108,6 +112,31 @@ function rig() {
     shown: (): void => controller.homeFrameShown?.(controller.getSnapshot()),
   };
 }
+
+it.each(['arrival', 'interrupt'])(
+  'rechecks the key owner as the slide drains on %s',
+  async (phase) => {
+    const r = rig();
+    r.press(DOWN);
+    r.advance(ONE_SLIDE_MS);
+    r.type('@');
+    await Promise.resolve();
+    r.press({ return: true });
+    await Promise.resolve();
+    expect(r.state().attachments).toHaveLength(1);
+    const draft = r.state().input;
+    r.press(ESC);
+    expect(r.state().slide).toBeDefined();
+    r.press(ESC);
+    r.controller.handleKey('u', { ctrl: true });
+    r.controller.handlePaste('late');
+    if (phase === 'interrupt') r.controller.handleKey('c', CTRL_C);
+    else r.advance(ONE_SLIDE_MS);
+    expect(r.controller.discard.getSnapshot() !== undefined).toBe(phase === 'arrival');
+    expect(r.state().input).toBe(draft);
+    expect(r.state().attachments).toHaveLength(1);
+  },
+);
 
 describe('`Ctrl+C` does not wait for a host whose arrival frame is not on screen', () => {
   it('during the slide: it ends it, the keys before it are applied at once, and then it reviews the draft', () => {

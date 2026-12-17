@@ -56,24 +56,62 @@ function mount(options: { size?: { cols: number; rows: number } } = {}) {
     onExit,
     onError: vi.fn(),
   });
-  const size = options.size ?? { cols: 100, rows: 30 };
+  let resize = (): void => undefined;
+  let size = options.size ?? { cols: 100, rows: 30 };
   const harness = render(
     <RootApp
       controller={controller}
       nowMs={() => 0}
       color={false}
       getSize={() => size}
-      subscribeResize={() => () => {}}
+      subscribeResize={(callback) => {
+        resize = callback;
+        return () => {
+          resize = () => undefined;
+        };
+      }}
     />,
   );
   /** The card has been on screen for its whole lockout with no key: a `Ctrl+Y` now is a deliberate one. */
   const pass = (): void => {
     t += APPROVAL_LOCKOUT_MS;
   };
-  return { controller, harness, cancel, close, onExit, pass };
+  return {
+    controller,
+    harness,
+    cancel,
+    close,
+    onExit,
+    pass,
+    shrink: () => {
+      size = { cols: 79, rows: 23 };
+      resize();
+    },
+  };
 }
 
 describe('the exit-guard card through RootApp', () => {
+  it('does not promise a hidden destructive answer or a two-key exit after a shrink', async () => {
+    const { controller, harness, shrink, cancel } = mount();
+    await settleFrames();
+    controller.handlePaste('waiting');
+    await settleFrames();
+    shrink();
+    await waitFor(() => harness.lastFrame()?.includes('Resize to review before leaving.') === true);
+    await settleFrames();
+    harness.stdin.write(CTRL_C);
+    await waitFor(() => harness.lastFrame()?.includes('Ctrl+C keeps your work') === true);
+    await settleFrames();
+    expect(controller.discard.getSnapshot()).toBeDefined();
+    harness.stdin.write(CTRL_Y);
+    await settleFrames();
+    expect(controller.discard.getSnapshot()).toBeDefined();
+    harness.stdin.write(CTRL_C);
+    await settleFrames();
+    expect(controller.discard.getSnapshot()).toBeUndefined();
+    expect(controller.getSnapshot().input.text).toBe('waiting');
+    expect(cancel).not.toHaveBeenCalled();
+  });
   it('Ctrl+D on the empty landing opens the card in the place of the prompt block (the run row with it: the card names the run), and the prompt is not offered', async () => {
     const { controller, harness, onExit } = mount();
     await settleFrames();
@@ -202,7 +240,9 @@ describe('the exit-guard card through RootApp', () => {
     await waitFor(() => (harness.lastFrame() ?? '').includes('Starting chat…'));
     const frame = harness.lastFrame() ?? '';
     // `waitFor` never throws, so the echo must be shown to be on screen before an absence on it means anything.
-    expect(frame, 'the loading echo is what is drawn').toContain('Starting chat…');
+    expect(frame, 'the loading echo is what is drawn').toContain(
+      'Starting chat… · [Ctrl+C] exit and lose message',
+    );
     expect(frame).not.toContain('Terminal too small');
   });
 

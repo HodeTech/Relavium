@@ -444,6 +444,159 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     },
   );
 
+  it.each(['clear failed', 'clear cancelled', 'resume lost authority', 'resume late file'])(
+    'keeps the selected draft after %s',
+    async (event) => {
+      let now = 10000;
+      let read = (): void => undefined;
+      let close = (): void => undefined;
+      let valid = true;
+      const active = chatSession('fixture');
+      const replacement = chatSession('fixture', 'sess-B');
+      const restored = chatSession('fixture');
+      let stop = false;
+      const resume = event.startsWith('resume');
+      const late = event === 'resume late file';
+      const { c, typeLine } = await inChat(
+        {
+          now: () => now,
+          resumeChat: (id) =>
+            Promise.resolve(
+              id === 'sess-A'
+                ? restored.session
+                : { ...replacement.session, buildCurrent: () => valid },
+            ),
+          pickSession: () => Promise.resolve('sess-B'),
+        },
+        {
+          ...active.session,
+          mentionReader: {
+            list: () => Promise.resolve([{ type: 'file', name: 'notes', path: 'notes' }]),
+            read: () =>
+              new Promise((resolve) => {
+                read = () => resolve({ content: 'x', sizeBytes: 1 });
+              }),
+          },
+          processLine: (line) => {
+            stop = line === '/clear';
+            return Promise.resolve();
+          },
+          stopReason: () => 'clear',
+          shouldStop: () => stop,
+          clear: () => Promise.reject(new Error('fixture')),
+          resumeAfterFailedClear: () => {
+            stop = false;
+          },
+          teardown: () =>
+            new Promise((resolve) => {
+              close = resolve;
+            }),
+        },
+      );
+      c.handleKey('@', {});
+      await flush();
+      c.handleKey('', ENTER);
+      for (const ch of resume ? '/resume' : '/clear') c.handleKey(ch, {});
+      if (!late) read();
+      await flush();
+      now += 3000;
+      c.handleKey('', ENTER);
+      if (!late) {
+        const frame = c.discard.getSnapshot();
+        if (!frame) throw new Error('missing review');
+        expect(frame.question).toContain('this draft and 1 attachment');
+        c.discard.shown(frame, () => true);
+        now += 3000;
+        c.handleKey('y', { ctrl: true });
+        if (event === 'clear cancelled') c.handleKey('', { escape: true });
+      }
+      await flush();
+      if (late) {
+        read();
+        await flush();
+      }
+      const draft = c.getSnapshot().input;
+      expect(draft.text).toBe('@notes ');
+      if (resume) {
+        if (!late) valid = false;
+        close();
+        await vi.waitFor(() => expect(c.getSnapshot().mode).toBe('home'));
+        expect(c.getSnapshot().input.text).toBe('');
+        expect(c.getSnapshot().attachments).toHaveLength(0);
+        typeLine('/resume');
+        await vi.waitFor(() => expect(c.getSnapshot().session).toBe(restored.session));
+      }
+      expect(c.getSnapshot().input).toBe(draft);
+      expect(c.getSnapshot().attachments).toHaveLength(1);
+      expect(c.getSnapshot().submitBusy).toBe(false);
+      expect(stop).toBe(false);
+    },
+  );
+
+  it('refuses to retire a command chip on a model change', async () => {
+    const active = chatSession('fixture');
+    const reseatChat = vi.fn(() => Promise.resolve(chatSession('next').session));
+    const { c, opened, typeLine } = await inChat(
+      { models: homeModels().port, reseatChat },
+      {
+        ...active.session,
+        runShellCommand: () =>
+          Promise.resolve({ kind: 'ran', exitCode: 0, stdout: 'x', stderr: '' }),
+      },
+    );
+    typeLine('!pwd');
+    await flush();
+    expect(c.getSnapshot().attachments).toHaveLength(1);
+    typeLine('/models');
+    membersOf(opened).switchModel?.({ modelId: 'gpt-5', provider: 'openai' });
+    expect(reseatChat).not.toHaveBeenCalled();
+    expect(c.getSnapshot().attachments).toHaveLength(1);
+    expect(c.getSnapshot().input.text).toBe('');
+  });
+
+  it.each(['/exit', '/cancel'])(
+    'reserves input throughout %s and writer retirement',
+    async (command) => {
+      let settle = (): void => undefined;
+      let finish = (): void => undefined;
+      const active = chatSession('fixture');
+      let stopped = false;
+      const { c, typeLine } = await inChat(
+        {},
+        {
+          ...active.session,
+          processLine: async (line) => {
+            if (line !== command) return;
+            await new Promise<void>((resolve) => {
+              settle = resolve;
+            });
+            stopped = true;
+          },
+          shouldStop: () => stopped,
+          teardown: () =>
+            new Promise<void>((resolve) => {
+              finish = resolve;
+            }),
+        },
+      );
+      typeLine(command);
+      for (const phase of ['submission', 'teardown']) {
+        c.handlePaste(phase);
+        typeLine('late');
+        c.handlePaste('late');
+        expect(c.getSnapshot().input.text).toBe('');
+        expect(active.store.getSnapshot().queue.items).toHaveLength(0);
+        settle();
+        await flush();
+      }
+      finish();
+      await flush();
+      expect(c.getSnapshot().mode).toBe('home');
+      c.handlePaste('next');
+      expect(c.getSnapshot().input.text).toBe('next');
+    },
+  );
+
   it.each(['mention', 'queue', 'paste', 'interrupt', 'escape', 'end'])(
     'reserves input synchronously when submitting /clear with %s in the same read',
     async (key) => {
@@ -671,6 +824,16 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       await vi.waitFor(() => expect(c.getSnapshot().mode).toBe('home'));
       expect(started).toHaveBeenCalledTimes(failure === 'persistence-failure' ? 1 : 0);
       expect(active.lines).not.toContain('/cancel');
+      if (failure === 'interrupt') c.handleKey('c', { ctrl: true });
+      else if (failure === 'writer-timeout') c.handleKey('d', { ctrl: true });
+      else typeLine('/exit');
+      expect(c.discard.getSnapshot()?.question).toBe(
+        'Exit Relavium and discard 1 paused message and 1 saved attachment?',
+      );
+      c.handleKey('c', { ctrl: true });
+      expect(c.discard.getSnapshot()).toBeUndefined();
+      expect(c.getSnapshot().mode).toBe('home');
+      c.handleKey('u', { ctrl: true });
       typeLine('/resume');
       await vi.waitFor(() => expect(c.getSnapshot().session).toBe(restored.session));
       expect(restored.store.getSnapshot().queue.items).toEqual(pending);

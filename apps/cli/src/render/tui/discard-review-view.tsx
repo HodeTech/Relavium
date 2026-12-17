@@ -13,6 +13,19 @@ import {
 } from './measured-frame-acknowledgement.js';
 import type { DiscardPrompt, DiscardReview } from './discard-review.js';
 
+export const KEEP_BELOW_FLOOR = 'Esc or Ctrl+C keeps your work. Resize to review.';
+export function discardKeys(verb: string, locked: boolean, width: number) {
+  return renderedLegendRows(
+    [
+      { keys: 'Ctrl+Y', verb, role: 'danger', ...waitMark(locked) },
+      { keys: 'Ctrl+N', verb: 'Keep' },
+    ],
+    exitKey.close(['Ctrl+C', 'Esc'], 'keep'),
+    width,
+    displayWidth,
+  );
+}
+
 export function DiscardReviewView(props: {
   readonly review: DiscardReview;
   readonly frame: DiscardPrompt;
@@ -45,17 +58,15 @@ export function DiscardReviewView(props: {
     );
   });
   const size = props.getSize();
-  if (!reviewTerminalFits(size)) return <Text>{TERMINAL_TOO_SMALL_TEXT}</Text>;
+  if (!reviewTerminalFits(size))
+    return (
+      <Box flexDirection="column">
+        <Text wrap="truncate-end">{TERMINAL_TOO_SMALL_TEXT}</Text>
+        <Text wrap="truncate-end">{KEEP_BELOW_FLOOR}</Text>
+      </Box>
+    );
   const width = size.cols - 2;
-  const rows = renderedLegendRows(
-    [
-      { keys: 'Ctrl+Y', verb: frame.verb, role: 'danger', ...waitMark(locked) },
-      { keys: 'Ctrl+N', verb: 'Keep' },
-    ],
-    exitKey.close(['Ctrl+C', 'Esc'], 'keep'),
-    width,
-    displayWidth,
-  );
+  const rows = discardKeys(frame.verb, locked, width);
   return (
     <Box flexDirection="column" ref={ref} paddingX={1}>
       <EmphText emphasis="bold">{wrapText(frame.question, width).join('\n')}</EmphText>

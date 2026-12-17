@@ -1554,7 +1554,9 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
           )}
           {state.exitGuard === undefined ? (
             <Text {...dimProps(color)} wrap="truncate-end">
-              {STARTING_CHAT_LINE}
+              {state.pendingMessage
+                ? startingMessageLine(state.pendingFiles ?? 0)
+                : STARTING_CHAT_LINE}
             </Text>
           ) : (
             <ExitGuardCard
@@ -1635,6 +1637,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             }}
             snapshot={state.snapshot}
             editor={composer}
+            hasAttachments={state.attachments.length > 0}
+            recovery={state.recovery}
             notice={state.notice}
             nowMs={props.nowMs()}
             cols={Number.isFinite(size.cols) ? size.cols : 0}
@@ -1668,6 +1672,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 }
 
 /** The line under the echo of a message while the first chat is built: `Ctrl+C` leaves the Home from here (ADR-0145 §3). Exported for the legend golden. */
+export function startingMessageLine(files: number): string {
+  const loss =
+    'lose message' +
+    (files ? ' + ' + String(files) + (files === 1 ? ' attachment' : ' attachments') : '');
+  return legend([{ text: 'Starting chat…' }], exitKey.leave('exit and ' + loss, 'Ctrl+C'));
+}
 export const STARTING_CHAT_LINE = legend(
   [{ text: 'Starting chat…' }],
   exitKey.leave('exit', 'Ctrl+C'),

@@ -50,7 +50,7 @@ describe('a draft of nothing but spaces is no draft for the hint (CO77)', () => 
   );
 
   it.each(BLANKS.map((blank) => [JSON.stringify(blank.text), blank] as const))(
-    'the landing with %s says the empty prompt’s keys, less the example `Tab` fills only into an empty prompt',
+    'the landing with %s reviews the blank draft without offering send or example completion',
     (_name, blank) => {
       for (const counts of [NONE, THREE]) {
         const text = landing(blank, counts, 200).text;
@@ -59,7 +59,9 @@ describe('a draft of nothing but spaces is no draft for the hint (CO77)', () => 
           'fill the example',
         );
         expect(text.replace(/ · Tab fill the example/u, '')).toBe(
-          landing(EMPTY, counts, 200).text.replace(/ · Tab fill the example/u, ''),
+          landing(EMPTY, counts, 200)
+            .text.replace(/ · Tab fill the example/u, '')
+            .replace('exit (twice)', 'review draft'),
         );
       }
     },

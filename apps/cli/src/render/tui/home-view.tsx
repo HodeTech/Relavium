@@ -84,6 +84,8 @@ interface HomeViewProps {
   readonly snapshot: HomeSnapshot;
   /** The current prompt editor — text + cursor (owned by the `RootApp`): the ONE draft both pages' prompts draw. */
   readonly editor: EditorState;
+  readonly hasAttachments?: boolean | undefined;
+  readonly recovery?: boolean | undefined;
   /** Transient command output (a refusal, a flow's closing sentence, a failed build), shown on the page in front, cleared on the next
    *  edit/submit. Multi-line; each line is sanitised as it is laid out (`layoutHomeNotice`). */
   readonly notice?: string | undefined;
@@ -384,6 +386,8 @@ function landingHintOf(input: PageInput, editor: EditorState): HintRow {
     {
       interruptArmed: view.interruptArmed === true,
       draft: editor,
+      hasAttachments: view.hasAttachments,
+      recovery: view.recovery,
       keyless: view.keyless === true,
       modelSetupRequired: view.modelSetupRequired,
       runCanBeShown: input.runCanBeShown,
@@ -637,7 +641,7 @@ function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
   });
 
   // Below the minimum, render ONLY the resize line (+ the exit affordance) — the RootApp suspends the pages
-  // until a resize arrives, so the user must still be able to leave without resizing.
+  // until a resize arrives. A destructive decision requires its visible frame.
   if (!homeFitsTerminal(cols, rows)) {
     return (
       <Box flexDirection="column">
@@ -646,7 +650,9 @@ function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
         </Text>
         {exitGuard === undefined ? (
           <Text {...dimProps(color)} wrap="truncate-end">
-            {legend([], interruptArmed ? EXIT_AGAIN : EXIT_TWICE)}
+            {props.editor.text || props.hasAttachments || props.recovery
+              ? 'Work kept. Resize to review before leaving.'
+              : legend([], interruptArmed ? EXIT_AGAIN : EXIT_TWICE)}
           </Text>
         ) : (
           <ExitGuardCard

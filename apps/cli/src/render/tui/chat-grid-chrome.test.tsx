@@ -616,7 +616,7 @@ describe('the attachment bar on the grid', () => {
       await mount.settle();
       const frame = mount.frame();
       const shown = frame.join('\n');
-      const bar = frame.findIndex((row) => row.includes('Esc clears them'));
+      const bar = frame.findIndex((row) => row.includes('Esc review draft'));
       expect(bar, shown).toBeGreaterThanOrEqual(0);
       expect(frame[bar]?.startsWith(' '.repeat(grid.margin)), shown).toBe(true);
       expect(frame[bar]?.[grid.margin], shown).not.toBe(' ');

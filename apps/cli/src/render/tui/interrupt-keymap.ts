@@ -32,7 +32,12 @@ export type InterruptContext =
   | { readonly kind: 'work' }
   | { readonly kind: 'prompt'; readonly hasText: boolean; readonly pausedQueue?: boolean }
   | { readonly kind: 'overlay' }
-  | { readonly kind: 'home'; readonly loading: boolean; readonly hasDraft?: boolean };
+  | {
+      readonly kind: 'home';
+      readonly loading: boolean;
+      readonly hasDraft?: boolean;
+      readonly recovery?: boolean;
+    };
 
 /** What the surface must do for a `Ctrl+C`. */
 export type InterruptAction =
@@ -41,6 +46,7 @@ export type InterruptAction =
   /** The first press at a card or while work runs: stop it, then the keymap is armed. */
   | 'stop-and-arm'
   /** The first press at an idle prompt holding a draft: review the draft and attachments without arming (one stray press must not also arm an exit). */
+  | 'review-exit'
   | 'review-draft'
   | 'review-queue'
   /** The first press at an idle empty prompt, or at the loaded Home: show the exit hint; the keymap is armed. */
@@ -87,6 +93,7 @@ export function pressInterrupt(
       return { state: DISARMED, action: 'close-overlay' };
     case 'home':
       if (!context.loading && context.hasDraft) return { state: DISARMED, action: 'review-draft' };
+      if (!context.loading && context.recovery) return { state: DISARMED, action: 'review-exit' };
       return context.loading
         ? { state: DISARMED, action: 'exit-now' }
         : { state: { armedAt: now }, action: 'arm-hint' };

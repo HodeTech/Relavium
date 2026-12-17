@@ -498,14 +498,14 @@ describe('the landing’s hint, width by width', () => {
     ]);
   });
 
-  it('a draft of blanks is no draft: the hint of the empty prompt', () => {
+  it('a blank draft cannot be sent and still needs review', () => {
     expect(ladder(landing({ draft: editor('   '), counts: COUNTS }), 10, 120)).toEqual([
-      [10, 63, '[/] commands · ↓ 3 need you · [Ctrl+C] exit (twice)', '15-27'],
-      [64, 72, '[/] commands · ↓ 3 need you · 2 sessions · [Ctrl+C] exit (twice)', '15-27'],
+      [10, 63, '[/] commands · ↓ 3 need you · [Ctrl+C] review draft', '15-27'],
+      [64, 72, '[/] commands · ↓ 3 need you · 2 sessions · [Ctrl+C] review draft', '15-27'],
       [
         73,
         120,
-        '[/] commands · ↓ 3 need you · 2 sessions · 2 runs · [Ctrl+C] exit (twice)',
+        '[/] commands · ↓ 3 need you · 2 sessions · 2 runs · [Ctrl+C] review draft',
         '15-27',
       ],
     ]);

@@ -514,7 +514,7 @@ describe('every custody predicate of the hosts derives from the record (a list w
   it('the stand-alone chat’s `acceptsInput`, which its card sites read, is the record’s custody', () => {
     const text = readFileSync(new URL('./chat-ink.tsx', import.meta.url), 'utf8');
     expect(text).toMatch(
-      /const acceptsInput = \(\): boolean =>\s+props\.inputEnabled\?\.\(\) !== false && holdsCustody\(liveOverlays\(\)\);/u,
+      /const acceptsInput = \(\): boolean =>\s+!closing\.current && props\.inputEnabled\?\.\(\) !== false && holdsCustody\(liveOverlays\(\)\);/u,
     );
   });
 

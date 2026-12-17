@@ -135,7 +135,7 @@ describe('the attachment bar legend', () => {
       />,
     );
     const bar = rowsOf(view.lastFrame()).find((row) => row.includes('📎')) ?? '';
-    expect(bar).toBe('📎 @src/a.ts \u00b7 !npm test (exit 0) \u00b7 Esc clears them');
+    expect(bar).toBe('📎 @src/a.ts \u00b7 !npm test (exit 0) \u00b7 Esc review draft');
     expect(listedKeys(bar.slice(bar.lastIndexOf(' \u00b7 ') + 3))).toEqual(['Esc']);
     // The key is answered where the bar is drawn: `Esc` at an idle prompt (home-controller.test.ts presses it: both attachments go, a note is made).
   });

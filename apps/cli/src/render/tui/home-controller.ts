@@ -1,5 +1,6 @@
 import {
   createDiscardReview,
+  sameWork,
   navigationAction,
   type DiscardReview,
   type UnsentWork,
@@ -402,6 +403,8 @@ export interface HomeControllerState {
   readonly nativeActionBusy: boolean;
   readonly snapshot: HomeSnapshot;
   readonly pendingMessage: string;
+  readonly pendingFiles?: number;
+  readonly recovery?: boolean;
   readonly input: EditorState;
   readonly session: HomeChatSession | undefined;
   /** The interactive `/` command palette — `undefined` ⇒ closed. Opens in both the bare Home (2.5.C S3c) and the
@@ -1579,6 +1582,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // Enter can never splice the file into the (now-empty) buffer meant for the NEXT message (the session-identity
   // guard only catches a chat SWAP, not an in-chat submit that stays in the same session/mode).
   let submitEpoch = 0;
+  let deliveryStop = 0;
+  let closing: HomeChatSession | undefined;
+  let exitScope: UnsentWork | undefined;
   // A held `Enter` that chose a file in the `@` picker must not go on to send (round 2 sitting #3): the landing's and the chat's
   // `Enter` that would send is held off for the lockout after the choice, unless another key or a paste came since (`PickEnterLock`).
   const pickEnter = createPickEnterLock();
@@ -2088,6 +2094,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       exitHome();
       return;
     }
+    exitScope = pendingWork();
     exitGuardOpenedAt = (deps.now ?? ((): number => performance.now()))();
     set({
       exitGuard: 'confirm',
@@ -2242,6 +2249,17 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     now: deps.now,
     guard: deps.gateCards?.guard,
   });
+  // Keep recovered data local to the previous identity. No draft or bytes
+  // go into history, the snapshot used by the Home view or another chat.
+  const recovered = new Map<string, UnsentWork>();
+  const pendingWork = (): UnsentWork => ({
+    owner: state.session ?? chordHistory,
+    editor: state.input,
+    attachments: state.attachments,
+    queue: state.session?.store.getSnapshot().queue,
+    recovery: state.session ? undefined : Array.from(recovered.values()),
+    revision: submitEpoch,
+  });
   const readUnsent = (): UnsentWork | undefined => {
     const queue = state.session?.store.getSnapshot().queue;
     if (
@@ -2254,13 +2272,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       state.shellBusy
     )
       return undefined;
-    return {
-      owner: state.session ?? chordHistory,
-      editor: state.input,
-      attachments: state.attachments,
-      queue,
-      revision: submitEpoch,
-    };
+    return pendingWork();
   };
   const reviewDraft = () => {
     disarmInterrupt();
@@ -2559,16 +2571,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         undefined
       )
         return; // refused: the card is still open and nothing is decided
-      confirmExit();
+      if (exitScope && sameWork(exitScope, pendingWork())) confirmExit();
+      else set({ exitGuard: undefined, notice: 'Unsent work changed. Review it before leaving.' });
     } else if (answer === 'stay') set({ exitGuard: undefined });
+    if (state.exitGuard !== 'confirm') exitScope = undefined;
     exitGuardLock.sync(); // a card that no longer asks holds no key
   };
 
-  const recoveryQueues = new Map<
-    string,
-    ReturnType<HomeChatSession['store']['getSnapshot']>['queue']
-  >();
+  const recover = (id: string): void => {
+    const work = pendingWork();
+    if (work.editor.text || work.attachments.length || work.queue?.items.length)
+      recovered.set(id, { ...work, owner: {}, queue: work.queue && pauseQueue(work.queue) });
+  };
   const returnFromChat = (): void => {
+    closing = undefined;
     tearingDown = undefined;
     pendingSwap = undefined;
     cancelFired = false;
@@ -2579,6 +2595,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     keptDraft = undefined;
     set({
       session: undefined,
+      recovery: recovered.size > 0,
       swapHint: undefined,
       input,
       notice: undefined,
@@ -2652,6 +2669,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     set({ submitBusy: true }); // re-gate input for the whole swap (the old chat is still live underneath)
     old.store.updateQueue(pauseQueue);
+    const retained = pendingWork();
     const build = old.clear(clearing.signal);
     buildInFlight = build;
     const keepPrior = (error?: unknown): void => {
@@ -2676,6 +2694,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         tearingDown === old ||
         clearing.signal.aborted ||
         state.session !== old ||
+        !sameWork(retained, pendingWork()) ||
         fresh.buildCurrent?.() === false
       ) {
         keepPrior();
@@ -2720,17 +2739,18 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const reseatChat = (old: HomeChatSession, target: ReseatTarget): void => {
     if (!isCurrentChat(old) || buildInFlight !== undefined || tearingDown === old) return;
     if (
-      target.refreshTools !== undefined &&
-      (state.input.text ||
-        state.attachments.length ||
-        state.shellBusy ||
-        state.submitBusy ||
-        old.store.getSnapshot().state.status === 'running' ||
-        isQueueReleasing(old.store.getSnapshot().queue))
+      state.input.text ||
+      state.attachments.length ||
+      state.shellBusy ||
+      state.submitBusy ||
+      old.store.getSnapshot().state.status === 'running' ||
+      isQueueReleasing(old.store.getSnapshot().queue)
     ) {
       const message =
         (state.input.text || state.attachments.length ? 'Draft kept. ' : '') +
-        'Refresh tools when idle with an empty prompt.';
+        (target.refreshTools !== undefined
+          ? 'Refresh tools when idle with an empty prompt.'
+          : 'Switch models when idle with an empty prompt.');
       const announce = deps.announce ?? old.settings?.announce;
       if (announce) announce(message);
       else old.store.notice(message);
@@ -2788,6 +2808,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             }
             return;
           }
+          if (state.input.text || state.attachments.length) {
+            disposeCandidate(next);
+            set({ submitBusy: false });
+            old.store.notice('Draft changed. Switch with an empty prompt.');
+            return;
+          }
           const carried = carryPausedQueue(old.store, next.store);
           next.store.adoptReviewer(old.store);
           const retire = (): Promise<void> => {
@@ -2831,18 +2857,19 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               .catch(() => false);
             if (
               !ready ||
+              state.input.text ||
+              state.attachments.length ||
               switching.signal.aborted ||
               exiting ||
               state.session !== old ||
               buildInFlight !== build ||
               next.buildCurrent?.() === false
             ) {
-              const pendingQueue = next.store.getSnapshot().queue;
               finishSwap(switching);
               disposeCandidate(next);
               if (!exiting && state.session === old) {
                 if (tearingDown === old) {
-                  if (carried > 0) recoveryQueues.set(oldId, pendingQueue);
+                  recover(oldId);
                   returnFromChat();
                   deps.announce?.(
                     target.refreshTools !== undefined
@@ -2937,7 +2964,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!isCurrentChat(active)) return;
     // Ink can deliver more keys in this same read, before the command settles.
     // Reserve the composer now. Only the session's actual stop reason starts a build.
-    const clearing = admit === undefined && line.trim() === '/clear' ? newSwap() : undefined;
+    const intent = admit === undefined ? navigationAction(line) : undefined;
+    if (intent === 'exit' || intent === 'cancel') {
+      closing = active;
+      submitEpoch += 1;
+    }
+    const original = pendingWork();
+    const clearing = intent === 'clear' ? newSwap() : undefined;
     if (!clearing) set({ submitBusy: true });
     if (admit === undefined) active.store.updateQueue(startQueueWork);
     const submitted =
@@ -2949,14 +2982,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     return submitted
       .then(
         () => {
+          // Settlement may pause the same group. Check for a changed selection
+          // before that host-owned transition.
+          const changed = clearing !== undefined && !sameWork(original, pendingWork());
           active.store.updateQueue(settleQueueHostWork);
           if (!exiting && state.session === active) set({ submitBusy: false });
           const stopped = isCurrentChat(active) && active.shouldStop();
           if (stopped && !cancelFired && active.stopReason() === 'clear') {
+            if (changed) {
+              finishSwap(clearing);
+              active.resumeAfterFailedClear?.();
+              active.store.note('Unsent messages changed. Review them before clearing.');
+              return;
+            }
             clearChat(active, clearing ?? newSwap());
           } else {
             if (clearing) finishSwap(clearing);
             if (stopped) endChat(active);
+            else if (intent && closing === active) closing = undefined;
           }
         },
         (err: unknown) => {
@@ -3569,7 +3612,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const resume = deps.resumeChat;
     const recoverable =
       state.session === undefined && state.snapshot.recentSessions.length === 0
-        ? recoveryQueues.keys().next().value
+        ? recovered.keys().next().value
         : undefined;
     const requested = selectedId ?? recoverable;
     if (resume === undefined || (requested === undefined && deps.pickSession === undefined)) {
@@ -3680,17 +3723,21 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     // Wait for the old writer before activation. Keep the pending work
     // through that wait in case the replacement loses its authority.
-    const waiting = old?.store.getSnapshot().queue;
+    const reviewed = pendingWork();
     if (old !== undefined) {
       const td = old.teardown();
       activeTeardown = td;
       await boundTeardown(td).catch(() => undefined);
       if (activeTeardown === td) activeTeardown = undefined;
     }
-    if (exiting || state.session !== old || result.buildCurrent?.() === false) {
+    if (
+      exiting ||
+      state.session !== old ||
+      result.buildCurrent?.() === false ||
+      !sameWork(reviewed, pendingWork())
+    ) {
       if (!exiting && old !== undefined && state.session === old) {
-        if (waiting?.items.length && old.sessionId)
-          recoveryQueues.set(old.sessionId, pauseQueue(waiting));
+        recover(old.sessionId);
         returnFromChat();
         deps.announce?.('Could not switch chats. Resume the previous chat from Home.');
       }
@@ -3706,14 +3753,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       const editor = draftToKeep(state.input);
       keptDraft = editor ? { editor, attachments: state.attachments } : undefined;
     }
+    const pending = recovered.get(result.sessionId);
+    if (pending) {
+      recovered.delete(result.sessionId);
+      const paused = pending.queue;
+      if (paused) result.store.updateQueue(() => paused);
+      result.store.notice('Unsent work restored. Waiting messages stay paused.');
+    }
     set({
       session: result,
+      recovery: recovered.size > 0,
       mode: 'chat',
-      input: emptyEditor(),
+      input: pending?.editor ?? emptyEditor(),
       pendingMessage: '',
       notice: undefined,
       stripFocus: undefined,
-      attachments: [],
+      attachments: pending?.attachments ?? [],
       historyEntries: [],
       search: undefined,
       mention: undefined,
@@ -3722,14 +3777,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       submitBusy: true,
     });
     if (discarded > 0) result.store.notice(discardedQueueNotice(discarded));
-    const resumedId = result.sessionId;
-    if (resumedId !== undefined) {
-      const pending = recoveryQueues.get(resumedId);
-      if (pending !== undefined) {
-        result.store.updateQueue(() => pending);
-        recoveryQueues.delete(resumedId);
-        result.store.notice('Queued messages restored and paused.');
-      }
+    // A restored draft is never evidence of a newly typed answer.
+    if (pending?.editor.text) {
+      invalidateNoteInput();
+      reviewerBulkInput = true;
     }
     activateSession(result, () => set({ submitBusy: false }));
   };
@@ -4211,6 +4262,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       input: emptyEditor(),
       notice: undefined,
       pendingMessage: display,
+      pendingFiles: consumed.length,
       mode: 'loading',
       palette: undefined,
       search: undefined,
@@ -4292,6 +4344,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       screen: undefined,
       ...parkedPatch(),
       notice: undefined,
+      pendingFiles: 0,
       pendingMessage: '', // there is no typed message to echo while it builds
       mode: 'loading',
       palette: undefined,
@@ -4720,7 +4773,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       {
         hasSession: false,
         hasKey: !state.keyless,
-        hasSavedSessions: state.snapshot.recentSessions.length > 0 || recoveryQueues.size > 0,
+        hasSavedSessions: state.snapshot.recentSessions.length > 0 || recovered.size > 0,
         turnRunning: false,
       },
       homePaletteSkills,
@@ -5239,6 +5292,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     )
       return;
     if (trimmed === '/resume' && managementCommand(trimmed)) return;
+    if (navigation) {
+      // A palette action can race a late file selection. Keep that editor
+      // intact through failure or cancellation, and consume only a typed command.
+      if (navigationAction(state.input.text) === navigation) {
+        submitEpoch += 1;
+        set({ input: emptyEditor() });
+      }
+      void sendChatLine(active, line, line, source);
+      return;
+    }
     submitEpoch += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
     if (managementCommand(trimmed)) return;
     if (parsed !== undefined) {
@@ -5265,8 +5328,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       const draft = state.input;
       const pending = state.attachments;
       const epoch = submitEpoch;
+      const stop = deliveryStop;
       const current = (): boolean =>
         queueCanCommit(active) &&
+        deliveryStop === stop &&
         submitEpoch === epoch &&
         state.input === draft &&
         state.attachments === pending;
@@ -5366,7 +5431,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       )
         return;
     } else active.store.pauseQueueForStop();
-    submitEpoch += 1;
+    deliveryStop += 1;
     if (pendingSwap !== undefined) {
       abortSwap();
       return;
@@ -5395,6 +5460,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         kind: 'home',
         loading: state.mode === 'loading',
         hasDraft: state.input.text.length > 0 || state.attachments.length > 0,
+        recovery: recovered.size > 0,
       };
     const snap = active.store.getSnapshot();
     const busy =
@@ -5481,6 +5547,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'stop-and-arm':
         if (active !== undefined) abortActive(active);
         showInterruptHint(true);
+        return true;
+      case 'review-exit':
+        disarmInterrupt();
+        discard.open('exit', readUnsent, requestExit);
         return true;
       case 'review-draft':
         reviewDraft();
@@ -5908,6 +5978,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // Keep its draft and paused queue intact until the swap settles. Ordinary
   // running turns keep the usual type-ahead and paste behavior.
   const swapOwnsInput = (input: string, key?: HomeKeyEvent): boolean => {
+    if (
+      state.session &&
+      (state.session === closing || (state.session === tearingDown && !pendingSwap))
+    )
+      return true;
     const swap = pendingSwap;
     if (swap === undefined || state.mode !== 'chat') return false;
     // Keep the normal interrupt router, including dismissal of any active overlay.
@@ -5919,11 +5994,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   /** A key through the Home's gates (see {@link HomeController.handleKey}): the live route, and the route a key the slide queued takes. */
   const routeKey = (input: string, key: HomeKeyEvent): void => {
+    if (discard.input(input, key)) return;
     if (!exiting && !state.nativeActionBusy && !swapOwnsInput(input, key)) dispatchKey(input, key);
   };
   /** A bracketed paste through the Home's gates (see {@link HomeController.handlePaste}). */
   const pasteText = (text: string): void => {
-    if (exiting || state.nativeActionBusy || swapOwnsInput('')) return;
+    if (discard.paste() || exiting || state.nativeActionBusy || swapOwnsInput('')) return;
     disarmInterrupt(); // a paste is a key too: it ends the armed state (ADR-0115 §1)
     focusJustDropped = false; // and the one ignored `Enter` after a dropped focus
     pickEnter.typed(); // and the `Enter` held off after a file was chosen: the next `Enter` is the person's
@@ -6130,7 +6206,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       if (!exiting) openProviderSetup();
     },
     handleKey(input, key) {
-      if (discard.input(input, key)) return;
       // Bracketed paste is handled natively by ink 7's `usePaste` → `handlePaste` (a channel separate from
       // `useInput`), so a pasted multi-line block never arrives here char-by-char and a pasted approval token can
       // never reach the approval reducer. Every real keystroke is dispatched by the open-overlay + mode router; while the
@@ -6191,7 +6266,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     },
     handlePaste(text) {
       doubleSpace.reset();
-      if (discard.paste()) return;
       if (state.mode === 'chat') state.session?.store.noteForeignInput();
       // While the pages slide the paste waits its turn behind the keys that came before it (MVP-11 unit 7).
       if (exiting || state.nativeActionBusy || queuedForSlide({ kind: 'paste', text })) return;

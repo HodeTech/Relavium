@@ -162,8 +162,8 @@
     "allowlist=true": "! npm test: not run — it is not allowed here."
   },
   "attachment-bar": {
-    "two chips colour=off [1]": "📎 @src/a.ts · !npm test (exit 0) · Esc clears them",
-    "two chips colour=on [1]": "⟦dim: 📎 @src/a.ts · !npm test (exit 0) · Esc clears them⟧"
+    "two chips colour=off [1]": "📎 @src/a.ts · !npm test (exit 0) · Esc review draft",
+    "two chips colour=on [1]": "⟦dim: 📎 @src/a.ts · !npm test (exit 0) · Esc review draft⟧"
   },
   "repl-command-words": {
     "surface=home command=permissions field=rejectHint": "Open /permissions and press [d] on a row to withdraw it.",
@@ -1476,8 +1476,20 @@
     "provider typo, in a hosted chat (source literal)": "Provider keys are managed from the Home: go back to it ([Ctrl+C] twice) and use /providers.",
     "Enter on an empty prompt with nothing to open (source literal)": "Type a message to chat · [/] commands"
   },
+  "discard-review": {
+    "small": "Esc or Ctrl+C keeps your work. Resize to review.",
+    "Discard drafttrue": "[Ctrl+Y] Discard draft (wait) · [Ctrl+N] Keep · [Ctrl+C] / Esc keep",
+    "Discard draftfalse": "[Ctrl+Y] Discard draft · [Ctrl+N] Keep · [Ctrl+C] / Esc keep",
+    "Discard waiting messagestrue": "[Ctrl+Y] Discard waiting messages (wait) · [Ctrl+N] Keep · [Ctrl+C] / Esc keep",
+    "Discard waiting messagesfalse": "[Ctrl+Y] Discard waiting messages · [Ctrl+N] Keep · [Ctrl+C] / Esc keep",
+    "Discard and continuetrue": "[Ctrl+Y] Discard and continue (wait) · [Ctrl+N] Keep · [Ctrl+C] / Esc keep",
+    "Discard and continuefalse": "[Ctrl+Y] Discard and continue · [Ctrl+N] Keep · [Ctrl+C] / Esc keep"
+  },
   "home-app-starting-chat": {
-    "echo line (source literal)": "Starting chat… · [Ctrl+C] exit"
+    "echo line (source literal)": "Starting chat… · [Ctrl+C] exit",
+    "message": "Starting chat… · [Ctrl+C] exit and lose message",
+    "file": "Starting chat… · [Ctrl+C] exit and lose message + 1 attachment",
+    "files": "Starting chat… · [Ctrl+C] exit and lose message + 2 attachments"
   },
   "agent-run-stdin-note": {
     "stderr line (source literal)": "reading the prompt from stdin — finish with [Ctrl+D] ([Ctrl+Z], Enter on Windows); for an interactive session run `relavium`"

@@ -110,6 +110,8 @@ function chatSetup(
       bound = announce;
     },
     standalone: {
+      runShellCommand: () =>
+        Promise.resolve({ kind: 'ran' as const, exitCode: 0, stdout: 'fixture', stderr: '' }),
       ...(options.switchless === true
         ? {}
         : {
@@ -132,6 +134,8 @@ function chatSetup(
         },
       },
       session: {
+        runShellCommand: () =>
+          Promise.resolve({ kind: 'ran' as const, exitCode: 0, stdout: 'fixture', stderr: '' }),
         onSetEffort: (tier: ReasoningEffort) => {
           tiers.push(tier);
         },
@@ -238,6 +242,28 @@ const residue = (m: ChatMount) => ({
 describe.each(HOSTS)('/models in the %s host', (host) => {
   describe.each(RENDERERS)('%s', (renderer) => {
     const variant = variantOf(renderer);
+
+    it('keeps the current chat and its command attachment when a switch would lose it', async () => {
+      const setup = chatSetup();
+      const m = await mountChat(host, variant, setup);
+      try {
+        await m.typeLine('!pwd');
+        await vi.waitFor(() => expect(m.text()).toContain('Esc review draft'));
+        await openModels(m, () => m.typeLine('/models'));
+        await toOpenAiForm(m);
+        m.key(KEYS.up);
+        await m.settle();
+        await pressUntil(m, KEYS.enter, () => !m.popups.getSnapshot().open);
+        await m.settle();
+        expect(setup.reseats).toHaveLength(0);
+        expect(setup.builds).toHaveLength(0);
+        expect(setup.exits).toHaveLength(0);
+        expect(m.text()).toContain('Esc review draft');
+        expect(m.text()).toContain('Draft kept');
+      } finally {
+        m.unmount();
+      }
+    });
 
     it('a typed bare /models opens on the bound model from the host’s routing; This chat with another model is the host’s reseat; nothing is written', async () => {
       const setup = chatSetup();

@@ -1146,7 +1146,12 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
         {/* The pending `@`/`!` attachment chip bar (2.5.D) — shown above the idle prompt so the queued file/command
           context is always visible without flooding the editor. */}
         {props.promptShown && props.attachments.length > 0 && (
-          <AttachmentBar attachments={props.attachments} color={color} columns={grid.content} />
+          <AttachmentBar
+            running={props.running}
+            attachments={props.attachments}
+            color={color}
+            columns={grid.content}
+          />
         )}
         {props.promptShown &&
           props.queueRows.map((row, index) => (
@@ -2127,8 +2132,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     props.inputEnabled?.() !== false &&
     popups?.getSnapshot().open === true &&
     props.modePrompt?.ui.getSnapshot().active !== true;
+  const closing = useRef(false);
   const acceptsInput = (): boolean =>
-    props.inputEnabled?.() !== false && holdsCustody(liveOverlays());
+    !closing.current && props.inputEnabled?.() !== false && holdsCustody(liveOverlays());
   const [discard] = useState(() => createDiscardReview({ history: props.store.keyHistory }));
   const discardPrompt = useSyncExternalStore(discard.subscribe, discard.getSnapshot);
   useEffect(() => () => discard.keep(), [discard]);
@@ -2397,6 +2403,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // read captures it at accept time and DROPS its inject if a submit has since happened — so a slow read that
   // resolves after Enter can never splice the file into the (now-empty) buffer meant for the NEXT message.
   const submitGenRef = useRef(0);
+  const deliveryStop = useRef(0);
   // A `!`-shell command in flight (2.5.D step 5). `runUserCommand` makes the session busy (`#status: 'running'`)
   // but emits NO session event, so the store's `state.status` stays idle — WITHOUT this flag a plain message typed
   // during a slow `!npm test` would reach `sendMessage`, throw `SessionStateError`, and crash the whole session.
@@ -2589,6 +2596,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       ? undefined
       : (target: ReseatTarget): void => {
           if (!acceptsInput()) return;
+          if (
+            target.refreshTools === undefined &&
+            (editorRef.current.text || attachmentsRef.current.length)
+          ) {
+            const message = 'Draft kept. Switch models with an empty prompt.';
+            if (notifications) notifications.notify(message);
+            else props.store.notice(message);
+            return;
+          }
           if (target.refreshTools !== undefined) {
             const snap = props.store.getSnapshot();
             if (
@@ -2746,6 +2762,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     }
     // Mark the submit in flight so input is gated + the spinner runs for the WHOLE operation (streaming AND any
     // after-turn auto-compaction, ADR-0062) — cleared in EVERY settle branch (success / reject / defensive catch).
+    if (action && !admit) closing.current = true;
     applySubmitBusy(true);
     if (admit === undefined) props.store.updateQueue(startQueueWork);
     // Two-arm: a settled turn checks for exit; an UNEXPECTED rejection (the turn core's loud re-throw) goes to
@@ -2763,6 +2780,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           props.store.updateQueue(settleQueueHostWork);
           applySubmitBusy(false);
           if (props.shouldStop()) props.onExit();
+          else if (action && !admit) closing.current = false;
         },
         (err: unknown) => {
           props.store.updateQueue(pauseQueue);
@@ -2807,8 +2825,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     const draft = editorRef.current;
     const pending = attachmentsRef.current;
     const gen = submitGenRef.current;
+    const stop = deliveryStop.current;
     const current = (): boolean =>
       queueCanCommit() &&
+      deliveryStop.current === stop &&
       submitGenRef.current === gen &&
       editorRef.current === draft &&
       attachmentsRef.current === pending;
@@ -3043,7 +3063,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       )
         return;
     } else props.store.pauseQueueForStop();
-    submitGenRef.current += 1;
+    deliveryStop.current += 1;
     if (props.onAbort !== undefined) props.onAbort();
     else if (props.store.getSnapshot().approval !== undefined)
       props.store.answerApproval({ outcome: 'reject' });
@@ -3101,6 +3121,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         return 'consumed';
       case 'close-overlay':
         return 'overlay';
+      case 'review-exit': // Home alone holds recovered sessions.
       case 'exit-now':
         // The Home's loading state; a chat has none, but the rule is the same: nothing to lose, leave.
         cancelOnce();
@@ -3168,6 +3189,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     apply: applyScroll,
   });
   const readChatKey = (char: string, key: Key): void => {
+    if (closing.current) return;
     if (discard.getSnapshot()) {
       if (char === '\x1a' || (key.ctrl && !key.meta && char.toLowerCase() === 'z')) discard.keep();
       else {

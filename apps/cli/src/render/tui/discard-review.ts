@@ -19,6 +19,7 @@ export interface UnsentWork {
   readonly attachments: readonly PendingAttachment[];
   readonly queue?: QueueState | undefined;
   readonly revision: number;
+  readonly recovery?: readonly UnsentWork[] | undefined;
 }
 export interface DiscardPrompt {
   readonly question: string;
@@ -61,6 +62,21 @@ function describe(
     const linked = queue?.items.reduce((n, item) => n + item.attachments.length, 0) ?? 0;
     if (linked > 0) losses.push(count(linked, 'queued attachment'));
   }
+  if (action === 'exit' && work.recovery?.length) {
+    const groups = work.recovery;
+    const drafts = groups.filter((group) => group.editor.text.length > 0).length;
+    const messages = groups.reduce((n, group) => n + (group.queue?.items.length ?? 0), 0);
+    const files = groups.reduce(
+      (n, group) =>
+        n +
+        group.attachments.length +
+        (group.queue?.items.reduce((m, item) => m + item.attachments.length, 0) ?? 0),
+      0,
+    );
+    if (drafts) losses.push(count(drafts, 'saved draft'));
+    if (messages) losses.push(count(messages, 'paused message'));
+    if (files) losses.push(count(files, 'saved attachment'));
+  }
   if (losses.length === 0) return undefined;
   const loss = losses.join(' and ');
   if (action === 'draft' || action === 'queue')
@@ -87,14 +103,16 @@ function describe(
   };
 }
 
-function sameWork(original: UnsentWork, current: UnsentWork | undefined): boolean {
+export function sameWork(original: UnsentWork, current: UnsentWork | undefined): boolean {
   return (
     current !== undefined &&
     original.owner === current.owner &&
     original.editor === current.editor &&
     original.attachments === current.attachments &&
     original.queue === current.queue &&
-    original.revision === current.revision
+    original.revision === current.revision &&
+    original.recovery?.length === current.recovery?.length &&
+    (original.recovery?.every((group, index) => group === current.recovery?.[index]) ?? true)
   );
 }
 
@@ -175,7 +193,7 @@ export function createDiscardReview(options: {
       if (!decision.valid() || key.escape || isInterruptKey(input, key) || answer === 'deny') {
         chord.foreign(stamp);
         keep();
-      } else if (answer === 'allow') {
+      } else if (answer === 'allow' && !key.shift && !key.hyper && !key.super) {
         if (guard.decide(stamp, answer, decision.visible?.() === true) === 'allow') {
           keep();
           if (decision.valid()) decision.commit();
