@@ -234,3 +234,13 @@ Replay the revised cases against the previous source in isolation. Ten failed an
 The four focused suites passed 194 tests with the next increment present. In isolation eight older skill import tests failed to copy because the disposable checkout lacked the compiled filesystem adapter. With the workspace's native assets and migrations available, the staged 2a source passed 303 tests in nine suites.
 
 The integrated check of `ff6efc4f7` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). CLI results were 34,734 passed and 84 skipped.
+
+### Closing the file picker without selecting a file
+
+The two checks of `47d02a402..fab259562` agreed on an uncovered Enter handoff. The existing picker restored the literal filter without claiming Enter when its list was empty or loading. Eight tests reproduced an unintended send or chat start. Give the picker that Enter whether it chooses a file or returns the filter. Verify the literal draft, any earlier attachment, no submission on repeat and an intentional send on a new press.
+
+The cumulative review also caught a Home draft containing only whitespace. Select a delayed file with Tab, submit the space, type a second draft and finish the read. The old marker appeared in the new draft. Retire the selection when removing that space. Keep the pending read if Enter only opens a view on an already empty prompt.
+
+All 155 focused tests and all 327 tests on the staged source in a separate checkout passed. In a disposable keyless project under tmux at 80×24 with colour off, choose a project skill with Enter and repeat after 120 ms. Append `staging`, open discard and keep. The draft still read `/release staging`. In the next build, type `private draft @z` with no matching file. Enter and a repeat after 150 ms left the draft and its discard decision available. No setup opened.
+
+The integrated check of `d76bc9f71` with the pending 2b changes passed all 28 tasks and seven builds (24 and six cached). CLI results were 34,743 passed and 84 skipped.
