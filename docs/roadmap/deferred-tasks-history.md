@@ -12,7 +12,9 @@ entry, including older plain `DONE` and `DECLINED` bullets.
 On 2026-12-16 the maintainer authorized both batches on `development` and delegated
 the implementation decisions. The 16 entries follow the register order at
 `45530d22f`. The [unreleased notes](../../apps/cli/CHANGELOG.md#unreleased)
-explain changes for operators. This is local evidence before PR review.
+explain changes for operators. The entries below describe the original fixes.
+The [PR #109 merge checkpoint](#pr-109-merge-checkpoint-2026-12-17)
+records their integration and the subsequent review corrections.
 
 ### Export destination
 
@@ -197,15 +199,15 @@ all eight matching native assets in CI. These results do not qualify a release.
 
 The counts above describe `0e87d8fcc` only. `484d67569` ended that
 documentation pass. Later changes include executable changes in
-`4d0fd22e0` despite its documentation title. Review the full range,
-including catalog admission, masking and the cost ledger. The [submitted
+`4d0fd22e0` despite its documentation title. The full range also covers
+catalog admission, masking and the cost ledger. The [intermediate
 revision](https://github.com/HodeTech/Relavium/actions/runs/50032742353)
-at `2cd6d302b` failed the causal checks. Local corrections and their
-verification cannot establish the result of a future hosted run.
+at `2cd6d302b` failed the causal checks. The [merge checkpoint](#pr-109-merge-checkpoint-2026-12-17)
+separates that result from subsequent verification.
 
 Local corrections through `539a2d212` address both review reports.
-Verification used the installed Turbo 2.11.13. The separate local Turbo
-update remains unchanged and outside the submitted PR. Earlier commit
+This verification used the installed Turbo 2.11.13. The final PR also
+included the 2.11.17 pin from `2c66b74b6`. Earlier commit
 subjects and same-day ADR amendments remain in the history. ADR-0201
 still governs specialist ownership and bounds. The
 [decision index](../decisions/README.md) identifies the narrower change
@@ -239,6 +241,65 @@ Local verification on macOS arm64 with Node 22.23.1 found the following.
   The package map check reported `INCOMPLETE` with only the host native
   component present. Full package-consumer and map verification require
   the other platform artifacts. No hosted checks were rerun.
+
+### PR #109 merge checkpoint 2026-12-17
+
+[PR #109](https://github.com/HodeTech/Relavium/pull/109) merged `development`
+at `bebf3729c` into `main` as [`24d861616`](https://github.com/HodeTech/Relavium/commit/24d8616163df55b98674edd6ec3799467df3ea9a).
+Both commits have tree `12a951210`. All 23 review threads were resolved.
+The six B entries and ten C entries above are complete on `main`. This
+confirms the existing closures and leaves the [register](deferred-tasks.md)
+at 22 planned and 638 parked entries.
+
+**Delivered in the source build**
+
+- [Workflow agent nodes](../decisions/0239-allow-bounded-catalog-attempts-in-workflows.md)
+  can attempt eligible text requests on approved catalog routes, including
+  SubQ Savant 1.4. Chat distinguishes a request to create and run a workflow
+  from instructions inside a draft. A queued run still needs confirmation.
+- Inline runs report failures, refusals and incomplete costs. Media charges
+  count once. Budget resumes use the node that owns the frozen quote.
+  The [migration notes](../../apps/cli/CHANGELOG.md#unreleased) cover input
+  defaults, pattern checks and export destinations.
+- [MCP discovery](../reference/shared-core/mcp-integration.md#tool-discovery)
+  rejects duplicate names across pages and requires a successful listing
+  before dispatch. An old validation failure leaves a refreshed listing
+  intact. [URL masking](../decisions/0237-add-url-credential-masks-on-original-text.md)
+  preserves public destinations and protects nested credentials across
+  diagnostics, tool output and replay checks.
+- The [website redirect](phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
+  and its checks are now on `main`. The [installer finding](deferred-tasks.md#website-installer-lifecycle-scripts)
+  remains open.
+
+**Verification by revision**
+
+- At `c3b936743`, the last code revision, a forced local run on macOS arm64
+  with Turbo 2.11.17 passed all 29 tasks, including build and formatting.
+  Tests passed 48,118 cases and skipped 96. The acceptance tooling passed
+  1,227 cases. Both URL controls failed with the protection removed and
+  passed all 45 cases after restoration.
+- On that revision [CI](https://github.com/HodeTech/Relavium/actions/runs/50082630404)
+  passed the workspace, causal controls, native builds, coverage, Windows,
+  package map and all installed CLI consumers. Two advisory macOS 15 jobs
+  received no runner and executed no steps, leaving both workflows red.
+  See [metadata](https://github.com/HodeTech/Relavium/actions/runs/50082630404/job/154412820407)
+  and [confinement](https://github.com/HodeTech/Relavium/actions/runs/50082630094/job/154407237999).
+  Local macOS 27 checks passed 63 cases. They leave macOS 15 unverified
+  for these two jobs on that revision.
+- The [last commit](https://github.com/HodeTech/Relavium/commit/bebf3729cbf76b400cb274348b2993b38481c432)
+  changed only documentation. The [final head](https://github.com/HodeTech/Relavium/actions/runs/50100730479)
+  and [merge commit](https://github.com/HodeTech/Relavium/actions/runs/50100792471)
+  had separate CI runs outstanding at merge. The final head's
+  [SonarCloud gate](https://github.com/HodeTech/Relavium/runs/154474071947)
+  passed with 36 findings and no security hotspots. The
+  [watch list](deferred-tasks.md#watch-list) records the separate branch
+  protection check.
+
+**Next** · [MVP-12 unit 0](phases/mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
+starts from this tree. The merge includes the [workflow and chat plans](phases/mvp-12.md#scope-update-on-2026-12-17).
+Live specialist selection, dynamic orchestration, agent continuity and chat
+titles still need implementation and acceptance. The published CLI remains
+`0.1.1`.
 
 ## Sweep of 2026-12-16
 

@@ -19,6 +19,11 @@
 
 > **MVP-A43 · 2026-12-17.** Include [local names, manual editing and optional title generation](mvp-12/chat-titles.md) in the CLI. Keep the same session and workflow identity through a rename.
 >
+> **[PR #109](../deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17) · 2026-12-17.**
+> The pre-MVP-12 fixes are on `main`. The merge includes the plans for
+> MVP-A40 through MVP-A43. Their delivery and acceptance remain open.
+> Start with [unit 0](mvp-12/verification.md#unit-0--capture-before-changing-behaviour).
+>
 > Live progress is canonical in [../current.md](../current.md); the rest of the phase follows. Depends on the Phase 2.5
 > spine (the wired tool-environment and the per-tool approval / mode system), which is **complete** (M2.5-4,
 > PR #69, 2026-07-08), so this phase is unblocked.

@@ -100,7 +100,8 @@ D59 still blocks publication.
 - An unsupported [MCP tool output schema](../../docs/reference/shared-core/mcp-integration.md#tool-discovery)
   can stop all servers in the same startup group, even if the tool is outside
   the allowlist. Remove the unsupported output constraint on the server or
-  disable the named server before retrying.
+  disable the named server before retrying. Duplicate tool names on one
+  server also stop discovery. Give each tool a unique name across all pages.
 - If a directory listing or glob read exhausts its matching budget, narrow
   the directory or pattern. A session output range that starts on a valid
   line and ends past the output now returns through the last line.
@@ -121,6 +122,13 @@ D59 still blocks publication.
   SubQ Savant 1.4 without a published output maximum or a paid tool test.
   Failed and refused inline runs now show as errors. Activity marks
   unverified costs, and the authoring guide lists the accepted input types.
+- Chat recognizes a separate request to run a new workflow even when a
+  reviewer is named Will. A run instruction inside a quoted example
+  stays in the draft.
+- Inline workflows count media charges once and flag uncertain totals.
+  Budget approvals resume the node that requested the allowance.
+- MCP rejects calls until discovery succeeds. A late reply from an earlier
+  listing no longer invalidates a successful refresh.
 
 - Standalone chat keeps the selected project connection. Model changes
   preserve reviewer limits and clear the previous recipient's message window.

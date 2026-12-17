@@ -30,7 +30,14 @@ Complete all five journeys by keyboard in colour and monochrome. See the [design
 
 ## Scope and position
 
-MVP-12 follows [MVP-7](mvp-7.md), the [MVP-9 handover](mvp-9/handover-2026-12-15.md) and its [follow-ups](mvp-9/implementation-log.md). MVP-10 release work stays last. Use the [PR #108 merge](mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16) as the integrated worker, reviewer and signed setup baseline. Record any subsequent changes on `development` when collecting evidence. [Unit 0](mvp-12/verification.md#unit-0--capture-before-changing-behaviour) can start while production checks continue. Reconfirm all affected routes against the integrated revision before editing them. This plan does not declare any profile qualified, alter a current grant, close an older evidence obligation or release a product.
+MVP-12 follows [MVP-7](mvp-7.md) and the [MVP-9 handover](mvp-9/handover-2026-12-15.md).
+Start [unit 0](mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
+from the [PR #109 merge](../deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17).
+It includes the [PR #108 worker, reviewer and signed setup changes](mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
+and the subsequent workflow and MCP fixes. Record later changes on `development`
+and reconfirm affected routes before editing them. Web production checks continue
+in parallel. MVP-10 owns the release. Existing grants, evidence requirements
+and profile qualification remain unchanged.
 
 - **In scope** are the two chat hosts, Home, interactive run and consent flows, human shell output, accessibility, the model and access journeys, plus bounded changes in the engine and storage needed to explain or recover a turn, find and rename saved chats, generate optional titles, select live models for specialists and workflow nodes, coordinate adaptive foreground work, continue with retained agents and report usage. Include opt-in local recording across the CLI stack, configurable folders and write intervals, private log management and reviewed support reports. Maintain existing scripting and network boundaries.
 - **Outside this increment** are a desktop or extension implementation, a shared UI package, full translation, general custom themes, durable worker execution, autonomous replay, broader child tool grants, arbitrary model routes, irreversible history erasure, new search recipients without qualification and the paused Wave 3 compatibility launch. The [register](mvp-12/findings.md) names the destination for each remaining item.

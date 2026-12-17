@@ -6,6 +6,13 @@ The planning checks below establish a starting point. No proposed feature has pa
 
 ## Unit 0 · Capture before changing behaviour
 
+Use the [PR #109 merge](../../deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
+as the comparison point. Recheck an approved SubQ workflow route, the
+distinction between a run request and an example inside a draft, inline
+charges on failure, budget resume and calls during MCP discovery. Keep
+the original incident cases as regression inputs. Record which ones still
+reproduce before attributing a failure to missing MVP-12 functionality.
+
 1. **Name the build.** Record the development revision, actual workspace changes, installed CLI identity, Node and pnpm versions, OS, architecture, emulator, renderer, colour support, font settings, profile, dimensions and input device. Record which MVP-7 and MVP-9 paths are available and which require controlled services. Repeat at handover. Reproduce against the latest integrated revision before calling a finding current.
 2. **Inventory the paths.** Join the command registry and host placements to the [surface matrix](../../../../apps/cli/src/render/tui/surface-matrix/product-surfaces.ts). Enumerate non-command states from [unit 1e](visual-system.md), including automatic first run and the first question. Give each exception a reason and a test. Count registered, covered, intentionally unavailable, unclassified and stale rows by host. Require zero unclassified and stale rows at close.
 3. **Prepare disposable data.** Use a new home and project per case. Include a second project, a keyless account, a fake environment key, an in-memory provider and local controlled MCP and Web fixtures. Isolate the stores. Seed an unresolved instruction decision, an expired grant, a parked text gate and a completed run. Include an unreadable store and a second process changing a decision. Use deliberately synthetic data throughout.
@@ -102,8 +109,8 @@ example on 2026-12-17 spans 75 cells at its widest.
 The Activity example fits 63. These measurements check the drawings only.
 Keep the mounted, assistive and real terminal checks below.
 
-Recheck the exact integrated MVP-9 revision and the running build before
-changing expectations. Compare the [MVP-9 worker and reviewer evidence](../mvp-9/implementation-log.md)
+Recheck the [integrated baseline](#unit-0--capture-before-changing-behaviour)
+and the running build before changing expectations. Compare the [MVP-9 worker and reviewer evidence](../mvp-9/implementation-log.md)
 and the [Web results](../mvp-7/results.md) to the selected paths. Keep
 later concurrent edits out of earlier counts. No new feature, independent
 security sitting, live provider, usability or release qualification is

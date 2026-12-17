@@ -40,7 +40,7 @@ A run executes in one of **three execution modes** behind the one `LLMProvider` 
 engine is identical across all three. See [ADR-0012](docs/decisions/0012-managed-inference-dual-mode.md) to [ADR-0015](docs/decisions/0015-managed-mode-data-handling-and-compliance.md)
 and [docs/architecture/managed-inference.md](docs/architecture/managed-inference.md).
 
-**Status (2026-12-16): the CLI MVP comes first.** Phase 1 (engine and LLM) is complete; Phase 2
+**Status (2026-12-17): the CLI MVP comes first.** Phase 1 (engine and LLM) is complete; Phase 2
 (CLI) is feature-complete and `relavium@0.1.1` is the published version; Phase 2.5 (CLI Consolidation) is
 complete (M2.5-4, PR #69, 2026-07-08); Phase 2.6.5 (Core reliability) is complete with approved deferrals
 (49/51, PR #92, 2026-10-11). Phase 2.5.5 (Hardening and Remediation): Waves 0–2 are merged (Wave 2: PR #94),
@@ -123,8 +123,14 @@ for unattended research.
 (`6d7f4c291`). The [merge checkpoint](docs/roadmap/phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16)
 records the packaged catalog, signed setup, worker and Auto reviewer changes,
 the site deployment and the [open installer finding](docs/roadmap/deferred-tasks.md#website-installer-lifecycle-scripts).
-[MVP-12](docs/roadmap/phases/mvp-12.md) comes next under D106, with Web
-production checks in parallel and the MVP-10 release afterward.
+
+[PR #109](https://github.com/HodeTech/Relavium/pull/109) merged the pre-MVP-12
+fixes into `main` on 2026-12-17 (`24d861616`). Read the
+[merge checkpoint](docs/roadmap/deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
+before changing workflow execution, MCP discovery or URL masking.
+[MVP-12](docs/roadmap/phases/mvp-12.md) starts with the
+[unit 0 baseline](docs/roadmap/phases/mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
+under D106, with Web production checks in parallel and MVP-10 afterward.
 On 2026-12-05 the first **2.6.N / 2.6.O delegation increment** landed: independent, read-only child
 `AgentSession`s (`invoke_agent` for a catalog agent, `delegate_task` for a structured ephemeral
 specialist), the standardized [delegation I/O contract](docs/reference/contracts/delegation-io.md),

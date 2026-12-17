@@ -1,15 +1,15 @@
 # Deferred tasks — planned work
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-17
 
-After [MVP-9](phases/mvp-9/implementation-log.md#pr-108-merge-checkpoint-2026-12-16),
-the [roadmap](current.md#next-work--the-cli-mvp) puts MVP-12 next, with Web
-qualification in parallel and MVP-10 owning the release. The [B and C batches](deferred-tasks-history.md#before-mvp-12--b-and-c)
-closed on `development` before MVP-12.
+[PR #109](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
+put all 16 [B and C fixes](deferred-tasks-history.md#before-mvp-12--b-and-c)
+on `main`. The [roadmap](current.md#next-work--the-cli-mvp) puts MVP-12 next,
+with Web qualification in parallel and MVP-10 owning the release.
 
 ## How to read the register
 
-| State | Where to record it | Entries on 2026-12-16 |
+| State | Where to record it | Entries on 2026-12-17 |
 |---|---|---:|
 | `[ ]` Planned | This file. Keep phase work and release checks distinct. | 22 |
 | `[~]` Parked | [Unscheduled work and later phases](deferred-tasks-parked.md). Keep any trigger, severity and owner with the finding. | 638 |
@@ -22,6 +22,10 @@ the layout at the time of the review.
 
 ## Watch list
 
+- Confirm that the [intended CI requirements](../../.github/workflows/ci.yml)
+  apply to `main`. On 2026-12-17 GitHub reported no branch protection or
+  matching branch rules. The [PR #109 checkpoint](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
+  links to the separate final-head and merge checks.
 - Before v0.2.0, track [terminal checks](#terminal-qualification) and [upgrade notes](#release-notes).
   [D59 and the proposed release ADR](../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md)
   still govern publication.
