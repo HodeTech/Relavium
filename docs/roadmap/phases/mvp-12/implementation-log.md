@@ -161,3 +161,11 @@ On `233382c6a` all 28 tasks and seven builds passed (24 and six cached). The CLI
 On `47d02a402..50d8c5841` the fresh separate defensive sitting was clean by inspection. The full review traced Enter through the workflow exit guard after a discard review. Reproduced unintended chat startup in all four cases in [the exit guard tests](../../../../apps/cli/src/render/tui/home-exit-guard.test.ts). One route had an attached file when the guard opened. The other finished reading the file while the guard was open. Both reported and legacy repeats after choosing to stay sent the retained file to a new chat. Have the workflow guard own Enter through dismissal while recording each physical key once. The tests now assert no startup, no cancellation and the same draft and attachment. Updated the Home exit summary and the order of Escape on the work page. All 112 focused checks passed.
 
 On `072c4f9cb` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,622 tests with 84 skipped.
+
+### Restored work and a reduced frame
+
+The independent checks of `47d02a402..a57c6635a` found another route to each restored prompt. Reproduced nine failures. Two started a chat with a late file after Enter on the workflow guard at 79×23, choosing Stay and returning to 80×24. Three started a chat from the draft on return from a saved session. Two lost a draft containing `/resume` when the operator opened a row. Two sent a file restored after a failed session replacement.
+
+Route Enter to the workflow guard before the frame-size check. It has no affirmative effect. Start repeat suppression when ownership of unsent work returns to a prompt, including a failed first build and a recovered paused group. Clear the typed resume command only on command dispatch. Extended the existing startup and queue checks. The focused run passed all 319 tests.
+
+On `c4306514b` all 28 tasks and seven builds passed (24 and six cached). The CLI passed 34,627 tests with 84 skipped.
