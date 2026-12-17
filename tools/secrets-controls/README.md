@@ -4,9 +4,14 @@
 Step 4 first-run input matrix, Step 5 snapshot/export, Step 7 provider-header and PR #95 B2 redaction controls on physical source
 copies. `--mechanism <declared-id>`
 supports diagnosis only; selected runs retain `complete: false`. The current manifest
-declares **139 independent controls and 554 required named assertion witnesses**.
+declares **141 independent controls and 556 required named assertion witnesses**.
 These counts describe the workload; a declaration is not evidence that its removal
 passed. Actual fixed/removal/restored results belong to the coordinator's summary.
+
+The two ADR-0237 URL controls separately remove nested-scheme detection
+and refusal of an ambiguous effect identity. Each executes the complete
+45-case URL suite. The run-service control forces eager construction
+while preserving the workflow resolver purpose.
 
 Four MVP-3 controls additionally remove the repository `auto` exclusion, the
 captured-turn final dispatch admission, immediate confirmed-default narrowing,
@@ -211,7 +216,7 @@ check, split scheme labels, split API-header labels and raw `?`/`#` password rec
 independently. Four LLM controls remove the before-masking LF/TAB probe, its original
 left-boundary check, split API-header recognition and raw-password recognition.
 Every core projection phase executes the complete 234-case bounding file (the journal-identity
-control's phases the complete 129-case registry file); every new LLM phase executes the complete 224-case scrubber file. Independent ordinary tooling tests pin
+control's phases the complete 153-case registry file); every new LLM phase executes the complete 224-case scrubber file. Independent ordinary tooling tests pin
 these inventories, the 278-case overlap cohort, 180-case CLI diagnostic cohort and
 18-case command-export cohort. Actual collection still has to match in every phase.
 
