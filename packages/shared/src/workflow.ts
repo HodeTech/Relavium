@@ -527,13 +527,12 @@ const workflowInputSchema = (mode: 'authored' | 'snapshot') =>
         // Never execute an authored regex on an authored value, even after a syntax issue.
         // A snapshot keeps the original fields for identity but never applies its default.
         const conflict = mode === 'authored' ? inputDefaultConflict(input) : undefined;
-        const reason =
-          conflict ??
-          violatesInputContract(input.default, input.type, {
-            ...input.validation,
-            pattern: undefined,
-          });
-        if (reason !== undefined) {
+        const violation = violatesInputContract(input.default, input.type, {
+          ...input.validation,
+          pattern: undefined,
+        });
+        for (const reason of [conflict, violation]) {
+          if (reason === undefined) continue;
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: `the declared default violates this input's own contract: ${reason}`,

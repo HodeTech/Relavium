@@ -799,6 +799,17 @@ describe('WorkflowInputSchema — the ADR-0083 tightenings', () => {
     }
   });
 
+  it('reports the authored conflict and still checks the other default constraints', () => {
+    const result = input({ default: 'toolong', validation: { pattern: '(a+)+', max_length: 3 } });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toEqual([
+        expect.stringContaining('supply the value'),
+        expect.stringContaining('longer than max_length'),
+      ]);
+    }
+  });
+
   it('rejects a declared default that violates its own contract', () => {
     // The ADR and the spec both claimed this and the first implementation did not do it. A review measured
     // a `number` defaulting to `'not a number'` and a `string` default outside its own `enum`, both
