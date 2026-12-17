@@ -202,11 +202,64 @@ it.skipIf(process.platform === 'win32')(
       for (const createDirs of [false, true]) {
         await expect(write('read-only/new/report.md', createDirs)).rejects.toMatchObject({
           recoverable: false,
+          retryable: false,
+          runErrorCode: 'tool_denied',
         });
       }
       expect(confirm).not.toHaveBeenCalled();
     } finally {
       await chmod(dir, 0o700);
     }
+  },
+);
+
+it('does not suggest a correction through an existing alias beneath a protected parent', async () => {
+  const { write, confirm } = fixture();
+  const sub = join(project, '.env.local', 'sub');
+  await mkdir(sub, { recursive: true });
+  await symlink(sub, join(project, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
+  for (const path of ['alias/new/report.md', 'alias/report.md']) {
+    for (const createDirs of [false, true]) {
+      await expect(write(path, createDirs)).rejects.toMatchObject({
+        recoverable: false,
+        runErrorCode: 'tool_denied',
+      });
+    }
+  }
+  expect(confirm).not.toHaveBeenCalled();
+  await expect(stat(join(sub, 'new'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(stat(join(sub, 'report.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it.each(['new/' + 'r'.repeat(256), 'new/' + 'r'.repeat(256) + '/report.md'])(
+  'refuses an impossible component before offering or creating parents for %s',
+  async (path) => {
+    const { write, confirm } = fixture();
+    for (const createDirs of [false, true])
+      await expect(write(path, createDirs)).rejects.toMatchObject({ recoverable: false });
+    expect(confirm).not.toHaveBeenCalled();
+    await expect(stat(join(project, 'new'))).rejects.toMatchObject({ code: 'ENOENT' });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'checks the complete resolved target before suggesting creation',
+  async () => {
+    const { write, confirm } = fixture();
+    const limit = process.platform === 'darwin' ? 1024 : 4096;
+    const long = join(project, 'p'.repeat(150));
+    await mkdir(long);
+    await symlink(long, join(project, 'short'), 'dir');
+    const parts = ['new'];
+    while (Buffer.byteLength(join(long, ...parts)) + 201 < limit) parts.push('d'.repeat(100));
+    const path = ['short', ...parts, 'f'.repeat(200)].join('/');
+    expect(Buffer.byteLength(join(project, path))).toBeLessThan(limit);
+    for (const createDirs of [false, true])
+      await expect(write(path, createDirs)).rejects.toMatchObject({
+        recoverable: false,
+        retryable: false,
+      });
+    expect(confirm).not.toHaveBeenCalled();
+    await expect(stat(join(long, 'new'))).rejects.toMatchObject({ code: 'ENOENT' });
   },
 );

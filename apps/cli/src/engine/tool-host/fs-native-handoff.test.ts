@@ -127,7 +127,11 @@ it('joins new-parent native preparation before the final missing-target proof', 
     await writeFile(join(root, 'parent/file'), 'winner');
     return {};
   });
-  await expect(prepared.execute()).rejects.toMatchObject({ reason: 'stale_file' });
+  await expect(prepared.execute()).rejects.toMatchObject({
+    runErrorCode: 'effect_needs_attention',
+    retryable: false,
+    recoverable: false,
+  });
   expect(f.adapter.stageNewMetadata).not.toHaveBeenCalled();
   expect(await readFile(join(root, 'parent/file'), 'utf8')).toBe('winner');
   await prepared.release();

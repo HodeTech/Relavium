@@ -1495,7 +1495,16 @@ async function admitWriteTarget(
       : { existing: parent, canonical: parentReal, count: 0, missing: [] };
   const intendedParent = predicted.canonical;
   const intendedTarget = join(intendedParent, basename(lexical));
+  function admitResolvedParents(path: string): void {
+    if (tool !== 'write_file') return;
+    const views =
+      config.pathPolicy === undefined ? [path] : fsPolicyFloorPaths(config.pathPolicy, path);
+    // Resolving an alias can expose a protected component above even the
+    // deepest existing directory. A refusal based on resolution stays fatal.
+    if (views.some(protectedWriteParent)) throw new FsScopeDeniedError(PROTECTED_PATH_REFUSAL);
+  }
   function admitTarget(targetPath: string): void {
+    admitResolvedParents(targetPath);
     nativeFloor.assertPath(targetPath);
     assertInScope(inScope, intendedParent);
     assertFsPolicyPath(config.pathPolicy, lexical, targetPath);
@@ -1510,6 +1519,7 @@ async function admitWriteTarget(
     });
     if (canonicalTarget !== undefined) {
       nativeFloor.assertPath(canonicalTarget);
+      admitResolvedParents(canonicalTarget);
       assertNotProtectedPath(canonicalTarget, config.pathPolicy);
       assertNotSensitiveReadPath(canonicalTarget, config.pathPolicy);
       stage.assertIdentity(await stat(canonicalTarget, { bigint: true }));
@@ -2304,7 +2314,26 @@ async function prepareWrite(
     )
       throw new FsCapabilityError('The target directory is unavailable.');
     // This is only an early refusal. The native operation rechecks at use.
-    await access(deepest, constants.W_OK | constants.X_OK);
+    // Only check proposed names. Existing paths have already been resolved
+    // by the host. Reject impossible leaves before creating any parent.
+    // POSIX pathname limits include the final NUL. Check the canonical
+    // destination too, as resolving a short alias can lengthen the path.
+    const pathLimit = process.platform === 'darwin' ? 1024 : 4096;
+    if (
+      process.platform !== 'win32' &&
+      [lexical, intendedTarget].some((value) => Buffer.byteLength(value, 'utf8') >= pathLimit)
+    )
+      throw new HostDeniedError('The target path is too long.');
+    for (const component of [...predicted.missing, intendedTarget]) {
+      const name = basename(component);
+      const length = process.platform === 'linux' ? Buffer.byteLength(name, 'utf8') : name.length;
+      if (length > 255) throw new HostDeniedError('The target name is too long.');
+    }
+    try {
+      await access(deepest, constants.W_OK | constants.X_OK);
+    } catch {
+      throw new HostDeniedError('The target directory is unavailable.');
+    }
   }
   const proposedText = request.kind === 'write' ? request.content : request.newString;
   if (Buffer.byteLength(proposedText, 'utf8') > maxBytes)
@@ -2782,6 +2811,8 @@ async function prepareWrite(
           capture.leaveUnsettled();
         else await capture.voidBeforeEffect().catch(() => undefined);
       }
+      // A folder is a published effect, even without an undo capture.
+      if (createdParent) throw nativeWriteAttentionFailure(error);
       throw error;
     }
   };
