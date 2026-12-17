@@ -33,6 +33,8 @@ export interface PopupHostBinding<Kind extends string> {
   readonly gate: () => PopupRefusal | undefined;
   /** Reset the host's cards' acknowledgement and dwell origin: a popup became the top of the stack. */
   readonly onRevoke: () => void;
+  /** Runs in the publication that closes the popup, before the next key. */
+  readonly onReturn?: () => void;
   readonly watchSheets: PopupSheetSources<Kind>;
 }
 
@@ -60,12 +62,19 @@ export function bindPopupHost<Kind extends string>(binding: PopupHostBinding<Kin
   popups.bindVisibility(acknowledgement.visible);
   popups.bindOpenGate(binding.gate);
   const stopRevoking = revokeCardCustodyOnPopup(popups, binding.onRevoke);
+  let open = popups.getSnapshot().open;
+  const stopFollowing = popups.subscribe(() => {
+    const wasOpen = open;
+    open = popups.getSnapshot().open;
+    if (wasOpen && !open) binding.onReturn?.();
+  });
   const stopWatching = watchSheetArrivals(popups, binding.watchSheets);
   let bound = true;
   return () => {
     if (!bound) return;
     bound = false;
     stopWatching();
+    stopFollowing();
     stopRevoking();
     popups.bindOpenGate(undefined);
     popups.bindVisibility(undefined);

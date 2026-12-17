@@ -2163,7 +2163,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const closing = useRef(false);
   const acceptsInput = (): boolean =>
     !closing.current && props.inputEnabled?.() !== false && holdsCustody(liveOverlays());
-  const [discard] = useState(() => createDiscardReview({ history: props.store.keyHistory }));
+  const [discard] = useState(() => {
+    const review = createDiscardReview({ history: props.store.keyHistory });
+    // A remount after a model change can start with a carried, paused group.
+    if (props.store.getSnapshot().queue.items.length) review.restored();
+    return review;
+  });
   const discardPrompt = useSyncExternalStore(discard.subscribe, discard.getSnapshot);
   useEffect(() => () => discard.keep(), [discard]);
   const storeRef = useRef(props.store);
@@ -2417,6 +2422,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           interruptArmed: interruptRef.current.armedAt !== undefined,
         }),
       // A popup that opens over a card (a race) resets the card's acknowledgement and dwell origin, synchronously.
+      onReturn: () => {
+        if (
+          editorRef.current.text ||
+          attachmentsRef.current.length ||
+          storeRef.current.getSnapshot().queue.items.length
+        )
+          discard.restored();
+      },
       onRevoke: () => {
         props.store.invalidateToolReview();
         nativeAcknowledgement?.invalidate();
@@ -3618,6 +3631,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         // check + the idempotent resetHistoryNav (a real edit ends history navigation) live INSIDE the updater.
         applyEditor((current) => {
           const next = applyEditorAction(current, action);
+          if (next.text === '' && current.text) submitGenRef.current += 1;
           if (next !== current) historyRef.current = resetHistoryNav(historyRef.current);
           return next;
         });

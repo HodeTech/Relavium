@@ -10,6 +10,10 @@ describe('reduceHomeKey (2.5.B Home-mode keystrokes)', () => {
     expect(reduceHomeKey('c', KEY({ ctrl: true }))).toEqual({ kind: 'none' });
   });
 
+  it.each(['repeat', 'release'] as const)('ignores reported Return %s on a prompt', (eventType) => {
+    expect(reduceHomeKey('', { return: true, eventType })).toEqual({ kind: 'none' });
+  });
+
   it('Return submits the buffer (the caller reads the latest committed value)', () => {
     expect(reduceHomeKey('', KEY({ return: true }))).toEqual({ kind: 'submit' });
   });

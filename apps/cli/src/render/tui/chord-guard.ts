@@ -34,9 +34,7 @@ export type ChordAnswer = 'allow' | 'deny';
  * "report event types", which Ink 7 parses: `ESC[121;5:2u` is a held `Ctrl+Y`'s repeat, `ESC[121;5:3u` its release), which event it was.
  * The CLI never enables that mode, but a terminal another program left in it sends the repeat and the release as keys of their own.
  */
-export interface ChordKey extends ChatKey {
-  readonly eventType?: 'press' | 'repeat' | 'release' | undefined;
-}
+export type ChordKey = ChatKey;
 
 /**
  * Which chord this key is, whatever its event (a press, a held key's repeat, its release), or `undefined` for every key that is not one.

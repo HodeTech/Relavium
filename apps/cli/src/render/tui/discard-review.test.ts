@@ -246,7 +246,7 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
       m.unmount();
     }
   });
-  it.each(['keep', 'history', 'search'])(
+  it.each(['keep', 'history', 'search', 'kill', 'backspace', 'partial'])(
     'binds a selected file to the stopped draft on %s',
     async (choice) => {
       const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
@@ -282,6 +282,11 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
       try {
         await m.settle();
         await m.typeLine('work');
+        const edited = choice === 'kill' || choice === 'backspace' || choice === 'partial';
+        if (edited) {
+          m.key(choice === 'backspace' ? ' ' : 'first ');
+          await m.settle();
+        }
         m.key('@');
         await m.settle();
         m.key('\r');
@@ -299,15 +304,21 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
           m.key('\r');
         }
         await m.settle();
-        if (choice !== 'keep') {
+        if (edited) {
+          m.key(choice === 'kill' ? '\x15' : '\x7f');
+          await m.settle();
+          m.key('second ');
+          await m.settle();
+          expect(m.text()).toContain('second');
+        } else if (choice !== 'keep') {
           expect(m.text()).toContain('work');
           m.key('\x01');
           await m.settle();
         }
         finish();
         await m.settle();
-        expect(m.text().includes('@notes')).toBe(choice === 'keep');
-        expect(m.text().includes('Esc review draft')).toBe(choice === 'keep');
+        expect(m.text().includes('@notes')).toBe(choice === 'keep' || choice === 'partial');
+        if (!edited) expect(m.text().includes('Esc review draft')).toBe(choice === 'keep');
       } finally {
         stop();
         finish();

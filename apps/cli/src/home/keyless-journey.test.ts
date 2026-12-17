@@ -581,9 +581,9 @@ describe('the keyless journey', () => {
       expect(p.controller.getSnapshot().keyless).toBe(true);
       expect(j.built).toEqual([]);
 
-      // 4. Enter again; this time store a key (no generation). The key step says what happens to the key before it is
+      // 4. A fresh press reopens setup. This time store a key (no generation). The key step says what happens to the key before it is
       // pasted, `Esc` there is a step back, and the Done step names the provider and the model and the next step, closed by `Enter`.
-      p.controller.handleKey('', { return: true });
+      p.controller.handleKey('', { return: true, eventType: 'press' });
       await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
       await choose(p, 'anthropic');
       await settled(() => expect(ui(p).getSnapshot().kind).toBe('password'));
@@ -618,8 +618,15 @@ describe('the keyless journey', () => {
       expect(j.built, 'a key is not a send').toEqual([]);
       expect(generate).not.toHaveBeenCalled();
 
-      // 6. The last Enter starts the chat with that message (the fake build refuses, so the failure shows whole and the message is back).
+      // A repeat from Done must not start a chat with the newly connected provider.
+      p.controller.handleKey('', { return: true, eventType: 'repeat' });
       p.controller.handleKey('', { return: true });
+      expect(p.controller.getSnapshot().mode).toBe('home');
+      expect(p.controller.getSnapshot().input.text).toBe('hello');
+      expect(j.built).toEqual([]);
+
+      // 6. A fresh Enter starts the chat (the fake build refuses and the message comes back).
+      p.controller.handleKey('', { return: true, eventType: 'press' });
       await settled(() => expect(j.built).toHaveLength(1));
       expect(j.built[0]?.model).toBe(KNOWN_PROVIDERS.anthropic.starterModel);
       expect(j.built[0]?.provider).toBe('anthropic');

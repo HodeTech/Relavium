@@ -20,6 +20,17 @@ import {
 /** A bare key (no modifiers/specials set) — overlay only what a case exercises. */
 const KEY: ChatKey = {};
 
+it.each(['repeat', 'release'] as const)(
+  'reported Return %s cannot submit or enqueue a draft',
+  (eventType) => {
+    for (const running of [false, true]) {
+      expect(reduceChatKey('', { return: true, eventType }, 'unsent', running)).toEqual({
+        kind: 'none',
+      });
+    }
+  },
+);
+
 describe('reduceChatKey', () => {
   it('Ctrl+C is not a key action: the interrupt keymap decides it before this reducer runs (ADR-0115), and it is never typing', () => {
     expect(reduceChatKey('c', { ctrl: true }, 'hi', false)).toEqual({ kind: 'none' });

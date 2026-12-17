@@ -309,6 +309,13 @@ describe.each(HOSTS)('/models in the %s host', (host) => {
         expect(setup.exits).toHaveLength(0);
         expect(m.text()).toContain('Esc review draft');
         expect(m.text()).toContain('Draft kept');
+        const before = [...m.submitted];
+        for (const enter of ['\x1b[13;1:2u', KEYS.enter]) {
+          m.key(enter);
+          await m.settle();
+          expect(m.submitted).toEqual(before);
+          expect(m.text()).toContain('Esc review draft');
+        }
       } finally {
         m.unmount();
       }

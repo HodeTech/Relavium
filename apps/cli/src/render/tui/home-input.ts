@@ -1,4 +1,4 @@
-import { reduceEditorMotion, type EditorEditAction } from './chat-input.js';
+import { type ChatKey, reduceEditorMotion, type EditorEditAction } from './chat-input.js';
 
 /**
  * The Home-mode key reducer for the bare-invocation Home (2.5.B / ADR-0054) — the read-only-strip counterpart of
@@ -12,6 +12,7 @@ import { reduceEditorMotion, type EditorEditAction } from './chat-input.js';
 /** The subset of ink's `Key` the Home cares about — the editor keys {@link reduceEditorMotion} reads plus the
  *  Home's own Ctrl-C/Return (kept minimal + structurally testable; assignable to `ChatKey`). */
 export interface HomeKey {
+  readonly eventType?: ChatKey['eventType'];
   readonly ctrl?: boolean;
   readonly meta?: boolean;
   readonly super?: boolean;
@@ -38,7 +39,16 @@ export type HomeKeyAction =
 export function reduceHomeKey(char: string, key: HomeKey): HomeKeyAction {
   const edit = reduceEditorMotion(char, key);
   if (edit !== undefined) return edit;
-  if (key.return === true && !key.shift && !key.ctrl && !key.meta && !key.super && !key.hyper)
+  if (
+    key.return === true &&
+    key.eventType !== 'repeat' &&
+    key.eventType !== 'release' &&
+    !key.shift &&
+    !key.ctrl &&
+    !key.meta &&
+    !key.super &&
+    !key.hyper
+  )
     return { kind: 'submit' };
   return { kind: 'none' };
 }

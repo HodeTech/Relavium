@@ -272,6 +272,22 @@ describe('a chosen file is queued exactly as in a chat', () => {
     expect(r.sources.at(-1)).toBeUndefined();
   });
 
+  it('drops a delayed file if the draft is erased before the next one', async () => {
+    const r = rig({ manualReads: true });
+    r.type('first ');
+    await openPicker(r);
+    r.c.handleKey('', DOWN);
+    r.c.handleKey('', ENTER);
+    expect(r.pending).toHaveLength(1);
+    r.c.handleKey('u', { ctrl: true });
+    expect(r.c.getSnapshot().input.text).toBe('');
+    r.type('second ');
+    r.pending[0]?.resolve({ content: CONTENT, sizeBytes: CONTENT.length });
+    await settle();
+    expect(r.c.getSnapshot().input.text).toBe('second ');
+    expect(r.c.getSnapshot().attachments).toHaveLength(0);
+  });
+
   it('withholds a picked filename inserted inside a word after an asynchronous read', async () => {
     const r = rig({ manualReads: true });
     r.type('Daily preference ');

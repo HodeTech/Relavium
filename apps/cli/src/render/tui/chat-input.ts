@@ -9,6 +9,7 @@ import { exitKey, legend } from './legend.js';
 
 /** The minimal `ink` `Key` fields the reducer reads (a structural subset, so a test needs no ink import). */
 export interface ChatKey {
+  readonly eventType?: 'press' | 'repeat' | 'release' | undefined;
   readonly ctrl?: boolean;
   readonly meta?: boolean;
   readonly super?: boolean;
@@ -234,6 +235,8 @@ export function reduceChatKey(
   if (edit !== undefined) return edit;
   if (
     key.return === true &&
+    key.eventType !== 'repeat' &&
+    key.eventType !== 'release' &&
     key.shift !== true &&
     key.meta !== true &&
     key.ctrl !== true &&

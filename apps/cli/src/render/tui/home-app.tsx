@@ -737,6 +737,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         homePopupRefusal(controller.getSnapshot(), propsRef.current.nativePrompt?.getSnapshot()),
       // A popup that opens over a card (only a race can do it) resets the card's acknowledgement and dwell origin: the card is measured again
       // on a new frame before anything on it counts. Synchronous, in the popup host's own publication.
+      onReturn: controller.promptRestored,
       onRevoke: () => {
         homeFrame.invalidate();
         cardFrame.invalidate();

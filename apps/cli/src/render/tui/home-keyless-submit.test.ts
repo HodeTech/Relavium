@@ -145,7 +145,7 @@ describe('Enter on a typed message while keyless', () => {
     expect(f.lines).toEqual([]);
   });
 
-  it('keeps the draft when a key WAS stored too (a message is not sent to a model nobody looked at), and the next Enter sends it', async () => {
+  it('keeps the draft when a key WAS stored too (a message is not sent to a model nobody looked at), and a fresh Enter sends it', async () => {
     const f = fixture();
     type(f.c, 'hello');
     f.c.handleKey('', ENTER);
@@ -154,6 +154,9 @@ describe('Enter on a typed message while keyless', () => {
     expect(f.c.getSnapshot().input.text, 'the draft is still there after the key').toBe('hello');
     expect(f.startChat, 'the key did not send it').not.toHaveBeenCalled();
     f.c.handleKey('', ENTER);
+    await flush();
+    expect(f.startChat, 'the held setup key must not send').not.toHaveBeenCalled();
+    f.c.handleKey('', { ...ENTER, eventType: 'press' });
     await flush();
     expect(f.startChat).toHaveBeenCalledTimes(1);
     expect(f.lines, 'the chat started with that message').toEqual(['hello']);

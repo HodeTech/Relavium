@@ -1158,6 +1158,7 @@ export interface HomeController {
    * answer, with one timer at the instant it opens. A display value beside the controller's state, never a field of it.
    */
   readonly discard: DiscardReview;
+  readonly promptRestored: () => void;
   readonly exitGuardLock: LockDisplay;
   /**
    * The host's word that a frame of the Home's pages holding `state` was measured and flushed (the same evidence {@link bindHomeFrame} reads):
@@ -1731,6 +1732,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       )
     )
       invalidateNoteInput();
+    // A returned prompt can expose a draft, a file, or a paused group.
+    // Protect all handbacks, whether a transition completed or was refused.
+    if (
+      before.session !== state.session ||
+      before.mode !== state.mode ||
+      (before.nativeActionBusy && !state.nativeActionBusy) ||
+      (before.swapHint !== undefined && state.swapHint === undefined) ||
+      (before.screen !== undefined && state.screen === undefined)
+    )
+      promptRestored();
     if ('snapshot' in patch || 'parkedRuns' in patch) followRows(patch);
     if (before.screen !== undefined && state.screen === undefined) restoreRowFocus(patch);
     // A screen or a card that opens or closes ends the swallowed `Enter` (see `focusJustDropped`): the first key after the landing comes
@@ -2256,6 +2267,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // Keep recovered data local to the previous identity. No draft or bytes
   // go into history, the snapshot used by the Home view or another chat.
   const recovered = new Map<string, UnsentWork>();
+  function promptRestored(): void {
+    if (
+      state.input.text ||
+      state.attachments.length ||
+      state.session?.store.getSnapshot().queue.items.length
+    )
+      discard.restored();
+  }
   const pendingWork = (): UnsentWork => ({
     owner: state.session ?? chordHistory,
     editor: state.input,
@@ -2598,7 +2617,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     cancelFired = false;
     if (exiting) return;
     // The draft a conversation resumed from the Home kept is the returned Home's prompt again (SE74); any other chat leaves it empty.
-    if (keptDraft) discard.restored();
     const input = keptDraft?.editor ?? emptyEditor();
     const attachments = keptDraft?.attachments ?? [];
     keptDraft = undefined;
@@ -3776,7 +3794,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     const pending = recovered.get(result.sessionId);
     if (pending) {
-      discard.restored();
       recovered.delete(result.sessionId);
       const paused = pending.queue;
       if (paused) result.store.updateQueue(() => paused);
@@ -4328,7 +4345,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // The message comes back to the prompt and the failure is shown WHOLE, in the notice area that wraps and pages: the one-row line it
         // used to be cut the remedy off at 80 columns (observed). A draft that looks like a key never gets here: it was refused above.
         const restorable = state.input.text === '';
-        if (restorable) discard.restored();
         set({
           notice: `Couldn’t start the chat: ${failureLine(err)}`,
           ...(restorable ? { input: editorFromText(draft), attachments: taken } : {}),
@@ -5630,6 +5646,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               )
             : applyEditorAction(state.input, action);
         if (next === state.input) return; // a no-op edit must not reset the history draft or re-render
+        if (next.text === '' && state.input.text) submitEpoch += 1;
         history = resetHistoryNav(history); // a real text edit ends history navigation
         set({ input: next });
         return;
@@ -5927,6 +5944,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               )
             : applyEditorAction(state.input, action);
         if (next === state.input) return;
+        if (next.text === '' && state.input.text) submitEpoch += 1;
         set({ input: next, notice: undefined });
         return;
       }
@@ -6283,6 +6301,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       homeFrameVisible = visible;
     },
     discard,
+    promptRestored,
     exitGuardLock,
     homeFrameShown(shown) {
       // The arrival of a slide is on screen: what waited for it is applied now (MVP-11 unit 7).

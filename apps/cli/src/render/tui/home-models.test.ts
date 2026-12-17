@@ -508,6 +508,10 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         c.discard.shown(frame, () => true);
         now += 3000;
         c.handleKey('y', { ctrl: true });
+        if (!resume) {
+          now += 3000;
+          c.handleKey('', { ...ENTER, eventType: 'press' });
+        }
         if (event === 'clear cancelled') c.handleKey('', { escape: true });
       }
       await flush();
@@ -526,11 +530,10 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         typeLine('/resume');
         await vi.waitFor(() => expect(c.getSnapshot().session).toBe(restored.session));
       }
-      if (resume) {
-        c.handleKey('', { ...ENTER, eventType: 'repeat' });
-        c.handleKey('', ENTER);
-        expect(restored.lines).toHaveLength(0);
-      }
+      c.handleKey('', { ...ENTER, eventType: 'repeat' });
+      c.handleKey('', ENTER);
+      await flush();
+      expect(restored.lines).toHaveLength(0);
       expect(c.getSnapshot().input).toBe(draft);
       expect(c.getSnapshot().attachments).toHaveLength(1);
       expect(c.getSnapshot().submitBusy).toBe(false);
@@ -770,6 +773,9 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
       }
       const expected = action === 'finish' ? replacement : restored.session;
       expect(c.getSnapshot().session).toBe(expected);
+      c.handleKey('', { ...ENTER, eventType: 'repeat' });
+      c.handleKey('', ENTER);
+      await flush();
       expect(expected.store.getSnapshot().queue).toMatchObject({ items, paused: true });
       if (dispose) {
         const closed = vi.fn();
