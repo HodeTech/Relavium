@@ -1,3 +1,4 @@
+export * from './adaptive-workflow.js';
 export {
   AuthoringError,
   buildAuthored,
