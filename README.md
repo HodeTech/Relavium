@@ -140,6 +140,14 @@ pnpm turbo run build --filter=relavium
 node apps/cli/dist/index.js
 ```
 
+On a first launch of the development build, choose
+[Try a sample workflow](docs/reference/cli/home.md#try-a-sample-workflow).
+Review the inputs and press `Ctrl+Y` when **Run sample** is ready. Look for
+`Hello, Ada!` and `6`. This uses the same example as the file above, without
+a key or a saved run. Press `Esc` on the setup list to explore Home.
+Use `/providers` to connect later, or `/resume` then Tab to find conversations
+in other folders.
+
 The [CLI](apps/cli/) runs chat sessions and workflows through one
 [TypeScript engine](packages/core/). It uses [shared schemas](packages/shared/),
 [model adapters](packages/llm/), [MCP connections](packages/mcp/),

@@ -251,7 +251,7 @@ offers different scopes on the Home and in a chat.
 
 [`/settings`](settings.md) opens the section list on Home and between
 turns in either interactive chat. Type one section ID to open it directly,
-as in `/settings delegation`. Only Home accepts `/settings install` and
+as in `/settings delegation`. Use `/settings web` to inspect Web access. Only Home accepts `/settings install` and
 `/settings maintenance`. The **Permissions** and **MCP servers** shortcuts
 open [`/permissions`](command-permissions.md) and [`/mcp`](mcp-management.md)
 when available.
@@ -864,7 +864,8 @@ the invocation stops before anything spawns.
 
 Approval is recorded per machine in `~/.relavium/mcp-consent.ndjson`. It covers the exact declaration — a
 changed executable, argument, environment value or working directory is a different program and is asked about
-again.
+again. Review or withdraw saved program approvals in [MCP management](mcp-management.md).
+Withdrawal affects future starts. It cannot undo a call already made.
 
 **Asking requires all four of**: a TTY stdout, a TTY stdin, no `--json`, and no CI environment. Missing any of
 them — a pipeline, a piped stdin, a machine-readable stream — the invocation **refuses with exit `2`** rather
@@ -892,8 +893,10 @@ prompt instead.
 ### `relavium permissions`
 
 On a terminal the bare command opens the [Home permissions popup](home.md#permissions-on-the-bare-home-mvp-4-step-7-2026-11-21-a-popup-since-mvp-11-unit-8-2026-11-27).
-Inspect the repository command allowlist, press `w` for [Web access](chat-session.md#global-http-allowance)
-or `m` for [MCP permissions](mcp-management.md). To manage session approvals, use `/permissions` inside that chat.
+Select a section to inspect project rules, [Web access](chat-session.md#global-http-allowance)
+or [MCP permissions](mcp-management.md). Opening another control or the masked Search prompt
+keeps the command open. Return to the overview and close it to finish. Use `/permissions`
+inside a live chat to manage that chat’s approvals.
 
 | Invocation | Behaviour | Exit |
 |---|---|---|

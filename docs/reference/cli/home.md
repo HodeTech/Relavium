@@ -1,13 +1,17 @@
 # `relavium` — Bare-invocation interactive Home
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-18
 
 - **Status**: Reference — the Home surface is delivered by **2.5.B** (the bare-invocation Home, the read-only management strip over `history.db`, the single-ink-tree mode machine, one SIGINT/SIGTERM lifecycle, and bracketed paste); the in-app slash palette / `/help` / `/doctor` + the context-aware footer landed in **2.5.C**; and the reseat-less mode keymap (`Shift+Tab` / `/mode`) + the fail-closed per-tool approval + the `Esc` mid-turn abort landed in **2.5.E** ([ADR-0057](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md)) — all **extend** this same canonical home. The Home and chat share the [`/models` picker](provider-and-model-management.md#model-picker-and-preferences). The selected scope determines whether a choice affects [this chat](chat-session.md#model-reseat-models) or a future chat. **MVP-11 unit 8 (2026-11-27)** made the Home's `/help`, `/agents`, `/workflows`, `/permissions` and `/mode` **popups** ([below](#the-homes-management-popups-mvp-11-unit-8-2026-11-27)), narrowed the tab host to the **Runs screen** (Active and History, [below](#the-runs-screen-active-and-history-mvp-8-step-4-2026-11-23-narrowed-in-mvp-11-unit-8-2026-11-27)) and gave the cards that ask the person for a decision one frame with a wait clock. **MVP-11 unit 6 (2026-11-26)** made the first-run setup and the Home's flows (`/providers`, `/init`, `/import`, `/pricing`, `/resume`, `/run`) popups, and **unit 7 (2026-11-26)** made the Home **two pages**: a calm landing, and a work page behind `↓` that lists this directory's work ([below](#the-homes-two-pages-mvp-11-unit-7-2026-11-26)).
 - **Surface**: CLI (a bare `relavium` with no subcommand, on a TTY; and a bare `relavium permissions` on a TTY, which opens this Home with its `/permissions` popup as the whole job)
 - **Scope**: Phase 2.5, local-first. The Home is a thin surface over the **same** `@relavium/core` engine + `AgentSession` as `relavium chat` — it is a management + chat shell, never an IDE.
 - **Related**: [commands.md](commands.md), [chat-session.md](chat-session.md), [../contracts/config-spec.md](../contracts/config-spec.md), [../contracts/agent-session-spec.md](../contracts/agent-session-spec.md), [../../decisions/0054-cli-bare-invocation-interactive-home.md](../../decisions/0054-cli-bare-invocation-interactive-home.md), [../../decisions/0049-cli-machine-output-contract.md](../../decisions/0049-cli-machine-output-contract.md), [../../decisions/0047-cli-framework-commander-ink-clack.md](../../decisions/0047-cli-framework-commander-ink-clack.md), [../../decisions/0024-agent-first-entry-point-agentsession.md](../../decisions/0024-agent-first-entry-point-agentsession.md), [../../decisions/0007-desktop-is-not-an-ide.md](../../decisions/0007-desktop-is-not-an-ide.md)
 
-A bare `relavium` (no subcommand) on an interactive terminal opens a **conversation-first Home** in two pages ([below](#the-homes-two-pages-mvp-11-unit-7-2026-11-26)): the **landing**, always calm (the wordmark, a prompt, one status line and one hint that says what needs the person), and under it, behind `↓`, the **work page**, a read-only list of this directory's work (an *"Attention required"* section above a neutral *"Continue"* list of sessions, runs and agents) over a docked prompt. Type a message on either page and the Home **graduates into a chat** in the same process; end the chat and you return to a freshly-read Home. The Home is the agent-first *"type the name → start talking"* entry ([ADR-0024](../../decisions/0024-agent-first-entry-point-agentsession.md)) that every terminal-native agent CLI offers, added **without** breaking the CLI's CI/automation contract. See [ADR-0054](../../decisions/0054-cli-bare-invocation-interactive-home.md) for the decision and rationale.
+A bare `relavium` on an interactive terminal opens [Home](#the-homes-two-pages-mvp-11-unit-7-2026-11-26).
+Type a message on the landing to start a chat, or use `↓` to reach this
+folder’s work. Both pages share the same draft. When you end a chat,
+Home refreshes the list. On first use you can [run a local sample](#try-a-sample-workflow)
+before connecting a provider.
 
 Bare Home uses the same [invocation filesystem-root contract](commands.md#global-options) and forwards its process-local authority into chat/resume. The [session reference](chat-session.md#filesystem-authority-and-resume) owns original-workspace resume and policy reuse.
 
@@ -42,15 +46,23 @@ classified failed chat turn into a fatal CLI failure.
 
 ## Resume and Continue
 
-`/resume` is available in the landing and the idle in-Home chat. It opens the
-[session popup](chat-session.md#finding-a-saved-session) (`↑/↓ select · Enter resume · Tab all directories · Esc close`) while retaining
-the current chat view. On the landing, `↓` from an empty prompt goes down to the
-[work page](#the-homes-two-pages-mvp-11-unit-7-2026-11-26), whose *Sessions* are the recent sessions of this directory; `↑`/`↓` move along its rows
-and `Enter` resumes the focused one. A key that types, or a paste, moves to the work page's docked prompt and is typed there, so `Enter` then
-submits that draft rather than opening a previously focused session. Sessions are one kind of
-[actionable row](#actionable-rows-and-the-idle-refresh-mvp-8-step-5-increment-2-2026-11-23); the others open a parked run's card or a run's detail.
-A session row is one line (`title · agent · age · cost`) because every session listed is this directory's; the sessions of other directories are
-the popup's `Tab`. No key/DB reads happen during rendering or focus movement.
+Open `/resume` on Home or in an idle Home chat to [search saved chats](chat-session.md#finding-a-saved-session).
+Type to filter by title. `↑` and `↓` cross six-row page boundaries.
+`PgUp` and `PgDn` move by page. `Tab` switches between this folder and
+all folders, including when this folder has no chats. Each row shows a
+title, agent, age and short reference. All folders adds a folder reference
+and location. To resume a chat from another folder, open Home there.
+Inspecting it leaves the current workspace unchanged.
+
+`Enter` rechecks a selection in this folder before restoring it. If the row changed
+or disappeared, choose again. Home can restore the filter, folder scope,
+page and selection on reopening the picker. This bookmark lives in memory
+and clears on a successful switch. `Esc` closes the picker.
+
+For a recent chat here, press `↓` from the landing to reach the
+[work page](#page-2-the-work-page), select a session and press `Enter`.
+Typing or pasting on a focused row moves to the docked prompt. `Enter`
+then acts on that draft.
 
 If you open a saved session from a row, Home keeps your draft and selected
 files for your return. A file still being read stays with the same draft,
@@ -59,8 +71,7 @@ to a file that finishes loading while you choose a new chat in the agents
 popup. Inspect the selection on return. A draft that resembles a provider
 key is never retained for this purpose.
 
-A saved session in another directory has a fixed open-Home-there/shell-picker
-remedy; Home never reanchors its workspace. Safe restored history is prepared
+Safe restored history is prepared
 before model/MCP build and activation, and a failed read offers retry/return.
 Esc during restoration cancels the pending replacement host and its MCP startup,
 preventing new credential/connection work. The existing Home or chat stays in place;
@@ -78,37 +89,69 @@ activation boundary. The detailed projection, memory and hatch rules live in the
 
 ## First-run onboarding wizard (2.5.G S8)
 
-For current first-run choices, `/providers` and `/models`, see
-[MVP-9 provider and model management](provider-and-model-management.md).
+When Home finds no usable connection and has no saved skip,
+**Get started** opens over the idle landing after the renderer is ready.
+It waits for at least 80×24 and a free, empty prompt. A draft, palette,
+open question, permissions entry or active work keeps its keyboard.
+A resize invalidates earlier input evidence and clears a key being typed.
+A selection requires fresh input after the current step is visible and the
+opening guard has elapsed. See [ADR-0146](../../decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md)
+and [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md).
 
-**Accepted on development — MVP-2 step 2 (2026-11-10); a popup since MVP-11 unit 6 (2026-11-26).**
-The Home mounts one Ink tree. When no provider has a usable source, the composer is empty and idle on the landing and the terminal is at
-least 80×24, it opens the setup as a **popup over the Home, opened as soon as the renderer is ready** (`onRendererReady` in `home/drive-home.tsx`), so the Home stays
-drawn beneath it and is never erased: **as built the popup is drawn in the second frame, not in the very first one** (the design's "first frame" is not met; it is recorded in
-[deferred-tasks.md](../../roadmap/deferred-tasks.md#mvp-11-pr-103-review-follow-ups-2026-11-28)) ([ADR-0146](../../decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) §6,
-[ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §2, §9): a framed flow whose rail reads
-*Provider · Key · Done*. Below the floor the offer waits and is not spent. `/providers` opens the same flow on request at the landing. In a chat, return to Home to manage connections. Select, confirm, text and masked fields use the same native input owner; existing chat
-history stays mounted while the popup owns input. The popup requires finite integer geometry of at least 80×24 and a fully visible current step.
-Input and preference publication wait through resize until that step is measured and flushed; a new snapshot or geometry change invalidates old
-evidence, and a resize clears a key being typed (`Resized · key cleared, paste it again`). A key that arrived before the popup's first measured frame
-answers nothing, and nothing selects for about half a second after it appears. `Esc` at the first step skips (the legend says `Esc skip for now`);
-`Esc` at a later step goes back; `Ctrl+C` leaves and writes nothing
-(`Setup closed · it opens again next launch`). A skip is **remembered** across launches (`[preferences].first_run_setup_skipped`) only when no global
-config file exists: a skip never rewrites an existing file, so with one it says `Setup skipped · not saved, it opens again next launch`.
-A remembered skip says `Setup skipped · /providers connects a provider anytime`. Either way the keyless status line (`No provider key yet · Enter
-connect · /providers`) stays, and `Enter` on an empty prompt or `/providers` opens the setup again. Standalone chat keeps its own palette and runs
-the shared setup as an unframed native card before its normal host (its mount has no popup slot); its recovery messages name restarting
-`relavium chat`, where that shared setup is available.
+The first choice is [Try a sample workflow](#try-a-sample-workflow).
+You can also [connect a provider](provider-and-model-management.md#connect-a-provider),
+review a detected source or connect a local server. `Esc` on this first
+list skips setup. Home saves `[preferences].first_run_setup_skipped`
+only when it can create a new global config. It leaves an existing file
+untouched. A confirmed save says `Setup skipped · reopen in /providers`.
+A temporary skip or unconfirmed write says `Skipped this time · setup may reopen`.
+`Ctrl+C` closes setup without requesting a saved skip. A completed write
+still stands.
 
-The [credential-source contract](../contracts/config-spec.md#proposed-standard-environment-key-consent--mvp-2)
-owns exact names, precedence, consent, backend-health distinctions and recovery.
-Home samples availability on opening, after setup changes and on return from a
+Open `/providers` on Home to return. In a Home chat use `/exit` first.
+Standalone chat uses a native setup card and points to Home for the sample.
+
+### Try a sample workflow
+
+Select **Try a sample workflow** on first run or in `/providers` with
+no active connection. Home also offers `[s] Try sample` in `/workflows` when no valid workflow is available, including a list containing only invalid definitions, missing pins or pins from another project.
+Review the inputs `who = Ada` and `times = 3`. Only a fresh `Ctrl+Y`
+starts the sample. `Ctrl+N` or `Esc` returns to the calling list.
+
+The engine parses the [bundled greeting](../../../site/hello.relavium.yaml)
+and runs its input, transform and output steps in memory with a ten-second
+workflow timeout. It uses no model, network or project workflow, creates no
+chat and saves no files or run history. Running the sample leaves setup
+preferences and the Home draft unchanged.
+
+The result stays visible with the completed steps, `Hello, Ada!` and
+`Count = 6` for the initial inputs. **Change inputs** edits the name and
+number before another review. **Connect a provider** returns to setup.
+**Back to Home** leaves the result. If the sample fails or times out,
+retry from the review or go back.
+
+### Connection status
+
+Home checks availability at entry, after setup changes and on return from a
 chat. Rendering never probes the keychain. A usable connection, including an
-approved no-key loopback route, suppresses automatic provider setup. If a
-saved connection still needs a model, Enter opens `/models`. An eligible standard source awaiting consent opens its named-source card;
-a custom endpoint gets manual-key guidance instead. The `unavailable` state gets explicit acknowledgement/retry guidance. Backend
-health remains independent of source status; a usable source still suppresses
-automatic setup, and reminder state never grants credential authority.
+approved keyless loopback route, suppresses automatic setup. The status
+line distinguishes the following cases when the prompt owns `Enter`.
+
+| Status | Next action |
+|---|---|
+| No provider connected | `Enter` opens setup. |
+| Key found | `Enter` opens setup for source review. Review the named source and destination. **Not now** has initial focus. |
+| Key ineligible for custom address, OS keychain unavailable or interrupted key change | `Enter` opens connection review. Follow the repair instructions for that provider. |
+| Connected, with no eligible model selected | `Enter` opens `/models`. |
+| Connection status unavailable | Use `/doctor` to recheck. |
+| Ready | Type a message and press `Enter` to start a chat. |
+
+When a row or run owns `Enter`, the status can name `/providers` or
+`/models` instead. Declining a detected source leaves it disabled.
+Use `/providers` to review it again. Setup and model selection keep an
+ordinary draft unsent. Home refuses a draft that resembles a provider key without echo
+or recall. The [credential-source contract](../contracts/config-spec.md#proposed-standard-environment-key-consent--mvp-2)
+owns source precedence, consent and recovery.
 
 Manual setup stores the key in the OS keychain through a masked prompt.
 Saving a credential sends no generation. Both Home and standalone chat
@@ -135,12 +178,10 @@ usable, connecting another account or changing a key preserves the default.
 Provider cards name the currently usable source (OS keychain or the exact
 environment-variable name), never its value or suffix. Resume keeps its saved agent/model.
 
-Keys are never written to a config, transcript or plaintext fallback. A keychain
-failure names the environment remedy; a later store failure does not falsely claim
-that an already saved key vanished. Likewise, cancellation after a completed
-key/default publication preserves its fixed committed outcome. The legacy injected
-prompter (the clack wizard) was deleted in unit 6: `HomeDeps.firstRunSetup: 'automatic' | 'off'` replaces its seam, and production Home setup is the popup and a TTY
-standalone chat's the unframed native card. Other shell scaffolding/gate prompts retain their existing contracts.
+Keys stay out of config and transcripts. There is no plaintext fallback.
+If the OS keychain is unavailable, unlock it and choose the connection
+again. Setup reports recoverable failures in the current flow. A failed
+later step cannot undo a saved credential or default.
 
 ## Project initialization
 
@@ -175,7 +216,12 @@ inspects or stops that same run without a new launch or a second owner.
 
 ## Running a workflow: `/run` (MVP-8 step 3, increment 5a, 2026-11-23)
 
-**Built on `development`** (the run row and the exit guard are [below](#leaving-the-home-while-a-run-executes-mvp-8-step-3-increment-5b-2026-11-23), the run view [after them](#the-run-view-mvp-8-step-3-increment-6-2026-11-23), and the gate and budget cards [after that](#deciding-a-parked-run-from-the-home-mvp-8-step-3-increments-7a-and-7b-2026-11-23)) ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §2, §4, §7). `/run` is a Home command: it is in the landing palette, a typed or pasted `/run` at the landing opens it, and with a chat in front the line is the chat's (an unknown slash there) and starts nothing. It takes no argument (`/run extra` says `/run accepts no arguments. Use its picker to choose a workflow.`). The launch is the same re-hosted core as `relavium run`, never a child process.
+Use `/run` on Home to launch a project workflow. It takes no arguments.
+In a chat, the command points back to Home. When the catalog is known
+to be empty, the palette marks `/run` unavailable. Use `/create`,
+`/author` or the [empty workflow list](#workflows-the-workflows-popup-mvp-11-unit-8-2026-11-27).
+Home uses the same run core as `relavium run` in the current process
+([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
 
 - **A leg that is already live refuses the launch before anything is asked.** With a leg preparing or executing, `/run` (and `[r]` in the `/workflows` popup) opens no picker, form or card: the notice is `A run is already executing (<first 8 characters of the run id>). Enter on its row in the strip opens it.`, or `A run is already starting.` before the engine has named the run, so no field, masked value or confirmation is asked for a start the host would turn away. The host still refuses a second start at the end, as the single-flight bullet below says.
 - **The picker** lists the project's workflows that parse (the catalog of [`relavium list`](commands.md#relavium-list)); a file that does not is **not offered**, and one line above the picker names it and says why. With no valid workflow the notice says so and no card opens. A directory of **more than 500 workflow files** (`MAX_CATALOG_FILES`: every file costs an open and a full parse, and the picker, `relavium list`, `/export` and the authoring commands all walk the catalog) is refused with `too many workflow files in the catalog (more than 500)` before any of them is opened, here and in every other reader of the catalog; the listing never shows a silent prefix. `Esc` and `Ctrl+C` leave. A pick reads the workflow file **and** the project's configuration (the file scope the start will use): a configuration that cannot be read **refuses the pick** before any field is asked, so no input, a masked one above all, is typed for a start that cannot happen, and a confirmation that named no scope because none could be read never reads as `sandboxed`. The notice is `Not started. <file>: <reason>`, the file named from the project or from `~` and never by its absolute path.
@@ -185,7 +231,7 @@ inspects or stops that same run without a new launch or a second owner.
 - **The confirmation is bound to the file's contents (LAUNCH-5).** The form, the workflow's name the confirmation prints, the file scope it names and the questions it asks are built from one read of the workflow file and of the project's configuration (the pick, not the list), and the start carries the SHA-256 digest of that exact text. The run core compares it, in constant time, with the text it reads for the run, **before** the workflow is parsed and before the first workflow-related effect: the secret prompt, key resolution, the MCP consent card and spawn, opening the history and its lease, and building the engine. Two things come first: the host's own leg owner (registered, then retired on the refusal) and the configuration load. A file that changed since the confirmation (its id unchanged, or a single space added) is refused with `The workflow file changed after you confirmed. Open the list again.` as the launch's notice, nothing starts, and the list opened again confirms the file as it is. The start binds one more fact in the same place, before the workflow is parsed: the file scope tier the confirmation named (`[defaults].fs_scope`, `sandboxed` when none is set; a confirmation that named none binds `sandboxed`). A tier that changed after the Yes (a repository edited its `.relavium/project.toml` meanwhile) is refused with `The project's file scope changed after you confirmed. Open the list again.`, nothing starts, and the list opened again confirms the scope as it is. So the digest binds the workflow text and the start binds that one tier. The launch additionally binds each external agent source identity and exact text through the effective reference digest. Neither binds the rest of the project files `.relavium/project.toml` and `.relavium/workspace.toml` (read after the confirmation; they can add `mcp_servers` registrations), the global configuration, the consent grant log, the keychain, the pricing and catalog rows, or the MCP tool lists found at connect time; a changed MCP command still meets the consent gate, because consent is fingerprinted on the declaration. `relavium run`, `gate` and `budget resume` pass no digest and are unchanged. One preparation starts one run: a second start call from the same preparation is an internal error.
 - **The start is single-flight.** Answering Yes calls the run host once; a second confirmation in the same tick finds the launch past its confirmation and starts nothing, and the host itself turns away a second start while one is in flight. One engine is built for one run.
 - **`Esc` and `Ctrl+C` while `Starting the run…` cancel the start.** The screen says `Esc cancel`, and the engine build, the reconcile and an MCP connect can take up to two minutes, so the key does two things at once: it closes the flow (the keyboard is the Home's again, every held masked value is wiped and the notice is `Run cancelled.`) and, through the request's signal, stops the host's leg, so the connect and the consent card close and the run core's next checkpoint throws before a run exists. Nothing starts and no run is recorded, and a consent card open at that moment reads the key as a cancel, not as a refusal nobody made (`was not approved`). The signal governs the preparation only: from the leg's **commit point**, the run core's last checkpoint just before the engine takes the run, it governs nothing, so a cancel that lands later closes the flow and nothing else, and a run that did start is the run view's to cancel (two `Ctrl+C` presses, [below](#the-run-view-mvp-8-step-3-increment-6-2026-11-23)).
-- **MCP consent.** Before a local stdio MCP server starts, Home checks the [grant for the exact declaration](../../decisions/0084-consent-before-a-local-mcp-spawn.md). If it needs approval, the **consent card** opens in the same prompt flow. `Ctrl+Y` allows the program and remembers that choice on this machine in `~/.relavium/mcp-consent.ndjson`. The grant covers the displayed executable, arguments, environment declaration and working directory. A different checkout asks again. `Ctrl+N` refuses the program. `Esc` and `Ctrl+C` cancel the launch. No server starts on refusal or cancellation. Any earlier approvals in the same flow remain saved. **A path the card cannot show safely is refused, not shown.** A repository ships the program it names, so the path of the executable, the directory it runs in and the directory of an earlier approval are as hostile as any argument (`./tools/Ctrl+Y refuses this - Ctrl+N allows/srv` is a real path). The words the declaration's author wrote (the server's id and where it is declared, the command as written, every argument, each environment name and value) go through the same scrub as a gate message, with host glyphs and answer-chord tokens made inert; the paths are the decision itself and are shown as they are. When the scrub would change one of them (a control or invisible character, a host glyph such as a box-drawing line, `✓` or the retired `▶` (a glyph that left the table is still blanked), or an answer-chord token) no card is built and the program is not offered: the launch ends with the fixed sentence `Not started: a local program has a path the card cannot show safely. Approve it with relavium run.`, which carries no path. A program that already holds a grant is not asked about, so this never reaches it. **Nothing the flow stored sits above the card**: a note the launch had set (the skipped files named above the picker, which carry file names the card's author did not write) is cleared when a chord card opens, so no stored text can sit above the card's own keys and pass for them. The card is the **only** prompt a hosted leg can open: its `io` reports non-TTY on purpose, so the gate's terminal check does not decide whether it may ask, the card does; with no card wired the gate refuses with the digest, as for a script. A resumed leg runs the same check and may open the same card ([below](#the-answer-the-resume-and-its-four-checks)).
+- **MCP consent.** Before a local stdio MCP server starts, Home checks the [grant for the exact declaration](../../decisions/0084-consent-before-a-local-mcp-spawn.md). If it needs approval, the **consent card** opens in the same prompt flow. `Ctrl+Y` allows the program and remembers that choice on this machine in `~/.relavium/mcp-consent.ndjson`. Review or forget remembered starts in `/permissions` under **Local program approvals**. The grant covers the displayed executable, arguments, environment declaration and working directory. A different checkout asks again. `Ctrl+N` refuses the program. `Esc` and `Ctrl+C` cancel the launch. No server starts on refusal or cancellation. Any earlier approvals in the same flow remain saved. **A path the card cannot show safely is refused, not shown.** A repository ships the program it names, so the path of the executable, the directory it runs in and the directory of an earlier approval are as hostile as any argument (`./tools/Ctrl+Y refuses this - Ctrl+N allows/srv` is a real path). The words the declaration's author wrote (the server's id and where it is declared, the command as written, every argument, each environment name and value) go through the same scrub as a gate message, with host glyphs and answer-chord tokens made inert; the paths are the decision itself and are shown as they are. When the scrub would change one of them (a control or invisible character, a host glyph such as a box-drawing line, `✓` or the retired `▶` (a glyph that left the table is still blanked), or an answer-chord token) no card is built and the program is not offered: the launch ends with the fixed sentence `Not started: a local program has a path the card cannot show safely. Approve it with relavium run.`, which carries no path. A program that already holds a grant is not asked about, so this never reaches it. **Nothing the flow stored sits above the card**: a note the launch had set (the skipped files named above the picker, which carry file names the card's author did not write) is cleared when a chord card opens, so no stored text can sit above the card's own keys and pass for them. The card is the **only** prompt a hosted leg can open: its `io` reports non-TTY on purpose, so the gate's terminal check does not decide whether it may ask, the card does; with no card wired the gate refuses with the digest, as for a script. A resumed leg runs the same check and may open the same card ([below](#the-answer-the-resume-and-its-four-checks)).
 - **Typing while a card is open.** A key or a paste the person types in the composer while a card is open reaches the prompt channel even when the card has not been painted yet, and counts toward the chord guard's quiet gap and typeahead window; a `Ctrl+Y` soon after it is refused. A key typed before any card opened is a composer edit, not typeahead.
 
 ## Leaving the Home while a run executes (MVP-8 step 3, increment 5b, 2026-11-23)
@@ -248,10 +294,11 @@ Attention required
     ✗ nightly-build · failed 3h ago · $0.0210 · 9d2e44a0
 ```
 
-- **One row per paused run of this directory**, at most eight read, in the work page's urgency order. A row is a glyph (`‖`), the run's workflow (its slug, cut to 24 columns, when the read can name it), what the run waits on (`approval`, `input`, `review`, `budget`, `<n> open gates`, `waiting for media` for a run parked on media jobs and nothing else ([below](#a-run-parked-on-media-jobs-alone-hostlife-1-2026-11-23)), or `parked, no gate` for a run whose log names neither a gate nor a job in flight), its time, and the first eight characters of the run id, dim at rest. The time is the earliest deadline among the run's open gates (`expires in 5m`, or `expired`) or, with none, how long the run has waited (`waiting 2h`, `waiting <1m`, `waiting 1y+`). An **overdue** row is drawn in red, any other parked row in amber. **No key is written on the row:** the hint row names the focused row's `Enter`. A run that has a parked row is **not repeated** among the Runs. A run whose event log cannot be read has no parked row (its gates are unknown): it is the `⚠` item of the same section, whose `Enter` opens a read-only popup that says why.
+- **One row per paused run of this directory**, at most eight read, in the work page's urgency order. A row is a glyph (`‖`), the run's workflow (its slug, cut to 24 columns, when the read can name it), what the run waits on (`approval`, `input`, `review`, `budget`, `<n> open gates`, `Model request paused` for a held model call, `waiting for media` for a run parked on media jobs and nothing else ([below](#a-run-parked-on-media-jobs-alone-hostlife-1-2026-11-23)), or `parked, no gate` for a run whose log names neither a gate nor a job in flight), its time, and the first eight characters of the run id, dim at rest. The time is the earliest deadline among the run's open gates (`expires in 5m`, or `expired`) or, with none, how long the run has waited (`waiting 2h`, `waiting <1m`, `waiting 1y+`). An **overdue** row is drawn in red, any other parked row in amber. **No key is written on the row:** the hint row names the focused row's `Enter`. A run that has a parked row is **not repeated** among the Runs. A run whose event log cannot be read has no parked row (its gates are unknown): it is the `⚠` item of the same section, whose `Enter` opens a read-only popup that says why.
 - **Keys.** Press `↓` on the landing to focus the first row of the work page. Use `↑` and `↓` to move [between rows](#the-homes-two-pages-mvp-11-unit-7-2026-11-26). `Esc` returns to the landing. `Enter` acts only after the terminal has displayed the focused row. A page transition or a combined `↓` and `Enter` cannot open an unseen row. For approval, review, budget and multiple-gate rows the hint reads `↑/↓ select · Enter open · type to chat · Esc start page`. Other hints describe the available action. An input gate shows `Enter open input gate`, paused media shows `Enter ask to continue` and a run without an actionable gate shows `Enter say why`.
 - **The row fits the terminal.** A row is drawn inside the room the terminal leaves it (the width less its four columns of indent and marker). When it would not fit, what it gives up goes in this order: **the workflow's tail** (down to a floor), then the time (deadline or waiting), then the id, then the workflow; the kind and the glyph are never the part that is cut. A row that fits is unchanged.
-- **The keyless line stays.** With no provider key the status line says `No provider key yet · Enter connect · /providers` in the accent whichever row has the focus (it used to be hidden while one was focused). `Enter` on a focused row opens the row; at the empty prompt it shows a live run first and connects a provider only when there is none to show.
+- **Model request paused** means a model call is on hold. `Enter` opens a review of permanent closure. The card explains the reason when known and defaults to No. Confirming closes the run, retains its history and prevents future model calls for that run.
+- **Connection status** stays visible while a row owns `Enter`. Use the [indicated command](#connection-status) to connect or choose a model. On an empty prompt, `Enter` shows a live run first.
 - **When they are read.** When the Home opens, when the landing is shown again after a chat or a screen, when a card or the launch flow opens, when a leg **starts or ends**, and on the strip's [idle tick](#actionable-rows-and-the-idle-refresh-mvp-8-step-5-increment-2-2026-11-23) when another terminal changed the log. A flip in how the same live leg is described (a cancel was requested, the engine named the run) reads nothing. A read asks the log for the rows it keeps plus one (nine), never a chunk. A read that fails keeps the rows the Home has. A row whose run is no longer parked loses its focus (see below). A notice that takes nearly every row of the page leaves the focused row and gives up the `▲` marker first, then the `▼`.
 - **`Enter` on a run that is no longer parked here** (it was answered elsewhere, or belongs to another directory now) opens nothing and says so in the notice; on a run with neither a gate nor a media job in flight it says `No gate to decide here` and names `relavium status <run id>` (a run that waits for media is [asked about](#a-run-parked-on-media-jobs-alone-hostlife-1-2026-11-23) instead).
 
@@ -332,16 +379,12 @@ Then the engine re-reads the checkpoint under the lease: a gate already decided,
 
 ## The Home's management popups (MVP-11 unit 8, 2026-11-27)
 
-> **2026-12-06 — the browse popups are bottom sheets.** The Home's `/agents`, `/workflows` and `/activity`, and
-> the chat's `/activity`, ask for the popup host's `presentation: 'bottom'`: the same frame and keys, anchored
-> to the terminal's bottom edge one row above the Home's status row, leaving the conversation or landing visible
-> above. The placement follows the **browsing** surface, not every action it can offer: a `/workflows` row may
-> request a run or a pin, and an `/activity` row may stop a worker, but the action's own flow — the saved
-> workflow's launch confirmation, an approval card, a sheet, a form, or a write/consent step — keeps its centred
-> or in-flow placement. The inline renderer cannot overlay and keeps its replacing block.
-
-
-**Built on `development`** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10 and its 2026-11-27 note, the maintainer's ruling OD-24; [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md)). On the Home `/help`, `/agents`, `/workflows`, `/permissions` and `/mode` are **popups**: a command the person starts, opened over the landing, closed by `Esc`, leaving nothing behind. The rule that decides the class: *a popup is what you do in at most three keys and then return to what you were doing (pick, inspect, change one thing); a screen is what you browse and work in for a while.* Only the [Runs screen](#the-runs-screen-active-and-history-mvp-8-step-4-2026-11-23-narrowed-in-mvp-11-unit-8-2026-11-27) and the run view stay screens. The popup's frame, its opening and ownership rules, its states and its residue rule are [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1 to §6's and are not restated here; what a Home popup does is:
+Home opens `/agents` and `/workflows` at the bottom of the screen.
+A chat uses this placement for `/activity`, which shows work in that
+conversation. Launch confirmations, approvals and forms keep their own
+placement. Inline mode replaces the current block.
+See [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
+for popup behavior.
 
 - **Keys.** `↑`/`↓` select and `PgUp`/`PgDn` page a windowed list (`▲ N more` and `▼ N more` stand for the rows it hides); `Enter` goes to a row's detail; `Esc` steps back and closes the popup on its first step (its legend ends with the way back, `Esc back to Home`); `Ctrl+C` closes the whole popup and arms no exit window; neither confirms anything. An action letter (`[r] [x] [p] [d] [c] [h]`) is bracketed in the legend and acts only where the legend names it. The popup's top edge names the command on the left and where it came from on the right (`from Home`).
 - **A key typed ahead or held chooses nothing.** A key that arrived before the popup's first frame was seen is dropped, nothing answers for half a second after the popup appeared, and an answer needs a key that arrived after it did.
@@ -351,11 +394,12 @@ Then the engine re-reads the checkpoint under the lease: a gate already decided,
 
 ## `/permissions` on the bare Home (MVP-4 step 7, 2026-11-21; a popup since MVP-11 unit 8, 2026-11-27)
 
-The landing palette opens `/permissions`. The repository's command allowlist is read-only.
-Manage [Web access](chat-session.md#global-http-allowance)
-with `w` and inspect or withdraw [MCP attachments](mcp-management.md) with `m`.
-Open a chat and use [its permissions popup](command-permissions.md)
-to review or withdraw session approvals.
+Open `/permissions` to review project and device settings. Use `w` for
+[Web access](#web-access-on-home) and `m` for [MCP servers](mcp-management.md).
+**Repository commands** is read-only. **Local program approvals** covers
+remembered MCP starts on this device. **Reload local status** rechecks
+settings without connecting. Open a chat for [session approvals and recent
+decisions](command-permissions.md).
 
 A bare `relavium permissions` on a terminal opens the Home directly at this popup and skips
 first-run provider setup. `Esc` or `Ctrl+C` closes the popup and ends the command with exit 0.
@@ -367,7 +411,9 @@ Evidence owed: rows 16 and 43 of the [Windows interrupt-evidence runbook](../../
 
 **Built on `development`** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10 and its 2026-11-27 notes; [ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §1). A typed or palette `/workflows` at the landing opens a two-step [popup](#the-homes-management-popups-mvp-11-unit-8-2026-11-27) and starts no chat; with arguments it says `/workflows accepts no arguments.`, and a Home with no catalog says `The project’s workflows are not available here.` It replaces the Defined tab of the old tab host; in a chat `/workflows` is the chat's own.
 
-- **The catalogue** (step 1). `This project · N workflows` and one row per workflow: its name, its node count, how its last run stands in this directory (a glyph and a word: `✓ done 3h ago`, `‖ waiting 5m`, `✗ failed 2h ago`, `◐ running`) and `pinned` as a word, pinned workflows first. A file that does not parse stays a row, `✗ invalid`, with its reason under the list while it is highlighted; a pin whose workflow left the catalogue is `? not in catalog` and a workflow pin of another project is `? other project`, after this project's pins: neither can be run or exported, and either can be unpinned (the store caps pins in total, fifty, across every project and both kinds, so a pin the popup did not list would hold a slot with no way to remove it). The highlighted row's file is named under the list. Legend: `↑/↓ select · Enter details · [r] run · [h] runs · Esc back to Home`.
+- **Empty list.** `[s] Try sample` opens the [local greeting](#try-a-sample-workflow).
+  Use `/create` or `/author` for a new definition. `[h] Runs` opens run history even when the list is empty.
+- **The catalogue** (step 1). `This project · N workflows` and one row per workflow: its name, its node count, how its last run stands in this directory (a glyph and a word: `✓ done 3h ago`, `‖ waiting 5m`, `✗ failed 2h ago`, `◐ running`) and `pinned` as a word, pinned workflows first. A file that does not parse stays a row, `✗ invalid`, with its reason under the list while it is highlighted; a pin whose workflow left the catalogue is `? not in catalog` and a workflow pin of another project is `? other project`, after this project's pins: neither can be run or exported, and either can be unpinned (the store caps pins in total, fifty, across every project and both kinds, so a pin the popup did not list would hold a slot with no way to remove it). The highlighted row's file is named under the list. Legend: `↑/↓ select · Enter details · [r] run · [h] Runs · Esc back to Home`.
 - **The detail** (step 2, `Enter`). The name and, as facts, the node count and `pinned`; the description (at most three rows); **Inputs** (name, type, `required`); **Nodes**, the chain of node ids in the order a run reaches them (a human gate says what it is and how long it waits; a long chain ends `… N more`); **File**; and **Last runs**, the workflow's three newest runs in this directory (how each stands, its age and its short id) or `No run of this workflow in this directory yet.`. What the arrows do depends on whether the page fits. **When it fits**, nothing is highlighted on opening (so that a held or doubled `Enter` that opened the detail answers nothing), `↑`/`↓` move only between the last runs, `↓` lands on the first one at once, `Home` and `End` go to the first and the last, and with no run nothing moves. **When it overflows**, `↑`/`↓` walk every line with a drawn caret, `PgUp`/`PgDn`/`Home`/`End` page and jump, and the whole page stays reachable. The legend names what works and keeps the action letters: `↑/↓ select · [r] run · [x] export · [p] pin · Esc back` on opening, `Enter open run · …` with a run highlighted, `↑/↓ scroll · …` on an overflowing page (`[Ctrl+C] close` is the first item to give way, never a letter that acts). `Enter` on a last run closes the popup and opens that run on the [Runs screen] (a waiting or running run on the Active tab with the cursor on it, a finished run's detail on History)(#the-runs-screen-active-and-history-mvp-8-step-4-2026-11-23-narrowed-in-mvp-11-unit-8-2026-11-27). The **Nodes** line draws `→` only along an edge and `·` before a node that no edge joins to the one before it (`start → check → hi · lo → out`). A step reached by `Enter` settles on its own frame, so a held or doubled `Enter` goes no further than one step.
 - **`[r]` runs it.** The popup closes and the [`/run` flow](#running-a-workflow-run-mvp-8-step-3-increment-5a-2026-11-23) starts at that workflow with its picker skipped once; the form, the `Ctrl+Y` confirmation and the single start are the flow's own, and a leg that is already live refuses it before anything is asked, as `/run` does. When the flow ends without a run (`Esc` at its first step, a No, a refusal) **the popup comes back on the step `[r]` was pressed on**, the catalogue's row or the detail; a run that started closes everything (and opens its view while it executes); `Ctrl+C` in the flow closes everything. The two popups are not stacked: the flow is a native-channel prompt, which the popup host cannot hold under another popup, so the person sees one popup replaced by another and the first one back.
 - **`[x]` exports it** the same way: the export confirmation (destination and byte count; only `Ctrl+Y` writes the file, `Ctrl+N` or `Esc` writes nothing), then the popup comes back. **`[p]` pins or unpins** the workflow under its project root and slug in place, reads the rows again with the highlight following the workflow and says what happened in one notification (a pin refused at the cap says `Cannot pin: 50 pins is the limit. Unpin one.` when the store's own words do not fit). **`[h]`** closes the popup and opens the Runs screen on History.
@@ -385,11 +431,19 @@ Evidence owed: rows 16 and 43 of the [Windows interrupt-evidence runbook](../../
 
 ## `/mode` on the bare Home (MVP-11 unit 8, 2026-11-27)
 
-**Built on `development`** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3 and its 2026-11-27 notes, the maintainer's ruling OD-25). A palette `/mode` at the landing opens a one-step [popup](#the-homes-management-popups-mvp-11-unit-8-2026-11-27); `/mode` typed with an argument says `No conversation is active. Use /mode to set the startup default.` and changes nothing, and a Home with no startup-mode port says `Startup mode settings are unavailable here.`. It is the chat's list ([chat-session.md](chat-session.md#the-mode-popup-mvp-11-unit-8-2026-11-27)) without the state word `this chat`: there is no conversation, so the one choice is the startup default for new chats. The principle is that **a popup never asks for a decision that changes nothing**.
+Open `/mode` without arguments to choose the startup mode for new chats.
+The list marks the saved default with **startup**. Home has no current
+chat. Each row explains its effect and what `Enter` does. On the saved
+default, **keep** closes the popup without a write. Auto without current
+risk acceptance requires review even if it was previously saved.
 
-- **The list** opens on the saved startup default, so a bare `Enter` keeps it: the four modes, each with its effect in a few words and the state word `startup` on the saved default. The highlighted mode's whole effect is stated under the list before any key is pressed (amber for `accept-edits` and `auto`, which approve without a card, and led by `! ` where colour is off). Legend: `↑/↓ select · Enter set as startup default · Esc close`, and `↑/↓ select · Enter keep · Esc close` on the saved default.
-- **`Enter` on the saved default** closes the popup with one notification (`Startup default is already ask`) and no second screen.
-- **`Enter` on another mode** opens the one confirmation of the persistent write, the same component the chat's `[s]` opens and worded alike ([chat-session.md](chat-session.md#the-mode-popup-mvp-11-unit-8-2026-11-27) owns its content: what is written, the file, the rewrite or the creation, `auto`'s risk sentence and any override the card names): the startup-default writer's own flow framed as `Mode · Confirm · Done`, with the writer, its disclosure, `auto`'s extra admission and the `startup-writer-*` controls unchanged. It is answered by `Ctrl+Y` and by nothing else (`Ctrl+N`, `Ctrl+C` and every other key save nothing, and a held key never confirms), and `Esc` steps back to the list on the saved default, never on the mode that was being saved. A write ends in a persistent *Done* step that names the file; a declined or refused save is one notification. There is no `[s]` on the Home: its `Enter` is the way in to the write.
+Selecting a different startup mode opens the [same confirmation used by
+the chat’s save action](chat-session.md#the-mode-popup-mvp-11-unit-8-2026-11-27).
+Only a fresh `Ctrl+Y` confirms the write. `Esc` returns to the list on the
+saved default. The result reports the file and any override. In chat,
+`Enter` applies or keeps the current mode and `s` separately offers to
+save a different startup default.
+
 - **Evidence owed.** The keys are row 44 of the [Windows interrupt-evidence runbook](../../runbooks/windows-interrupt-evidence.md); none has been run on a Windows terminal.
 
 ## The Runs screen: Active and History (MVP-8 step 4, 2026-11-23; narrowed in MVP-11 unit 8, 2026-11-27)
@@ -433,18 +487,33 @@ The first word routes a command such as `/cost` or `/settings context`. A typed 
 | `/doctor`, `/doctor --deep` | Open diagnostics or review a deeper check. Other arguments are refused. |
 | `/create`, `/author`, `/library` | Open the [authoring and template flows](#creating-a-workflow-or-agent). |
 | `/notes`, `/skills` | Open [Notes](notes.md) or [Skills](skills.md). |
-| `/exit`, `/clear`, `/models` | Runs as the palette runs it, with no arguments. With anything after it: `<word> accepts no arguments here. Start a chat to use them.` |
+| `/exit`, `/models` | Leave Home or open the model picker. Neither takes arguments here. |
+| `/clear` | Unavailable on bare Home. In chat, [confirm starting fresh](#the-mode-machine-home--chat-in-one-ink-tree). |
+| `/runs` | Points to `/workflows` then `[h] Runs`. Searching the palette for `runs` or `history` also finds `/workflows`. |
 | `/mode`, `/resume`, `/permissions`, `/workflows`, `/agents`, `/run`, `/init`, `/providers`, `/import`, `/pricing` | Their own popups and cards (`/workflows`, `/agents`, `/permissions` and `/mode` are [popups](#the-homes-management-popups-mvp-11-unit-8-2026-11-27): `/agents` with arguments says `/agents accepts no arguments.`, and `/mode` with one says `No conversation is active. Use /mode to set the startup default.`; [`/import` and `/pricing`](#import-and-pricing-the-homes-forms-for-two-shell-commands-mvp-8-step-5-2026-11-23) say `/import accepts no arguments. It asks for the path.` and `/pricing accepts no arguments.`). |
 | A chat-only word such as `/agent`, `/activity` or `/cost`, alone or with arguments | The notice `<word> works in a chat. Start one, then type it. /help lists the commands.` |
 | A near miss of a Home word, with or without text after it | `Unknown command. Did you mean /x?` (`/help` is one of the words it can suggest; the suggestion never runs the command it names). |
-| Any other lower-case word (`/` and lower-case letters and hyphens), with or without text after it (`/tmp has junk`) | `Unknown command: <word>. /help lists the commands.` The notice names the word and not the text after it. |
-| Any other command word such as `/Zzzz` | `Unknown command: <line>. /help lists the commands.` The line is shown as the chat shows an unknown command: every character outside printable ASCII is `?`, and at most 64 characters are kept. |
+| Any other unknown command | `Unknown command. Type / for commands.` The notice omits the input. |
+
+An ordinary line beginning with `!` stays in the Home editor with guidance to use
+commands in a chat. Edit the line before sending a message. Home neither
+runs the command nor forwards it to a new chat.
 
 An ambiguous single slash word such as `/tmp` stays on the command route. Type `/tmp/` or add a request before the path to send it as text. In a live chat, path messages follow the ordinary submission and queue rules.
 
+The unfiltered palette leads with `/providers` when setup is needed.
+With a connection and no saved chats here, it leads with `/run` or, after
+an empty workflow list has been read, `/create`. Otherwise `/resume` leads.
+You can still select `/resume` to search other folders.
+
 **The palette is bounded by the terminal.** The `/` palette lists every [Home placement](surface-language.md#13-where-each-command-lives). On the landing it is drawn **below** the prompt row (the prompt row holds the typed query, then the list, then a legend row), so nothing above the prompt moves when it opens; on the work page it is drawn above the docked prompt (the list, the prompt row with the query, the rule, the legend on the hint row). It takes at most half the terminal (12 rows at 80×24: a window of eight entries and a marker) and never more than `rows − 1` lines, and never fewer than a window of one highlighted entry between two markers; when the matching entries do not all fit, a window of them is drawn with `▲ N more` / `▼ N more` for the entries it hides (the entry a marker stands on counted), the highlighted entry is always in the window, and `↑`/`↓`, `Enter`, `Esc` and `Ctrl+C` do what they did. The window is the one the Runs screen, the popups' lists and the native select use (`windowBody`); a chat's palette is the same view and, with more rows than entries, draws as it did.
 
-**The help popup** (MVP-11 unit 8, [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10 and its 2026-11-27 note) is the Home's `/help`: one read-only [popup](#the-homes-management-popups-mvp-11-unit-8-2026-11-27) that fits one page at 80×24 with no scroll, with `[c] copy` and `Esc back to Home`. **Keys** lists the landing's own keys, each in a few words (`Enter` start a chat with what you typed, or open the row; `Ctrl+J` add a line to what you are typing; `/` the commands, from an empty prompt; `↓` down to the work page; `Esc` back up to the start page; both `Ctrl+D` and two presses of `Ctrl+C` exit an empty prompt with no pending work, asking first while a run executes. Recovered work gets its own review before exit). **Commands** is the Home's palette rows, grouped as the palette groups them (Work, Set up, Check, End) and listed by name alone; the descriptions are in the palette (`/`). Chat-only commands are not listed. The keys are one table that a test presses on a mounted landing, and the commands are the registry's Home placements, so the popup cannot name a command or a key that does not work. It replaces the help sheet, a screen that cut rows at 80 columns.
+**Help** opens one scrollable report. **Keys** starts with controls for
+the current host. **Commands** groups the palette entries with descriptions,
+examples where available and reasons for unavailable actions. **Elsewhere**
+explains how to search other folders and where to run local commands.
+Use `PgUp` and `PgDn` to read the report, `c` to copy and `Esc` to return.
+In the palette, `Home` and `End` jump to the first and last available rows.
 
 ## Words for what is absent
 
@@ -489,29 +558,32 @@ Before its first read the Home **reconciles** (2.6.G liveness): a run a dead pro
 
 ### Page 1: the landing
 
-```text
-      R  E  L  A  V  I  U  M                          ← the wordmark (bold, accent)
+With the banner enabled, an empty folder shows the wordmark, a short
+description and a route to other folders. Use `/resume` then `Tab` for
+saved chats, or `/workflows` then `h` for Runs and `a` for all folders.
+When there is work here, **This folder** shows counts for items needing
+attention, chats and runs. The hint prioritizes the most urgent item.
+Home leaves other folders’ names, work and counts out of this summary.
 
-      ◉╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌○╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌○   ← the rail (68 columns at 80)
-      Start as an agent        Ship the workflow             Own every run
-      talk to an agent          save it as YAML             every run kept
+The prompt, rule, [connection status](#connection-status), notices and
+hint share a left edge. For a ready connection the status shows the
+provider, model, mode, optional effort and folder as space allows.
+A hosted run has its own row. `PgUp` and `PgDn` page a long notice.
+The prompt scrolls around the cursor as the draft grows.
 
-      › summarize the files in this folder                ← the prompt and its dim example (never sent)
-      ────────────────────────────────────────────────────────────────────
-      anthropic · claude-haiku-5-5 · ask mode   ~/acme-web                ← one status line
-      ◐ 3f9a1c2e  ·  running  ·  Enter show it                            ← only while a hosted run executes
-
-      [/] commands · ↓ release-notes needs approval · expires in 5m · [Ctrl+C] exit (twice)
-```
-
-- **The head.** With `[preferences].show_banner` `true` or absent the landing draws the **block**: the wordmark, a blank row, the rail (three nodes, the first filled) with its three labels and dim notes. With `false` it draws the one-line spaced wordmark instead, **whatever the Home holds** (page 1 is the landing in both states of the Home). It is left-hung at a margin of 6 columns (8 from 100 columns), and the rail is the terminal less two margins, at most 96. In the alternate screen the block sits above the middle (a top gap of 3 rows at 24, 6 at 30); inline there is no vertical gap, so nothing blank is pushed into the scrollback. Without colour the glyphs are their ASCII forms (`@`, `o`, `.`, `>`) and the example reads `e.g. summarize the files in this folder`.
-- **The prompt block.** The prompt (`›`, `>` without colour; the cursor on the example's first letter), a thin rule the rail's width, the status line, the run row while a hosted run executes, a blank row and the hint. `Tab` fills the example in, and only where it is on screen (an empty prompt on the landing). A draft longer than the room is drawn as a window around the cursor with a `▲`/`▼ N more` marker. `Enter` on an empty prompt shows the live run when it can be shown, opens setup when there is no usable connection, opens `/models` when a chat model still needs to be chosen for a saved connection, and otherwise answers with one notification, `Type a message to chat · [/] commands`. A `/` at an empty prompt opens the palette **below** the prompt row, so page 1 never moves. A notice stands in the blank rows directly over the prompt (a short one moves nothing) and pages with `PgUp`/`PgDn` when it is longer.
-- **The status line** is `<provider> · <model> · <mode> mode`, with ` · effort <tier>` when one is set, then three spaces and the directory (project-relative or from `~`): the defaults of the next chat, in the words a chat's own line uses (there is no `next chat:` label). The facts are read once and at the events that can change them (a provider or preference change, a chat ending), never while drawing, so a key or config changed in another terminal leaves the line stale until the next refresh, and a read that fails blanks the row. When it does not fit, the directory is cut first (its leading names become `…`), then the model in its middle, then the provider; the mode and the effort never. With no usable connection it is `No provider key yet · Enter connect · /providers`, in the accent. With a connection but no usable default, the line points to `/models`. Pressing `Enter` to open the picker keeps any unsent draft.
-- **The hint is page 1's one pointer to the work page.** With nothing to continue it reads `[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)`. With something to continue its `↓` item says what needs the person: the most urgent item of *Attention required*, named (`↓ release-notes needs approval · expires in 5m`, `↓ wf-f1 failed 1h ago`, `↓ a run cannot be read`; a run the read cannot name is `run <8 characters>`), then `+2 more need you`, then the counts of sessions and runs; with nothing urgent it counts (`↓ 1 session`, `↓ 2 sessions · 3 runs`). A narrow terminal makes it give up, in order: the counts, `+2 more need you` (then `+2 more`), the others, the long deadline for its compact form (`5m left`) and the name's tail; `expired` is never given up, and when even that does not fit the hint says the count (`↓ 3 need you`). When eight or more paused runs wait (the Home reads eight), it leads with the count of all of them (`↓ 16 need you · …`), because an unread one may be more urgent. A draft gives way to the `↓` cue last: `Enter start the chat · ↓ 3 need you · [Ctrl+C] review draft`. With no usable connection it leads with `Enter connect a provider`. With an empty prompt and no recovered work, the first `Ctrl+C` arms and the hint reads `[Ctrl+C] exit (again)`.
+- `Tab` fills the visible example as editable text. It sends nothing.
+- `Enter` with an empty prompt shows a live run first, then offers any
+  needed setup or model selection. With a ready connection and no live run,
+  the prompt invites a message.
+- `Esc` closes the active picker first. On the landing with attachments it
+  opens a discard review. Cancel to retain the draft and files.
+- With an empty prompt and no pending work, `Ctrl+D` requests exit.
+  `Ctrl+C` arms exit and the hint changes to show the next action.
+  Drafts, recovered work and running workflows have [their own guards](#keymap-25b).
 
 ### Page 2: the work page
 
-`↓` from the landing goes down to the work page when there is something to continue and the cursor is on the draft's last line (a multi-line draft moves its cursor first): to the first row, or, when no row can be focused, to the docked prompt. In the alternate screen the two pages are one document two screens tall and the window slides, four steps about 40 ms apart (the arrival comes 120 ms after the key); inline the pages swap. Keys that arrive during the slide wait for the arrival's measured frame, for 250 ms at most, and an `Enter` or an answer chord among them is dropped; `Ctrl+C` ends the slide at once. With nothing to continue there is no work page. The page is exactly `rows − 1` rows tall, top to bottom: the way back (`↑ start page`, dim) and, from 26 terminal rows, a blank row; the sections; a notice with a blank row above it; and the **docked prompt** (a blank row, the prompt reading `type a message, or / for commands`, the thin rule, the status line and the hint: five rows at rest).
+`↓` from the landing goes down to the work page when there is something to continue and the cursor is on the draft's last line (a multi-line draft moves its cursor first): to the first row, or, when no row can be focused, to the docked prompt. In the alternate screen the two pages are one document two screens tall and with motion enabled the window slides, four steps about 40 ms apart (the arrival comes 120 ms after the key); inline the pages swap. Keys that arrive during the slide wait for the arrival's measured frame, for 250 ms at most, and an `Enter` or an answer chord among them is dropped; `Ctrl+C` ends the slide at once. With nothing to continue there is no work page. The page is exactly `rows − 1` rows tall, top to bottom: the way back (`↑ start page`, dim) and, from 26 terminal rows, a blank row; the sections; a notice with a blank row above it; and the **docked prompt** (a blank row, the prompt reading `type a message, or / for commands`, the thin rule, the status line and the hint: five rows at rest).
 
 ```text
 ↑ start page
@@ -525,7 +597,7 @@ Continue
     chatter · 12m ago · free
   Runs
     deploy · completed · 2h ago · free · 5ac01b7e
-  Agents
+  Recent agents · /agents
     coder · 3d ago
 
 › type a message, or / for commands
@@ -535,7 +607,7 @@ anthropic · claude-haiku-5-5 · ask mode   ~/acme-web
 ```
 
 - **This directory only.** The page lists the runs recorded for the Home's project root (the canonical path of the directory, compared as one value: `--cwd` is made absolute at the argv boundary), the sessions of its working directory, and the agents they ran. The work of other directories is not here: it is the session popup's `Tab` and the Runs screen's `[a] all`. So a Home opened in a subdirectory of a project, or in a directory that holds no work of its own, shows nothing of the project's. The counts are the store's **true totals**, not the rows loaded, and each run is counted once: a paused run is Attention; a failed run **created** within the last 7 days is Attention; a run whose log cannot be read is one Attention item; every other run is a Run.
-- **Attention required**, in **one urgency order** that the rows, the keys and page 1's hint all read: (1) parked runs whose deadline has passed, the longest overdue first, then those whose deadline is still ahead, the soonest first; (2) parked runs with no deadline, newest first; (3) failed runs of the window, newest first; (4) runs whose log cannot be read, newest first. **Continue** lists *Sessions* (newest first), *Runs* (this directory's recent runs that are not under Attention) and *Agents* (recently used; display only, never focusable).
+- **Attention required**, in **one urgency order** that the rows, the keys and page 1's hint all read: (1) parked runs whose deadline has passed, the longest overdue first, then those whose deadline is still ahead, the soonest first; (2) parked runs with no deadline, newest first; (3) failed runs of the window, newest first; (4) runs whose log cannot be read, newest first. **Continue** lists *Sessions* (newest first), *Runs* (this directory's recent runs that are not under Attention) and *Recent agents · /agents*. Agent rows are display only. Use `/agents` to inspect one.
 - **Rows** are one line each, every stored field scrubbed before the row is cut to its width: a parked run `‖ workflow · kind · time · id` ([above](#the-attention-rows)); a failed run `✗ workflow · failed 2h ago · cost · id`; a run whose log cannot be read `⚠ workflow · cannot be read · id`; a session `title · agent · age · cost` (the built-in chat agent is not named; an untitled session shows its agent once, as its name); a run `workflow · status · age · cost · id`; an agent `agent · age`. `id` is the first eight characters of the run id, dim at rest. A narrow run row gives up the workflow's tail, then the cost, then the age (or the deadline), then the id; a session row gives up the cost, the age, the title's tail and then the agent; the status or kind word is never the part that is cut. No row writes a key: the hint row names the focused row's `Enter`.
 - **The look of the selection.** The focused row is marked `›`. A plain row (a session, a run) is drawn bold and inverse; an Attention row keeps its tint (amber for a parked run, red once it is overdue and for a failed run, amber for an unreadable one) and is drawn `›` + bold + its tint, with no inverse.
 - **How many rows each section shows.** At 80×24 the list has 17 rows and shows Attention 4, Sessions 3 and Runs 3, with their markers; Agents take what is left. A section with more than its cap ends with a dim `▼ N more` and, scrolled to the focus, begins with `▲ N more`; N is the section's true total less what is shown, and a marker that would hide exactly one row draws that row instead. Where `↓` cannot reach the rest (they were not loaded) the marker says where they are: `▼ 5 more · /workflows, then [h]` for runs (the Runs screen opens on Active; `[h]` is its History tab), `· /resume` for sessions, `· /agents` for agents. On a taller page, or where the other sections are short, the caps open (Attention up to eight). When rows run short whitespace gives way before words and words before rows (the blank under `↑ start page` goes below 26 terminal rows, the blank under Attention goes when it would cost a row), then the rows go in a fixed priority (the focused row; every section's marker; each section's first row; the focused section's window; the caps; the agents last), and the list keeps at least 10 rows beside a long draft or an open palette, the lowest sections going first. The rows each section takes depend on which section holds the focus, never on the focused row's index, so walking `↓` inside one section does not move the sections below the cursor.
@@ -549,8 +621,9 @@ anthropic · claude-haiku-5-5 · ask mode   ~/acme-web
 
 | Row | `Enter` |
 | --- | --- |
-| A parked run of this directory (`‖`) | its [gate or budget card](#the-gate-card); a run with no gate to decide says why |
-| A failed run (`✗`) or a recent run in *Continue → Runs* | its **detail in History** (the Runs screen opens on History at that run; `Esc` steps back to the list, then to the work page). No run is written, resumed or cancelled from the strip: `p` on the detail only marks a finished run (a pin). A run of another directory opens too |
+| A run with **Model request paused** | Review permanent closure. The default keeps the run paused. |
+| Other parked runs in this folder (`‖`) | Open the [gate or budget card](#the-gate-card), [review media continuation](#a-run-parked-on-media-jobs-alone-hostlife-1-2026-11-23) or see why the run cannot proceed. |
+| A failed run (`✗`) or a recent run in *Continue → Runs* | Open its detail in History. `Esc` steps back to the list, then to the work page. Use `p` in the detail to pin a finished run. |
 | The run this Home hosts, when it is one of those rows | the [run view](#the-run-view-mvp-8-step-3-increment-6-2026-11-23), as the run row does |
 | A session | the resume, as before; a resume the person cancels (the retry question, `Esc` while it restores) ends on the landing with the notice `Resume cancelled.` |
 | A run whose event log cannot be read (`⚠`) | a **read-only popup**, `Run <8 characters> cannot be read`: which run it is (id, workflow, status) and why, from a closed set (a log row written by a newer version, `Update Relavium and it reads`; a damaged row, `Other runs are not affected`; or `could not be read just now, try again`), then `Nothing was changed or started.`; it names no path, error text or shell command, has no key of its own but `[c] copy`, and `Esc` or `Ctrl+C` closes it |
@@ -559,6 +632,12 @@ anthropic · claude-haiku-5-5 · ask mode   ~/acme-web
 - **The focus is the row's identity, not its index.** A run row is named by the run id and a session row by the session id, so a read that puts a row above the focused one moves the row and keeps the focus on it. When the focused row is gone (the run was answered, a session ended) the **focus is dropped**, back at the prompt: a refresh never moves it onto another row, which could be a different kind of row. `Enter` on a row counts only once the frame that shows the focus is on screen, and on a row whose record has gone since it was read (a session that was removed, a run no longer in the history, a run no longer parked here) it opens nothing and says so. When a read of what **another terminal** changed takes the focused row off the strip, the **first `Enter` after it is ignored once, with no notice** (it was meant for the row that went, and must not reach the empty prompt's own `Enter`: the run view, or provider setup when no provider is set up). Only that read sets it, and only with the landing in front: not when the row left because this Home started a leg on that run (the person answered its gate, so they know it has gone), and not behind a screen, a card or a chat. Any other key, a paste, and any screen or card that opens or closes end it, and the next `Enter` is the prompt's own.
 - **The idle tick.** Every 5 seconds the Home asks the database's change token (`PRAGMA data_version`, the in-process generation and the hosted run, the Active tab's own probe) and re-reads the strip **only if it moved**; an unchanged token reads nothing, and a read that matches what the strip shows changes nothing on screen. The tick is **paused, not stopped**, while a screen, a card (the gate and budget cards, the exit question, a native form), an overlay (palette, search, mention) or a popup is in front, while a chat or its build is, and while the terminal is below 80×24; the landing coming back from a screen reads once at once. A failed read (the strip's rows, or the parked runs' read: either one fails the whole read) keeps the rows the strip has, is never counted as read, and is tried again **after twice the wait each time**: 5, 10, 20, 40, then 60 seconds at most. A read that works, or a change token that has moved since the last attempt, starts the wait over at 5 seconds. The strip's relative words (`5m ago`, `expires in 5m`) are worded when the landing is painted, from the clock then, so a landing nothing repaints keeps the words of its last paint until the next key, read or resize repaints it. The tick is a timer like the run watch: closing the Home, or a signal, cancels it.
 - **A run of another directory has no row** on the Home, not under Attention and not among the Runs (the `other project` mark it once had is gone): it is read in the Runs screen's History with `[a] all`, where it opens a detail and never a card or a resume. Only this directory's parked runs have an Attention row and a card.
+
+If a history snapshot is busy or locked, Home shows **History unavailable ·
+retrying** and retries with backoff. It retains the last known rows when
+available and blocks actions on stale history. An unreadable run’s read-only
+popup remains available. A failed initial snapshot does not establish that
+the folder is empty. A database open or ownership failure still stops Home.
 
 A **session title** is derived from the first user message (~40 chars, truncated by code point so an emoji never splits) so the *Sessions* list is readable; an LLM-summarised title is a later phase.
 
@@ -587,7 +666,15 @@ The Home and the chat render as **one ink tree with conditional rendering** — 
 | `loading` | the pending message echoed under `Starting chat…` | the deferred `buildChatSession` resolves → `chat`; it rejects → back to `home` with a banner |
 | `chat` | the live chat region ([chat-session.md](chat-session.md)) | the chat ends (`/exit`, `/cancel`, or a second `Ctrl+C` inside the arming window) → back to a freshly-read `home` |
 
-The chat session is built **after** the ink mount (an explicit loading state), so the landing shows instantly and a slow or failed build degrades to the loading state / a Home banner rather than blocking the entry. A built chat reuses the **built-in default chat agent** over `[chat].default_model` (the mode-gated editing/search grant plus `run_command`, which asks on a card in `ask` and `accept-edits`, is refused in `plan`, and in `auto` runs a command the person remembered or approved for the session unasked while anything else, a command on the repository's allowlist included, still asks — see [chat-session.md](chat-session.md)); the Home does not bind a custom agent (`relavium chat --agent <ref>` is the path for that).
+Home builds the session after the interface opens. A chat started from
+the prompt uses the default chat agent. For a project agent, select one
+in [`/agents`](#agents-the-agents-popup-mvp-8-step-5-2026-11-23-a-popup-since-mvp-11-unit-8-2026-11-27).
+See [command permissions](command-permissions.md) for the rules in each mode.
+
+`/clear` asks once before starting fresh, even with an empty prompt.
+The same review covers any unsent work at risk and defaults to keeping
+the conversation. Starting fresh leaves saved history available through
+`/resume`. See [ADR-0248](../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md).
 
 Resume, model reseat and `/clear` retain the exact bound agent grant. `/clear`
 uses that session's private fresh-builder closure, including an authored agent
@@ -612,7 +699,7 @@ at its bound workspace and owns fresh approvals, read evidence and previews.
 | **↑ / ↓** (2.5.D) | — | recall prev/next submitted line (buffer edge) / move by line (mid-buffer) | — |
 | **Ctrl+R** (2.5.D) | — | reverse-incremental history search (chat only) | — |
 | **`@`** (2.5.D; on the Home since MVP-11 unit 7) | at a word boundary, open the chat's own file picker on either page (`mention-home.tsx`); the Home draws **no chip bar**, so a picked file stays only while its `@path` marker is a token of the draft | at a word boundary, open dir-navigable **file completion** → insert a `@path` marker + queue a **chip** that expands to UNTRUSTED context at submit ([ADR-0061](../../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)) | — |
-| **`!`** (2.5.D) | append | a leading `!` runs a **shell command** through the same command card as the model's `run_command` (see the [current command policy](command-permissions.md#the-auto-column-after-unit-9)) → `spawn` (`shell:false`); output shown read-only + queued as a **chip** carrying UNTRUSTED context to the next message ([ADR-0061](../../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)) | — |
+| **`!`** (2.5.D) | Keep a leading `!` line in the editor on submission. | a leading `!` runs a **shell command** through the same command card as the model's `run_command` (see the [current command policy](command-permissions.md#the-auto-column-after-unit-9)) → `spawn` (`shell:false`); output shown read-only + queued as a **chip** carrying UNTRUSTED context to the next message ([ADR-0061](../../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)) | — |
 | **`Esc`** | Return from the work page to the landing. On the landing, review the draft if attachments are pending. | Review the idle draft with pending chips. During a turn the active composer stops it and continues eligible waiting messages. | — |
 | **Ctrl+C** ([interrupt keymap](chat-session.md#the-interrupt-keymap--mvp-4-adr-0115)) | Review the draft and its attachments. If the prompt is empty, review any work held for recovery. With neither, arm exit. A second press within two seconds when armed exits or opens the workflow exit guard. | Stop the turn, pause waiting messages and arm. When idle, review the draft first, then a paused queue. With neither, arm. An armed second press ends the chat and returns Home. | Leave immediately, subject to the [workflow exit guard](#leaving-the-home-while-a-run-executes-mvp-8-step-3-increment-5b-2026-11-23). |
 | **Ctrl-D** (EOF) | **clean exit (`0`)** on an **empty** prompt without recovered work (a non-empty buffer keeps it — no data loss), unless a hosted run's leg is live (preparing, executing or cancelling), when the exit-guard card opens instead (see [Leaving the Home while a run executes](#leaving-the-home-while-a-run-executes-mvp-8-step-3-increment-5b-2026-11-23)) | — | **clean exit (`0`)** (the prompt is empty while building, so EOF bails the build like Ctrl-C), unless a hosted run's leg is live (preparing, executing or cancelling), when the exit-guard card opens instead (see [Leaving the Home while a run executes](#leaving-the-home-while-a-run-executes-mvp-8-step-3-increment-5b-2026-11-23)) |
@@ -636,7 +723,9 @@ The Home receives a bracketed paste on **ink 7's native `usePaste` channel** (se
 
 ## Render mode (inline / alt-screen)
 
-A **branded block** (the wordmark, the rail and its three labels: [the landing](#page-1-the-landing)) heads the landing, and `[preferences].show_banner` decides whether it is drawn: `true` or **absent** draws the block, `false` draws the one-line spaced wordmark instead. This holds in both states of the Home, because page 1 is the landing whether or not there is anything to continue (before MVP-11 unit 7 an absent value showed the plaque only while the Home was empty). It degrades to plain ASCII under `NO_COLOR` / `--no-color`. It is cosmetic and gates no feature.
+`[preferences].show_banner` defaults to showing the [landing summary](#page-1-the-landing)
+and a screen-reader hint. Set it to `false` for the one-line wordmark.
+The history warning still appears when a snapshot is unavailable.
 
 The Home renders in one of two modes ([ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) §e): since Step 4b-3 the **default on a TTY is the full-screen alternate-screen renderer**, with the **inline** renderer (native scrollback, the screen-reader-friendly fallback) as the opt-out — **`--no-alt-screen`** ([commands.md](commands.md#global-options)) for one invocation, or **`[preferences].alt_screen = false`** ([config-spec.md](../contracts/config-spec.md)) durably. A non-TTY / `--json` / CI path is **always** inline (byte-identical). The alt screen renders the transcript through a resize-tracked **viewport** with **scroll-back + auto-follow** — **PgUp/PgDn** page, **Ctrl+Home/Ctrl+End** jump to top/tail, an upward scroll pauses the tail-follow and reaching the bottom resumes it (the scroll keymap is gated behind any keyboard-owning overlay) — and a per-entry wrap cache (keyed on the immutable transcript entry) keeps even a very large transcript cheap (Step 4b-3). The in-Home chat also carries the mouse **selection + copy-on-select** and the **`/scrollback`**, **`/edit`** and **`/copy`** copy-and-search hatches — the same code as `relavium chat` ([chat-session.md](chat-session.md)); the hatches are chat-only, so they never appear in the bare Home's palette. **Mouse reporting is armed only while the chat owns the screen**: the Home landing has no viewport to wheel-scroll and no in-app selection, so it keeps the emulator's own click-drag selection instead. The full-screen mode is inherently inaccessible to screen readers — see [accessibility.md](accessibility.md) for the trade-off and the inline-renderer escape hatch.
 
@@ -647,12 +736,12 @@ the root input owner stays mounted. The resume/reseat notice and retention order
 
 ## Minimum terminal size
 
-Below **80×24** the landing shows `Terminal too small (WxH) — resize to at least 80×24.`
-and a `[Ctrl+C] exit (twice)` hint when there is no unsent work. With a draft or work held for recovery, resize to review before leaving. Esc or Ctrl+C keeps work at a discard decision. It suspends the work page, the prompts and the overlays,
-and refuses hidden typing, paste, row and palette activation using the live terminal
-geometry. Esc and Ctrl+C/Ctrl-D cancellation remain available under the same rules as on the loaded Home. A resize restores the
-existing input and selection. The resize is observed on stdout's cross-platform `resize`
-event (backed by SIGWINCH on POSIX).
+Below **80×24** Home shows `Enlarge to 80x24`, with the current size
+and `relavium --help` where they fit. The exit hint depends on pending
+work. Resize to review a draft or recovered work. Hidden prompts and
+overlays refuse typing, paste and activation. Resizing back restores the
+draft and selection, clears private key input and allows a pending setup
+offer once the landing is idle.
 
 **MVP-3 Step 2 accepted on development (2026-11-12):** the same minimum and measured input
 custody also apply inside the Home chat and standalone chat. Prepared-write

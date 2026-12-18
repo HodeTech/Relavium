@@ -5,21 +5,67 @@
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
 and [hard-stop table](#the-hard-stops) for current behavior.
 
-Open `/permissions` directly or choose **Permissions** from the
-[Settings](settings.md) list or from **Models & mode**. Home shows the
-repository’s read-only allowlist. In a chat, open Permissions between
-turns to inspect session approvals, confinement and reviewer status.
-Press `r` to read recent decisions when available. To withdraw a session
-approval, select it, press `d` or `Delete`, review the effect and confirm
-with `Enter`. Press `Esc` to keep the approval.
+## Permissions overview
 
-On either surface use `w` for [Web access](chat-session.md#global-http-allowance) and `m` for
-[MCP permissions](mcp-management.md) when available.
-To review or withdraw your acceptance of Auto’s risks, open
-[`/settings safeguards`](settings.md#auto--safeguards).
-The [availability reference](#confinement-availability) describes the conditions for OS confinement.
+Open `/permissions` on Home or between chat turns. You can also choose
+**Permissions** in [Settings](settings.md) or **Models & mode**. Use the
+arrows and `Enter` to inspect a category. Press `Esc` to go back.
 
-The current approval card labels its optional first step **Review access for this chat**. Press `Ctrl+G` to see whether the grant covers this exact command or verify commands. Only plain Enter confirms the displayed scope after the guard clears. Every other key cancels that question. Ctrl+Y can still allow this command once and Ctrl+N denies it. Denying a command lets the model continue. Stopping the turn denies the command too. A command has no general undo. Withdrawing a grant governs future requests and cannot reverse completed work. Earlier drawings below that include Remember describe the retired control.
+| Scope | What you can inspect or change |
+|---|---|
+| This chat | **Commands and tools** shows exact command approvals, the verify kind, other tool approvals, confinement and reviewer status. **Recent decisions** (`r`) shows up to 20 decisions, newest first. This history is read-only. Home omits both rows. |
+| This project | Open [Web access](chat-session.md#interactive-web-access) with `w` or [MCP servers](#mcp-attachment-withdrawal--mvp-9) with `m` when available. **Repository commands** shows the read-only allowlist. A listing alone grants no permission. |
+| This device | **Auto and command isolation** opens [Auto & safeguards](settings.md#auto--safeguards). Review [Local program approvals](mcp-management.md#local-program-approvals) separately. **Instructions and skills** opens [Context & memory](settings.md#context--memory). |
+
+**Reload local status** checks local records without reconnecting. If a
+category says **Cannot verify**, its permissions are unknown. See
+[confinement availability](#confinement-availability) for isolation checks.
+
+### Refresh tools
+
+In an eligible idle chat, choose **Refresh tools** or press `t`. Review
+the effect and press `Enter` to reconnect approved tools. This keeps the
+provider, model, effort and mode. Session approvals can end. Saved
+permissions remain. In Plan, switch to Ask first. New device domains for
+[authored HTTP](chat-session.md#global-http-allowance) require a restart.
+
+### Session approvals
+
+On a command card, `Ctrl+Y` allows one call and `Ctrl+N` denies it.
+Where offered, press `Ctrl+G` for **Review access for this chat**. Check
+whether the approval covers this exact command or verify commands. Only
+plain `Enter` confirms the scope after the wait. Any other key cancels
+that question. Stopping the turn also denies a pending command.
+
+To withdraw an approval, open **Commands and tools** and press `Enter`
+on the approval. Read the whole review, press `d` or `Delete`, then
+wait for the prompt and press `Enter` to confirm. Press `Esc` to keep
+the approval. If the confirmation expires, start again with `d`. If
+the approval changed, review it again. Other approvals and Auto rules
+still apply. Withdrawal governs future calls. Commands have no general undo.
+
+### When commands and attached tools pause
+
+In interactive chat, the built-in agent gets guidance to prefer a direct
+command for an equivalent service operation when both routes are available
+and you have made no choice.
+The preference grants no access. A denial can leave the model free to
+explain what happened or use a separately permitted reader.
+
+If the model has been offered both commands and attached MCP tools
+during the request, a refusal or uncertain result on either route
+pauses both before another review or call, even in the same reply.
+This includes a timeout, a failed start, a nonzero or unknown exit,
+and an MCP error. Even an unrelated command can pause. With only one
+route, ordinary recovery continues until the other becomes available.
+A declined or withdrawn built-in Web request blocks either route even
+when only one is available.
+
+Check what happened, then send a new instruction. You can deliberately
+send waiting text after the pause. Automatic delivery, a question
+answer, an attachment alone or a model change leaves the pause in
+place. Commands you type with `!` are independent. A new request still
+needs its own permissions. See [ADR-0247](../../decisions/0247-keep-refused-or-uncertain-actions-from-switching-tools.md).
 
 ## Legacy grant cleanup
 
@@ -28,8 +74,9 @@ legacy grant file and its key when deciding a command. The terminal commands
 `relavium permissions list`, `relavium permissions revoke <number>`, and
 `relavium permissions revoke --all` remain available for housekeeping.
 
-The grant-store and card descriptions before the Unit 9 policy section
-preserve the MVP-4 through MVP-5 Unit 8 behavior for historical records.
+The following grant-store, card and popup examples up to the
+[Unit 9 policy](#auto-acts-on-its-own--mvp-5-unit-9) preserve historical
+behavior. Use the [Permissions overview](#permissions-overview) for current navigation.
 
 - **Historical scope**: MVP-4 introduced the grant store and the *This session* and *Remember* card answers. MVP-11 moved `/permissions` to a popup in chat and Home. Unit 9 retired Remember and retained the store and its shell commands for cleanup.
 - **Surface**: CLI (`relavium permissions`, the chat's command card, `!`)
@@ -1437,9 +1484,13 @@ The long form of [the acceptance](#the-acceptance) records the risks disclosed b
 
 ## MCP attachment withdrawal — MVP-9
 
-The MCP section of the existing `/permissions` popup shows the current local
-scope, network or stdio route, attached tools and separate unattended
-decision. It provides explicit withdrawal of one unattended decision or
-the entire attachment. The [authority lifecycle](../shared-core/mcp-integration.md#built-in-chat-agent-attachments)
+Open **MCP servers** in `/permissions` and select the registration.
+Check **Connection and discovery details** for saved tools, scope and
+Auto status. Under **Access**, **Stop Auto use** keeps the attachment
+for reviewed calls. **Detach tools** ends the selected attachment and
+its dependent Auto access. Review the scope and tools, press `Enter`
+and confirm with `Ctrl+Y`. Calls already sent may finish.
+Choose **Manage in /mcp** for [setup and attachment](mcp-management.md).
+The [authority lifecycle](../shared-core/mcp-integration.md#built-in-chat-agent-attachments)
 owns revision checks and immediate fencing. Built-in network MCP activation
 follows [MVP-7/D90](../../decisions/0193-mcp-registration-and-default-agent-authority-are-separate.md#5-d90-network-activation-gate).

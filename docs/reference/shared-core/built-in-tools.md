@@ -542,6 +542,16 @@ changes no permission; and know that the question and the answer are kept with t
 
 > **Mandatory guardrails (security tightenings — [ADR-0029](../../decisions/0029-tool-policy-hardening.md)):** `run_command` only executes commands that **exactly match** (element by element, [ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §3) the workflow's `allowedCommands` allowlist (opt-in glob via `allowedCommandGlobs`; defined under `spec.tools.allowedCommands` — see [workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md#tool-policy-spectools); empty or absent ⇒ disabled). For `http_request` the host supplies an exact `allowedDomains` entry for each eligible built-in page request under [the interactive policy](#interactive-web-tools). Other uses require an existing **exact FQDN** allowance (empty/absent ⇒ disabled). The tool is **HTTPS-only** and **blocks private/loopback/link-local/metadata IP ranges** — the same vetted SSRF primitive applied to provider base URLs and MCP server URLs ([security-review.md](../../standards/security-review.md)). `git_commit` retains its registry gate floor and is refused by current production agent producers, as the table records. All are enforced by the engine, not by convention. `run_command` is the **only** allowlisted shell-exec built-in — there is no separate `run_javascript` tool (sandboxed JS evaluation is the engine's job for `condition`/`transform` expressions, not a callable tool).
 
+**Interactive command choice.** The CLI can describe `run_command` from
+the eligible tools at request time. The engine uses that description for
+request sizing and submission and reports the tools offered on an actual
+invocation. The CLI can then pause general routes before another dispatch,
+including a sibling call in a single reply. A held call gets fixed
+correction feedback without argument values. The original result,
+dispatch policy and effect journal remain authoritative. See
+[choosing between a command and a server](../cli/chat-session.md#choosing-between-a-command-and-a-server).
+A workflow or authored agent does not inherit this built-in chat preference.
+
 > **Command timeout and failed start.** Interactive chat and one-shot runs return the bounded output and an explanation to the model. The timeout line reads `[host: the command did not finish within <N> s and was stopped]`. A failed start reads `[host: the command could not be started]`. The host does not retry, and records an ambiguous dispatch when it cannot prove the effects. The third consecutive timeout counts against the correction budget. Chat and print use `[preferences].command_timeout_seconds` from the [operator configuration](../contracts/config-spec.md). A workflow node keeps its own retry policy. See the [command recovery rules](../cli/command-permissions.md#what-no-longer-ends-a-turn).
 >
 > **Return shapes.** The *Returns* column is the **logical** shape. Outside the interactive projections below, `http_request` / `web_search` / `mcp_call` / `git_status` dispatch the **raw host response** (`EgressResponse` / the MCP tool result / the `git` `ProcessResult`); a downstream `transform` node shapes it. The file tools (`read_file` / `write_file` / `list_directory`) and `run_command` already return the documented shape.

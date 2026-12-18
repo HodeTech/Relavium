@@ -1336,3 +1336,111 @@ command first. Both explicit preferences were honored. The write
 used the service. After a simulated refusal the model proposed a
 command. After an uncertain write it proposed a service read.
 These are model observations with zero actual effects.
+
+### Implementation and checks before the first committed review
+
+- **Entry and return.** Offer the in-memory greeting before credentials.
+  A fresh decision runs the same example as the site and README. The site
+  check compares parsed definitions. A catalog with only missing pins,
+  pins in other projects or invalid entries offers the sample too.
+  Inspecting those rows still works. The eligibility check uses the whole
+  catalog before bounding the displayed list.
+- **Finding work.** A successful empty catalog read can lead to Create.
+  Import, authoring a definition in chat and returning to Home can change
+  this fact. Clear it without reading the project on every keystroke.
+  Keep `/resume` available for all-folder discovery when this folder
+  has no recent sessions. A test uses thirteen matching records and the
+  six-row boundary. Restore can fail or the target can change under the
+  selection. Keep the current chat until the departure is settled.
+- **Help and keyboard.** Drive Help, examples and palette actions from
+  surface placements. Cover an exact `/runs` hint and a real skill of that
+  name. A reported Enter repeat reproduced an unintended `/exit` from
+  a filtered palette. Reuse the bare Enter check before dispatch.
+  [Twenty mounted cases](../../../../apps/cli/src/render/tui/clear-journey.test.tsx)
+  at 80×24 cover the two chats with and without an alternate buffer.
+  They drive keyboard bytes against test sessions. Confirmation requires
+  the decision actually shown. Dismissal keeps the chat and unsent work.
+- **Provider and model.** On returning to Home with an unreadable
+  configuration, keep the draft. Recheck on explicit submission.
+  A mounted test corrected the file after cancelling a replacement
+  and sent that same draft once. Distinguish aliases, identical model
+  identifiers at different providers and saved connections. A failed
+  local reread keeps the highlighted account and filter. Selecting an
+  identical saved project model and effort does no work. Matching an
+  inherited value can still establish a project override.
+- **Access.** Check the effective grants and their owner before offering
+  changes. Return through the Permissions overview across Settings,
+  masked Search input and MCP management, including the bare command.
+  Check search and page selection separately. [Controlled Web
+  journeys](../../../../apps/cli/src/chat/web-journey.test.tsx) cover
+  both hosts and renderers. Keep one selected service under ADR-0215.
+  There is no automatic secondary search provider.
+- **MCP.** Browse admitted names without refreshing or using a tool.
+  Tie optional display data to the authoritative discovery record and
+  refuse an unmatched index. Preserve the separate review before a
+  connection check or discovery. A stored program approval has its own
+  device-level withdrawal path. Recheck the reviewed row before recording
+  withdrawal and distinguish a subsequent approval.
+
+### Q11 after changes
+
+Retained the same questions and local model settings. The fixed set has
+SHA-256 `a31e80003af1f2b04d8cbaea101a53fdfa3d3a3c92cd8afa5effe710c78fd0ea`.
+The table records the common Ask, Accept edits and Auto offer. Plan
+offered neither general route. These are ten distinct questions, one
+response per question for each revision. A first choice can be accompanied
+by another proposal. Count those responses separately.
+
+| Built-in guidance | Command first | Other or no first choice | Multiple proposals |
+|---|---:|---:|---:|
+| Previous prompt | 0 | 10 | 1 |
+| Conditional description | 7 | 3 | 3 |
+| Narrow Git inspection to local work | 10 | 0 | 5 |
+| One call in the tool description | 9 | 1 | 8 |
+| One service operation at a time in the prompt | 10 | 0 | 1 |
+| Final guidance with an example argument array | 10 | 0 | 0 |
+
+Four earlier command proposals used incorrect arguments for `gh pr view`.
+Check the final arguments against local command help. The example in
+the description uses a different repository and number. All ten final
+proposals used the requested project, number and fields. The ninth also
+requested number and title. The explicit service and command preferences
+were both followed. The comment request proposed one command. After
+simulated denial and after a simulated write timeout the model proposed
+an attached tool in both cases. This is why command preference alone
+cannot enforce a refusal. No model proposal was run. The small local
+sample measures behavior on these prompts only.
+
+[Dispatcher tests](../../../../apps/cli/src/chat/tool-choice-host.test.ts)
+exercise the independent enforcement path. A fixed local Node program
+records the synthetic target `example/project#42`. Opening the session
+does not start it. One approved read produced one record and the expected
+bounded receipt. Refusal produced zero starts. After one approved call
+recorded the target and returned a nonzero status, no alternative was
+reviewed or sent. The attached receiver counted zero calls in all three.
+Other cases use a controlled process port, including a write that reports
+timeout, missing program and a removed offer. Check calls in one reply
+and across rounds, plain argument correction, fresh and restored sessions,
+mode changes and ordinary single-route recovery. No real repository service,
+hosted provider, credentials or network account participated.
+
+These are automated and local checks. Production Web qualification,
+first-time participant timings and assistive technology checks require
+separate observations.
+
+**First integrated proof.** The workspace passed all 28 tasks in
+`pnpm turbo run lint typecheck test` and all seven in `pnpm turbo run build`.
+The CLI recorded 36,489 passes and 84 skips. Test isolation, tool type
+checking and lint passed. All 141 secret and 23 usage control replacement
+sites were unique. The CLI portion of the permanent usage cohort stayed
+at 567. The first implementation commits are `e6b08bfb4` and `047509586`.
+
+In a fresh temporary home at 80×24, with colour off, the built CLI
+offered the sample before asking for a credential. Early Ctrl+Y kept
+the review open. A fresh Ctrl+Y after the wait produced `Hello, Ada!`,
+`Count = 6` and the three completed steps. Used tmux to drive the
+alternate and inline displays. Two arrows sent together selected Connect
+on the observed run. Repeated with a frame between arrows and checked
+the highlighted destination before Enter.
+Both runs returned to Home, closed on Ctrl+D and left their project
+directories empty.

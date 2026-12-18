@@ -5,25 +5,27 @@
 
 ## Entry points
 
-The Home opens the existing provider setup frame on first run when a usable
-connection is missing. `/providers` manages connections from the Home. The Home
-and interactive chat share the `/models` picker and use the same connection
-and model facts. `/settings`
-opens the operator's catalog and model preferences. `/doctor` shows diagnostics
+The [Home setup popup](home.md#first-run-onboarding-wizard-25g-s8) offers
+a local sample before asking for credentials. With no active connection,
+`/providers` also offers the sample above the connection groups.
+Home and chat share the `/models` picker and use the same connection
+and model facts. `/settings` opens the operator’s catalog and model
+preferences. `/doctor` shows diagnostics
 and opens the relevant in-app recovery. Shell and script uses share the same
 operations through the [command reference](commands.md#mvp-9-provider-model-and-catalog-commands).
 
 | Where the user starts | What they can do | What returns to the caller |
 |---|---|---|
-| First run | Pick a curated provider, add a known URL, import a reviewed file or skip. Local runtime setup is an explicit entry. | A ready connection and chosen model, an inactive draft, or a skipped state with a recoverable entry on the Home. |
+| First run | [Run a local sample](home.md#try-a-sample-workflow), review a detected key source, add a provider from the catalog, connect a local server, open other connection options or skip. | The sample leaves setup preferences unchanged. Setup reports which choices were saved. |
 | `/providers` on the Home | Review connection health. Add, test, change key, rebind, refresh this account's models, inspect availability and price scope, disable, remove, or export. | Updated provider state and a concrete action. In chat, the active model changes through the chooser at a safe boundary. |
 | `/models` on the Home | Search, filter, favorite, hide, alias, inspect, select a default or use for the next chat. Add a manual ID through `/providers` on an operator-defined connection. | The chosen scope and model. Existing run/session state remains inspectable. |
-| `/models` in a chat | Choose this chat's model and see history/context implications before reseat. | An announced model change after the current turn, or the original selection when cancelled or refused. |
+| `/models` in a chat | Choose this chat's model and see history/context implications before reseat. | A switch at a safe boundary, a change to future chats or the original selection if cancelled. |
 | `/settings → Catalog` | Read local status. Signed operations require a qualified trust profile. | The installed or retained generation and a concise reason. |
 | Shell/CI | Script validation, explicit update, qualification, checkout-independent model refs or diagnostics. | Existing machine contract plus versioned, content-free diagnostics for new invocations. |
 
-In model details, streaming and tool calling are shown as verified,
-unsupported or unverified for the exact connection. A catalog tool round trip
+Model details identify the connection, tool and streaming support, price
+basis and current reasoning effort. Declared support describes the route.
+Verified tools require evidence. A catalog tool round trip
 can qualify tools on a previously approved public connection when the model,
 recipient, authentication and request profile match. The existing connection
 and credential stay in place. Tool grants, mode, spending rules and approval
@@ -34,10 +36,10 @@ Use **Session model** under `/settings` to review on the selected chat
 connection, including catalog and local connections. A repository choice or
 an unconfirmed connection leaves the approval decision with the operator.
 
-If a connection recovers or its tool qualification changes while a chat is
-open, select the current model again in `/models` and apply it to **This
-chat**. Relavium reopens the session on the same connection and carries
-the conversation forward.
+After a connection recovers or its tool qualification changes, reopen the
+exact current model in `/models`. Review any update offered for **This chat**.
+To renew an unchanged binding, choose **Reconnect this chat** when available.
+Keeping the current choice alone leaves the session in place.
 
 ## Connect a provider
 
@@ -58,10 +60,13 @@ flowchart LR
   J -->|Repair| C
 ```
 
-1. **Choose.** Present connected and action-required providers first. Keep an
-   explicit searchable catalog action for curated providers, a custom URL action
-   and an import action. Curated providers can autofill connection shape and
-   recommend one chat model. A highlight never starts a request.
+1. **Choose a connection.** Use **Add from catalog** for hosted providers
+   or **Connect a local server** for a model on this device. **Other
+   connection options** includes a custom HTTPS address and file import.
+   If Home found an environment key, choose **Review source** on the
+   matching connection. The prompt names the variable and destination.
+   **Not now** has initial focus and leaves the key disabled. To approve,
+   move to the affirmative row and confirm. Relavium does not copy the key.
 2. **Review.** Show resolved origin, meaningful route path or tenant, auth source,
    provider provenance, billing class and any terms with source and date. A file
    preview shows what the operator is granting. The confirmation is tied to the
@@ -92,8 +97,8 @@ stays a centered popup with the existing input, resize, keyboard ownership and
 return focus contracts. Keep useful UI drawn while a test runs. Both cancellation
 and terminal resize clear sensitive input when ownership or display evidence
 is lost. Test results from a previous popup lifecycle cannot change its new
-selection or publish credentials. Inline and small terminal alternatives
-reach the same actions, including escape and recovery.
+selection or publish credentials. The [minimum terminal size](home.md#minimum-terminal-size)
+also applies to private fields in the inline renderer.
 
 ### Catalog directory and manual connection
 
@@ -119,6 +124,9 @@ entries say **Setup pending**. The shipped directory works offline. **Other conn
 options → Refresh the public catalog** explicitly reads the configured host.
 The default [public directory](https://catalog.relavium.ai/catalog/providers.json)
 provides display data only. A failed request keeps the local list.
+For a signed setup update, use [Signed catalog](#catalog-health-and-change-review)
+in `/settings catalog`. **Refresh account models** checks the selected account
+and leaves both catalogs in place.
 Pressing `Esc` during destination review returns to the catalog with the
 search and selected provider preserved.
 
@@ -316,6 +324,12 @@ and keeps its credentials. **Enable provider** requires at least one current
 review. Every request checks its route approval and credential binding before
 dispatch.
 
+Removal defaults to **Keep connection** or **Keep key**. Check the
+connection and affected routes, plus any references shown for the global
+default and next chat. A reference can be unknown. Removal leaves settings,
+environment variables and history intact. A model that relied on a removed
+binding may stop working. Reconnecting requires fresh setup.
+
 Choose **Remove connection and keys** to remove a catalog connection from
 model selection and clear all its saved keys, including keys for former
 routes. The guarded prompt captures the current connection and key
@@ -467,9 +481,21 @@ or project default requires another review. A successful listing under one
 account does not establish access for another. Recheck after editing the OS
 keychain outside Relavium, especially after restarting the CLI.
 
-The model picker distinguishes matching upstream IDs on different routes.
-An active chat keeps its reviewed destination fingerprint over restart and
-uses the new destination only after the operator selects it again.
+For repeated model names or aliases, the picker includes the provider and,
+when present, route. The selection stays tied to that connection across
+filtering and inspection. `Enter` opens scope review for a selectable model
+or details for a hidden or unavailable one. In scope review, `i` shows
+model details. Check the availability, account listing and check time
+when present. A failed local reread can leave the last known list on
+screen with the filter and selection intact. Reopen `/models` to retry.
+
+Before applying **This chat**, review the recipient. A model switch keeps
+the mode and may carry partial history to the new recipient, including
+messages, sent files and short tool receipts. Session approvals reset.
+Web, MCP and specialist eligibility are rechecked. Waiting messages stay
+paused. When changing providers with a choice of scope, the form initially
+selects **New chats**. Choose **This chat** explicitly to switch the live
+conversation. See [model switches in chat](chat-session.md#model-reseat-models).
 
 Search by provider, model ID, display name or local alias. The picker uses
 the current local view and can refresh stale account listings in the
@@ -503,7 +529,10 @@ See [choosing a model without a price](#choosing-a-model-without-a-price).
 in local operator storage for the current project, identified by its canonical
 path and directory identity. **Next chat only** applies to the next successful
 fresh chat opened from this Home and is consumed when that chat opens. These
-choices affect new chats. Run `relavium models default inherit --scope project`
+choices affect new chats. Selecting **This project** while the project
+inherits its default creates an explicit override even if the model
+matches. Keeping an identical explicit project default writes nothing.
+Run `relavium models default inherit --scope project`
 to remove the local project override. Choose **This chat** to change the active
 conversation. A model switch must be saved before the host reports success.
 Returning to the effective Home selection and pressing Enter with the
@@ -514,8 +543,9 @@ choice to the operator default, even if the model has no effort control.
 A built-in default must support chat tools. A reviewed custom connection
 can start a text-only chat. If the chat has a cost cap or requires
 strict pricing, a reviewed deployment must also have a verified USD price.
-**Keep current** preserves the provider’s implicit effort. Choosing **New chats**
-saves the displayed tier when one is available.
+**Provider default** means no explicit effort is in force. An explicit
+**off** stays selected where supported. **Keep current** preserves implicit
+effort. Changing the default saves the displayed tier when available.
 
 ## Choosing a model without a price
 
@@ -584,7 +614,9 @@ for activation requirements.
 
 | Situation | Status and next action |
 |---|---|
-| Wrong key, locked keychain, or missing credential | `Key not accepted` or `Keychain unavailable` with `Replace key`, `Unlock and retry` or the documented operator source. |
+| OS keychain unavailable | Unlock the OS keychain, then choose the connection again. |
+| Missing or rejected key | Enter a key in the masked field or review an eligible environment source. |
+| Interrupted key change | Replace the key to reconnect before discovery or generation. |
 | Address or route approval changed | `Review address change` with old and new destination summaries, `Review` and `Keep existing route` where applicable. |
 | No model list, stale cache, or authorization scope | Keep the last good account list. Distinguish an omitted model from a failed refresh. Manual additions require an operator-defined route. |
 | Unsupported feature, endpoint, protocol or profile | Explain the unsupported capability at its action. Offer a compatible model, route or client upgrade where supported. |

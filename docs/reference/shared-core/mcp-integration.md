@@ -705,8 +705,6 @@ difference. Lazy connect remains a separate decision.
 
 #### Optional discovery display index
 
-**Planned for MVP-12.**
-
 [ADR-0223](../../decisions/0223-separate-configuration-from-effective-access-in-the-cli.md)
 allows the interactive browser to remember admitted names. The
 digest-only v1 file still owns the observation. A single private sibling

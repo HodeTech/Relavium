@@ -176,7 +176,23 @@ A control character or an empty argument
 shows as an escape or `(empty)` instead of nothing. The contract is
 [command-permissions.md](command-permissions.md#the-command-card).
 
-**MVP-4 step 5 (2026-11-20): the `/permissions` sheet, a popup since MVP-11 unit 8** ([ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §2, [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10) works in the inline renderer, which is the accessible mode, and not only in the full-screen one: inline it is a framed block that replaces the body, drawn with rules and no side bars. It reads the same with colour off: the highlighted row is marked `›` (`>` in the plain glyph form), the sections have headings, hidden rows are counted by `▲ n more` / `▼ n more`, and a withdrawal's question is the popup's second step, in words, not a colour. Below 80×24 a note replaces it. `Esc` on the question keeps the row (a second `Esc` closes the popup); `Ctrl+C` closes it from either step; neither ever withdraws. The arming keys are `d`, `Delete` and `Backspace`, and the legend names `[d] / Del` (the Backspace key arms too and is not on the legend). The contract is [command-permissions.md](command-permissions.md#in-the-chat-permissions-a-popup). The same popup opens on the bare Home and from a bare `relavium permissions` on a terminal, with the same words and glyphs and below the same 80×24 floor.
+**Permissions and discovery.** The [permissions overview](command-permissions.md#in-the-chat-permissions-a-popup)
+groups controls by scope. Use the words on each row to distinguish a saved
+rule, current access and an unavailable check. In an interactive chat open
+**Commands and tools** to inspect session approvals. The highlight uses `›`
+or plain `>`. A count tells you about hidden rows. Read the withdrawal
+question before answering. `Esc` keeps the approval. On a terminal the
+bare `relavium permissions` command stays open through related settings
+and masked input. Close the overview to finish.
+
+In [Home](home.md) and chat, `/help` lists the actions for the current
+surface. The palette explains unavailable commands in text. On first
+launch the local sample has an explicit Run decision. In `/resume` the
+scope, page and short identifiers help distinguish matching rows. Tab
+changes folders and Esc returns without opening a conversation. A chat's
+`/clear` always announces a departure review, including the count of
+unsent items where applicable. Only a fresh `Ctrl+Y` after the displayed
+wait can start a new chat. See [the review](chat-session.md#the-interrupt-keymap--mvp-4-adr-0115).
 
 **MVP-4 step 6 (2026-11-21): `Esc` leaves the full view for the card** ([ADR-0137](../../decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md) §4). The keys are named in words on the screen (`Esc back`, `Ctrl+C stops the turn`), not by colour, in the inline renderer as in the full-screen one; stepping back answers nothing and needs no visible frame, so a screen too small to read still says `[Ctrl+N] denies · Esc back · Ctrl+C stops the turn.` and `Esc` still leaves it.
 

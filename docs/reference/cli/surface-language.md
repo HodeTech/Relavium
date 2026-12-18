@@ -57,7 +57,7 @@ The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **39 defin
 | Instant, on the Home and in both chats | `/exit`, `/clear` |
 | Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/copy-last`, `/remember` |
 
-**Planned for MVP-12.** In an interactive chat the instant notice for `/clear` follows a
+In an interactive chat the instant notice for `/clear` follows a
 [single departure review](../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md).
 This review also covers any unsent work. On the bare Home the command
 is unavailable.
@@ -78,11 +78,11 @@ The order is **intent order, not alphabet** ([ADR-0145 §7](../../decisions/0145
 The exact order, command by command, is pinned by `HOME_ORDER`, `CHAT_ORDER` and `HOME_CHAT_ORDER` in [`repl-registry.test.ts`](../../../apps/cli/src/commands/repl-registry.test.ts) and is not copied here. The palette draws no group heading, only a blank row between groups where the rows allow; the Home's `/help` popup is the one place that writes the Home's four group names.
 
 - **The first row touches the prompt.** On the Home the list opens under the prompt and reads top to bottom; in a chat it opens above the prompt and reads bottom to top (`↑` is the next entry). `/exit`, last in every order, is the row **farthest** from the prompt. There is no wrap-around, and `Home`/`End` jump to the first and the last entry in list order.
-- **`/` then `Enter` never leaves.** The palette opens on the **first enabled row** (`openPalette`): `/resume` on a Home with a saved session, otherwise `/run`; `/providers` leads a Home with no usable connection; `/models` in a chat. `/exit` runs only when selected on purpose.
+- **The first selection is safe to open.** Home leads with `/providers` without a connection. Otherwise `/resume` leads when this folder has recent chats, then `/run` if no chat is listed or `/create` when the catalog is known to be empty too. An idle chat leads with `/models`. A reported Enter repeat or release never selects an action.
 - **`/exit` is last**, and `/clear` (Home) or `/cancel` (chats) stands just above it.
-- **A command that cannot act is dim, with its reason, never hidden.** Today that is `/clear` on the bare Home (`no conversation to clear`) and `/resume` with nothing saved (`nothing to resume`). The arrow keys skip a dim row, and `Enter` on one says `/<name> is unavailable: <reason>.` and runs nothing. Availability reads cached state only, and an unknown fact reads as enabled.
-- **A typed query** ranks an exact name, a name prefix, a name containing it, then a description containing it, each tier in declared order. `/clear`, `/cancel`, `/compact` and `/exit` come last inside a tier; with `/trim` they are never highlighted unless the query begins their name.
-- **A command the surface does not offer** answers one line that names the surface that has it and opens nothing (`homeOnlyPointer`). A stand-alone chat says how to reach it (`/<name> is available from the Home: start Relavium without arguments.`); the Home-hosted chat only names it.
+- **An unavailable action stays visible with its reason.** Arrows skip it. For example, `/clear` needs a chat and `/run` needs a workflow. `/resume` can search other folders with Tab even when the current folder has no chats. A changed list requires a new choice before a different command can run.
+- **A typed query** ranks an exact name, a name prefix, a name containing it, then a description containing it, each tier in declared order. `/clear`, `/cancel`, `/compact` and `/exit` come last inside a tier. Along with `/trim` and `/undo`, they need a matching name prefix for automatic highlighting.
+- **A command offered elsewhere** explains where it works. The exact unclaimed spelling `/runs` points to `/workflows` on Home and the `[h]` Runs action. A skill named `runs` keeps its own invocation.
 - **One source for the words.** The palette, `/help` and the unknown-slash hint are derived from the same placements (`commandsOf`, `formatReplHelp`, `replCommandList`), so they cannot disagree.
 
 ## 2. The key-hint grammar

@@ -8,6 +8,7 @@ as in `/settings limits`. The ID also appears beside the section title.
 | Section ID | Title | What you can do |
 | --- | --- | --- |
 | `models` | Models & mode | Choose a model and mode, adjust reasoning effort where supported and review permissions. Set startup effort through Models on Home. |
+| `web` | Web access | Choose how this project searches and reads pages. Manage device-wide domains for authored HTTP. |
 | `safeguards` | Auto & safeguards | Review Auto consent, set up Confinement and configure the Reviewer. |
 | `limits` | Turn limits | Set chat turns, tool rounds per task, the continue checkpoint, no-progress corrections, command time and independent Web search and page limits. |
 | `delegation` | Agents & budgets | Set [token and USD budgets](#agents--budgets) for a chat and each worker, the number of live workers and delegation depth. |
@@ -18,13 +19,15 @@ as in `/settings limits`. The ID also appears beside the section title.
 | `install` | This install | On Home only, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Press `Enter` for local diagnostics. |
 | `maintenance` | Maintenance | On Home only, restore editable preferences, archive settled history for this project or restore an archive. |
 
-The Settings list also offers shortcuts to [Permissions](command-permissions.md)
-and [MCP servers](mcp-management.md) when available. Select one and press
-`Enter`, or type `/permissions` or `/mcp` at the prompt. Only section IDs
-work as arguments to `/settings`.
+Open `/settings web` for [Search and page reads](chat-session.md#interactive-web-access)
+or [Allowed domains](chat-session.md#global-http-allowance). Alongside **Web access**,
+the list offers [Permissions](command-permissions.md) and
+[MCP servers](mcp-management.md) when available. These two shortcuts have
+their own commands, `/permissions` and `/mcp`. Only section IDs work as
+arguments to `/settings`. Opening a section grants no access.
 
 Press `/` inside Settings to search by section, setting or task. Try
-`theme`, `animation` or `prompt caching`. Press `Enter` on a setting result
+`domain`, `tools`, `animation` or `prompt caching`. Press `Enter` on a setting result
 to highlight the matching row without editing it. Select an unavailable
 setting to read why it is unavailable. Press `f` on the section list to see the
 full operator config path.
@@ -56,8 +59,9 @@ publication outcomes, see the [operator config contract](../contracts/config-spe
 The three optional session and tool-round limits are Off by default. Setting one to Off
 removes the operator value. A repository or agent can still provide a
 limit. A lower operator cap can conflict with an existing setting in
-another repository. Chats show the saved operator value and the live
-driver's limit separately. Start a new chat, reopen one or rebuild its
+another repository. Compare **This chat** with **Next chat** to see the
+active limit and the value that would apply on reload. A lower agent
+limit can still apply. Start a new chat, reopen one or rebuild its
 driver to use updated turn limits. See
 [config precedence and limits](../contracts/config-spec.md#chat-limits) and
 [authored agent limits](../contracts/agent-yaml-spec.md#turn-limits).
@@ -77,9 +81,11 @@ and press `Enter` again. Press `d` on a saved row to turn its limit off.
 Increasing or removing a saved cap requires confirmation with `Ctrl+Y`.
 A suggestion only takes effect when saved. Settings apply across
 projects. Each chat loads them on start, resume, a model switch or
-**Refresh tools**. To refresh in a supported chat, open `/permissions`
-and press `t`. In Plan, switch to Ask first. Compare the saved
-row with **This chat**. To stop access itself use [Web access](chat-session.md#interactive-web-access).
+**Refresh tools**. To refresh in a supported idle chat, open `/permissions`,
+press `t` and [review the refresh](command-permissions.md#refresh-tools)
+before confirming with `Enter`. In Plan, switch to Ask first. Compare the
+saved row with **This chat**. To stop access itself use
+[Web access](chat-session.md#interactive-web-access).
 
 A request counts once sent, even if it fails. An unsent request does
 not count. Each new turn starts fresh counts. Waiting messages
@@ -131,7 +137,7 @@ still apply.
 
 **Next user turn** shows the chat token limit that Relavium will read
 again before you send. For the other budgets, compare **This chat** with
-**Start or resume**. Start or reopen a chat to apply changes to those three budgets.
+**On reload**. Start or reopen a chat to apply changes to those three budgets.
 A model switch that rebuilds the chat also reloads them.
 
 **Live workers** limits concurrent workers across the whole chat tree.
