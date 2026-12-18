@@ -3933,3 +3933,65 @@ keychains do not qualify live accounts or physical terminals.
 After the wording correction, all 28 workspace tasks ran without
 cache hits and passed. Seven builds, the 177 bootstrap controls and
 bundle closure also passed.
+
+## Step 7b · Adaptive orchestration in the interactive chat
+
+[ADR-0241](../../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md)
+keeps one foreground operation inside the existing chat. Follow the
+[delivery plan](dynamic-workflows.md#delivery-and-dependencies) and
+[limits](#limits-selected-for-the-implementation). Keep the same
+[deployment selection](worker-choice.md#bind-a-choice-to-a-plan-entry)
+as the direct path and the [continuation rules](agent-continuity.md#inside-and-after-a-workflow).
+No new storage or YAML version.
+
+- Define strict shared requests and typed observations. Use the existing
+  model inquiry and effort schema. In core, test compare-and-apply,
+  cancellation and evidence invalidation before exposing the new
+  `run_workflow` input. Ordinary workflow and saved slug requests
+  keep their existing offer. The interactive host selects the active
+  contract and checks the entire batch before dispatch.
+- Keep generated policy, validation and fixed snapshots in authoring.
+  The CLI owns read witnesses, the physical recipient for each occurrence,
+  the one-shot operator instruction, deadlines, grants and accounting.
+  Validate a job before admission and bind it to the same reviewed
+  occurrence for every attempt. Preserve one root ledger. Verify the
+  clock and each limit at its boundary and one beyond.
+- Integrate the English and Turkish intent controls, bounded waits,
+  direction, questions, partial coverage and selective repair with both
+  chat hosts. Exercise active and terminal return to a reviewer.
+  Show local controls and actual outcomes in Activity. Measure local
+  discovery and visible updates separately from provider time.
+- Run [Q20 through Q29](verification.md) with controlled provider
+  responses, including zero, two, four and seven reviews following
+  discovery, mixed input refusal and one failed review among four.
+  Keep known fixed runs, authoring, delegation and headless controls.
+  Verify the help, examples and contracts against what is available.
+  Separate external qualification from these local results.
+
+### First implementation for review
+
+The live binding is disabled outside controlled fixtures until the
+independent reviews of generated execution and recipient scope. The
+[decision contract](../../../reference/shared-core/built-in-tools.md#adaptive-project-workflow)
+and [operator flow](../../../reference/cli/chat-session.md#adaptive-project-reviews)
+describe the proposed activation. No change to the persistence format.
+
+- Shared request parsing, pure transitions and the generated documents
+  passed 14, 24 and three new cases respectively. Seven CLI read cases
+  exercised the scope and evidence checks. Eight chat cases exercised
+  zero, two, four and seven branches per host with a selective repair
+  in the four-branch run and a later assignment in the two-branch run.
+- In each chat host a controlled transport used the packaged Savant
+  and Grok routes, four reviewers, a malformed report, one approved
+  repair and tool-free synthesis. Checked the requests, job attribution,
+  usage totals and the cleared ledger. The harness supplied approval,
+  custody and provider responses. No live customer account or charge.
+- Workspace checks passed 28 of 28 with 12 cached, followed by seven
+  builds. Shared passed 2,080 with one skip, core 6,821 with one skip,
+  authoring 55, CLI 37,076 with 84 skipped across 1,441 files.
+  All 177 bootstrap controls passed. Bundle closure found 252 outputs,
+  1,191 inputs and 18 external dependencies. The 571 CLI controls and
+  23 usage and 141 secret mutation sites retained their inventories.
+
+These results precede independent review, further journeys and release
+qualification. No activation follows from these tests alone.

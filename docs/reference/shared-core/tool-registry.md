@@ -933,7 +933,15 @@ started cannot establish a missing folder or a lexical refusal. An
 identical repeat of a declined write has its own started and completed
 observations without a second preview, approval or dispatch.
 
-For the built-in `run_workflow`, the optional `workflowStatus` on
+The [adaptive binding](built-in-tools.md#adaptive-project-workflow) of
+`run_workflow` returns a decision with `status: 'ok'` or `'refused'`,
+an optional reason, observation and bounded information for the root.
+A refusal or unrecognized reply fails the call. A decision carries no
+`workflowStatus`. Read the observation for job states, gaps, revision,
+sequence, request count and remaining time. Keep report content out of
+the public summary.
+
+For YAML and slug calls to `run_workflow`, the optional `workflowStatus` on
 `ToolDispatchOutcome` and the completed live event preserves the
 [run result](built-in-tools.md) before bounding or output mapping.
 `completed` and `queued` have a successful tool outcome. The latter

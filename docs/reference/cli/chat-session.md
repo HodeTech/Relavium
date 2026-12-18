@@ -1723,6 +1723,32 @@ project file, no catalog entry and no durable run record beyond the parent
 session's ledger; its node summary and bounded output are inspectable in
 `/activity` while the chat lives.
 
+## Adaptive project reviews
+
+The [adaptive workflow](../shared-core/built-in-tools.md#adaptive-project-workflow)
+is gated pending independent review. When enabled, use the Home chat or
+standalone interactive chat. For example, ask “Run an adaptive project
+review. Inspect the repository, split the reviews by topic and combine
+the findings.” Ask for a preview to inspect a proposal without starting
+tasks. Planning itself can use the model and incur charges. Check which
+models receive the brief, project reads and other reviewers' evidence.
+
+Open `/activity` to inspect the live project. Pause new tasks to let
+in-flight requests finish. Resume when ready, stop a branch or stop the
+whole review. A pause keeps the original deadline. Review a proposed
+repair or named omissions before agreeing. Check the final coverage
+and unknown charges even if some branches succeeded.
+
+In the same open chat, select an eligible reviewer in Activity and send
+`Follow up: ` with the next instruction. Use `New reviewer: ` after
+selecting that option for a fresh assessment without earlier answers.
+Review who will receive the assignment. A changed project or connection
+can make continuation unavailable. **Run from the brief again** returns
+editable text for a new request. If **Save a fixed workflow** is available,
+select it and type `Save fixed workflow` to inspect the destination and
+exact file. A fixed run uses the reviewed tasks without discovering a
+new team. Saving does not start a run.
+
 ## Delegated work in chat
 
 [ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md),

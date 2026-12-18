@@ -561,6 +561,43 @@ For prepared `write_file`, `bytesWritten` is the UTF-8 byte size of the supplied
 the retained prefix. For `edit_file`, it is the UTF-8 byte size of the complete
 published file. Neither value counts filesystem write syscalls.
 
+## Adaptive project workflow
+
+The interactive root can bind `run_workflow` to one foreground project
+review under [ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md).
+This binding replaces the YAML and slug inputs for that turn. Ordinary
+workflows retain the inputs in the table. Production activation requires
+the independent generated execution and recipient reviews.
+
+Use `{ adaptive: { action, operation, … } }` with one decision per reply.
+The [strict request schema](../../../packages/shared/src/adaptive-workflow.ts)
+defines the fields for each action. A preview binding offers only `preview`.
+A `start` proposes a goal, required coverage, discovery assignment,
+eligible reviewers and optional synthesis. The host verifies the user's
+intent, available read tools and [recipient choices](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md).
+Only discovery runs first. A linked `follow` uses the operator's selected
+reviewer and instruction. It cannot add a team.
+
+Use a new operation ID for a new decision. Supply the live `run` and current
+revision as `base` on subsequent calls. Use `observe` with `after` set to
+the last sequence and optional `waitMs` up to 300000. A bounded wait needs
+no provider polling. `revise` names dependent tasks, input scopes and
+coverage. `answer` and `skip` target a question on a particular attempt.
+`repair` requests one replacement for a settled failure. `pause` holds new
+tasks, `resume` rechecks eligibility and `stop` targets a task or the run.
+`join` names omissions for explicit partial review or supplies an empty
+list. A successful decision can still report a failed or incomplete run.
+See [decision outcomes](tool-registry.md) and [Activity](../cli/chat-session.md#adaptive-project-reviews).
+
+One clock covers all revisions. The default is 15 minutes with a maximum
+of 30. Lower operator limits apply. Allow up to 16 tasks, depth and fan-out
+eight, four concurrent tasks, 16 revisions, 32 decisions and four repairs,
+at most one per task. Count physical requests including planning, retries
+and synthesis against 32 per revision and 128 total. Allow up to eight
+retries, one per logical request. Bound evidence to 64 KiB per task and
+1 MiB per run. A handle expires with its owner. No saved workflow, history
+record or model output can restore it.
+
 ## Workflow name sharing
 
 `list_workflows` requires a grant, an interactive root delegate and the
