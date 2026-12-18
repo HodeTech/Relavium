@@ -47,8 +47,10 @@ export function withRelayCard(ctx: DispatchContext, card: RelayCard): DispatchCo
 
 /** Lives only for one dispatch. Pass no callbacks or receipt identifiers into model data. */
 export interface PendingToolRead {
+  readonly observed?: ReturnType<NonNullable<DelegationDelegates['observe']>>;
   readonly recipientSessionId: string;
   readonly card?: RelayCard;
+  readonly discovery?: (key: string) => void;
   readonly contributing?: (id: string, revision: number) => void;
   readonly current?: () => boolean;
   readonly maxLines: number;
@@ -66,7 +68,7 @@ export interface PendingToolRead {
  * fault, never a silent no-op: a background action cannot start before the surface is wired.
  */
 export interface DelegationDelegates {
-  readonly observe?: () => (id: string) => number | undefined;
+  readonly observe?: () => ((id: string) => number | undefined) & { all?: () => boolean };
   readonly questionOwner?: (
     request: AskUserRequest,
     recipientSessionId: string,
@@ -143,7 +145,9 @@ export function createDelegationPort(): DelegationPort {
       observe: () => {
         const bound = generation;
         const snapshot = host?.delegates.observe?.();
-        return (id) => (bound === generation ? snapshot?.(id) : undefined);
+        return Object.assign((id: string) => (bound === generation ? snapshot?.(id) : undefined), {
+          all: () => bound === generation && snapshot?.all?.() === true,
+        });
       },
       questionOwner: (request, recipient) => {
         const bound = generation;
@@ -226,14 +230,16 @@ export function delegationDispatch(
     (call.name === 'delegate_task' && ctx.delegateTask === delegates.delegateTask) ||
     (call.name === 'invoke_agent' && ctx.invokeAgent === delegates.invokeAgent);
   if (!status && !control && !launch) return;
-  const contributions: { id: string; revision: number; source: 'worker-tool' }[] = [];
+  const contributions: import('../chat/evidence-grants.js').Contribution[] = [];
   const pending = new Map<unknown, () => void>();
   const card = control ? relayCards.get(ctx) : undefined;
   if (card) relayCards.delete(ctx);
   const read: PendingToolRead = {
     ...(card ? { card } : {}),
+    ...(mandate?.observed ? { observed: mandate.observed } : {}),
     recipientSessionId,
     ...(mandate?.user ? { modelTurn: mandate.turn, signal: ctx.signal } : {}),
+    discovery: (id) => contributions.push({ id, revision: 1, source: 'model-discovery' }),
     contributing: (id, revision) => contributions.push({ id, revision, source: 'worker-tool' }),
     maxLines: (ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS).maxLines,
     stage: (item, consume) => pending.set(item, consume),

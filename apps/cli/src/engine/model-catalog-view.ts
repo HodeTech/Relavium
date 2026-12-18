@@ -38,6 +38,9 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   };
   readonly effortTiers?: readonly ReasoningEffort[];
   readonly effectiveRateLabel?: string;
+  readonly verifiedUsd?: boolean;
+  readonly schedule?: import('../providers/route-spending.js').ReviewedModelPrice['schedule'];
+  readonly independentAttempt?: boolean;
   readonly priceKind?: 'no-charge' | 'metered' | 'unpriced';
   readonly rateEffectiveFrom?: string;
   readonly routePriceSource?: 'operator' | 'catalog' | 'organization';

@@ -3522,6 +3522,7 @@ export function createChatLineHandler(
   const workerChoices =
     interactive && wiring.modelCatalog && wiring.delegation && built.liveEvidence
       ? new WorkerChoices({
+          notify: emitOutput,
           catalog: wiring.modelCatalog,
           parent: {
             model: built.agent.model,
@@ -4644,6 +4645,7 @@ export function createChatLineHandler(
                 : 'derived',
           reportTurn?.target,
         );
+        const endChoices = owner?.work.user ? workerChoices?.beginTurn(owner.work.turn) : undefined;
         try {
           if (reportTurn && evidence) {
             const wire = [line, ...evidence.frames.map((frame) => frame.excerpt)].join('\n\n');
@@ -4656,6 +4658,7 @@ export function createChatLineHandler(
             emitOutput(
               'Selected worker action was not started. Review Activity before trying again.',
             );
+          endChoices?.();
           finishMandate?.();
           finishInstruction?.();
           if (attempt) attempt.saved = receipt.saved;

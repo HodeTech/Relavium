@@ -1,3 +1,4 @@
+import { qualifiesForUsdChatCap } from '../providers/route-spending.js';
 import { independentRecipient } from '../providers/catalog-route-scope.js';
 import { createProviderObservationStore, type Db, type ProviderObservationKey } from '@relavium/db';
 import {
@@ -382,13 +383,24 @@ function projectReviewed(
             ...(needsCreditReview ? { creditVerificationRequired: true as const } : {}),
             ...(pricing === undefined
               ? {}
-              : { effectiveRateLabel: pricing.label, priceKind: pricing.kind }),
+              : {
+                  effectiveRateLabel: pricing.label,
+                  priceKind: pricing.kind,
+                  verifiedUsd: qualifiesForUsdChatCap(pricing),
+                  ...(pricing.schedule ? { schedule: pricing.schedule } : {}),
+                }),
             ...(pricing?.effectiveFrom === undefined
               ? {}
               : { rateEffectiveFrom: pricing.effectiveFrom }),
             ...(pricing?.source === undefined ? {} : { routePriceSource: pricing.source }),
             features,
             ...(facts ? { providerFeatures: facts } : {}),
+            ...(attempt &&
+            (declared?.capabilities?.streaming !== true ||
+              declared.limits?.context_tokens === undefined ||
+              declared.limits.max_output_tokens === undefined)
+              ? { independentAttempt: true }
+              : {}),
             ...(attempt && streaming === true && model.capabilities?.streaming !== true
               ? { streamAttempt: true }
               : {}),

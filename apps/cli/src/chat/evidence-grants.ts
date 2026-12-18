@@ -4,9 +4,14 @@ import type { SessionEvidenceScope } from '@relavium/shared';
 export interface Contribution {
   readonly id: string;
   readonly revision: number;
-  readonly source: 'worker-result' | 'worker-question' | 'worker-tool';
+  readonly source:
+    | 'worker-result'
+    | 'worker-question'
+    | 'worker-tool'
+    | 'model-discovery'
+    | 'network';
 }
-export type EvidencePurpose = 'turn' | 'summary' | 'continue' | 'handoff';
+export type EvidencePurpose = 'turn' | 'summary' | 'continue' | 'handoff' | 'delegate';
 export type EvidencePolicy = (
   entry: Contribution,
   purpose: EvidencePurpose,
@@ -34,11 +39,18 @@ export class EvidenceGrants {
   known(scope: SessionEvidenceScope) {
     return this.#entries.has(scope.audience);
   }
+  restricted(scope: SessionEvidenceScope) {
+    return this.#entries.get(scope.audience)?.some((entry) => entry.source !== 'network') ?? true;
+  }
+  has(scope: SessionEvidenceScope, source: Contribution['source']) {
+    return this.#entries.get(scope.audience)?.some((entry) => entry.source === source) === true;
+  }
   allows(scope: SessionEvidenceScope, purpose: EvidencePurpose, target?: string) {
     const parts = this.#entries.get(scope.audience);
     if (!parts) return false;
     if ((purpose === 'continue' || purpose === 'handoff') && !parts.length) return false;
     return parts.every((entry) => {
+      if (entry.source === 'network') return purpose === 'turn' || purpose === 'summary';
       if (this.#policy) return this.#policy(entry, purpose, target);
       if (purpose === 'turn' || purpose === 'summary') return true;
       return purpose === 'continue' && entry.id === target && entry.source !== 'worker-question';

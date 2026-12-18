@@ -154,14 +154,15 @@ export function inspectWorker(
     const availability = op?.contextStatus?.(id);
     const context =
       availability &&
-      {
-        idle: 'Same agent available',
-        partial: 'Earlier conversation trimmed',
-        summary: 'Earlier conversation summarized',
-        pending: 'Report delivery pending',
-        released: 'Earlier context unavailable',
-        'no-history': 'Same agent · no earlier conversation',
-      }[availability];
+      (op?.continuationRefusal?.(id) ??
+        {
+          idle: 'Same agent available',
+          partial: 'Earlier conversation trimmed',
+          summary: 'Earlier conversation summarized',
+          pending: 'Report delivery pending',
+          released: 'Earlier context unavailable',
+          'no-history': 'Same agent · no earlier conversation',
+        }[availability]);
     const lead = [
       historical ? 'Recorded earlier · read-only' : status,
       ...(context ? [context] : []),
@@ -224,13 +225,23 @@ export function inspectWorker(
         enabled: false,
         reason: offer.reason,
       });
-    if (offer?.review && attachment && op?.contextStatus) {
+    if (
+      (offer?.review ||
+        (attachment && idle() && attachmentOffer(op, live, 'independent')?.review)) &&
+      attachment &&
+      op?.contextStatus
+    ) {
       for (const intent of ['continue', 'independent', 'handoff'] as const) {
         const label = intentLabels[intent];
         const reason =
-          intent === 'continue' && (availability === 'released' || availability === 'no-history')
-            ? 'Earlier conversation unavailable. Start fresh or use a handoff.'
-            : undefined;
+          intent === 'handoff'
+            ? op.shareRefusal?.(id)
+            : intent === 'continue'
+              ? (op.continuationRefusal?.(id) ??
+                (availability === 'released' || availability === 'no-history'
+                  ? 'Earlier conversation unavailable. Start fresh or use a handoff.'
+                  : undefined))
+              : undefined;
         rows.push({
           id: intent,
           label,
@@ -320,7 +331,13 @@ export function inspectWorker(
           : []),
         ...attempts.map(
           ({ purpose, effort, ordinal }) =>
-            'Request ' + String(ordinal) + ' · ' + purpose + ' · Effort sent ' + effort,
+            'Request ' +
+            String(ordinal) +
+            ' · ' +
+            purpose +
+            ' · Client effort ' +
+            effort +
+            ' · Provider setting unverified',
         ),
         ...(offer?.reason ? block('Reuse unavailable', offer.reason) : []),
         ...(evidence

@@ -2556,7 +2556,9 @@ export class AgentSession {
     const evidence = this.#evidence
       ? new EvidenceProjection(this.#evidence, plan.entries[0], 'summary')
       : undefined;
+    const summaryEffort = this.#evidence?.host.summaryEffort?.();
     const params: AgentTurnParams = {
+      ...(summaryEffort !== undefined ? { reasoningEffort: summaryEffort } : {}),
       system: authoredSystemPrompt({ kind: 'engine', prompt: 'compaction' }),
       messages: [],
       planEntries: plan.entries,

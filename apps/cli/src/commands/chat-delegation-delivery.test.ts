@@ -1574,9 +1574,13 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
   );
 });
 
-it.each([true, false])(
-  'uses reviewed model and effort on the physical worker and owns its cost once (inline %s)',
-  async (inline) => {
+it.each(
+  [true, false].flatMap((inline) =>
+    (['task', 'chat'] as const).map((permission) => ({ inline, permission })),
+  ),
+)(
+  'uses reviewed model and effort on the physical worker and owns its cost once ($permission, inline $inline)',
+  async ({ inline, permission }) => {
     const workers: LlmRequest[] = [];
     const parents: LlmRequest[] = [];
     const discovery = workerToolRound([
@@ -1638,8 +1642,10 @@ it.each([true, false])(
       true,
       {
         inline,
-        children: scriptedResolver([textTurn('MODEL_REPORT')], 'openai', (request) =>
-          workers.push(request),
+        children: scriptedResolver(
+          [textTurn('MODEL_REPORT'), textTurn('SECOND_REVIEW')],
+          'openai',
+          (request) => workers.push(request),
         ),
       },
       true,
@@ -1649,7 +1655,7 @@ it.each([true, false])(
       persister.start();
       built.session.start();
       const review = vi.spyOn(chat, 'requestInstructionConsent').mockImplementation((request) => {
-        request.modelReview?.decision([0], 'task');
+        request.modelReview?.decision([0], permission);
         return Promise.resolve('approve');
       });
       await handler.processLine('Have a reviewer check the queue using a reviewed model.');
@@ -1664,12 +1670,34 @@ it.each([true, false])(
       await vi.waitFor(() => expect(tree.delivery?.(row.id, 1)).toContain('frame saved'), {
         timeout: 3000,
       });
+      if (permission === 'task')
+        for (const action of ['continue', 'handoff'] as const)
+          expect(tree.attachment?.preview(row.id, 1, action)).toHaveProperty('reason');
+      expect(tree.attachment?.preview(row.id, 1, 'independent')).toMatchObject({
+        intent: 'independent',
+      });
       expect(tree.attempts?.(row.id)).toMatchObject([{ purpose: 'turn', effort: 'low' }]);
       const records = store.loadSessionCostBreakdown(built.sessionId).rows;
       expect(records.reduce((total, r) => total + r.inputTokens + r.outputTokens, 0)).toBe(
         15 * (workers.length + parents.length),
       );
       expect(JSON.stringify(parents.at(-1)?.messages)).toContain('MODEL_REPORT');
+      if (permission === 'chat') {
+        scripts.push(
+          workerToolRound([
+            'checkAgain',
+            'delegation_control',
+            { action: 'send', id: row.id, message: 'Check the fix', assignmentRevision: 1 },
+          ]),
+          textTurn('Resumed'),
+          textTurn('Reviewed'),
+        );
+        await handler.processLine('Have the same reviewer verify the fix.');
+        await vi.waitFor(() => expect(workers).toHaveLength(2));
+        expect(workers[1]).toMatchObject({ model: 'gpt-5.4', reasoningEffort: 'low' });
+        expect(JSON.stringify(workers[1]?.messages)).toContain('MODEL_REPORT');
+        return;
+      }
       scripts.push(textTurn('Another subject'));
       await handler.processLine('Switch to another subject');
       expect(JSON.stringify(parents.at(-1)?.messages)).not.toContain('MODEL_REPORT');

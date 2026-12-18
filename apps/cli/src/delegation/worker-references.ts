@@ -6,6 +6,7 @@
  */
 export function retireWorkerReferences(text: string, known: (id: string) => boolean): string {
   return text
+    .replace(/choice-[0-9a-f]{32}/giu, '[model choice]')
     .replace(/work-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/giu, '[worker]')
     .replace(/\bwork-[a-zA-Z0-9_-]+/gu, (id) => (known(id) ? '[worker]' : id));
 }

@@ -119,6 +119,7 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false) {
   let key = 0;
   const deps: SessionDeps = {
     liveEvidence: {
+      summaryEffort: () => 'off',
       select: (value) => {
         state.active = value;
       },
@@ -277,6 +278,7 @@ describe('live session evidence (ADR-0245)', () => {
     await h.session.sendMessage('initial live-id', undefined, source());
     await h.session.sendMessage('other');
     expect((await h.session.compact()).kind).toBe('compacted');
+    expect(h.requests.at(-1)?.reasoningEffort).toBe('off');
     await h.session.sendMessage('continue');
     h.state.onKey = () => {
       h.state.summary = false;

@@ -119,16 +119,21 @@ export class ReportSelection implements WorkerAttachmentPort {
     this.#unsubscribe = host.operator.subscribe(() => this.refresh());
   }
 
-  #continuable(id: string) {
+  #continuationRefusal(id: string) {
+    const issue = this.#host.operator.continuationRefusal?.(id);
+    if (issue) return issue;
     const context = this.#host.operator.contextStatus?.(id);
-    return context === 'idle' || context === 'summary' || context === 'partial';
+    return context === 'idle' || context === 'summary' || context === 'partial'
+      ? undefined
+      : 'Earlier conversation unavailable. Start fresh or use a handoff.';
   }
   #valid(report: WorkerAttachmentPreview): boolean {
     const row = this.#host.operator.worker(report.id);
     const receipt = this.#host.delivery(report.id, report.revision);
     return (
       !this.#closed &&
-      (report.intent !== 'continue' || this.#continuable(report.id)) &&
+      (report.intent === 'independent' || !this.#host.operator.shareRefusal?.(report.id)) &&
+      (report.intent !== 'continue' || !this.#continuationRefusal(report.id)) &&
       row?.revision === report.revision &&
       row.status === 'completed' &&
       row.resultAvailable === true &&
@@ -166,8 +171,12 @@ export class ReportSelection implements WorkerAttachmentPort {
       return { reason: unavailable };
     if ((intent && this.#reports.length) || this.#reports.some((item) => item.intent))
       return { reason: 'Remove the current selection before choosing a worker.' };
-    if (intent === 'continue' && !this.#continuable(id))
-      return { reason: 'Earlier conversation unavailable. Start fresh or use a handoff.' };
+    const permission = this.#host.operator.shareRefusal?.(id);
+    if (intent !== 'independent' && permission) return { reason: permission };
+    if (intent === 'continue') {
+      const reason = this.#continuationRefusal(id);
+      if (reason) return { reason };
+    }
     if (this.#reports.some((report) => report.id === id))
       return { reason: 'Already attached to your draft.' };
     const delivery = this.#host.delivery(id, revision);

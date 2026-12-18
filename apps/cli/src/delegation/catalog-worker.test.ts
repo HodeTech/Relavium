@@ -1308,6 +1308,32 @@ it('pins an opted-in EVREN worker under a SubQ parent and charges its root once'
     try {
       persistence.start();
       parent.session.start();
+      const capped = new WorkerChoices({
+        catalog,
+        parent: {
+          provider,
+          model,
+          ...(parent.context.modelDeployment ? { deployment: parent.context.modelDeployment } : {}),
+        },
+        current: () => true,
+        parentCurrent: () => true,
+        mode: () => 'ask',
+        capped: () => true,
+        review: () => Promise.resolve(false),
+      });
+      expect(
+        await capped.browse({ purpose: 'worker', tools: true, query: model }, 1, {}),
+      ).toMatchObject({
+        models: [
+          {
+            model,
+            choice: 'inherit',
+            tools: 'bounded attempt',
+            pricing: { kind: 'metered', unit: 'USD per million tokens', input: '1', output: '2' },
+          },
+        ],
+      });
+      capped.close();
       const offered = await choices.browse(
         { purpose: 'worker', tools: false, review: true, query: 'glm-5.3' },
         1,

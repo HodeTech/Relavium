@@ -59,3 +59,40 @@ it('defaults to discovery and requires exact visible review before granting the 
   expect(key('', { escape: true })).toBe('skip');
   expect(decision).not.toHaveBeenCalled();
 });
+
+it('searches a large local roster and keeps immutable indices across page jumps and filter edits', () => {
+  let card = openInstructionCard({
+    questions: [],
+    ledgerUnreadable: false,
+    modelReview: {
+      purpose: 'worker',
+      options: Array.from({ length: 12000 }, (_, i) => ({
+        title: 'Model ' + String(i),
+        connection: 'Account ' + String(i),
+        facts: 'No charge',
+      })),
+      decision: vi.fn(),
+    },
+  });
+  function key(input: string, detail: ChatKey = {}) {
+    const result = reduceInstructionKey(card, undefined, input, detail);
+    if (result.kind === 'navigate') card = result.next;
+  }
+  key('', { pageDown: true });
+  key(' ');
+  expect(card.models?.selected).toEqual([10]);
+  key('/');
+  key('11999');
+  key('', { return: true });
+  key(' ');
+  expect(card.models?.selected).toEqual([10, 11999]);
+  key('/');
+  key('x');
+  key('', { return: true });
+  key(' ');
+  expect(card.models?.selected).toEqual([10, 11999]);
+  key('/');
+  key('', { escape: true });
+  expect(card.models?.search).toBe('');
+  expect(card.models?.selected).toEqual([10, 11999]);
+});

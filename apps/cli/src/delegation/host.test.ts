@@ -2823,6 +2823,7 @@ describe('bounded delegation tool reads', () => {
         });
         expect(JSON.stringify(listing.part.result)).not.toContain('found 3 issues');
         expect(host.isDeliveryPending(first)).toBe(true);
+        const observed = host.delegates.observe?.();
         const control = {
           id,
           action: 'send',
@@ -2850,7 +2851,21 @@ describe('bounded delegation tool reads', () => {
         if (!current) throw new Error('Missing settlement');
         const prior = outcomes[1];
         if (!prior) throw new Error('Missing frame');
-        if (deliverable === 'additional') expect(host.deliveryRevision(prior)).toBe(1);
+        expect(current.worker.task).toBe('Verify patch');
+        if (!observed) throw new Error('No observed offer');
+        const stale = {
+          recipientSessionId: 'owner-session',
+          observed,
+          maxLines: 100,
+          stage: vi.fn(),
+        };
+        expect(await host.status([id], 0, stale)).toMatchObject([{ status: 'refused' }]);
+        expect(await host.status(undefined, 0, stale)).toMatchObject([{ status: 'refused' }]);
+        expect(stale.stage).not.toHaveBeenCalled();
+        if (deliverable === 'additional') {
+          expect(host.deliveryRevision(prior)).toBe(1);
+          expect(prior.worker.task).toBe('Check queue');
+        }
         const report = { action: 'report', id, reportRevision: 1, assignmentRevision: 2 };
         const preview = await toolRead(
           port.delegates,
@@ -3067,4 +3082,53 @@ describe('bounded delegation tool reads', () => {
       }
     },
   );
+});
+
+it('preserves the leaf report when forgetting every level of an idle tree', async () => {
+  const { host, built, children, port } = rig({ hang: true, maxDepth: 3 });
+  try {
+    const lead = await host.delegateTask({ name: 'Lead', task: 'Lead task' });
+    const nested = built[0]?.options.delegation;
+    if (lead.status !== 'accepted' || !nested) throw new Error('no lead');
+    const child = await nested.delegateTask({ name: 'Middle', task: 'Middle task' });
+    const deeper = built[1]?.options.delegation;
+    if (child.status !== 'accepted' || !deeper) throw new Error('no child');
+    const leaf = await deeper.delegateTask({ name: 'Leaf', task: 'Leaf task' });
+    if (leaf.status !== 'accepted') throw new Error('no leaf');
+    children[2]?.release();
+    await deeper.delegationStatus([leaf.worker.id], 1000);
+    for (const index of [1, 0]) {
+      children[index]?.release();
+      await vi.waitFor(() => expect(children[index]?.sent).toHaveLength(2));
+      children[index]?.release();
+    }
+    await host.status([lead.worker.id], 1000);
+    await toolRead(port.delegates, 'delegation_status', { ids: [lead.worker.id] });
+    const scope = host.operator.previewForget?.(lead.worker.id);
+    if (!scope) throw new Error('no scope');
+    expect(scope.scope).toHaveLength(3);
+    expect(host.operator.confirmForget?.(scope)).toBe(true);
+    expect(host.operator.history?.(leaf.worker.id)).toMatchObject([
+      { revision: 1, result: 'found 3 issues' },
+    ]);
+  } finally {
+    await host.close();
+  }
+});
+it('ends a paused return at explicit stop without waiting for expiry', async () => {
+  const { host, children } = rig({ hang: true });
+  try {
+    const launch = await host.delegateTask({ name: 'Read', task: 'first' });
+    if (launch.status !== 'accepted') throw new Error('no launch');
+    const { id } = launch.worker;
+    children[0]?.release();
+    await host.status([id], 1000);
+    await host.control({ action: 'send', id, message: 'second' });
+    expect(host.stop(id)).toBe(true);
+    expect(host.operator.history?.(id)).toMatchObject([
+      { revision: 1, delivery: 'Earlier report · Read explicitly' },
+    ]);
+  } finally {
+    await host.close();
+  }
 });

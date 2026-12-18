@@ -97,6 +97,19 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   Set `review` to request a local operator decision. A discovery grant
   shares model facts only. A returned opaque choice identifies one
   reviewed connection. It cannot transfer permission across roles.
+  Keep the same filters when paging. If the approved set changes,
+  restart on the first page. The review can search by model or account
+  without disclosing local account names. Selecting a row for discovery
+  leaves any existing dispatch permission intact.
+
+A task permission covers one accepted assignment per selected choice in
+the current user turn. From idle Settings it applies to the next user
+instruction. An unclaimed permission expires at that turn boundary.
+Settlement closes dispatch. The reviewed return to the immediate
+parent has at most five minutes, subject to the earlier deadline,
+cancellation and explicit consumption. A chat permission can outlive a
+turn and remains revocable. Both require a current owner, connection
+and operation. Opaque choices are absent from durable model context.
 
 `delegation_control` requires an `id` and an `action`. Use the observed
 `assignmentRevision` to identify the assignment. The host checks the
@@ -227,7 +240,11 @@ For an explicit one-off selection, pass `choice: { key, effort? }` to
 `delegate_task` with `inherit` or the reviewed key. Recheck the live
 choice and its permission for each attempt. Refuse a stale choice,
 an unsupported effort or an expired permission without substituting
-another connection. The operator can withdraw a grant during a run.
+another connection. A chat effort restriction on the
+current model also covers new inherited assignments. A pinned effort
+applies to automatic conversation summaries. The client request alone
+cannot establish what a provider did. The operator can withdraw a
+grant during a run.
 Withdrawal cannot recall an earlier request. Catalog
 agents keep their authored effort. A requested tool outside the allowed set
 or the parent's grant is omitted. The launch note names omitted tools when

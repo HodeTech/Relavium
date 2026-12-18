@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { type ProviderId, effortTiersFor } from '@relavium/llm';
+import type { ProviderId } from '@relavium/llm';
+import { effortTiersFor } from '../chat/effort-notice.js';
 import {
   type WorkerChoice,
   type ModelInquiry,
@@ -25,6 +26,7 @@ export interface LocalChoice {
 export interface ChoiceReview {
   readonly purpose: ModelPurpose;
   readonly options: readonly LocalChoice[];
+  readonly idle?: boolean;
   readonly decision: (
     indices: readonly number[],
     permission: ModelPermission,
@@ -38,7 +40,11 @@ export interface ChoiceActions {
 export type ReviewModels = (review: ChoiceReview, signal: AbortSignal) => Promise<boolean>;
 
 interface Inventory {
-  readonly catalog: Pick<ModelCatalogPort, 'load' | 'captureConnection'>;
+  readonly notify?: (message: string) => void;
+  readonly catalog: Pick<
+    ModelCatalogPort,
+    'load' | 'captureConnection' | 'endpointKind' | 'endpointContext'
+  >;
   readonly parent: {
     readonly model: string;
     readonly provider: ProviderId;
@@ -56,11 +62,52 @@ interface Grant {
   readonly effort?: ReasoningEffort;
   readonly purpose: ModelPurpose;
   readonly entry: ModelPickerEntry;
-  readonly current: (entries?: readonly ModelPickerEntry[]) => boolean;
+  readonly current: (entries?: InventoryPage) => boolean;
+  turn?: object;
   owner?: object;
   closed?: boolean;
 }
+// A single synchronous status projection may touch every worker. Reuse
+// the local catalog only inside that projection. Never retain a page
+// across a wait, a mutation, a credential check or a provider request.
+function identity(entry: ModelPickerEntry) {
+  return JSON.stringify([entry.provider, entry.modelId, entry.deployment?.route, entry.routeId]);
+}
+type Capture = () => boolean;
+type Captures = Map<string, Capture | undefined>;
+class InventoryPage {
+  readonly #rows = new Map<string, ModelPickerEntry[]>();
+  readonly #checked = new Map<Capture, boolean>();
+  constructor(readonly entries: readonly ModelPickerEntry[]) {
+    for (const entry of entries) {
+      const key = identity(entry);
+      const bucket = this.#rows.get(key);
+      if (bucket) bucket.push(entry);
+      else this.#rows.set(key, [entry]);
+    }
+  }
+  #live: boolean | undefined;
+  live(host: Inventory) {
+    return (this.#live ??= host.current() && host.parentCurrent());
+  }
+  matches(entry: ModelPickerEntry, capture: Capture) {
+    let current = this.#checked.get(capture);
+    if (current === undefined) {
+      current = capture();
+      this.#checked.set(capture, current);
+    }
+    const rows = this.#rows.get(identity(entry));
+    return current && rows?.length === 1 && isDeepStrictEqual(entry, rows[0]);
+  }
+}
+type CatalogRead = Map<Inventory, InventoryPage>;
+export function inspectRoutes() {
+  const pages: CatalogRead = new Map();
+  return (route: WorkerRoute) => route.inspect(pages);
+}
+
 export interface WorkerRoute {
+  readonly inspect: (pages: CatalogRead) => boolean;
   readonly model: string;
   readonly provider: ProviderId;
   readonly deployment?: ReviewedModelDeployment;
@@ -68,12 +115,14 @@ export interface WorkerRoute {
   readonly scope: 'inherited' | 'task' | 'chat';
   readonly valid: () => boolean;
   readonly returns: () => boolean;
+  readonly receivesFacts: (source: string) => boolean;
+  readonly releaseClaim: () => void;
   readonly finish: () => void;
   readonly revoke: (stop: () => void) => () => void;
 }
 
 const refuse = (reason: string) => ({ status: 'refused' as const, reason });
-const opaque = () => randomBytes(16).toString('hex');
+const opaque = () => 'choice-' + randomBytes(16).toString('hex');
 const pageSize = 6;
 function safeLabel(text: string) {
   return (
@@ -87,12 +136,31 @@ function safeLabel(text: string) {
 }
 function efforts(entry: ModelPickerEntry) {
   if (entry.connectionCapabilities?.reasoning === false) return [];
-  return entry.effortTiers ?? (entry.deployment ? [] : [...effortTiersFor(entry.modelId)]);
+  return (
+    entry.effortTiers ??
+    (entry.deployment ? [] : [...effortTiersFor(entry.modelId, entry.provider)])
+  );
 }
 
 function rates(entry: ModelPickerEntry) {
   const price = entry.pricing;
   if (entry.priceKind === 'no-charge') return { kind: 'no-charge' as const };
+  const schedule = entry.schedule;
+  if (entry.priceKnown && schedule && entry.priceKind !== 'unpriced') {
+    if (schedule.unit !== 'USD') return { kind: 'non-USD' as const };
+    const amount = (meter: string) => schedule.rates.find((rate) => rate.meter === meter)?.amount;
+    return {
+      kind: 'metered' as const,
+      unit: 'USD per million tokens',
+      input: amount('input_tokens') ?? 'unknown',
+      output: amount('output_tokens') ?? 'unknown',
+      cacheRead: amount('cache_read_tokens'),
+      cacheWrite: amount('cache_write_tokens'),
+      reasoning: amount('reasoning_tokens'),
+      perRequest: amount('requests'),
+      tiered: schedule.contextTiers.length > 0,
+    };
+  }
   if (!price || !entry.priceKnown || entry.priceKind === 'unpriced')
     return { kind: 'unknown' as const };
   return {
@@ -105,7 +173,12 @@ function rates(entry: ModelPickerEntry) {
     tiered: !!price.contextTiers?.length,
   };
 }
-function reason(entry: ModelPickerEntry, query: ModelInquiry, capped: boolean) {
+function reason(
+  entry: ModelPickerEntry,
+  query: ModelInquiry,
+  capped: boolean,
+  exactParent: boolean,
+) {
   if (!safeLabel(entry.modelId)) return 'No shareable model label. Review Models.';
   if (entry.lifecycle === 'retired' || entry.connectionStatus === 'retired')
     return 'Retired. Select another model.';
@@ -118,6 +191,12 @@ function reason(entry: ModelPickerEntry, query: ModelInquiry, capped: boolean) {
       entry.modelId !== entry.deployment.model)
   )
     return 'No exact deployment. Review Models.';
+  if (
+    query.purpose === 'worker' &&
+    !exactParent &&
+    (entry.independentAttempt || entry.streamAttempt || (query.tools && entry.toolAttempt))
+  )
+    return 'Requires the current chat connection or a workflow. Select a qualified specialist.';
   if (entry.connectionCapabilities?.streaming === false) return 'Streaming unavailable.';
   if (
     query.tools &&
@@ -128,7 +207,14 @@ function reason(entry: ModelPickerEntry, query: ModelInquiry, capped: boolean) {
     return 'Tools unavailable. Choose a tool-free task or another model.';
   if (query.effort && !efforts(entry).includes(query.effort))
     return 'Requested effort unavailable.';
-  if (capped && rates(entry).kind === 'unknown') return 'No verified rate for this spending cap.';
+  if (
+    capped &&
+    !(
+      entry.verifiedUsd ??
+      (entry.priceKnown && rates(entry).kind !== 'unknown' && rates(entry).kind !== 'non-USD')
+    )
+  )
+    return 'No verified rate for this spending cap.';
   if (
     query.inputTokens &&
     entry.contextWindowTokens &&
@@ -142,14 +228,21 @@ function describe(entry: ModelPickerEntry) {
     provider: isBuiltInLlmProviderId(entry.provider) ? entry.provider : 'Connected model',
     model: entry.modelId,
     efforts: efforts(entry),
+    path: 'text input and text output only',
+    streaming: entry.streamAttempt
+      ? 'bounded attempt'
+      : (entry.connectionCapabilities?.streaming ?? 'unknown'),
+    capacity: entry.independentAttempt ? 'bounded attempt' : 'check at use',
     tools:
       entry.toolRestriction ||
       entry.connectionCapabilities?.tools === false ||
       entry.toolsQualified === false
         ? 'unavailable'
-        : entry.toolsQualified || entry.connectionCapabilities?.tools
-          ? 'qualified'
-          : 'check at use',
+        : entry.toolAttempt
+          ? 'bounded attempt'
+          : entry.toolsQualified || entry.connectionCapabilities?.tools
+            ? 'qualified'
+            : 'check at use',
     contextTokens: entry.contextWindowTokens ?? 'unknown',
     outputTokens: entry.maxOutputTokens ?? 'unknown',
     cache: entry.promptCacheSupported ?? 'unknown',
@@ -165,15 +258,18 @@ function local(entry: ModelPickerEntry, issue: string | undefined): LocalChoice 
       ? String(rate.input) +
         ' in / ' +
         String(rate.output) +
-        ' out USD microcents per million' +
+        ' out ' +
+        rate.unit +
         (rate.tiered ? ' · tiered' : '')
       : rate.kind === 'unknown'
         ? 'Price unknown'
-        : 'No charge';
+        : rate.kind === 'non-USD'
+          ? 'Non-USD tariff'
+          : 'No charge';
   return {
     title: safeLabel(entry.modelId) ? entry.modelId : 'Model withheld',
     connection: displayText(
-      [entry.provider, entry.routeId ?? entry.deployment?.route, entry.alias]
+      [entry.provider, entry.routeId ?? entry.deployment?.route, entry.alias, entry.destination]
         .filter(Boolean)
         .join(' · '),
     ),
@@ -196,6 +292,19 @@ export class WorkerChoices {
   readonly #host: Inventory;
   readonly #grants = new Map<string, Grant>();
   readonly #stops = new Map<() => void, Grant | undefined>();
+  #turn: object | undefined;
+  beginTurn(turn: object) {
+    this.#turn = turn;
+    for (const grant of this.#grants.values())
+      if (grant.scope === 'task' && !grant.turn) grant.turn = turn;
+    return () => {
+      if (this.#turn !== turn) return;
+      this.#turn = undefined;
+      for (const grant of this.#grants.values())
+        if (grant.turn === turn && !grant.owner) this.#withdraw(grant);
+    };
+  }
+  readonly #pages = new Map<string, string>();
   #epoch = 0;
   #closed = false;
   #review: AbortController | undefined;
@@ -207,7 +316,18 @@ export class WorkerChoices {
     return this.#host.catalog
       .load('connected')
       .entries.filter((entry) => !entry.hidden)
-      .slice()
+      .map((entry) => {
+        if (!isBuiltInLlmProviderId(entry.provider)) return entry;
+        const kind = this.#host.catalog.endpointKind?.(entry.provider);
+        if (!kind) return entry;
+        return {
+          ...entry,
+          destination:
+            kind === 'custom'
+              ? 'Custom · ' + (this.#host.catalog.endpointContext?.(entry.provider) ?? 'Unverified')
+              : 'Official',
+        };
+      })
       .sort(
         (a, b) =>
           a.modelId.localeCompare(b.modelId) ||
@@ -223,27 +343,20 @@ export class WorkerChoices {
       isDeepStrictEqual(entry.deployment, parent.deployment)
     );
   }
-  #witness(entry: ModelPickerEntry) {
+  #witness(entry: ModelPickerEntry, captures: Captures = new Map()) {
     const mode = this.#host.mode();
     const epoch = this.#epoch;
-    const capture = this.#host.catalog.captureConnection?.(entry.provider, entry.deployment);
+    const key = JSON.stringify([entry.provider, entry.deployment]);
+    if (!captures.has(key))
+      captures.set(key, this.#host.catalog.captureConnection?.(entry.provider, entry.deployment));
+    const capture = captures.get(key);
     if (!capture) return;
     const snapshot = structuredClone(entry);
-    return (entries?: readonly ModelPickerEntry[]) => {
+    return (entries?: InventoryPage) => {
       try {
-        if (
-          this.#closed ||
-          epoch !== this.#epoch ||
-          !this.#host.current() ||
-          mode !== this.#host.mode() ||
-          !this.#host.parentCurrent() ||
-          !capture()
-        )
-          return false;
-        const matches = (entries ?? this.#load()).filter((item) =>
-          isDeepStrictEqual(snapshot, item),
-        );
-        return matches.length === 1;
+        if (this.#closed || epoch !== this.#epoch || mode !== this.#host.mode()) return false;
+        const page = entries ?? new InventoryPage(this.#load());
+        return page.live(this.#host) && page.matches(snapshot, capture);
       } catch {
         return false;
       }
@@ -253,24 +366,26 @@ export class WorkerChoices {
   async browse(
     query: ModelInquiry,
     page: number,
-    turn: object,
+    turn: object | undefined,
     signal?: import('@relavium/shared').AbortSignalLike,
   ) {
     if (this.#closed || !this.#host.current() || !this.#host.parentCurrent())
       return refuse('Model choices unavailable. Check the active connection.');
     const epoch = this.#epoch;
     try {
-      const entries = this.#load();
+      let entries = this.#load();
+      let reviewedCount: number | undefined;
+      let cancelled = false;
       const term = query.query?.trim().toLowerCase() ?? '';
-      const visible = entries.filter(
-        (entry) => !term || entry.modelId.toLowerCase().includes(term),
-      );
-      if (query.review && !this.#declined.has(turn)) {
+      const matches = (entry: ModelPickerEntry) =>
+        !term || entry.modelId.toLowerCase().includes(term);
+      if (query.review && (!turn || !this.#declined.has(turn))) {
         if (this.#review || signal?.aborted) return refuse('Review unavailable.');
         // Capture before the operator reads, never after an asynchronous wait.
-        const choices = visible.map((entry) => {
-          const issue = reason(entry, query, this.#host.capped());
-          const witness = issue ? undefined : this.#witness(entry);
+        const captures: Captures = new Map();
+        const choices = entries.filter(matches).map((entry) => {
+          const issue = reason(entry, query, this.#host.capped(), this.#parent(entry));
+          const witness = issue ? undefined : this.#witness(entry, captures);
           return {
             entry,
             witness,
@@ -293,6 +408,7 @@ export class WorkerChoices {
             approved = await this.#host.review(
               {
                 purpose: query.purpose,
+                idle: !turn,
                 options: choices.map((item) => item.local),
                 decision: (indices, permission, effort) => {
                   decision = {
@@ -308,27 +424,50 @@ export class WorkerChoices {
             signal?.removeEventListener('abort', abort);
             if (this.#review === controller) this.#review = undefined;
           }
-          if (controller.signal.aborted || epoch !== this.#epoch) return refuse('Review expired.');
-          if (!approved || !decision?.indices.length) this.#declined.add(turn);
-          else {
+          if (
+            controller.signal.aborted ||
+            epoch !== this.#epoch ||
+            !this.#host.current() ||
+            !this.#host.parentCurrent()
+          )
+            return refuse('Review expired.');
+          entries = this.#load();
+          if (!approved || !decision?.indices.length) {
+            cancelled = true;
+            if (turn) this.#declined.add(turn);
+          } else {
+            reviewedCount = decision.indices.length;
             const selected = decision.indices.map((i) => choices[i]);
             const pinned = decision.effort;
             if (pinned && selected.some((item) => !item?.local.efforts?.includes(pinned)))
               return refuse('Effort unavailable. Review again.');
-            const reviewed = this.#load();
+            const reviewed = new InventoryPage(entries);
             if (selected.some((item) => !item?.witness?.(reviewed)))
               return refuse('The connection changed. Review the choices again.');
+            if (decision.permission === 'task' && turn && turn !== this.#turn)
+              return refuse('Task review expired.');
+            const existing = new Map(
+              [...this.#grants.values()]
+                .filter((g) => g.purpose === query.purpose && !g.closed && !g.owner)
+                .map((g) => [identity(g.entry), g]),
+            );
             for (const item of selected) {
               if (!item?.witness) continue;
-              for (const grant of this.#grants.values()) {
-                if (grant.purpose === query.purpose && isDeepStrictEqual(grant.entry, item.entry))
-                  this.#withdraw(grant);
+              const previous = existing.get(identity(item.entry));
+              if (previous?.current(reviewed)) {
+                if (
+                  decision.permission === 'discover' ||
+                  (previous.scope === decision.permission && previous.effort === pinned)
+                )
+                  continue;
+                this.#withdraw(previous);
               }
               const key = opaque();
               this.#grants.set(key, {
                 key,
                 purpose: query.purpose,
                 scope: decision.permission,
+                ...(decision.permission === 'task' && turn ? { turn } : {}),
                 ...(pinned ? { effort: pinned } : {}),
                 entry: structuredClone(item.entry),
                 current: item.witness,
@@ -337,19 +476,32 @@ export class WorkerChoices {
           }
         }
       }
-      const parent = visible.find((entry) => this.#parent(entry));
+      const inventory = new InventoryPage(entries);
+      const parent = entries.find((entry) => matches(entry) && this.#parent(entry));
       const choices = [];
-      if (parent && !reason(parent, query, this.#host.capped()))
-        choices.push({ ...describe(parent), choice: 'inherit', scope: 'current chat' });
+      const pinned = this.inheritedLimit(query.purpose);
+      if (
+        parent &&
+        (!pinned ||
+          (pinned.current(inventory) && (!query.effort || query.effort === pinned.effort))) &&
+        !reason(parent, query, this.#host.capped(), true)
+      )
+        choices.push({
+          ...describe(parent),
+          ...(pinned?.effort ? { efforts: [pinned.effort] } : {}),
+          choice: 'inherit',
+          scope: 'current chat',
+        });
       for (const grant of this.#grants.values()) {
         if (
           grant.purpose !== query.purpose ||
           grant.closed ||
           (query.effort && grant.effort && query.effort !== grant.effort) ||
           grant.owner ||
-          !grant.current(entries) ||
-          reason(grant.entry, query, this.#host.capped()) ||
-          !visible.some((item) => isDeepStrictEqual(item, grant.entry))
+          (grant.scope === 'task' && (!grant.turn || grant.turn !== turn)) ||
+          !matches(grant.entry) ||
+          !grant.current(inventory) ||
+          reason(grant.entry, query, this.#host.capped(), this.#parent(grant.entry))
         )
           continue;
         choices.push({
@@ -359,6 +511,33 @@ export class WorkerChoices {
           scope: grant.scope,
         });
       }
+      // An offset is meaningful only on the same ordered public set.
+      // Do not reveal private catalog revisions through the page token.
+      if (turn) {
+        const filter = JSON.stringify([
+          query.purpose,
+          query.tools,
+          query.inputTokens,
+          query.effort,
+          term,
+        ]);
+        const membership = JSON.stringify(
+          choices.map((item) => (item.choice === 'inherit' ? item : item.choice)),
+        );
+        if (page > 1 && this.#pages.get(filter) !== membership)
+          return refuse('Model choices changed. Start again at page 1.');
+        if (page === 1) {
+          if (this.#pages.size >= 16) this.#pages.clear();
+          this.#pages.set(filter, membership);
+        }
+      } else
+        this.#host.notify?.(
+          cancelled
+            ? 'Model review cancelled. Permissions unchanged.'
+            : reviewedCount
+              ? 'Model permissions reviewed for ' + String(reviewedCount) + ' choices.'
+              : 'No connected models. Open Models to check connections.',
+        );
       const offset = (page - 1) * pageSize;
       return {
         page,
@@ -371,6 +550,41 @@ export class WorkerChoices {
     }
   }
 
+  inheritedLimit(purpose: ModelPurpose) {
+    return [...this.#grants.values()].find(
+      (grant) =>
+        grant.purpose === purpose &&
+        grant.scope === 'chat' &&
+        !!grant.effort &&
+        this.#parent(grant.entry),
+    );
+  }
+  allowsDiscovery(
+    key: string,
+    purpose: import('../chat/evidence-grants.js').EvidencePurpose,
+    target?: string,
+  ) {
+    const grant = this.#grants.get(key);
+    if (
+      !grant ||
+      !grant.current() ||
+      (grant.scope === 'task' && (!grant.turn || this.#turn !== grant.turn))
+    )
+      return false;
+    if (purpose === 'turn' || purpose === 'summary') return true;
+    if (purpose !== 'delegate') return false;
+    if (target === 'inherit') return true;
+    const destination = target ? this.#grants.get(target) : undefined;
+    return (
+      grant.scope !== 'discover' &&
+      grant.purpose === 'worker' &&
+      destination?.purpose === 'worker' &&
+      destination.scope !== 'discover' &&
+      !destination.closed &&
+      destination.current()
+    );
+  }
+
   admit(
     choice: WorkerChoice,
     purpose: ModelPurpose,
@@ -379,9 +593,9 @@ export class WorkerChoices {
   ): WorkerRoute | { reason: string } {
     try {
       const inherited = choice.key === 'inherit';
-      const grant = this.#grants.get(choice.key);
+      const grant = inherited ? this.inheritedLimit(purpose) : this.#grants.get(choice.key);
       const entry = inherited ? this.#load().find((item) => this.#parent(item)) : grant?.entry;
-      const current = inherited && entry ? this.#witness(entry) : grant?.current;
+      const current = inherited && entry && !grant ? this.#witness(entry) : grant?.current;
       const scope = inherited ? 'inherited' : grant?.scope;
       const issue = {
         reason: 'Choice unavailable. Review the exact model and account before sending.',
@@ -394,6 +608,7 @@ export class WorkerChoices {
         (!inherited &&
           (!grant ||
             grant.closed ||
+            (grant.scope === 'task' && (!grant.turn || grant.turn !== this.#turn)) ||
             grant.purpose !== purpose ||
             (grant.owner && grant.owner !== owner)))
       )
@@ -402,14 +617,13 @@ export class WorkerChoices {
         return { reason: 'Effort outside the reviewed range.' };
       const effort = choice.effort ?? grant?.effort;
       const inquiry = { purpose, tools, ...(effort ? { effort } : {}) };
-      const why = reason(entry, inquiry, this.#host.capped());
+      const why = reason(entry, inquiry, this.#host.capped(), this.#parent(entry));
       if (why) return { reason: why };
       const epoch = this.#epoch;
-      const returns = () =>
+      const returns = (entries?: InventoryPage) =>
         !this.#closed &&
         epoch === this.#epoch &&
-        this.#host.current() &&
-        current() &&
+        current(entries) &&
         (!grant || this.#grants.get(grant.key) === grant);
       if (!returns()) return issue;
       if (grant && scope === 'task') grant.owner = owner;
@@ -419,8 +633,39 @@ export class WorkerChoices {
         ...(entry.deployment ? { deployment: entry.deployment } : {}),
         ...(effort ? { effort } : {}),
         scope,
-        returns,
-        valid: () => returns() && !grant?.closed && !reason(entry, inquiry, this.#host.capped()),
+        returns: () => returns(),
+        inspect: (pages) => {
+          try {
+            let entries = pages.get(this.#host);
+            if (!entries) {
+              entries = new InventoryPage(this.#load());
+              pages.set(this.#host, entries);
+            }
+            return (
+              returns(entries) &&
+              !grant?.closed &&
+              !reason(entry, inquiry, this.#host.capped(), this.#parent(entry))
+            );
+          } catch {
+            return false;
+          }
+        },
+        valid: () =>
+          returns() &&
+          (!grant || grant.scope !== 'task' || grant.owner === owner) &&
+          !grant?.closed &&
+          !reason(entry, inquiry, this.#host.capped(), this.#parent(entry)),
+        receivesFacts: (source) =>
+          purpose === 'worker' &&
+          returns() &&
+          !grant?.closed &&
+          this.allowsDiscovery(source, 'delegate', choice.key),
+        releaseClaim: () => {
+          if (grant?.scope === 'task' && grant.owner === owner && !grant.closed) {
+            delete grant.owner;
+            if (grant.turn !== this.#turn) this.#withdraw(grant);
+          }
+        },
         finish: () => {
           if (grant?.scope === 'task') grant.closed = true;
         },
@@ -461,7 +706,8 @@ export class WorkerChoices {
         };
       }),
     review: async (purpose) => {
-      await this.browse({ purpose, tools: false, review: true }, 1, {});
+      const result = await this.browse({ purpose, tools: false, review: true }, 1, undefined);
+      if ('reason' in result) this.#host.notify?.(result.reason);
     },
   };
   get active() {
@@ -470,6 +716,7 @@ export class WorkerChoices {
   withdraw() {
     this.#epoch++;
     this.#grants.clear();
+    this.#pages.clear();
     this.#review?.abort();
     for (const stop of [...this.#stops.keys()]) stop();
     this.#stops.clear();

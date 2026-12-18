@@ -277,3 +277,51 @@ it('retires quoted worker handles in answers and summaries even across terminal 
   expect(live.inert(quote)).toBe('_[worker]_ [worker]-report [worker] work-queue');
   expect(live.inert(id.replace('1234', '12\u001b[0m34'))).toBe('[worker]');
 });
+
+it('keeps an automatic turn from directing the same child but permits the next admitted assignment', () => {
+  const { tools, liveEvidence: live, ctx } = setup();
+  live.protect([{ id: 'child', revision: 1, source: 'worker-result' }]);
+  const send = (id: string) =>
+    tools.context(
+      action('delegation_control', { action: 'send', id, message: 'Check the fix' }),
+      ctx,
+      live,
+    );
+  const done = live.work.begin('automatic');
+  expect(() => send('child')).toThrow();
+  done();
+  const finish = live.work.begin('assignment');
+  expect(send('child')).toBe(ctx);
+  expect(() => send('other')).toThrow();
+  finish();
+});
+it('does not widen a network result into a worker grant or a mixed report into a choice', () => {
+  const { tools, liveEvidence: live, ctx } = setup();
+  const finish = live.work.begin('user');
+  const key = 'choice-' + 'a'.repeat(32);
+  const send = () =>
+    tools.context(
+      action('delegate_task', { name: 'review', task: 'check', choice: { key } }),
+      ctx,
+      live,
+    );
+  let current = true;
+  live.grants.bind(
+    (entry, purpose, target) =>
+      entry.source === 'model-discovery' && current && (purpose !== 'delegate' || target === key),
+  );
+  live.protect([{ id: key, revision: 1, source: 'model-discovery' }]);
+  const metadata = live.current();
+  if (!metadata) throw new Error('Missing scope');
+  expect(send()).toBe(ctx);
+  current = false;
+  expect(() => send()).toThrow();
+  expect(live.allows(metadata, 'turn', 'main', 'test')).toBe(false);
+  current = true;
+  live.protect([{ id: 'network', revision: 1, source: 'network' }]);
+  expect(() => send()).toThrow();
+  expect(live.inert('echo choice-' + 'a'.repeat(10) + '\u001b[0m' + 'a'.repeat(22))).toBe(
+    'echo [model choice]',
+  );
+  finish();
+});

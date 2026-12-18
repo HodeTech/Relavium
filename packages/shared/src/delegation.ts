@@ -376,7 +376,7 @@ export const ModelInquirySchema = z
 export type ModelInquiry = z.infer<typeof ModelInquirySchema>;
 export const WorkerChoiceSchema = z
   .object({
-    key: z.string().regex(/^(?:inherit|[0-9a-f]{32})$/u),
+    key: z.string().regex(/^(?:inherit|choice-[0-9a-f]{32})$/u),
     effort: z.enum(REASONING_EFFORTS).optional(),
   })
   .strict();

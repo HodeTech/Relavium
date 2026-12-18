@@ -39,8 +39,11 @@ export class LiveEvidence implements SessionOriginBinding {
     if (this.#route) throw new Error('A worker route cannot change.');
     this.#route = route;
   }
+  summaryEffort() {
+    return this.#route?.effort;
+  }
   boundRequest(
-    purpose: 'turn' | 'summary',
+    _purpose: 'turn' | 'summary',
     model: string,
     provider: string,
     request?: { model: string; reasoningEffort?: string | undefined },
@@ -53,9 +56,7 @@ export class LiveEvidence implements SessionOriginBinding {
       route.provider === provider &&
       (!request ||
         (request.model === model &&
-          (purpose !== 'turn' ||
-            route.effort === undefined ||
-            request.reasoningEffort === route.effort)))
+          (route.effort === undefined || request.reasoningEffort === route.effort)))
     );
   }
   invoked(purpose: 'turn' | 'summary', effort: string | undefined) {
@@ -66,9 +67,17 @@ export class LiveEvidence implements SessionOriginBinding {
     return this.#used.map((row) => ({ ...row }));
   }
 
-  canContinue(id: string): boolean {
+  mayDelegate(key: string) {
     return (
       this.work.user &&
+      !!this.#selected &&
+      this.available() &&
+      this.grants.allows(this.#selected, 'delegate', key)
+    );
+  }
+  canContinue(id: string): boolean {
+    return (
+      (this.work.user || this.work.assigned) &&
       !!this.#selected &&
       this.available() &&
       this.grants.allows(this.#selected, 'continue', id)
@@ -101,12 +110,10 @@ export class LiveEvidence implements SessionOriginBinding {
   // A start receipt carries a live handle, but no child's report. Protect
   // its derivatives without blocking the next independent start. Once a
   // report or question arrives, treat mixed derivatives as inseparable.
-  #received = false;
   protectLaunch(): void {
     this.#selected ??= this.#scope;
   }
   protect(entries?: readonly Contribution[]): void {
-    this.#received = true;
     const scope = this.grants.issue(
       entries?.length ? entries : [{ id: '', revision: 0, source: 'worker-tool' }],
     );
@@ -114,7 +121,10 @@ export class LiveEvidence implements SessionOriginBinding {
     if (!this.#selected) throw new Error('Worker evidence unavailable.');
   }
   restricted(): boolean {
-    return this.#received && this.#selected !== undefined;
+    return !!this.#selected && this.grants.restricted(this.#selected);
+  }
+  networkResult(): boolean {
+    return !!this.#selected && this.grants.has(this.#selected, 'network');
   }
   select(scope: SessionEvidenceScope | undefined): void {
     if (scope && !this.grants.known(scope))
@@ -181,13 +191,18 @@ export class LiveEvidence implements SessionOriginBinding {
       version: 1,
       purpose: 'attachment',
       instruction,
-      frames: reports.map(({ id, revision, excerpt, clipped }) => ({
+      frames: reports.map(({ id, revision, excerpt, clipped, intent }) => ({
         source: 'worker-result',
         assignment: this.#identity(id, revision),
         revision,
         excerpt,
         clipped,
-        scope: this.grants.issue([{ id, revision, source: 'worker-result' }]),
+        // The independent selector contains only a fixed host instruction.
+        // No text or authority from the earlier worker goes to the new job.
+        scope:
+          intent === 'independent'
+            ? this.#scope
+            : this.grants.issue([{ id, revision, source: 'worker-result' }]),
       })),
     });
   }
@@ -241,7 +256,6 @@ export class LiveEvidence implements SessionOriginBinding {
     if (!validated.success)
       throw new Error('Cannot verify the worker evidence for this conversation.');
     this.#selected = staged;
-    this.#received = true;
     return validated.data;
   }
 }

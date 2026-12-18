@@ -1,5 +1,9 @@
 import { ToolDeniedByUserError, type ToolRegistry } from '@relavium/core';
-import { DELEGABLE_READ_TOOLS, DelegationControlSchema } from '@relavium/shared';
+import {
+  DELEGABLE_READ_TOOLS,
+  DelegationControlSchema,
+  EphemeralAgentSpecSchema,
+} from '@relavium/shared';
 
 import { withRelayCard, type DelegationDelegates, type RelayCard } from '../delegation/port.js';
 import { relayMessage } from '../delegation/delivery-batch.js';
@@ -69,13 +73,25 @@ export class EvidenceTools {
         (call.name === 'delegate_task' && ctx.delegateTask === this.#delegation.delegateTask))
     )
       return ctx;
-    const restricted = evidence.restricted();
+    // A successful Web result binds any derivative sent to another
+    // recipient. The original Web grant continues to govern Web actions.
+    const network = evidence.networkResult();
+    if (
+      network &&
+      ['delegate_task', 'invoke_agent', 'run_workflow', 'author_workflow'].includes(call.name)
+    )
+      return refuse(call.name);
+    const restricted = evidence.restricted() || (network && call.name === 'delegation_control');
     if (
       (!restricted && call.name !== 'delegation_control') ||
       call.providerExecuted === true ||
       !ctx.grantedToolIds.has(call.name)
     )
       return ctx;
+    if (call.name === 'delegate_task') {
+      const parsed = EphemeralAgentSpecSchema.safeParse(call.args);
+      if (parsed.success && evidence.mayDelegate(parsed.data.choice?.key ?? 'inherit')) return ctx;
+    }
     if (this.#governed.has(call.name))
       return reviewsEvidence(ctx.approval?.confirm, evidence) ? ctx : refuse(call.name);
 

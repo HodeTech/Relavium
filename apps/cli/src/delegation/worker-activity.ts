@@ -104,6 +104,8 @@ export interface WorkerActivity {
   readonly previewForget?: (id: string) => ForgetPreview | undefined;
   readonly confirmForget?: (preview: ForgetPreview) => boolean;
   readonly history?: (id: string) => readonly import('./report-history.js').PreviousReport[];
+  readonly shareRefusal?: (id: string) => string | undefined;
+  readonly continuationRefusal?: (id: string) => string | undefined;
   readonly contextStatus?: (id: string) => ContextStatus | undefined;
   readonly attachment?: WorkerAttachmentPort;
   /** One stable root order per inspector. Later arrivals append without moving a selection. */
@@ -127,6 +129,8 @@ interface Owner {
   readonly attempts?: () => readonly { ordinal: number; purpose: string; effort: string }[];
   readonly forgetScope?: () => ForgetPreview['scope'] | undefined;
   readonly forget?: () => void;
+  readonly shareRefusal?: () => string | undefined;
+  readonly continuationRefusal?: () => string | undefined;
   readonly contextStatus?: () => ContextStatus | undefined;
   readonly result: () => DelegationResult;
   readonly transcript: () => readonly DelegationTranscriptEntry[];
@@ -256,6 +260,8 @@ export class WorkerProjection {
       owner.forget();
       return true;
     },
+    shareRefusal: (id: string) => this.#entries.get(id)?.owner?.shareRefusal?.(),
+    continuationRefusal: (id: string) => this.#entries.get(id)?.owner?.continuationRefusal?.(),
     contextStatus: (id: string) => {
       const entry = this.#entries.get(id);
       return entry && !entry.owner ? 'released' : entry?.owner?.contextStatus?.();

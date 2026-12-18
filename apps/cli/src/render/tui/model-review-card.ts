@@ -10,6 +10,9 @@ import type { ChatKey } from './chat-input.js';
 
 export interface ModelReviewState {
   readonly selected: readonly number[];
+  readonly search?: string;
+  readonly editing?: boolean;
+  readonly matches?: readonly number[] | undefined;
   readonly scope: ModelPermission;
   readonly confirming: boolean;
   readonly effort?: import('@relavium/shared').ReasoningEffort | undefined;
@@ -38,7 +41,11 @@ export function modelReviewFrame(
   const choice = review.options[card.selected];
   const count = String(state.selected.length) + ' selected';
   const summary =
-    scopeLabels[state.scope] +
+    (state.scope === 'task'
+      ? review.idle
+        ? 'One assignment per choice on your next instruction'
+        : 'One assignment per choice this turn'
+      : scopeLabels[state.scope]) +
     ' · ' +
     count +
     ' · ' +
@@ -50,11 +57,11 @@ export function modelReviewFrame(
         ...(state.scope === 'discover'
           ? ['No task or project data goes to a listed recipient.']
           : [
-              'Allow assignments, local file reads, follow-ups, derived evidence and questions for the selected role. The immediate parent may receive results. Each call can cost money.',
+              'Workers approved for this role may also receive shared model facts for that role. Allow assignments, local file reads, follow-ups, derived evidence and questions for the selected role. The immediate parent may receive results. Each call can cost money.',
               state.scope === 'task'
                 ? 'Each choice ends at settlement. One result may return within 5 minutes or the earlier deadline. No later replay.'
-                : 'Until withdrawal or chat replacement. An automatic return has at most 5 minutes.',
-              'Withdraw in Activity. Already sent data and charges remain.',
+                : 'Until withdrawal or chat replacement. An automatic return has at most 5 minutes. An effort limit on the chat model also applies to new inherited assignments.',
+              'Changing an existing chat permission for this role stops its workers and withholds pending results. Withdraw in Activity. Already sent data and charges remain.',
             ]),
         ...state.selected.flatMap((index) => {
           const row = review.options[index];
@@ -64,11 +71,17 @@ export function modelReviewFrame(
     : [
         'Review models for this task · ' + review.purpose,
         summary,
-        String(card.selected + 1) +
+        ...(state.editing || state.search
+          ? [
+              (state.editing ? 'Find · ' : 'Filter · ') +
+                (state.search || 'Type a model or account'),
+            ]
+          : []),
+        String((state.matches ? state.matches.indexOf(card.selected) : card.selected) + 1) +
           ' of ' +
-          String(review.options.length) +
+          String(state.matches?.length ?? review.options.length) +
           (state.selected.includes(card.selected) ? ' · Selected' : ' · Not selected'),
-        choice?.title ?? 'No choices',
+        choice?.title ?? 'No matching models. Change the filter.',
         choice?.connection ?? '',
         choice?.facts ?? '',
         choice?.reason ?? 'Choose one or more models and review the permission.',
@@ -93,19 +106,29 @@ export function modelReviewFrame(
             : [{ keys: '→', verb: 'review every page' }],
         ),
       ]
-    : [
-        legendItems([
-          { keys: '↑ ↓', verb: 'model' },
-          { keys: 'Space', verb: 'select' },
-          { keys: 'Tab', verb: 'scope' },
-          { keys: '← →', verb: 'page' },
-        ]),
-        legendItems([
-          { keys: 'e', verb: 'effort' },
-          { keys: 'Enter', verb: 'review' },
-          { keys: 'Esc', verb: 'cancel' },
-        ]),
-      ];
+    : state.editing
+      ? [
+          legendItems([
+            { keys: 'Enter', verb: 'apply' },
+            { keys: 'Esc', verb: 'clear' },
+          ]),
+          legendItems([{ keys: 'Ctrl+N', verb: 'cancel' }]),
+        ]
+      : [
+          legendItems([
+            { keys: '/', verb: 'find' },
+            { keys: '↑ ↓', verb: 'model' },
+            { keys: 'Space', verb: 'select' },
+            { keys: 'Tab', verb: 'scope' },
+            { keys: '← →', verb: 'page' },
+          ]),
+          legendItems([
+            { keys: 'PgUp PgDn', verb: 'jump' },
+            { keys: 'e', verb: 'effort' },
+            { keys: 'Enter', verb: 'review' },
+            { keys: 'Esc', verb: 'cancel' },
+          ]),
+        ];
   return {
     rows: [
       fitColumns('Page ' + String(page + 1) + ' of ' + String(pages), width),
@@ -137,6 +160,26 @@ export function modelReviewKey(
     kind: 'navigate',
     next: { ...card, page: 0, selected, models: { ...state, ...patch }, inspected: new Set() },
   });
+  if (state.editing) {
+    if (key.escape)
+      return update({ editing: false, search: '', matches: undefined }, Math.max(0, card.selected));
+    if (key.return) return update({ editing: false });
+    if (key.ctrl) return { kind: 'foreign' };
+    const prior = state.search ?? '';
+    const search = key.backspace
+      ? Array.from(prior).slice(0, -1).join('')
+      : input && /^[\p{L}\p{N} ._+:/()-]+$/u.test(input)
+        ? (prior + input).slice(0, 120)
+        : prior;
+    if (search === prior) return { kind: 'foreign' };
+    const term = search.toLowerCase();
+    const matches = term
+      ? review.options.flatMap((option, index) =>
+          (option.title + ' ' + option.connection).toLowerCase().includes(term) ? [index] : [],
+        )
+      : undefined;
+    return update({ search, matches }, matches ? (matches[0] ?? -1) : 0);
+  }
   if (key.escape) return state.confirming ? update({ confirming: false }) : { kind: 'skip' };
   if (
     control(key, input, 'y') &&
@@ -152,17 +195,21 @@ export function modelReviewKey(
     return { kind: 'navigate', next: { ...card, page } };
   }
   if (state.confirming) return { kind: 'foreign' };
-  if (key.upArrow || key.downArrow)
-    return update(
-      {},
-      Math.max(0, Math.min(review.options.length - 1, card.selected + (key.downArrow ? 1 : -1))),
-    );
+  if (input === '/') return update({ editing: true });
+  if (key.upArrow || key.downArrow || key.pageUp || key.pageDown) {
+    const count = state.matches?.length ?? review.options.length;
+    if (!count) return { kind: 'foreign' };
+    const index = state.matches ? state.matches.indexOf(card.selected) : card.selected;
+    const diff = key.pageUp ? -10 : key.pageDown ? 10 : key.upArrow ? -1 : 1;
+    const next = Math.max(0, Math.min(count - 1, index + diff));
+    return update({}, state.matches?.[next] ?? next);
+  }
   if (key.eventType === 'repeat') return { kind: 'foreign' };
   if (key.tab)
     return update({
       scope: state.scope === 'discover' ? 'task' : state.scope === 'task' ? 'chat' : 'discover',
     });
-  if (input === ' ' && !review.options[card.selected]?.reason) {
+  if (input === ' ' && review.options[card.selected] && !review.options[card.selected]?.reason) {
     const selected = state.selected.includes(card.selected)
       ? state.selected.filter((i) => i !== card.selected)
       : [...state.selected, card.selected];

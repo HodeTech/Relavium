@@ -191,6 +191,7 @@ const rate = {
   priceKnown: true,
   effectiveRateLabel: 'USD schedule',
   priceKind: 'metered',
+  verifiedUsd: true,
   rateEffectiveFrom: '2026-12-01T00:00:00Z',
   routePriceSource: 'operator',
 };
@@ -254,6 +255,7 @@ const priorCatalog = {
     {
       ...account,
       effectiveRateLabel: 'credits schedule',
+      verifiedUsd: false,
       connectionStatus: 'usd_rate_required',
       available: false,
     },

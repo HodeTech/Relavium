@@ -34,6 +34,12 @@ export class WorkMandate {
     return this.#target;
   }
   #observe: ReturnType<NonNullable<DelegationDelegates['observe']>> | undefined;
+  get observed() {
+    return this.#observe;
+  }
+  get assigned() {
+    return this.#origin === 'assignment';
+  }
   get user() {
     return this.#origin === 'user';
   }

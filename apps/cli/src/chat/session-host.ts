@@ -1175,6 +1175,10 @@ function buildSessionRuntime(
         if (!ctx.signal?.aborted) contextFault?.('capture');
       }
     }
+    // Do not lose a network recipient boundary when the root paraphrases
+    // a tool result or compacts it before starting a different worker.
+    if (opts.delegation && pending && outcome.events.result.success)
+      liveEvidence.protect([{ id: 'network', revision: 1, source: 'network' }]);
     mediation?.returned(outcome, () => {
       if (call.name === 'delegate_task' || call.name === 'invoke_agent')
         liveEvidence.protectLaunch();

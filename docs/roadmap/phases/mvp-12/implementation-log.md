@@ -3109,3 +3109,94 @@ passed with 252 outputs, 1,181 inputs and 18 external dependencies.
 The pinned CLI workload is unchanged at 571 cases. See the updated
 [delegation contract](../../../reference/contracts/delegation-io.md#status-and-control)
 and [built-in tools](../../../reference/shared-core/built-in-tools.md).
+
+### Step 7a · First independent review
+
+Three fresh reviewers read the whole change from `fc5718189` to
+`d7a959efa`. The continuity reviewer reported five high and two medium
+findings. The model and interface reviewer reported six high and four
+medium findings. The separate defensive security review reported four
+high and four medium findings. No blockers or lows. These counts include
+overlapping findings about task lifetime, effort and operator controls.
+The package coverage run passed 13,946 tests in 520 files with 13
+skipped, 93.90% lines and 91.31% branches.
+
+- Scope one assignment per choice to the issuing user turn. In idle
+  settings show that the next user instruction owns it. End unused
+  permissions on exit from the turn, including unselected siblings.
+  Release an unused claim when launch fails. A discovery-only review
+  cannot cancel active assignments. Explain the effect of changing a
+  permission before approval. Check inherited requests against the
+  chat effort restriction and apply a pinned effort to compaction too.
+  Activity calls the recorded effort a client request. Actual provider
+  handling is unverified where no wire observation exists.
+- Keep the destination on the local review and bind proof to the exact
+  connection. Label limited attempts, including a route needing an
+  interactive exception, and distinguish independently eligible workers.
+  Project the verified USD schedule from the pricing owner and keep
+  amount, unit, cache and tier information together. Preserve the
+  separate cap decision even without a displayable amount. In Settings
+  report cancellation, missing models or a changed connection through
+  the owning chat. Search by model or account, jump ten at a time and
+  preserve selection by original row across filters. A changed public
+  set interrupts paging. A private change is not a public counter.
+- Recheck the disclosure of the returned choices separately from permission
+  to launch. Bind contributions to the reviewed role, include them in
+  summary and delivery checks and retire echoed choice handles on durable
+  projections. Guard model-written transfer after Web and network MCP
+  results. Test the intersection with worker output. Retain a separate,
+  clean operator brief for an independent assignment when the original
+  recipient permission has ended.
+- Check the live continuation refusal on selection and at submission.
+  Apply this to exhausted, stopped, isolated and unavailable specialists.
+  A lead can follow up with its own child during an admitted assignment.
+  An automatic delivery cannot. Bind delayed status reads, including
+  implicit selection of all workers, to the original offer. Save the
+  actual follow-up task for each revision. A nested notice for a prior
+  version uses its archived result. Preserve leaf reports before closing
+  intermediate owners. Stop ends task permission, unpins earlier reports
+  and retains the recorded answer for inspection.
+
+In a separate local copy eight context reads reloaded a small two-account
+catalog 16 times. Reading a single snapshot per synchronous projection
+cut that to eight. Total elapsed time was variable. A synthetic 800-entry
+native catalog on one connection took 624 ms to review and 294 ms for
+the last page in the first sample. With a keyed index and per-projection
+connection checks the same run took 137 ms and 31 ms respectively.
+These single samples from a busy machine do not establish a latency
+guarantee. Pin work counts in the suite instead. One capture per distinct
+connection. Recheck on both sides of any wait and on every actual send.
+A projection never authorizes dispatch. Recheck the parent after a declined
+review too.
+
+The first full run of the corrections caught 25 regressions in
+`web-journey.test.tsx`. Applying worker-specific approval handling to
+the original research recipient interfered with its own allowed
+follow-up actions. Keep the existing Web decision for that recipient.
+Apply network recipient restrictions when directing derived work
+elsewhere. Eight isolated research controls passed after that change.
+A second test with an explicitly selected worker exposed a similar
+problem on return to the same chat-scoped worker. Validate its right
+to the model facts as well as its right to its own history. Both chat
+hosts exercised both task expiry and a real second request on a chat
+grant. The packaged Savant control now checks the operator schedule
+under a cap. A core compaction control observed `off` on the summary
+request. These are local controlled checks.
+
+That run also found three exact catalog projections that lacked the
+new USD cap evidence. Assert it for operator USD prices and verify
+that credit schedules cannot satisfy that cap. All 39 projection and
+packaged controls passed together. Separately, exercise the real chat
+store and TTY input on both 80 by 24 hosts in a local copy. Searching
+for the second account, selecting one task and Low, reviewing the pages
+and approving after the guard elapsed yielded the exact original row,
+permission and effort once, without submitting to the composer. The
+projected body and legend stayed inside the floor. This test used
+owned TTY streams, without a human or physical terminal.
+
+The final correction run passed 28 lint, type and test tasks and seven
+builds. CLI passed 36,924 with 84 skipped, core passed 6,795 with one
+skipped and DB passed 1,566. All 177 bootstrap controls and the finite
+closure passed at 252 outputs, 1,181 inputs and 18 dependencies. The
+pinned CLI count remains 571. All 23 usage and 141 secrets mutation
+targets still match exactly once.

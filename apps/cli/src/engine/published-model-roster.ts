@@ -50,6 +50,7 @@ import { CatalogWireError } from './signed-catalog/wire-json.js';
 
 type PublishedModel = NonNullable<ProviderDefinitionV1['models']>[number];
 type PublishedTariff = {
+  readonly schedule?: import('../providers/route-spending.js').ReviewedModelPrice['schedule'];
   readonly label: string;
   readonly unit: string;
   readonly effectiveFrom: string;
@@ -199,6 +200,7 @@ export function readPublishedModelRoster(
               ? `${input.amount} / ${output.amount} ${rate.unit} per 1M · signed catalog`
               : `${rate.unit} schedule · signed catalog`,
           unit: rate.unit,
+          schedule: { unit: rate.unit, rates: rate.rates, contextTiers: rate.contextTiers },
           effectiveFrom: rate.effectiveFrom,
         };
       },
@@ -444,6 +446,12 @@ export function projectPublishedBuiltInModels(
         ...(output === undefined ? {} : { maxOutputTokens: output }),
         ...(override === undefined
           ? {
+              ...(tariff
+                ? {
+                    verifiedUsd: tariff.unit === 'USD',
+                    ...(tariff.schedule ? { schedule: tariff.schedule } : {}),
+                  }
+                : {}),
               effectiveRateLabel: tariff?.label ?? 'No verified catalog tariff for this connection',
             }
           : { pricing: override }),

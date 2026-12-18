@@ -1,6 +1,6 @@
 import { it, expect, vi } from 'vitest';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
-import { WorkerChoices, type ModelPermission } from './worker-choices.js';
+import { inspectRoutes, WorkerChoices, type ModelPermission } from './worker-choices.js';
 import { LiveEvidence } from '../chat/live-evidence.js';
 
 const parent = { provider: 'openai', model: 'parent' };
@@ -50,6 +50,7 @@ function inventory(scope: ModelPermission | 'cancel' | 'rotate', pinned?: 'high'
   return {
     choices,
     review,
+    captureConnection,
     entries,
     load,
     rotate: () => {
@@ -61,7 +62,9 @@ function inventory(scope: ModelPermission | 'cancel' | 'rotate', pinned?: 'high'
   };
 }
 async function keyOf(choices: WorkerChoices) {
-  const offered = await choices.browse({ ...query, review: true, query: 'm-01' }, 1, {});
+  const turn = {};
+  choices.beginTurn(turn);
+  const offered = await choices.browse({ ...query, review: true, query: 'm-01' }, 1, turn);
   if (!('models' in offered) || !offered.models[0]) throw new Error('Missing choice');
   return offered.models[0].choice;
 }
@@ -123,7 +126,14 @@ it('separates task admission, live account and one delayed return', async () => 
   expect(
     actual.boundRequest('turn', 'm-01', 'openai', { model: 'm-01', reasoningEffort: 'high' }),
   ).toBe(true);
-  expect(actual.boundRequest('summary', 'm-01', 'openai', { model: 'm-01' })).toBe(true);
+  expect(actual.boundRequest('summary', 'm-01', 'openai', { model: 'm-01' })).toBe(false);
+  expect(actual.summaryEffort()).toBe('high');
+  expect(
+    actual.boundRequest('summary', 'm-01', 'openai', {
+      model: 'm-01',
+      reasoningEffort: actual.summaryEffort(),
+    }),
+  ).toBe(true);
   bound.finish();
   expect(bound.valid()).toBe(false);
   expect(bound.returns()).toBe(true);
@@ -191,4 +201,123 @@ it('pins two identical provider and model pairs by deployment and never exposes 
   expect(choices.actions.inspect()[0]?.withdraw()).toBe(true);
   expect(one.valid()).toBe(false);
   expect(two.valid()).toBe(true);
+});
+
+it('samples each distinct native connection once per review and never reuses a status page for dispatch', async () => {
+  const { choices, entries, load, captureConnection } = inventory('chat');
+  for (let i = entries.length; i < 800; i++) entries.push(row(i));
+  const answer = await choices.browse({ ...query, review: true }, 1, {});
+  if (!('models' in answer)) throw new Error('Missing roster');
+  expect(captureConnection).toHaveBeenCalledTimes(1);
+  const routes = answer.models
+    .filter((item) => item.choice !== 'inherit')
+    .map((item) => {
+      const route = choices.admit({ key: item.choice }, 'worker', true, {});
+      if ('reason' in route) throw new Error('Missing choice');
+      return route;
+    });
+  expect(routes).toHaveLength(5);
+  const tail = await choices.browse(query, 134, {});
+  expect(tail).toHaveProperty('models.0');
+  load.mockClear();
+  expect(routes.every(inspectRoutes())).toBe(true);
+  expect(load).toHaveBeenCalledTimes(1);
+  entries.length = 0;
+  expect(routes.some(inspectRoutes())).toBe(false);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(routes.some((route) => route.valid())).toBe(false);
+  expect(load).toHaveBeenCalledTimes(2 + routes.length);
+});
+
+it('releases an unused task at turn end and permits retry only before launch on the same turn', async () => {
+  const { choices } = inventory('task');
+  const turn = {};
+  const end = choices.beginTurn(turn);
+  const first = await choices.browse({ ...query, review: true }, 1, turn);
+  if (!('models' in first)) throw new Error('No permission');
+  const key = first.models[1]?.choice;
+  if (!key) throw new Error('No second choice');
+  const issued = choices.admit({ key }, 'worker', true, {});
+  if ('reason' in issued) throw new Error(issued.reason);
+  issued.releaseClaim();
+  expect(issued.valid()).toBe(false);
+  const same = choices.admit({ key }, 'worker', true, {});
+  if ('reason' in same) throw new Error(same.reason);
+  same.releaseClaim();
+  end();
+  const other = {};
+  choices.beginTurn(other);
+  expect(choices.admit({ key }, 'worker', true, {})).toHaveProperty('reason');
+  expect(await choices.browse(query, 1, other)).toMatchObject({ models: [{ choice: 'inherit' }] });
+  expect(choices.actions.inspect()).toHaveLength(0);
+});
+it('detects a membership change between pages without revealing a hidden account count', async () => {
+  const { choices } = inventory('chat');
+  const turn = {};
+  await choices.browse({ ...query, review: true }, 1, turn);
+  expect(choices.actions.inspect()[0]?.withdraw()).toBe(true);
+  expect(await choices.browse(query, 2, turn)).toMatchObject({
+    status: 'refused',
+    reason: 'Model choices changed. Start again at page 1.',
+  });
+  expect(await choices.browse(query, 1, turn)).toHaveProperty('nextPage', 2);
+  expect(await choices.browse(query, 2, turn)).toHaveProperty('nextPage', 3);
+});
+it('refuses interactive-only attempts on an alternate route and keeps qualified USD schedules under a cap', async () => {
+  const { choices, entries, cap } = inventory('chat');
+  entries[1] = { ...row(1), toolAttempt: true };
+  entries[2] = { ...row(2), independentAttempt: true };
+  entries[3] = {
+    ...row(3),
+    verifiedUsd: true,
+    priceKnown: true,
+    priceKind: 'metered',
+    schedule: {
+      unit: 'USD',
+      contextTiers: [],
+      rates: [
+        { meter: 'input_tokens', per: 1000000, quantityUnit: 'tokens', amount: '1.7' },
+        { meter: 'output_tokens', per: 1000000, quantityUnit: 'tokens', amount: '2.5' },
+      ],
+    },
+  };
+  const first = await choices.browse({ ...query, review: true }, 1, {});
+  expect(JSON.stringify(first)).not.toMatch(/m-01|m-02/u);
+  cap();
+  expect(await choices.browse(query, 1, {})).toMatchObject({
+    models: [
+      {
+        model: 'm-03',
+        pricing: { kind: 'metered', unit: 'USD per million tokens', input: '1.7', output: '2.5' },
+      },
+    ],
+  });
+});
+it('keeps the chat route alive on discovery, respects its effort restriction on inheritance and retires disclosures', async () => {
+  const { choices, review } = inventory('chat', 'high');
+  const turn = {};
+  choices.beginTurn(turn);
+  const answer = await choices.browse({ ...query, review: true, query: 'parent' }, 1, turn);
+  if (!('models' in answer)) throw new Error('No models');
+  expect(answer.models[0]).toMatchObject({ choice: 'inherit', efforts: ['high'] });
+  const key = answer.models[1]?.choice;
+  if (!key) throw new Error('Missing grant');
+  const route = choices.admit({ key }, 'worker', true, {});
+  if ('reason' in route) throw new Error(route.reason);
+  expect(choices.admit({ key: 'inherit', effort: 'low' }, 'worker', true, {})).toHaveProperty(
+    'reason',
+  );
+  expect(choices.admit({ key: 'inherit' }, 'worker', true, {})).toMatchObject({ effort: 'high' });
+  const stop = vi.fn();
+  route.revoke(stop);
+  review.mockImplementationOnce((card) => {
+    card.decision([0], 'discover');
+    return Promise.resolve(true);
+  });
+  await choices.browse({ ...query, review: true, query: 'parent' }, 1, turn);
+  expect(stop).not.toHaveBeenCalled();
+  expect(choices.allowsDiscovery(key, 'turn')).toBe(true);
+  expect(choices.actions.inspect()[0]?.withdraw()).toBe(true);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(choices.allowsDiscovery(key, 'turn')).toBe(false);
 });

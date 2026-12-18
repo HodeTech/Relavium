@@ -25,6 +25,7 @@ export interface LiveEvidence {
     provider: string,
     request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>,
   ): boolean | undefined;
+  summaryEffort?(): LlmRequest['reasoningEffort'];
   invoked?(purpose: Purpose, effort: LlmRequest['reasoningEffort']): void;
   /** The live host may intersect its own opaque restrictions. Missing
    * authority never falls back to a broader audience. */
