@@ -42,7 +42,11 @@ import { isDefaultModelCancelled, withDefaultModelCard } from '../chat/default-m
 import { prepareRestoredHistory, retryRestoredHistory } from '../chat/restore-history.js';
 import { resumeHint } from '../chat/resume-hint.js';
 import { createNodeFsCapability } from '../engine/tool-host/fs.js';
-import { fsPolicyHasExternalRoots, fsPolicyWorkspace } from '../engine/tool-host/fs-policy.js';
+import {
+  checkedPolicyDirectory,
+  fsPolicyHasExternalRoots,
+  fsPolicyWorkspace,
+} from '../engine/tool-host/fs-policy.js';
 import { ownSessionSubscriber } from '../chat/session-presentation.js';
 import { SessionControlWrites } from '../chat/session-control-writes.js';
 import { SessionHomeLifetime } from './session-home-lifetime.js';
@@ -2976,6 +2980,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             undefined,
             {
               db: opened.db,
+              preferenceDirectory: () => checkedPolicyDirectory(fsPolicy, deps.global.cwd),
               ...(ownership === undefined ? {} : { work: ownership.surface.work.work }),
               ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
               mcpPrompts: promptFlow,

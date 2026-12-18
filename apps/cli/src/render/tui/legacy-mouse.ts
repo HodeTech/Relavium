@@ -15,7 +15,7 @@ export function legacyMouseFilter() {
   let partial = '';
   let pasting = false;
 
-  function push(chunk: string): string {
+  function push(chunk: string, previouslyDecoded = false): string {
     const text = partial + chunk;
     partial = '';
     let result = '';
@@ -29,12 +29,19 @@ export function legacyMouseFilter() {
         index += delimiter.length;
       } else if (!pasting && text.startsWith(LEGACY, index)) {
         // The button is offset by 32 and both coordinates start at one.
-        const end = index + 6;
-        if (
-          text.charCodeAt(index + 3) < 32 ||
-          text.charCodeAt(index + 4) < 33 ||
-          text.charCodeAt(index + 5) < 33
-        ) {
+        let end = index + LEGACY.length;
+        let invalid = false;
+        for (const minimum of [32, 33, 33]) {
+          if (text.charCodeAt(end) < minimum) {
+            invalid = true;
+            break;
+          }
+          // A prior UTF-8 reader turns an isolated high coordinate byte
+          // into U+FFFD. Its three re-encoded bytes occupy one slot.
+          // Never apply this heuristic to raw input or bracketed paste.
+          end += previouslyDecoded && text.startsWith('\xef\xbf\xbd', end) ? 3 : 1;
+        }
+        if (invalid) {
           index += LEGACY.length;
         } else if (end > text.length) {
           partial = text.slice(index);
@@ -116,7 +123,9 @@ export function withoutLegacyMouse(input: NodeJS.ReadStream): NodeJS.ReadStream 
       // An earlier owner may have selected UTF-8. Recover the encoded length
       // of valid text without changing the shared stream's decoder.
       const bytes = typeof next === 'string' ? Buffer.from(next, 'utf8') : next;
-      const text = decoder.write(Buffer.from(filter.push(bytes.toString('latin1')), 'latin1'));
+      const text = decoder.write(
+        Buffer.from(filter.push(bytes.toString('latin1'), typeof next === 'string'), 'latin1'),
+      );
       const delay = filter.flushDelay();
       if (delay !== undefined) timeout = setTimeout(flush, delay);
       if (text) return text;

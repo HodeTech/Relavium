@@ -1,3 +1,5 @@
+import * as operatorSettings from '../popups/operator-settings-port.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { randomUUID } from 'node:crypto';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -4030,6 +4032,50 @@ workflow:
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
     expect(await drivePromise).toBe(EXIT_CODES.success);
   });
+
+  it.each(['edit', 'restore'] as const)(
+    'rejects a pending Home budget %s when the workspace is replaced',
+    async (action) => {
+      const workspace = join(cwd, 'workspace');
+      mkdirSync(workspace);
+      mkdirSync(join(cwd, '.relavium'));
+      writeFileSync(join(cwd, '.relavium', 'project.toml'), '[chat]\nmax_total_tokens = 15\n');
+      const configPath = join(testHomeDir, 'config.toml');
+      const original = '[preferences]\nchat_max_total_tokens = 15\n';
+      writeFileSync(configPath, original, { mode: 0o600 });
+      const factory = vi.spyOn(operatorSettings, 'createOperatorSettingsPort');
+      let props: RootAppProps | undefined;
+      const { deps } = makeDeps(
+        (p) => {
+          props = p;
+        },
+        { global: { ...global, configPath, cwd: workspace } },
+      );
+      const done = driveHome(deps);
+      try {
+        await vi.waitFor(() => expect(props).toBeDefined(), { timeout: WAIT_MS });
+        expect(props?.controller.getSnapshot().mode).toBe('home');
+        const result = factory.mock.results[0];
+        if (result?.type !== 'return') throw new Error('Missing Home settings.');
+        const operator = result.value;
+        expect(operator.load().config.chat.maxTotalTokens).toBe(15);
+        if (action === 'restore') await preparePermissionState();
+        const pending =
+          action === 'edit'
+            ? operator.prepare('preferences.chat_max_total_tokens', 30)
+            : operator.prepareRestore();
+        renameSync(workspace, join(cwd, 'previous'));
+        mkdirSync(workspace);
+        expect(() => pending.publish()).toThrow();
+        expect(readFileSync(configPath, 'utf8')).toBe(original);
+        expect(() => operator.load()).toThrow();
+      } finally {
+        props?.controller.handleKey('c', CTRL_C);
+        props?.controller.handleKey('c', CTRL_C);
+        if (props) expect(await done).toBe(EXIT_CODES.success);
+      }
+    },
+  );
 
   it('keeps project limits through a Home model change and clear when the workspace is an alias', async () => {
     const parent = join(cwd, 'policy');

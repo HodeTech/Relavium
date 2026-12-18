@@ -797,3 +797,12 @@ The cumulative review of `4feefe458..31c2f4627` approved with two low findings. 
 - The compact tool list counted visible groups as calls. The plain node price row used a decorative separator even when its other rows used ASCII. Reproduced both defects in isolation. Count groups as rows and keep calls for the expanded list. Pass the destination's presentation to the separate price row. All four focused controls passed on the integrated sources.
 
 The final integrated check passed all 28 tasks (24 cached) and seven builds (six cached). The CLI passed 35,917 tests with 84 skipped. The 257-round replay took 8.132 seconds. Formatting and documentation checks passed.
+
+### Step 3 · Tenth cumulative review and separate security sitting
+
+The cumulative review of `4feefe458..9a67df5fd` approved with one low finding. The separate security sitting found one medium issue.
+
+- **Home without a chat.** Its own operator Settings port still passed just the working directory's spelling. Both edit and Maintenance restore published when the workspace was replaced after preparation, even with the same inherited project policy. Supply the Home filesystem policy's directory check on every read and on publication. Exercise the production Home port with two real temporary directories, identical policy and unchanged operator bytes. Both controls failed before the change and passed afterward. Home and standalone preparation passed 153 tests in two files.
+- **Legacy mouse input.** With a previous UTF-8 owner, column 96 and row 5 left a replacement character and a percent sign before the next command. Reproduced this with the stream reader. In the decoded fallback only, count a single replacement character in an X10 coordinate as one byte. Preserve ordinary Unicode and bracketed paste. Check either coordinate, both, a valid two-byte combination, Return, replacement text and a local command on both stream types. All six tests passed. Document the byte-stream requirement for exact boundaries when a prior reader has already lost multiple bytes.
+
+All 28 integrated tasks passed (24 cached) and seven builds passed (six cached). The CLI passed 35,919 tests with 84 skipped. The 257-round replay took 8.194 seconds. Formatting, relative paths and changed anchors passed.

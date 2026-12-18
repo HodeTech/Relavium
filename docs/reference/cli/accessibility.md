@@ -290,6 +290,11 @@ terminal keybinding that sends the distinct Shift+Enter sequence.
 This optional binding affects the editor's terminal. See
 [VS Code terminal keybindings](https://code.visualstudio.com/docs/terminal/advanced#_custom-sequence-keyboard-shortcuts).
 
-Home and chat ignore complete legacy X10 mouse reports. If a disconnect leaves a local
+Home and chat ignore complete legacy X10 mouse reports. Hosts embedding the terminal
+should pass a byte stream. If another reader has already turned several coordinate
+bytes into one replacement character, the original boundary cannot always be recovered.
+A single replacement character is treated as one coordinate byte.
+
+If a disconnect leaves a local
 POSIX terminal with missing echo or broken input, first make sure Relavium has exited.
 At the shell prompt, run `stty sane` to restore normal input or `reset` to reset the terminal.

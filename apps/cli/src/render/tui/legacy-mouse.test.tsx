@@ -136,11 +136,20 @@ it.each([false, true])(
     if (encoded) tty.setEncoding('utf8');
     const input = withoutLegacyMouse(tty);
     try {
-      const report = Buffer.from([27, 91, 77, 32, 194, 128]);
       input.setEncoding('utf8');
-      for (const key of ['/cost\r', '\r']) {
-        tty.push(Buffer.concat([report, Buffer.from(key)]));
-        expect(input.read()).toBe(key);
+      for (const [x, y] of [
+        [194, 128],
+        [128, 37],
+        [37, 128],
+        [128, 129],
+      ] as const) {
+        const report = Buffer.from([27, 91, 77, 32, x, y]);
+        for (const key of ['/cost\r', '\r', '\ufffd界']) {
+          tty.push(Buffer.concat([report, Buffer.from(key)]));
+          expect(input.read()).toBe(key);
+          tty.push(Buffer.concat([Buffer.from('\x1b[200~'), report, Buffer.from('\x1b[201~')]));
+          expect(input.read()).toBe('\x1b[200~' + report.toString('utf8') + '\x1b[201~');
+        }
       }
       expect(tty.readableEncoding).toBe(encoded ? 'utf8' : null);
     } finally {
