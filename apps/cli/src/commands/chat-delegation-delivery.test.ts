@@ -1054,3 +1054,88 @@ describe('reviewed result in a new instruction', () => {
     },
   );
 });
+
+it.each([true, false])(
+  'keeps twenty parallel workers visible and delivers each once (inline %s)',
+  async (inline) => {
+    const reports = Array.from(
+      { length: 20 },
+      (_, i) => 'report-' + String(i).padStart(2, '0') + '-done',
+    );
+    const children = scriptedResolver(reports.map(textTurn), 'openai');
+    const worker = children.resolveProvider('openai');
+    if (!worker) throw new Error('missing child transport');
+    const release = latch();
+    const send = worker.stream.bind(worker);
+    const sent = vi.spyOn(worker, 'stream').mockImplementation((...args) => {
+      const chunks = send(...args);
+      return (async function* () {
+        await release.promise;
+        yield* chunks;
+      })();
+    });
+    const requests: LlmRequest[] = [];
+    const launch = (offset: number) =>
+      workerToolRound(
+        ...Array.from({ length: 10 }, (_, i): [string, string, unknown] => [
+          'launch-' + String(offset + i),
+          'delegate_task',
+          { name: 'Same', task: 'Read this', tools: [] },
+        ]),
+      );
+    const providers = scriptedResolver(
+      [launch(0), launch(10), textTurn('All started.'), ...reports.map(() => textTurn('Received'))],
+      'openai',
+      (request) => requests.push(request),
+    );
+    const { chat, built, persister, handler, close } = await openChat(providers, false, false, {
+      inline,
+      children,
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('review');
+      await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(20));
+      const host = handler.delegationHost;
+      if (!host) throw new Error('no workers');
+      expect(host.list().filter((row) => row.status === 'running')).toHaveLength(20);
+      const notices = chat
+        .getSnapshot()
+        .state.transcript.filter((row) => row.role === 'notice')
+        .map((row) => row.text);
+      expect(notices.filter((text) => text.startsWith('Started '))).toEqual([
+        'Started 20 workers · /activity',
+      ]);
+      expect(requests).toHaveLength(3);
+      release.resolve();
+      await vi.waitFor(
+        () =>
+          expect(
+            host.list().filter((row) => host.delivery(row.id, 1)?.state === 'sent'),
+          ).toHaveLength(20),
+        { timeout: 4000 },
+      );
+      const inputs = requests.slice(3).map((request) => JSON.stringify(request.messages.at(-1)));
+      // A busy host may drain before all twenty are posted. The per-batch
+      // limit and exactly-once receipt of every report still hold.
+      expect(inputs.length).toBeGreaterThanOrEqual(3);
+      for (const input of inputs) {
+        const size = input.match(/report-\d\d-done/gu)?.length ?? 0;
+        expect(size).toBeGreaterThan(0);
+        expect(size).toBeLessThanOrEqual(8);
+      }
+      expect(inputs.flatMap((input) => input.match(/report-\d\d-done/gu) ?? []).sort()).toEqual(
+        reports,
+      );
+      const journal = loadSessionActivity(client.db, built.sessionId);
+      expect(journal.workers).toHaveLength(20);
+      for (const row of journal.workers)
+        expect(journal.workerEvidence?.get(row.id)?.delivery).toContain('frame saved');
+    } finally {
+      release.resolve();
+      await close();
+    }
+  },
+  10000,
+);

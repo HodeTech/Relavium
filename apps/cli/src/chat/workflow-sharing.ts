@@ -129,10 +129,13 @@ export class WorkflowSharing implements WorkflowNamesPort {
     }
     return undefined;
   }
-  #retire(owner: Owner, name: string) {
+  #forgetOrigin(name: string) {
     this.#known.delete(name);
     this.#saved.delete(name);
     this.#pins.delete(name);
+  }
+  #retire(owner: Owner, name: string) {
+    this.#forgetOrigin(name);
     this.#selected.delete(name);
     this.#epoch++;
     owner.changed(name);
@@ -173,17 +176,30 @@ export class WorkflowSharing implements WorkflowNamesPort {
     const names = [...selected];
     if (names.length > limits.selected || new Set(names).size !== names.length) return false;
     const next = new Map<string, string>();
+    const replaced: string[] = [];
     if (names.length) {
       if (!pending.catalog) return false;
       const now = await this.#read(owner);
       if (!now) return false;
       for (const name of names.sort()) {
         const digest = pending.catalog.get(name)?.digest;
-        if (!digest || now.get(name)?.digest !== digest) return false;
+        const item = now.get(name);
+        if (!digest || item?.digest !== digest) return false;
+        const pin = this.#pins.get(name);
+        const origin = this.#origin(name);
+        if (
+          (pin && pin.digest !== digest) ||
+          (origin?.source === 'saved' && !matches(origin.draft, item))
+        )
+          replaced.push(name);
         next.set(name, digest);
       }
     }
     if (signal.aborted || this.#epoch !== pending.epoch || owner !== this.#current()) return false;
+    // Commit together. The new selection covers the reviewed version
+    // only. Neither a previous launch nor a withdrawn selection grants
+    // its replacement. Generated isolation survives a change of identity.
+    for (const name of replaced) this.#forgetOrigin(name);
     this.#selected = next;
     this.#epoch++;
     return true;

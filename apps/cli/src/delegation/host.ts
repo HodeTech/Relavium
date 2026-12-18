@@ -46,7 +46,8 @@ import type { ChatMode } from '../chat/chat-mode.js';
 import { CliError } from '../process/cli-error.js';
 import { deliveryLabel, type WorkerDeliveryUpdate } from '../chat/session-activity.js';
 import {
-  requiresRelayCard,
+  relayMessage,
+  returnsAllAnswers,
   RETURN_ALL_ANSWERS,
   workerBatch,
   workerData,
@@ -544,14 +545,18 @@ export class DelegationHost {
         const [worker] = matches;
         if (!worker || matches.length !== 1) return;
         const { question, id, questionRevision: revision } = worker;
+        const current = () =>
+          !this.#closed &&
+          worker.question === question &&
+          worker.questionRevision === revision &&
+          recipient === this.#recipientSessionId;
         return {
           id,
           revision,
-          current: () =>
-            !this.#closed &&
-            worker.question === question &&
-            worker.questionRevision === revision &&
-            recipient === this.#recipientSessionId,
+          current,
+          skip: () => {
+            if (current()) this.#clearQuestion(worker, 'skipped');
+          },
         };
       },
       invokeAgent: (nodeId, input, callId) =>
@@ -868,13 +873,13 @@ export class DelegationHost {
       const card = read?.card;
       if (
         !card &&
-        (read !== undefined || control.message === RETURN_ALL_ANSWERS) &&
-        requiresRelayCard(worker.question.request)
+        (read !== undefined ||
+          (control.message === RETURN_ALL_ANSWERS && returnsAllAnswers(worker.question.request)))
       )
         return refusal('Ask the person about this exact card before returning its answers.');
       if (
         card &&
-        (control.message !== RETURN_ALL_ANSWERS ||
+        (control.message !== relayMessage(worker.question.request, card.answers) ||
           card.owner.id !== worker.id ||
           card.owner.revision !== worker.questionRevision ||
           !card.owner.current() ||
@@ -1411,7 +1416,7 @@ export class DelegationHost {
       const timer =
         Number.isFinite(timeoutMs) && timeoutMs > 0
           ? setTimeout(() => {
-              if (worker.questionRevision === revision) this.#clearQuestion(worker, 'skipped');
+              if (worker.questionRevision === revision) this.#clearQuestion(worker, 'timeout');
             }, timeoutMs)
           : undefined;
       timer?.unref?.();
@@ -1447,14 +1452,14 @@ export class DelegationHost {
           text: questionText,
         });
       } catch {
-        this.#clearQuestion(worker, 'skipped');
+        this.#clearQuestion(worker, 'unavailable');
       }
     });
   }
 
   #clearQuestion(
     worker: Worker,
-    disposition: 'answered' | 'skipped' | 'aborted',
+    disposition: 'answered' | 'skipped' | 'aborted' | 'timeout' | 'unavailable' | 'stopped',
     text?: string,
     answers?: readonly AskUserQuestionAnswer[],
   ): void {
@@ -1481,8 +1486,16 @@ export class DelegationHost {
             ...(text === undefined ? {} : { other: text }),
           })),
       });
-    } else if (disposition === 'skipped') {
-      this.#appendTranscript(worker, { role: 'notice', text: 'The question was skipped.' });
+    } else if (disposition !== 'aborted') {
+      // The child receives the existing no-answer contract. Preserve what
+      // actually ended the wait separately in the operator's Chat flow.
+      const reason = {
+        skipped: 'The question was skipped.',
+        timeout: 'The question timed out.',
+        unavailable: 'The question could not be relayed.',
+        stopped: 'The question was stopped.',
+      };
+      this.#appendTranscript(worker, { role: 'notice', text: reason[disposition] });
       pending.resolve({ kind: 'skipped' });
     } else {
       this.#appendTranscript(worker, { role: 'notice', text: 'The question was stopped.' });
@@ -1859,7 +1872,7 @@ export class DelegationHost {
     this.#options.onStateChange?.();
     // The operator/model stop is the settlement. A later turn completion must not deliver it again.
     worker.settledOnce = true;
-    this.#clearQuestion(worker, 'skipped');
+    this.#clearQuestion(worker, 'stopped');
     worker.resolveSettled();
     this.#recordActivity(worker);
     this.#options.onProgress(`${worker.name} stopped.`);
@@ -1905,7 +1918,7 @@ export class DelegationHost {
       clearTimeout(worker.timeout);
       worker.timeout = undefined;
     }
-    this.#clearQuestion(worker, 'skipped');
+    this.#clearQuestion(worker, 'stopped');
     this.#options.onStateChange?.();
     worker.endedAt ??= this.#options.now();
     if (this.#closed) {

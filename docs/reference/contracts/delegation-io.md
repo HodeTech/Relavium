@@ -186,8 +186,10 @@ answer back with `delegation_control {action:'answer'}`.
   questions or multiple selection, use `Return all recorded answers` after the person answers.
   Only the host can supply those recorded values. Preserve each question's selections and free
   text separately across nested relays. A stale card or a substituted answer cannot resolve it.
-- A question times out after ten minutes, or resolves as skipped when the host has no relay or the chat closes.
-  A skipped question is a normal result, not an error.
+- Even a single selection uses the private card. Typing an option label as free text preserves
+  that distinction. Skipping resolves only the live matching question. A question times out
+  after ten minutes. The child sees the existing skipped result for an unanswered question.
+  The operator's Chat flow distinguishes a skip, timeout, unavailable relay and stop.
 - A question is not approval. A governed action is still refused in a child.
 
 ## The read-only floor, child delegation and depth

@@ -1138,6 +1138,12 @@ describe('the delegation host (2.6.N)', () => {
       };
       const id = launch.worker.id;
       await expect(ask(request)).resolves.toEqual({ kind: 'skipped' });
+      const notices = () =>
+        host.operator
+          .transcript(id)
+          ?.filter((entry) => entry.role === 'notice')
+          .map((entry) => entry.text);
+      expect(notices()).toContain('The question timed out.');
       const current = ask(request);
       const stale = await host.control({
         action: 'answer',
@@ -1148,6 +1154,78 @@ describe('the delegation host (2.6.N)', () => {
       expect(stale.status).toBe('refused');
       await host.control({ action: 'stop', id });
       await expect(current).resolves.toEqual({ kind: 'skipped' });
+      expect(notices()).toContain('The question was stopped.');
+      expect(notices()).not.toContain('The question was skipped.');
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('settles only the same live question on a private skip', async () => {
+    const { host, built, port } = rig({ hang: true, onQuestion: () => undefined });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      const ask = built[0]?.options.askUser;
+      if (launch.status !== 'accepted' || !ask) throw new Error('missing child');
+      const request: AskUserRequest = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Where?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+      const current = ask(request);
+      const owner = port.delegates.questionOwner?.(request, 'owner-session');
+      if (!owner?.skip) throw new Error('missing owner');
+      owner.skip();
+      await expect(current).resolves.toEqual({ kind: 'skipped' });
+      expect(host.operator.transcript(launch.worker.id)?.at(-1)?.text).toBe(
+        'The question was skipped.',
+      );
+      const next = ask(request);
+      owner.skip();
+      expect(host.operator.worker(launch.worker.id)?.question).toBeDefined();
+      host.stop(launch.worker.id);
+      await expect(next).resolves.toEqual({ kind: 'skipped' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('distinguishes an unavailable question relay from a skip in Activity', async () => {
+    const { host, built } = rig({
+      hang: true,
+      onQuestion: () => {
+        throw new Error('relay fault');
+      },
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      const ask = built[0]?.options.askUser;
+      if (launch.status !== 'accepted' || !ask) throw new Error('missing child');
+      const result = await ask({
+        questions: [
+          {
+            header: 'Path',
+            question: 'Where?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      });
+      expect(result.kind).toBe('skipped');
+      expect(host.operator.transcript(launch.worker.id)?.at(-1)?.text).toBe(
+        'The question could not be relayed.',
+      );
     } finally {
       await host.close();
     }
@@ -1612,7 +1690,43 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
-  it('preserves an exact multi-select and separate long answers through two guarded relays', async () => {
+  it('requires the private answer on a model read even for a single choice', async () => {
+    const { host, built, port } = rig({ hang: true, onQuestion: () => undefined });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      if (launch.status !== 'accepted') throw new Error('missing worker');
+      await vi.waitFor(() => expect(built[0]?.options.askUser).toBeDefined());
+      const id = launch.worker.id;
+      const question = built[0]?.options.askUser?.({
+        questions: [
+          {
+            header: 'Direction',
+            question: 'Which way?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      });
+      const control = { action: 'answer', id, questionRevision: 1, message: 'Left' } as const;
+      expect(
+        await port.delegates.delegationControl(control, {
+          recipientSessionId: 'owner-session',
+          maxLines: 100,
+          stage: () => undefined,
+        }),
+      ).toMatchObject({ status: 'refused' });
+      expect(host.operator.worker(id)?.question).toContain('Which way?');
+      host.stop(id);
+      await expect(question).resolves.toMatchObject({ kind: 'skipped' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  const verifyRelay = async (shape: 'multiple' | 'selected' | 'typed') => {
     const questions: import('./host.js').DelegatedQuestion[] = [];
     const { host, built, port } = rig({
       hang: true,
@@ -1633,18 +1747,24 @@ describe('the delegation host (2.6.N)', () => {
         { label: 'A, B', description: 'Group: one' },
         { label: 'C', description: 'Group: two' },
       ];
+      const multiple = shape === 'multiple';
+      const message = multiple ? 'Return all recorded answers' : 'A, B';
       const request: AskUserRequest = {
-        questions: [
-          { header: 'Groups', question: 'Which?', multiSelect: true, options },
-          { header: 'First', question: 'What next?', multiSelect: false, options },
-          { header: 'Last', question: 'Where?', multiSelect: false, options },
-        ],
+        questions: multiple
+          ? [
+              { header: 'Groups', question: 'Which?', multiSelect: true, options },
+              { header: 'First', question: 'What next?', multiSelect: false, options },
+              { header: 'Last', question: 'Where?', multiSelect: false, options },
+            ]
+          : [{ header: 'Group', question: 'Which?', multiSelect: false, options }],
       };
-      const answers = [
-        { selected: ['A, B', 'C'] },
-        { selected: [], other: 'x'.repeat(450) },
-        { selected: [], other: 'y'.repeat(450) },
-      ];
+      const answers = multiple
+        ? [
+            { selected: ['A, B', 'C'] },
+            { selected: [], other: 'x'.repeat(450) },
+            { selected: [], other: 'y'.repeat(450) },
+          ]
+        : [shape === 'selected' ? { selected: [message] } : { selected: [], other: message }];
       const asked = built[1]?.options.askUser?.(request);
       const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
       function parent(
@@ -1682,7 +1802,7 @@ describe('the delegation host (2.6.N)', () => {
             action: 'answer',
             id,
             questionRevision: 1,
-            message: 'Return all recorded answers',
+            message,
           },
         } as const;
         return {
@@ -1701,9 +1821,10 @@ describe('the delegation host (2.6.N)', () => {
               guard.context(control, { ...ctx, askUserTurn: { skipped: false } }, evidence),
             ).toThrow(ToolDeniedByUserError);
             // Neither a model-supplied phrase nor an expired handoff can resolve the question.
-            expect(await delegates.delegationControl(control.args)).toMatchObject({
-              status: 'refused',
-            });
+            if (multiple)
+              expect(await delegates.delegationControl(control.args)).toMatchObject({
+                status: 'refused',
+              });
             const abort = new AbortController();
             const stopped = guard.context(control, { ...ctx, signal: abort.signal }, evidence);
             const abandoned = delegationDispatch(control, stopped, delegates, sessionId);
@@ -1728,24 +1849,28 @@ describe('the delegation host (2.6.N)', () => {
       const forwarded = second.ask();
       await vi.waitFor(() => expect(questions).toHaveLength(1));
       const delivery = workerBatch(questions, (q) => workerData(q));
-      expect(delivery.text).toContain('Return all recorded answers');
-      expect(delivery.frames[0]?.data).toContain(JSON.stringify(request));
-      const masked = parent(
-        port.delegates,
-        'owner-session',
-        () =>
-          Promise.resolve({
-            kind: 'answered',
-            answers: [
-              ...answers.slice(0, 2),
-              { selected: [], other: 'password=synthetic-example' },
-            ],
-          }),
-        lead.worker.id,
+      expect(delivery.text).toContain(
+        multiple ? 'Return all recorded answers' : 'Use the exact answer',
       );
-      await masked.ask();
-      await masked.answer(true);
-      expect(JSON.stringify(host.transcript(lead.worker.id))).not.toContain('synthetic-example');
+      expect(delivery.frames[0]?.data).toContain(JSON.stringify(request));
+      if (multiple) {
+        const masked = parent(
+          port.delegates,
+          'owner-session',
+          () =>
+            Promise.resolve({
+              kind: 'answered',
+              answers: [
+                ...answers.slice(0, 2),
+                { selected: [], other: 'password=synthetic-example' },
+              ],
+            }),
+          lead.worker.id,
+        );
+        await masked.ask();
+        await masked.answer(true);
+        expect(JSON.stringify(host.transcript(lead.worker.id))).not.toContain('synthetic-example');
+      }
       const first = parent(
         port.delegates,
         'owner-session',
@@ -1767,7 +1892,14 @@ describe('the delegation host (2.6.N)', () => {
     } finally {
       await host.close();
     }
-  });
+  };
+
+  it('preserves an exact multi-select and separate long answers through two guarded relays', () =>
+    verifyRelay('multiple'));
+  it.each(['selected', 'typed'] as const)(
+    'preserves a single %s answer through both guarded relays',
+    verifyRelay,
+  );
 
   it('relays every current question from a nested worker and skips an answered copy', async () => {
     const { host, children, built } = rig({

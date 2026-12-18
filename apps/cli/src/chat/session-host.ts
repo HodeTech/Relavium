@@ -231,10 +231,9 @@ export interface BuildChatSessionOptions {
    */
   readonly askUser?: AskUserDelegate;
   /**
-   * The host's delegation delegates (Phase 2.6.N). Present only on a chat that can start, inspect, steer,
-   * stop and save delegated agents; each tool is independently advertised from the delegate it needs. The
-   * child-session factory is deliberately NOT here: the session never builds another session, so the engine
-   * cannot recurse. A delegated child is built by the CLI host with this option omitted.
+   * The CLI builds each read-only child and can wire its own delegation port while depth remains.
+   * Each tool also requires the corresponding grant. The built-in chat omits specialist saves
+   * because it has no separate definition approval gate.
    */
   readonly delegation?: DelegationDelegates;
   /**
@@ -1949,7 +1948,7 @@ function buildSessionRuntime(
     // (ADR-0061) — see `chatToolPolicy` above. A 2.5.E/ADR-0057 per-mode allowlist flows through automatically.
     toolPolicy: chatToolPolicy,
     ...(opts.askUser === undefined ? {} : { askUser: opts.askUser }),
-    // Delegation (2.6.N): the host's stable delegates; a child session passes none, so its grant cannot recurse.
+    // A nested port addresses only this parent's immediate workers. A leaf receives no port.
     ...(opts.delegation === undefined
       ? {}
       : {

@@ -1052,3 +1052,61 @@ All 28 integrated tasks and seven builds passed. The CLI passed
 36,263 tests with 84 skipped. Core passed 6,773 with one skipped.
 Tool type checks, lint, formatting, relative links, changed anchors
 and whitespace passed. The next round reviews the complete step.
+
+### Step 4 · Second independent review
+
+Three fresh reviewers compared `6bce2fb87..5ba5914c6`. They found one
+high, three medium and three low issues, including two stale descriptions.
+
+- **High · answering a worker.** A parent could answer a single-choice
+  question after launch without a matched answer from the person.
+  The relay also turned a selection into free text. Require private
+  evidence for every model-facing answer, preserving the single-answer
+  wire form. Bind it to the current owner, generation, question, revision
+  and turn even if the first report has yet to arrive. Check an identical
+  typed label and menu choice through two relays, plus a substituted
+  or cancelled response. The private tests reproduced missing proof,
+  selection loss and the missing skip path. All 185 tests passed.
+- **Medium · no answer.** A timeout and a failed relay were labelled as
+  skipped. Both tests failed first. The worker can still receive the
+  existing no-answer response. Activity identifies timeout, stop, skip
+  and unavailable relay separately. Recheck the live question before
+  resolving a skip. A former question cannot skip its replacement.
+- **Medium · fresh selection.** A previous request pinned the former
+  workflow and silently retired a newer explicit selection. Exercise
+  a supplied name, a saved workflow and a changed reference. Discard
+  stale authority when the fresh review commits. Keep isolation and
+  refuse the earlier queued request even after withdrawal. All three
+  cases failed initially. The three workflow suites passed 45 tests.
+- **Medium · attention.** An alert could retain a closed Activity dock
+  after the age limit without showing why. Carry unresolved attention
+  through both dock widths and folded ancestors and update only the
+  affected path. Count a worker waiting with an alert once. Test the
+  actual acknowledgement and expiry. Five cases reproduced the issue.
+  The Activity slice passed 156 tests. Correct the stale descriptions
+  of the nested worker port and the operator's inspection and stop path.
+
+**Parallel delivery control.** Held all 20 workers active, then released
+them in the two chat hosts with distinct synthetic reports and identical
+worker names. Each run showed one launch summary. In the first two runs
+the automatic batches held eight, eight and four results. The permanent
+test allows a busy host to drain earlier, checks the eight-frame limit,
+matches every report once to a request and verifies all 20 saved
+receipts. The integrated relay and delivery slice passed 136 tests.
+
+**Low · split usage counters.** A known audio or cache quantity on one
+frame and a gross count for the other side on a later frame could
+exceed the shared limit. An initial ten regressions failed. Including
+the final accounting observer, the same focused suites failed 11
+cases on the earlier sources and passed all 240 after correction.
+Keep the revised subsets and retained billing evidence independent.
+Check the two protocols, revised totals, overlapping subsets, queued
+text and withheld charges. The reviewed Savant connection uses Chat
+Completions. No live audio or price claim follows from these controls.
+
+The integrated type check rejected the widened boolean in the new
+waiting-and-alert test. Retain the literal type required by the
+production projection. All 28 tasks and seven builds then passed. The
+CLI passed 36,283 tests with 84 skipped. The LLM suite passed 3,094
+with 11 skipped. Formatting, whitespace and relative link checks passed.
+All 141 secrets and 23 usage control anchors remained unique.

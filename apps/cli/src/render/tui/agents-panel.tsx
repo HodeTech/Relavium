@@ -215,17 +215,25 @@ export function AgentsPanel(
   const summary = workerCountsText(counts, separator);
   const selected = Math.max(0, Math.min(props.state.selected, Math.max(visible.length - 1, 0)));
   const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
+  const alerts = (n: number) => String(n) + ' alert' + (n === 1 ? '' : 's');
+  const unresolved = props.page?.unresolved ?? 0;
   const detailed =
     visible.length === 0
       ? `Activity${separator}${workflowWords}`
-      : ['Activity', summary, ...(workflows ? [workflowWords] : [])].join(separator);
-  const attention = counts.waiting + (props.page?.unresolved ?? counts.failed);
+      : [
+          'Activity',
+          summary,
+          ...(unresolved ? [alerts(unresolved)] : []),
+          ...(workflows ? [workflowWords] : []),
+        ].join(separator);
+  const attention =
+    props.page?.attention ?? counts.waiting + (props.page?.unresolved ?? counts.failed);
   const compact = [
     'Activity',
-    ...(attention ? [String(attention) + ' alert' + (attention === 1 ? '' : 's')] : []),
+    ...(attention ? [alerts(attention)] : []),
     String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
     ...(workflows ? [workflowWords] : []),
-  ].join(separator);
+  ].join(attention ? ' ' : separator);
   // Counts and labels above are fixed single-cell text. Keep the opener on the same line.
   const header =
     visible.length &&

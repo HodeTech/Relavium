@@ -20,6 +20,8 @@ export interface ActivityWorker extends DelegationSnapshot {
   readonly toolRead?: true;
   readonly reducedGrant?: true;
   readonly descendants: Counts;
+  /** Live alerts below this worker, separate from the recorded status counts. */
+  readonly descendantAlerts?: number;
   readonly provider: string;
   readonly model: string;
   readonly effort?: ReasoningEffort;
@@ -39,6 +41,8 @@ export interface WorkerAlert {
 export interface WorkerPage {
   /** Unacknowledged outcomes. Live questions are counted separately. */
   readonly unresolved?: number;
+  /** Distinct workers waiting or carrying an unacknowledged alert. */
+  readonly attention?: number;
   readonly revision: number;
   readonly workers: readonly ActivityWorker[];
   readonly counts: Counts;
@@ -103,7 +107,10 @@ interface Owner {
   readonly canStop: () => boolean;
 }
 
-type WorkerUpdate = Omit<ActivityWorker, 'rootId' | 'descendants' | 'parentId'>;
+type WorkerUpdate = Omit<
+  ActivityWorker,
+  'rootId' | 'descendants' | 'descendantAlerts' | 'parentId'
+>;
 interface Entry {
   delivery?: { revision: number; label: string; warning: boolean };
   seen?: WorkerAlert;
@@ -156,6 +163,7 @@ export class WorkerProjection {
   readonly #listeners = new Set<() => void>();
   readonly #previews = new WeakMap<WorkerStopPreview, number>();
   #counts: Counts = empty;
+  #attentionCount = 0;
   #revision = 0;
   #latestEndedAt: number | undefined;
   #firstPage: WorkerPage | undefined;
@@ -170,7 +178,7 @@ export class WorkerProjection {
       const entry = this.#entries.get(alert.id);
       if (!entry || this.#alerts.get(alert.id) !== alert) return false;
       entry.seen = alert;
-      this.#alerts.delete(alert.id);
+      this.#setAlert(entry, undefined, entry.row);
       this.#invalidate();
       return true;
     },
@@ -214,7 +222,9 @@ export class WorkerProjection {
     const priority = (entry: Entry) => {
       const row = entry.row;
       return Number(
-        row.status === 'failed' ||
+        this.#alerts.has(row.id) ||
+          (row.descendantAlerts ?? 0) > 0 ||
+          row.status === 'failed' ||
           row.question !== undefined ||
           row.descendants.waiting + row.descendants.failed > 0,
       );
@@ -247,6 +257,7 @@ export class WorkerProjection {
       workers,
       counts: this.#counts,
       unresolved: this.#alerts.size,
+      attention: this.#attentionCount,
       offset,
       omitted: entries.length - workers.length,
       ...(this.#latestEndedAt === undefined ? {} : { latestEndedAt: this.#latestEndedAt }),
@@ -285,7 +296,27 @@ export class WorkerProjection {
     return true;
   }
 
-  #attention(entry: Entry) {
+  // Update only this worker and the path to its root, even when a delivery
+  // changes after settlement or the operator marks a hidden alert seen.
+  #setAlert(entry: Entry, alert: WorkerAlert | undefined, previous: ActivityWorker | undefined) {
+    const { id } = entry.row;
+    const had = this.#alerts.has(id);
+    const has = alert !== undefined;
+    const waiting = (row: ActivityWorker | undefined) =>
+      row?.question !== undefined && (row.status === 'running' || row.status === 'starting');
+    this.#attentionCount += Number(has || waiting(entry.row)) - Number(had || waiting(previous));
+    if (alert) this.#alerts.set(id, alert);
+    else this.#alerts.delete(id);
+    if (had === has) return;
+    for (let ancestor = entry.parent; ancestor; ancestor = ancestor.parent) {
+      ancestor.row = Object.freeze({
+        ...ancestor.row,
+        descendantAlerts: (ancestor.row.descendantAlerts ?? 0) + (has ? 1 : -1),
+      });
+    }
+  }
+
+  #attention(entry: Entry, previous: ActivityWorker | undefined) {
     const { id, revision, status, reducedGrant } = entry.row;
     const receipt = entry.delivery?.revision === revision ? entry.delivery : undefined;
     const reason = [
@@ -293,17 +324,19 @@ export class WorkerProjection {
       ...(reducedGrant ? ['grant reduced'] : []),
       ...(receipt?.warning ? ['check delivery'] : []),
     ].join(' · ');
-    const prior = this.#alerts.get(id) ?? entry.seen;
-    if (prior?.revision === revision && prior.reason === reason) return;
-    delete entry.seen;
-    if (!reason) this.#alerts.delete(id);
-    else this.#alerts.set(id, Object.freeze({ id, revision, reason }));
+    let alert = this.#alerts.get(id);
+    const prior = alert ?? entry.seen;
+    if (prior?.revision !== revision || prior.reason !== reason) {
+      delete entry.seen;
+      alert = reason ? Object.freeze({ id, revision, reason }) : undefined;
+    }
+    this.#setAlert(entry, alert, previous);
   }
   recordDelivery(id: string, revision: number, label: string, warning = false): boolean {
     const entry = this.#entries.get(id);
     if (!entry || entry.row.revision !== revision) return false;
     entry.delivery = { revision, label, warning };
-    this.#attention(entry);
+    this.#attention(entry, entry.row);
     this.#invalidate();
     return true;
   }
@@ -326,6 +359,7 @@ export class WorkerProjection {
       ...row,
       rootId: previous.rootId,
       descendants: previous.descendants,
+      ...(previous.descendantAlerts ? { descendantAlerts: previous.descendantAlerts } : {}),
       ...(previous.parentId === undefined ? {} : { parentId: previous.parentId }),
     });
     this.#publish(entry, previous);
@@ -333,7 +367,7 @@ export class WorkerProjection {
 
   #publish(entry: Entry, previous: ActivityWorker | undefined): void {
     const row = entry.row;
-    this.#attention(entry);
+    this.#attention(entry, previous);
     const before = previous ? countWorkers([previous]) : empty;
     const after = countWorkers([row]);
     this.#counts = adjust(this.#counts, before, after);
@@ -429,6 +463,7 @@ export class WorkerProjection {
     this.#order.length = 0;
     this.#roots = [];
     this.#alerts.clear();
+    this.#attentionCount = 0;
     this.#counts = empty;
     this.#latestEndedAt = undefined;
     this.#invalidate();

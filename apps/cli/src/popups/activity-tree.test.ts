@@ -542,3 +542,81 @@ it('projects synthetic secret shapes and hostile legend chords before assignment
   expect(text).not.toContain('X9');
   expect(text).not.toContain('Ctrl+Y');
 });
+
+it('prioritizes and updates folded branches on a grant or delivery alert, including a second reason', async () => {
+  const { projection: p, owner, rig: r, open } = arrange();
+  for (let i = 0; i < 101; i++) p.register(worker(String(i)), undefined, owner);
+  p.register(worker('root'), undefined, owner);
+  p.register(worker('child', 2), 'root', owner);
+  p.register({ ...worker('leaf', 3), reducedGrant: true }, 'child', owner);
+  open();
+  await painted(r);
+  expect(select(r)).toBe('delegate:root');
+  r.press(' ');
+  expect(r.words()).toContain('2 hidden · 1 alert');
+  const grant = p.operator.alert?.('leaf');
+  if (!grant) throw new Error('Expected grant alert');
+  p.recordDelivery('leaf', 1, 'Clipped', true);
+  expect(p.operator.acknowledge?.(grant)).toBe(false);
+  await settleWork();
+  expect(r.words()).toContain('2 hidden · 1 alert');
+  const changed = p.operator.alert?.('leaf');
+  if (!changed) throw new Error('Expected delivery alert');
+  expect(p.operator.acknowledge?.(changed)).toBe(true);
+  await settleWork();
+  expect(select(r)).toBe('delegate:root');
+  expect(r.words()).toContain('2 hidden');
+  expect(r.words()).not.toContain('alert');
+  expect(p.operator.openRoots?.()(0).workers[0]?.id).not.toBe('root');
+});
+
+it('counts a worker with both a waiting question and an alert only once for attention', () => {
+  const { projection: p, owner } = arrange();
+  const row = { ...worker('waiting'), reducedGrant: true as const };
+  p.register({ ...row, question: 'Ready?' }, undefined, owner);
+  p.register({ ...worker('another'), status: 'failed' }, undefined, owner);
+  expect(p.operator.snapshot()).toMatchObject({
+    attention: 2,
+    unresolved: 2,
+    counts: { waiting: 1 },
+  });
+  const alert = p.operator.alert?.(row.id);
+  if (!alert) throw new Error('Expected grant alert');
+  expect(p.operator.acknowledge?.(alert)).toBe(true);
+  expect(p.operator.snapshot()).toMatchObject({ attention: 2, unresolved: 1 });
+  p.update(row);
+  expect(p.operator.snapshot()).toMatchObject({ attention: 1, unresolved: 1 });
+  p.update({ ...row, revision: 2 });
+  expect(p.operator.snapshot()).toMatchObject({ attention: 2, unresolved: 2 });
+  p.clear();
+  expect(p.operator.snapshot()).toMatchObject({ attention: 0, unresolved: 0 });
+});
+
+it('opens a delivery warning and marks it seen without altering the outcome or stopping work', async () => {
+  const { projection: p, owner, rig: r, open, port, stop } = arrange();
+  p.register({ ...worker('worker'), status: 'completed', endedAt: 1 }, undefined, {
+    ...owner,
+    canStop: () => false,
+  });
+  p.recordDelivery('worker', 1, 'Clipped', true);
+  open();
+  await painted(r);
+  expect(r.content()).toMatchObject({ lead: '1 finished · 1 alert' });
+  expect(activityAvailable(port, undefined, 70_000)).toBe(true);
+  r.press('', { return: true });
+  await painted(r);
+  r.press('', { end: true });
+  r.press('', { upArrow: true });
+  r.press('', { upArrow: true });
+  expect(select(r)).toBe('acknowledge');
+  await painted(r);
+  r.press('', { return: true });
+  await settleWork();
+  expect(p.operator.delivery?.('worker', 1)).toBe('Clipped');
+  expect(p.operator.worker('worker')?.status).toBe('completed');
+  expect(stop).not.toHaveBeenCalled();
+  expect(activityAvailable(port, undefined, 70_000)).toBe(false);
+  r.press('', { escape: true });
+  expect(r.content()).toMatchObject({ lead: '1 finished' });
+  expect(select(r)).toBe('delegate:worker');
+});

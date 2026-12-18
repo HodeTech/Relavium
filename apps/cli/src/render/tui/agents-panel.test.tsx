@@ -1,3 +1,4 @@
+import { WorkerProjection } from '../../delegation/worker-activity.js';
 import { withoutStyles } from './harness-util.js';
 import { createElement } from 'react';
 import { Box } from 'ink';
@@ -271,3 +272,58 @@ it('keeps all five settlements beside nine running workers as the age boundary m
   expect(visibleAgents(workers.slice(9), now + 1)).toHaveLength(5);
   expect(visibleAgents(workers.slice(9), now + 2)).toHaveLength(0);
 });
+
+it.each([40, 80])(
+  'shows a delivery alert past expiry until acknowledged at %i columns',
+  (columns) => {
+    const p = new WorkerProjection();
+    const row = {
+      ...worker({ status: 'completed', endedAt: 1 }),
+      revision: 1,
+      depth: 1,
+      provider: 'provider',
+      model: 'model',
+      usageComplete: true,
+      calls: 0,
+      successes: 0,
+      errors: 0,
+      turns: 0,
+      turnModels: [],
+    };
+    p.register(row, undefined, {
+      canStop: () => false,
+      stop: () => false,
+      transcript: () => [],
+      result: () => ({ status: 'ok', worker: row }),
+    });
+    p.recordDelivery(row.id, row.revision, 'Clipped', true);
+    const frame = () => {
+      const view = render(
+        createElement(
+          Box,
+          { width: columns },
+          createElement(AgentsPanel, {
+            workers: [],
+            page: p.operator.snapshot(),
+            state: { open: false, selected: 0 },
+            nowMs: 70_000,
+            color: false,
+            columns,
+          }),
+        ),
+      );
+      const text = withoutStyles(view.lastFrame() ?? '');
+      view.unmount();
+      return text;
+    };
+    const text = frame();
+    expect(text).toContain('1 alert');
+    expect(text).toContain(columns === 80 ? '1 finished' : '1 worker');
+    expect(text).toContain('Down open');
+    expect(text.split('\n')).toHaveLength(1);
+    const alert = p.operator.alert?.(row.id);
+    if (!alert) throw new Error('Expected delivery alert');
+    expect(p.operator.acknowledge?.(alert)).toBe(true);
+    expect(frame()).toBe('');
+  },
+);

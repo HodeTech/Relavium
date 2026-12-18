@@ -1,21 +1,15 @@
 import { ToolDeniedByUserError, type ToolRegistry } from '@relavium/core';
 import { DELEGABLE_READ_TOOLS, DelegationControlSchema } from '@relavium/shared';
 
-import {
-  withRelayCard,
-  type DelegationDelegates,
-  type QuestionOwner,
-  type RelayCard,
-} from '../delegation/port.js';
-import { requiresRelayCard, RETURN_ALL_ANSWERS } from '../delegation/delivery-batch.js';
+import { withRelayCard, type DelegationDelegates, type RelayCard } from '../delegation/port.js';
+import { relayMessage } from '../delegation/delivery-batch.js';
 import { reviewsEvidence } from './chat-mode.js';
 import type { LiveEvidence } from './live-evidence.js';
 
 type Call = Parameters<ToolRegistry['dispatch']>[0];
 type Answer = {
-  readonly owner: QuestionOwner;
   readonly message: string;
-  readonly card?: RelayCard;
+  readonly card: RelayCard;
 };
 type Context = Parameters<ToolRegistry['dispatch']>[1];
 
@@ -63,8 +57,11 @@ export class EvidenceTools {
 
   context(call: Call, ctx: Context, evidence: LiveEvidence): Context {
     // Preserve the registry's provider-executed and grant denials.
+    // A child can already be waiting while its parent still has only the
+    // launch receipt. Answer checks do not depend on receiving its report.
+    const restricted = evidence.restricted();
     if (
-      !evidence.restricted() ||
+      (!restricted && call.name !== 'delegation_control') ||
       call.providerExecuted === true ||
       !ctx.grantedToolIds.has(call.name)
     )
@@ -81,25 +78,21 @@ export class EvidenceTools {
         askUser: async (request, signal) => {
           const owner = this.#delegation?.questionOwner?.(request, this.#sessionId);
           const answer = await ask(request, signal);
-          if (answer.kind !== 'answered') return answer;
+          if (answer.kind === 'skipped') {
+            if (!signal?.aborted && owner?.current()) owner.skip?.();
+            return answer;
+          }
           if (!signal?.aborted && owner?.current()) {
             const answers = this.#answers.get(turn) ?? new Map<string, Answer>();
-            const first = answer.answers[0];
-            if (requiresRelayCard(request)) {
-              // A model cannot describe one choice and thereby send several.
-              // The complete, exact answer belongs to this owner and turn.
-              const card = {
-                owner: { ...owner, current: () => !signal?.aborted && owner.current() },
-                answers: answer.answers.map(({ selected, other }) => ({
-                  selected: [...selected],
-                  ...(other === undefined ? {} : { other: other.trim() }),
-                })),
-              };
-              answers.set(owner.id, { owner, message: RETURN_ALL_ANSWERS, card });
-            } else {
-              const message = first?.selected[0] ?? first?.other?.trim();
-              if (message) answers.set(owner.id, { owner, message });
-            }
+            const card = {
+              owner: { ...owner, current: () => !signal?.aborted && owner.current() },
+              answers: answer.answers.map(({ selected, other }) => ({
+                selected: [...selected],
+                ...(other === undefined ? {} : { other: other.trim() }),
+              })),
+            };
+            const message = relayMessage(request, card.answers);
+            if (message) answers.set(owner.id, { message, card });
             this.#answers.set(turn, answers);
           }
           // A card derived from a worker is never a source for Notes.
@@ -111,16 +104,16 @@ export class EvidenceTools {
       const parsed = DelegationControlSchema.safeParse(call.args);
       if (!parsed.success) return ctx; // existing validation failure
       const control = parsed.data;
-      if (control.action === 'stop') return ctx;
+      if (control.action === 'stop' || (control.action === 'send' && !restricted)) return ctx;
       const answer = turn && this.#answers.get(turn)?.get(control.id);
       if (
         control.action === 'answer' &&
         answer &&
-        control.questionRevision === answer.owner.revision &&
+        control.questionRevision === answer.card.owner.revision &&
         control.message === answer.message &&
-        answer.owner.current()
+        answer.card.owner.current()
       )
-        return answer.card ? withRelayCard(ctx, answer.card) : ctx;
+        return withRelayCard(ctx, answer.card);
     }
     return refuse(call.name);
   }

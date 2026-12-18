@@ -129,12 +129,6 @@ it('keeps reads and stops available, and refuses unreviewed tools before any del
     action('invoke_agent', { nodeId: 'other', input: 'data' }),
     action('delegate_task', { name: 'another', task: 'data' }),
     action('delegation_control', { id: 'one', action: 'send', message: 'data' }),
-    action('delegation_control', {
-      id: 'one',
-      action: 'answer',
-      message: 'data',
-      questionRevision: 1,
-    }),
     action('propose_note', { scope: 'project', summary: 'data', quote: 'previous user quote' }),
     action('run_workflow', { workflow: 'saved' }),
     action('run_workflow', { yaml: 'data' }),
@@ -154,6 +148,18 @@ it('keeps reads and stops available, and refuses unreviewed tools before any del
     action('delegation_control', { id: 'one', action: 'stop' }),
   ])
     expect(tools.context(call, ctx, liveEvidence)).toBe(ctx);
+});
+
+it('requires a live worker answer before any question or report has reached the parent', () => {
+  const { liveEvidence, tools, ctx } = setup();
+  const answer = action('delegation_control', {
+    id: 'one',
+    action: 'answer',
+    message: 'Left',
+    questionRevision: 1,
+  });
+  liveEvidence.protectLaunch();
+  expect(() => tools.context(answer, ctx, liveEvidence)).toThrow(ToolDeniedByUserError);
 });
 
 it('keeps worker questions out of Notes and binds the exact answer to its owner, revision and turn', async () => {
@@ -194,7 +200,7 @@ it('keeps worker questions out of Notes and binds the exact answer to its owner,
   expect(noteAnswer).not.toHaveBeenCalled();
   const answer = { id: 'one', action: 'answer', message: 'person', questionRevision: 2 };
   const valid = action('delegation_control', answer);
-  expect(guard.context(valid, ctx, liveEvidence)).toBe(ctx);
+  expect(guard.context(valid, ctx, liveEvidence)).not.toBe(ctx);
   for (const mutation of [
     { id: 'two' },
     { message: 'other' },
@@ -211,6 +217,58 @@ it('keeps worker questions out of Notes and binds the exact answer to its owner,
   current = false;
   expect(() => guard.context(valid, ctx, liveEvidence)).toThrow(ToolDeniedByUserError);
 });
+
+it.each(['live', 'aborted', 'replaced', 'rebound'] as const)(
+  'relays a skip only to the exact current worker (%s)',
+  async (state) => {
+    const { liveEvidence, tools, ctx, port } = setup();
+    liveEvidence.protect();
+    const abort = new AbortController();
+    let current = true;
+    const skip = vi.fn();
+    const owner = { id: 'one', revision: 1, current: () => current, skip };
+    port.bind({
+      delegates: { ...port.delegates, questionOwner: () => owner },
+      list: () => [],
+      result: () => ({ status: 'refused', reason: 'not available' }),
+      transcript: () => [],
+      resultWasRead: () => false,
+      stop: () => false,
+      close: () => Promise.resolve(),
+    });
+    const ask = tools.context(
+      action('ask_user'),
+      {
+        ...ctx,
+        askUser: () => {
+          if (state === 'aborted') abort.abort();
+          if (state === 'replaced') current = false;
+          if (state === 'rebound') port.bind(undefined);
+          return Promise.resolve({ kind: 'skipped' });
+        },
+      },
+      liveEvidence,
+    ).askUser;
+    expect(ask).toBeDefined();
+    await ask?.(
+      {
+        questions: [
+          {
+            header: 'Direction',
+            question: 'Which way?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      },
+      abort.signal,
+    );
+    expect(skip).toHaveBeenCalledTimes(state === 'live' ? 1 : 0);
+  },
+);
 
 it('retires quoted worker handles in answers and summaries even across terminal controls', () => {
   const live = evidence();

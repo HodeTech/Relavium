@@ -1501,12 +1501,14 @@ popup — still applies. In the alternate screen it is a **bottom
 sheet**: the same frame, its standard sheet width, anchored one row above the
 Home's status row, so the conversation stays visible above it; the inline
 renderer keeps its replacing block. `←/→` switch tabs, `↑/↓` select, `Enter`
-opens the selected item, `[r]` refreshes the live lists and `[s]` stops a live
-worker, inline run or hosted leg. Its saved-workflow watch/stop actions keep
-the turn-in-flight check, so a saved stop or watch is not started from a view
-opened during a running turn; worker and inline stop requests remain available. The Workflows tab names the current run or the last settled leg; it is
-not the full history browser. A launch still uses the normal reviewed
-definition, inputs and separate run confirmation.
+opens the selected item and `[r]` refreshes the live lists. Press `[s]` to
+review stopping a live worker or a saved run, or to stop an inline run.
+On either tab, press Up on the first selectable row to return to chat
+once you reach the first page. The Workflows tab names the current run
+or the last settled leg. Find older saved runs in Home. A launch still
+uses the normal reviewed definition, inputs and separate run confirmation.
+An inline run opens its generated definition, node status and bounded
+output. Check recorded spend after the run settles.
 
 - **Watch workflow** opens the existing durable progress view. Escape closes
   the view without stopping the run; the chat can continue. Progress uses
@@ -1651,25 +1653,24 @@ The current one-off path still inherits the verified parent selection.
 - The default is **20 live workers** and **depth 3**, both operator-editable in
   [`/settings` → Agents & budgets](settings.md#agents--budgets). Cost and token budgets are optional and off
   by default; see [config precedence](../contracts/config-spec.md#delegation-and-budgets--phase-26n).
-- The interactive chat shows **Activity** while a direct worker is live and through 60 seconds
-  after the latest settlement. While visible, its counts include all current direct workers.
-  Waiting workers count separately from running workers. Earlier journal entries stay separate.
-  Workflows have their own indicator. `Down` on an empty composer opens the **work sheet**. It does not
-  expand a second in-place list. The sheet's **Agents** tab lists the workers, and `Enter` opens a worker's
-  **chat flow** (assistant text, tool calls and results, relayed questions and answers, host notices) before
-  its result. The flow gives each entry its own block: assistant prose, a call's arguments as labelled rows
-  rather than raw JSON and a result's content as readable text, with a blank row between entries. The result
-  step repeats the worker's identity and state, then gives Task, Question, Error and Result their own sections.
-  When the alternate screen captures the mouse, the wheel scrolls any report page (the worker flow, its result
-  and the inline detail) by the transcript's three-line notch; it never moves a list highlight or a form choice.
-  `[s]` stops a live worker and `[r]` refreshes. The **Workflows** tab lists the inline runs that
-  ran inside this chat and the Home's current/last saved run. An inline row opens its generated definition
-  (agents, models, grants, nodes and edges), its node status, bounded output and spend; its spend appears when
-  the run settles, because the final cost is known only after its egresses do. The sheet never says
-  `No background work in this chat` when a tab has rows; each empty tab names how to create its kind of work.
-  The dock and sheet work in the Home chat and a stand-alone `relavium chat`, and the sheet is available while
-  a turn runs. Its stop/watch actions keep the turn gate; `Esc` closes the sheet (during a turn it closes the
-  sheet, not the turn).
+- Both chat hosts show **Activity** while a worker is live, while an alert
+  is unresolved and through 60 seconds after the latest settlement. Counts
+  cover all current workers, including descendants and folded branches.
+  Waiting workers count separately from running workers. Earlier journal
+  entries stay separate. Workflows have their own indicator.
+- An alert can mean a reduced grant, a failed worker or a delivery warning.
+  The compact dock counts each worker that needs attention once, including
+  workers waiting for an answer. Open the worker and choose **Mark alert
+  seen** to acknowledge the current alert. This leaves the result, delivery
+  and any pending question unchanged.
+- Press `Down` on an empty composer to open [Activity](#hosted-workflow-activity-in-chat).
+  In **Agents**, press Space on a branch to fold or expand it. Press `Enter`
+  to inspect the selected worker. Choose **Assignment**, **Chat flow** or
+  **Result** to read the available details. **Children** opens the branch.
+  The chat flow includes messages, tool calls and results, relayed questions
+  and answers, and host notices. With mouse capture, the wheel scrolls a
+  report by three lines per notch and leaves list and form selections alone.
+  During a turn, `Esc` backs out of the inspector without stopping the turn.
 - A settled worker or inline run is kept in a bounded session journal (the newest 32 summaries, no child
   transcript and no tool arguments). After `chat resume`, its row appears under **Earlier in this session** and
   opens its recorded result or inline summary read-only; the live chat flow, node detail and stop action are not

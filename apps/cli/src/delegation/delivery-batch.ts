@@ -1,12 +1,19 @@
-import type { AskUserRequest } from '@relavium/core';
+import type { AskUserQuestionAnswer, AskUserRequest } from '@relavium/core';
 import { DELEGATION_DELIVERY_MAX_CHARS } from '@relavium/shared';
 
 const ENVELOPE_BYTES = 24 * 1024;
 export const MAX_WORKER_FRAMES = 8;
 export const RETURN_ALL_ANSWERS = 'Return all recorded answers';
 
-export function requiresRelayCard(request: AskUserRequest): boolean {
+export function returnsAllAnswers(request: AskUserRequest): boolean {
   return request.questions.length > 1 || request.questions.some((question) => question.multiSelect);
+}
+
+// Every relay carries the original answer privately. The public phrase is
+// only a check that the model requested that exact answer.
+export function relayMessage(request: AskUserRequest, answers: readonly AskUserQuestionAnswer[]) {
+  if (returnsAllAnswers(request)) return RETURN_ALL_ANSWERS;
+  return answers[0]?.selected[0] ?? answers[0]?.other?.trim();
 }
 
 interface WorkerData {
@@ -98,7 +105,7 @@ export function workerData(item: WorkerDelivery, nested = false): WorkerData {
       footer:
         '[Use the exact request object for ask_user, including multiSelect. Never guess. Reply with delegation_control action="answer" and questionRevision ' +
         String(worker.questionRevision) +
-        (requiresRelayCard(item.request)
+        (returnsAllAnswers(item.request)
           ? '. Set message to "' +
             RETURN_ALL_ANSWERS +
             '" to relay the full card to this worker only.'

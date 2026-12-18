@@ -32,6 +32,7 @@ export function workerParent(op: WorkerActivity | undefined, worker: ActivityWor
 function attention(worker: ActivityWorker): boolean {
   return (
     workerStatus(worker) === 'waiting' ||
+    (worker.descendantAlerts ?? 0) > 0 ||
     worker.status === 'failed' ||
     worker.descendants.waiting + worker.descendants.failed > 0
   );
@@ -39,9 +40,12 @@ function attention(worker: ActivityWorker): boolean {
 
 function priority(worker: ActivityWorker): string {
   const { waiting, failed } = worker.descendants;
-  if (waiting) return String(waiting) + ' waiting';
-  if (failed) return String(failed) + ' failed';
-  return '';
+  const alerts = worker.descendantAlerts ?? 0;
+  return [
+    ...(waiting ? [String(waiting) + ' waiting'] : []),
+    ...(alerts ? [String(alerts) + (alerts === 1 ? ' alert' : ' alerts')] : []),
+    ...(failed ? [String(failed) + ' failed'] : []),
+  ].join(' · ');
 }
 
 interface Cursor {
@@ -88,6 +92,9 @@ export class ActivityTree {
   }
   get next(): boolean {
     return this.#page !== undefined && this.#page.offset < this.#page.omitted;
+  }
+  get unresolved(): number {
+    return this.#page?.unresolved ?? 0;
   }
   get pageLabel(): string {
     const page = this.#page;

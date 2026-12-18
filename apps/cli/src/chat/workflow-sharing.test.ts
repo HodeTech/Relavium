@@ -111,6 +111,41 @@ describe('chat-local workflow names', () => {
     files.set('alpha', item);
     expect(await share.select('alpha')).toBeUndefined();
   });
+  it.each(['instruction', 'saved', 'references'])(
+    'keeps a replacement selected by a fresh review without reviving a stale %s launch',
+    async (source) => {
+      const { share, files, queue, changed, select } = owner();
+      const original = choice('a');
+      if (source === 'saved') {
+        share.saved({
+          identity: original.expectedArtifactIdentity,
+          digest: original.expectedSourceDigest,
+          slug: 'alpha',
+          kind: 'workflow',
+          generated: true,
+          path: 'alpha',
+          display: 'alpha',
+        });
+      } else share.supplied('run alpha');
+      expect(await queue.request({ workflow: 'alpha' })).toMatchObject({ status: 'queued' });
+      const first = queue.drain()[0];
+      if (!first) throw new Error('missing launch');
+      files.set('alpha', source === 'references' ? { ...original, digest: 'new' } : choice('new'));
+      expect(await select('alpha')).toBe(true);
+      expect(await share.list()).toEqual(['alpha']);
+      expect(await share.recheck(first)).toBe(false);
+      expect(await share.select('alpha')).toMatchObject({
+        digest: 'new',
+        requireSandboxed: source === 'saved',
+      });
+      expect(changed).not.toHaveBeenCalled();
+      expect(await select()).toBe(true);
+      expect(await share.select('alpha')).toBeUndefined();
+      files.set('alpha', original);
+      expect(await share.recheck(first)).toBe(false);
+    },
+  );
+
   it('withdraws without a working catalog and never treats a newly discovered name as selected', async () => {
     const { share, files, select, read } = owner();
     expect(share.offered()).toBe(false);

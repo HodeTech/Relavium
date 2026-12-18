@@ -21,6 +21,7 @@ export interface QuestionOwner {
   readonly id: string;
   readonly revision: number;
   readonly current: () => boolean;
+  readonly skip?: () => void;
 }
 
 export interface RelayCard {
@@ -128,7 +129,15 @@ export function createDelegationPort(): DelegationPort {
       questionOwner: (request, recipient) => {
         const bound = generation;
         const match = host?.delegates.questionOwner?.(request, recipient);
-        return match && { ...match, current: () => generation === bound && match.current() };
+        if (!match) return;
+        const current = () => generation === bound && match.current();
+        return {
+          ...match,
+          current,
+          skip: () => {
+            if (current()) match.skip?.();
+          },
+        };
       },
       invokeAgent: (nodeId, input, callId) =>
         hostOrThrow().delegates.invokeAgent(nodeId, input, callId),

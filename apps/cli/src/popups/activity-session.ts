@@ -449,6 +449,9 @@ export function openHostedActivityPopup(
     const earlier = tree.earlier.length;
     return [
       workerCountsText(tree.counts, ' · '),
+      ...(tree.unresolved
+        ? [String(tree.unresolved) + (tree.unresolved === 1 ? ' alert' : ' alerts')]
+        : []),
       ...(earlier ? [String(earlier) + ' earlier'] : []),
     ]
       .filter(Boolean)
