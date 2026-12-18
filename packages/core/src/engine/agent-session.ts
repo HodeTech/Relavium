@@ -23,6 +23,7 @@
  * `session:turn_completed` carrying `error.code: 'turn_limit'` — never a silent stop.
  */
 
+import { LedgerDurabilityError } from './money-durability.js';
 import {
   CHAT_TITLE_BYTES,
   CHAT_TITLE_OUTPUT_TOKENS,
@@ -2188,63 +2189,94 @@ export class AgentSession {
   async #runChatTitle(
     input: Extract<AuxiliaryRequestInput, { prompt: 'chat-title' }>,
   ): Promise<AuxiliaryRequestResult> {
-    const { title, signal, user, model } = input;
+    const captured = { ...input };
+    const { title, signal, user, model } = captured;
+    const { attemptId, purpose, money, current, project } = title;
     const root = this.#deps.scopedRootChatDeployment;
     const refused = { kind: 'failed', message: 'Chat title unavailable.' } as const;
     if (this.#consumedTitles.has(title)) return refused;
     this.#consumedTitles.add(title);
     if (!this.#statusIs('idle') || this.#titleAbort || this.#auxiliaryInFlight)
       return { kind: 'busy' };
-    if (signal.aborted || !title.current()) return { kind: 'cancelled' };
+    if (signal.aborted || !current.call(title)) return { kind: 'cancelled' };
     if (
       !root ||
       this.#deps.scopedParentSessionId !== undefined ||
       root.provider !== this.#agent.provider ||
       root.model !== model ||
       model !== this.#agent.model ||
-      !title.attemptId ||
-      input.reasoningEffort !== undefined ||
-      input.temperature !== 0 ||
-      !Number.isSafeInteger(input.maxOutputTokens) ||
-      input.maxOutputTokens < 1 ||
-      input.maxOutputTokens > CHAT_TITLE_OUTPUT_TOKENS ||
+      !attemptId ||
+      captured.reasoningEffort !== undefined ||
+      captured.temperature !== 0 ||
+      !Number.isSafeInteger(captured.maxOutputTokens) ||
+      captured.maxOutputTokens < 1 ||
+      captured.maxOutputTokens > CHAT_TITLE_OUTPUT_TOKENS ||
       user.length > CHAT_TITLE_BYTES ||
       combineTitleExcerpts(user.split('\n'), (text) => text) !== user
     )
       return refused;
-    const admission = this.#admitAuxiliaryRequest(input);
+    const admission = this.#admitAuxiliaryRequest(captured);
     if (admission.kind !== 'admitted' || !supportsChatTitle(admission.provider, model))
       return refused;
     const controller = this.#deps.newAbortController();
     const abort = () => controller.abort();
     this.#titleAbort = controller;
-    signal.addEventListener('abort', abort);
     try {
+      signal.addEventListener('abort', abort);
       const active = () =>
-        !signal.aborted && !controller.signal.aborted && this.#statusIs('idle') && title.current();
+        !signal.aborted &&
+        !controller.signal.aborted &&
+        this.#statusIs('idle') &&
+        current.call(title);
       if (!active()) return { kind: 'cancelled' };
-      const params = this.#auxiliaryParams(input, admission.provider, controller.signal);
+      const params = this.#auxiliaryParams(captured, admission.provider, controller.signal);
+      // The turn drains its money owner even on cancellation. A failed join
+      // reports only once, so retain the failure across that drain.
+      let failed: LedgerDurabilityError | undefined;
+      let verified = false;
+      const observe = async <T>(run: () => Promise<T>) => {
+        try {
+          return await run();
+        } catch (error) {
+          failed ??= new LedgerDurabilityError(error);
+          throw failed;
+        }
+      };
       const outcome = await captureAgentTurnOutcome({
         ...params,
         chainCapabilities: { ...params.chainCapabilities, keyFor: () => '' },
         scopedSpendOwner: {
           ...this.#scopedSpendOwner(),
           rootChatDeployment: root,
-          chatTitle: { attemptId: title.attemptId, purpose: title.purpose },
+          chatTitle: { attemptId, purpose },
           requiresVerifiedPricing: true,
         },
-        money: title.money,
+        money: {
+          beginUsageInvocation: (draft) => observe(() => money.beginUsageInvocation(draft)),
+          claimUsage: money.claimUsage.bind(money),
+          usageDisposition: money.usageDisposition.bind(money),
+          record(draft) {
+            money.record(draft);
+            verified = !!draft.invocation && draft.priced && draft.costMicrocents === 0;
+          },
+          accountingFailure(error) {
+            failed ??= new LedgerDurabilityError(error);
+            money.accountingFailure?.(error);
+          },
+          join: () => observe(() => money.join()),
+        },
         emit: () => {},
       });
-      await title.money.join();
+      await observe(() => money.join());
+      if (failed) throw failed;
       if (outcome.kind !== 'succeeded' && outcome.failureOrigin === 'observer') throw outcome.error;
       if (!active()) return { kind: 'cancelled' };
-      if (outcome.kind !== 'succeeded') return refused;
+      if (outcome.kind !== 'succeeded' || !verified) return refused;
       const { result } = outcome;
       const [part] = result.content;
       if (result.stopReason !== 'stop' || result.content.length !== 1 || part?.type !== 'text')
         return refused;
-      const checked = modelChatName(part.text, user, title.project);
+      const checked = modelChatName(part.text, user, project.bind(title));
       if (!checked) return refused;
       return {
         kind: 'completed',
@@ -2254,8 +2286,8 @@ export class AgentSession {
         usage: result.usage,
       };
     } finally {
-      signal.removeEventListener('abort', abort);
       if (this.#titleAbort === controller) this.#titleAbort = undefined;
+      signal.removeEventListener('abort', abort);
     }
   }
 

@@ -36,7 +36,7 @@ import { BudgetPauseError } from './budget-governor.js';
 import { noRequestContext } from './request-context.js';
 import { UnknownToolError } from '../tools/errors.js';
 import type { ToolRegistry } from '../tools/types.js';
-import type { TurnMoneyPort } from './money-durability.js';
+import { MoneyDurability, LedgerDurabilityError, type TurnMoneyPort } from './money-durability.js';
 
 const CAPS: CapabilityFlags = {
   tools: true,
@@ -1207,7 +1207,13 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
 
 describe('ADR-0244 · independent title purpose', () => {
   const task = 'Fix VAT refund #441';
-  function setup(reply: string, finish = 'stop', beforeResponse?: () => Promise<void>) {
+  function setup(
+    reply: string,
+    finish = 'stop',
+    beforeResponse?: () => Promise<void>,
+    missing = false,
+    amount = 0,
+  ) {
     const deployment = {
       provider: CATALOG_AGENT.provider,
       model: CATALOG_AGENT.model,
@@ -1226,7 +1232,8 @@ describe('ADR-0244 · independent title purpose', () => {
     const profile = resolveProviderProfile(definition, 'default', deployment.model);
     if (!profile) throw new Error('Missing local fixture');
     const wire: unknown[] = [];
-    const raw = createProfiledProvider({
+    const urls: string[] = [];
+    const binding: Parameters<typeof createProfiledProvider>[0] = {
       id: deployment.provider,
       model: deployment.model,
       baseUrl: definition.base_url,
@@ -1239,6 +1246,7 @@ describe('ADR-0244 · independent title purpose', () => {
         work?.assertChatDispatch?.();
         work?.markChatDispatched?.();
         if (typeof init?.body !== 'string') throw new Error('missing wire');
+        urls.push(_url instanceof Request ? _url.url : String(_url));
         wire.push(JSON.parse(init.body));
         await beforeResponse?.();
         return Response.json({
@@ -1247,15 +1255,18 @@ describe('ADR-0244 · independent title purpose', () => {
           choices: [
             { index: 0, finish_reason: finish, message: { role: 'assistant', content: reply } },
           ],
-          usage: {
-            prompt_tokens: 24,
-            prompt_tokens_details: { cached_tokens: 0 },
-            completion_tokens: 4,
-            total_tokens: 28,
-          },
+          usage: missing
+            ? undefined
+            : {
+                prompt_tokens: 24,
+                prompt_tokens_details: { cached_tokens: 0 },
+                completion_tokens: 4,
+                total_tokens: 28,
+              },
         });
       },
-    });
+    };
+    const raw = createProfiledProvider(binding);
     if (!raw) throw new Error('missing adapter');
     const prepare = vi.fn<Parameters<typeof protectScopedProvider>[1]>(() => ({
       estimate: {
@@ -1267,7 +1278,7 @@ describe('ADR-0244 · independent title purpose', () => {
         inputLimit: 8192,
         outputLimit: 128,
       },
-      open: () => ({ beforeDispatch: () => {}, finish: () => ({ kind: 'settled', amount: 0 }) }),
+      open: () => ({ beforeDispatch: () => {}, finish: () => ({ kind: 'settled', amount }) }),
     }));
     const provider = protectScopedProvider(raw, prepare, () => {});
     const keyFor = vi.fn(() => 'unused');
@@ -1309,7 +1320,19 @@ describe('ADR-0244 · independent title purpose', () => {
         project: (s: string) => s,
       },
     } as const;
-    return { session, events, wire, request, prepare, money, keyFor, preEgress, current };
+    return {
+      session,
+      events,
+      wire,
+      request,
+      prepare,
+      money,
+      keyFor,
+      preEgress,
+      current,
+      urls,
+      binding,
+    };
   }
   it('sends one tool-free user excerpt and the engine prompt, binding the matching usage owner', async () => {
     const h = setup(task);
@@ -1367,6 +1390,84 @@ describe('ADR-0244 · independent title purpose', () => {
       expect(h.money.record).not.toHaveBeenCalled();
     } else expect(h.money.record).toHaveBeenCalledOnce();
   });
+  it('captures the approved address and excerpt before running any callbacks', async () => {
+    const h = setup(task);
+    Object.assign(h.binding, { baseUrl: 'http://127.0.0.1:12345/other' });
+    h.current.mockImplementation(() => {
+      Object.assign(h.request, { user: 'other' });
+      return true;
+    });
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('completed');
+    expect(h.urls).toEqual(['http://127.0.0.1:11434/v1/chat/completions']);
+    expect(h.wire).toMatchObject([{ messages: [{}, { content: task }] }]);
+  });
+  it.each(['addEventListener', 'removeEventListener'] as const)(
+    'releases the slot if %s fails',
+    async (method) => {
+      const h = setup(task);
+      const signal = new AbortController().signal;
+      vi.spyOn(signal, method).mockImplementationOnce(() => {
+        throw new Error('listener');
+      });
+      await expect(h.session.runAuxiliaryRequest({ ...h.request, signal })).rejects.toThrow(
+        'listener',
+      );
+      expect(
+        (
+          await h.session.runAuxiliaryRequest({
+            ...h.request,
+            title: { ...h.request.title, attemptId: 'next' },
+          })
+        ).kind,
+      ).toBe('completed');
+    },
+  );
+  it.each(['begin', 'record', 'disposition', 'cancelled'] as const)(
+    'preserves a %s durability failure through the turn drain',
+    async (stage) => {
+      const control = new AbortController();
+      const h = setup(task, stage === 'disposition' ? 'length' : 'stop', async () => {
+        if (stage === 'cancelled') control.abort();
+        await Promise.resolve();
+      });
+      const fail = () => {
+        throw new Error('private write');
+      };
+      const owner = new MoneyDurability({
+        beginUsageInvocation: stage === 'begin' ? fail : h.money.beginUsageInvocation,
+        emit: fail,
+        emitUsageDisposition: fail,
+      });
+      const money = owner.turnPort(() => 0);
+      if (!money.beginUsageInvocation || !money.claimUsage || !money.usageDisposition)
+        throw new Error('missing capabilities');
+      await expect(
+        h.session.runAuxiliaryRequest({
+          ...h.request,
+          signal: control.signal,
+          title: {
+            ...h.request.title,
+            money: {
+              ...money,
+              beginUsageInvocation: money.beginUsageInvocation,
+              claimUsage: money.claimUsage,
+              usageDisposition: money.usageDisposition,
+            },
+          },
+        }),
+      ).rejects.toBeInstanceOf(LedgerDurabilityError);
+      expect(owner.durabilityBroken).toBe(true);
+    },
+  );
+  it('requires proof of measured use at the admitted price', async () => {
+    for (const h of [
+      setup(task, 'stop', undefined, true),
+      setup(task, 'stop', undefined, false, 1),
+    ]) {
+      expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('failed');
+      expect(h.wire).toHaveLength(1);
+    }
+  });
   it('yields to foreground review and rejects a delayed title after losing the slot', async () => {
     let release = () => {};
     let signalStarted = () => {};
@@ -1390,6 +1491,7 @@ describe('ADR-0244 · independent title purpose', () => {
     expect(review.kind).toBe('completed');
     expect(h.wire).toHaveLength(2);
     expect((await pending).kind).toBe('cancelled');
+    expect(h.money.record.mock.calls[0]?.[0]).toMatchObject({ inputTokens: 24, outputTokens: 4 });
   });
   it('rejects a stale review, a substituted recipient or a large excerpt before the wire', async () => {
     for (const change of [
