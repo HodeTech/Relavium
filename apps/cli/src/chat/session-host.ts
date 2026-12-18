@@ -146,6 +146,7 @@ import {
 } from '../engine/tool-host/fs-policy.js';
 import { CliError } from '../process/errors.js';
 import {
+  chatTitleRecipient,
   chatConnectionId,
   chatConnectionCurrent,
   type ChatConnectionCheck,
@@ -449,7 +450,15 @@ function preferenceReader({ cwd, fsPolicy }: Pick<BuildChatSessionOptions, 'cwd'
   return () => (fsPolicy === undefined ? cwd : checkedPolicyDirectory(fsPolicy, cwd));
 }
 
+interface TitleBilling {
+  publish(event: import('./title-accounting.js').TitleAccountingEvent): void;
+  failure(): void;
+}
 export interface BuiltChatSession {
+  readonly titleBilling?: TitleBilling;
+  readonly titleRecipient?: () =>
+    | import('../providers/route-spending.js').TitleRecipient
+    | undefined;
   readonly toolChoice?: ToolChoice | undefined;
   readonly liveEvidence?: LiveEvidence;
   /** Keep the project lookup path only across replacements of a live chat.
@@ -736,6 +745,7 @@ function buildSessionRuntime(
 ): {
   toolChoice: ToolChoice | undefined;
   liveEvidence: LiveEvidence;
+  titleBilling: TitleBilling;
   attachUsageWriter: (writer: SessionUsageWriter) => void;
   delegatedUsage: DelegatedUsageWriter;
   whenHostSafeToClose: () => Promise<void>;
@@ -2055,6 +2065,30 @@ function buildSessionRuntime(
     boundEffortTiers,
     liveEvidence,
     toolChoice,
+    titleBilling: {
+      failure: () => rememberAccountingFailure(new Error('Title accounting unconfirmed.')),
+      publish: (event) =>
+        publishAcknowledged(() => {
+          const fields = accountingFields();
+          if (event.type === 'cost:usage_pending') {
+            emit({
+              type: event.type,
+              titlePurpose: event.titlePurpose,
+              model: event.model,
+              nodeId: event.nodeId,
+              invocation: event.invocation,
+              ...fields,
+            });
+          } else if (event.type === 'cost:updated') {
+            if (!accountingSnapshot) throw new Error('Missing title cost snapshot.');
+            emit({
+              ...event,
+              cumulativeCostMicrocents: accountingSnapshot.cumulativeCostMicrocents,
+              ...fields,
+            });
+          } else emit({ ...event, ...fields });
+        }),
+    },
     attachUsageWriter: (writer) => {
       usageWriter = writer;
     },
@@ -2727,7 +2761,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
   const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
-  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent } =
+  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent, titleRecipient } =
     reviewedChatSupport(agent, providers, deployment, opts.delegationParent === undefined);
   const attachedMcp =
     opts.disableMcp !== true && builtInChat && boundToolSupport !== false
@@ -2787,6 +2821,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     recordInlineUsagePending = runtime.recordInlineUsagePending;
     recordInlineUsageDisposition = runtime.recordInlineUsageDisposition;
     const {
+      titleBilling,
       attachUsageWriter,
       delegatedUsage,
       whenHostSafeToClose,
@@ -2933,6 +2968,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       ),
       contextWindowTokens,
       tools: deps.tools,
+      titleRecipient,
       emitSessionEvent: emit,
       mcpSkipped: mcp?.skipped ?? [],
       ...(networkReview ? { networkReview } : {}),
@@ -2945,6 +2981,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
             closeMcp: (onError?: (id: string, cause: unknown) => void) => mcp.close(onError),
             mcpChildPids: mcp.childPids,
           }),
+      titleBilling,
       attachUsageWriter,
       delegatedUsage,
       whenHostSafeToClose,
@@ -3153,6 +3190,20 @@ function reviewedChatSupport(
       : undefined;
   const connectionId = root && primary ? chatConnectionId(primary) : undefined;
   return {
+    titleRecipient: () => {
+      if (!root || !primary || !deployment || !connectionId) return undefined;
+      const recipient = chatTitleRecipient(primary);
+      if (
+        !recipient ||
+        recipient.connectionId !== connectionId ||
+        recipient.deployment.routeKey !== deployment.routeKey ||
+        recipient.deployment.provider !== deployment.provider ||
+        recipient.deployment.model !== deployment.model ||
+        recipient.deployment.route !== deployment.route
+      )
+        return undefined;
+      return recipient;
+    },
     boundToolSupport: builtIn ? primary?.supports.tools : undefined,
     boundReasoning: primary?.supports.reasoning,
     accountCurrent: root && primary ? chatConnectionCurrent(primary) : undefined,
@@ -3585,7 +3636,7 @@ export async function buildResumedChatSession(
     opts.mcpArtifact ?? `resumed session ${record.id}`,
     context.workingDir,
   );
-  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent } =
+  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent, titleRecipient } =
     reviewedChatSupport(agent, providers, deployment, true);
   // Frozen grants predate the interactive-origin bit. The bit is still required for network wiring.
   const builtInDefinition = isBuiltInChatAgent(agent);
@@ -3610,6 +3661,7 @@ export async function buildResumedChatSession(
       boundEffortTiers,
       liveEvidence,
       toolChoice,
+      titleBilling,
       attachUsageWriter,
       delegatedUsage,
       whenHostSafeToClose,
@@ -3807,6 +3859,7 @@ export async function buildResumedChatSession(
       ),
       contextWindowTokens,
       tools: deps.tools,
+      titleRecipient,
       emitSessionEvent: emit,
       resumeState,
       nextSequenceNumber,
@@ -3823,6 +3876,7 @@ export async function buildResumedChatSession(
             closeMcp: (onError?: (id: string, cause: unknown) => void) => mcp.close(onError),
             mcpChildPids: mcp.childPids,
           }),
+      titleBilling,
       attachUsageWriter,
       delegatedUsage,
       whenHostSafeToClose,

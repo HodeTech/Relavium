@@ -26,7 +26,7 @@ export class TurnUsage {
         this.#open.clear();
         break;
       case 'cost:usage_pending':
-        if (foreground) this.#open.set(key(event.invocation), undefined);
+        if (foreground && !event.titlePurpose) this.#open.set(key(event.invocation), undefined);
         break;
       case 'cost:usage_disposition': {
         const id = key(event.invocation);
@@ -46,6 +46,7 @@ export class TurnUsage {
         break;
       }
       case 'cost:updated':
+        if (event.titlePurpose) return { ...event, outsideTurn: true };
         if (event.delegated || !event.invocation || this.#open.delete(key(event.invocation)))
           return event;
         return { ...event, outsideTurn: true };

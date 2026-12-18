@@ -71,6 +71,7 @@ describe('operator Settings', () => {
       surface?: SettingsPort['surface'];
       openDoctor?: () => Promise<void>;
       history?: HistoryMaintenancePort;
+      titles?: OperatorSettingsPort['titles'];
       activeLimits?: OperatorSettingsPort['activeLimits'];
       activeSources?: OperatorSettingsPort['activeSources'];
       catalog?: NonNullable<OperatorSettingsPort['catalog']>;
@@ -84,6 +85,7 @@ describe('operator Settings', () => {
     );
     const port = {
       ...createOperatorSettingsPort(runtime, cwd, { configPath: options.configPath }, () => {}),
+      titles: options.titles,
       onChatTokenCap: vi.fn(),
       ...(options.display ? { display: options.display } : {}),
       ...(options.history === undefined ? {} : { history: options.history }),
@@ -133,6 +135,56 @@ describe('operator Settings', () => {
       bytes: () => readFileSync(port.target, 'utf8'),
     };
   };
+
+  it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+    'requires a fully displayed title grant and fresh chord on %s',
+    (surface) => {
+      const grant = {
+        operator: 'a'.repeat(64),
+        generation: null,
+        enabled: false,
+        active: false,
+        process: '00000000-0000-4000-8000-000000000000' as const,
+        target: {
+          address: 'http://127.0.0.1:11434/v1',
+          connection: 'b'.repeat(64),
+          connectionId: 'test',
+          deployment: {
+            provider: 'local-chat',
+            route: 'default',
+            model: 'devstral:24b',
+            routeKey: 'c'.repeat(64),
+          },
+        },
+      };
+      const change = vi.fn(() => ({
+        version: 1 as const,
+        operator: grant.operator,
+        generation: 'active',
+        grant: null,
+      }));
+      const test = rig('requests', {
+        surface,
+        titles: { read: () => grant, change, matches: () => true },
+      });
+      test.host.bindPageRows(() => 4);
+      test.key('', ENTER);
+      expect(test.lines().join(' ')).toContain('devstral:24b');
+      expect(test.lines().join('')).toContain(grant.target.address);
+      test.answer();
+      test.key('', ENTER);
+      expect(change).not.toHaveBeenCalled();
+      expect(test.step().state.chordArmed).not.toBe(true);
+      const n = test.lines().length;
+      for (let i = 0; i < n; i++) test.key('', { pageDown: true });
+      test.key('', ENTER);
+      expect(test.step().state.chordArmed).toBe(true);
+      expect(change).not.toHaveBeenCalled();
+      test.answer();
+      expect(change).toHaveBeenCalledExactlyOnceWith(grant, true);
+      expect(existsSync(test.port.target)).toBe(false);
+    },
+  );
 
   it.each(['pastel-dark', 'terminal', 'off'] as const)(
     'previews only the sample and explicitly saves (%s)',
@@ -1142,7 +1194,9 @@ describe('operator Settings', () => {
       test.key('', ESC);
       expect(test.step().spec.name).toBe('Maintenance · maintenance');
       test.key('', ENTER);
-      for (let i = 0; i < 15; i++) test.key('', { pageDown: true });
+      expect(test.lines().join(' ')).toContain('Automatic chat titles stay unchanged');
+      const pages = test.lines().length;
+      for (let i = 0; i < pages; i++) test.key('', { pageDown: true });
       test.key('', ENTER);
       expect(test.step().state.chordArmed).toBe(true);
       test.answer();

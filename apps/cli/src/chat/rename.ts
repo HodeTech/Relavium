@@ -1,11 +1,18 @@
 import { ChatNameError, createChatNameStore, type SavedChatName, type Db } from '@relavium/db';
-import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import type { LiveTitles } from './title-live.js';
+import { titleDestination, reviewableTitleLine } from './title-review.js';
+import {
+  NATIVE_TITLE_SUGGEST,
+  type NativeChordPort,
+  type OrdinaryDraft,
+  type NativePromptFlow,
+} from '../render/tui/native-prompt-channel.js';
 import { framedFlow } from '../home/framed-flow.js';
 import { fieldFits } from '../render/tui/field-line.js';
 import { fieldRefuses } from '../render/tui/native-prompt-channel.js';
 import { chatReference, editableChatName, safeChatTitle } from './session-title.js';
 
-export function liveRenamePopup(flow: NativePromptFlow) {
+export function liveRenamePopup(flow: NativePromptFlow & NativeChordPort) {
   const frame = framedFlow(flow, {
     title: '/rename',
     origin: 'chat',
@@ -15,6 +22,9 @@ export function liveRenamePopup(flow: NativePromptFlow) {
   return {
     begin: frame.begin,
     end: frame.end,
+    chord: frame.at(1).chord,
+    busy: frame.at(1).busy,
+    note: flow.note,
     text: (options: Parameters<NativePromptFlow['text']>[0]) => frame.at(0).text(options),
     select: (options: Parameters<NativePromptFlow['select']>[0]) => frame.at(1).select(options),
   };
@@ -26,7 +36,9 @@ export interface NameResult {
 }
 export interface EditName {
   readonly db: Db;
-  readonly flow: Pick<NativePromptFlow, 'text' | 'select'>;
+  readonly titles?: LiveTitles;
+  readonly flow: Pick<NativePromptFlow, 'text' | 'select'> &
+    Partial<NativeChordPort & Pick<NativePromptFlow, 'busy' | 'note'>>;
   readonly signal: AbortSignal;
   readonly id: string;
   readonly cwd: string;
@@ -46,15 +58,70 @@ export function requestChatName(
   id: string,
   draft: string,
   needsEdit = false,
+  suggest?: (state: OrdinaryDraft) => void,
 ) {
   return flow.text({
     message: 'Rename chat  #' + chatReference(id) + '  ·  This folder',
     chatNameField: true,
+    ...(suggest ? { titleSuggestion: true, onBack: suggest } : {}),
     initialValue: draft,
     needsEdit,
     escape: 'back',
     validate: invalid,
   });
+}
+
+async function suggestName(opts: EditName, revision: number) {
+  const { flow, titles, signal } = opts;
+  if (!titles || !flow.chord || !flow.busy) return;
+  const active = () => !signal.aborted && opts.current();
+  const plan = titles.review(revision, active);
+  if (plan.kind === 'unavailable') {
+    flow.note?.(plan.reason);
+    return;
+  }
+  const details = titleDestination(plan.target);
+  const lines = plan.excerpt.split('\n');
+  if (!details || !lines.every(reviewableTitleLine)) {
+    flow.note?.('Cannot show the exact text and destination. Edit locally.');
+    return;
+  }
+  const accepted = await flow.chord({
+    message: 'Suggest from recent messages  #' + chatReference(opts.id),
+    chatNameReview: true,
+    details: [
+      ...details,
+      'Only Save stores the suggested name in local history.',
+      'Send this text with the title instruction',
+      ...lines.map((line) => '  ' + line),
+    ],
+    allow: 'send once',
+    deny: 'keep editing',
+    signal,
+    escape: 'back',
+  });
+  if (accepted !== 'allow' || !active()) return;
+  const request = new AbortController();
+  flow.busy('Suggesting a name', { onBack: () => request.abort() });
+  const result = await plan.run(AbortSignal.any([signal, request.signal]));
+  if (!active() || request.signal.aborted) return;
+  if (!result || !plan.current()) {
+    flow.note?.(
+      'No suggestion available. Check the connection and /cost. Your draft is unchanged.',
+    );
+    return;
+  }
+  const choice = await flow.select({
+    message: 'Suggested name  #' + chatReference(opts.id),
+    chatNameReview: true,
+    details: [result, 'Use it in the field, then review and save to rename.'],
+    options: [
+      { value: 'use', label: 'Use suggestion', guarded: true },
+      { value: 'back', label: 'Keep my draft' },
+    ],
+    escape: 'back',
+  });
+  return choice === 'use' && active() && plan.current() ? result : undefined;
 }
 
 /** No writer or database transaction is held by this editor across prompts. */
@@ -77,7 +144,30 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
   let needsEdit = !!draft && (draft.length > 256 || fieldRefuses(draft) || !fieldFits(draft));
   if (needsEdit) draft = '';
   while (active()) {
-    const answer = await requestChatName(flow, id, draft, needsEdit);
+    const answer = await requestChatName(
+      flow,
+      id,
+      draft,
+      needsEdit,
+      opts.titles && flow.chord
+        ? (saved) => {
+            draft = saved.value;
+            needsEdit = saved.needsEdit;
+          }
+        : undefined,
+    );
+    if (answer === NATIVE_TITLE_SUGGEST && active()) {
+      try {
+        const suggestion = await suggestName(opts, before.revision);
+        if (suggestion) {
+          draft = suggestion;
+          needsEdit = false;
+        }
+      } catch {
+        flow.note?.('Suggestion unavailable. Your draft is unchanged.');
+      }
+      continue;
+    }
     if (typeof answer !== 'string' || !active()) return {};
     needsEdit = false;
     draft = answer;

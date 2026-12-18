@@ -23,6 +23,7 @@ import {
 const FULL: Required<NativePromptSnapshot> = {
   active: true,
   chatNameField: false,
+  titleSuggestion: false,
   fieldCursor: 0,
   kind: 'select',
   picker: {
@@ -78,6 +79,7 @@ function changed(key: keyof NativePromptSnapshot): NativePromptSnapshot {
   } = {
     active: false,
     chatNameField: true,
+    titleSuggestion: true,
     kind: 'text',
     picker: { ...FULL.picker },
     message: 'Pick another',

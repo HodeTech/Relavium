@@ -42,6 +42,7 @@ export const NATIVE_PROMPT_CANCEL = Symbol('native prompt cancelled');
  * ([ADR-0139](../../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §5). It is not an answer: the caller
  * goes to the previous step (or leaves, when there is none), and any secret typed so far has already been cleared.
  */
+export const NATIVE_TITLE_SUGGEST = Symbol('review a suggested name');
 export const NATIVE_PROMPT_BACK = Symbol('native prompt stepped back');
 /**
  * What `Esc` does at a prompt. `cancel` (the default, and what every existing caller gets) ends the whole flow. `back` settles
@@ -241,6 +242,7 @@ export interface NativePromptSnapshot {
   /** Index in display only, relative to the mask when private. */
   readonly fieldCursor?: number | undefined;
   readonly chatNameField?: boolean;
+  readonly titleSuggestion?: boolean;
   readonly error: string;
   /** What `Esc` does at the open prompt; `cancel` whenever none is open. */
   readonly escape: NativePromptEscape;
@@ -355,6 +357,7 @@ export interface NativePromptFlow {
     message: string;
     /** This field hands a validated name to a separate guarded review on Tab. */
     chatNameField?: boolean;
+    titleSuggestion?: boolean;
     /** Ordinary form text only. A password always starts empty. */
     initialValue?: string | undefined;
     needsEdit?: boolean;
@@ -390,6 +393,7 @@ export interface NativeChordPort {
    */
   readonly chord: (options: {
     message: string;
+    chatNameReview?: boolean;
     /** The body, one row per entry. The caller bounds it; a card that does not fit the terminal is never answered. */
     details?: readonly string[];
     allow: string;
@@ -455,7 +459,8 @@ function withoutPopup(snapshot: NativePromptSnapshot): NativePromptSnapshot {
 
 /** The snapshot as the next prompt starts from it: every field but the last step's mark, which belongs to the select that set it. */
 function withoutFinal(snapshot: NativePromptSnapshot): NativePromptSnapshot {
-  const { final, chatNameField, ...rest } = snapshot;
+  const { final, chatNameField, titleSuggestion, ...rest } = snapshot;
+  void titleSuggestion;
   void chatNameField;
   void final;
   return rest;
@@ -736,6 +741,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       readonly onBack?: ((draft: OrdinaryDraft) => void) | undefined;
       readonly needsEdit?: boolean | undefined;
       readonly chatNameField?: boolean | undefined;
+      readonly titleSuggestion?: boolean | undefined;
       readonly details?: readonly string[];
       readonly fallbackNote?: string;
       readonly final?: NativeFinalTone;
@@ -785,6 +791,9 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       })),
       selected,
       ...(extras?.chatNameField ? { chatNameField: true } : {}),
+      ...(kind === 'text' && extras?.chatNameField && extras.titleSuggestion
+        ? { titleSuggestion: true }
+        : {}),
       ...(kind === 'text' && extras?.chatNameField && secret.trim() && check?.(secret)
         ? { display: '[Name hidden]', fieldCursor: 0 }
         : { display: kind === 'text' ? secret : '', fieldCursor: cursor }),
@@ -1026,6 +1035,23 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       }
       routeSelect(key, submitted, stamp);
     } else if (snapshot.chatNameField) {
+      if (
+        snapshot.titleSuggestion &&
+        input === 'g' &&
+        key.ctrl &&
+        !key.shift &&
+        !key.meta &&
+        !key.super &&
+        !key.hyper &&
+        !submitted &&
+        key.eventType !== 'repeat' &&
+        key.eventType !== 'release' &&
+        visibility?.(snapshot) === true
+      ) {
+        saveDraft?.({ value: secret, needsEdit: invalid });
+        finish(NATIVE_TITLE_SUGGEST);
+        return;
+      }
       if (
         key.tab &&
         !key.shift &&
@@ -1358,6 +1384,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       prompt('text', options.message, [], options.initialValue, options.validate, {
         onBack: options.onBack,
         chatNameField: options.chatNameField,
+        titleSuggestion: options.titleSuggestion,
         needsEdit: options.needsEdit,
         escape: options.escape ?? 'cancel',
       }),
@@ -1384,7 +1411,11 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         ],
         undefined,
         undefined,
-        { escape: options.escape ?? 'cancel', details: options.details ?? NO_DETAILS },
+        {
+          escape: options.escape ?? 'cancel',
+          details: options.details ?? NO_DETAILS,
+          chatNameField: options.chatNameReview,
+        },
       );
       // The card this call opened, if it opened one: an abort closes THAT card and no other that may have replaced it.
       const mine = settle !== before ? settle : undefined;

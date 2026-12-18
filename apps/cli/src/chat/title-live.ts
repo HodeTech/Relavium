@@ -1,0 +1,266 @@
+import { randomUUID } from 'node:crypto';
+import { setImmediate as yieldToInput } from 'node:timers/promises';
+import { createChatNameStore, openTitleDatabase, titleDatabase, type Db } from '@relavium/db';
+import {
+  CHAT_TITLE_DEADLINE_MS,
+  CHAT_TITLE_OUTPUT_TOKENS,
+  combineTitleExcerpts,
+  type TitleClaim,
+  type ChatTitlePurpose,
+} from '@relavium/shared';
+import type { SubmittedNoteSource } from '../notes/quote-sources.js';
+import type { BuiltChatSession } from './session-host.js';
+import type { TitleOperator } from './title-operator.js';
+import {
+  authoredTitleExcerpt,
+  editableChatName,
+  maskTitleSource,
+  project,
+} from './session-title.js';
+import { openTitleAccount } from './title-accounting.js';
+
+interface Options {
+  db: Db;
+  operator: TitleOperator;
+  built: Pick<BuiltChatSession, 'sessionId' | 'titleBilling'> & {
+    context: Pick<BuiltChatSession['context'], 'workingDir'>;
+    workOwner?: Pick<NonNullable<BuiltChatSession['workOwner']>, 'signal' | 'enter'>;
+    session: Pick<BuiltChatSession['session'], 'runAuxiliaryRequest'>;
+  };
+  generation: string | undefined;
+  idle: () => boolean;
+  limits: () => TitleClaim['limits'];
+  refresh: () => void;
+}
+export type LiveTitles = ReturnType<typeof liveTitles>;
+export type SuggestionReview = Extract<ReturnType<LiveTitles['review']>, { kind: 'ready' }>;
+
+export function liveTitles(options: Options) {
+  const { db, operator, built } = options;
+  const { sessionId, workOwner, titleBilling } = built;
+  const workingDir = built.context.workingDir;
+  const recent: string[] = [];
+  let epoch = 0;
+  let automatic = !!options.generation;
+  let active: AbortController | undefined;
+  const available = () => !!workOwner && !!titleBilling && !workOwner.signal.aborted;
+  function interrupt() {
+    epoch++;
+    active?.abort();
+  }
+  workOwner?.signal.addEventListener(
+    'abort',
+    () => {
+      recent.length = 0;
+      automatic = false;
+      interrupt();
+    },
+    { once: true },
+  );
+  function revision() {
+    return createChatNameStore(db).read(sessionId, workingDir)?.revision;
+  }
+  /** Consent is bound to a particular reviewed excerpt, editor and activation.
+   * Each proposed action can be spent only once, including a failed admission. */
+  function offer(
+    purpose: ChatTitlePurpose,
+    excerpt: string,
+    expectedRevision: number,
+    live: () => boolean,
+  ) {
+    const initial = operator.read();
+    if (
+      !available() ||
+      active ||
+      !initial.target ||
+      !live() ||
+      !options.idle() ||
+      revision() !== expectedRevision ||
+      (purpose === 'automatic' && (!initial.enabled || initial.generation !== options.generation))
+    )
+      return;
+    const target = initial.target;
+    const approval = {
+      generation: initial.generation,
+      connection: target.connection,
+      process: initial.process,
+      operator: initial.operator,
+      purpose,
+      attemptId: randomUUID(),
+      expectedRevision,
+      workingDir,
+    };
+    let spent = false;
+    const current = () => {
+      if (!available() || !live() || !options.idle() || revision() !== expectedRevision)
+        return false;
+      const status = operator.read();
+      return (
+        status.generation === initial.generation &&
+        status.operator === initial.operator &&
+        status.target?.connection === target.connection &&
+        status.target.connectionId === target.connectionId &&
+        (purpose === 'suggestion' || status.enabled)
+      );
+    };
+    const run = async (signal: AbortSignal): Promise<string | undefined> => {
+      if (spent || !workOwner || !titleBilling || active || signal.aborted) return;
+      spent = true;
+      const until = performance.now() + CHAT_TITLE_DEADLINE_MS;
+      const controller = new AbortController();
+      active = controller;
+      const stop = () => controller.abort();
+      const combined = AbortSignal.any([signal, controller.signal, workOwner.signal]);
+      const timer = setTimeout(stop, CHAT_TITLE_DEADLINE_MS);
+      const eligible = () =>
+        !combined.aborted &&
+        performance.now() < until &&
+        active === controller &&
+        live() &&
+        options.idle();
+      const stillCurrent = () => {
+        try {
+          return eligible() && current() && eligible();
+        } catch {
+          return false;
+        }
+      };
+      const watch = setInterval(() => {
+        try {
+          if (!eligible() || !operator.matches(initial.generation)) stop();
+        } catch {
+          stop();
+        }
+      }, 250);
+      try {
+        if (!stillCurrent()) return;
+        const claim = {
+          ...approval,
+          startedAt: new Date().toISOString(),
+          limits: options.limits(),
+        };
+        const owner = await openTitleAccount({
+          db,
+          sessionId,
+          model: target.deployment.model,
+          claim,
+          current: () => {
+            if (!eligible()) return;
+            const limits = options.limits();
+            return eligible() ? limits : undefined;
+          },
+          publish: (event) => titleBilling.publish(event),
+          failure: () => titleBilling.failure(),
+        });
+        if (!owner) return;
+        try {
+          if (!stillCurrent()) return;
+          const result = await built.session.runAuxiliaryRequest({
+            prompt: 'chat-title',
+            model: target.deployment.model,
+            temperature: 0,
+            maxOutputTokens: CHAT_TITLE_OUTPUT_TOKENS,
+            user: excerpt,
+            signal: combined,
+            title: {
+              purpose,
+              attemptId: approval.attemptId,
+              money: owner.money,
+              current: eligible,
+              project,
+            },
+          });
+          await owner.close();
+          if (result.kind !== 'completed' || !stillCurrent()) return;
+          const identity = owner.verified();
+          const name = editableChatName(result.text);
+          if (!identity || !name || !eligible()) return;
+          if (purpose === 'suggestion') return name.value;
+          const writer = openTitleDatabase(titleDatabase(db));
+          try {
+            createChatNameStore(writer.db).publishTitle({
+              identity,
+              id: sessionId,
+              workingDir,
+              verify: eligible,
+              name,
+              claim,
+              excerpt,
+            });
+          } finally {
+            writer.sqlite.close();
+          }
+          options.refresh();
+          return name.value;
+        } finally {
+          await owner.close();
+        }
+      } catch {
+        return undefined;
+      } finally {
+        clearTimeout(timer);
+        clearInterval(watch);
+        if (active === controller) active = undefined;
+      }
+    };
+    return { kind: 'ready' as const, target, excerpt, current, run };
+  }
+  function review(expectedRevision: number, editor: () => boolean) {
+    try {
+      const excerpt = combineTitleExcerpts(recent, maskTitleSource);
+      if (!excerpt)
+        return { kind: 'unavailable' as const, reason: 'No eligible messages in this live chat.' };
+      const next = offer('suggestion', excerpt, expectedRevision, editor);
+      if (next) return next;
+    } catch {
+      /* A failed review must leave local editing available. */
+    }
+    return {
+      kind: 'unavailable' as const,
+      reason: active
+        ? 'A previous request is settling.'
+        : 'Needs a reviewed local connection and a saved chat.',
+    };
+  }
+  function begin(sources: readonly (SubmittedNoteSource | undefined)[]) {
+    if (!available()) return;
+    const excerpt = authoredTitleExcerpt(sources);
+    if (!excerpt) return;
+    const at = epoch;
+    return (acknowledged: boolean) => {
+      if (!acknowledged || !available()) return;
+      recent.push(excerpt);
+      if (recent.length > 3) recent.shift();
+      if (!automatic || !workOwner) return;
+      automatic = false;
+      if (at !== epoch || workOwner.signal.aborted) return;
+      try {
+        const expected = revision();
+        if (expected === undefined) return;
+        void workOwner
+          .enter(async () => {
+            try {
+              await yieldToInput();
+              if (at !== epoch || !options.idle()) return;
+              const plan = offer('automatic', excerpt, expected, () => at === epoch);
+              await plan?.run(workOwner.signal);
+            } catch {
+              /* An optional name never replaces a foreground error. */
+            }
+          })
+          .catch(() => {});
+      } catch {
+        /* A closing owner admits no new title. */
+      }
+    };
+  }
+  return {
+    begin,
+    interrupt,
+    review,
+    manualSave: () => {
+      automatic = false;
+      interrupt();
+    },
+  };
+}

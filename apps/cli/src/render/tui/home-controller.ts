@@ -6813,6 +6813,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       if (!exiting) openProviderSetup();
     },
     handleKey(input, key) {
+      state.session?.store.noteTitleInput?.();
       // Bracketed paste is handled natively by ink 7's `usePaste` → `handlePaste` (a channel separate from
       // `useInput`), so a pasted multi-line block never arrives here char-by-char and a pasted approval token can
       // never reach the approval reducer. Every real keystroke is dispatched by the open-overlay + mode router; while the

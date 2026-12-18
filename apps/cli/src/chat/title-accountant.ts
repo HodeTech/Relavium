@@ -117,6 +117,10 @@ class TitleAccountant {
         return refused();
       }
     }
+    // Preparation always uses timeout zero. Only this private child can wait
+    // to preserve an existing receipt. Five mandatory writer attempts at 1.25s
+    // plus their backoff can outlast publication without blocking the parent.
+    if (this.#receipt) this.#client.sqlite.pragma('busy_timeout = 1250');
     const receipt = this.#receipt;
     if (!receipt) {
       if (msg.kind !== 'close') return refused();

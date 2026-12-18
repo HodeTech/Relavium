@@ -86,7 +86,10 @@ export class TitleChannel {
     });
     checkedTitleFrame(command);
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => this.#fail(), step.kind === 'open' ? 5000 : 3000);
+      // The child alone may wait to account for a received bill. The
+      // publication deadline and foreground admission remain independent.
+      const wait = step.kind === 'open' ? 5000 : step.kind === 'prepare' ? 3000 : 8000;
+      const timeout = setTimeout(() => this.#fail(), wait);
       const receive = (value: unknown) => {
         if (this.#receive !== receive) return;
         this.#receive = undefined;

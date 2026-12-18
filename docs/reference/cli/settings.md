@@ -14,7 +14,7 @@ as in `/settings limits`. The ID also appears beside the section title.
 | `delegation` | Agents & budgets | Set [token and USD budgets](#agents--budgets) for a chat and each worker, the number of live workers and delegation depth. |
 | `context` | Context & memory | Configure automatic compaction, instruction and rule loading, Skills, Notes capture and Undo. |
 | `terminal` | Terminal & display | Choose [colours and motion](#terminal--display), screen and mouse behaviour, copy on select, Home banner, workflow export hint and attention bell. |
-| `requests` | Requests & data | Set prompt caching. |
+| `requests` | Requests & data | Set prompt caching and review [automatic chat titles](#automatic-chat-titles). |
 | `catalog` | Model catalog | Manage refresh on shell model listing and open [Signed catalog](provider-and-model-management.md#catalog-health-and-change-review) for local status, manual updates and import. |
 | `install` | This install | On Home only, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Press `Enter` for local diagnostics. |
 | `maintenance` | Maintenance | On Home only, manage [Chat history](#chat-history), restore editable preferences, archive settled history for this project or restore an archive. |
@@ -53,6 +53,31 @@ while a save is pending, the popup refuses that save and shows how to retry.
 The file can still be edited by another program in the interval between
 the final check and atomic rename. For configuration, defaults and
 publication outcomes, see the [operator config contract](../contracts/config-spec.md).
+
+## Automatic chat titles
+
+Open `/settings requests` on Home or in an idle chat. **Automatic chat
+titles** starts **Off**. Local names and [Rename](chat-session.md#chat-names)
+work without a model. To turn it on, select the setting, read the complete
+operator file, destination, content and cost, then press Enter and a fresh
+Ctrl+Y. Esc backs out. The permission covers new chats in this CLI on
+that reviewed connection across projects. Start a fresh chat to use it.
+
+Only a reviewed keyless local chat route with verified zero price, spare
+capacity and the required host controls can qualify. Each request uses
+tokens. An unavailable connection keeps automatic naming off. Restarting
+the CLI or changing the connection requires another review.
+
+Turn the setting off or select **Reset title permission** to withdraw it
+for that operator file. Another CLI shows **Stop earlier title permission**
+when the grant belongs to a different process or connection. A successful
+stop prevents further sends and saves under the old grant. An already
+sent request may still count. If the change cannot be confirmed, close
+other CLIs and retry the reset. Keep the newer CLI until it succeeds.
+
+Saved names survive withdrawal. Restoring general preferences leaves this
+[separate permission](../contracts/config-spec.md#chat-title-authority)
+unchanged.
 
 ## Turn limits
 

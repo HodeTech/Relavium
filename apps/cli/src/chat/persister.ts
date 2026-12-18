@@ -115,6 +115,7 @@ export function makeCatalogIdResolver(
  */
 
 export interface SessionPersisterDeps {
+  readonly titleGeneration?: string | undefined;
   readonly usageStore: SessionUsageStore;
   /** The foreground meter sees the same transaction as the published amount.
    * This includes inline attempts without their own chat cost event. */
@@ -173,12 +174,14 @@ export interface SessionPersisterDeps {
  * after its transaction returns. An omitted stamp is never evidence of rollback. */
 export interface TurnReceipt {
   saved: boolean;
+  retainedForTitle?: true;
   earlier?: boolean;
   sessionId?: string;
   sequenceNumber?: number;
 }
 
 export interface SessionPersister {
+  readonly titleGeneration?: string | undefined;
   ownsWriter?(): boolean;
   /** Insert the session row and subscribe the stream. Call once, before the first turn. Idempotent-guarded. */
   start(): void;
@@ -540,7 +543,9 @@ export function createSessionPersister(
         // ADR-0059: the invoking model of this billed egress — attributable across a failover. Resolve it to its
         // catalog id NOW (the FK target); the LAST such event of the turn is the model that produced the committed
         // text, so it becomes the assistant row's `modelId` in `session:turn_completed`. Undefined ⇒ NULL (uncataloged).
-        const catalogId = deps.resolveModelCatalogId?.(event.model);
+        const catalogId = event.titlePurpose
+          ? undefined
+          : deps.resolveModelCatalogId?.(event.model);
         // ADR-0070: fold THIS egress into the durable per-model attribution — the single writer of
         // `agent_sessions.total_cost_microcents`, additively, in one transaction with the `session_costs` row.
         //
@@ -553,7 +558,7 @@ export function createSessionPersister(
         // Actual settlement is acknowledged through the attached money writer, once. The bus
         // only projects the known total; listener delivery is never a durability certificate.
         totalCostMicrocents = event.cumulativeCostMicrocents;
-        if (event.delegated !== true) turnModelCatalogId = catalogId;
+        if (!event.titlePurpose && event.delegated !== true) turnModelCatalogId = catalogId;
         return;
       }
       case 'session:turn_completed':
@@ -606,7 +611,11 @@ export function createSessionPersister(
               event.toolHistory ?? [],
               event.interruption,
             );
-            if (pendingReceipt) pendingReceipt.saved = true;
+            if (pendingReceipt) {
+              pendingReceipt.saved = true;
+              if (!event.interruption && !event.error && event.stopReason !== 'aborted')
+                pendingReceipt.retainedForTitle = true;
+            }
           });
         } else {
           // A turn the engine did NOT retain persists no messages and accumulates no TOKENS, but the row is still
@@ -732,15 +741,19 @@ export function createSessionPersister(
         const existing = deps.store.loadSession(deps.sessionId);
         if (deps.mode === 'fresh') {
           const fresh = record('active');
-          deps.usageStore.createFreshSession({
-            id: fresh.id,
-            agentSlug: fresh.agentSlug,
-            agentSnapshot: fresh.agentSnapshot,
-            context: fresh.context,
-            createdAt: fresh.createdAt,
-            ...(fresh.agentId === undefined ? {} : { agentId: fresh.agentId }),
-            ...(fresh.modelId === undefined ? {} : { modelId: fresh.modelId }),
-          });
+          deps.usageStore.createFreshSession(
+            {
+              id: fresh.id,
+              agentSlug: fresh.agentSlug,
+              agentSnapshot: fresh.agentSnapshot,
+              context: fresh.context,
+              createdAt: fresh.createdAt,
+              ...(fresh.agentId === undefined ? {} : { agentId: fresh.agentId }),
+              ...(fresh.modelId === undefined ? {} : { modelId: fresh.modelId }),
+            },
+            undefined,
+            deps.titleGeneration,
+          );
         } else {
           if (existing === undefined) throw new Error('session to adopt does not exist');
           // Historical flat variables are stored evidence, not fresh invocation data.
@@ -796,6 +809,7 @@ export function createSessionPersister(
     get durabilityFailure(): Error | undefined {
       return durabilityFailure;
     },
+    titleGeneration: deps.mode === 'fresh' ? deps.titleGeneration : undefined,
     get hasSavedTurns(): boolean {
       return hasSavedTurns;
     },

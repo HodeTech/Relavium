@@ -805,7 +805,7 @@ export function reduceSessionEvent(
 
     case 'cost:updated':
       // Worker and late receipts count toward the cap, but belong to another answer.
-      if (event.delegated === true || event.outsideTurn)
+      if (event.titlePurpose || event.delegated === true || event.outsideTurn)
         return { ...base, cumulativeCostMicrocents: event.cumulativeCostMicrocents };
       // Capture the accurate per-attempt model (EA2). The completed-turn summary attributes to this ONLY when it
       // differs from the bound model (a within-turn failover). We keep the LAST cost:updated of the turn: it is the

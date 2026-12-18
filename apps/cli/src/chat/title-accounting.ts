@@ -126,7 +126,8 @@ function createTitleAccount(
       if (
         reply.kind !== 'pending' ||
         reply.invocation.dispatchId !== attemptId ||
-        reply.invocation.ordinal !== 1 ||
+        // The schema verifies a positive ordinal. This is the next position
+        // in the root ledger, independent of the one-shot chain attempt.
         reply.invocation.chainAttempt !== 1 ||
         reply.invocation.round !== 0
       )

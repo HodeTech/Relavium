@@ -362,6 +362,8 @@ export interface ChatStoreController extends ChatStore {
    *  policy via `applyChatMode`. Flushes immediately (a mode switch feels instant). */
   bindRenameChat: (open: (raw: string) => void) => void;
   renameChat: (raw: string) => boolean;
+  bindTitleInput?: (interrupt: () => void) => void;
+  noteTitleInput?: () => void;
   setChatTitle: (value: string, clipped?: boolean) => void;
   setMode: (mode: ChatMode) => void;
   /** Set the active reasoning-effort tier for the footer + the `/models`/`/effort` reads (ADR-0066) — `undefined`
@@ -725,6 +727,7 @@ export function createChatStore(
   let sources: import('../../web/live-sources.js').LiveSources | undefined;
   let unbindSources: (() => void) | undefined;
   let sealed = false;
+  let titleInput: (() => void) | undefined;
   let reviewVisible: (() => boolean) | undefined;
   let reviewClipboard: ClipboardWriter | undefined;
   let reviewPage: ReviewPage | undefined;
@@ -2176,6 +2179,10 @@ export function createChatStore(
       rename = open;
     },
     renameChat,
+    bindTitleInput: (interrupt) => {
+      titleInput = interrupt;
+    },
+    noteTitleInput: () => titleInput?.(),
     setChatTitle: (value, clipped = false) => {
       if (chatTitle?.value === value && chatTitle.clipped === clipped) return;
       chatTitle = { value, clipped };
@@ -2406,6 +2413,7 @@ export function createChatStore(
         flush();
       }),
     noteForeignInput: (input, key) => {
+      titleInput?.();
       const now = performance.now();
       observeAllowChord(now, input, key);
       if (!waitingOnPerson() && review === undefined && !key?.return) sheetEnter.typed();

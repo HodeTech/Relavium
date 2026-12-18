@@ -29,6 +29,8 @@ import {
 import { describe, afterEach, beforeEach, expect, it } from 'vitest';
 import { claimSessionWriter, sessionWriterHeld } from '../history/session-writer.js';
 import { registerTitleEntry } from '../process/title-entry.js';
+import { freshTitleGeneration, titleOperator } from './title-operator.js';
+import { liveTitles } from './title-live.js';
 import { TitleChannel } from './title-channel.js';
 
 const entry = fileURLToPath(new URL('./fixtures/title-accountant.mjs', import.meta.url));
@@ -100,6 +102,114 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     h = setup();
   });
   afterEach(async () => h.close());
+  function operatorFixture() {
+    const file = join(h.root, 'config.toml');
+    const target = {
+      address: 'http://127.0.0.1:8080/v1',
+      connection: h.open.claim.connection,
+      connectionId: randomUUID(),
+      deployment: { provider: 'local-fixture', route: 'default', routeKey: 'e'.repeat(64), model },
+    };
+    const recipient = () => target;
+    const db = h.client.db;
+    const operator = titleOperator(db, file, recipient);
+    return { db, file, target, operator, recipient };
+  }
+  it('binds a fresh grant across adapters and stops it without the earlier recipient', () => {
+    const { db, file, target, operator, recipient } = operatorFixture();
+    const generation = () => freshTitleGeneration(db, file, recipient);
+    const before = operator.read();
+    expect(generation()).toBeUndefined();
+    target.connectionId = randomUUID();
+    expect(() => operator.change(before, true)).toThrow();
+    const first = operator.change(operator.read(), true);
+    target.connectionId = randomUUID();
+    expect(generation()).toBe(first.generation);
+    expect(
+      freshTitleGeneration(db, file, () => ({ ...target, connection: 'a'.repeat(64) })),
+    ).toBeUndefined();
+    const second = titleOperator(db, file, () => undefined);
+    const off = second.read();
+    expect(off).toMatchObject({ active: true, enabled: false });
+    second.change(off, false);
+    expect(generation()).toBeUndefined();
+    expect(operator.matches(first.generation)).toBe(false);
+    const next = operator.change(operator.read(), true);
+    expect(next.generation).not.toBe(first.generation);
+    expect(() => second.change(off, false)).toThrow();
+    chmodSync(h.root, 0o755);
+    expect(generation()).toBeUndefined();
+    expect(() => operator.read()).toThrow();
+  });
+  it('consumes a busy first opportunity and binds an explicit review to the editor and activation', async () => {
+    const { db, operator } = operatorFixture();
+    const grant = operator.change(operator.read(), true);
+    const owner = new AbortController();
+    let idle = false;
+    let calls = 0;
+    const jobs: Promise<unknown>[] = [];
+    const titles = liveTitles({
+      db,
+      operator,
+      generation: grant.generation,
+      idle: () => idle,
+      limits: () => h.open.claim.limits,
+      refresh: () => {},
+      built: {
+        sessionId: h.sessionId,
+        context: { workingDir: '/work' },
+        workOwner: {
+          signal: owner.signal,
+          enter(operation) {
+            const p = operation();
+            jobs.push(p);
+            return p;
+          },
+        },
+        titleBilling: { failure: () => {}, publish: () => {} },
+        session: {
+          runAuxiliaryRequest: () => {
+            calls++;
+            return Promise.reject(new Error('Unexpected request'));
+          },
+        },
+      },
+    });
+    const turn = (text: string, ok = true) => titles.begin([{ text }])?.(ok);
+    turn('Selam');
+    turn('Failed save', false);
+    turn('Fix CI');
+    expect(jobs).toHaveLength(1);
+    await Promise.all(jobs);
+    idle = true;
+    turn('Review keyboard navigation');
+    turn('Inspect the invoice');
+    turn('Fix VAT #421');
+    expect(jobs).toHaveLength(1);
+    let open = true;
+    const preview = () => titles.review(0, () => open);
+    const review = preview();
+    if (review.kind !== 'ready') throw new Error(review.reason);
+    expect(review.excerpt).toBe('Review keyboard navigation\nInspect the invoice\nFix VAT #421');
+    open = false;
+    expect(review.current()).toBe(false);
+    await review.run(owner.signal);
+    open = true;
+    await review.run(owner.signal);
+    expect(calls).toBe(0);
+    const again = preview();
+    if (again.kind !== 'ready') throw new Error(again.reason);
+    operator.change(operator.read(), false);
+    expect(again.current()).toBe(false);
+    await again.run(owner.signal);
+    expect(calls).toBe(0);
+    owner.abort();
+    expect(preview()).toMatchObject({
+      kind: 'unavailable',
+      reason: 'No eligible messages in this live chat.',
+    });
+    expect(h.totals().coverage.pendingInvocations).toBe(0);
+  });
   it('takes the takeover fence before the live challenge and retires only the proven unsent receipt', async () => {
     const prep = await h.ready();
     expect(h.totals().coverage.pendingInvocations).toBe(0);
@@ -154,7 +264,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     expect(h.totals().coverage.pendingInvocations).toBe(0);
   });
 
-  it.each(['released', 'lost'] as const)(
+  it.each(['released', 'after deadline', 'lost'] as const)(
     'keeps the keyboard responsive through a real settlement lock (%s)',
     async (mode) => {
       const events: TitleAccountingEvent[] = [];
@@ -255,6 +365,11 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
           expect(performance.now() - start).toBeLessThan(220);
           expect(events.map((e) => e.type)).toEqual(['cost:usage_pending']);
           expect(h.totals().titles?.suggestion.pending).toBe(1);
+          if (mode === 'after deadline') {
+            // Crossing the publication deadline does not release a received bill.
+            await new Promise<void>((resolve) => setTimeout(resolve, 5250));
+            expect(h.totals().titles?.suggestion.pending).toBe(1);
+          }
           if (mode === 'lost') {
             await expect(owner.money.join()).rejects.toThrow();
             expect(failures).toBe(1);
@@ -262,7 +377,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
         } finally {
           h.client.sqlite.exec('ROLLBACK');
         }
-        if (mode === 'released') {
+        if (mode !== 'lost') {
           await owner.money.join();
           await owner.close();
           expect(owner.verified()?.invocation).toEqual(invocation);
@@ -287,6 +402,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
         await owner.close().catch(() => {});
       }
     },
+    17000,
   );
 
   it.each(['approved', 'stopped', 'unavailable', 'broken'] as const)(
@@ -381,6 +497,28 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
         const recipient = chatTitleRecipient(adapter);
         if (!recipient) throw new Error('Missing title recipient');
         const { sessionId } = h;
+        // A real title comes after at least one acknowledged foreground turn.
+        const prior = createSessionUsageStore(h.client.db).beginInvocation({
+          sessionId,
+          model,
+          producerId: randomUUID(),
+          dispatchId: randomUUID(),
+          round: 0,
+          chainAttempt: 1,
+        });
+        expect(
+          createSessionStore(h.client.db).recordSessionCost({
+            id: randomUUID(),
+            sessionId,
+            model,
+            ts: Date.now(),
+            usageReceipt: prior,
+            inputTokens: 12,
+            outputTokens: 3,
+            costMicrocents: 0,
+            priced: true,
+          }),
+        ).toBe(true);
         const events: TitleAccountingEvent[] = [];
         let failed = false;
         const claim = { ...h.open.claim, connection: recipient.connection };
@@ -455,6 +593,10 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
           });
           await owner.close();
           expect(failed).toBe(false);
+          expect(events[0]).toMatchObject({
+            type: 'cost:usage_pending',
+            invocation: { ordinal: 2 },
+          });
           if (mode === 'stopped' || mode === 'unavailable') {
             expect(requests).toHaveLength(0);
             expect(events.map((e) => e.type)).toEqual([

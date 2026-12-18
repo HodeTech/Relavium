@@ -3789,6 +3789,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     apply: applyScroll,
   });
   const readChatKey = (char: string, key: Key): void => {
+    props.store.noteTitleInput?.();
     if (closing.current) {
       props.store.noteForeignInput(char, key);
       return;

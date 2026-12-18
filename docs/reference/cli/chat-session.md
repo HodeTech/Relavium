@@ -269,6 +269,26 @@ choose takes precedence. [ADR-0243](../../decisions/0243-keep-chat-names-separat
   `_` and backslash literally. When a row leaves the results the filter
   stays. Use the arrows to select again.
 
+With [automatic chat titles](settings.md#automatic-chat-titles) enabled
+when you start a new chat, the CLI can send up to 2 KiB of the first
+eligible saved task and a fixed naming instruction to the reviewed local
+model. It skips greetings, interruptions and attachment-only input. It
+tries once on an idle host. Typing, switching chats or opening the name
+editor cancels that opportunity. You keep the local name if it fails.
+
+In live `/rename`, Ctrl+G opens **Suggest from recent messages** even
+with automatic naming off. Review the exact text and destination.
+A fresh Ctrl+Y authorizes one request using up to three eligible messages
+from the current live connection, 2 KiB in total. **Use suggestion** puts
+the result into the field. Save separately to make it yours. Esc keeps
+your draft. The saved-chat picker always edits locally.
+
+`/cost` includes both purposes in total usage and shows their shares.
+The title check adds settled title input and output to saved chat tokens,
+including discarded suggestions. At or above a chat token limit the CLI
+skips further title requests. A request can cross the limit. This extra
+check leaves the ordinary turn's token check unchanged.
+
 Older labels may have been cut before masking. When their origin cannot
 be verified they stay hidden, even in search. You can still give the chat
 a fresh name. This does not erase earlier plaintext, files or exports.

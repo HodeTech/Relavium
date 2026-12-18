@@ -1,4 +1,6 @@
 import { savedChatActions } from '../home/saved-chat-actions.js';
+import { freshTitleGeneration, titleOperator } from '../chat/title-operator.js';
+import { liveTitles } from '../chat/title-live.js';
 import { renameArgument } from './slash-line.js';
 import { editChatName, liveRenamePopup } from '../chat/rename.js';
 import { readChatBudget, seedMeter } from '../render/usage-summary.js';
@@ -1458,6 +1460,9 @@ async function chatCommandBody(
             onUsageSnapshot: store.stageUsage,
             usageStore: createSessionUsageStore(opened.db),
             mode: 'fresh',
+            titleGeneration: interactive
+              ? freshTitleGeneration(opened.db, start.loaded.globalConfigPath, built.titleRecipient)
+              : undefined,
             ...sessionWriterFor(opened, built.sessionId),
             attachUsageWriter: built.attachUsageWriter,
             governor: built.governor,
@@ -3262,6 +3267,53 @@ export function createChatLineHandler(
   let delegatedDeliveryTimer: ReturnType<typeof setTimeout> | undefined;
   let delegatedDeliveryFailures = 0;
   let deliveryPaused = false;
+  const titleControl =
+    interactive && wiring.startingModes
+      ? titleOperator(opened.db, wiring.startingModes.configPath, () => built.titleRecipient?.())
+      : undefined;
+  const titles =
+    titleControl && opened.claimSessionWriter && built.workOwner
+      ? liveTitles({
+          db: opened.db,
+          operator: titleControl,
+          built,
+          generation: persister.titleGeneration,
+          refresh: refreshName,
+          idle: () => {
+            const view = store.getSnapshot();
+            return (
+              !turnInFlight &&
+              !reservedTurns &&
+              !workflowLaunchRunning &&
+              !delegatedDeliveryRunning &&
+              !deliveryPaused &&
+              !stop &&
+              !cancelled &&
+              !store.isSealed() &&
+              !view.approval &&
+              !view.question &&
+              !view.checkpoint &&
+              !view.instructionConsent &&
+              !view.review &&
+              !view.resultChips &&
+              !view.queue.items.length &&
+              !view.queueControls &&
+              !view.displaySuspended &&
+              !view.state.compacting &&
+              view.state.status !== 'running' &&
+              persister.ownsWriter?.() === true &&
+              !persister.durabilityFailure &&
+              reportWorkspaceCurrent()
+            );
+          },
+          limits: () => {
+            const chat = wiring.startingModes?.read(preferenceDirectory(), 'budget').config.chat;
+            if (!chat) throw new Error('No current title budget.');
+            return { tokens: chat.maxTotalTokens ?? 0, usd: chat.maxCostMicrocents ?? 0 };
+          },
+        })
+      : undefined;
+  if (titles) store.bindTitleInput?.(titles.interrupt);
   interface AutomaticDelivery {
     readonly frames: ReturnType<WorkerInbox['take']>['frames'];
     saved: boolean;
@@ -3572,7 +3624,10 @@ export function createChatLineHandler(
    * the one function the `/cost` popup's confirmed step calls too (ADR-0074 §1).
    */
   const readAccounting = () =>
-    opened.store.loadSessionCostBreakdown(built.sessionId, { includeSaved: true });
+    opened.store.loadSessionCostBreakdown(built.sessionId, {
+      includeSaved: true,
+      includeTitles: true,
+    });
   const checkBudget = (snapshot?: ReturnType<typeof readAccounting>) => {
     let source: ReturnType<typeof describeBudget>['source'] | undefined;
     const check = readChatBudget(
@@ -3871,6 +3926,7 @@ export function createChatLineHandler(
         emitOutput(
           costNotice(totalCostMicrocents, rows, {
             ...costPresentation(),
+            titleUsage: snapshot,
             budget: checkBudget(snapshot),
             nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
             coverage,
@@ -4231,6 +4287,7 @@ export function createChatLineHandler(
   }
 
   async function withTurnSlot(work: () => Promise<void>): Promise<void> {
+    titles?.interrupt();
     reservedTurns += 1;
     const previous = turnSerial;
     let release: () => void = () => undefined;
@@ -4295,6 +4352,8 @@ export function createChatLineHandler(
     if (cancelled()) return;
     turnInFlight = true;
     let completedForLaunch = false;
+    let confirmTitle: ((ok: boolean) => void) | undefined;
+    let retainedForTitle = false;
     const automaticDelivery = kind === 'delegated' && store.getSnapshot().mode === 'auto';
     modeControl.beforeTurn();
     // ADR-0200's delivery turn is host-authored text derived from a child's output. In a mode that acts without a
@@ -4466,6 +4525,8 @@ export function createChatLineHandler(
             : undefined;
         const receipt: TurnReceipt = { saved: false };
         persister.beginUserTurn(line, display, owner, evidence, receipt, localName);
+        if (interactive && kind === 'user' && !skillName && !reportTurn)
+          confirmTitle = titles?.begin(admit?.typedSources ?? [source]);
         built.undo?.preparePromptLabel(display ?? line);
         modeControl.beforeTurn();
         if (interactive)
@@ -4532,6 +4593,7 @@ export function createChatLineHandler(
         } finally {
           finishInstruction?.();
           if (attempt) attempt.saved = receipt.saved;
+          retainedForTitle = receipt.retainedForTitle === true && sent();
           observeDelivery();
         }
       } finally {
@@ -4591,6 +4653,13 @@ export function createChatLineHandler(
       if (!completedForLaunch || cancelled() || persister.durabilityFailure)
         built.workflows?.queue.clear();
       await launchQueuedWorkflows();
+      confirmTitle?.(
+        retainedForTitle &&
+          completedForLaunch &&
+          !cancelled() &&
+          !deliveryPaused &&
+          !persister.durabilityFailure,
+      );
     }
   }
 
@@ -4761,6 +4830,7 @@ export function createChatLineHandler(
         store.note('Rename is available in an idle saved chat.', 'session');
         return;
       }
+      titles?.interrupt();
       const flow = liveRenamePopup(deps.notesFlow);
       const active = flow.begin();
       try {
@@ -4772,7 +4842,9 @@ export function createChatLineHandler(
           signal: active,
           initial: initialName,
           current,
+          ...(titles ? { titles } : {}),
         });
+        if (result.updated) titles?.manualSave();
         refreshName();
         if (result.notice) store.note(result.notice, 'session');
       } finally {
@@ -5148,6 +5220,7 @@ export function createChatLineHandler(
                 models,
                 presentation: {
                   ...costPresentation(),
+                  titleUsage: snapshot,
                   budget: checkBudget(snapshot),
                   nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
                 },
@@ -5251,6 +5324,7 @@ export function createChatLineHandler(
             ? {}
             : {
                 operator: {
+                  titles: titleControl,
                   ...createOperatorSettingsPort(
                     wiring.startingModes,
                     built.context.workingDir,
@@ -5539,6 +5613,11 @@ async function buildFreshChatWiring(
         onUsageSnapshot: store.stageUsage,
         usageStore: createSessionUsageStore(deps.opened.db),
         mode: 'fresh',
+        titleGeneration: freshTitleGeneration(
+          deps.opened.db,
+          deps.startingModes.configPath,
+          built.titleRecipient,
+        ),
         ...sessionWriterFor(deps.opened, built.sessionId),
         attachUsageWriter: built.attachUsageWriter,
         governor: built.governor,

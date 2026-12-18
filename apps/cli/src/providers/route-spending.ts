@@ -863,7 +863,10 @@ export function createGovernedRouteAdapter(
     connection.keyBindingRevision,
     ...(connection.credentialSource === 'none' ? [] : [connectionId]),
   ]);
-  const titleConnection = fingerprint([attemptBinding, model, connectionId]);
+  // Re-resolving a reviewed, keyless route can yield a new adapter in the same
+  // process. Bind the grant to its durable route identity and each send to its
+  // own live connectionId. The activation carries the process identity.
+  const titleConnection = fingerprint([attemptBinding, model]);
   const eligibleTitle =
     connection.route.loopback &&
     connection.route.authMode === 'none' &&

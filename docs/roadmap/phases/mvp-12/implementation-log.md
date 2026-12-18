@@ -2241,3 +2241,126 @@ The full workspace passed 28 tasks and seven builds. The CLI reported
 18 declared external dependencies. The private candidate passed 177
 compiled bootstrap checks. Recheck on the integrated head. No UI can
 yet activate an automatic request at this boundary.
+
+### Step 6b · Live controls, accounting and terminal evidence
+
+macOS arm64, Node 22.23.1, built CLI, 80×24 tmux with colour disabled.
+All tests used disposable local homes and synthetic messages. The
+eligible route is a reviewed keyless loopback chat model with local
+execution, effective zero price and room for foreground work. The
+operator activates a particular reviewed deployment in one process.
+Re-resolving it can create another adapter. Bind the activation to
+the reviewed revisions and each attempt to the live adapter separately.
+Freeze the displayed recipient before comparing it on confirmation.
+An alias of the original mutable target failed the changed-connection
+test before that correction.
+
+**Q32 and H3.** Home and both chat surfaces use a fully read report
+followed by a fresh guarded Ctrl+Y. The first keyboard fixture showed
+that the report had disabled its own review action. A real terminal
+revealed that the key for suggestions could fall off the legend. Show
+the action in the body too and exercise the actual popup in the golden.
+The normal preference preview now identifies the separate title reset.
+
+- On Home, enable, start a new chat and send a Turkish VAT task. The
+  loopback fixture received a foreground request and one non-streamed
+  two-message naming request limited to 128 output tokens. The model
+  name replaced revision one. In the live editor add a draft suffix,
+  use Ctrl+G and confirm once. The result stayed a suggestion. Esc
+  recovered the suffix. The stored revision was still two.
+- In standalone `chat` turn it on inside the already-open conversation.
+  The first task kept the local name and caused no title request. Use
+  `/clear` and confirm a new chat. The second task had a creation
+  generation and produced one automatic request.
+- Start a second Home on the same explicit operator file. It shows
+  Off and offers withdrawal of the earlier grant. Hold a response
+  after the first process hands off its request. Stop from the second
+  process. The first kept the local name and recorded incomplete
+  usage for the in-flight call. No replay. Enable again from the
+  second process. Hold an immediate SQLite lock while the first
+  attempts withdrawal. It showed Stop unconfirmed and the grant
+  survived. Release, reopen and reset. Confirmed the retired grant
+  in the shared database. The file bytes, including an unrelated comment,
+  were unchanged.
+
+**Q33 and H4.** A real terminal run initially ended with an unresolved
+pending record. The parent checked that the title invocation had
+ordinal one. That number belongs to the whole root session. Four
+controlled tests failed after inserting a real preceding cost. Accept
+the schema-checked ledger ordinal and still require the original
+dispatch, round zero and chain attempt one. All four passed after
+that change.
+
+A held writer at suggestion admission left the count unchanged after
+more than five seconds. No new request or receipt appeared. Holding
+the writer during settlement exposed a second failure. The private
+writer exhausted its zero-wait retries even with complete usage already
+in hand. Keep no-wait preparation. After acquiring the receipt only the
+dedicated child uses a 1,250 ms SQLite busy timeout with the existing
+bounded retry policy. Allow eight seconds for a settlement acknowledgement.
+The send and publication clock still expires at five seconds. A new
+test failed before the correction and passed after it. The lost-writer
+case still preserves pending evidence and reports the failure.
+
+Repeat on a terminal with a second process holding the writer for
+5.45 seconds after returning the measured bill. The draft remained
+editable. Settlement recorded 24 input and four output tokens, the
+session total rose from 28 to 56 and the local name stayed at revision
+one. The data below time 30 consecutive single-character inputs on the
+same host using one persistent tmux control connection, from submission
+to an observed pane containing the entire expected prefix.
+
+| Input condition | Median ms | p95 ms | Maximum ms | Missing |
+|---|---:|---:|---:|---:|
+| Previous CLI with migration 0062 | 42.6 | 84.0 | 84.4 | 0 |
+| New CLI during the write lock | 42.9 | 85.9 | 86.4 | 0 |
+| New CLI after settlement | 43.2 | 85.8 | 90.4 | 0 |
+
+An initial probe launched a tmux client for every read. Its respective
+p95 values were 99.2, 102.5 and 20.7 ms. It also held the writer for
+the whole sample **plus** 5.38 seconds, exhausting retries and leaving
+the unresolved receipt. Use the fixed-duration lock and one connected
+observer above to separate typing from process startup. These are local
+measurements under a concurrent test workload.
+
+**H5, M1 and M6.** On the completed three-call journey, `/cost` showed
+28 saved chat tokens, 84 including titles, and the two 24+4 subsets.
+With a limit of 28, the saved turn exactly reached the limit. Automatic
+naming and two separately confirmed suggestions produced zero additional
+requests. With 57, the first title brought the combined count to 56.
+The first suggestion brought it to 84. The second suggestion produced
+no send. Each run explicitly turned titles off. The default and explicit
+operator files retained their original bytes. After quiescence, copy the
+databases, use the previous 0062 CLI for `chat-list --json`, then use
+0063 against the same copies. Both returned one chat. The activation,
+name, session including seed, purpose rows and costs compared equal.
+Neither reader revived a grant. This qualifies that read path only.
+
+**Q32 and H6.** A local Devstral 24B run on the reviewed transport
+returned `KDV hesabı yanlış, #421` through the built CLI. The naming
+receipt settled at 135+14. The ordinary streaming response lacked
+complete usage, correctly leaving overall coverage incomplete. Keep
+that distinction visible even when the saved counter is zero.
+Separately, send paired English and Turkish tasks to the same local
+model with the exact naming instruction, including six pairs with a
+shared prefix in each language, two short tasks and two changes of
+topic. All 16 stopped normally. The six shared prefixes per language
+gave identical 40-character beginnings within each language. The
+generated texts distinguished all six subjects in each language.
+Fifteen of 16 kept the requested symbol or reference. The English
+refresh task omitted `refreshToken`. Both changes of topic kept the
+later issue number. I observed no wrong-language response or invented
+completion claim. Some Turkish phrases were terse. This is a review
+of outputs, not a participant study. The route attaches no credentials.
+The earlier adapter checks cover rejected credential-bearing responses.
+Paid and credentialed routes remain ineligible.
+
+The combined toolchain passed all 28 tasks and seven builds. The CLI
+reported 36,805 passed and 84 skipped. All 23 usage and 141 secret
+mutation targets remain unique. The legend inventory initially refused
+two hand-written key hints. Corrected the prompt, moved the key into the
+shared renderer and added a full framed recording. The bundle closure
+has 251 modules and 18 external dependencies. My first bootstrap check
+overlapped a rebuild of the same output directory and missed a runtime
+chunk in the load-failure fixture. On the stable build all 177 records
+passed, including the two load failures in both output modes.

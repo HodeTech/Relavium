@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { captureChatTitle, chatName, type ChatTitleSource } from '@relavium/shared';
+import { titleExcerpt, captureChatTitle, chatName, type ChatTitleSource } from '@relavium/shared';
 
 import type { SubmittedNoteSource } from '../notes/quote-sources.js';
 import { INVISIBLE_CHARS } from '../render/invisible-chars.js';
@@ -12,7 +12,7 @@ import { screenText } from '../render/tui/screen-text.js';
 
 /** A comparison may fold compatibility forms. The editor must keep the
  * literal, validated spelling, including contextual emoji and punctuation. */
-function project(text: string): string {
+export function project(text: string): string {
   const comparison = text.normalize('NFKC').replace(INVISIBLE_CHARS, '');
   return !looksLikeProviderKey(text) &&
     fieldFits(text) &&
@@ -33,8 +33,8 @@ export function safeChatTitle(value: string | undefined): string | undefined {
 export function isDisplayableChatTitle(value: string): boolean {
   return safeChatTitle(value) !== undefined;
 }
-export function authoredChatName(sources: readonly (SubmittedNoteSource | undefined)[]) {
-  const candidates = sources.map(
+function authored(sources: readonly (SubmittedNoteSource | undefined)[]) {
+  return sources.map(
     (source): ChatTitleSource =>
       !source || source.attachmentOnly || (source.noteEligible === false && !source.literalEligible)
         ? { origin: 'unavailable' }
@@ -44,13 +44,18 @@ export function authoredChatName(sources: readonly (SubmittedNoteSource | undefi
             ...(source.fileMarkers ? { fileMarkers: source.fileMarkers } : {}),
           },
   );
+}
+export function maskTitleSource(text: string) {
+  return looksLikeProviderKey(text) ? '' : sanitizeUntrusted(text);
+}
+export function authoredTitleExcerpt(sources: readonly (SubmittedNoteSource | undefined)[]) {
+  return titleExcerpt(authored(sources), maskTitleSource);
+}
+export function authoredChatName(sources: readonly (SubmittedNoteSource | undefined)[]) {
+  const candidates = authored(sources);
   // Check the entire bounded input, including both normalized forms, before
   // making a compact seed. A cut can destroy the evidence of a credential.
-  return captureChatTitle(
-    candidates,
-    (text) => (looksLikeProviderKey(text) ? '' : sanitizeUntrusted(text)),
-    project,
-  );
+  return captureChatTitle(candidates, maskTitleSource, project);
 }
 
 /** Display only. Selection and writes always use the original bound ID. */

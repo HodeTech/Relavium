@@ -475,6 +475,19 @@ const recordNativeFramed: Recorder = (): StateRows => {
       },
     ],
     [
+      label({ kind: 'text', field: 'live chat name' }),
+      {
+        ...NATIVE_BASE,
+        kind: 'text',
+        message: 'Rename chat',
+        chatNameField: true,
+        titleSuggestion: true,
+        options: [],
+        escape: 'back',
+        popup: named('close'),
+      },
+    ],
+    [
       label({ kind: 'password', after: 'resize' }),
       {
         ...NATIVE_BASE,

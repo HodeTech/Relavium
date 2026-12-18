@@ -47,6 +47,8 @@ import { displayWidth } from '../render/tui/viewport.js';
 import { CLI_VERSION } from '../version.js';
 
 import type { CurrentProjectConfinementStatus } from '../engine/tool-host/confinement/macos-current-project.js';
+import { titleDestination, reviewableTitleLine } from '../chat/title-review.js';
+import type { TitleOperator } from '../chat/title-operator.js';
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { INLINE_LIST_MAX_ROWS } from './geometry.js';
 import { currentProviderOf } from './models-popup.js';
@@ -384,6 +386,120 @@ export function openOperatorSettings(
       },
       { name: 'Result', back: maintenance, content: report([]) },
     );
+  }
+
+  const titleStep = specs.length;
+  const titleList = sectionSteps.get('requests')?.list;
+  const titles = port.titles;
+  type TitleState = ReturnType<TitleOperator['read']>;
+  let titleSeen: TitleState | undefined;
+  let titleReview: TitleState | undefined;
+  let titleArmed = false;
+  if (titleList !== undefined && titles) {
+    specs.push({
+      name: 'Automatic chat titles',
+      back: titleList,
+      content: report([]),
+      holds: 'chord',
+      chordOnDemand: true,
+      chord: { verb: 'enable' },
+    });
+  }
+  function titleRows(): PopupListRow[] {
+    if (!titles) return [];
+    try {
+      titleSeen = titles.read();
+    } catch {
+      titleSeen = undefined;
+    }
+    const seen = titleSeen;
+    const canReview = seen?.target && titleDestination(seen.target);
+    const effect =
+      'New chats on this connection across projects. One extra request uses part of your first task. Edit locally with /rename.';
+    const reset: PopupListRow = {
+      id: 'titles-reset',
+      label:
+        seen?.active && !seen.enabled ? 'Stop earlier title permission' : 'Reset title permission',
+      detail: 'Keep saved names',
+      deliberateEnter: true,
+      enterVerb: 'stop',
+      effect:
+        'Stop across open CLIs using this operator file. Cancel pending title requests. A request already sent may still count.',
+    };
+    return [
+      {
+        id: 'titles-automatic',
+        label: 'Automatic chat titles',
+        detail: seen?.enabled ? 'On · this CLI' : 'Off',
+        enterVerb: seen?.enabled ? 'turn off' : 'review',
+        deliberateEnter: true,
+        enabled: !!canReview || !!seen?.enabled,
+        ...(canReview
+          ? { effect }
+          : {
+              reason: seen
+                ? 'Requires a reviewed keyless local chat model with a verified zero price and spare request capacity.'
+                : 'Private title settings unavailable.',
+            }),
+      },
+      ...(seen ? [reset] : []),
+    ];
+  }
+  function finishTitleSetting(
+    context: PopupContext,
+    enable: boolean,
+    before: TitleState | undefined,
+  ) {
+    if (!titles || titleList === undefined || !before) return;
+    titleReview = undefined;
+    titleArmed = false;
+    let message: string;
+    try {
+      assertAdmitting(context);
+      titles.change(before, enable);
+      message = enable
+        ? 'On for new chats in this CLI.'
+        : 'Off. Saved names stay the same. A sent request may still count.';
+    } catch {
+      message = enable
+        ? 'Could not confirm the change. Review the current permission again.'
+        : 'Stop unconfirmed. Close other CLIs and retry Reset title permission.';
+    }
+    context.setContent(titleList, sectionView('requests', 'titles-automatic'));
+    context.goToStep(titleList);
+    context.notify(message);
+  }
+  function openTitleReview(context: PopupContext) {
+    if (!titles || !titleSeen || !titleSeen.target) return;
+    const recipient = titleDestination(titleSeen.target);
+    const file = port.target;
+    if (!recipient || !reviewableTitleLine(file)) {
+      context.notify('Cannot display the complete destination. Titles stay off.');
+      return;
+    }
+    titleReview = titleSeen;
+    titleArmed = false;
+    context.setContent(
+      titleStep,
+      {
+        ...report([
+          'Enable automatic chat titles?',
+          'For this operator file across all projects',
+          file,
+          'Only new chats in this CLI on this connection.',
+          ...recipient,
+          'Send up to 2 KiB of your first saved task with the title instruction. No attachments or replies.',
+          'Save the resulting name in local chat history.',
+          'Use /rename to edit. Stop here to keep future names local.',
+          ...(titleSeen.active ? ['Replaces the earlier title permission.'] : []),
+          'Review all rows before confirming.',
+        ]),
+        page: true,
+      },
+      [],
+      'review permission',
+    );
+    context.goToStep(titleStep);
   }
 
   let loaded: LoadedConfig | undefined;
@@ -866,6 +982,7 @@ export function openOperatorSettings(
         section === 'models'
           ? modelRows()
           : [
+              ...(section === 'requests' ? titleRows() : []),
               ...(section === 'catalog' && port.catalog !== undefined
                 ? [
                     {
@@ -1173,6 +1290,7 @@ export function openOperatorSettings(
         {
           ...report([
             'Restore saved values to their defaults?',
+            'Automatic chat titles stay unchanged. Use Requests & data to reset title permission.',
             'Operator config',
             ...pathLines(prepared.target ?? port.target),
             'The updated file is owner-only.',
@@ -1612,6 +1730,33 @@ export function openOperatorSettings(
             }).catch(() => request.port.announce('The selected popup could not open.'));
           return;
         }
+        if (step === titleStep && titleReview) {
+          if (!context.reportRead()) {
+            context.notify('Read the complete destination and cost first.');
+            return;
+          }
+          context.setContent(
+            titleStep,
+            report(['Enable for new chats in this CLI on the reviewed connection?']),
+            [],
+            false,
+          );
+          titleArmed = context.armReviewedChord();
+          return;
+        }
+        if (step === titleList && titles && titleSeen) {
+          if (
+            selected?.id === 'titles-reset' ||
+            (selected?.id === 'titles-automatic' && titleSeen.enabled)
+          ) {
+            finishTitleSetting(context, false, titleSeen);
+            return;
+          }
+          if (selected?.id === 'titles-automatic') {
+            openTitleReview(context);
+            return;
+          }
+        }
         if (selected?.id.startsWith(UNAVAILABLE_SETTING_PREFIX) === true) {
           context.openChild({
             id: 'operator-setting-details',
@@ -1869,6 +2014,10 @@ export function openOperatorSettings(
         }
       },
       chord: (context) => {
+        if (context.stepIndex() === titleStep) {
+          if (titleReview && titleArmed) finishTitleSetting(context, true, titleReview);
+          return;
+        }
         if (context.stepIndex() === projectConfirm) {
           const setting = pendingProject;
           pendingProject = undefined;
@@ -1885,6 +2034,10 @@ export function openOperatorSettings(
           publish(context, save.draft, save.prepared, save.value);
       },
       stepChanged: (context, from, to) => {
+        if (from === titleStep && to !== titleStep) {
+          titleReview = undefined;
+          titleArmed = false;
+        }
         if (to === 0 && from === initial && request.returnToSettings && request.section) {
           context.close();
           request.returnToSettings();

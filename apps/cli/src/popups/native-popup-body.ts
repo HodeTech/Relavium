@@ -174,6 +174,14 @@ function aboveRows(snapshot: NativePromptSnapshot, width: number): SheetLine[] {
     ...wrapped('text', scrub(snapshot.note), width),
     ...messageRows(snapshot, scrub(snapshot.message), width),
   ];
+  if (snapshot.kind === 'text' && snapshot.titleSuggestion)
+    rows.push(
+      ...wrapped(
+        'text',
+        keyHint([{ keys: 'Ctrl+G', verb: 'Suggest from recent messages' }], plainFormInForce()),
+        width,
+      ),
+    );
   if (snapshot.kind === 'chord' || snapshot.kind === 'select')
     for (const detail of snapshot.details)
       rows.push(
@@ -693,7 +701,14 @@ export function nativeLegendParts(
     case 'password': {
       const { before, exit } = nativeLeave(back);
       if (snapshot.chatNameField)
-        return { items: [{ keys: 'Tab', verb: 'select save action' }, ...before], exit };
+        return {
+          items: [
+            { keys: 'Tab', verb: snapshot.titleSuggestion ? 'review' : 'select save action' },
+            ...(snapshot.titleSuggestion ? [{ keys: 'Ctrl+G', verb: 'suggest' }] : []),
+            ...before,
+          ],
+          exit,
+        };
       return { items: [{ keys: 'Enter', verb: enterVerbOf(snapshot) }, ...before], exit };
     }
     case 'chord': {

@@ -121,6 +121,7 @@ export interface WebPermissionsPort {
 }
 
 export interface OperatorSettingsPort {
+  readonly titles?: import('../chat/title-operator.js').TitleOperator | undefined;
   readonly web?: WebPermissionsPort;
   readonly cwd: string;
   readonly target: string;

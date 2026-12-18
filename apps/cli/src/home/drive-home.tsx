@@ -173,6 +173,8 @@ import { openDoctor, type DoctorKeySample, type DoctorPort } from '../popups/doc
 import { openHomePopup } from '../popups/home-port.js';
 import { openReport } from '../popups/report-port.js';
 import { openSettings } from '../popups/settings-port.js';
+import { freshTitleGeneration, titleOperator } from '../chat/title-operator.js';
+import { chatTitleRecipient } from '../providers/route-spending.js';
 import { createOperatorSettingsPort } from '../popups/operator-settings-port.js';
 import { openUnreadableRun } from '../popups/unreadable-run-port.js';
 import { createNotificationChannel, type NotificationSource } from '../popups/notifications.js';
@@ -1501,6 +1503,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             onUsageSnapshot: store.stageUsage,
             usageStore: createSessionUsageStore(opened.db),
             mode: opts.open ? 'fresh' : 'adopt',
+            titleGeneration: opts.open
+              ? freshTitleGeneration(opened.db, globalConfigPath, built.titleRecipient)
+              : undefined,
             ...writer,
             ...(claim === undefined ? {} : { claimSessionWriter: claim }),
             attachUsageWriter: built.attachUsageWriter,
@@ -3067,6 +3072,18 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The settings popups (ADR-0148 §3, §6) open on the Home's host: over the chat in front with its port, or (`/models`) over the bare
         // Home with the Home's own, the origin said by the port's surface.
         operatorSettings: {
+          titles: titleOperator(opened.db, globalConfigPath, () => {
+            const deployment = readEffectiveChat().defaultDeployment;
+            if (!deployment) return undefined;
+            const adapter = providers.resolveProvider(
+              deployment.provider,
+              deployment.model,
+              deployment,
+            );
+            const target = adapter && chatTitleRecipient(adapter);
+            if (target?.deployment.routeKey !== deployment.routeKey) return undefined;
+            return target;
+          }),
           ...createOperatorSettingsPort(
             startingModes,
             deps.global.cwd,
