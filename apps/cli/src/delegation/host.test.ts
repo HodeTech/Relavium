@@ -328,6 +328,11 @@ describe('the delegation host (2.6.N)', () => {
         usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
       });
       children[0]?.release();
+      await vi.waitFor(() => expect(host.list()[0]?.status).toBe('completed'));
+      expect(host.list()[0]).toMatchObject({ usageComplete: true, costComplete: false });
+      expect(host.result(launch.worker.id)).toMatchObject({
+        worker: { usageComplete: true, costComplete: false },
+      });
       expect(await host.status([launch.worker.id], 1000)).toMatchObject([
         { worker: { costComplete: false, costMicrocents: 34 } },
       ]);
@@ -507,7 +512,7 @@ describe('the delegation host (2.6.N)', () => {
   it.each(['pending', 'unavailable', 'unpriced'] as const)(
     'checks worker usage before queued delivery (%s)',
     async (condition) => {
-      const { host, children } = rig({ childMaxTotalTokens: 50, hang: true });
+      const { host, children, outcomes, notices } = rig({ childMaxTotalTokens: 50, hang: true });
       try {
         const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
         if (launch.status !== 'accepted') throw new Error('launch refused');
@@ -541,8 +546,36 @@ describe('the delegation host (2.6.N)', () => {
           await vi.waitFor(() => expect(child.sent).toHaveLength(2));
           child.release();
         }
-        await host.status([launch.worker.id], 300);
+        await vi.waitFor(() => expect(outcomes).toHaveLength(1));
         expect(child.sent).toHaveLength(condition === 'unpriced' ? 2 : 1);
+        if (condition !== 'unpriced') {
+          const first = outcomes[0];
+          if (!first) throw new Error('missing first answer');
+          expect(first).toMatchObject({
+            worker: { status: 'completed', pendingMessages: 0 },
+            result: 'found 3 issues',
+          });
+          expect(host.isDeliveryPending(first)).toBe(true);
+          expect(notices.join(' ')).toContain('Queued follow-ups not sent');
+          const retry = () =>
+            host.control({ action: 'send', id: launch.worker.id, message: 'explicit retry' });
+          expect(await retry()).toMatchObject({ status: 'refused' });
+          child.emit({
+            ...base('cost:updated', 'child-1'),
+            nodeId: 'worker',
+            model: PARENT.model,
+            inputTokens: 0,
+            outputTokens: 0,
+            costMicrocents: 0,
+            cumulativeCostMicrocents: 34,
+            usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+          });
+          expect(child.sent).toHaveLength(1);
+          expect(host.isDeliveryPending(first)).toBe(true);
+          expect(await retry()).toMatchObject({ status: 'ok' });
+          expect(child.sent[1]).toContain('explicit retry');
+          child.release();
+        }
       } finally {
         await host.close();
       }

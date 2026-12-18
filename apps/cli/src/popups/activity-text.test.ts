@@ -104,6 +104,14 @@ describe('activity text', () => {
     );
     expect(lines.join(' ')).toContain('Cost unverified');
     expect(lines.join(' ')).not.toContain('$0.0000');
+    expect(lines.join(' ')).toContain('token totals unverified');
+    const unpriced = { ...worker, costComplete: false, usageComplete: true, costMicrocents: 0 };
+    const report = workerReportLines(unpriced, 'done', 'completed').join(' ');
+    expect(report).toContain('10 in / 4 out · Cost unverified');
+    expect(report).not.toContain('token totals unverified');
+    expect(
+      workerReportLines({ ...unpriced, status: 'running' }, '', 'running').join(' '),
+    ).toContain('Usage pending');
   });
 
   it('separates the worker result into identity fields and full text sections', () => {

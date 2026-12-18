@@ -57,3 +57,39 @@ export function foreground(
   if (!tone || palette === 'terminal' || !isTone(tone)) return tone;
   return PROFILES[palette][tone];
 }
+
+const ANSI = {
+  cyan: 36,
+  green: 32,
+  red: 31,
+  yellow: 33,
+  magenta: 35,
+  gray: 90,
+} as const satisfies Record<GlyphTone, number>;
+const END = '\u001b[39m';
+
+// Ink normally asks Chalk to infer colour depth again from process globals.
+// Render only the closed role table at the depth chosen for this invocation.
+// A nested colour restores its parent's foreground without resetting emphasis.
+function brush(code: string) {
+  const open = '\u001b[' + code + 'm';
+  return (text: string): string => {
+    if (!text) return text;
+    const body = text.includes(END) ? text.replaceAll(END, END + open) : text;
+    return open + body.replace(/\r?\n/gu, (newline) => END + newline + open) + END;
+  };
+}
+
+const brushes = new Map<string, (text: string) => string>();
+for (const [tone, code] of Object.entries(ANSI)) brushes.set(tone, brush(String(code)));
+for (const profile of Object.values(PROFILES)) {
+  for (const hex of Object.values(profile)) {
+    const components = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    brushes.set(hex, brush('38;2;' + components.join(';')));
+  }
+}
+export function foregroundBrush(palette: EffectivePalette, color: string | undefined) {
+  if (!color || !isTone(color)) return undefined;
+  const tone = foreground(palette, color);
+  return tone ? brushes.get(tone) : undefined;
+}

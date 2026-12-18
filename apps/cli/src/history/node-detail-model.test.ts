@@ -903,6 +903,7 @@ describe('buildNodeDetailModel', () => {
         retrying(4, 'x', 1),
         started(5, 'x', 2),
         settled(6, 'x', 0, { model: 'free-ish', priced: false }),
+        settled(8, 'x', 42, { model: 'token-floor', priced: false }),
       ],
     });
     expect(model.timeline.map((row) => [row.sequenceNumber, row.label, row.detail])).toEqual([
@@ -912,6 +913,7 @@ describe('buildNodeDetailModel', () => {
       [5, 'Started', 'attempt 2'],
       [6, 'Model call settled', 'free-ish · price unknown'],
       [7, 'Completed', '1.5s'],
+      [8, 'Model call settled', 'token-floor · Est. $0.00000042 recorded · price unknown'],
     ]);
     expect(model.timeline.some((row) => /schedul/i.test(row.label))).toBe(false);
     expect(model.timelineOmitted).toBe(0);

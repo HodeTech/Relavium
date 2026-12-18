@@ -6,6 +6,7 @@ import { ChatView } from './chat-ink.js';
 import { emptyEditor } from './chat-input.js';
 import { chatGrid, marginCell } from './chat-grid.js';
 import {
+  toolScreenRows,
   transcriptEntrySpan,
   transcriptRows,
   transcriptScrollGeometry,
@@ -349,7 +350,7 @@ describe('the inline scrollback on the grid: where the header and the width come
 });
 
 describe('the content of a row keeps the style of its kind', () => {
-  it('a notice is dim, a summary gray, a hint yellow, a reply and a turn have no colour; colour off writes none', async () => {
+  it('a notice is dim, a failed outcome red, a hint yellow, a reply and a turn have no colour; colour off writes none', async () => {
     const entries: TranscriptEntry[] = [
       { role: 'user', text: 'turn' },
       {
@@ -395,7 +396,7 @@ describe('the content of a row keeps the style of its kind', () => {
       expect(styleOf('turn')?.bold, where).toBe(true);
       if (color) {
         expect(styleOf('notice')?.dim, where).toBe(true);
-        expect(styleOf('provider_auth')?.fg, where).toBeDefined(); // the summary: gray
+        expect(styleOf('provider_auth')?.fg, where).toBe('31');
         expect(styleOf('Provider authentication')?.fg, where).toBeDefined(); // the hint: yellow
         expect(styleOf('Provider authentication')?.fg, where).not.toBe(
           styleOf('provider_auth')?.fg,
@@ -1014,7 +1015,7 @@ describe('the in-flight turn above a docked sheet keeps what the live region kee
     return mount;
   }
 
-  it('a docked tool row has the display’s target and stats, and its mark is amber like its words', async () => {
+  it('a docked tool row has the display’s target and stats, and colours only its outcome', async () => {
     const displays = new Map<string, ToolDisplay>([
       [
         'tool_a',
@@ -1034,8 +1035,10 @@ describe('the in-flight turn above a docked sheet keeps what the live region kee
     const row = mount.cells().find((line) => line.some((cell) => cell.char === TRIANGLE));
     const mark = row?.find((cell) => cell.char === TRIANGLE);
     const word = row?.find((cell) => cell.char === 't');
-    expect(mark?.style.fg, mount.frame().join('\n')).toBeDefined();
-    expect(mark?.style.fg).toBe(word?.style.fg);
+    expect(mark?.style.dim, mount.frame().join('\n')).toBe(true);
+    expect(word?.style.fg).toBeUndefined();
+    expect(row?.find((cell) => cell.char === '✓')?.style.fg).toBe('32');
+    expect(row?.find((cell) => cell.char === '/')?.style.fg).toBeUndefined();
   });
 
   it('a row exactly as wide as the content column is drawn whole, not cut a column short', async () => {
@@ -1120,4 +1123,100 @@ describe('the chrome of a host whose width is not a width draws the header on th
       ).toBe(true);
     },
   );
+});
+
+describe.each(['home', 'standalone'])('%s tool outcomes', (host) => {
+  it.each([true, false])(
+    'keeps the target ordinary across an outcome change, colour %s',
+    async (color) => {
+      const variant: Variant = { color, renderer: 'alt', size: { cols: 80, rows: 24 } };
+      const calls = (['success', 'failure', 'denied', 'unknown'] as const).map((outcome) => ({
+        id: outcome,
+        toolId: 'read_file',
+        resolved: true,
+        outcome,
+      }));
+      const setup = {
+        prepare: (store: ChatStoreController) => {
+          for (const { id, toolId, outcome } of calls) {
+            store.applyToolLiveEvent({ phase: 'started', callId: id, toolId });
+            store.applyToolLiveEvent({
+              phase: 'preview',
+              callId: id,
+              toolId,
+              preview: { kind: 'operation', target: 'completed-failed.md', fields: [] },
+            });
+            store.applyToolLiveEvent({
+              phase: 'completed',
+              callId: id,
+              toolId,
+              outcome,
+              summary: 'done',
+            });
+          }
+        },
+      };
+      const m =
+        host === 'home'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      mounts.push(m);
+      await m.settle();
+      const rows = m.cells().filter((row) =>
+        row
+          .map((c) => c.char)
+          .join('')
+          .includes('read_file'),
+      );
+      expect(rows, m.text()).toHaveLength(4);
+      for (const [i, word, fg] of [
+        [0, 'completed', '32'],
+        [1, 'failed', '31'],
+        [2, 'denied', '31'],
+        [3, 'unknown', '33'],
+      ] as const) {
+        const row = rows[i] ?? [];
+        const text = row.map((c) => c.char).join('');
+        expect(text).toContain(word);
+        expect(row[text.indexOf(word)]?.style.fg).toBe(color ? fg : undefined);
+        expect(row[text.indexOf('read_file')]?.style.dim).toBe(false);
+        expect(text).toContain('completed-failed.md');
+        expect(row[text.indexOf('completed-failed.md')]?.style.fg).toBeUndefined();
+      }
+    },
+  );
+});
+
+it('keeps the typed outcome independent of selection across wrapping', async () => {
+  const rows = toolScreenRows(
+    { id: 'a', toolId: 'read_file', resolved: false },
+    { callId: 'a', toolId: 'read_file', outcome: 'running', target: 'running.md' },
+    13,
+  );
+  const annotated = rows
+    .map((row) => (row.outcome ? row.text.slice(row.outcome.start, row.outcome.end) : ''))
+    .join('');
+  expect(annotated).toBe('… running');
+  const mounted = mountInk(
+    <Box flexDirection="column">
+      {rows.map((line, i) => (
+        <TranscriptRow
+          key={i}
+          grid={chatGrid(80)}
+          color
+          form="glyph"
+          line={line}
+          segments={{ before: '', selected: line.text, after: '' }}
+        />
+      ))}
+    </Box>,
+    { renderer: 'alt', color: true, size: { cols: 80, rows: 24 } },
+  );
+  mounts.push(mounted);
+  await mounted.settle();
+  const selected = mounted
+    .cells()
+    .flat()
+    .filter((cell) => cell.char === 'r' && cell.style.inverse);
+  expect(selected.map((cell) => cell.style.fg)).toEqual([undefined, '36', undefined]);
 });

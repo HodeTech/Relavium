@@ -6,7 +6,7 @@ import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import { approvalReasonWords } from '../../chat/approval-why.js';
 import { armApprovalBell } from './approval-bell.js';
 import { wrapWords } from './tool-review-card.js';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { denialReasonDisclosure } from './chat-projection.js';
 import {
   useEffect,
@@ -258,9 +258,7 @@ export function ToolReviewHost(
   // from the one geometry that also sizes the popup's frame below.
   const pageSize = reviewPageSize(snapshot, props.size);
   const identity = reviewIdentity(snapshot, pageSize.cols);
-  // The rows the card is built from carry glyphs of the table: the plain forms when colour is explicitly off (an absent `color` is the Unicode
-  // form, as a view mounted without the prop always drew), and none of them is wider than its Unicode glyph, so the measured frame is the same.
-  const plain = props.color === false;
+  const plain = usePlainGlyphs(props.color !== false);
   const { page, chrome } = withGlyphForm(plain, () =>
     reviewScreen(snapshot, props.size, props.clipboard !== undefined, identity, locked),
   );
@@ -870,7 +868,7 @@ interface ReviewCardProps {
   readonly columns: number;
   readonly rows: number;
   readonly color: boolean;
-  /** The glyph table's plain forms: colour is explicitly off. */
+  /** Use the plain forms selected by the mounted surface. */
   readonly plain: boolean;
   /** The wait clock's text (the host's display value, ADR-0147 §2): drawn in the rule, read by nothing else. */
   readonly clock: string;
@@ -1085,7 +1083,7 @@ function ReviewCallList({
   columns: number;
   rows: number;
   color: boolean;
-  /** The glyph table's plain forms: colour is explicitly off. */
+  /** Use the plain forms selected by the mounted surface. */
   plain: boolean;
 }>): ReactElement {
   const view = withGlyphForm(plain, () =>
@@ -1179,7 +1177,7 @@ function ReviewScreen({
   columns: number;
   rows: number;
   color: boolean;
-  /** The glyph table's plain forms: colour is explicitly off. */
+  /** Use the plain forms selected by the mounted surface. */
   plain: boolean;
 }>): ReactElement {
   const document = review.document;

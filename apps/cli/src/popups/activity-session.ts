@@ -12,6 +12,7 @@ import { startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest } from './report-port.js';
 import {
   activityTokens,
+  workerTokens,
   inlineWorkflowReportLines,
   inlineWorkflowStatusWord as inlineStatusWord,
   workerChatLines,
@@ -78,7 +79,7 @@ function workerDetail(worker: DelegationSnapshot): string {
     statusWord(worker),
     ...(worker.question === undefined ? [] : ['waiting for an answer']),
     formatElapsed(worker.elapsedMs),
-    activityTokens(worker.tokens, worker.costComplete),
+    workerTokens(worker),
     formatWorkerCost(worker).full,
     ...(worker.pendingMessages === 0 ? [] : [`${String(worker.pendingMessages)} queued`]),
   ].join(' · ');

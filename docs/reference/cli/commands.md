@@ -1024,10 +1024,11 @@ Check the exact saved input and output against that cap in `/cost`.
 
 | What you see | How to read it |
 |---|---|
-| **No model calls** | The available record confirms no calls. A recorded zero-token call has its own count. |
+| **No recorded usage** | The chat has no settled usage record. A request can reach a provider and be refused before it returns any usage. |
+| **No model calls** | The workflow record confirms no calls. A recorded zero-token call has its own count. |
 | **Known tokens · incomplete** | The number covers the attempts with usable records. Check pending or unknown usage before relying on it. |
 | **Price unknown** | Token records can still be available. Use [Agents & budgets](settings.md#agents--budgets) to inspect limits. |
-| **Est.** | The amount uses recorded rates. Where prices are partial, read how many calls the amount covers. Check your provider for billing and balance. |
+| **Est.** | The amount uses recorded rates. A recorded estimate can include token charges for a call whose other rates are missing. The report counts fully priced calls separately. Check your provider for billing and balance. |
 
 `/cost --receipts` shows receipt evidence. Releasing a held estimate through
 `/cost --release` leaves provider receipts, recorded usage and the configured

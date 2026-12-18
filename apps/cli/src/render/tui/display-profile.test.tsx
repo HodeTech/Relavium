@@ -1,5 +1,11 @@
-import './force-color.js';
-import { expect, it } from 'vitest';
+// Simulate a process where the painter would suppress or approximate RGB.
+// The invocation's resolved palette still determines the host foreground.
+import { vi } from 'vitest';
+vi.hoisted(() => {
+  vi.stubEnv('FORCE_COLOR', '0');
+});
+import { expect, it, afterAll } from 'vitest';
+afterAll(() => vi.unstubAllEnvs());
 import { SurfacePalette, Text } from './text.js';
 import { mountInk } from './surface-matrix/mount.js';
 
@@ -35,3 +41,29 @@ it.each([
     }
   },
 );
+
+it('restores a parent foreground after a nested outcome and leaves the next cell neutral', async () => {
+  const m = mountInk(
+    <SurfacePalette.Provider value="pastel-light">
+      <Text>
+        <Text color="cyan">
+          A<Text color="red">B</Text>C
+        </Text>
+        D
+      </Text>
+    </SurfacePalette.Provider>,
+    { size: { cols: 80, rows: 24 }, color: true, renderer: 'alt' },
+  );
+  try {
+    await m.settle();
+    expect(
+      m
+        .cells()
+        .flat()
+        .filter((c) => 'ABCD'.includes(c.char) && c.char !== '')
+        .map((c) => c.style.fg),
+    ).toEqual(['38;2;33;101;121', '38;2;150;63;80', '38;2;33;101;121', undefined]);
+  } finally {
+    m.unmount();
+  }
+});

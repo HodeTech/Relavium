@@ -1,7 +1,7 @@
 import { ROLE_COLOUR } from './display-colours.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import {
   useEffect,
   useLayoutEffect,
@@ -75,6 +75,7 @@ export function QuestionCardHost(
   }>,
 ): ReactElement | null {
   const snapshot = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
+  const plain = usePlainGlyphs(props.color !== false);
   const card = snapshot.question;
   // The wait clock: this host's display value, in no snapshot and read by no guard (ADR-0147 §2).
   const clock = useWaitClock(
@@ -159,7 +160,7 @@ export function QuestionCardHost(
   }
   const color = props.color === true;
   // The card's marks are the glyph table's; an absent `color` is the Unicode form (a view mounted without the prop draws as it always did).
-  const view = withGlyphForm(props.color === false, () =>
+  const view = withGlyphForm(plain, () =>
     projectQuestionCard(card, props.size.cols, {
       guideNote: snapshot.mode === 'accept-edits' || snapshot.mode === 'auto',
     }),
@@ -168,7 +169,7 @@ export function QuestionCardHost(
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0}>
       <Text {...colorProps(color, ROLE_COLOUR.accent)} wrap="truncate-end">
-        {withGlyphForm(props.color === false, () => questionRule(props.size.cols, clock))}
+        {withGlyphForm(plain, () => questionRule(props.size.cols, clock))}
       </Text>
       {view.body.map((row, index) => (
         <EmphText

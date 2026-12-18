@@ -464,7 +464,7 @@ export class DelegationHost {
 
   /** Every worker, newest last, for `/activity`. */
   list(): readonly DelegationSnapshot[] {
-    return [...this.#workers.values()].map((worker) => this.#snapshot(worker));
+    return [...this.#workers.values()].map((worker) => this.#activitySnapshot(worker));
   }
 
   /** The bounded result text of one worker, or a refusal. An operator read never consumes the model's copy. */
@@ -964,6 +964,17 @@ export class DelegationHost {
       }
     }
     if (isCompleted(worker) && worker.pending.length > 0) {
+      // The previous answer is complete. A hold before dispatch is not a
+      // failed follow-up. Never let a late receipt replay queued messages.
+      const hold = !worker.usageComplete ? this.#tokenRefusal(worker) : undefined;
+      if (hold !== undefined) {
+        worker.pending.length = 0;
+        this.#options.onProgress(
+          hold + ' Queued follow-ups not sent. Check again before retrying.',
+        );
+        await this.#settle(worker);
+        return;
+      }
       const next = worker.pending.shift();
       if (next !== undefined) {
         await this.#runTurn(worker, next);
@@ -1566,6 +1577,16 @@ export class DelegationHost {
     };
   }
 
+  /** Operator-only coverage. Keep the strict tool and journal shapes unchanged. */
+  #activitySnapshot(worker: Worker) {
+    const snapshot = this.#snapshot(worker);
+    return {
+      ...snapshot,
+      usageComplete: worker.usageComplete && worker.settledOnce,
+      costComplete: snapshot.costComplete === true && worker.settledOnce,
+    };
+  }
+
   #outcome(worker: Worker): DelegatedOutcome {
     return {
       worker: this.#snapshot(worker),
@@ -1575,7 +1596,7 @@ export class DelegationHost {
   }
 
   #read(worker: Worker, forModel = false): DelegationResult {
-    const snapshot = this.#snapshot(worker);
+    const snapshot = forModel ? this.#snapshot(worker) : this.#activitySnapshot(worker);
     // A queued follow-up retains the previous answer in case the worker is stopped. Reading
     // the live worker must not expose that answer or consume the result still in progress.
     if (!worker.settledOnce) return { status: 'ok', worker: snapshot };

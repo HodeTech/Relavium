@@ -64,32 +64,43 @@ export function observedUsage(rows: readonly UsageRow[], coverage?: UsageCoverag
   pricesUnavailable ||= !natural(cost) || !natural(unknown);
   const complete =
     !legacy && !overflow && coverage?.unverified === false && isUsageCoverageComplete(coverage);
-  const noCalls =
+  // A refusal before content retires its invocation without a usage row.
+  // Even complete coverage cannot establish that no request was sent.
+  const noRecordedUsage =
     complete && calls === 0 && !held && cost === 0 && total === 0 && !pricesUnavailable;
   const hasUsage = calls > 0 || total > 0;
   const tokens = overflow
     ? 'Token total out of range'
-    : noCalls
-      ? 'No model calls'
+    : noRecordedUsage
+      ? 'No recorded usage'
       : !hasUsage
         ? coverage?.pendingInvocations
           ? 'Usage pending'
           : 'Usage unavailable'
         : grouped.format(total) + (complete ? ' tokens' : ' known tokens · incomplete');
   let price: string | undefined;
-  if (calls > 0 && !overflow && !pricesUnavailable && !(calls === unknown && cost > 0)) {
+  if (calls > 0 && !overflow && !pricesUnavailable) {
     const priced = calls - unknown;
-    if (priced === 0) price = 'price unknown';
+    // ADR-0089 §4: an unpriced modality may still contribute a token subtotal.
+    if (priced === 0)
+      price =
+        cost === 0
+          ? 'price unknown'
+          : 'Est. ' +
+            formatUsdExact(cost) +
+            ' recorded · price unknown for ' +
+            grouped.format(unknown) +
+            (unknown === 1 ? ' call' : ' calls');
     else {
       const estimate = 'Est. ' + formatUsdExact(cost);
       price =
         unknown > 0
           ? estimate +
-            ' for ' +
+            ' recorded · ' +
             grouped.format(priced) +
             ' of ' +
             grouped.format(calls) +
-            ' calls · price unknown for ' +
+            ' calls fully priced · price unknown for ' +
             grouped.format(unknown)
           : complete
             ? estimate
@@ -291,7 +302,7 @@ export function meterForms(
         ? 'Usage pending'
         : incomplete || amount > 0
           ? 'Usage unavailable'
-          : 'No model calls'
+          : 'No recorded usage'
       : grouped.format(tokens) + (incomplete ? ' known tokens · incomplete' : ' tokens');
   const short = count + (unknown > 0 ? ' · price unknown' : '');
   const showCost = natural(amount) && natural(unknown) && (calls > unknown || amount > 0);

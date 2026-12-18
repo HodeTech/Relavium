@@ -1038,7 +1038,7 @@ describe('chat-projection', () => {
       ]);
     });
 
-    it('flattens an assistant entry to its text, then the gray summary, then (if any) the yellow hint', () => {
+    it('flattens an assistant entry to its text, then the summary and any recovery hint', () => {
       const okEntry: TranscriptEntry = {
         role: 'assistant',
         text: 'the answer',
@@ -1050,7 +1050,8 @@ describe('chat-projection', () => {
       expect(okLines[1]?.style).toBe('summary');
       // On the grid the summary stands at the content column without the document's leading space (OQ8; `entryLines` keeps it).
       expect(okLines[1]?.text.startsWith(' ')).toBe(false);
-      expect(okLines[1]?.text).toBe(
+      expect(okLines[1]?.text).toBe('stop | 10 in 5 out');
+      expect(wrapTranscript([okEntry], 80, true)[1]?.text).toBe(
         formatTurnSummary({ stopReason: 'stop', tokensUsed: { input: 10, output: 5 } }),
       );
       expect(okLines).toHaveLength(2); // a successful turn has NO recovery-hint line
@@ -1067,7 +1068,8 @@ describe('chat-projection', () => {
       };
       const failLines = wrapTranscript([failEntry], 200);
       expect(failLines.at(-1)?.style).toBe('hint');
-      expect(failLines.at(-1)?.text.startsWith('→ ')).toBe(true); // the document's ` → {hint}` at the content column
+      expect(failLines.at(-1)?.text.startsWith('-> ')).toBe(true);
+      expect(wrapTranscript([failEntry], 200, true).at(-1)?.text.startsWith('→ ')).toBe(true); // the document's ` → {hint}` at the content column
     });
 
     it('strips terminal control sequences at the display boundary (no ANSI/OSC injection through the viewport)', () => {

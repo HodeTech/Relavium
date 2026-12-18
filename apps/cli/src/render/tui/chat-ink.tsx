@@ -178,7 +178,7 @@ import {
   type MentionReader,
   type MentionState,
 } from './mention.js';
-import { MentionView } from './mention-view.js';
+import { mentionListLines, MentionView } from './mention-view.js';
 import {
   appendAttachment,
   attachmentsOfDraft,
@@ -258,7 +258,8 @@ import {
   entryDrawsRows,
   formatBusyLine,
   formatReasoningPanel,
-  toolCallText,
+  describeCall,
+  toolScreenRows,
   screenStreamRow,
   reasoningLabelActive,
   STOP_THE_TURN,
@@ -324,7 +325,7 @@ import {
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
 import { attemptClipboardWrite, CLIPBOARD_SENT, type ClipboardWriter } from '../clipboard.js';
 import { MarkdownText } from './markdown-text.js';
-import { TranscriptRow } from './transcript-row.js';
+import { TranscriptRow, TranscriptRowBody } from './transcript-row.js';
 import type { MarkdownStream } from '../markdown/index.js';
 import type { ChatStoreController } from './chat-store.js';
 import { assertRenderStoreAgree } from './session-view-model.js';
@@ -362,7 +363,14 @@ function TranscriptLine(
 ): ReactElement {
   const { entry, color } = props;
   const grid = chatGrid(props.columns ?? 80);
-  const lines = transcriptRows([entry], grid, color, props.displays, props.previous);
+  const lines = transcriptRows(
+    [entry],
+    grid,
+    color,
+    props.displays,
+    props.previous,
+    usePlainGlyphs(color),
+  );
   useLayoutEffect(() => {
     if (entry.role === 'notice' && lines.length > 0) props.acknowledgement?.inlineNotice(entry);
   }, [entry, props.acknowledgement, lines.length]);
@@ -568,6 +576,8 @@ interface ChatViewProps {
   readonly agentsPanel?: AgentsPanelState | undefined;
   /** When the `/` palette is open it owns the bottom of the view, so the idle prompt + footer are suppressed (2.5.C S3b). */
   readonly paletteOpen?: boolean;
+  /** Host-owned rows after the live block, including the echo, list and key legend. */
+  readonly accessoryRows?: number;
   /** `true` for ~2s after a copy-on-select (2.6.F Step 6i) — renders a transient "Sent to terminal · paste to check" toast above the footer,
    *  reporting the local write WITHOUT appending to the transcript (which would re-wrap the lines just selected). */
   readonly copied?: boolean;
@@ -914,8 +924,9 @@ export function InlineScrollback(
     ? [{ role: 'introduction' }, ...inlineTranscript]
     : inlineTranscript;
   const grid = chatGrid(props.columns ?? 80);
+  const plain = usePlainGlyphs(props.color);
   const draws = (entry: TranscriptEntry): boolean =>
-    entryDrawsRows(entry, grid, props.color, props.displays);
+    entryDrawsRows(entry, grid, props.color, props.displays, plain);
   return (
     <Static items={[...items]}>
       {(item, index) =>
@@ -1419,7 +1430,9 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   );
   const frameBudget = liveAnswerRowBudget(
     viewportRows,
-    (showPrompt ? promptExtra + draftRows : 0) + (props.interruptArmed === true ? 1 : 0),
+    (props.accessoryRows ?? 0) +
+      (showPrompt ? promptExtra + draftRows : 0) +
+      (props.interruptArmed === true ? 1 : 0),
   );
   const toolReserve =
     state.liveToolCalls.length === 0 ? 0 : Math.min(2, state.liveToolCalls.length);
@@ -1640,9 +1653,11 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       : groupToolCalls(state.transcript, viewport.expandedToolGroups, props.toolDisplays);
   const wrappedTranscript = useMemo(
     () =>
-      fullScreen ? transcriptRows(presentedTranscript, grid, color, props.toolDisplays) : undefined,
+      fullScreen
+        ? transcriptRows(presentedTranscript, grid, color, props.toolDisplays, undefined, plain)
+        : undefined,
     // `grid` is rebuilt every render; its content width is what the rows depend on.
-    [fullScreen, grid.content, presentedTranscript, color, props.toolDisplays],
+    [fullScreen, grid.content, presentedTranscript, color, props.toolDisplays, plain],
   );
   // The header's title: the first user line, derived again only when that line changes (a pasted log dump is not scanned on every frame).
   const firstLine = firstUserLine(state.transcript);
@@ -1750,6 +1765,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
               endRow,
               measuredWidth,
               props.toolDisplays,
+              plain,
             );
           }}
         />
@@ -1876,20 +1892,18 @@ function LiveTurn(
   const toolRows = calls.flatMap((call, position) =>
     // laid out by the repo's measure in rows of the content column (ink would wrap a conjunct by its own narrower count: review round 4,
     // R4-S-1); the call's first row carries the mark, a row after it hangs, and one that starts with a margin word carries the reply's word
-    wrapText(
-      withGlyphForm(plain, () => screenText(toolCallText(call, props.toolDisplays?.get(call.id)))),
-      Math.max(1, props.grid.content),
-      true,
+    withGlyphForm(plain, () =>
+      toolScreenRows(call, props.toolDisplays?.get(call.id), Math.max(1, props.grid.content)),
     ).map((row, index) => (
       <MarginRow
-        key={`${String(position)}:${call.id}:${String(index)}`}
-        role={index === 0 ? 'toolCall' : startsWithMarginWord(row) ? 'agent' : undefined}
+        key={String(position) + ':' + call.id + ':' + String(index)}
+        role={index === 0 ? 'toolCall' : startsWithMarginWord(row.text) ? 'agent' : undefined}
         grid={props.grid}
         form={props.marginForm}
-        mark={colorProps(color, ROLE_COLOUR.attention)}
+        mark={dimProps(color)}
       >
-        <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
-          {row === '' ? ' ' : row}
+        <Text wrap="truncate-end">
+          <TranscriptRowBody line={row} color={color} />
         </Text>
       </MarginRow>
     )),
@@ -2016,9 +2030,7 @@ function fitLiveTop(
 
 /** The colour of a row of the in-flight turn above a docked sheet: the prompt block's own for the same row (warnings and tool lines amber). */
 function dockedTone(tone: DockedTurnRow['tone'], color: boolean): Partial<TextProps> {
-  return tone === 'warning' || tone === 'tool'
-    ? colorProps(color, ROLE_COLOUR.attention)
-    : dimProps(color);
+  return tone === 'warning' ? colorProps(color, ROLE_COLOUR.attention) : dimProps(color);
 }
 
 /**
@@ -2057,9 +2069,7 @@ function DockedTurn(
   const rows = withGlyphForm(usePlainGlyphs(props.color), () =>
     dockedTurnRows({
       warnings: state.warnings,
-      toolLines: calls.map((call) =>
-        screenText(toolCallText(call, props.toolDisplays?.get(call.id))),
-      ),
+      toolLines: calls.map((call) => describeCall(call, props.toolDisplays?.get(call.id))),
       reasoning: running ? props.reasoning : undefined,
       interrupt:
         running && props.interruptArmed
@@ -2096,8 +2106,8 @@ function DockedRow(
 ): ReactElement {
   const tone = dockedTone(props.row.tone, props.color);
   const text = (
-    <Text wrap="truncate-end" {...tone}>
-      {props.row.text}
+    <Text wrap="truncate-end" {...(props.row.tone === 'tool' ? {} : tone)}>
+      <TranscriptRowBody line={{ ...props.row, style: 'notice' }} color={props.color} />
     </Text>
   );
   if (props.row.tone === 'tool')
@@ -2334,6 +2344,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     markdown,
     displaySuspended,
   } = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
+  const plain = usePlainGlyphs(color);
   const activationReady = useRef(props.onActivated === undefined);
   const [editor, setEditor] = useState<EditorState>(emptyEditor());
   // A ref SHADOW of the editor is the SOURCE OF TRUTH for edits: in a coalesced stdin chunk ink dispatches every
@@ -3223,6 +3234,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       scrollGeomRef.current.height,
       props.store.getSnapshot().color,
       props.store.getSnapshot().toolDisplays,
+      plain,
     );
 
   const selectionGeometry = () => {
@@ -3322,7 +3334,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       snapshot.toolDisplays,
     );
     const grid = chatGrid(windowSize.columns);
-    const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
+    const rows = transcriptRows(
+      transcript,
+      grid,
+      snapshot.color,
+      snapshot.toolDisplays,
+      undefined,
+      plain,
+    );
     const range = normalizeSelection(state);
     if (!groups.canCopySelection(range.start.line, range.end.line, rows)) {
       applySelection(undefined);
@@ -3335,6 +3354,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       normalizeSelection(state),
       snapshot.color,
       snapshot.toolDisplays,
+      plain,
     );
     const store = props.store;
     void attemptClipboardWrite(clipboard, selected)
@@ -3493,6 +3513,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     rows: measuredSize.rows,
   };
   const decisionScroll = useDecisionScroll({
+    plain,
     columns: windowSize.columns,
     expanded: groups.currentExpanded,
     store: props.store,
@@ -4099,6 +4120,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       chatGrid(windowSize.columns),
       snapshot.color,
       snapshot.toolDisplays,
+      undefined,
+      plain,
     );
     return {
       source: snapshot.state.transcript,
@@ -4296,6 +4319,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             viewport={viewport}
             interruptArmed={interruptArmed}
             copied={copied}
+            accessoryRows={(mention ? 3 + mentionListLines(mention) : 0) + (search ? 3 : 0)}
             paletteOpen={promptHidden(renderedOverlays)}
             palette={
               palette === undefined

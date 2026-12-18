@@ -40,7 +40,15 @@ export type TranscriptAction =
   | { readonly kind: 'tool-group'; readonly id: string }
   | { readonly kind: 'tool-detail'; readonly id: string };
 
+export interface OutcomeSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly role: 'success' | 'failure' | 'accent' | 'attention';
+}
+
 export interface DisplayLine {
+  /** A host-owned range within this row. */
+  readonly outcome?: OutcomeSpan;
   /** Host-owned view affordance, never inferred from model text. */
   readonly action?: TranscriptAction;
   /** Reference to the already rendered calls, for selection invalidation only. */

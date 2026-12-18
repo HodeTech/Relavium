@@ -1,0 +1,138 @@
+import './force-color.js';
+import { Box } from 'ink';
+import { afterEach, expect, it } from 'vitest';
+import { cleanup, render } from 'ink-testing-library';
+
+import { captureIo } from '../../test-support.js';
+import { stripTerminalControls } from '../sanitize.js';
+import { createSurfaceDisplay } from '../surface-display.js';
+import { chatGrid } from './chat-grid.js';
+import { ChatView } from './chat-ink.js';
+import { emptyEditor } from './chat-input.js';
+import { transcriptDocument, transcriptRows, transcriptSelectionText } from './chat-projection.js';
+import { createChatStore } from './chat-store.js';
+import { CheckpointCardHost } from './checkpoint-card-view.js';
+import { waitFor } from './harness-util.js';
+import { INITIAL_SCROLL } from './scroll.js';
+import { FULLSCREEN_TRANSCRIPT_BOUND, type TranscriptEntry } from './session-view-model.js';
+import { mountInk } from './surface-matrix/mount.js';
+import { paintRoot } from './text.js';
+import { groupToolCalls, NO_EXPANDED_GROUPS } from './tool-groups.js';
+
+afterEach(cleanup);
+
+function displayForC(alternate: boolean) {
+  const display = createSurfaceDisplay(captureIo({ TERM: 'xterm', LC_ALL: 'C' }).io, {
+    color: true,
+  });
+  display.start({ altScreen: alternate, mouse: false, copyOnSelect: false });
+  return display;
+}
+
+const tool = (id: string): TranscriptEntry => ({
+  role: 'tools',
+  text: '',
+  calls: [{ id, toolId: 'read_file', resolved: true, success: true }],
+});
+
+it('separates both wrap caches by glyph form and copies what the coloured surface drew', () => {
+  const transcript = [tool('one')];
+  const grid = chatGrid(80);
+  const unicode = () => transcriptRows(transcript, grid, true)[0]?.text;
+  expect(unicode()).toContain('✓ completed');
+  expect(transcriptRows(transcript, grid, true, undefined, undefined, true)[0]?.text).toContain(
+    'ok completed',
+  );
+  expect(unicode()).toContain('✓ completed');
+  const range = { start: { line: 0, column: 0 }, end: { line: 0, column: 60 } };
+  expect(transcriptSelectionText(transcript, grid, range, true, undefined, true)).toContain(
+    'ok completed',
+  );
+  expect(transcriptDocument(transcript)).toContain('✓ completed');
+  const groups = groupToolCalls([tool('one'), tool('two')], NO_EXPANDED_GROUPS);
+  expect(transcriptRows(groups, grid, true)[0]?.text).toContain('2 tool calls · ');
+  expect(transcriptRows(groups, grid, true, undefined, undefined, true)[0]?.text).toContain(
+    '2 tool calls | ',
+  );
+  expect(transcriptRows(groups, grid)[0]?.text).toContain('2 tool calls | ');
+});
+
+it.each([true, false])(
+  'keeps settled tools plain with colour in the C locale (alternate %s)',
+  async (alternate) => {
+    const store = createChatStore(true, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    const state = { ...store.getSnapshot().state, transcript: [tool('one')] };
+    const capture = render(
+      paintRoot(
+        <Box flexDirection="column" {...(alternate ? { height: 24 } : {})}>
+          <ChatView
+            state={state}
+            tick={0}
+            nowMs={0}
+            color
+            editor={emptyEditor()}
+            running={false}
+            mode="ask"
+            reasoningVisible={false}
+            columns={80}
+            viewport={
+              alternate
+                ? { rows: 24, cols: 80, scroll: INITIAL_SCROLL, onMeasure: () => {} }
+                : undefined
+            }
+          />
+        </Box>,
+        displayForC(alternate),
+      ),
+    );
+    const text = () =>
+      stripTerminalControls(alternate ? (capture.lastFrame() ?? '') : capture.frames.join('\n'));
+    await waitFor(() => text().includes('completed'));
+    expect(text()).toContain('read_file ok completed');
+    expect(text()).not.toContain('✓');
+  },
+);
+
+it('uses plain rules and key separators on a colour-capable checkpoint in the C locale', async () => {
+  const store = createChatStore(true, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+  const answer = store.requestCheckpoint({ rounds: 32, interval: 32 });
+  const size = { cols: 80, rows: 24 };
+  const mount = mountInk(
+    paintRoot(
+      <CheckpointCardHost store={store} size={size} color hasCustody={() => true} />,
+      displayForC(true),
+    ),
+    { renderer: 'alt', color: true, size },
+  );
+  try {
+    await mount.settle();
+    const frame = mount.frame().join('\n');
+    expect(frame).toContain('Checkpoint');
+    expect(frame).toContain('===');
+    expect(frame).toContain(' | ');
+    expect(frame).not.toMatch(/[━·]/u);
+  } finally {
+    store.handleReviewInput('', { escape: true });
+    await answer;
+    mount.unmount();
+  }
+});
+
+it('adapts summary separators and token labels only on screen while keeping model text intact', () => {
+  const transcript: TranscriptEntry[] = [
+    {
+      role: 'assistant',
+      text: 'Their ↑ · ↓',
+      summary: {
+        stopReason: 'error',
+        errorCode: 'provider_auth',
+        tokensUsed: { input: 1, output: 2 },
+      },
+    },
+  ];
+  const rows = transcriptRows(transcript, chatGrid(80), true, undefined, undefined, true);
+  expect(rows[0]?.text).toBe('Their ↑ · ↓');
+  expect(rows[1]?.text).toBe('error: provider_auth | 1 in 2 out');
+  expect(rows[2]?.text).toMatch(/^-> Provider authentication/u);
+  expect(transcriptDocument(transcript)).toContain('error: provider_auth · ↑1 ↓2');
+});

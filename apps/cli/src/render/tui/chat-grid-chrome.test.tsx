@@ -833,7 +833,7 @@ describe('the chrome of a host that has no usable width, or no height', () => {
     },
   );
 
-  it('draws the mark of a tool call in the colour of its words: the live row is the host’s, amber in both', async () => {
+  it('keeps the tool mark muted and colours only the running status', async () => {
     const variant: Variant = { renderer: 'alt', color: true, size: { cols: 100, rows: 30 } };
     const m = await mountIn('standalone-chat', variant, {
       prepare: (store) => store.notice('A notice.'),
@@ -847,8 +847,15 @@ describe('the chrome of a host that has no usable width, or no height', () => {
       expect(row, m.text()).toBeDefined();
       const mark = row?.find((cell) => cell.char === TRIANGLE);
       const words = row?.find((cell) => cell.char === 'r');
-      expect(mark?.style.fg, 'the mark is coloured').toBeDefined();
-      expect(mark?.style.fg).toBe(words?.style.fg);
+      expect(mark?.style.dim).toBe(true);
+      expect(words?.style.fg).toBeUndefined();
+      expect(words?.style.dim).toBe(false);
+      const running =
+        row
+          ?.map((cell) => cell.char)
+          .join('')
+          .indexOf('running') ?? -1;
+      expect(row?.[running]?.style.fg, m.text()).toBe('36');
     } finally {
       m.unmount();
     }

@@ -1,5 +1,5 @@
-import { foreground, type EffectivePalette } from './display-colours.js';
-import { Text as InkText } from 'ink';
+import { foregroundBrush, type EffectivePalette } from './display-colours.js';
+import { Text as InkText, Transform } from 'ink';
 import {
   useSyncExternalStore,
   createContext,
@@ -33,7 +33,7 @@ import {
  * anyway); nothing writes a dim sequence by hand.
  */
 
-export const SurfacePalette = createContext<EffectivePalette>('terminal');
+export const SurfacePalette = createContext<EffectivePalette | undefined>(undefined);
 const PlainGlyphContext = createContext(false);
 
 /** Local to the mounted surface. A colour-capable terminal may still need ASCII. */
@@ -74,14 +74,20 @@ export function Text(props: Readonly<TextProps>): ReactElement | null {
   const dimmed = useBackdropDim();
   const palette = useContext(SurfacePalette);
   const { color, backgroundColor, ...base } = props;
-  const tone = foreground(palette, color);
+  const brush = palette && foregroundBrush(palette, color);
   return (
     <InkText
       {...base}
-      {...(tone ? { color: tone } : {})}
+      {...(color && palette === undefined ? { color } : {})}
       {...(backgroundColor && palette !== 'off' ? { backgroundColor } : {})}
       {...(dimmed ? { dimColor: true, bold: false } : {})}
-    />
+    >
+      {brush && base.children != null ? (
+        <Transform transform={brush}>{base.children}</Transform>
+      ) : (
+        base.children
+      )}
+    </InkText>
   );
 }
 

@@ -34,6 +34,7 @@ export function decisionReadingKey(snapshot: ChatStoreSnapshot): 'End' | 'PgDn' 
 
 interface DecisionReader {
   readonly columns: number;
+  readonly plain: boolean;
   readonly expanded: () => ReadonlySet<string>;
   readonly store: ChatStoreController | undefined;
   readonly overlays: () => OverlayFlags;
@@ -69,6 +70,8 @@ export function useDecisionScroll(reader: DecisionReader) {
       chatGrid(reader.columns),
       snapshot.color,
       snapshot.toolDisplays,
+      undefined,
+      reader.plain,
     );
     const point =
       current?.mapped === scroll.current.offset

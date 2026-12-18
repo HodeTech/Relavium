@@ -120,6 +120,64 @@ describe.each(['home', 'standalone'] as const)('%s claimed Enter', (host) => {
     }
   });
 
+  it.each(['alt', 'inline'] as const)(
+    'fits a live answer above a variable file picker in %s',
+    async (renderer) => {
+      const variant = { renderer, color: false, size: { cols: 80, rows: 24 } } as const;
+      const reader = {
+        ...MENTION_READER,
+        list: () =>
+          Promise.resolve(
+            Array.from({ length: 8 }, (_, i) => ({
+              name: 'entry' + i + '.md',
+              path: 'entry' + i + '.md',
+              type: 'file' as const,
+            })),
+          ),
+      };
+      const m =
+        host === 'home'
+          ? await mountHostedChat(variant, { hosted: { session: { mentionReader: reader } } })
+          : mountStandaloneChat(variant, { standalone: { mentionReader: reader } });
+      try {
+        await m.settle();
+        const event = { sessionId: 'matrix-session', timestamp: '2026-11-24T00:00:00.000Z' };
+        m.store.apply({ ...event, type: 'session:turn_started', sequenceNumber: 1 });
+        m.store.apply({
+          ...event,
+          type: 'agent:token',
+          sequenceNumber: 2,
+          nodeId: 'relavium-chat',
+          model: 'fixture',
+          token: Array.from({ length: 20 }, (_, i) => 'stream row ' + i).join('\n'),
+        });
+        m.store.tick();
+        expect(await m.until(() => m.text().includes('stream row 19'))).toBe(true);
+        m.key('@');
+        expect(await m.until(() => m.text().includes('entry7.md'))).toBe(true);
+        for (const count of [8, 1]) {
+          if (count === 1) {
+            m.key('7');
+            expect(await m.until(() => !m.text().includes('entry0.md'))).toBe(true);
+          }
+          await m.settle();
+          const frame = m.frame().slice(m.staticRows());
+          expect(frame.length, frame.join('\n')).toBeLessThanOrEqual(23);
+          const text = frame.join('\n');
+          expect(text).toContain('stream row 19');
+          expect(text).toContain('entry7.md');
+          expect(text).toContain('Esc');
+        }
+        m.key('\r');
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        expect(m.text()).toContain('entry7.md');
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
   it.each(['release', 'picker'] as const)(
     'does not repeat from %s into a later question',
     async (action) => {

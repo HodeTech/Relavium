@@ -44,6 +44,7 @@ import {
   expandTabs,
   wrapText,
   type DisplayLine,
+  type OutcomeSpan,
   type LineStyle,
 } from './viewport.js';
 import { clipLine } from './sheet-frame.js';
@@ -176,7 +177,9 @@ export function hasUnconfirmedProviderOutcome(code: string | undefined, message?
  * A one-line per-turn summary: counts/codes and selected diagnostic families, with tool denials protected
  * as mixed-origin text. The finite backstop does not promise arbitrary user content is nonsensitive.
  */
-export function formatTurnSummary(summary: TurnSummary): string {
+export function formatTurnSummary(summary: TurnSummary, plain = false): string {
+  const gap = legendSeparator(plain);
+  const dash = plain ? '-' : '—';
   const rejection = providerRejectionNotice(summary.errorCode, summary.errorMessage);
   const refusal = scopedRefusalNotice(summary.errorMessage);
   const unconfirmed =
@@ -206,20 +209,20 @@ export function formatTurnSummary(summary: TurnSummary): string {
   } else if (unconfirmed) {
     head =
       summary.errorCode === 'provider_rate_limit'
-        ? 'Provider rate limit · request outcome unconfirmed'
+        ? `Provider rate limit${gap}request outcome unconfirmed`
         : ['Provider request outcome unconfirmed', responseProtocolNotice(summary.errorMessage)]
             .filter(Boolean)
-            .join(' · ');
+            .join(gap);
   } else if (summary.errorCode === 'provider_rate_limit') {
-    head = `error: provider_rate_limit — ${providerLimitNotice(summary.errorMessage)}`;
+    head = `error: provider_rate_limit ${dash} ${providerLimitNotice(summary.errorMessage)}`;
   } else if (
     reason.length > 0 &&
     (SAFE_MESSAGE_CODES.has(summary.errorCode) || PROVIDER_MESSAGE_CODES.has(summary.errorCode))
   ) {
     // Explain only vetted families. A denial's fixed framing does not make its optional user text trusted.
-    head = `error: ${summary.errorCode} — ${reason}`;
+    head = `error: ${summary.errorCode} ${dash} ${reason}`;
   } else if (summary.errorCode === 'tool_failed' && summary.exhaustedWeb) {
-    head = `error: tool_failed — ${webLimitLabel(summary.exhaustedWeb)}. No tool corrections remain.`;
+    head = `error: tool_failed ${dash} ${webLimitLabel(summary.exhaustedWeb)}. No tool corrections remain.`;
   } else if (summary.errorCode === 'tool_failed') {
     // A tool call ended the turn (a repeated failure spent the correction budget, or a non-recoverable tool
     // error). On the chat surface a file-not-found is usually fed back to the model (ADR-0057 recoverToolFailures)
@@ -230,7 +233,7 @@ export function formatTurnSummary(summary: TurnSummary): string {
     const failed = (summary.failedTools ?? [])
       .map(({ toolId, count }) => {
         const name = [...sanitizeInline(toolId)].slice(0, 40).join('');
-        return count > 1 ? `${name} \u00d7${count}` : name;
+        return count > 1 ? `${name} ${plain ? 'x' : '×'}${count}` : name;
       })
       .filter((entry) => entry.length > 0);
     // A command that kept running ends the turn with the same code (ADR-0174 §3.6): its cause is the time limit, not a path.
@@ -239,8 +242,8 @@ export function formatTurnSummary(summary: TurnSummary): string {
       : "a path may be outside this session's workspace, or the target was unavailable";
     head =
       failed.length === 0
-        ? `error: tool_failed — a tool call failed (${cause})`
-        : `error: tool_failed — failed calls ended the turn: ${failed.join(', ')} (${cause})`;
+        ? `error: tool_failed ${dash} a tool call failed (${cause})`
+        : `error: tool_failed ${dash} failed calls ended the turn: ${failed.join(', ')} (${cause})`;
   } else {
     head = `error: ${summary.errorCode}`;
   }
@@ -256,7 +259,7 @@ export function formatTurnSummary(summary: TurnSummary): string {
     summary.tokensUsed.input === 0 &&
     summary.tokensUsed.output === 0
       ? 'token usage unconfirmed'
-      : formatTokens(summary.tokensUsed),
+      : formatTokens(summary.tokensUsed, plain),
     (unconfirmed || rejection !== undefined) &&
     (summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
       ? 'usage incomplete'
@@ -271,7 +274,7 @@ export function formatTurnSummary(summary: TurnSummary): string {
       ? undefined
       : `${formatDuration(summary.waitedMs)} waiting for you`,
   ].filter((part): part is string => part !== undefined);
-  return parts.join(' · ');
+  return parts.join(gap);
 }
 
 /** One policy-aware remedy for classified overflows and the legacy endpoint-message heuristic. */
@@ -430,6 +433,7 @@ export function errorRecoveryHint(
 export function entryLines(
   entry: TranscriptEntry,
   displays?: ReadonlyMap<string, ToolDisplay>,
+  plain = false,
 ): DisplayLine[] {
   if (entry.role === 'tools') {
     const lines: DisplayLine[] = [];
@@ -460,13 +464,13 @@ export function entryLines(
   }
   const lines: DisplayLine[] = [{ text: stripTerminalControls(entry.text), style: 'assistant' }];
   if (entry.summary === undefined) return lines;
-  lines.push({ text: ` ${formatTurnSummary(entry.summary)}`, style: 'summary' });
+  lines.push({ text: ` ${formatTurnSummary(entry.summary, plain)}`, style: 'summary' });
   const hint = errorRecoveryHint(
     entry.summary.errorCode,
     entry.summary.errorMessage,
     entry.summary,
   );
-  if (hint !== undefined) lines.push({ text: ` → ${hint}`, style: 'hint' });
+  if (hint !== undefined) lines.push({ text: ` ${plain ? '->' : '→'} ${hint}`, style: 'hint' });
   return lines;
 }
 
@@ -616,7 +620,7 @@ function toolCallRows(
         ...status,
         group.expanded ? 'expanded' : 'collapsed',
         '/details',
-      ].join(' · '),
+      ].join(legendSeparator(plainFormInForce())),
       'notice',
       cols,
       'toolCall',
@@ -634,12 +638,7 @@ function toolCallRows(
   }
   for (const call of entry.calls) {
     const toolOrigin = [call];
-    const callRows = hangingRows(
-      toolCallText(call, displays?.get(call.id)),
-      'notice',
-      cols,
-      'toolCall',
-    );
+    const callRows = toolScreenRows(call, displays?.get(call.id), cols);
     rows.push(
       ...callRows.map(
         (line): DisplayLine =>
@@ -666,7 +665,7 @@ function entryRows(
   mark: MarkMarkdownRow,
 ): DisplayLine[] {
   if (entry.role === 'tools') return toolCallRows(entry, cols, displays);
-  const source = entryLines(entry, displays);
+  const source = entryLines(entry, displays, plainFormInForce());
   const first = source[0]?.text ?? '';
   if (entry.role === 'user')
     return hangingRows(
@@ -684,8 +683,22 @@ function entryRows(
   // glyphs, which the row blanks, is empty too (review round 2, M2-2).
   const rows =
     screenModelText(first).trim() === '' ? [] : replyBodyRows(entry, first, cols, color, mark);
-  for (const line of source.slice(1))
-    rows.push(...hangingRows(contentOfLine(line), line.style, cols));
+  for (const line of source.slice(1)) {
+    const text = contentOfLine(line);
+    const code = entry.summary?.errorCode;
+    if (line.style === 'summary' && code !== undefined) {
+      const lead = 'error: ' + code;
+      const stopped = entry.summary?.stoppedAtCheckpoint !== undefined;
+      const end = text.startsWith(lead) ? lead.length : (text.split(/[ ·]/u, 1)[0]?.length ?? 0);
+      rows.push(
+        ...markedRows(text, line.style, cols, {
+          start: 0,
+          end,
+          role: stopped ? 'attention' : 'failure',
+        }),
+      );
+    } else rows.push(...hangingRows(text, line.style, cols));
+  }
   const head = rows[0];
   if (head !== undefined) rows[0] = { ...head, margin: 'agent' };
   return rows;
@@ -757,16 +770,17 @@ function speakerOf(kind: TranscriptEntry['role']): MarginRole | undefined {
  * reply's first row is `agent` (drawn only as the inline renderer's word); a tool entry is one call per row with `toolCall`; a notice line the host
  * leads ({@link noticeLines}) carries the lead's role. A wrapped row hangs. Every row then goes through the screen's filter ({@link screenRow}),
  * and a row of a reply, a tool call or a notice that starts with a margin word gets its entry's word ({@link speakerWord}). Built in the form the
- * colour setting asks for (ADR-0145 §5). The per-entry unit {@link wrapTranscript} caches.
+ * mounted surface asks for (ADR-0145 §5). The per-entry unit {@link wrapTranscript} caches.
  */
 function wrapEntry(
   entry: TranscriptEntry,
   cols: number,
   color: boolean,
-  displays?: ReadonlyMap<string, ToolDisplay>,
+  displays: ReadonlyMap<string, ToolDisplay> | undefined,
+  plain: boolean,
 ): DisplayLine[] {
   const marks: SourceGroup[] = [];
-  const rows = withGlyphForm(!color, () =>
+  const rows = withGlyphForm(plain, () =>
     entryRows(entry, cols, color, displays, (start, block, row, first, rest) => {
       marks.push({ start, block, row, first, rest });
     }),
@@ -804,7 +818,7 @@ export function lastAssistantAnswer(transcript: readonly TranscriptEntry[]): str
 
 /**
  * PER-ENTRY wrap cache (2.6.F Step 4b-3, ADR-0068 §c). A `WeakMap` keyed on the IMMUTABLE, append-only transcript
- * ENTRY object → its last wrap `{ cols, lines }`. `wrapTranscript` re-wraps the whole transcript on each append (a new
+ * ENTRY object → its last wrap by width, colour and glyph form. `wrapTranscript` re-wraps the whole transcript on each append (a new
  * immutable transcript reference busts the render memo) + on each scroll keypress (`liveScrollGeometry`); caching per
  * entry turns an append into O(history) map lookups + ONE `wrapEntry` (the new entry), and a re-render at an unchanged
  * `cols` is all hits. Unlike a fixed-size LRU it NEVER thrashes on a transcript larger than the cache (the Step-4b-3
@@ -814,26 +828,28 @@ export function lastAssistantAnswer(transcript: readonly TranscriptEntry[]): str
  */
 const entryWrapCache = new WeakMap<
   TranscriptEntry,
-  { cols: number; color: boolean; lines: readonly DisplayLine[] }
+  { cols: number; color: boolean; plain: boolean; lines: readonly DisplayLine[] }
 >();
 
-/** One entry's rows, from the per-entry cache when its width and colour match (a tool entry with live displays is never cached). */
+/** One entry's rows, from the per-entry cache when its width, colour and glyph form match (a tool entry with live displays is never cached). */
 function cachedEntryRows(
   entry: TranscriptEntry,
   cols: number,
   color: boolean,
   displays: ReadonlyMap<string, ToolDisplay> | undefined,
+  plain: boolean,
 ): readonly DisplayLine[] {
   if (
     entry.role === 'tools' &&
     displays !== undefined &&
     entry.calls.some((call) => displays.has(call.id))
   )
-    return wrapEntry(entry, cols, color, displays);
+    return wrapEntry(entry, cols, color, displays, plain);
   const cached = entryWrapCache.get(entry);
-  if (cached?.cols === cols && cached.color === color) return cached.lines;
-  const lines = wrapEntry(entry, cols, color);
-  entryWrapCache.set(entry, { cols, color, lines });
+  if (cached?.cols === cols && cached.color === color && cached.plain === plain)
+    return cached.lines;
+  const lines = wrapEntry(entry, cols, color, undefined, plain);
+  entryWrapCache.set(entry, { cols, color, plain, lines });
   return lines;
 }
 
@@ -862,6 +878,7 @@ function* walkTranscript(
   color: boolean,
   displays: ReadonlyMap<string, ToolDisplay> | undefined,
   previous: TranscriptEntry | undefined,
+  plain: boolean,
 ): Generator<TranscriptStep> {
   let before = previous;
   // Within one layout, collapsed routine successes of equal length
@@ -880,10 +897,10 @@ function* walkTranscript(
           action: { kind: 'tool-group', id },
         }));
       else {
-        rows = wrapEntry(entry, cols, color, displays);
+        rows = wrapEntry(entry, cols, color, displays, plain);
         headers.set(entry.calls.length, rows);
       }
-    } else rows = cachedEntryRows(entry, cols, color, displays);
+    } else rows = cachedEntryRows(entry, cols, color, displays, plain);
     // An entry that draws no row (a reply with neither words nor a summary) has no separator either (review round 1, C-2), and it is not what the
     // next entry follows: a turn after it at the top of the transcript gets no separator above it (review round 2, C2-4).
     yield { gap: rows.length > 0 && entryGap(before, entry), rows };
@@ -988,9 +1005,10 @@ export function entryDrawsRows(
   grid: ChatGrid,
   color = false,
   displays?: ReadonlyMap<string, ToolDisplay>,
+  plain = !color,
 ): boolean {
   if (!Number.isFinite(grid.content) || grid.content < 1) return false;
-  return cachedEntryRows(entry, grid.content, color, displays).length > 0;
+  return cachedEntryRows(entry, grid.content, color, displays, plain).length > 0;
 }
 
 /**
@@ -1007,12 +1025,13 @@ export function wrapTranscript(
   color = false,
   displays?: ReadonlyMap<string, ToolDisplay>,
   previous?: TranscriptEntry,
+  plain = !color,
 ): DisplayLine[] {
   if (!Number.isFinite(cols) || cols < 1) return [];
   const out: DisplayLine[] = [];
   const starts: number[] = [];
   const groups: SourceGroup[] = [];
-  for (const step of walkTranscript(transcript, cols, color, displays, previous)) {
+  for (const step of walkTranscript(transcript, cols, color, displays, previous, plain)) {
     starts.push(out.length);
     if (step.gap) out.push(GAP_ROW);
     const marks = sourceGroups.get(step.rows);
@@ -1036,6 +1055,7 @@ const transcriptLayoutCache = new WeakMap<
   {
     cols: number;
     color: boolean;
+    plain: boolean;
     displays: ReadonlyMap<string, ToolDisplay> | undefined;
     rows: DisplayLine[];
   }
@@ -1047,14 +1067,20 @@ export function transcriptRows(
   color = false,
   displays?: ReadonlyMap<string, ToolDisplay>,
   previous?: TranscriptEntry,
+  plain = !color,
 ): DisplayLine[] {
   if (previous !== undefined)
-    return wrapTranscript(transcript, grid.content, color, displays, previous);
+    return wrapTranscript(transcript, grid.content, color, displays, previous, plain);
   const cached = transcriptLayoutCache.get(transcript);
-  if (cached?.cols === grid.content && cached.color === color && cached.displays === displays)
+  if (
+    cached?.cols === grid.content &&
+    cached.color === color &&
+    cached.plain === plain &&
+    cached.displays === displays
+  )
     return cached.rows;
-  const rows = wrapTranscript(transcript, grid.content, color, displays);
-  transcriptLayoutCache.set(transcript, { cols: grid.content, color, displays, rows });
+  const rows = wrapTranscript(transcript, grid.content, color, displays, undefined, plain);
+  transcriptLayoutCache.set(transcript, { cols: grid.content, color, displays, plain, rows });
   return rows;
 }
 
@@ -1065,9 +1091,10 @@ export function transcriptScrollGeometry(
   measuredHeight: number,
   color = false,
   displays?: ReadonlyMap<string, ToolDisplay>,
+  plain = !color,
 ): ScrollGeometry {
   return {
-    totalLines: transcriptRows(transcript, grid, color, displays).length,
+    totalLines: transcriptRows(transcript, grid, color, displays, undefined, plain).length,
     height: measuredHeight,
   };
 }
@@ -1083,9 +1110,10 @@ export function transcriptSelectionText(
   range: SelectionRange,
   color = false,
   displays?: ReadonlyMap<string, ToolDisplay>,
+  plain = !color,
 ): string {
   return selectionText(
-    transcriptRows(transcript, grid, color, displays).map((line) => line.text),
+    transcriptRows(transcript, grid, color, displays, undefined, plain).map((line) => line.text),
     range,
   );
 }
@@ -1102,6 +1130,7 @@ export function transcriptEntrySpan(
   grid: ChatGrid,
   color = false,
   displays?: ReadonlyMap<string, ToolDisplay>,
+  plain = !color,
 ): { readonly start: number; readonly end: number } | undefined {
   if (!Number.isInteger(index) || index < 0 || index >= transcript.length) return undefined;
   if (!Number.isFinite(grid.content) || grid.content < 1) return undefined;
@@ -1113,6 +1142,7 @@ export function transcriptEntrySpan(
     color,
     displays,
     undefined,
+    plain,
   )) {
     if (step.gap) row += 1;
     if (at === index) return { start: row, end: row + step.rows.length };
@@ -1283,6 +1313,7 @@ export interface ReasoningPanel {
 
 /** A row of the in-flight turn drawn above a docked sheet, by its role: the view colours it as the prompt block colours the same row. */
 export interface DockedTurnRow {
+  readonly outcome?: OutcomeSpan;
   readonly text: string;
   readonly tone: 'warning' | 'tool' | 'reasoning' | 'note';
 }
@@ -1311,7 +1342,7 @@ const DOCKED_REASONING_INDENT = '  ';
 export function dockedTurnRows(input: {
   readonly warnings: readonly string[];
   /** The words of each call ({@link toolCallText}): the mark is the margin's, drawn by the host's `MarginRow` (unit 9), so a row here has none. */
-  readonly toolLines: readonly string[];
+  readonly toolLines: readonly (string | ReturnType<typeof describeCall>)[];
   readonly reasoning: ReasoningPanel | undefined;
   readonly interrupt: string | undefined;
   readonly columns: number;
@@ -1339,7 +1370,17 @@ export function dockedTurnRows(input: {
   // The newest tool lines take the rows the warnings and the interrupt note leave; the reasoning takes what the tool lines leave.
   const toolRoom = Math.max(0, maxRows - warning.length - interrupt.length);
   const tools =
-    toolRoom === 0 ? [] : input.toolLines.slice(-toolRoom).map((line) => row(line, 'tool'));
+    toolRoom === 0
+      ? []
+      : input.toolLines.slice(-toolRoom).map((line) => {
+          if (typeof line === 'string') return row(line, 'tool');
+          const source = screenText(line.text);
+          const clipped = row(source, 'tool');
+          return line.outcome.end <= clipped.text.length &&
+            clipped.text.startsWith(source.slice(0, line.outcome.end))
+            ? { ...clipped, outcome: line.outcome }
+            : clipped;
+        });
   const reasoning = dockedReasoningRows(input.reasoning, width, toolRoom - tools.length);
   // Drawn in the turn's own order; a room smaller than the host's own rows keeps the newest of them (the interrupt note last).
   const rows = [...warning, ...tools, ...reasoning, ...interrupt];
@@ -1480,6 +1521,42 @@ export function formatToolCall(call: ToolCallView, display?: ToolDisplay): strin
  * this. {@link formatToolCall} is the two joined, so the plain driver and the documents keep today's row byte for byte.
  */
 export function toolCallText(call: ToolCallView, display?: ToolDisplay): string {
+  return describeCall(call, display).text;
+}
+
+export function toolScreenRows(
+  call: ToolCallView,
+  display: ToolDisplay | undefined,
+  cols: number,
+): DisplayLine[] {
+  const { text, outcome } = describeCall(call, display);
+  return markedRows(text, 'notice', cols, outcome, 'toolCall');
+}
+
+// Break spaces are dropped from continuation rows. Carry only the intersecting
+// part of the typed outcome across each wrap, never a match in the target.
+function markedRows(
+  text: string,
+  style: LineStyle,
+  cols: number,
+  outcome: OutcomeSpan,
+  margin?: MarginRole,
+): DisplayLine[] {
+  const source = screenText(text);
+  let offset = 0;
+  return hangingRows(source, style, cols, margin).map((row) => {
+    if (offset > 0) while (source[offset] === ' ') offset++;
+    const start = Math.max(0, outcome.start - offset);
+    const end = Math.min(row.text.length, outcome.end - offset);
+    offset += row.text.length;
+    return end > start ? { ...row, outcome: { start, end, role: outcome.role } } : row;
+  });
+}
+
+export function describeCall(
+  call: ToolCallView,
+  display?: ToolDisplay,
+): { text: string; outcome: OutcomeSpan } {
   const outcome = toolOutcome(call, display);
   // A mark is never alone: the word stands beside the glyph (`denied` is the cancelled glyph with the call's own word).
   const marks = {
@@ -1494,31 +1571,46 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
   const name = blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)));
+  const label = (
+    status: string,
+    suffix = '',
+    role: OutcomeSpan['role'] = outcome === 'denied'
+      ? 'failure'
+      : outcome === 'running'
+        ? 'accent'
+        : outcome === 'unknown'
+          ? 'attention'
+          : outcome,
+  ) => {
+    const start = screenText(name).length + 1;
+    return {
+      text: name + ' ' + status + suffix,
+      outcome: { start, end: start + status.length, role },
+    };
+  };
   // History retains only success/error. A successful saved launch request
   // can still be waiting for confirmation, so never infer execution there.
   if (call.toolId === 'run_workflow') {
     if (outcome === 'success' && call.workflowStatus !== 'completed')
-      return (
-        name +
-        ' ' +
+      return label(
         glyph('completed') +
-        (call.workflowStatus === 'queued' ? ' queued for confirmation' : ' request accepted')
+          (call.workflowStatus === 'queued' ? ' queued for confirmation' : ' request accepted'),
+        '',
+        'attention',
       );
     if (outcome === 'failure' && call.workflowStatus === 'refused')
-      return name + ' ' + glyph('failed') + ' refused';
+      return label(glyph('failed') + ' refused');
   }
   const gap = legendSeparator(plainFormInForce());
   if (call.webLimit && outcome === 'denied')
-    return (
-      name +
-      ' ' +
-      marks[outcome] +
+    return label(
+      marks[outcome],
       gap +
-      (call.webLimit === 'search' ? 'Search limit' : 'Page limit') +
-      gap +
-      'skipped this turn' +
-      gap +
-      'not sent'
+        (call.webLimit === 'search' ? 'Search limit' : 'Page limit') +
+        gap +
+        'skipped this turn' +
+        gap +
+        'not sent',
     );
   const target = toolTarget(call, display, outcome);
   const limit = call.webLimit ? gap + webLimitLabel(call.webLimit) : '';
@@ -1530,7 +1622,7 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
   const undo = uncovered === undefined ? '' : `${gap}not undoable${gap}${UNDO_REASON[uncovered]}`;
   // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
   const reviewed = display?.reviewed === true || call.reviewed === true ? gap + 'reviewed' : '';
-  return `${name} ${marks[outcome]}${target}${limit}${stats}${undo}${reviewed}`;
+  return label(marks[outcome], target + limit + stats + undo + reviewed);
 }
 
 function toolTarget(

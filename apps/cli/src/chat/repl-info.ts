@@ -181,7 +181,8 @@ export function costParts(
     (opts.receipts?.length ?? 0) > 0 ||
     (opts.nativeCredits?.length ?? 0) > 0 ||
     opts.durabilityBroken === true;
-  const total = headline === 'No model calls' && externalEvidence ? 'Usage unavailable' : headline;
+  const total =
+    headline === 'No recorded usage' && externalEvidence ? 'Usage unavailable' : headline;
   const modelCoverage = new Map(opts.models?.map((entry) => [entry.model, entry.coverage]));
   // ADR-0074 §1 requires the surface that RENDERS the committed amount to also expose clearing it, and to say
   // when the record behind it is no longer durable (#W15-3). Both were reachable in code and invisible here.

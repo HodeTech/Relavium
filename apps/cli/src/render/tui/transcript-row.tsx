@@ -92,6 +92,28 @@ export function TranscriptRowBody(
     segments === undefined
       ? undefined
       : { start: segments.before.length, end: segments.before.length + segments.selected.length };
+  if (line.outcome !== undefined) {
+    const { start, end, role } = line.outcome;
+    const boundaries = [0, start, end, text.length];
+    return (
+      <>
+        {boundaries.slice(0, 3).flatMap((at, index) => {
+          const part = text.slice(at, boundaries[index + 1]);
+          return userRowPieces(
+            part,
+            selected && { start: selected.start - at, end: selected.end - at },
+          ).map((piece, pos) => (
+            <Text
+              key={String(index) + '-' + String(pos)}
+              {...(index === 1 ? colorProps(color, ROLE_COLOUR[role]) : {})}
+            >
+              {piece.selected ? <Emph kinds="inverse">{piece.text}</Emph> : piece.text}
+            </Text>
+          ));
+        })}
+      </>
+    );
+  }
   if (line.spans !== undefined)
     return (
       <MarkdownText
@@ -147,7 +169,9 @@ export function TranscriptRow(
       markEmphasis={accent ? 'bold' : undefined}
     >
       <Text
-        {...transcriptStyleProps(line.style, color)}
+        {...(line.toolOrigin || line.style === 'summary'
+          ? {}
+          : transcriptStyleProps(line.style, color))}
         wrap={props.form === 'word' ? 'wrap' : 'truncate-end'}
       >
         {disclosure ? (

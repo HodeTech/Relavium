@@ -53,13 +53,20 @@ describe('the recorded usage and the next chat check (ADR-0233)', () => {
     const free = { ...row, costMicrocents: 0 };
     const unknown = { ...free, unpricedCalls: 1 };
     expect(observedUsage([], complete)).toMatchObject({
-      tokens: 'No model calls',
+      tokens: 'No recorded usage',
       price: undefined,
     });
     expect(observedUsage([]).tokens).toBe('Usage unavailable');
     expect(observedUsage([free], complete).price).toContain('$0');
     expect(observedUsage([unknown], complete).price).toBe('price unknown');
-    expect(observedUsage([unknown, row], complete).price).toContain('1 of 2 calls');
+    expect(observedUsage([unknown, row], complete).price).toContain('1 of 2 calls fully priced');
+    const partial = { ...unknown, costMicrocents: 42 };
+    expect(usageHeadline([partial], 42, complete)).toBe(
+      '165 tokens · Est. $0.00000042 recorded · price unknown for 1 call',
+    );
+    expect(usageHeadline([partial, row], 3125, complete)).toBe(
+      '330 tokens · Est. $0.00003125 recorded · 1 of 2 calls fully priced · price unknown for 1',
+    );
     expect(checkChatBudget(141, () => ({ ...evidence(), rows: [unknown] })).kind).toBe('available');
   });
   it.each([{ unverified: true }, { unknownCalls: 1 }, { pendingInvocations: 1 }])(

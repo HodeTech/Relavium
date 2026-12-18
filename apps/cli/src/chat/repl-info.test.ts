@@ -378,7 +378,9 @@ describe('costNotice — the per-model breakdown', () => {
     const out = costNotice(500, [
       row({ model: 'gpt-5.4-pro', costMicrocents: 500, callCount: 5, unpricedCalls: 2 }),
     ]);
-    expect(out).toContain('Est. $0.000005 for 3 of 5 calls · price unknown for 2');
+    expect(out).toContain(
+      'Est. $0.000005 recorded · 3 of 5 calls fully priced · price unknown for 2',
+    );
   });
 
   it('a LEGACY session renders its aggregate honestly — not as a single-model session', () => {

@@ -90,7 +90,7 @@ describe('the chat meter', () => {
   });
   it('shows a measured zero separately from no calls and missing usage', () => {
     expect(chatCostForms(fresh()).short).toBe('Usage unavailable');
-    expect(chatCostForms(fresh({ usageCoverage: VERIFIED })).short).toBe('No model calls');
+    expect(chatCostForms(fresh({ usageCoverage: VERIFIED })).short).toBe('No recorded usage');
     expect(
       chatCostForms(fresh({ meter: { ...meter, tokens: 0 }, usageCoverage: VERIFIED })).short,
     ).toBe('0 tokens');
@@ -135,7 +135,7 @@ describe('the chat’s status line from the state', () => {
   it('puts the effort after the mode, reading as the picker reads the tier', () => {
     const state = fresh({ turnCount: 1, usageCoverage: VERIFIED });
     expect(chatStatusLine(state, { ...FACTS, reasoningEffort: 'high' }, 120).text).toBe(
-      'anthropic · claude-sonnet-4-6 · ask mode · effort high · 1 turn · No model calls',
+      'anthropic · claude-sonnet-4-6 · ask mode · effort high · 1 turn · No recorded usage',
     );
   });
 

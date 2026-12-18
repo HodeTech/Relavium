@@ -1012,7 +1012,7 @@ describe('chatCommand', () => {
     {
       label: '/cost (read-only, $0 spend)',
       command: '/cost',
-      expectedErr: 'No model calls',
+      expectedErr: 'No recorded usage',
     },
     {
       label: 'an undeclared slash argument',
@@ -4986,7 +4986,7 @@ describe('chatResumeCommand (2.N)', () => {
       expect(panels).toHaveLength(2);
       for (const panel of panels) {
         expect(panel.split('\n')[0]).toBe(
-          `1 usage pending · usage unknown for 1 call · Est. ${amount === 0 ? '$0.0000' : '$1.0000'} for 2 of 3 calls · price unknown for 1`,
+          `1 usage pending · usage unknown for 1 call · Est. ${amount === 0 ? '$0.0000' : '$1.0000'} recorded · 2 of 3 calls fully priced · price unknown for 1`,
         );
         const lines = panel.split('\n');
         expect(lines.find((line) => line.includes('pending-model'))).toBe(

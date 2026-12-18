@@ -982,7 +982,7 @@
     "size=80x24 colour=on [2]": "⟦bold,yellow: Esc / [Ctrl+C]⟧ stops here",
     "size=70x20 colour=off [1]": "Enlarge to 80x24 | Esc / [Ctrl+C] stops here",
     "size=70x20 colour=on [1]": "Enlarge to 80x24 | Esc / [Ctrl+C] stops here",
-    "size=80x24, no room for the card colour=off [1]": "Checkpoint unavailable — enlarge the terminal · Esc / [Ctrl+C] stops here",
+    "size=80x24, no room for the card colour=off [1]": "Checkpoint unavailable - enlarge the terminal | Esc / [Ctrl+C] stops here",
     "size=80x24, no room for the card colour=on [1]": "Checkpoint unavailable — enlarge the terminal · Esc / [Ctrl+C] stops here"
   },
   "question-card-model": {

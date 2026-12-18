@@ -6,6 +6,9 @@
  * Every guard layer is off here (`run-card-keys.test.ts` owns them), so a test names one rule of the model. The run host is scripted: a
  * reply is a promise the test settles.
  */
+import { createElement, useSyncExternalStore } from 'react';
+import { useInlineDecision } from './inline-decision.js';
+import { mountInk } from './surface-matrix/mount.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { INVISIBLE_CHARS } from '../invisible-chars.js';
@@ -15,6 +18,7 @@ import type { HostedLaunch, HostedLegEnd, HostedResumeRequest } from '../../home
 import {
   createGateResumer,
   createRunCard,
+  runCardAnnouncement,
   projectRunCard,
   RUN_CARD_GUTTER,
   type RunCard,
@@ -83,6 +87,61 @@ const startedLaunch: HostedLaunch = {
 const state = (card: RunCard): RunCardSnapshot => card.getSnapshot();
 
 describe('the cursor over the open gates', () => {
+  it('announces a parked gate once on inline output through reread and cursor changes', async () => {
+    const { card } = rig([gate('a'), gate('b')]);
+    function Announce() {
+      const snapshot = useSyncExternalStore(card.subscribe, card.getSnapshot);
+      useInlineDecision(
+        'static',
+        'waiting since 07:07',
+        runCardAnnouncement(snapshot),
+        'Workflow decision needed',
+      );
+      return null;
+    }
+    const m = mountInk(createElement(Announce), {
+      renderer: 'inline',
+      color: false,
+      size: { cols: 80, rows: 24 },
+    });
+    const count = () => m.raw().split('Workflow decision needed - waiting since 07:07').length - 1;
+    try {
+      await m.settle();
+      expect(count()).toBe(1);
+      card.input('', DOWN);
+      await m.settle();
+      expect(count()).toBe(2);
+      card.input('', UP);
+      await m.settle();
+      card.update([gate('b')]);
+      await m.settle();
+      expect(count()).toBe(2);
+      card.update([gate('b', { message: 'Replacement' })]);
+      await m.settle();
+      expect(count()).toBe(3);
+    } finally {
+      m.unmount();
+      card.dispose();
+    }
+  });
+  it('preserves only the announcement key of a reread parallel gate', () => {
+    const { card } = rig([gate('a'), gate('b')]);
+    const first = runCardAnnouncement(state(card));
+    card.input('', DOWN);
+    const before = state(card);
+    const second = runCardAnnouncement(before);
+    expect(second).toBeDefined();
+    expect(first).not.toBe(second);
+    card.update([gate('b')]);
+    expect(state(card)).not.toBe(before);
+    expect(runCardAnnouncement(state(card))).toBe(second);
+    card.update([gate('b', { message: 'A new decision' })]);
+    expect(runCardAnnouncement(state(card))).not.toBe(second);
+    card.update([]);
+    expect(runCardAnnouncement(state(card))).toBeUndefined();
+    card.dispose();
+  });
+
   it('starts on the first gate, moves with the arrows and wraps at both ends', () => {
     const { card } = rig([gate('a'), gate('b'), gate('c')]);
     expect(state(card).cursor).toBe(0);

@@ -1,7 +1,7 @@
 import { ROLE_COLOUR } from './display-colours.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import {
   useEffect,
   useLayoutEffect,
@@ -44,6 +44,7 @@ export function CheckpointCardHost(
   }>,
 ): ReactElement | null {
   const snapshot = useSyncExternalStore(props.store.subscribe, props.store.getSnapshot);
+  const plain = usePlainGlyphs(props.color !== false);
   const card = snapshot.checkpoint;
   // The wait clock: this host's display value, in no snapshot and read by no guard (ADR-0147 §2).
   const clock = useWaitClock(
@@ -121,17 +122,25 @@ export function CheckpointCardHost(
   if (blocked === shown)
     return (
       <Text>
-        {legend([{ text: 'Checkpoint unavailable — enlarge the terminal' }], CHECKPOINT_STOP)}
+        {legend(
+          [
+            {
+              text: plain
+                ? 'Checkpoint unavailable - enlarge the terminal'
+                : 'Checkpoint unavailable — enlarge the terminal',
+            },
+          ],
+          CHECKPOINT_STOP,
+          plain,
+        )}
       </Text>
     );
   const color = props.color === true;
-  const view = withGlyphForm(props.color === false, () =>
-    projectCheckpointCard(card, props.size.cols, locked),
-  );
+  const view = withGlyphForm(plain, () => projectCheckpointCard(card, props.size.cols, locked));
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0}>
       <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
-        {withGlyphForm(props.color === false, () => checkpointRule(props.size.cols, clock))}
+        {withGlyphForm(plain, () => checkpointRule(props.size.cols, clock))}
       </Text>
       <Text wrap="truncate-end">{view.fact}</Text>
       {view.keyRows.map((row, index) => (

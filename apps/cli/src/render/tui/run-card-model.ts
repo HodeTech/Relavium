@@ -289,6 +289,13 @@ const SEND_FAILED: HostedLaunch = Object.freeze({
   message: 'The answer could not be sent.',
 });
 
+// An inline announcement follows the same logical gate across fresh reads.
+// The card and its guard continue to receive a distinct frame on every change.
+const announcementKeys = new WeakMap<RunCardSnapshot, object>();
+export function runCardAnnouncement(snapshot: RunCardSnapshot): object | undefined {
+  return snapshot.phase === 'open' ? announcementKeys.get(snapshot) : undefined;
+}
+
 export function createRunCard(deps: RunCardDeps): RunCard {
   const now = deps.now ?? (() => performance.now());
   const guard = createChordGuard({ now, guard: deps.guard, history: deps.history });
@@ -339,11 +346,27 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     notice: undefined,
     refused: false,
   });
+  let gateKeys = deps.gates.map(() => ({}));
+  const rememberGate = () => {
+    const key = gateKeys[snapshot.cursor];
+    if (key) announcementKeys.set(snapshot, key);
+  };
+  rememberGate();
   guard.begin();
   lock.sync(); // the card's appearance starts its lockout: the legend says `(wait)` until it opens
 
   const publish = (next: Omit<RunCardSnapshot, 'runId' | 'workflow'>): void => {
+    if (snapshot.gates !== next.gates) {
+      const prior = new Map(
+        snapshot.gates.map((gate, i) => [gate.gateId, { gate, key: gateKeys[i] }]),
+      );
+      gateKeys = next.gates.map((gate) => {
+        const match = prior.get(gate.gateId);
+        return match && sameGate(match.gate, gate) ? (match.key ?? {}) : {};
+      });
+    }
     snapshot = Object.freeze({ ...next, ...identity });
+    rememberGate();
     lock.sync(); // a card that is no longer open holds no key
     for (const listener of listeners) listener();
   };

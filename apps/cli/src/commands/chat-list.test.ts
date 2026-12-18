@@ -197,6 +197,19 @@ describe('chatListCommand (2.O)', () => {
         context: CTX,
         createdAt: '2026-10-11T00:00:00.000Z',
       });
+    // A pre-content refusal involved a real provider request. Its coverage
+    // returns to complete without a usage row, like an untouched session.
+    const refused = usage.beginInvocation({
+      sessionId: 'page-0001',
+      model: 'test',
+      producerId: 'test',
+      dispatchId: 'turn',
+      round: 0,
+      chainAttempt: 1,
+    });
+    expect(
+      usage.disposition(refused, { kind: 'official_refusal', reason: 'pre_content_refusal' }),
+    ).toBe(true);
     let closed = false;
     opened = {
       ...opened,
@@ -235,7 +248,7 @@ describe('chatListCommand (2.O)', () => {
       'Agent sessions (600):',
       ...records.map(
         ({ sessionId }) =>
-          `  ${sessionId}  paged  [active]  2026-10-11T00:00:00.000Z  No model calls`,
+          `  ${sessionId}  paged  [active]  2026-10-11T00:00:00.000Z  No recorded usage`,
       ),
       '',
     ]);
@@ -395,7 +408,7 @@ describe('chatListCommand (2.O)', () => {
       expect(human.out()).toContain('current-unknown');
       expect(human.out()).toContain('2 known tokens · incomplete · 1 usage pending');
       expect(human.out()).toContain('2 known tokens · incomplete · usage unknown for 1 call');
-      expect(human.out()).toContain('for 1 of 2 calls · price unknown for 1');
+      expect(human.out()).toContain('recorded · 1 of 2 calls fully priced · price unknown for 1');
       expect(human.out()).not.toMatch(/free|microcents/);
     },
   );

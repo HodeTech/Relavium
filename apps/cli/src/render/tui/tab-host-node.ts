@@ -15,7 +15,7 @@ import { EMPTY_OUTPUT, NOT_RECORDED, NO_OUTPUT, SKIPPED, UNAVAILABLE } from '../
 import { sanitizeInline } from '../sanitize.js';
 import type { ChatKey } from './chat-input.js';
 import { formatDuration } from '../notation.js';
-import { blankHostGlyphs, glyph, statusCell, plainFormInForce } from './glyphs.js';
+import { blankHostGlyphs, glyph, statusCell, statusCellWidth, plainFormInForce } from './glyphs.js';
 import { exitKey, keyToken, type LegendItem, type LegendKey } from './legend.js';
 import { screenText } from './screen-text.js';
 import {
@@ -36,7 +36,7 @@ import { displayWidth } from './viewport.js';
  * masked, so the page has no way of its own to show a value raw.
  *
  * - **What it shows.** The node's place and type in the frozen workflow (`Order in the workflow: 2 of 5`), what the workflow authored and what the
- *   node actually ran on, its tokens, cost and time, every attempt (one row each, the last row of an attempt number), the inspected attempt's tool
+ *   node actually ran on, its tokens, cost and time, every attempt (the last row of an attempt number), the inspected attempt's tool
  *   activity (content-free), its error and its output (the output through the masking seam: forty lines, 4,000 code points a value, nothing over
  *   1 MiB read at all), and the node's own events. A node's INPUT is not shown: no value of it is recorded.
  * - **Which attempt.** The node's last. `n` shows the first attempt that failed, but only for a node whose LAST attempt failed: a node that was
@@ -253,23 +253,64 @@ function toolLines(model: NodeDetailModel): readonly NodeLine[] {
   ];
 }
 
+/**
+ * Both detail pages count rows before a terminal width is known. Keep the compact line when
+ * it fits the floor, then break only between complete facts from the token and price formatters.
+ * A recorded amount and its coverage notes start on a fresh row when the tokens are long.
+ */
+export function usageDetailLines(
+  tokens: string,
+  cost: string,
+  duration?: string,
+): readonly NodeLine[] {
+  const mark = plainFormInForce() ? '|' : '·';
+  const groups = [`Tokens ${tokens}`, `cost ${cost}`];
+  if (duration !== undefined) groups.push(`took ${duration}`);
+  const compact = groups.join(`  ${mark}  `);
+  if (displayWidth(compact) <= NODE_WRAP_COLUMNS) return [{ kind: 'text', left: compact }];
+
+  return groups.flatMap(wrapUsageGroup);
+}
+
+/** One group of bounded numeric facts separated by the formatters' middle dot. */
+export function wrapUsageGroup(group: string): readonly NodeLine[] {
+  const lines: NodeLine[] = [];
+  const mark = plainFormInForce() ? '|' : '·';
+  let left = '';
+  for (const part of group.split(' · ')) {
+    const next = left === '' ? part : `${left} ${mark} ${part}`;
+    if (displayWidth(next) <= NODE_WRAP_COLUMNS) left = next;
+    else {
+      lines.push({ kind: 'text', left });
+      left = INDENT + part;
+    }
+  }
+  lines.push({ kind: 'text', left });
+  return lines;
+}
+
 function attemptLines(model: NodeDetailModel): readonly NodeLine[] {
   return [
     { kind: 'heading', left: `Attempts (${String(model.attempts.length)})` },
-    ...model.attempts.map((attempt): NodeLine => {
-      const right = [
-        attempt.attempt === model.attemptNumber ? 'shown below' : '',
-        attempt.durationMs === undefined ? '' : formatDuration(attempt.durationMs),
-        attempt.tokens.text,
-        attempt.cost.text,
-      ]
+    ...model.attempts.flatMap((attempt): NodeLine[] => {
+      const shown = attempt.attempt === model.attemptNumber ? 'shown below' : '';
+      const duration =
+        attempt.durationMs === undefined ? undefined : formatDuration(attempt.durationMs);
+      const right = [shown, duration ?? '', attempt.tokens.text, attempt.cost.text]
         .filter((part) => part !== '')
         .join('  ');
-      return {
-        kind: 'row',
-        left: `${INDENT}${statusCell(NODE_ROW_ROLE[attempt.status])} attempt ${String(attempt.attempt)}  ${attempt.status.padEnd(WORD_WIDTH)}`,
-        right,
-      };
+      const label = ` attempt ${String(attempt.attempt)}  ${attempt.status.padEnd(WORD_WIDTH)}`;
+      const left = INDENT + statusCell(NODE_ROW_ROLE[attempt.status]) + label;
+      // Always reserve the wider plain status cell so changing the glyph form keeps the cursor's row.
+      if (
+        displayWidth(INDENT + label) + statusCellWidth(true) + 2 + displayWidth(right) <=
+        NODE_WRAP_COLUMNS
+      )
+        return [{ kind: 'row', left, right }];
+      return [
+        { kind: 'row', left, right: shown },
+        ...usageDetailLines(attempt.tokens.text, attempt.cost.text, duration),
+      ];
     }),
   ];
 }
@@ -295,10 +336,6 @@ function readyLines(read: NodeDetailRead): readonly NodeLine[] {
     model.authored.agent === undefined ? '' : `agent ${model.authored.agent}`,
     model.authored.model === undefined ? '' : `model ${model.authored.model}`,
   ].filter((part) => part !== '');
-  const took =
-    model.durationText === undefined
-      ? ''
-      : `  ${plainFormInForce() ? '|' : '·'}  took ${model.durationText}`;
   const authoredLine: readonly NodeLine[] =
     authored.length === 0
       ? []
@@ -326,10 +363,7 @@ function readyLines(read: NodeDetailRead): readonly NodeLine[] {
     },
     ...authoredLine,
     ...ranOn,
-    {
-      kind: 'text',
-      left: `Tokens ${model.tokens.text}  ${plainFormInForce() ? '|' : '·'}  cost ${model.cost.text}${took}`,
-    },
+    ...usageDetailLines(model.tokens.text, model.cost.text, model.durationText),
     ...partial,
     ...attemptLines(model),
     ...toolLines(model),
@@ -361,10 +395,7 @@ function noAttemptLines(
       left: `${positionText(load.position)}  ${plainFormInForce() ? '|' : '·'}  type ${type}`,
     },
     { kind: 'text', left: why },
-    {
-      kind: 'text',
-      left: `Tokens ${row.tokens.text}  ${plainFormInForce() ? '|' : '·'}  cost ${row.cost.text}`,
-    },
+    ...usageDetailLines(row.tokens.text, row.cost.text),
     { kind: 'text', left: `Tool activity: ${row.toolActivity.text}` },
     { kind: 'text', left: `Output: ${absence}` },
   ];

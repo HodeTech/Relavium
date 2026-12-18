@@ -110,6 +110,7 @@ import type { GateCardFrame } from './gate-card-frame.js';
 import { ExitGuardCard, HomeView } from './home-view.js';
 import { exitKey, keyToken, legend, legendSeparator } from './legend.js';
 import { RunScreenView } from './run-screen-view.js';
+import { runCardAnnouncement } from './run-card-model.js';
 import { RunCardView } from './run-card-view.js';
 import { createNoticeKeys } from './notice-keys.js';
 import { useInlineDecision } from './inline-decision.js';
@@ -127,7 +128,7 @@ import { stripReach } from './strip-focus.js';
 import { layoutColumns } from './layout-columns.js';
 import type { ReverseSearchState } from './input-history.js';
 import type { MentionState } from './mention.js';
-import { MentionView } from './mention-view.js';
+import { mentionListLines, MentionView } from './mention-view.js';
 import { TabHostView } from './tab-host-view.js';
 import { chatPaletteRows } from './palette-view.js';
 import type { OpenPalette } from './palette-reducer.js';
@@ -362,6 +363,9 @@ function ChatRegion(
         viewport={viewport}
         interruptArmed={props.interruptArmed}
         copied={props.copied}
+        accessoryRows={
+          (props.mention ? 3 + mentionListLines(props.mention) : 0) + (props.search ? 3 : 0)
+        }
         paletteOpen={promptHidden(props.overlays)}
         palette={
           props.palette === undefined
@@ -817,6 +821,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       chatGrid(size.cols),
       snapshot.color,
       snapshot.toolDisplays,
+      undefined,
+      plain,
     );
     return {
       source: snapshot.state.transcript,
@@ -931,6 +937,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
           scrollGeomRef.current.height,
           store.getSnapshot().color,
           store.getSnapshot().toolDisplays,
+          plain,
         );
   };
 
@@ -1039,7 +1046,14 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       snapshot.toolDisplays,
     );
     const grid = chatGrid(size.cols);
-    const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
+    const rows = transcriptRows(
+      transcript,
+      grid,
+      snapshot.color,
+      snapshot.toolDisplays,
+      undefined,
+      plain,
+    );
     const range = normalizeSelection(state_);
     if (!groups.canCopySelection(range.start.line, range.end.line, rows)) {
       applySelection(undefined);
@@ -1052,6 +1066,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       normalizeSelection(state_),
       snapshot.color,
       snapshot.toolDisplays,
+      plain,
     );
     void attemptClipboardWrite(clipboard, selected)
       .then((outcome) => {
@@ -1138,6 +1153,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   };
 
   const decisionScroll = useDecisionScroll({
+    plain,
     columns: size.cols,
     expanded: groups.currentExpanded,
     store: state.session?.store,
@@ -1841,7 +1857,7 @@ function GateCardScreenView(
   useInlineDecision(
     props.waitClock,
     clock,
-    waitingGate,
+    runCardAnnouncement(snapshot),
     waitingGate && 'allowance' in waitingGate
       ? 'Budget decision needed'
       : 'Workflow decision needed',

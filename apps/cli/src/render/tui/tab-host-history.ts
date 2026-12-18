@@ -55,10 +55,13 @@ import {
   NODE_KEYS,
   NODE_NOT_A_NODE,
   NODE_NOT_HERE,
+  NODE_WRAP_COLUMNS,
   foldNodeKey,
   nodeBody,
   nodeLegendItems,
   openNodeTab,
+  usageDetailLines,
+  wrapUsageGroup,
   type NodeLoader,
   type NodeTabState,
 } from './tab-host-node.js';
@@ -1190,10 +1193,7 @@ function headerLines(read: RunDetailRead, pinned: boolean): DetailLine[] {
       kind: 'text',
       left: `Started ${startedWords(header.startedAt)}  ${plainFormInForce() ? '|' : '·'}  took ${duration}`,
     },
-    {
-      kind: 'text',
-      left: `Tokens ${header.tokensText}  ${plainFormInForce() ? '|' : '·'}  cost ${header.costText}`,
-    },
+    ...usageDetailLines(header.tokensText, header.costText),
   );
   if (header.error !== undefined) {
     const { code, message, nodeId } = header.error;
@@ -1242,8 +1242,14 @@ function nodeTableLines(read: RunDetailRead): DetailLine[] {
   const widths = cellWidths(cells);
   const fitLeft = Math.max(0, ...rows.map((row) => displayWidth(nodeLeft(row))));
   rows.forEach((row, at) => lines.push(nodeLine(row, cells[at] ?? [], widths, fitLeft)));
-  if (unattributedRow !== undefined)
-    lines.push({ kind: 'row', left: `    ${unattributedRow.label}`, right: unattributedRow.text });
+  if (unattributedRow !== undefined) {
+    // This residual has no node page. Keep every qualification here even when the right cell cannot fit.
+    const left = `    ${unattributedRow.label}`;
+    const right = unattributedRow.text;
+    if (displayWidth(left) + 2 + displayWidth(right) <= NODE_WRAP_COLUMNS)
+      lines.push({ kind: 'row', left, right });
+    else lines.push({ kind: 'row', left }, ...wrapUsageGroup(`    ${right}`));
+  }
   return lines;
 }
 

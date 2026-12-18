@@ -74,8 +74,12 @@ export function reportedCostParts(
 /** A numeric estimate alone cannot establish that the account was free. */
 export const formatCostShort = formatReportedCost;
 
-/** Format a token-usage pair as `↑in ↓out`. */
-export function formatTokens(tokens: { readonly input: number; readonly output: number }): string {
+/** Format a token-usage pair as `↑in ↓out` or with words on plain displays. */
+export function formatTokens(
+  tokens: { readonly input: number; readonly output: number },
+  plain = false,
+): string {
+  if (plain) return `${tokens.input} in ${tokens.output} out`;
   return `↑${tokens.input} ↓${tokens.output}`;
 }
 

@@ -70,9 +70,25 @@ describe('run and diagnostic receipts', () => {
     );
     receipts.apply(settled);
     expect(receipts.summary(coverage, 1, 1)).toBe(
-      '330 tokens · Est. $0.00000001 for 1 of 2 calls · price unknown for 1',
+      '330 tokens · Est. $0.00000001 recorded · 1 of 2 calls fully priced · price unknown for 1',
     );
     expect(settledText(settled)).toContain('20 cache read · 5 cache write · Est. $0.00000001');
+    const mixed = new RunReceiptText();
+    mixed.apply(started);
+    const floor = { ...settled, priced: false, costMicrocents: 42, cumulativeCostMicrocents: 42 };
+    mixed.apply(floor);
+    expect(settledText(floor)).toContain('Est. $0.00000042 recorded · price unknown');
+    expect(mixed.summary(coverage, 42, 1)).toBe(
+      '165 tokens · Est. $0.00000042 recorded · price unknown for 1 call',
+    );
+    mixed.apply({
+      ...settled,
+      invocation: { ...invocation, ordinal: 2 },
+      cumulativeCostMicrocents: 43,
+    });
+    expect(mixed.summary(coverage, 43, 1)).toBe(
+      '330 tokens · Est. $0.00000043 recorded · 1 of 2 calls fully priced · price unknown for 1',
+    );
   });
   it('does not turn an empty legacy read into proof or invent components and shares', () => {
     const receipts = new RunReceiptText();

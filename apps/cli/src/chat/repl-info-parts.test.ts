@@ -103,7 +103,7 @@ const COST: Readonly<Record<string, Fixture>> = {
       [row({ model: 'gpt-5.4-pro', costMicrocents: 500, callCount: 5, unpricedCalls: 2 })],
     ],
     expected:
-      '300 known tokens · incomplete · usage unverified · Est. $0.000005 for 3 of 5 calls · price unknown for 2\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  gpt-5.4-pro  (5 calls, 300 known tokens · incomplete · usage unverified)  Est. $0.000005 for 3 of 5 calls · price unknown for 2',
+      '300 known tokens · incomplete · usage unverified · Est. $0.000005 recorded · 3 of 5 calls fully priced · price unknown for 2\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\n  gpt-5.4-pro  (5 calls, 300 known tokens · incomplete · usage unverified)  Est. $0.000005 recorded · 3 of 5 calls fully priced · price unknown for 2',
   },
   legacy: {
     args: [
@@ -221,7 +221,7 @@ const COST: Readonly<Record<string, Fixture>> = {
       },
     ],
     expected:
-      '300 known tokens · incomplete · usage unverified · 1 usage pending · usage unknown for 2 calls · Est. $0.0001 recorded · breakdown incomplete · price unknown for 1 call\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\nReleased ~$0.00003 of estimated-but-unconfirmed spend back to the cap.\nwarning: a conservative commitment could not be written durably — the cap still holds in this session, but a resume would not see it. Use /cost --release to clear it deliberately.\n  only-usage — No model calls\n  claude-opus-4-8  (3 calls, 300 tokens)  Est. $0.00006 for 2 of 3 calls · price unknown for 1  — ~$0.0000045 estimated, possibly billed\n  zz  (no completed call)  — ~$0.0000007 estimated, possibly billed\n  Est. $0.00004  before per-model attribution — breakdown unavailable (this spend predates it)',
+      '300 known tokens · incomplete · usage unverified · 1 usage pending · usage unknown for 2 calls · Est. $0.0001 recorded · breakdown incomplete · price unknown for 1 call\n100 net input · 200 output · 0 cache read · 0 cache write\nYour provider may apply different rates.\nCheck your provider for remaining usage and billing.\nReleased ~$0.00003 of estimated-but-unconfirmed spend back to the cap.\nwarning: a conservative commitment could not be written durably — the cap still holds in this session, but a resume would not see it. Use /cost --release to clear it deliberately.\n  only-usage — No recorded usage\n  claude-opus-4-8  (3 calls, 300 tokens)  Est. $0.00006 recorded · 2 of 3 calls fully priced · price unknown for 1  — ~$0.0000045 estimated, possibly billed\n  zz  (no completed call)  — ~$0.0000007 estimated, possibly billed\n  Est. $0.00004  before per-model attribution — breakdown unavailable (this spend predates it)',
   },
 };
 

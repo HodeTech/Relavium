@@ -32,9 +32,14 @@ export function tokenComponents(row: Components): string {
     .join(' · ');
 }
 
+export function settledPrice(event: CostAttemptSettledEvent): string {
+  const estimate = 'Est. ' + formatUsdExact(event.costMicrocents);
+  if (event.priced) return estimate;
+  return event.costMicrocents > 0 ? estimate + ' recorded · price unknown' : 'price unknown';
+}
+
 export function settledText(event: CostAttemptSettledEvent): string {
-  const amount = event.priced ? 'Est. ' + formatUsdExact(event.costMicrocents) : 'price unknown';
-  return tokenComponents(event) + ' · ' + amount;
+  return tokenComponents(event) + ' · ' + settledPrice(event);
 }
 
 const emptyMeter: Meter = { tokens: 0, calls: 0, incomplete: false };
@@ -173,11 +178,11 @@ export function receiptParts(
       ...reasons,
       'Est. ' +
         formatUsdExact(amount) +
-        ' for ' +
+        ' recorded · ' +
         count.format(priced) +
         ' of ' +
         count.format(settled.calls) +
-        ' calls',
+        ' calls fully priced',
       'price unknown for ' + count.format(missingPrices),
     ];
   }

@@ -37,9 +37,10 @@ import {
 import { buildRunDetailModel, type NodeRow } from '../../history/run-detail-model.js';
 import { createRunDetailLoader } from '../../history/run-detail-source.js';
 import { createPinPort } from '../../home/pin-port.js';
-import { readAbsenceReference } from '../../test-support.js';
+import { readAbsenceReference, seedSnapshotRun } from '../../test-support.js';
 import { ABSENCE_SENTENCES } from '../absence.js';
 import type { ChatKey } from './chat-input.js';
+import { withGlyphForm } from './glyphs.js';
 import { usableColumns } from './sheet-frame.js';
 import {
   TAB_HOST_ROWS,
@@ -489,6 +490,113 @@ describe('the node order follows the frozen snapshot', () => {
       r.page().join('\n'),
     ).toBe(true);
   });
+
+  it.each([
+    { name: 'Q16', scale: 1 },
+    { name: 'large counts', scale: 10_000_000_000_000 },
+  ])(
+    'keeps $name and every price qualification on the 80-column run, node and attempt pages',
+    async ({ scale }) => {
+      const input = 100 * scale;
+      const output = 40 * scale;
+      const runId = await seedSnapshotRun(client.db, {
+        slug: 'ship-it',
+        runId: '11111111-0000-4000-8000-000000000006',
+        definitionJson: FIXTURE_SNAPSHOT,
+        events: [
+          { type: 'node:started', nodeId: 'build', nodeType: 'agent' },
+          {
+            type: 'cost:attempt_settled',
+            nodeId: 'build',
+            model: 'builder',
+            attemptNumber: 1,
+            inputTokens: input,
+            outputTokens: output,
+            cacheReadTokens: 20 * scale,
+            cacheWriteTokens: 5 * scale,
+            priced: false,
+            costMicrocents: 1,
+            cumulativeCostMicrocents: 1,
+          },
+          {
+            type: 'node:completed',
+            nodeId: 'build',
+            tokensUsed: { input, output },
+            output: 'built',
+            durationMs: 1500,
+          },
+          {
+            type: 'run:completed',
+            outputs: {},
+            totalTokensUsed: { input, output },
+            // A legacy residual has no node detail of its own.
+            totalCostMicrocents: 2,
+            durationMs: 1500,
+          },
+        ],
+      });
+      const r = rig();
+      await r.openRun(runId);
+      const count = (n: number) => (n * scale).toLocaleString('en-US');
+      const check = (
+        lines: readonly string[],
+        copies: number,
+        amount = 'Est. $0.00000001 recorded',
+      ) => {
+        for (const fact of [
+          `${count(165)} tokens`,
+          `↑${count(100)} ↓${count(40)}`,
+          `${count(20)} cache read`,
+          `${count(5)} cache write`,
+          amount,
+          'usage unverified',
+          'price unknown for 1 call',
+        ]) {
+          expect(
+            lines.filter((line) => line.includes(fact)),
+            lines.join('\n'),
+          ).toHaveLength(copies);
+        }
+        for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(usableColumns(80));
+      };
+      const run = r.lines().map((line) => line.text);
+      const nodes = run.findIndex((line) => line.includes('Nodes ('));
+      expect(nodes).toBeGreaterThan(0);
+      check(run.slice(0, nodes), 1, 'Est. $0.00000002 recorded');
+      const residual = run.slice(nodes).join('\n');
+      expect(residual).toContain('unattributed');
+      expect(residual).toContain('Est. $0.00000001 recorded');
+      expect(residual).toContain('usage unverified');
+      expect(residual).toContain('price unknown for 1 call');
+      r.moveTo('build');
+      for (const ascii of [false, true]) {
+        const selected = withGlyphForm(ascii, () =>
+          tabHostLines(r.state, { columns: 160, terminalRows: 24 }).find(
+            (line) => line.kind === 'selected',
+          ),
+        );
+        expect(selected?.text).toContain('build');
+      }
+      r.press('', ENTER);
+      const node = r.node();
+      if (node === undefined) throw new Error('the node page is not open');
+      const drawn = (state: NodeTabState) =>
+        nodeBody(state, usableColumns(80), 100).map((line) => line.text);
+      for (const ascii of [false, true]) {
+        const lines = withGlyphForm(ascii, () => drawn(node));
+        expect(lines).toHaveLength(node.lines.length + 1);
+        const end = lines.findIndex((line) => line.includes('Tool activity'));
+        expect(end).toBeGreaterThan(0);
+        check(lines.slice(0, end), 2);
+        expect(
+          lines.some((line) => line.includes('attempt 1') && line.includes('shown below')),
+        ).toBe(true);
+      }
+      check(drawn(openNodeTab(runId, node.row, { kind: 'no-attempts' })), 1);
+      r.press('', ESC);
+      expect(r.selected()).toContain('build');
+    },
+  );
 
   it('never draws an amount of an unverified run without saying so: the header and a node row, at 80 columns and wider', async () => {
     // The fixture log has no `cost:coverage_started`, so its usage is unverified (RUNDETAIL-1): a figure is drawn whole with its

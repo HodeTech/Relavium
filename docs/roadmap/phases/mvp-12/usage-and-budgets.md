@@ -73,7 +73,7 @@ it cannot fit. Never drop a coverage warning to make a number fit.
 |---|---|---|
 | Tokens complete, all prices unknown | **12,480 tokens · price unknown**. Offer token settings. | Dollar placeholder, percentage of cost, “Free”, forced price editor |
 | Complete applicable rates and usage | Tokens and **Est. $…**. Inspect the rate basis and tariff notice. Distinguish a confirmed zero rate from a small positive estimate below display precision. | Presenting the estimate as a final debit |
-| Some priced, some unknown | Total observed tokens with coverage. In detail show **Estimated $… for 3 of 5 calls**, plus two unpriced calls. Keep other currencies separate. | A blended total or cost shares over incomplete data |
+| Some priced, some unknown | Total observed tokens with coverage. For an aggregate that can include the token portion of a partly priced call, show **Est. $… recorded · 3 of 5 calls fully priced · price unknown for 2**. Attribute an amount to a subset only when the receipts separate it. See [ADR-0089](../../../decisions/0089-media-correctness-four-boundaries.md). Keep other currencies separate. | A blended total or cost shares over incomplete data |
 | Missing, partial or pending usage | **Usage pending**, **Known tokens · incomplete** or **Usage unavailable** as observed. Show known components, pending counts and receipt review. | Substituting zero, fabricating tokens or treating an amount held as a charge |
 | No request or confirmed zero | **No model calls** only with proof. Show an observed zero in its own unit. Identify a provider-reported charge separately even if the list price is missing. | Equating zero tokens, zero price and a free account |
 

@@ -23,7 +23,7 @@ import {
 import { colorProps } from './projection.js';
 import { sheetRule } from './sheet-frame.js';
 import { withGlyphForm } from './glyphs.js';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { displayWidth } from './viewport.js';
 import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
@@ -86,14 +86,15 @@ export function InstructionConsentHost(
   );
   const { cols, rows } = props.size;
   const color = props.color === true;
+  const plain = usePlainGlyphs(color);
   const projection = useMemo(
     () =>
       card === undefined
         ? undefined
-        : withGlyphForm(!color, () =>
+        : withGlyphForm(plain, () =>
             projectInstructionCard(card, { cols, rows }, locked, props.canCopy),
           ),
-    [card, cols, rows, locked, props.canCopy, color],
+    [card, cols, rows, locked, props.canCopy, plain],
   );
   useEffect(() => {
     if (pending === undefined) rang.current = undefined;
@@ -164,7 +165,7 @@ export function InstructionConsentHost(
   const rule =
     card.screen === 'sheet'
       ? withGlyphForm(
-          !color,
+          plain,
           () => sheetRule('Instruction files', clock ?? '', Math.min(96, cols - 2)).text,
         )
       : undefined;

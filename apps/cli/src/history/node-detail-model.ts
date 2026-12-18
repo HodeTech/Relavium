@@ -10,7 +10,8 @@ import {
   type MaskedCut,
 } from '../render/output-masking.js';
 import { sanitizeOutput } from '../render/sanitize.js';
-import { formatDuration, formatUsdExact } from '../render/notation.js';
+import { formatDuration } from '../render/notation.js';
+import { settledPrice } from '../render/receipt-text.js';
 import {
   NODE_ROW_GLYPH,
   absenceText,
@@ -432,12 +433,11 @@ function timelineDraft(event: RunEvent, nodeId: string): TimelineDraft | undefin
       return { ...base, label: 'Skipped', detail: () => scrubbedBounded(reason) };
     }
     case 'cost:attempt_settled': {
-      const { model, priced, costMicrocents } = event;
+      const { model } = event;
       return {
         ...base,
         label: 'Model call settled',
-        detail: () =>
-          `${scrubbedBounded(model)} · ${priced ? 'Est. ' + formatUsdExact(costMicrocents) : 'price unknown'}`,
+        detail: () => `${scrubbedBounded(model)} · ${settledPrice(event)}`,
       };
     }
     case 'human_gate:paused': {

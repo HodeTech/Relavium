@@ -331,11 +331,20 @@ export function activityTokens(
   return complete ? text : text + ' known · token totals unverified';
 }
 
+/** An older journal's complete price proves coverage. An unpriced call
+ * alone says nothing about usage, so prefer the live token evidence. */
+export function workerTokens(
+  worker: DelegationSnapshot & { readonly usageComplete?: boolean },
+): string {
+  if (worker.status === 'starting' || worker.status === 'running') return 'Usage pending';
+  return activityTokens(worker.tokens, worker.usageComplete ?? worker.costComplete);
+}
+
 function workerSummary(worker: DelegationSnapshot, status: string): string {
   return [
     status,
     formatElapsed(worker.elapsedMs),
-    activityTokens(worker.tokens, worker.costComplete),
+    workerTokens(worker),
     formatWorkerCost(worker).full,
   ].join(' · ');
 }

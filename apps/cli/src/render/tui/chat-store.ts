@@ -867,25 +867,43 @@ export function createChatStore(
     });
   };
 
+  // A running call can become a non-leading member of a collapsed group
+  // while the list or preview is open. Reveal that call without publishing
+  // an intermediate selection, and never substitute another member.
+  const revealListCall = (rows: readonly DetailRow[], callId: string): number => {
+    const selected = rows.findIndex((row) => row.callId === callId);
+    if (selected >= 0 || !toolDisplays.has(callId)) return selected;
+    for (const entry of groupToolCalls(state.transcript, expandedGroups, toolDisplays)) {
+      if (entry.role !== 'tools' || !entry.group || entry.group.expanded) continue;
+      if (!entry.calls.some((call) => call.id === callId)) continue;
+      expandedGroups = new Set(expandedGroups).add(entry.group.id);
+      return listCalls().findIndex((row) => row.callId === callId);
+    }
+    return -1;
+  };
+
   const reconcileListSelection = (): void => {
     if (review?.screen !== 'list') return;
     const rows = listCalls();
-    const before = detailRows(snapshot.state.transcript, expandedGroups, snapshot.toolDisplays)[
-      review.selected
-    ];
     const previous = review.callId;
-    const selected = rows.findIndex((row) =>
-      before?.group && !before.group.expanded
-        ? row.group?.id === before.group.id
-        : previous !== undefined && row.callId === previous,
-    );
-    if (selected < 0 && previous !== undefined) {
-      // Never make Enter inspect a neighbour after eviction.
-      dismissDetails();
-      return;
+    if (previous !== undefined) {
+      const selected = revealListCall(rows, previous);
+      if (selected < 0) {
+        dismissDetails();
+        return;
+      }
+      review = { ...review, selected };
+    } else {
+      const before = detailRows(snapshot.state.transcript, expandedGroups, snapshot.toolDisplays)[
+        review.selected
+      ];
+      const group = before?.group;
+      const selected =
+        group && !group.expanded ? rows.findIndex((row) => row.group?.id === group.id) : -1;
+      const index =
+        selected < 0 ? Math.max(0, Math.min(rows.length - 1, review.selected)) : selected;
+      review = { ...review, callId: rows[index]?.callId, selected: index };
     }
-    const index = selected < 0 ? Math.max(0, Math.min(rows.length - 1, review.selected)) : selected;
-    review = { ...review, callId: rows[index]?.callId, selected: index };
     reviewPage = undefined;
   };
 
@@ -935,19 +953,13 @@ export function createChatStore(
     previous: ToolReviewState,
     next: ToolReviewState,
     calls: readonly DetailRow[],
-  ): ToolReviewState => {
+  ): ToolReviewState | undefined => {
     if (next.screen !== 'list') return next;
-    return {
-      ...next,
-      callId: previous.screen === 'list' ? calls[next.selected]?.callId : previous.callId,
-      selected:
-        previous.screen === 'list'
-          ? next.selected
-          : Math.max(
-              0,
-              calls.findIndex((call) => call.callId === previous.callId),
-            ),
-    };
+    if (previous.screen === 'list') return { ...next, callId: calls[next.selected]?.callId };
+    const callId = previous.callId;
+    if (callId === undefined) return undefined;
+    const selected = revealListCall(calls, callId);
+    return selected < 0 ? undefined : { ...next, callId, selected };
   };
 
   /** Settle the open question with the person's answer (or a skip) and leave a record of it in the transcript. */
