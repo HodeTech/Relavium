@@ -3022,6 +3022,58 @@ workflow:
       await leaveHome(props, drivePromise);
     });
 
+    it.each(['Esc', 'Ctrl+N', 'Ctrl+C'])(
+      '[s] from /workflows with invalid files follows the sample return contract for %s',
+      async (key) => {
+        const directory = join(cwd, '.relavium', 'workflows');
+        mkdirSync(directory, { recursive: true });
+        const invalid = (slug: string) =>
+          writeFileSync(join(directory, slug + '.relavium.yaml'), 'workflow: [');
+        invalid('alpha');
+        invalid('beta');
+        let captured: RootAppProps | undefined;
+        const { deps } = makeDeps((p) => (captured = p));
+        const drivePromise = driveHome(deps);
+        const props = captured;
+        if (!props?.nativePrompt) throw new Error('the Home has no native prompt channel');
+        const prompt = props.nativePrompt;
+        const popups = await openCatalogue(props);
+        const highlighted = () => {
+          const frame = popups.getSnapshot().frame;
+          if (!frame) return;
+          const { state } = currentStep(frame);
+          return visibleRows(state)[state.selected]?.label.trim();
+        };
+        popups.input('', { downArrow: true });
+        expect(highlighted()).toBe('beta');
+        popups.input('s', {});
+        await vi.waitFor(() => expect(prompt.getSnapshot().kind).toBe('chord'), {
+          timeout: WAIT_MS,
+        });
+        const card = prompt.getSnapshot();
+        prompt.shown(card);
+        // A fresh read must follow beta even if its catalogue index has changed.
+        invalid('aardvark');
+        await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
+        if (key === 'Esc') prompt.input('', channelKey({ escape: true }));
+        else prompt.input(key === 'Ctrl+C' ? 'c' : 'n', channelKey({ ctrl: true }));
+        await vi.waitFor(
+          () => expect(props.controller.getSnapshot().nativeActionBusy).toBe(false),
+          { timeout: WAIT_MS },
+        );
+        if (key === 'Ctrl+C') expect(popups.getSnapshot().open).toBe(false);
+        else {
+          await vi.waitFor(() => expect(catalogueRows(popups)).toHaveLength(3), {
+            timeout: WAIT_MS,
+          });
+          expect(highlighted()).toBe('beta');
+          popups.input('', { escape: true });
+        }
+        expect(card.popup?.origin).toBe('workflows');
+        await leaveHome(props, drivePromise);
+      },
+    );
+
     it('[r] on the catalogue opens the `/run` popup at that workflow, skipping the picker: its first card is the confirmation, and Ctrl+C leaves the whole stack with nothing started', async () => {
       project();
       let captured: RootAppProps | undefined;

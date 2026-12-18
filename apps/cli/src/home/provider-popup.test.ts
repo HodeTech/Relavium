@@ -69,8 +69,10 @@ import {
   KeychainUnavailableError,
   type KeychainStore,
 } from '../secrets/keychain.js';
+import { ADD_LOCAL_PROVIDER } from './portable-provider-setup.js';
 import { captureIo } from '../test-support.js';
 import {
+  type ProviderSetupDeps,
   consentMessage,
   createProviderSetupCoordinator,
   sampleProviderSetup,
@@ -136,6 +138,7 @@ function rig(
   options: {
     readonly env?: Record<string, string>;
     readonly sample?: boolean;
+    readonly portable?: ProviderSetupDeps['portable'];
     readonly config?: 'none' | 'hand-made' | 'symlink';
     readonly validate?: (
       id: string,
@@ -207,6 +210,7 @@ function rig(
   };
   const coordinator = createProviderSetupCoordinator({
     flow: channel.flow,
+    ...(options.portable ? { portable: options.portable } : {}),
     ...(options.sample
       ? {
           sample: {
@@ -340,6 +344,84 @@ function frameRows(snapshot: NativePromptSnapshot): readonly string[] {
 }
 
 describe('first-run safety and recovery', () => {
+  it.each([
+    'legacy',
+    'reported',
+    'before paint',
+    'dropped by host',
+    'resized',
+    'lost visibility',
+  ] as const)('never persists a skip from Esc held out of the sample (%s)', async (kind) => {
+    const r = rig({ sample: true });
+    const running = r.coordinator.run('automatic');
+    try {
+      await r.choose(':sample');
+      await r.until((s) => s.kind === 'chord');
+      r.esc();
+      await r.until((s) => s.kind === 'select' && s.options.some((o) => o.value === ':sample'));
+      if (kind !== 'before paint') r.show();
+      r.advance(kind === 'reported' || kind === 'before paint' ? APPROVAL_LOCKOUT_MS + 1 : 40);
+      if (kind === 'resized' || kind === 'lost visibility') {
+        r.advance(APPROVAL_LOCKOUT_MS);
+        if (kind === 'resized') r.channel.ui.resized();
+        else r.channel.ui.bindVisibility(() => false);
+      }
+      if (kind === 'dropped by host') {
+        r.advance(APPROVAL_LOCKOUT_MS - 50);
+        r.channel.ui.unseenInput('', ESC);
+        r.advance(80);
+      }
+      r.key(kind === 'reported' ? { ...ESC, eventType: 'repeat' } : ESC);
+      await r.flush();
+      expect(existsSync(r.path)).toBe(false);
+      if (kind === 'lost visibility') r.channel.ui.bindVisibility(undefined);
+      const locked = r.channel.ui.lock.read();
+      expect(locked).toBe(true);
+      expect(nativePopupLegend(r.snapshot(), false, locked).items).toContainEqual(
+        expect.objectContaining({ keys: 'Esc', wait: true }),
+      );
+      expect(r.snapshot().kind).toBe('select');
+      r.show();
+      r.advance(APPROVAL_LOCKOUT_MS + 1);
+      r.key(ESC);
+      expect((await running).notice).toBe(setupSkippedNotice('home'));
+      expect(readFileSync(r.path, 'utf8')).toContain('first_run_setup_skipped = true');
+    } finally {
+      r.channel.flow.cancel();
+      await running;
+      r.close();
+    }
+  });
+  it('keeps the local draft outcome and the skip consequence together on return', async () => {
+    const r = rig({
+      sample: true,
+      portable: {
+        list: () => [],
+        open: (choice, ui) => {
+          expect(choice).toBe(ADD_LOCAL_PROVIDER);
+          ui.flow.note(
+            'Local setup saved as a draft. Select it under Needs attention to continue.',
+          );
+          return Promise.resolve(undefined);
+        },
+        openCatalogUpdate: () => Promise.resolve(undefined),
+      },
+    });
+    const running = r.coordinator.run('automatic');
+    try {
+      await r.choose(ADD_LOCAL_PROVIDER);
+      await r.until((s) => s.kind === 'select');
+      const rows = frameRows(r.snapshot()).join(' ').replace(/ +/gu, ' ');
+      expect(rows).toContain('Local setup saved as a draft');
+      expect(rows).toContain('Needs attention');
+      expect(rows).toContain('Setup may reopen');
+      expect(rows).toContain('skip setup');
+    } finally {
+      r.channel.flow.cancel();
+      await running;
+      r.close();
+    }
+  });
   it('fits the sample and launch review at the terminal floor before an environment review', async () => {
     const r = rig({ sample: true, env: { OPENAI_API_KEY: 'synthetic-environment-source' } });
     const running = r.coordinator.run('automatic');
@@ -1654,7 +1736,10 @@ describe('MVP-11 unit 6, round 1 second pass (W7): the first run’s ways out, i
       r.esc();
       await r.until((s) => s.kind === 'password');
       expect(legendOf(r.snapshot())).toBe('Enter check · Esc skip setup · [Ctrl+C] close');
-      r.esc();
+      // A second, independently reported press can skip immediately.
+      r.show();
+      r.advance(1);
+      r.key({ ...ESC, eventType: 'press' });
       expect((await running).notice).toBe(setupSkippedNotice('home'));
       expect(readFileSync(r.path, 'utf8')).toContain('first_run_setup_skipped = true');
       r.close();

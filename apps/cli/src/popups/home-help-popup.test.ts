@@ -22,6 +22,8 @@ describe('the page', () => {
     const words = commands.join(' ').replaceAll(/\s+/gu, ' ');
     expect(words).toContain('/doctor --deep');
     expect(words).toContain('/settings [section]');
+    expect(words).toContain('/mode Choose the mode new chats start in.');
+    expect(words).not.toContain('/mode [mode]');
     expect(words).toContain('[h] Runs');
     expect(words).toContain('no conversation to clear');
     expect(lines).toContain('Forced exit loses unsent work.');

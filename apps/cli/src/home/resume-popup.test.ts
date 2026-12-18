@@ -564,6 +564,91 @@ describe('bounded resume navigation and stale selection', () => {
     expect(await result).toBe('s1');
     r.channel.ui.dispose();
   });
+  function seedRows(
+    store: ReturnType<typeof createSessionStore>,
+    cwd: string,
+    id: (n: number) => string,
+    count: number,
+  ) {
+    const iso = new Date(NOW - 1000).toISOString();
+    for (let n = 1; n <= count; n++)
+      store.createSession({
+        id: id(n),
+        agentSlug: 'reviewer',
+        title: 'x%_ review',
+        context: { workingDir: cwd, fsScopeTier: 'sandboxed' },
+        status: 'ended',
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCostMicrocents: 0,
+        totalConservativeMicrocents: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      });
+  }
+
+  describe.each(['standalone', 'home', 'chat'] as const)('%s page boundaries', (origin) => {
+    it.each([0, 1, 6, 7, 12, 13, 1_001])(
+      'uses one bounded page read per six rows to the last of %i and back',
+      async (count) => {
+        const client = createClient(':memory:');
+        const r = rig();
+        try {
+          runMigrations(client.db);
+          const store = createSessionStore(client.db);
+          const id = (n: number) => 'equal-' + String(count + 1 - n).padStart(4, '0');
+          seedRows(store, r.picker.cwd, id, count);
+          const statements = vi.spyOn(client.sqlite, 'prepare');
+          const read = vi.spyOn(store, 'listSessionPage');
+          const load = vi.spyOn(store, 'loadSession');
+          const flow =
+            origin === 'standalone' ? r.channel.flow : resumePopup(r.channel.flow, origin);
+          const result = runSessionPicker({ ...r.picker, store, flow });
+          const check = async (n: number) => {
+            await until(r, loaded);
+            const frame = r.snapshot();
+            const offset = 6 * Math.floor((n - 1) / 6);
+            expect(frame.options).toHaveLength(Math.min(6, count - offset));
+            expect(frame.options[frame.selected]?.value).toBe(count === 0 ? undefined : id(n));
+            expect(frame.picker?.hasNext).toBe(offset + 6 < count);
+            expect(frame.picker?.hasPrevious).toBe(offset > 0);
+            r.show();
+            r.advance(POPUP_SELECT_SETTLE_MS + 1);
+          };
+          await check(1);
+          for (let n = 2; n <= count; n++) {
+            r.key(DOWN);
+            await check(n);
+          }
+          r.key(DOWN);
+          await check(Math.max(1, count));
+          const pages = Math.max(1, Math.ceil(count / 6));
+          expect(read).toHaveBeenCalledTimes(pages);
+          for (let n = count - 1; n >= 1; n--) {
+            r.key(up);
+            await check(n);
+          }
+          r.key(up);
+          await check(1);
+          expect(read).toHaveBeenCalledTimes(2 * pages - 1);
+          expect(statements).toHaveBeenCalledTimes(2 * pages - 1);
+          // Navigation reads summaries only. Even on the last page no
+          // earlier chat body, snapshot or other full row is needed.
+          for (const query of new Set(statements.mock.calls.map(([sql]) => sql))) {
+            expect(query).toMatch(/limit /iu);
+            expect(query).not.toMatch(/offset |agent_snapshot|session_messages|select \*/iu);
+          }
+          expect(read.mock.calls.every(([options]) => options?.limit === 6)).toBe(true);
+          expect(load).not.toHaveBeenCalled();
+          r.key(ESC);
+          expect(await result).toBeUndefined();
+        } finally {
+          r.channel.ui.dispose();
+          client.sqlite.close();
+        }
+      },
+    );
+  });
   it.each(['standalone', 'home', 'chat'] as const)(
     'navigates 13 equally recent sessions and rechecks before restore in %s',
     async (origin) => {
@@ -575,21 +660,7 @@ describe('bounded resume navigation and stale selection', () => {
         const store = createSessionStore(client.db);
         const flow = origin === 'standalone' ? r.channel.flow : resumePopup(r.channel.flow, origin);
         const id = (n: number) => 'saved-' + String(14 - n).padStart(2, '0');
-        const iso = new Date(NOW - 1000).toISOString();
-        for (let n = 1; n <= 13; n++)
-          store.createSession({
-            id: id(n),
-            agentSlug: 'reviewer',
-            title: 'x%_ review',
-            context: { workingDir: r.picker.cwd, fsScopeTier: 'sandboxed' },
-            status: 'ended',
-            totalInputTokens: 0,
-            totalOutputTokens: 0,
-            totalCostMicrocents: 0,
-            totalConservativeMicrocents: 0,
-            createdAt: iso,
-            updatedAt: iso,
-          });
+        seedRows(store, r.picker.cwd, id, 13);
         const load = vi.spyOn(store, 'loadSession');
         const read = vi.spyOn(store, 'listSessionPage');
         const open = () => runSessionPicker({ ...r.picker, store, flow, memory });

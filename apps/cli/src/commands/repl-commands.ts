@@ -589,9 +589,6 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     name: 'mode',
     label: 'Mode',
     effect: 'read',
-    // A single positional mode name; the dispatch validates it against these values, so `run` only ever sees a
-    // valid mode or an empty arg (the palette's bare `/mode` — which shows the current mode + the options).
-    positional: { name: 'mode', values: [...CHAT_MODES] },
     run: (ctx, args) => ctx.setMode(args[0] ?? ''),
     placements: {
       // The Home has no conversation for Shift+Tab to change: its form sets the startup default.
@@ -604,6 +601,8 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       ...inChats({
         group: 'model',
         rank: 20,
+        // Home opens the startup picker. Only the live chats accept a mode argument.
+        positional: { name: 'mode', values: [...CHAT_MODES] },
         description: `Choose a mode. ${keyToken('Shift+Tab')} changes this chat only.`,
         surface: 'popup',
       }),

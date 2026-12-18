@@ -2991,6 +2991,55 @@ describe('the lines the controller writes into a chat itself follow `plainGlyphs
     },
   );
 
+  it('names both routes after a switch between namesake models', async () => {
+    const provider = 'private-lab';
+    const model = 'same';
+    const chat = (route: string, digit: string) => ({
+      ...makeSession({
+        onSetEffort: vi.fn(),
+        store: createChatStore(false, { model, transcript: [] }, INLINE_TRANSCRIPT_BOUND),
+      }).session,
+      provider,
+      modelDeployment: { provider, model, route, routeKey: digit.repeat(64) },
+    });
+    const next = chat('west', 'b');
+    const { port } = makeModelsPort({ entries: [pickerEntry({ modelId: model, provider })] });
+    let opened: SettingsPort | undefined;
+    const c = createHomeController({
+      startChat: () =>
+        Promise.resolve({
+          ...chat('east', 'a'),
+          settings: { surface: 'home-chat', announce: vi.fn() },
+        }),
+      reseatChat: () => Promise.resolve(next),
+      models: port,
+      openSettings: ({ chat }) => {
+        opened = chat;
+      },
+      homeStore,
+      onExit: vi.fn(),
+      onError: vi.fn(),
+    });
+    try {
+      type(c, 'hello');
+      c.handleKey('', ENTER);
+      await flush();
+      type(c, '/models');
+      c.handleKey('', ENTER);
+      opened?.models?.switchModel?.({ modelId: model, provider, deployment: next.modelDeployment });
+      await flush();
+      const text = next.store
+        .getSnapshot()
+        .state.transcript.map((entry) => entry.text)
+        .join(' ');
+      expect(text).toContain('private-lab / east / same');
+      expect(text).toContain('private-lab / west / same');
+      expect(text).not.toContain(next.modelDeployment.routeKey);
+    } finally {
+      await c.teardownActive();
+    }
+  });
+
   it('the model-switch notice of a reseat names the model switch as its own lead, so the transcript keeps the host’s `⇄` and blanks any other (ADR-0145 §6)', async () => {
     const sessionA = makeSession({ sessionId: 'sess-A', onSetEffort: vi.fn() });
     sessionA.session.store.appendUser('what is 2+2');

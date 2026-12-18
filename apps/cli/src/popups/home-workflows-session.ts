@@ -34,6 +34,7 @@ import type {
   HomePopupOpenRequest,
   HomeWorkflowRun,
   HomeWorkflowsPort,
+  WorkflowsAt,
   WorkflowsStep,
 } from './home-port.js';
 import {
@@ -131,6 +132,27 @@ function sameRow(
     previous?.slugOf(row.entryIndex) === next.slugOf(found.entryIndex) &&
     previous?.pathOf(row.entryIndex) === next.pathOf(found.entryIndex);
   return same ? found : undefined;
+}
+
+/** Remember the selected file or pin, without retaining the catalogue or relying on its order. */
+function sampleReturn(read: DefinedRead, row: DefinedRow | undefined): WorkflowsAt | undefined {
+  if (row?.entryIndex === undefined)
+    return row?.pinRowid === undefined ? undefined : { step: 'list', pinRowid: row.pinRowid };
+  const slug = read.slugOf(row.entryIndex);
+  const path = read.pathOf(row.entryIndex);
+  return slug === undefined || path === undefined ? undefined : { step: 'list', slug, path };
+}
+
+function returnRow(read: DefinedRead, at: WorkflowsAt | undefined): DefinedRow | undefined {
+  if (!at) return;
+  return read.model.rows.find((row) => {
+    if ('pinRowid' in at) return row.pinRowid === at.pinRowid;
+    return (
+      row.entryIndex !== undefined &&
+      read.slugOf(row.entryIndex) === at.slug &&
+      (at.path === undefined || read.pathOf(row.entryIndex) === at.path)
+    );
+  });
 }
 
 /** What a pin the store did not refuse says on the channel: its own sentence, or the short form that fits 54 columns. */
@@ -334,8 +356,9 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
         read?.model.hasRunnable === false &&
         workflows.sample !== undefined
       ) {
+        const at = sampleReturn(read, target);
         context.close();
-        workflows.sample();
+        workflows.sample(at);
       } else if (key === 'r') startFlow(context, 'run', target, row?.id);
       else if (key === 'h' && onList) leaveForRuns(context);
       else if (key === 'x' && !onList) startFlow(context, 'export', target, row?.id);
@@ -368,13 +391,7 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
       }
       if (!live()) return;
       // Reopened on a workflow (a flow handed it back): the highlight is on it, and its detail is open when the flow was started from the detail.
-      const at = request.at?.slug;
-      const back =
-        at === undefined
-          ? undefined
-          : read.model.rows.find(
-              (row) => row.entryIndex !== undefined && read?.slugOf(row.entryIndex) === at,
-            );
+      const back = returnRow(read, request.at);
       land(context, read, back === undefined ? undefined : workflowRowId(back));
       if (back !== undefined && request.at?.step === 'detail')
         openDetail(context, back, request.at.row);

@@ -1515,3 +1515,81 @@ a command before the selected row appeared.
 The full rerun passed all 28 workspace checks and all seven builds.
 The CLI recorded 36,520 passes and 84 skips. All 164 replacement sites
 still matched once. The 11 permanent CLI suites retained 567 cases.
+
+### Second independent review of Step 5
+
+Three fresh reviewers assessed `98d69f4c1..88be49f88`, including the
+first corrections. They requested changes for one high, seven medium
+and one low finding. No blocker was reported.
+
+1. **Returning from a sample.** On both terminal displays, a second
+   legacy Esc 300 ms after leaving the sample recorded a skip without
+   a separate decision. Reproduced with the built CLI on `88be49f88`
+   in two fresh homes. Guard the setup skip across steps, including
+   the unframed sample, renew the hold on dropped input, require the
+   current visible frame and distinguish reported presses from repeats.
+   Show the wait beside the key. Two further tests reproduced the same
+   write after resize and lost visibility. Neither can publish from
+   the earlier frame.
+2. **Setup outcomes and Help.** A pending local draft receipt was
+   overwritten on return to the list. Keep the skip consequence in the
+   list and leave a fresh result in its note. The workspace run caught
+   two missing first-run headings. A fallback supplies the heading
+   after a consumed note or an explicit clear. The 30 keyless journey
+   cases passed on rerun. Only the live chat placements now declare
+   a positional mode. Home Help had suggested an argument Home refuses.
+3. **Workflows.** A cancelled sample reopened a list it should have
+   closed. Esc and Ctrl+N also returned to the first file or pin after
+   a reorder. Resolve the caller by slug and path or by pin row ID.
+   Name the workflow list as the origin. Ctrl+C closes both. The four
+   regressions failed before the change. The corrected journeys and
+   surrounding checks passed 293 tests in five suites.
+4. **Access.** Returning from a replaced manager left Search at
+   **Checking**. Refresh through the restored overview's own current
+   context. Use the verified project location to display its basename.
+   Keep quoted review text for review. An overlapping partial check
+   missed a conflicting generation published after the check began.
+   At listing, compare with the current strictly older generation under
+   the operator claim. A live connection's notification still refers to
+   its own starting generation. Test no starting record, an existing
+   record and equal or newer observations. Eight failing controls passed
+   after the changes. The seven focused suites passed 258 cases.
+5. **Model switches and spending.** On two connections sharing a model
+   ID, the completion notice now names the provider and route at each
+   end. Local refusal at a route's quote or reservation could surface
+   as a generic validation failure. Use the actual spending owner or
+   scoped charge evidence for a fixed diagnostic. Preserve error
+   classification, privacy and retry policy. A matching provider error
+   code or text alone cannot assert a local hold. Cover both hosts,
+   fallback and unconfirmed charges. Corrected suites passed 549 CLI
+   and 315 core tests. The added case in `commands/chat.test.ts` moves
+   its two export control assertions to 229 cases and the permanent
+   usage set to 645 with the same 71 native children.
+
+**Q14.** Through Home, hosted Resume and standalone Resume on the native
+channel, walk every row in both directions at 0, 1, 6, 7, 12, 13 and
+1,001 equal timestamps. Check ID, preceding and following page flags,
+the limit and the prepared statements. The large case used 167 reads
+to reach the end and 166 to return. No session loads, offsets, message
+reads or snapshot reads. Each page holds up to six choices. The query
+requests one lookahead row. Test the actual operator-selected row again
+before restoring it. The tests use SQLite and a controlled display clock.
+
+Repeated the 1 → 13 → 6 walk on a built CLI in tmux, no colour,
+80×24, 1,001 equal timestamps in a fresh operator home. Checked every
+highlight and **More below** in Home and `chat resume` in both displays.
+Home returned to its landing page. Standalone closed on Esc with exit 0.
+The first harness tried to capture a frame after the standalone process
+had exited. Repeated with a recorded exit status instead. The four test
+projects stayed empty.
+
+Replayed the sample's Esc transition on the corrected build in both
+displays. The wait remained visible after the second Esc. There was
+still no operator config. A later fresh Esc saved the skip and returned
+to Home. No live services or personal homes participated.
+
+The corrected workspace passed 28 verification tasks and seven builds.
+The CLI recorded 36,566 passes and 84 skips. Test isolation, tools lint
+and tools type checking passed. All 18 provenance and workload checks
+passed, including collection from a clean source copy. Checked 141 secret
+and 23 usage control locations and the relative documentation links.

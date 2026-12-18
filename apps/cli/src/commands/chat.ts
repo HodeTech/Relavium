@@ -5962,7 +5962,7 @@ async function buildReseatWiring(
       : resumed.missingKeyProvider === undefined
         ? undefined
         : missingKeyGuard(deps.providers, resumed.missingKeyProvider);
-  const fromModel = loaded.session.agentSnapshot.model;
+  const previousAgent = loaded.session.agentSnapshot;
   const modelSwitchIntro = (): string => {
     const snapshot = seeded.store.getSnapshot();
     const notice =
@@ -5973,7 +5973,22 @@ async function buildReseatWiring(
             ? 'Tool refresh failed. Conversation reopened with attachments paused. Check /mcp.'
             : TOOL_REFRESH_NOTICE
           : withGlyphForm(deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color, () =>
-              modelSwitchNotice(fromModel, resumed.agent.model, target.reapplyConnection, snapshot),
+              modelSwitchNotice(
+                previousAgent.model,
+                resumed.agent.model,
+                target.reapplyConnection,
+                snapshot,
+                {
+                  from: {
+                    provider: previousAgent.provider,
+                    route: loaded.session.context.modelDeployment?.route,
+                  },
+                  to: {
+                    provider: resumed.agent.provider,
+                    route: resumed.context.modelDeployment?.route,
+                  },
+                },
+              ),
             );
     return snapshot.state.viewBoundary === undefined
       ? notice

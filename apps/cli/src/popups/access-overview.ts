@@ -21,6 +21,9 @@ type Category =
   | 'refresh'
   | 'reload'
   | 'context';
+type OverviewResult =
+  | Extract<PopupOpenResult, { opened: false }>
+  | (Extract<PopupOpenResult, { opened: true }> & { readonly reload: () => void });
 const unreadable = 'Cannot verify';
 function read<T>(fn: () => T) {
   try {
@@ -43,7 +46,7 @@ export function openAccessOverview(
   initial: SettingsOpenRequest,
   commands: (parent: PopupContext, back: () => void) => void,
   initialRow?: Category,
-): PopupOpenResult {
+): OverviewResult {
   const request = permissionsCommand(initial);
   const { host, port, origin } = request;
   const { operator, permissions } = port;
@@ -196,10 +199,15 @@ export function openAccessOverview(
     );
   };
   const select = (context: PopupContext, id?: string) => {
-    const back = () => reload(context);
+    // A masked field or full manager replaces the root. Its returning child
+    // must refresh the new overview, including its own read generation.
+    let resume = () => reload(context);
+    const back = () => resume();
     const restore = (category: Category) => {
       const result = openAccessOverview(request, commands, category);
-      return result.opened ? result.context : undefined;
+      if (!result.opened) return undefined;
+      resume = result.reload;
+      return result.context;
     };
     switch (id) {
       case 'commands':
@@ -262,9 +270,7 @@ export function openAccessOverview(
               const restored = restore('mcp');
               if (restored) launch(restored, current);
             },
-            (current) => {
-              if (current === context) back();
-            },
+            back,
           );
         };
         launch(context);
@@ -351,6 +357,11 @@ export function openAccessOverview(
       },
     },
   );
-  if (result.opened) reload(result.context);
-  return result;
+  if (!result.opened) return result;
+  const resume = () => {
+    if (!result.context.signal.aborted && host.getSnapshot().frame?.runId === result.runId)
+      reload(result.context);
+  };
+  resume();
+  return { ...result, reload: resume };
 }

@@ -3046,6 +3046,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                     model,
                     target.reapplyConnection,
                     snapshot,
+                    {
+                      from: { provider: old.provider, route: old.modelDeployment?.route },
+                      to: { provider: next.provider, route: next.modelDeployment?.route },
+                    },
                   ),
                 );
           next.store.notice(
@@ -3544,8 +3548,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         }),
   });
 
-  /** Open the popup `kind` over the Home through the host's one adapter; a Home that wired none says so, in the notice a word with no port uses. */
-  const openSample = (): void => {
+  /** The sample returns to the invoking workflow or pin on Back. Ctrl+C closes both popups. */
+  const openSample = (at?: WorkflowsAt): void => {
     const sample = deps.providerSetup?.sample;
     if (!sample) return;
     let destination: 'home' | 'back' | 'connect' = 'home';
@@ -3556,12 +3560,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       'Sample workflow',
       {},
       () => {
-        if (destination === 'back') openManagePopup('workflows');
+        if (destination === 'back') openManagePopup('workflows', at);
         else if (destination === 'connect') openProviderSetup();
       },
     );
   };
 
+  /** Open the popup `kind` over the Home through the host's one adapter; a Home that wired none says so, in the notice a word with no port uses. */
   const openManagePopup = (kind: HomePopupKind, at?: WorkflowsAt): void => {
     const open = deps.openHomePopup;
     if (open === undefined) {

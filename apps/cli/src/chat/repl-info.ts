@@ -568,9 +568,23 @@ export function modelSwitchNotice(
   newModel: string,
   reapplyConnection = false,
   effective?: Pick<ChatStoreSnapshot, 'mode' | 'reasoningEffort' | 'effortTiers'>,
+  connections?: {
+    readonly from: { readonly provider: string | undefined; readonly route: string | undefined };
+    readonly to: { readonly provider: string | undefined; readonly route: string | undefined };
+  },
 ): string {
-  const from = blankMarkerGlyphs(sanitizeInline(oldModel));
-  const to = blankMarkerGlyphs(sanitizeInline(newModel));
+  // Two routes can serve the same upstream model. Only the public display
+  // names belong in the transcript, never binding keys or endpoint details.
+  const label = (model: string, side: 'from' | 'to') => {
+    const connection = connections?.[side];
+    const identity =
+      oldModel === newModel && connection?.provider
+        ? [connection.provider, connection.route ?? 'default', model]
+        : [model];
+    return identity.map((part) => blankMarkerGlyphs(sanitizeUntrustedInline(part))).join(' / ');
+  };
+  const from = label(oldModel, 'from');
+  const to = label(newModel, 'to');
   const plain = plainFormInForce();
   const separator = plain ? ' | ' : ' · ';
   const change = reapplyConnection

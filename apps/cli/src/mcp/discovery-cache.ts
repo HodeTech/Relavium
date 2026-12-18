@@ -544,9 +544,10 @@ export function retireMcpDisplay(home: string, entry: LocalMcpRegistration): boo
 
 const retired = new Set<string>();
 
-// Capture before the listing starts. An event or a contradictory first listing can
-// only invalidate the exact generation present at the beginning of this connection.
-export function mcpDiscoveryInvalidation(home: string, key: string, startedAt?: number) {
+// Live connections pin their event handler to the generation that existed
+// before connecting. Explicit checks have a start time and reconcile the
+// winner at listing time, even if the cache was initially empty.
+function discoverySnapshot(home: string, key: string, startedAt?: number) {
   let directory;
   try {
     directory = cacheFolder(home, false);
@@ -559,33 +560,37 @@ export function mcpDiscoveryInvalidation(home: string, key: string, startedAt?: 
   if (!directory || !stamp) return undefined;
   const previous = stamp.record;
   if (startedAt !== undefined && previous.startedAt >= startedAt) return undefined;
-  const invalidate = () => {
+  const retire = () => {
     retired.add(stamp.generation);
     if (retired.size > MAX_DIRECTORY_ENTRIES) retired.delete(retired.values().next().value ?? '');
+  };
+  const remove = (verify: () => void) => {
+    verify();
+    if (readStamped(directory, key)?.generation !== stamp.generation) return;
+    if (!removeVerified(directory, key)) return;
+    syncStateDirectory(directory);
+    const root = cacheRoot(home, false);
+    if (root)
+      writeDisplay(
+        root,
+        readDisplay(root).filter((item) => item.connection !== key),
+        verify,
+      );
+  };
+  const invalidate = () => {
+    retire();
     try {
-      withMcpOperatorClaim(home, (verify) => {
-        verify();
-        if (readStamped(directory, key)?.generation !== stamp.generation) return;
-        if (!removeVerified(directory, key)) return;
-        syncStateDirectory(directory);
-        const root = cacheRoot(home, false);
-        if (root)
-          writeDisplay(
-            root,
-            readDisplay(root).filter((item) => item.connection !== key),
-            verify,
-          );
-      });
+      withMcpOperatorClaim(home, remove);
     } catch {
       // A failed cache cleanup cannot restore runtime authority.
     }
   };
-  return (server: string, live: McpDiscovery, unsupported = false) => {
+  const contradicts = (server: string, live: McpDiscovery, unsupported: boolean) => {
     const projected = displayRows(server, live);
     const expected = projected?.map((row) => row.digest);
     const root = cacheRoot(home, false);
     const display = root && verifiedDisplay(root, directory, key, server);
-    if (
+    return (
       expected === undefined ||
       (display &&
         canonicalJson(display.record) === canonicalJson(previous) &&
@@ -594,9 +599,48 @@ export function mcpDiscoveryInvalidation(home: string, key: string, startedAt?: 
       previous.protocolVersion !== live.identity.protocolVersion ||
       previous.peer !== mcpDigest([live.identity.peerVersion]) ||
       canonicalJson(previous.tools) !== canonicalJson(expected)
-    )
-      invalidate();
-    return invalidate;
+    );
+  };
+  return { invalidate, contradicts, remove, retire };
+}
+
+type DiscoveryObserver<T> = (server: string, live: McpDiscovery, unsupported?: boolean) => T;
+
+export function mcpDiscoveryInvalidation(
+  home: string,
+  key: string,
+): DiscoveryObserver<() => void> | undefined;
+export function mcpDiscoveryInvalidation(
+  home: string,
+  key: string,
+  startedAt: number,
+): DiscoveryObserver<void>;
+export function mcpDiscoveryInvalidation(home: string, key: string, startedAt?: number) {
+  if (startedAt === undefined) {
+    const initial = discoverySnapshot(home, key);
+    if (!initial) return undefined;
+    return (server: string, live: McpDiscovery, unsupported = false) => {
+      if (initial.contradicts(server, live, unsupported)) initial.invalidate();
+      return initial.invalidate;
+    };
+  }
+  return (server: string, live: McpDiscovery, unsupported = false) => {
+    const current = () => discoverySnapshot(home, key, startedAt);
+    const observed = current();
+    if (!observed) return;
+    try {
+      withMcpOperatorClaim(home, (verify) => {
+        verify();
+        const winner = current();
+        if (!winner?.contradicts(server, live, unsupported)) return;
+        winner.retire();
+        winner.remove(verify);
+      });
+    } catch {
+      // If publication is busy, retire only the contradicted local
+      // generation. Never retry an uncertain removal.
+      if (observed.contradicts(server, live, unsupported)) observed.retire();
+    }
   };
 }
 

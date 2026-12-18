@@ -764,14 +764,14 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           hint: 'Custom address, import or catalog update',
         },
       ];
-      if (firstRun)
-        flow.note(
-          offer === undefined
-            ? FIRST_RUN_SENTENCE
-            : `${keyToken('Esc')} skips setup. Saved only for a new config. Setup may reopen.`,
-          FIRST_RUN_NOTE_TITLE,
-        );
+      // The skip consequence belongs to this list. A preceding step may
+      // already own the channel note (for example a draft was saved).
+      const disclosure =
+        offer === undefined
+          ? FIRST_RUN_SENTENCE
+          : `${keyToken('Esc')} skips setup. Saved only for a new config. Setup may reopen.`;
       return prompts.select({
+        ...(firstRun ? { fallbackNote: FIRST_RUN_NOTE_TITLE, details: [disclosure] } : {}),
         message:
           offer !== undefined && sample.length
             ? 'Try a workflow or connect a provider'
@@ -1337,11 +1337,14 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     deps.assertAdmitting();
     const signal = deps.flow.begin();
     try {
-      return await sampleFlow(
+      const choice = await sampleFlow(
         { ...deps.flow, chord: deps.sample.chord },
         signal,
         deps.sample.plain,
+        'workflows',
       );
+      // Ctrl+C aborts the whole handoff. Esc and Ctrl+N only leave the sample.
+      return signal.aborted ? 'home' : choice;
     } finally {
       await deps.flow.end();
     }

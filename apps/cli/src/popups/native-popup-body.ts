@@ -740,10 +740,20 @@ function legendPriority(items: readonly LegendItem[]): readonly number[] | undef
 function withEscapeVerb(
   items: readonly LegendItem[],
   snapshot: NativePromptSnapshot,
+  locked: boolean,
 ): readonly LegendItem[] {
   const verb = snapshot.popup?.escapeVerb;
   if (verb === undefined || verb === '') return items;
-  return items.map((item) => ('keys' in item && item.keys === 'Esc' ? { ...item, verb } : item));
+  // A guarded option already uses the channel lock for its own Enter.
+  // On the provider list the lock belongs to a held Esc instead.
+  const waiting =
+    locked &&
+    snapshot.popup?.origin === 'first-run' &&
+    snapshot.kind !== 'chord' &&
+    !snapshot.options.some((option) => option.guarded);
+  return items.map((item) =>
+    'keys' in item && item.keys === 'Esc' ? { ...item, verb, ...waitMark(waiting) } : item,
+  );
 }
 
 /**
@@ -776,7 +786,7 @@ export function nativePopupLegend(
     return { items: [], exit: exitKey.close(['Enter', 'Esc'], 'close') };
   const parts = nativeLegendParts(snapshot, windowed, 'popup', locked);
   const { exit } = parts;
-  const items = withEscapeVerb(parts.items, snapshot);
+  const items = withEscapeVerb(parts.items, snapshot, locked);
   const label = snapshot.popup?.exitLabel ?? '';
   const named = exit.class === 'close' && label !== '' ? exitKey.close(exit.keys, label) : exit;
   const priority = legendPriority(items);

@@ -3688,6 +3688,38 @@ describe('chatCommand', () => {
     expect(err()).not.toContain('external effect');
   });
 
+  it('names both providers after a switch between namesake models', async () => {
+    const { d } = deps([], []);
+    const first = scriptedProvider([textTurn('hello')]);
+    const second = scriptedProvider([], 'openai');
+    const intros: (string | undefined)[] = [];
+    await chatCommand(
+      { agent: undefined },
+      {
+        ...d,
+        ...INERT_HOIST,
+        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+        providers: {
+          keyFor: () => 'test-key',
+          resolveProvider: (id) =>
+            id === 'anthropic' ? first : id === 'openai' ? second : undefined,
+        },
+        drive: async (ctx) => {
+          intros.push(ctx.intro);
+          ctx.startSession();
+          void ctx.onActivated?.(() => !ctx.shouldStop());
+          if (intros.length === 1) {
+            await ctx.processLine('first');
+            ctx.onReseat?.({ modelId: DEFAULT_CHAT_MODEL, provider: 'openai' });
+          } else await ctx.processLine('/exit');
+          return { kind: ctx.stopReason() };
+        },
+      },
+    );
+    expect(intros[1]).toContain('anthropic / default / ' + DEFAULT_CHAT_MODEL);
+    expect(intros[1]).toContain('openai / default / ' + DEFAULT_CHAT_MODEL);
+  });
+
   it('/models reseat: rebinds the model on the SAME session, carrying the transcript + per-turn attribution (ADR-0059)', async () => {
     const { d, store } = deps([], [textTurn('sonnet reply'), textTurn('opus reply')]);
     // Seed both models into the catalog so attribution resolves the model string → the FK-target UUID.

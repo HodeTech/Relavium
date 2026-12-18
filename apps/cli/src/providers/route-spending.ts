@@ -203,16 +203,6 @@ export function createGovernedRouteAdapter(
     (grant !== undefined || connection.credentialSource === 'none') &&
     readPrice(clock()) === undefined;
   if (unpriced && grant === undefined) return undefined;
-  const refuse = (message?: string, code?: 'route_request_limit'): never => {
-    throw new LlmProviderError(
-      makeLlmError({
-        provider,
-        kind: 'bad_request',
-        ...(message === undefined ? { code: 'route_admission_limit' } : code ? { code } : {}),
-        message: message ?? 'Review the price and token limits for this exact provider route.',
-      }),
-    );
-  };
   const declaredModel = connection.definition.models?.find(
     (entry) => entry.id === model && (entry.route ?? 'default') === route,
   );
@@ -292,6 +282,25 @@ export function createGovernedRouteAdapter(
     PROVIDER_ROUTE_DEADLINE_MS,
   );
   const prepare: Parameters<typeof protectScopedProvider>[1] = (request, plan, preparingOwner) => {
+    // Like a failed reservation, only a local quote can bind this refusal
+    // to the current root chat. A provider error code alone is insufficient.
+    const diagnostic =
+      preparingOwner?.kind === 'session' &&
+      !preparingOwner.reviewer &&
+      preparingOwner.inlineSessionId === undefined
+        ? { cause: preparingOwner }
+        : {};
+    const refuse = (message?: string, code?: 'route_request_limit'): never => {
+      throw new LlmProviderError(
+        makeLlmError({
+          provider,
+          kind: 'bad_request',
+          ...diagnostic,
+          ...(message === undefined ? { code: 'route_admission_limit' } : code ? { code } : {}),
+          message: message ?? 'Review the price and token limits for this exact provider route.',
+        }),
+      );
+    };
     if (!readRegistry(accountCurrent)) return refuse();
     const media = request.messages.some((message) =>
       message.content.some(
@@ -537,6 +546,7 @@ export function createGovernedRouteAdapter(
           provider,
           kind: 'bad_request',
           code: 'route_price_changed',
+          ...diagnostic,
           message:
             preparingOwner?.kind === 'run'
               ? 'Provider pricing changed after this run began. Review the current rate and start a new run.'

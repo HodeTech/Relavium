@@ -224,6 +224,7 @@ export function readGuidedSetup(
     ...(keyed ? { keyed } : {}),
     unavailable: !!(choice && usesPublicSearch(choice) && (!capable || access?.keyedOnly)),
     project,
+    projectLocation: scope.location,
     route,
     previous,
     offReview,
@@ -609,6 +610,8 @@ export interface GuidedSetup {
   readonly readiness?: ReturnType<typeof searchReadiness>['state'];
   readonly activeMode?: import('@relavium/shared').ChatMode;
   readonly project: string;
+  /** Verified path before quoting the exact review copy. */
+  readonly projectLocation: string;
   readonly version: string | undefined;
   readonly route: 'exa-api' | 'exa-mcp' | undefined;
   readonly previous: string;

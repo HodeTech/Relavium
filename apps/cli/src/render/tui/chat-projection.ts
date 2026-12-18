@@ -1,4 +1,11 @@
-import { creditAdvice, providerAdvice, spendingAdvice, turnAdvice } from './chat-recovery.js';
+import {
+  creditAdvice,
+  providerAdvice,
+  routeAdvice,
+  ROUTE_CHARGE_HELD,
+  spendingAdvice,
+  turnAdvice,
+} from './chat-recovery.js';
 import { tokenComponents } from '../receipt-text.js';
 import { launchText } from './launch-summary.js';
 import { toolOutcome } from './tool-fold.js';
@@ -253,7 +260,8 @@ export function stoppedTurnFields(summary: TurnSummary, detail: StopDetails) {
     summary.incomplete !== undefined ||
     hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage) ||
     providerRejectionNotice(summary.errorCode, summary.errorMessage) !== undefined ||
-    scopedRefusalNotice(summary.errorMessage) !== undefined;
+    scopedRefusalNotice(summary.errorMessage) !== undefined ||
+    (summary.errorCode === 'validation' && summary.errorMessage === ROUTE_CHARGE_HELD);
   const metrics = turnMetrics(summary, true, incomplete).filter(Boolean).join(' | ');
   return [
     {
@@ -304,7 +312,10 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
   const refusal = scopedRefusalNotice(summary.errorMessage);
   const unconfirmed =
     refusal !== undefined || hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
-  const incomplete = summary.incomplete !== undefined || unconfirmed || rejection !== undefined;
+  const chargeHeld =
+    summary.errorCode === 'validation' && summary.errorMessage === ROUTE_CHARGE_HELD;
+  const incomplete =
+    chargeHeld || summary.incomplete !== undefined || unconfirmed || rejection !== undefined;
   let reason = '';
   if (summary.errorMessage !== undefined) {
     reason =
@@ -327,6 +338,8 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
     head = rejection;
   } else if (refusal !== undefined) {
     head = refusal;
+  } else if (chargeHeld) {
+    head = ROUTE_CHARGE_HELD;
   } else if (unconfirmed) {
     head =
       summary.errorCode === 'provider_rate_limit'
@@ -475,6 +488,8 @@ export function errorRecoveryHint(
     return 'Review completed calls in /details before continuing. Repeating the request could repeat an action.';
   const check = 'Check the target before continuing. Repeating the request could repeat an action.';
   if (code === 'validation' && message !== undefined) {
+    const route = routeAdvice(message, context?.advice);
+    if (route) return context?.toolsRan ? route + ' ' + check : route;
     const rejection = providerRequestNotice(message);
     if (rejection !== undefined) {
       const action =

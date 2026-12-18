@@ -93,6 +93,29 @@ describe.skipIf(process.platform === 'win32')('Optional MCP display index', () =
     vi.setSystemTime(now + 3601000);
     expect(await read()).toBeUndefined();
   });
+  it.each([false, true])(
+    'reconciles a later partial listing with a concurrently saved check (prior cache %s)',
+    async (prior) => {
+      const time = Date.now() - 100;
+      if (prior) expect(await save(time, { ...live, tools: [] })).toBe(true);
+      const observe = mcpDiscoveryInvalidation(home, key, time + 2);
+      expect(await save(time + 1)).toBe(true);
+      const partial: McpDiscovery = { ...live, tools: [], hasUnadmittedTools: true };
+      observe?.('docs', partial);
+      expect(await save(time + 2, partial)).toBe(false);
+      expect(await read()).toBeUndefined();
+    },
+  );
+  it.each([0, 1])(
+    'keeps a competing winner whose start is at or after the partial listing (delta %i)',
+    async (delta) => {
+      const time = Date.now() - 100;
+      const observe = mcpDiscoveryInvalidation(home, key, time);
+      expect(await save(time + delta)).toBe(true);
+      observe?.('docs', { ...live, tools: [], hasUnadmittedTools: true });
+      expect((await read())?.rows).toHaveLength(4);
+    },
+  );
   it('retires a changed original name even when normalization and schema agree', async () => {
     expect(await save()).toBe(true);
     const observe = mcpDiscoveryInvalidation(home, key);

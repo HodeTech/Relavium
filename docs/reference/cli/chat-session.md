@@ -323,6 +323,12 @@ A missing rate or missing final usage can leave the actual charge
 unknown. See [usage and account outcomes](../shared-core/provider-and-model-resolution.md#usage-and-account-outcomes)
 for the distinction between reported spend and provider charges.
 
+A local spending check can stop a chat at its USD budget or at a
+connection's native credit limit. Check the limit named in the message.
+For price changes and request limits, review the selected connection in
+`/models`. If a charge remains unconfirmed, compare `/cost` with the
+provider account before sending again. Check any earlier tool effects too.
+
 ## The multi-turn loop
 
 Between turns both chat hosts offer [`/settings`](settings.md) for operator preferences and effective limits.

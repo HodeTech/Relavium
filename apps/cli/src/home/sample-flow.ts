@@ -71,10 +71,11 @@ export async function sampleFlow(
   channel: SamplePrompt,
   signal: AbortSignal,
   plain: boolean,
+  origin: 'home' | 'workflows' = 'home',
 ): Promise<SampleExit> {
   const flow = framedFlow(channel, {
     title: 'Sample workflow',
-    origin: 'home',
+    origin,
     stepNames: ['Greeting'],
     progress: 'manual',
   });

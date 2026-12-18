@@ -60,6 +60,22 @@ describe('the catalogue', () => {
     },
   );
 
+  it('returns from the sample to the selected pin even when it has no catalogue entry', async () => {
+    const rig = homeRig();
+    const fakes = fakeWorkflows([], { pinned: ['gone', 'missing'] });
+    const sample = vi.fn<(at?: WorkflowsAt) => void>();
+    rig.open('workflows', { workflows: { ...fakes.port, sample } });
+    await settleWork();
+    rig.settle();
+    const first = rig.highlighted();
+    rig.press('', DOWN);
+    const target = rig.highlighted();
+    expect(target).not.toBe(first);
+    rig.press('s');
+    const reopened = await opened(fakes, sample.mock.calls[0]?.[0]);
+    expect(reopened.rig.highlighted()).toBe(target);
+  });
+
   it('offers sample review on an empty catalog and run on a usable catalog', async () => {
     for (const empty of [false, true]) {
       const fakes = fakeWorkflows(empty ? [] : undefined);

@@ -1697,6 +1697,8 @@ describe.skipIf(process.platform === 'win32')(
           key({ escape: true });
           key({ escape: true });
           expect(rig.rows().all.join(' ')).toContain('Repository commands');
+          await vi.waitFor(() => expect(rig.rows().all.join()).toContain('Search · Unavailable'));
+          expect(rig.rows().highlighted).toBe('mcp');
           expect(closed).not.toHaveBeenCalled();
           key({ escape: true });
           expect(closed).toHaveBeenCalledTimes(surface === 'home' ? 1 : 0);

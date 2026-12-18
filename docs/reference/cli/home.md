@@ -116,7 +116,11 @@ Standalone chat uses a native setup card and points to Home for the sample.
 Select **Try a sample workflow** on first run or in `/providers` with
 no active connection. Home also offers `[s] Try sample` in `/workflows` when no valid workflow is available, including a list containing only invalid definitions, missing pins or pins from another project.
 Review the inputs `who = Ada` and `times = 3`. Only a fresh `Ctrl+Y`
-starts the sample. `Ctrl+N` or `Esc` returns to the calling list.
+starts the sample. `Ctrl+N` or `Esc` returns to the calling list. In
+`/workflows` it returns to the selected file or pin if still present.
+`Ctrl+C` closes both screens. On first run, release `Esc` and wait
+for `(wait)` to disappear before pressing it again to skip setup.
+Holding the key as the list reopens cannot save a skip.
 
 The engine parses the [bundled greeting](../../../site/hello.relavium.yaml)
 and runs its input, transform and output steps in memory with a ten-second

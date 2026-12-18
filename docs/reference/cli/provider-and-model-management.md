@@ -494,6 +494,8 @@ The replacement checks the configured starting mode again. A chat in Plan
 can reopen in Auto when the startup setting and its current acceptance allow
 that. The new recipient can receive partial history, including
 messages, sent files and short tool receipts. Session approvals reset.
+When both connections use the same model ID, the completion notice
+includes the providers and routes so you can see which one is active.
 Web, MCP and specialist eligibility are rechecked. Waiting messages stay
 paused. When changing providers with a choice of scope, the form initially
 selects **New chats**. Choose **This chat** explicitly to switch the live

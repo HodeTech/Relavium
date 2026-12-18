@@ -863,7 +863,8 @@ describe('the keyless journey', () => {
         await settled(() =>
           expect(ui(p).getSnapshot().message).toBe('Try a workflow or connect a provider'),
         );
-        ui(p).input('', { ...key, escape: true });
+        // The first Esc returned from the key field. Skip with a separate press.
+        ui(p).input('', { ...key, escape: true, eventType: 'press' });
         await settled(() => expect(p.controller.getSnapshot().nativeActionBusy).toBe(false));
         expect(readFileSync(j.path, 'utf8')).toBe(baseline);
         expect(j.built, 'the draft was never sent').toEqual([]);

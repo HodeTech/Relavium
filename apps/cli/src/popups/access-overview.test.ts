@@ -13,9 +13,9 @@ import { openSettings, type SettingsSurface } from './settings-port.js';
 import { settingsRig, DOWN, ENTER, ESC } from './settings.test-support.js';
 import { currentStep } from './popup-reducer.js';
 
-function harness() {
+function harness(project = 'Atlas') {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'access-')));
-  const cwd = join(home, 'Atlas');
+  const cwd = join(home, project);
   mkdirSync(cwd);
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
   const egress = offlineWebEgress();
@@ -118,6 +118,12 @@ function harness() {
   };
   return { open, home, cwd, get, egress };
 }
+
+it('shows a project name with spaces and Unicode separately from the exact review path', async () => {
+  const ui = await harness('Atlas 東京').open('home', 'overlay', 'operator', true);
+  await ui.until('Tasks');
+  expect(ui.screen()?.state.content).toMatchObject({ lead: 'Project · Atlas 東京' });
+});
 
 it.each(['home', 'home-chat', 'standalone-chat'] as const)(
   'restores the filtered Settings anchor and direct caller without a preferences edit on %s',

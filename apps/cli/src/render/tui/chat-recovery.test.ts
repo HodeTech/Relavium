@@ -155,3 +155,41 @@ it('warns against repeating actions after tools completed before a limit', () =>
     ),
   ).toContain('Repeating the request could repeat an action.');
 });
+
+it.each([
+  ['The native credit limit blocked this model route.', 'native credit', '/models'],
+  ['The chat USD limit blocked this model route.', 'Project chat budget', '/settings delegation'],
+  ['The model route could not admit this request.', 'token limits', '/models'],
+  ['The request exceeds the approved route limit.', 'Shorten', '/models'],
+  ['The model route price changed.', 'price', '/models'],
+  ['The model route charge remains unconfirmed.', 'Usage unconfirmed', '/cost'],
+])('explains a root chat hold without provider details: %s', (message, fact, command) => {
+  const advice = errorRecoveryHint('validation', message, { ...context, toolsRan: true });
+  expect(advice).toContain(fact);
+  expect(advice).toContain(command);
+  expect(advice).toContain('Repeating the request could repeat an action.');
+  if (command !== '/settings delegation') expect(advice).not.toContain('/settings delegation');
+  expect(errorRecoveryHint('validation', message, { advice: { host: 'plain' } })).not.toMatch(
+    /\/models|\/settings|\/cost/u,
+  );
+});
+
+it('keeps an unconfirmed model charge distinct from a confirmed zero in the transcript', () => {
+  const text = transcriptDocument([
+    {
+      role: 'assistant',
+      text: '',
+      summary: {
+        stopReason: 'error',
+        tokensUsed: { input: 0, output: 0 },
+        errorCode: 'validation',
+        errorMessage: 'The model route charge remains unconfirmed.',
+        advice: context.advice,
+      },
+    },
+  ]);
+  expect(text).toContain('charge remains unconfirmed');
+  expect(text).toContain('token usage unconfirmed');
+  expect(text).toContain('/cost');
+  expect(text).not.toContain('error: validation');
+});

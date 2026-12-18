@@ -299,7 +299,7 @@ export interface NativePromptUi {
    */
   readonly resized: () => void;
   /**
-   * Whether the open prompt's affirmative is LOCKED by its guard's 2 s lockout now: a chord card's `Ctrl+Y`, a guarded option's `Enter` or a legacy Resume `Enter`
+   * Whether the open prompt's affirmative is LOCKED by its guard's 2 s lockout now: a chord card's `Ctrl+Y`, a guarded option's `Enter`, a legacy Resume `Enter` or a setup skip
    * (the maintainer's ruling of 2026-11-26 on ADR-0145 §3: its legend part is drawn dim with `(wait)`). Asked of the guard that decides
    * (`lockedUntil`), on its clock, never a second copy of the rule. A DISPLAY value read by the views, not a snapshot field: as the popup host's
    * loading clock (ADR-0147 §2), a change to it is no new frame, so it restarts no dwell, no opening settle and no acknowledgement, and an
@@ -335,6 +335,8 @@ export interface NativePromptFlow {
     initialValue?: string;
     onBack?: (draft: OrdinaryDraft) => void;
     escape?: NativePromptEscape;
+    /** Use this heading unless a fresh result is waiting to be shown on the next prompt. */
+    fallbackNote?: string;
     /** Rows of body above the options (a Done step's lines); each sanitized. Absent ⇒ none. */
     details?: readonly string[];
     /** The select is a flow's persistent last step ({@link NativePromptSnapshot.final}), in the tone of its result. */
@@ -531,6 +533,15 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
    */
   let heldOpener: HeldOpener = createHeldOpener(undefined);
   let snapshot = initial;
+  // The first-run step whose Esc has a named side effect can save a
+  // preference. Unlike a wait's step back, an Esc chain can start on
+  // ANY child, including the unframed sample, and cross finish().
+  let escapeUntil = Number.NEGATIVE_INFINITY;
+  let skipShownAt = Number.POSITIVE_INFINITY;
+  const canSkipSetup = () =>
+    snapshot.popup?.origin === 'first-run' &&
+    snapshot.popup.escapeVerb !== undefined &&
+    snapshot.escape === 'back';
   const fieldCancel = createFieldCancel();
   const coalescedCancel = (input?: string, key?: Key): boolean => {
     const field = snapshot.kind === 'text' || snapshot.kind === 'password' ? snapshot : undefined;
@@ -555,6 +566,9 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
    * shows on the frame that follows it (a later prompt keeps it; a later chord card clears it, as it clears any note).
    */
   let heldNote: string | undefined;
+  // A result posted between prompts or behind a chord card has not had
+  // a prompt of its own yet. A previous key field's instructions have.
+  let pendingNote = false;
   /** The step back of the open wait ({@link NativeBusyOptions.onBack}) until it is taken or the wait goes. */
   let busyBack: (() => void) | undefined;
   /** Until when a lone `Esc` that would step back is refused: the hold that a step back out of a wait starts ({@link STEP_BACK_HOLD_MS}). */
@@ -584,7 +598,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
   const listeners = new Set<() => void>();
   /**
    * The lock of the open prompt's affirmative ({@link NativePromptUi.lock}): asked of the guard that decides it (a chord card's `Ctrl+Y`, a
-   * guarded select's `Enter` or a legacy Resume `Enter`), `-Infinity` for any other prompt. Read again on every publication (a prompt opened, settled or went) and after
+   * guarded select's `Enter`, a legacy Resume `Enter` or a setup skip), `-Infinity` for any other prompt. Read again on every publication (a prompt opened, settled or went) and after
    * every key (a refused press inside the lockout moved its end).
    */
   const lock = createLockDisplay({
@@ -594,11 +608,13 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       if (!snapshot.active) return Number.NEGATIVE_INFINITY;
       if (snapshot.kind === 'chord') return chordCard.lockedUntil();
       if (resuming()) return resumeEnterUntil;
-      return guardedSelect(snapshot) ? guarded.lockedUntil() : Number.NEGATIVE_INFINITY;
+      if (guardedSelect(snapshot)) return guarded.lockedUntil();
+      return canSkipSetup() ? escapeUntil : Number.NEGATIVE_INFINITY;
     },
   });
   const publish = (next: NativePromptSnapshot): void => {
     snapshot = next;
+    skipShownAt = Number.POSITIVE_INFINITY;
     // The lock first, so a view that renders on this publication reads the lock of the prompt it draws.
     lock.sync();
     for (const listener of listeners) listener();
@@ -674,6 +690,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       cancel();
       return;
     }
+    if (key.eventType === 'release') return;
+    const held = key.eventType === 'repeat' || (key.eventType !== 'press' && at < escapeUntil);
+    escapeUntil = at + STEP_BACK_HOLD_MS;
+    if (canSkipSetup() && (held || at <= skipShownAt || visibility?.(snapshot) === false)) return;
     if (at < backHeldUntil) {
       // The `Esc` that stepped back out of a wait, still held down: it steps back no further, and its repeat restarts the hold.
       backHeldUntil = at + STEP_BACK_HOLD_MS;
@@ -709,6 +729,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       readonly onBack?: ((draft: OrdinaryDraft) => void) | undefined;
       readonly needsEdit?: boolean | undefined;
       readonly details?: readonly string[];
+      readonly fallbackNote?: string;
       readonly final?: NativeFinalTone;
     },
   ): Promise<string | symbol> => {
@@ -717,6 +738,8 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     if (settle) throw new Error('A native prompt is already active.');
     clear();
     heldNote = undefined;
+    const fallback = pendingNote && snapshot.note !== '' ? undefined : extras?.fallbackNote;
+    pendingNote = false;
     chord.begin();
     chordCard.open(kind === 'chord');
     guarded.open(kind === 'select' && options.some((option) => option.guarded === true));
@@ -741,6 +764,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       ...withoutFinal(snapshot),
       // A chord card is a decision about what the text on it says, and nothing the flow stored earlier may sit above it: a note (the
       // skipped workflow files a launch lists, say) carries text the card's author did not write and the person cannot tell from the card.
+      ...(fallback === undefined ? {} : { note: sanitizeInline(fallback) }),
       ...(kind === 'chord' ? { note: '' } : {}),
       kind,
       message: sanitizeInline(message),
@@ -1072,6 +1096,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       if (frame !== snapshot || !snapshot.active) return;
       // The flow's first framed frame on screen: its opening guard starts here (only the first call counts).
       if (snapshot.popup !== undefined) opening.shown();
+      if (canSkipSetup() && !Number.isFinite(skipShownAt)) skipShownAt = now();
       if (settle === undefined) return;
       if (snapshot.kind === 'chord') chord.shown();
       // A guarded option's dwell counts from each NEW acknowledged frame of its select (a moved highlight is one).
@@ -1122,6 +1147,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       // A dropped key that may be an `Enter` on a guarded option, or a `Ctrl+Y` on a chord card, is a refused affirmative too: inside the
       // lockout it restarts it (see the port's comment).
       const mayAnswer = key === undefined || key.return || firstBoundary(input ?? '') >= 0;
+      if (key && loneEscape(input ?? '', key)) escapeUntil = stamp.now + STEP_BACK_HOLD_MS;
       if (key && resuming() && mayAnswer) holdResumeEnter(input ?? '', key, stamp.now);
       if (onGuardedOption() && mayAnswer) guarded.refuse(stamp);
       if (onChordCard() && (key === undefined || chordOf(input ?? '', key) === 'allow'))
@@ -1129,6 +1155,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       lock.sync();
     },
     resized: () => {
+      skipShownAt = Number.POSITIVE_INFINITY;
       if (snapshot.kind !== 'password' || settle === undefined) return;
       if (secret.length === 0 && !invalid) return;
       secret = '';
@@ -1154,6 +1181,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       if (disposed || snapshot.active) throw new Error('Native prompt is unavailable.');
       abort = new AbortController();
       // A new flow is a new popup: its opening guard starts again at its own first frame.
+      pendingNote = false;
       opening.begin();
       // ... and the key that opened it, if one did, is the one whose repeats its first field must not type (taken once: it belongs to this flow).
       heldOpener = createHeldOpener(history.openedBy);
@@ -1183,11 +1211,13 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     note: (message, title) => {
       if (!snapshot.active || abort?.signal.aborted) return;
       const text = sanitizeInline(title ? `${title}: ${message}` : message);
+      pendingNote = settle === undefined || snapshot.kind === 'chord';
       if (snapshot.kind === 'chord') heldNote = text;
       else publish({ ...snapshot, note: text });
     },
     committedNote: (message, title) => {
       if (!snapshot.active) return;
+      pendingNote = settle === undefined || snapshot.kind === 'chord';
       const text = sanitizeInline(title ? `${title}: ${message}` : message);
       if (snapshot.kind === 'chord') heldNote = text;
       else publish({ ...snapshot, note: text });
@@ -1257,6 +1287,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         onBack: options.onBack,
         escape: options.escape ?? 'cancel',
         ...(options.details === undefined ? {} : { details: options.details }),
+        ...(options.fallbackNote === undefined ? {} : { fallbackNote: options.fallbackNote }),
         ...(options.final === undefined ? {} : { final: options.final }),
       }),
     confirm: async (message, initialValue = true, escape = 'cancel') => {

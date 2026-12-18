@@ -123,7 +123,8 @@ async function backToProviderList(ui: PromptUi): Promise<void> {
  */
 async function skipFirstRun(ui: PromptUi, path: string): Promise<string> {
   const before = readFileSync(path, 'utf8');
-  ui.input('', { ...key, escape: true });
+  // A deliberate new key, including immediately after Esc from the key field.
+  ui.input('', { ...key, escape: true, eventType: 'press' });
   await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), { timeout: STEP_WAIT_MS });
   const text = readFileSync(path, 'utf8');
   expect(text).toBe(before);

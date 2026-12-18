@@ -62,7 +62,7 @@ export async function inspectAccess(
   const domains = inspect(() => (port.inspect ? summary?.domains() : port.refresh()));
   const pending = domains?.saved.filter((name) => !domains.effective.includes(name)).length;
   return {
-    project: search?.project ?? page?.project,
+    project: search?.projectLocation ?? page?.project,
     search: search ? searchState(search) : port.search ? 'Cannot verify' : 'Unavailable',
     service:
       search?.route === 'exa-api'

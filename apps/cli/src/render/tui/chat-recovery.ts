@@ -52,6 +52,35 @@ export function creditAdvice(advice?: TurnAdvice) {
   );
 }
 
+export const ROUTE_CHARGE_HELD = 'The model route charge remains unconfirmed.';
+
+export function routeAdvice(message: string, advice?: TurnAdvice): string | undefined {
+  const models = advice?.host === 'plain' ? 'the selected connection' : '/models';
+  switch (message) {
+    case 'The chat USD limit blocked this model route.':
+      return 'The chat USD limit blocked this route. ' + spendingAdvice(message, advice);
+    case 'The native credit limit blocked this model route.':
+      return (
+        'Check the local native credit limit for this connection.' +
+        (advice?.host === 'plain' ? '' : ' Review alternatives in /models.')
+      );
+    case 'The model route price changed.':
+      return 'The model route price changed. Review pricing in ' + models + '.';
+    case 'The model route could not admit this request.':
+      return 'Check the connection, price and token limits in ' + models + '.';
+    case 'The request exceeds the approved route limit.':
+      return 'Shorten the request or check the route limits in ' + models + '.';
+    case ROUTE_CHARGE_HELD:
+      return (
+        'Usage unconfirmed. Check the provider account' +
+        (advice?.host === 'plain' ? '' : ' and /cost') +
+        ' before sending again.'
+      );
+    default:
+      return undefined;
+  }
+}
+
 export function spendingAdvice(message?: string, advice?: TurnAdvice) {
   const policy = advice?.sources?.chat_max_cost_microcents;
   const route =
