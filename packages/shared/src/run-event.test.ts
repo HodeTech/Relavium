@@ -843,6 +843,20 @@ describe('RunEvent union — every variant', () => {
 });
 
 describe('cost:updated and sequenceNumber invariants', () => {
+  it('requires a non-delegated session invocation for each title receipt', () => {
+    const invocation = { producerId: 'p', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 };
+    for (const type of ['cost:usage_pending', 'cost:usage_disposition', 'cost:updated'] as const) {
+      const entry = { ...valid[type], invocation, titlePurpose: 'automatic' };
+      expect(RunEventSchema.safeParse(entry).success).toBe(false);
+      const current = { ...entry, sessionId: 'chat', runId: undefined };
+      expect(RunEventSchema.safeParse(current).success).toBe(true);
+      expect(RunEventSchema.safeParse({ ...current, invocation: undefined }).success).toBe(false);
+      if (type === 'cost:updated')
+        expect(RunEventSchema.safeParse({ ...current, delegated: true }).success).toBe(false);
+      if (type === 'cost:usage_pending')
+        expect(RunEventSchema.safeParse({ ...current, mediaSubmission: true }).success).toBe(false);
+    }
+  });
   it('enforces pending-receipt authority through direct and combined event boundaries', () => {
     const body = { ...valid['cost:usage_disposition'] };
     delete body['runId'];

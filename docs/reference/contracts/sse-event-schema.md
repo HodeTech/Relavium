@@ -130,7 +130,9 @@ runtime, database and observer failures retain their original classification and
 
 For [chat titles](../cli/chat-session.md#chat-names), session events
 `cost:usage_pending`, `cost:usage_disposition` and `cost:updated` may carry
-`titlePurpose` (`automatic` or `suggestion`). The host stamps its ordinary
+`titlePurpose` (`automatic` or `suggestion`). Require `sessionId` and the
+corresponding `invocation`. Reject workflow, media submission and
+delegated cost attribution on these events. The host stamps its ordinary
 session sequence after the accounting owner acknowledges each transition.
 Attribute amounts to the root session once. Exclude both purposes from
 the active turn's model, cache, token summary and transcript, even during a

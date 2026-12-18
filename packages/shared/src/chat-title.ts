@@ -64,7 +64,7 @@ function fit(text: string, bytes: number): string {
   let clipped = text.slice(0, end);
   // Both fitting passes can split a reference. Never authorize its prefix.
   if (end < text.length && /^\p{N}/u.test(text.slice(end).normalize('NFKC')))
-    clipped = clipped.replace(/[#＃﹟]\s*[\p{N}]*$/u, '');
+    clipped = clipped.replace(/\p{N}+$/u, '').replace(/[#＃﹟]\s*$/u, '');
   return clipped.trimEnd();
 }
 
@@ -100,12 +100,18 @@ export function modelChatName(raw: string, excerpt: string, project: Check): Cha
   if (
     !checked ||
     !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(checked.value) ||
-    /<[^>]*>|^(?:```|~~~)|^!?\[[^\]]*\]\(.*\)$/u.test(checked.comparison)
+    /<[^>]*>|^(?:```|~~~)|^!?\[[^\]]*\](?:\(.*\)|:\s*.+)$/u.test(checked.comparison)
   )
     return undefined;
   const references = (s: string) =>
     [...s.matchAll(/#[^\S\n]*([\p{N}]+)/gu)].map((match) => match[1]);
-  const issues = new Set(references(excerpt.normalize('NFKC')));
+  const normalized = excerpt.normalize('NFKC');
+  // A model can express the same issue without the hash. Require complete
+  // numeric runs even there, and stronger evidence for a hash reference.
+  const numbers = new Set(normalized.match(/\p{N}+/gu));
+  for (const digits of checked.comparison.match(/\p{N}+/gu) ?? [])
+    if (!numbers.has(digits)) return undefined;
+  const issues = new Set(references(normalized));
   for (const issue of references(checked.comparison)) if (!issues.has(issue)) return undefined;
   return checked;
 }

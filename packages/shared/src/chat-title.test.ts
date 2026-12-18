@@ -102,6 +102,9 @@ describe('title excerpts from live authored messages', () => {
       const base = 'x'.repeat(prefix);
       expect(capture(base + ' ' + ref)).toBe(base);
     }
+    expect(capture('x'.repeat(2039) + ' issue 441')).toBe('x'.repeat(2039) + ' issue');
+    expect(modelChatName('Fix issue 991', 'Fix CI #441', literal)).toBeUndefined();
+    expect(modelChatName('Fix issue 441', 'Fix CI #441', literal)?.value).toBe('Fix issue 441');
     const clipped = combineTitleExcerpts(['x'.repeat(2041) + ' #441', 'CI'], mask);
     expect(clipped).toBe('x'.repeat(2041) + '\nCI');
     expect(modelChatName('Fix #44', clipped ?? '', literal)).toBeUndefined();
@@ -129,6 +132,7 @@ describe('plain model names', () => {
   });
   it('rejects markup, hidden lines, fabricated tickets and masked material', () => {
     for (const raw of [
+      '[label]: /link-target',
       '#11 Wrong',
       '#115 Unknown',
       '# 115 Unknown',

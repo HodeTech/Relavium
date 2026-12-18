@@ -1292,6 +1292,19 @@ function refineApprovalPreview(event: RunEventUnion, ctx: z.RefinementCtx): void
  */
 export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCorrelationKey(event, ctx);
+  if (
+    'titlePurpose' in event &&
+    event.titlePurpose !== undefined &&
+    (!event.sessionId ||
+      !event.invocation ||
+      (event.type === 'cost:usage_pending' && event.mediaSubmission) ||
+      (event.type === 'cost:updated' && event.delegated))
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['titlePurpose'],
+      message: 'A title requires its own root chat invocation.',
+    });
   refineHumanGateTimeout(event, ctx);
   refineRunPaused(event, ctx);
   refineMediaJobDeadline(event, ctx);
