@@ -144,6 +144,17 @@ function fixture() {
   return { generation, claim, authority, usage, sessions, begin, read, handoff, post };
 }
 describe('ADR-0244 root receipt and title subsets', () => {
+  it.each(['before preparation', 'at handoff'])('refuses inconsistent saved usage %s', (phase) => {
+    const h = fixture();
+    const receipt = phase === 'at handoff' ? h.begin() : undefined;
+    const saved = h.sessions.loadSession(sessionId);
+    if (!saved) throw new Error('Missing owner');
+    h.sessions.updateSession({ ...saved, totalInputTokens: 12, totalOutputTokens: 3 });
+    expect(h.read().coverage.unverified).toBe(false);
+    expect(h.read().rows).toHaveLength(0);
+    if (receipt) expect(() => h.handoff(receipt)).toThrow();
+    else expect(() => h.begin()).toThrow();
+  });
   it('binds the immutable claim and enforces live limits independently', () => {
     const h = fixture();
     for (const change of [

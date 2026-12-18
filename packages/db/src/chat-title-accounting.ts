@@ -12,6 +12,7 @@ import { openExistingRegistryWriter, type Db, type TxDb } from './client.js';
 import { databaseLocation, verifyDatabaseLocation } from './database-file-identity.js';
 import {
   agentSessions,
+  sessionCosts,
   sessionNames,
   sessionTitleUsage,
   sessionUsageInvocations,
@@ -210,6 +211,54 @@ function verifyAdmission(
       suggestion.unknown !== 0)
   )
     return refuse();
+  if (tokens || usd) {
+    // A managed session update can leave perfectly valid coverage flags while
+    // its saved counters disagree with the model ledger. Compare both axes
+    // separately. Worker and other auxiliary usage may add extra observations.
+    let input = 0,
+      output = 0,
+      cache = 0,
+      calls = 0,
+      cost = 0;
+    const c = sessionCosts;
+    for (const row of tx
+      .select({
+        legacy: c.isLegacy,
+        input: c.inputTokens,
+        output: c.outputTokens,
+        read: c.cacheReadTokens,
+        written: c.cacheWriteTokens,
+        calls: c.callCount,
+        cost: c.costMicrocents,
+        unpriced: c.unpricedCalls,
+      })
+      .from(c)
+      .where(eq(c.sessionId, sessionId))
+      .all()) {
+      if (row.legacy) return refuse();
+      calls = natural(calls + natural(row.calls));
+      if (usd) {
+        if (row.unpriced !== 0) return refuse();
+        cost = natural(cost + natural(row.cost));
+      }
+      if (tokens) {
+        input = natural(input + natural(row.input));
+        output = natural(output + natural(row.output));
+        cache = natural(cache + natural(row.read) + natural(row.written));
+        if (!row.calls && (row.input || row.output || row.read || row.written)) return refuse();
+      }
+    }
+    if (automatic.calls + suggestion.calls > calls) return refuse();
+    if (usd && (cost !== root.cost || automatic.costMicrocents + suggestion.costMicrocents > cost))
+      return refuse();
+    if (
+      tokens &&
+      (!Number.isSafeInteger(input + output + cache) ||
+        natural(root.input) + automatic.input + suggestion.input > input ||
+        natural(root.output) + automatic.output + suggestion.output > output)
+    )
+      return refuse();
+  }
   if (
     tokens &&
     (!totals.fromCreation ||
