@@ -57,6 +57,11 @@ The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **39 defin
 | Instant, on the Home and in both chats | `/exit`, `/clear` |
 | Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/copy-last`, `/remember` |
 
+**Planned for MVP-12.** In an interactive chat the instant notice for `/clear` follows a
+[single departure review](../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md).
+This review also covers any unsent work. On the bare Home the command
+is unavailable.
+
 The registry declares each command’s opener or chat handler.
 The [Home controller](../../../apps/cli/src/render/tui/home-controller.ts)
 routes landing actions locally. See [Home’s typed command behavior](home.md#typed-slash-words-and-help-at-the-landing-mvp-8-step-5-2026-11-23).

@@ -291,6 +291,7 @@ flowchart TD
 | 0245 | [Preserve the origin of a delegated message across session readers](0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md) | Accepted | 2026-12-18 |
 | 0246 | [Reserve answer space on the reviewed Savant connection](0246-reserve-answer-space-on-the-reviewed-savant-connection.md) | Accepted | 2026-12-18 |
 | 0247 | [Keep refused or uncertain actions from switching tools](0247-keep-refused-or-uncertain-actions-from-switching-tools.md) | Accepted | 2026-12-18 |
+| 0248 | [Confirm a fresh chat once at the point of departure](0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md) | Accepted | 2026-12-18 |
 
 ## Creating a new ADR
 
