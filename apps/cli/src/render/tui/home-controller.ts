@@ -6255,8 +6255,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!overlayOwnsKeyboard(overlayFlags())) pickEnter.typed();
     if (state.exitGuard !== undefined) return; // the exit-guard card answers to keys only, never to a paste
     if (state.screen !== undefined) {
-      // A screen answers to keys only: a paste reaches neither it nor the prompt behind it. A card counts it as typing, so a chord
-      // soon after it is refused.
+      // Only an open gate editor can insert pasted text here. The card counts a paste as typing
+      // for the chord guard, and the prompt behind the screen never receives it.
       if (state.screen.kind === 'gate-card') state.screen.card.paste(text);
       // The tab host drops it too, and a withdrawal's question that was waiting is dropped with it: a paste is typing (ADR-0137 §2).
       else if (state.screen.kind === 'tab-host') {

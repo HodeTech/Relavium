@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { terminalColumns } from './terminal-wrap.test-support.js';
 import { displayWidth } from './viewport.js';
-import { fieldFits, fieldLine } from './field-line.js';
+import { fieldEditorView, fieldFits, fieldLine } from './field-line.js';
 import { editGateInput, openGateInput } from './gate-input.js';
 import { createNativePromptChannel } from './native-prompt-channel.js';
 
@@ -35,4 +36,34 @@ describe('a long ordinary field', () => {
       expect(line.spans?.[0]?.selected).toBe(true);
     }
   });
+});
+
+describe('ordinary fields use the terminal width at the raw caret', () => {
+  it('maps the display caret without changing a wide emoji or the submitted editor', () => {
+    const editor = { text: '\u261d👍🏽ok', cursor: 1 };
+    expect(fieldEditorView(editor)).toEqual({ text: '\u261d\ufe0f👍🏽ok', cursor: 2 });
+    expect(editor).toEqual({ text: '\u261d👍🏽ok', cursor: 1 });
+  });
+
+  it.each(['\u261d', 'a\ufe0f', 'a\u302e', 'ก\u0e33', 'x🏽', '👩‍🔬'])(
+    'keeps %s inside the field',
+    (cluster) => {
+      const display = cluster.repeat(40);
+      for (const cursor of [0, 20, 40]) {
+        for (const width of [64, 66, 78, 80]) {
+          const line = fieldLine(
+            { display, fieldCursor: cursor * cluster.length, kind: 'text' },
+            width,
+          );
+          expect(terminalColumns(line.text)).toBeLessThanOrEqual(width);
+          const span = line.spans?.[0];
+          if (!span) throw new Error('Missing field caret');
+          expect(span.selected).toBe(true);
+          const cell = line.text.slice(span.from, span.to);
+          expect(cell === ' ').toBe(cursor === 40);
+          if (cluster === '\u261d' && cursor < 40) expect(cell).toBe('\u261d\ufe0f');
+        }
+      }
+    },
+  );
 });

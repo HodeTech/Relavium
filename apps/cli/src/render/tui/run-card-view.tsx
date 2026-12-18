@@ -5,6 +5,7 @@ import { Text } from './text.js';
 import { useLayoutEffect, useRef, type ReactElement } from 'react';
 
 import { EmphText } from './emphasis-view.js';
+import { fieldEditorView } from './field-line.js';
 import { SELECTED_ROW, type EmphasisSet } from './emphasis.js';
 import { withGlyphForm } from './glyphs.js';
 import { layoutColumns } from './layout-columns.js';
@@ -111,7 +112,7 @@ export function RunCardView(props: Readonly<RunCardViewProps>): ReactElement {
         row.role === 'field' && props.snapshot.field ? (
           <PromptEditor
             key="value"
-            editor={props.snapshot.field.editor}
+            editor={fieldEditorView(props.snapshot.field.editor)}
             color={color}
             maxRows={3}
             columns={props.columns - 2}

@@ -1,19 +1,53 @@
 import { POPUP_FLOOR, popupInnerWidth } from '../../popups/geometry.js';
 import { sanitizeInline } from '../sanitize.js';
+import type { EditorState } from './chat-input.js';
+import { escapeScreenText, isNarrowEmojiBase, screenText } from './screen-text.js';
 import type { SheetLine } from './sheet-frame.js';
-import { displayWidth, measuredClusters } from './viewport.js';
+import { displayWidth, measuredClusters, type MeasuredCluster } from './viewport.js';
 
 const prefix = '> ';
 // The longest position for a 4,096-unit value, with a continuation on each side.
 const maxCell =
   popupInnerWidth(POPUP_FLOOR.columns, 'standard') - prefix.length - '……  4097/4097'.length;
 
+const ordinaryAscii = /^[\x20-\x7e]*$/u;
+
+/** Keep the source index and measure the cells that will actually be drawn.
+ * A presentation selector makes a narrow emoji base agree with the terminal.
+ * Where the screen filter would discard input, show the code points instead. */
+function fieldCell(part: MeasuredCluster): MeasuredCluster {
+  if (ordinaryAscii.test(part.segment)) return part;
+  // A wide base plus one skin tone takes at most four cells even if the
+  // terminal draws the tone separately. Keep both where the layout paid for both.
+  if (part.width >= 4 && /^\p{Emoji_Presentation}\p{Emoji_Modifier}$/u.test(part.segment))
+    return part;
+  const shown = screenText(part.segment);
+  if (shown === part.segment) return part;
+  const segment = isNarrowEmojiBase(part.segment) ? shown : escapeScreenText(part.segment);
+  return { segment, index: part.index, width: displayWidth(segment) };
+}
+
+/** Only a display projection of an ordinary field. Cursor movement, submission
+ * and recall always use the original editor. Do not pass a password. */
+export function fieldEditorView(editor: EditorState): EditorState {
+  if (ordinaryAscii.test(editor.text)) return editor;
+  let text = '';
+  let cursor = 0;
+  for (const part of measuredClusters(editor.text)) {
+    const cell = fieldCell(part);
+    text += cell.segment;
+    if (part.index < editor.cursor) cursor = text.length;
+  }
+  return { text, cursor };
+}
+
 /** Admission for ordinary text only. A single indivisible grapheme can
  * exceed even a whole terminal row. Test the resulting edit because a
  * joiner can connect text on either side. Never measure a password. */
 export function fieldFits(text: string): boolean {
-  if (!/[^\x20-\x7e]/u.test(text)) return true;
-  for (const part of measuredClusters(text)) if (part.width > maxCell) return false;
+  if (ordinaryAscii.test(text)) return true;
+  for (const part of measuredClusters(text))
+    if (part.width > maxCell || fieldCell(part).width > maxCell) return false;
   return true;
 }
 
@@ -30,7 +64,9 @@ export function fieldLine(
 ): SheetLine {
   const text = sanitizeInline(field.display);
   const cursor = field.fieldCursor ?? text.length;
-  const parts = Array.from(measuredClusters(text));
+  const parts = Array.from(measuredClusters(text), (part) =>
+    field.kind === 'text' ? fieldCell(part) : part,
+  );
   const found = parts.findIndex((part) => part.index >= cursor);
   const at = found < 0 ? parts.length : found;
   const cell = parts[at];
@@ -39,7 +75,9 @@ export function fieldLine(
   if (width < prefix.length + 3) return { kind: 'row', text: width > 0 ? '?' : '' };
   const available = width - prefix.length;
   const position =
-    field.kind === 'text' && available > 22 && displayWidth(text) + 1 > available
+    field.kind === 'text' &&
+    available > 22 &&
+    parts.reduce((n, part) => n + part.width, 0) + 1 > available
       ? '  ' + String(at + 1) + '/' + String(parts.length + 1)
       : '';
   const caret = cell?.width
@@ -67,13 +105,13 @@ export function fieldLine(
       end++;
     }
   }
-  const before =
-    prefix +
-    (start > 0 ? '…' : '') +
-    text.slice(parts[start]?.index ?? text.length, cell?.index ?? text.length);
-  const after =
-    text.slice(parts[at + 1]?.index ?? text.length, parts[end]?.index ?? text.length) +
-    (end < parts.length ? '…' : '');
+  const slice = (from: number, to: number) =>
+    parts
+      .slice(from, to)
+      .map((part) => part.segment)
+      .join('');
+  const before = prefix + (start > 0 ? '…' : '') + slice(start, at);
+  const after = slice(at + 1, end) + (end < parts.length ? '…' : '');
   return {
     kind: 'row',
     text: before + caret + after + position,

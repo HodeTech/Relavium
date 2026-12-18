@@ -437,3 +437,13 @@ The independent defensive sitting through `c83150386` passed. Both reviewers ide
 Select the approval text from the instruction layer. Keep Enter, Approve and Withdraw ahead of secondary list hints and give the detail page room for both decisions, scrolling and Escape. The tests now check the fitted 80×24 rows on the list and the short and paged detail screens, and open the approval from nested instructions and their includes. All 28 context tests passed. The first combined run identified four changed legend recordings. Review both colour variants of the list and detail before accepting the new recordings.
 
 After updating only those four recordings, all 28 tasks passed (24 cached), including 34,858 CLI tests passed and 84 skipped. All seven builds passed (six cached). The 257-round replay took 9.35 seconds. Changed TypeScript formatting and relative links passed.
+
+### Ordinary fields and terminal width
+
+The separate defensive review through `db79c74fc` passed. The cumulative reviewer identified a terminal-width discrepancy in the new ordinary editor and in the parked answer. Repeated U+261D drew 82 cells with a leading or middle caret and 83 with a trailing caret at 80 columns in the independent [reference terminal model](../../../../apps/cli/src/render/tui/terminal-wrap.test-support.ts). Forty Latin letters each followed by U+302E took 122 cells in a narrower field. The original tests measured the same width the application had used.
+
+Measure the display form of each ordinary grapheme while retaining its original source offset. Add a presentation selector to a narrow emoji base and show code points where a display rewrite would lose input. Keep a safely measured emoji with a skin tone intact. Use the same projection to locate the caret in a gate, preserve the submitted value and keep password handling separate. Correct the Home comment about paste ownership.
+
+The first pass also escaped a safely measured emoji in a generated answer. The corrected five-suite run passed 504 checks. Additional cases check the projected offset and a width-sensitive answer on the question's Review tab. These checks cover a simulated width disagreement. Font and assistive technology qualification remain separate.
+
+All 28 tasks passed (24 cached), including 34,870 CLI tests passed and 84 skipped. All seven builds passed (six cached). The 257-round replay took 8.17 seconds. Changed TypeScript formatting and relative links passed.

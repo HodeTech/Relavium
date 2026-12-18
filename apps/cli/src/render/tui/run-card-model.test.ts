@@ -727,47 +727,50 @@ describe('the sentence after an answer says what the answer did (unit 8 fix wave
 describe('ordinary text at a parked gate', () => {
   const input = gate('typed', { gateType: 'input', accepts: ['input_provided', 'rejected'] });
   const enter = { return: true };
-  it('opens a separate editor, waits for the exact field and sends the raw string once', () => {
-    let now = 0;
-    let visible: RunCardSnapshot | undefined;
-    const resume = vi.fn<RunCardDeps['resume']>(() => Promise.resolve(startedLaunch));
-    const card = createRunCard({
-      runId: RUN,
-      gates: [input],
-      resume,
-      now: () => now,
-      painted: (s) => s === visible,
-    });
-    const show = () => {
-      visible = state(card);
-      card.shown(visible);
-    };
-    card.input('', enter);
-    expect(state(card).field).toBeUndefined();
-    show();
-    card.input('', enter);
-    expect(state(card).field?.editor.text).toBe('');
-    show();
-    card.paste('0042');
-    now += 3000;
-    card.input('', enter);
-    expect(resume).not.toHaveBeenCalled();
-    show();
-    now += 3000;
-    card.input('', { ...enter, eventType: 'repeat' });
-    card.input('', { ...enter, meta: true });
-    expect(resume).not.toHaveBeenCalled();
-    now += 3000;
-    card.input('', enter);
-    card.input('', enter);
-    expect(resume).toHaveBeenCalledOnce();
-    expect(resume.mock.calls[0]?.[0]).toMatchObject({
-      gate: input.gateId,
-      reviewedGate: input,
-      decision: { decision: 'input_provided', payload: '0042' },
-    });
-    expect(JSON.stringify(state(card))).not.toContain('0042');
-  });
+  it.each(['0042', '\u261d'.repeat(40)])(
+    'opens a separate editor, waits for the exact field and sends the raw string once (%#)',
+    (answer) => {
+      let now = 0;
+      let visible: RunCardSnapshot | undefined;
+      const resume = vi.fn<RunCardDeps['resume']>(() => Promise.resolve(startedLaunch));
+      const card = createRunCard({
+        runId: RUN,
+        gates: [input],
+        resume,
+        now: () => now,
+        painted: (s) => s === visible,
+      });
+      const show = () => {
+        visible = state(card);
+        card.shown(visible);
+      };
+      card.input('', enter);
+      expect(state(card).field).toBeUndefined();
+      show();
+      card.input('', enter);
+      expect(state(card).field?.editor.text).toBe('');
+      show();
+      card.paste(answer);
+      now += 3000;
+      card.input('', enter);
+      expect(resume).not.toHaveBeenCalled();
+      show();
+      now += 3000;
+      card.input('', { ...enter, eventType: 'repeat' });
+      card.input('', { ...enter, meta: true });
+      expect(resume).not.toHaveBeenCalled();
+      now += 3000;
+      card.input('', enter);
+      card.input('', enter);
+      expect(resume).toHaveBeenCalledOnce();
+      expect(resume.mock.calls[0]?.[0]).toMatchObject({
+        gate: input.gateId,
+        reviewedGate: input,
+        decision: { decision: 'input_provided', payload: answer },
+      });
+      expect(JSON.stringify(state(card))).not.toContain(answer);
+    },
+  );
   it.each(['', '  ', '\u200d', ' \u200c\ufe0f ', 'one\ntwo', 'bad\x1b', 'x'.repeat(4097)])(
     'refuses empty, invalid and over-limit text as a whole (%#)',
     (value) => {

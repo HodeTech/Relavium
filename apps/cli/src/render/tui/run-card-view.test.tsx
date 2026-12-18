@@ -21,6 +21,7 @@ import {
   type RunCardState,
 } from './run-card-model.js';
 import { RunCardView } from './run-card-view.js';
+import { terminalColumns } from './terminal-wrap.test-support.js';
 import { GLYPH_ROLES, GLYPHS, glyphOf } from './glyphs.js';
 
 afterEach(cleanup);
@@ -362,3 +363,22 @@ describe('what an author can put in a gate`s message', () => {
     expect(lastFrame()).not.toContain('pwned\u0007');
   });
 });
+
+it.each([0, 20, 40])(
+  'fits a parked answer at raw offset %i on the reference terminal',
+  (cursor) => {
+    const text = '\u261d'.repeat(40);
+    const editor = { text, cursor };
+    const frame =
+      rawView({
+        snapshot: snapshot({
+          gates: [gate('typed', { gateType: 'input', accepts: ['input_provided', 'rejected'] })],
+          field: { editor, overdue: false },
+        }),
+      }).lastFrame() ?? '';
+    const lines = linesOf(withoutStyles(frame));
+    expect(lines.filter((line) => line.includes('\u261d')).length).toBeGreaterThan(0);
+    for (const line of lines) expect(terminalColumns(line)).toBeLessThanOrEqual(80);
+    expect(editor).toEqual({ text, cursor });
+  },
+);

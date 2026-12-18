@@ -1039,6 +1039,13 @@ describe('the Review tab shows the whole answer, or says how much it hides (ADR-
     }
   });
 
+  it('shows the code points of an own answer with a terminal-width mismatch', () => {
+    const rows = answerRowsOf(reviewOf(['\u261d'.repeat(40), 'ok']));
+    expect(rows.join('')).toContain('<U+261D>');
+    expect(rows.join('')).not.toContain('\u261d');
+    for (const row of rows) expect(displayWidth(row)).toBeLessThanOrEqual(COLUMNS - 2);
+  });
+
   it('for generated answers of every length and alphabet: within the bound and the width, whole or counted, no cut inside a cluster', () => {
     const random = mulberry32(20261121);
     const alphabets = [...ALPHABETS, ['👨‍👩‍👧', 'a', ' '], [...'abcdefghijkl', '🇯🇵']];

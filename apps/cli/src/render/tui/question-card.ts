@@ -37,7 +37,7 @@ import {
   legendItems,
 } from './legend.js';
 import { blankHostMarks, glyph, plainFormInForce } from './glyphs.js';
-import { fieldFits } from './field-line.js';
+import { fieldEditorView, fieldFits } from './field-line.js';
 import { escapeScreenText, screenText } from './screen-text.js';
 import { sheetRule } from './sheet-frame.js';
 import { displayWidth, fitColumns, measuredClusters } from './viewport.js';
@@ -252,7 +252,8 @@ function optionRow(
 /** An own answer can contain a single grapheme wider than a row. Keep the
  * answer intact and display code points that can wrap even in that case. */
 function wideAnswerTokens(text: string): string | undefined {
-  if (fieldFits(text)) return undefined;
+  if (fieldFits(text) && fieldEditorView({ text, cursor: text.length }).text === text)
+    return undefined;
   return escapeScreenText(
     text,
     (character) => !ASCII_LINE.test(character) || isHostMark(character),
