@@ -1128,6 +1128,13 @@ describe('reviewed result in a new instruction', () => {
         await chips.submit({ text, display: text, source: { text }, sent, pause });
         if (scenario === 'workspace' || scenario === 'late-workspace') {
           expect(() => built.preferenceDirectory?.()).toThrow();
+          expect(
+            (await delegation.delegates.delegationControl({ id, action: 'send', message: 'Again' }))
+              .status,
+          ).toBe('refused');
+          expect(
+            (await delegation.delegates.delegateTask({ name: 'Another', task: 'Inspect' })).status,
+          ).toBe('refused');
           expect(requests).toHaveLength(2);
           expect(pause).not.toHaveBeenCalled();
         }
@@ -1628,19 +1635,17 @@ it.each(
       refreshIfStale: network,
       refreshNative: network,
       load: () => ({
-        entries: [
-          {
-            provider: 'openai',
-            modelId: 'gpt-5.4',
-            alias: 'PRIVATE_CONNECTION',
-            displayName: 'Operator model',
-            priceKnown: false,
-            pricingSource: 'none',
-            deprecated: false,
-            available: true,
-            effortTiers: ['low'],
-          },
-        ],
+        entries: ['gpt-5.4', 'gpt-5.5'].map((modelId) => ({
+          provider: 'openai',
+          modelId,
+          alias: 'PRIVATE_CONNECTION',
+          displayName: 'Operator model',
+          priceKnown: false,
+          pricingSource: 'none',
+          deprecated: false,
+          available: true,
+          effortTiers: ['low'],
+        })),
         refreshedAt: undefined,
       }),
       captureConnection: () => () => true,
@@ -1665,7 +1670,7 @@ it.each(
       persister.start();
       built.session.start();
       const review = vi.spyOn(chat, 'requestInstructionConsent').mockImplementation((request) => {
-        request.modelReview?.decision([0], parents.length === 1 ? 'discover' : permission);
+        request.modelReview?.decision([0, 1], parents.length === 1 ? 'discover' : permission);
         return Promise.resolve('approve');
       });
       await handler.processLine('Have a reviewer check the queue using a reviewed model.');
@@ -1686,7 +1691,9 @@ it.each(
       expect(tree.attachment?.preview(row.id, 1, 'independent')).toMatchObject({
         intent: 'independent',
       });
-      expect(tree.attempts?.(row.id)).toMatchObject([{ purpose: 'turn', effort: 'low' }]);
+      expect(tree.attempts?.(row.id)).toMatchObject([
+        { purpose: 'turn', effort: 'low', provider: 'openai', model: 'gpt-5.4', revision: 1 },
+      ]);
       const records = store.loadSessionCostBreakdown(built.sessionId).rows;
       expect(records.reduce((total, r) => total + r.inputTokens + r.outputTokens, 0)).toBe(
         15 * (workers.length + parents.length),
@@ -1712,6 +1719,7 @@ it.each(
         expect(JSON.stringify(workers[1]?.messages)).toContain('MODEL_REPORT');
         expect(JSON.stringify(workers[1]?.messages)).toContain('findings are historical');
         expect(tree.worker(row.id)?.task).toContain('Check the fix');
+        expect(tree.attempts?.(row.id)?.at(-1)).toMatchObject({ revision: 2, model: 'gpt-5.4' });
         expect(tree.history?.(row.id)).toMatchObject([{ revision: 1, task: 'Review queue' }]);
         return;
       }

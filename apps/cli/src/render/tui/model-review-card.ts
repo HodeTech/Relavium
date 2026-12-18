@@ -15,6 +15,8 @@ export interface ModelReviewState {
   readonly matches?: readonly number[] | undefined;
   readonly scope: ModelPermission;
   readonly confirming: boolean;
+  readonly verifying?: boolean;
+  readonly failed?: boolean;
   readonly effort?: import('@relavium/shared').ReasoningEffort | undefined;
 }
 export const initialModels = (): ModelReviewState => ({
@@ -50,42 +52,47 @@ export function modelReviewFrame(
     count +
     ' · ' +
     (state.effort ? 'Only ' + state.effort : 'All supported efforts');
-  const lines = state.confirming
-    ? [
-        'Review · ' + review.purpose + ' · ' + summary,
-        'Share model IDs, capabilities, limits and rates with the current chat model. Connection names stay here.',
-        ...(state.scope === 'discover'
-          ? ['No task or project data goes to a listed recipient.']
-          : [
-              'Workers approved for this role may also receive shared model facts for that role. Allow assignments, local file reads, follow-ups, derived evidence and questions for the selected role. The immediate parent may receive results. Each call can cost money.',
-              state.scope === 'task'
-                ? 'Each choice ends at settlement. One result may return within 5 minutes or the earlier deadline. No later replay.'
-                : 'Until withdrawal or chat replacement. An automatic return has at most 5 minutes. An effort limit on the chat model also applies to new inherited assignments.',
-              'Changing an existing chat permission for this role stops its workers and withholds pending results. Withdraw in Activity. Already sent data and charges remain.',
-            ]),
-        ...state.selected.flatMap((index) => {
-          const row = review.options[index];
-          return row ? [row.title + ' · ' + row.connection, row.facts] : [];
-        }),
-      ]
-    : [
-        'Review models for this task · ' + review.purpose,
-        summary,
-        ...(state.editing || state.search
-          ? [
-              (state.editing ? 'Find · ' : 'Filter · ') +
-                (state.search || 'Type a model or account'),
-            ]
-          : []),
-        String((state.matches ? state.matches.indexOf(card.selected) : card.selected) + 1) +
-          ' of ' +
-          String(state.matches?.length ?? review.options.length) +
-          (state.selected.includes(card.selected) ? ' · Selected' : ' · Not selected'),
-        choice?.title ?? 'No matching models. Change the filter.',
-        choice?.connection ?? '',
-        choice?.facts ?? '',
-        choice?.reason ?? 'Choose one or more models and review the permission.',
-      ];
+  const lines = state.verifying
+    ? ['Checking the selected accounts locally. No model request.']
+    : state.confirming
+      ? [
+          'Review · ' + review.purpose + ' · ' + summary,
+          'Share model IDs, capabilities, limits and rates with the current chat model. Connection names stay here.',
+          ...(state.scope === 'discover'
+            ? [
+                'This adds no permission to send work. Existing permissions and effort limits stay active. Inspect or withdraw them in Activity.',
+              ]
+            : [
+                'Workers approved for this role may also receive shared model facts for that role. Allow assignments, local file reads, follow-ups, derived evidence and questions for the selected role. The immediate parent may receive results. Each call can cost money.',
+                state.scope === 'task'
+                  ? 'Each choice ends at settlement. One result may return within 5 minutes or the earlier deadline. No later replay.'
+                  : 'Until withdrawal or chat replacement. An automatic return has at most 5 minutes. An effort limit on the chat model also applies to new inherited assignments.',
+                'Changing an existing chat permission for this role stops its workers and withholds pending results. Withdraw in Activity. Already sent data and charges remain.',
+              ]),
+          ...state.selected.flatMap((index) => {
+            const row = review.options[index];
+            return row ? [row.title + ' · ' + row.connection, row.facts] : [];
+          }),
+        ]
+      : [
+          'Review models for this task · ' + review.purpose,
+          ...(state.failed ? ['Account unavailable. Check Models and try again.'] : []),
+          summary,
+          ...(state.editing || state.search
+            ? [
+                (state.editing ? 'Find · ' : 'Filter · ') +
+                  (state.search || 'Type a model or account'),
+              ]
+            : []),
+          String((state.matches ? state.matches.indexOf(card.selected) : card.selected) + 1) +
+            ' of ' +
+            String(state.matches?.length ?? review.options.length) +
+            (state.selected.includes(card.selected) ? ' · Selected' : ' · Not selected'),
+          choice?.title ?? 'No matching models. Change the filter.',
+          choice?.connection ?? '',
+          choice?.facts ?? '',
+          choice?.reason ?? 'Choose one or more models and review the permission.',
+        ];
   const body = lines.flatMap((line) => wrapWords(line, width));
   const perPage = Math.max(1, height - 1);
   const pages = Math.max(1, Math.ceil(body.length / perPage));
@@ -93,42 +100,44 @@ export function modelReviewFrame(
   const id = (n: number) => [width, height, n].join('/');
   const required = state.confirming ? Array.from({ length: pages }, (_, i) => id(i)) : ['select'];
   const ready = state.confirming && required.every((key) => card.inspected.has(key));
-  const keys = state.confirming
-    ? [
-        legendItems([
-          { keys: '← →', verb: 'page' },
-          { keys: 'Esc', verb: 'edit' },
-          { keys: 'Ctrl+N', role: 'danger', verb: 'cancel' },
-        ]),
-        legendItems(
-          ready
-            ? [{ keys: 'Ctrl+Y', role: 'ok', verb: 'allow', ...waitMark(locked) }]
-            : [{ keys: '→', verb: 'review every page' }],
-        ),
-      ]
-    : state.editing
+  const keys = state.verifying
+    ? [legendItems([{ keys: 'Ctrl+N', verb: 'cancel' }])]
+    : state.confirming
       ? [
           legendItems([
-            { keys: 'Enter', verb: 'apply' },
-            { keys: 'Esc', verb: 'clear' },
-          ]),
-          legendItems([{ keys: 'Ctrl+N', verb: 'cancel' }]),
-        ]
-      : [
-          legendItems([
-            { keys: '/', verb: 'find' },
-            { keys: '↑ ↓', verb: 'model' },
-            { keys: 'Space', verb: 'select' },
-            { keys: 'Tab', verb: 'scope' },
             { keys: '← →', verb: 'page' },
+            { keys: 'Esc', verb: 'edit' },
+            { keys: 'Ctrl+N', role: 'danger', verb: 'cancel' },
           ]),
-          legendItems([
-            { keys: 'PgUp PgDn', verb: 'jump' },
-            { keys: 'e', verb: 'effort' },
-            { keys: 'Enter', verb: 'review' },
-            { keys: 'Esc', verb: 'cancel' },
-          ]),
-        ];
+          legendItems(
+            ready
+              ? [{ keys: 'Ctrl+Y', role: 'ok', verb: 'allow', ...waitMark(locked) }]
+              : [{ keys: '→', verb: 'review every page' }],
+          ),
+        ]
+      : state.editing
+        ? [
+            legendItems([
+              { keys: 'Enter', verb: 'apply' },
+              { keys: 'Esc', verb: 'clear' },
+            ]),
+            legendItems([{ keys: 'Ctrl+N', verb: 'cancel' }]),
+          ]
+        : [
+            legendItems([
+              { keys: '/', verb: 'find' },
+              { keys: '↑ ↓', verb: 'model' },
+              { keys: 'Space', verb: 'select' },
+              { keys: 'Tab', verb: 'scope' },
+              { keys: '← →', verb: 'page' },
+            ]),
+            legendItems([
+              { keys: 'PgUp PgDn', verb: 'jump' },
+              { keys: 'e', verb: 'effort' },
+              { keys: 'Enter', verb: 'review' },
+              { keys: 'Esc', verb: 'cancel' },
+            ]),
+          ];
   return {
     rows: [
       fitColumns('Page ' + String(page + 1) + ' of ' + String(pages), width),
@@ -160,6 +169,7 @@ export function modelReviewKey(
     kind: 'navigate',
     next: { ...card, page: 0, selected, models: { ...state, ...patch }, inspected: new Set() },
   });
+  if (state.verifying) return { kind: 'foreign' };
   if (state.editing) {
     if (key.escape)
       return update({ editing: false, search: '', matches: undefined }, Math.max(0, card.selected));

@@ -1269,7 +1269,7 @@ export function previewRouteRates(
 }
 
 export interface ReviewedModelPrice {
-  readonly schedule?: Pick<RoutePriceRecord, 'unit' | 'rates' | 'contextTiers'>;
+  readonly schedule?: Pick<RoutePriceRecord, 'unit' | 'rates' | 'contextTiers' | 'timeRules'>;
   /** Exclusive local cache boundary, even when the current answer is unpriced. */
   readonly recheckAt?: number;
   readonly rateRevision?: string;
@@ -1375,7 +1375,12 @@ export function reviewedModelRateReader(
         kind: 'metered',
         ...timing,
         rateRevision: fingerprint(price),
-        schedule: { unit: price.unit, rates: price.rates, contextTiers: price.contextTiers },
+        schedule: {
+          unit: price.unit,
+          rates: price.rates,
+          contextTiers: price.contextTiers,
+          ...(price.timeRules?.length ? { timeRules: price.timeRules } : {}),
+        },
         label,
         effectiveFrom: price.effectiveFrom,
         source,

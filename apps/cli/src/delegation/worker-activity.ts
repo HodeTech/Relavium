@@ -96,12 +96,18 @@ export interface WorkerTime {
   readonly waitingMs: number;
   readonly elapsedMs: number;
 }
+export interface WorkerAttempt {
+  ordinal: number;
+  purpose: string;
+  effort: string;
+  model?: string;
+  provider?: string;
+  revision?: number;
+}
 export interface WorkerActivity {
   readonly time?: (id: string) => WorkerTime | undefined;
   readonly choices?: import('./worker-choices.js').ChoiceActions;
-  readonly attempts?: (
-    id: string,
-  ) => readonly { ordinal: number; purpose: string; effort: string }[];
+  readonly attempts?: (id: string) => readonly WorkerAttempt[];
   readonly recipient?: (id: string) => string | undefined;
   readonly holdReview?: (id: string, revision: number) => (() => void) | undefined;
   readonly previewForget?: (id: string) => ForgetPreview | undefined;
@@ -129,7 +135,7 @@ export interface WorkerActivity {
 
 interface Owner {
   readonly time?: () => WorkerTime;
-  readonly attempts?: () => readonly { ordinal: number; purpose: string; effort: string }[];
+  readonly attempts?: () => readonly WorkerAttempt[];
   readonly recipient?: () => string;
   readonly holdReview?: () => (() => void) | undefined;
   readonly forgetScope?: () => ForgetPreview['scope'] | undefined;

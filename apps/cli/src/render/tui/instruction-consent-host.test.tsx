@@ -513,6 +513,7 @@ it.each([true, false])(
         modelReview: {
           purpose: 'worker',
           decision,
+          prepare: (indices) => Promise.resolve(indices.length === 1 && indices[0] === 1),
           options: [
             { title: 'One', connection: 'Account Alpha', facts: 'No charge' },
             { title: 'Two', connection: 'Account Beta', facts: 'Price unknown', efforts: ['low'] },

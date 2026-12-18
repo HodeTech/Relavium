@@ -3565,6 +3565,10 @@ export function createChatLineHandler(
       : new DelegationHost({
           choices: workerChoices,
           parentCurrent: () =>
+            reportWorkspaceCurrent() &&
+            !store.isSealed() &&
+            !persister.durabilityFailure &&
+            !built.workOwner?.signal.aborted &&
             built.liveEvidence?.available() !== false &&
             built.session.canContinueRecipient() &&
             !stop &&

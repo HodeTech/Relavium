@@ -26,7 +26,12 @@ export interface LiveEvidence {
     request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>,
   ): boolean | undefined;
   summaryEffort?(): LlmRequest['reasoningEffort'];
-  invoked?(purpose: Purpose, effort: LlmRequest['reasoningEffort']): void;
+  invoked?(
+    purpose: Purpose,
+    effort: LlmRequest['reasoningEffort'],
+    model: string,
+    provider: string,
+  ): void;
   /** The live host may intersect its own opaque restrictions. Missing
    * authority never falls back to a broader audience. */
   intersect?(left: Scope, right: Scope): Scope | undefined;
@@ -184,8 +189,8 @@ export class EvidenceProjection {
 
   /** Sample a newly protected tool result before measuring its round. Once
    * observed, the restriction cannot be relaxed by another callback. */
-  invoked(effort: LlmRequest['reasoningEffort']) {
-    this.archive.host.invoked?.(this.purpose, effort);
+  invoked(effort: LlmRequest['reasoningEffort'], model: string, provider: string) {
+    this.archive.host.invoked?.(this.purpose, effort, model, provider);
   }
 
   check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean {

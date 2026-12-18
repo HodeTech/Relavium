@@ -29,14 +29,12 @@ function inventory(scope: ModelPermission | 'cancel' | 'rotate', pinned?: 'high'
     const at = version;
     return () => at === version;
   });
-  const review = vi.fn<ConstructorParameters<typeof WorkerChoices>[0]['review']>((review) => {
+  const review = vi.fn<ConstructorParameters<typeof WorkerChoices>[0]['review']>(async (review) => {
     if (scope === 'cancel') return Promise.resolve(false);
     if (scope === 'rotate') version++;
-    review.decision(
-      review.options.flatMap((option, i) => (option.reason ? [] : [i])),
-      scope === 'rotate' ? 'task' : scope,
-      pinned,
-    );
+    const selected = review.options.flatMap((option, i) => (option.reason ? [] : [i]));
+    if (scope !== 'discover') await review.prepare?.(selected);
+    review.decision(selected, scope === 'rotate' ? 'task' : scope, pinned);
     return Promise.resolve(true);
   });
   const choices = new WorkerChoices({
@@ -284,7 +282,18 @@ it('refuses interactive-only attempts on an alternate route and keeps qualified 
     schedule: {
       unit: 'USD',
       contextTiers: [],
+      timeRules: [
+        {
+          weekdaysUtc: [1],
+          startUtc: '08:00',
+          endUtc: '11:00',
+          multiplier: '2',
+          meters: ['input_tokens'],
+          evidenceRef: 'operator',
+        },
+      ],
       rates: [
+        { meter: 'requests', per: 1, quantityUnit: 'requests', amount: '0.001' },
         { meter: 'input_tokens', per: 1000000, quantityUnit: 'tokens', amount: '1.7' },
         { meter: 'output_tokens', per: 1000000, quantityUnit: 'tokens', amount: '2.5' },
       ],
@@ -297,7 +306,15 @@ it('refuses interactive-only attempts on an alternate route and keeps qualified 
     models: [
       {
         model: 'm-03',
-        pricing: { kind: 'metered', unit: 'USD per million tokens', input: '1.7', output: '2.5' },
+        pricing: {
+          kind: 'metered',
+          unit: 'USD per million tokens',
+          input: '1.7',
+          output: '2.5',
+          baseRatesOnly: true,
+          timeMultipliers: ['2'],
+          perRequest: '0.001',
+        },
       },
     ],
   });
@@ -396,3 +413,37 @@ it('uses native billing and distinct wire efforts only on the official endpoint'
   custom = true;
   expect(await choices.browse({ ...query, tools: false }, 1, {})).toMatchObject({ models: [] });
 });
+
+it.each([true, false])(
+  'keeps grouped facts for an admitted worker after turn end, peer used %s',
+  async (both) => {
+    const { choices } = inventory('task');
+    const turn = {};
+    const end = choices.beginTurn(turn);
+    const answer = await choices.browse({ ...query, review: true }, 1, turn);
+    if (!('models' in answer) || !answer.models[1] || !answer.models[2])
+      throw new Error('Missing choices');
+    const first = answer.models[1].choice;
+    const second = answer.models[2].choice;
+    const a = choices.admit({ key: first }, 'worker', true, {});
+    if ('reason' in a) throw new Error(a.reason);
+    if (both)
+      expect(choices.admit({ key: second }, 'worker', true, {})).not.toHaveProperty('reason');
+    expect(a.receivesFacts(second)).toBe(true);
+    a.retainFacts([first, second]);
+    end();
+    expect(a.receivesFacts(second)).toBe(true);
+    expect(choices.allowsDiscovery(second, 'turn')).toBe(false);
+    expect(choices.admit({ key: second }, 'worker', true, {})).toHaveProperty('reason');
+    a.finish();
+    expect(a.returns()).toBe(true);
+    expect(a.receivesFacts(second)).toBe(true);
+    expect(
+      choices.actions
+        .inspect()
+        .find((row) => row.title === answer.models[2]?.model)
+        ?.withdraw(),
+    ).toBe(true);
+    expect(a.receivesFacts(second)).toBe(false);
+  },
+);

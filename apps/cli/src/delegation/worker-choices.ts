@@ -27,6 +27,7 @@ export interface ChoiceReview {
   readonly purpose: ModelPurpose;
   readonly options: readonly LocalChoice[];
   readonly idle?: boolean;
+  readonly prepare?: (indices: readonly number[]) => Promise<boolean>;
   readonly decision: (
     indices: readonly number[],
     permission: ModelPermission,
@@ -66,6 +67,7 @@ interface Grant {
   readonly current: (entries?: InventoryPage) => boolean;
   turn?: object;
   owner?: object;
+  borrowers?: WeakSet<object>;
   closed?: boolean;
 }
 // A single synchronous status projection may touch every worker. Reuse
@@ -117,6 +119,7 @@ export interface WorkerRoute {
   readonly scope: 'inherited' | 'task' | 'chat';
   readonly valid: () => boolean;
   readonly returns: () => boolean;
+  readonly retainFacts: (keys: Iterable<string>) => void;
   readonly receivesFacts: (source: string, check?: object) => boolean;
   readonly releaseClaim: () => void;
   readonly finish: () => void;
@@ -161,6 +164,12 @@ function rates(entry: ModelPickerEntry) {
       reasoning: amount('reasoning_tokens'),
       perRequest: amount('requests'),
       tiered: schedule.contextTiers.length > 0,
+      ...(schedule.timeRules?.length
+        ? { timeMultipliers: [...new Set(schedule.timeRules.map((rule) => rule.multiplier))] }
+        : {}),
+      ...(schedule.contextTiers.length || schedule.timeRules?.length
+        ? { baseRatesOnly: true }
+        : {}),
     };
   }
   if (!price || !entry.priceKnown || entry.priceKind === 'unpriced')
@@ -173,6 +182,7 @@ function rates(entry: ModelPickerEntry) {
     cacheRead: price.cachedInputPerMtokMicrocents,
     cacheWrite: price.cacheWritePerMtokMicrocents,
     tiered: !!price.contextTiers?.length,
+    ...(price.contextTiers?.length ? { baseRatesOnly: true } : {}),
   };
 }
 function reason(
@@ -266,7 +276,13 @@ function local(entry: ModelPickerEntry, issue: string | undefined): LocalChoice 
         String(rate.output) +
         ' out ' +
         rate.unit +
-        (rate.tiered ? ' · tiered' : '')
+        (rate.tiered ? ' · base rates, context tiers apply' : '') +
+        ('timeMultipliers' in rate && rate.timeMultipliers?.length
+          ? ' · base rates, time multipliers ' + rate.timeMultipliers.join(', ')
+          : '') +
+        ('perRequest' in rate && rate.perRequest
+          ? ' · ' + rate.perRequest + ' USD per request'
+          : '')
       : rate.kind === 'unknown'
         ? 'Price unknown'
         : rate.kind === 'non-USD'
@@ -319,7 +335,10 @@ export class WorkerChoices {
       if (this.#turn !== turn) return;
       this.#turn = undefined;
       for (const grant of this.#grants.values())
-        if (grant.turn === turn && !grant.owner) this.#withdraw(grant);
+        if (grant.turn === turn && !grant.owner) {
+          if (grant.borrowers) grant.closed = true;
+          else this.#withdraw(grant);
+        }
     };
   }
   readonly #pages = new Map<string, string>();
@@ -462,6 +481,29 @@ export class WorkerChoices {
                 purpose: query.purpose,
                 idle: !turn,
                 options: choices.map((item) => item.local),
+                ...(choices.some((item) => item.entry.deployment)
+                  ? {
+                      prepare: async (indices: readonly number[]) => {
+                        accounts.clear();
+                        try {
+                          for (const index of indices) {
+                            const item = choices[index];
+                            if (!item?.entry.deployment) continue;
+                            if (!item.witness?.() || controller.signal.aborted) return false;
+                            const observed = await this.#host.catalog.captureWorkerAccount?.(
+                              item.entry.deployment,
+                              controller.signal,
+                            );
+                            if (!observed?.()) return false;
+                            accounts.set(item.entry, observed);
+                          }
+                          return !controller.signal.aborted;
+                        } catch {
+                          return false;
+                        }
+                      },
+                    }
+                  : {}),
                 decision: (indices, permission, effort) => {
                   decision = {
                     indices: [...new Set(indices)],
@@ -472,20 +514,6 @@ export class WorkerChoices {
               },
               controller.signal,
             );
-            if (approved && decision && decision.permission !== 'discover') {
-              for (const index of decision.indices) {
-                const item = choices[index];
-                if (!item?.entry.deployment) continue;
-                if (!item.witness?.() || controller.signal.aborted)
-                  return refuse('Review expired.');
-                const observed = await this.#host.catalog.captureWorkerAccount?.(
-                  item.entry.deployment,
-                  controller.signal,
-                );
-                if (!observed?.()) return refuse('Account unavailable. Review Models.');
-                accounts.set(item.entry, observed);
-              }
-            }
           } finally {
             signal?.removeEventListener('abort', abort);
             if (this.#review === controller) this.#review = undefined;
@@ -507,6 +535,11 @@ export class WorkerChoices {
             const pinned = decision.effort;
             if (pinned && selected.some((item) => !item?.local.efforts?.includes(pinned)))
               return refuse('Effort unavailable. Review again.');
+            if (
+              decision.permission !== 'discover' &&
+              selected.some((item) => item?.entry.deployment && !accounts.has(item.entry))
+            )
+              return refuse('Account verification missing. Review again.');
             const reviewed = new InventoryPage(entries);
             if (
               selected.some(
@@ -659,7 +692,7 @@ export class WorkerChoices {
       !grant ||
       !grant.current(page) ||
       (grant.scope === 'task' &&
-        (!receiver || receiver !== grant.owner) &&
+        (!receiver || (receiver !== grant.owner && !grant.borrowers?.has(receiver))) &&
         (!grant.turn || this.#turn !== grant.turn))
     )
       return false;
@@ -749,6 +782,20 @@ export class WorkerChoices {
           (!grant || grant.scope !== 'task' || grant.owner === owner) &&
           !grant?.closed &&
           !reason(entry, inquiry, this.#host.capped(), this.#parent(entry)),
+        retainFacts: (keys) => {
+          // Close unclaimed dispatch at turn end. Only already admitted
+          // participants retain the revocable facts used by their brief.
+          if (scope !== 'task' || !grant?.turn || grant.owner !== owner) return;
+          for (const id of keys) {
+            const source = this.#grants.get(id) ?? this.#aliases.get(id);
+            if (
+              source?.turn === grant.turn &&
+              source.scope === 'task' &&
+              source.purpose === purpose
+            )
+              (source.borrowers ??= new WeakSet()).add(owner);
+          }
+        },
         receivesFacts: (source, check) =>
           purpose === 'worker' &&
           this.allowsDiscovery(source, 'delegate', choice.key, check, owner),

@@ -293,7 +293,7 @@ export interface AgentTurnParams {
   readonly evidence?: {
     readonly protected: boolean;
     check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean;
-    invoked?(effort: LlmRequest['reasoningEffort']): void;
+    invoked?(effort: LlmRequest['reasoningEffort'], model: string, provider: string): void;
   };
   readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;
   /**
@@ -3359,7 +3359,7 @@ async function driveAgentTurn(
       ? {}
       : {
           onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
-            params.evidence?.invoked?.(request.reasoningEffort);
+            params.evidence?.invoked?.(request.reasoningEffort, request.model, info.provider);
             params.onRequestInvoked?.({
               offered: request.tools?.map(({ name }) => name) ?? [],
               totalTokens:

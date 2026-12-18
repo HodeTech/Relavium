@@ -86,7 +86,7 @@ class FakeChild implements DelegatedChildSession {
   #sends = 0;
 
   constructor(
-    readonly reply: string,
+    public reply: string,
     readonly sessionId: string,
     private readonly hang: boolean,
     private readonly hangOnSend?: number,
@@ -3258,6 +3258,249 @@ it('rechecks all model facts behind a brief at the worker request and result bou
     expect(current()).toBe(false);
     expect(host.isDeliveryPending(outcome)).toBe(false);
     expect(host.operator.shareRefusal?.(launch.worker.id)).toBeDefined();
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+it('excludes nested launch and relay on a catalog lead with multiple routes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'relavium-delegation-catalog-'));
+  try {
+    const projectConfigDir = join(root, '.relavium');
+    mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+    writeFileSync(
+      join(projectConfigDir, 'agents', 'reviewer.agent.yaml'),
+      [
+        'id: reviewer',
+        'name: Reviewer',
+        'provider: anthropic',
+        'model: claude-test',
+        'system_prompt: Review the change.',
+        'tools: [read_file, delegate_task, ask_user, delegation_status]',
+        'fallback_chain: [{provider: openai, model: gpt-5.4, max_attempts: 1}]',
+        '',
+      ].join('\n'),
+    );
+    const { host, built } = rig({ projectConfigDir, cwd: root, maxDepth: 2, onQuestion: () => {} });
+    const launch = await host.invokeCatalog('reviewer', { task: 'Review the diff' });
+    expect(launch.status).toBe('accepted');
+    expect(built[0]?.agent.tools).toEqual(['read_file']);
+    expect(built[0]?.options.delegation).toBeUndefined();
+    expect(built[0]?.options.askUser).toBeUndefined();
+    expect(built[0]?.agent.model).toBe('claude-test');
+    await host.close();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each([false, true])(
+  'resolves a queued replacement before an additional deliverable (usable %s)',
+  async (usable) => {
+    const { host, children } = rig({ hang: true });
+    try {
+      const launch = await host.delegateTask({ name: 'Reviewer', task: 'First' });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const id = launch.worker.id;
+      const child = children[0];
+      if (!child) throw new Error('No child');
+      expect((await host.control({ id, action: 'send', message: 'Replace' })).status).toBe('ok');
+      expect(
+        (
+          await host.control({
+            id,
+            action: 'send',
+            message: 'Additional',
+            deliverable: 'additional',
+          })
+        ).status,
+      ).toBe('ok');
+      child.release();
+      await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+      child.reply = usable ? 'Second report' : '';
+      child.release();
+      await vi.waitFor(() => expect(child.sent).toHaveLength(3));
+      child.reply = 'Third report';
+      child.release(usable ? 'failed' : undefined);
+      await host.status([id], 1000);
+      expect(host.operator.history?.(id)[0]?.delivery).toBe(
+        usable ? 'Superseded' : 'Earlier report · Read explicitly',
+      );
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it('bounds released inspection details in a single chat without evicting a reviewed report', async () => {
+  const { host, outcomes } = rig();
+  let release: (() => void) | undefined;
+  try {
+    for (let n = 0; n < 66; n++) {
+      const start = await host.delegateTask({ name: 'Reader', task: 'Check ' + String(n) });
+      if (start.status !== 'accepted') throw new Error(start.reason);
+      const id = start.worker.id;
+      await host.status([id], 1000);
+      const outcome = outcomes[n];
+      if (!outcome) throw new Error('Missing report');
+      host.recordDelivery(outcome, { state: 'dropped' });
+      const preview = host.operator.previewForget?.(id);
+      if (!preview) throw new Error('Expected a disposable conversation');
+      expect(host.operator.confirmForget?.(preview)).toBe(true);
+      if (n === 0) release = host.operator.holdReview?.(id, 1);
+    }
+    const first = outcomes[0]?.worker.id;
+    const old = outcomes[1]?.worker.id;
+    if (!first || !old || !release) throw new Error('Missing history');
+    expect(host.list()).toHaveLength(64);
+    expect(host.result(first)).toMatchObject({ result: 'found 3 issues' });
+    expect(host.operator.worker(old)?.resultAvailable).toBe(false);
+    expect(host.transcript(old)).toEqual([]);
+    expect(host.operator.inspect(old)).toBeUndefined();
+    release();
+  } finally {
+    await host.close();
+  }
+});
+
+it('withholds a handoff derivative on source withdrawal, including a later request', async () => {
+  const { WorkerChoices } = await import('./worker-choices.js');
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => ({
+        entries: [
+          {
+            provider: 'anthropic',
+            modelId: 'other',
+            displayName: 'Other',
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+          },
+        ],
+        refreshedAt: undefined,
+      }),
+      captureConnection: () => () => true,
+    },
+    parent: { provider: 'anthropic', model: 'claude-test' },
+    review: (r) => {
+      r.decision([0], 'chat');
+      return Promise.resolve(true);
+    },
+    capped: () => false,
+    mode: () => 'ask',
+    current: () => true,
+    parentCurrent: () => true,
+  });
+  const { host, children, outcomes } = rig({ choices });
+  try {
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[0]) throw new Error('Missing permission');
+    const first = await host.delegateTask({
+      name: 'Source',
+      task: 'Inspect',
+      choice: { key: reply.models[0].choice },
+    });
+    if (first.status !== 'accepted') throw new Error(first.reason);
+    const id = first.worker.id;
+    await host.status([id], 1000);
+    const next = await host.delegates.freshTask?.({
+      intent: 'handoff',
+      id,
+      revision: 1,
+      instruction: 'Check findings',
+      handoff: 'found 3 issues',
+      current: () => true,
+    });
+    if (next?.status !== 'accepted') throw new Error('Expected a handoff');
+    await host.status([next.worker.id], 1000);
+    const report = outcomes[1];
+    if (!report) throw new Error('No return');
+    expect(host.isDeliveryPending(report)).toBe(true);
+    choices.actions.inspect()[0]?.withdraw();
+    expect(children[1]?.liveEvidence.boundRequest('turn', 'claude-test', 'anthropic')).toBe(false);
+    expect(host.isDeliveryPending(report)).toBe(false);
+    expect(
+      (await host.control({ id: next.worker.id, action: 'send', message: 'Again' })).status,
+    ).toBe('refused');
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+it('withholds an expired task child from the still-running lead on every read path', async () => {
+  const { WorkerChoices } = await import('./worker-choices.js');
+  let now = 1000;
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => ({
+        entries: [
+          {
+            provider: 'anthropic',
+            modelId: 'other',
+            displayName: 'Other',
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+          },
+        ],
+        refreshedAt: undefined,
+      }),
+      captureConnection: () => () => true,
+    },
+    parent: { provider: 'anthropic', model: 'claude-test' },
+    review: (r) => {
+      r.decision([0], 'task');
+      return Promise.resolve(true);
+    },
+    capped: () => false,
+    mode: () => 'ask',
+    current: () => true,
+    parentCurrent: () => true,
+  });
+  const { host, built, children } = rig({
+    choices,
+    hangFirstOnly: true,
+    maxDepth: 2,
+    onQuestion: () => {},
+    now: () => now,
+  });
+  try {
+    const turn = {};
+    const end = choices.beginTurn(turn);
+    const reply = await choices.browse({ purpose: 'worker', tools: true, review: true }, 1, turn);
+    if (!('models' in reply) || !reply.models[0]) throw new Error('Missing selection');
+    const lead = await host.delegateTask({
+      name: 'Lead',
+      task: 'Inspect',
+      choice: { key: reply.models[0].choice },
+    });
+    const nested = built[0]?.options.delegation;
+    if (lead.status !== 'accepted' || !nested) throw new Error('Missing lead');
+    end();
+    const child = await nested.delegateTask({ name: 'Child', task: 'Read' });
+    if (child.status !== 'accepted') throw new Error(child.reason);
+    const id = child.worker.id;
+    await nested.delegationStatus([id], 1000);
+    now += 310000;
+    const requests = [
+      await toolRead(nested, 'delegation_status', { ids: [id] }, 'child-1'),
+      await toolRead(
+        nested,
+        'delegation_control',
+        { action: 'report', id, reportRevision: 1 },
+        'child-1',
+      ),
+    ];
+    expect(JSON.stringify(requests.map((result) => result.part))).not.toContain('found 3 issues');
+    const owner = children[0]?.liveEvidence;
+    if (!owner) throw new Error('Missing owner');
+    expect(
+      owner.grants.allows(owner.grants.issue([{ source: 'worker-tool', revision: 1, id }]), 'turn'),
+    ).toBe(false);
   } finally {
     await host.close();
     choices.close();

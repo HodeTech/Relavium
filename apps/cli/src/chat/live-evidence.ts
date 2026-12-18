@@ -34,7 +34,11 @@ export class LiveEvidence implements SessionOriginBinding {
   readonly work = new WorkMandate();
   #route: import('../delegation/worker-choices.js').WorkerRoute | undefined;
   #invocations = 0;
-  readonly #used: { ordinal: number; purpose: 'turn' | 'summary'; effort: string }[] = [];
+  #revision: (() => number) | undefined;
+  bindAssignment(revision: () => number) {
+    this.#revision = revision;
+  }
+  readonly #used: import('../delegation/worker-activity.js').WorkerAttempt[] = [];
   #parent: (() => boolean) | undefined;
   bindParent(current: () => boolean) {
     this.#parent = current;
@@ -64,8 +68,19 @@ export class LiveEvidence implements SessionOriginBinding {
           (route.effort === undefined || request.reasoningEffort === route.effort)))
     );
   }
-  invoked(purpose: 'turn' | 'summary', effort: string | undefined) {
-    this.#used.push({ ordinal: ++this.#invocations, purpose, effort: effort ?? 'default' });
+  invoked(
+    purpose: 'turn' | 'summary',
+    effort: string | undefined,
+    model?: string,
+    provider?: string,
+  ) {
+    this.#used.push({
+      ordinal: ++this.#invocations,
+      purpose,
+      effort: effort ?? 'default',
+      ...(model && provider ? { model, provider } : {}),
+      ...(this.#revision ? { revision: this.#revision() } : {}),
+    });
     if (this.#used.length > 64) this.#used.shift();
   }
   get attempts() {

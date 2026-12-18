@@ -109,7 +109,13 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   adapter aliases. These mappings describe the request. A provider's
   internal reasoning remains unverified. A binding or strict cost cap
   requires an applicable verified rate. A custom native endpoint cannot
-  borrow a price from the official endpoint.
+  borrow a price from the official endpoint. Conditional schedules show
+  base rates with applicable conditions such as time multipliers. The
+  billing owner computes the charge for the actual request.
+
+  The local check for a reviewed sending account happens before the
+  permission pages and again at acceptance. The model receives neither
+  the account check nor the local account label.
 
 A task permission covers one accepted assignment per selected choice in
 the current user turn. From idle Settings it applies to the next user
@@ -117,7 +123,10 @@ instruction. An unclaimed permission expires at that turn boundary.
 A one-assignment permission refuses additional work even while running.
 An answer can resolve the existing question. Only the automatic turn
 already handling that question can finish with its resolution.
-Settlement closes dispatch. The reviewed return to the immediate
+A grouped permission preserves the facts already admitted for each
+assignment even when a sibling choice is unused. A separate withdrawal
+still applies to these facts. Settlement closes dispatch at each hop.
+The reviewed return to the immediate
 parent has at most five minutes, subject to the earlier deadline,
 cancellation and explicit consumption. A chat permission can outlive a
 turn and remains revocable. Both require a current owner, connection
@@ -159,7 +168,19 @@ on one verified connection. Prior findings are historical until
 rechecked against current inputs. The review shows both destinations
 for a continuation, including local connection labels. Each submitted
 assignment retains the restrictions of the model information used in
-its brief, through follow-ups and return.
+its brief, through follow-ups and return. A reviewed handoff also depends
+on the source assignment. Temporary choice handles belong only in
+the selection field. Remove them from free text before dispatch.
+
+A catalog specialist with several routes can use eligible local read
+tools. It cannot start a nested worker or relay a question. Its earlier
+conversation does not transfer to a later assignment.
+
+The shared live history holds up to eight earlier versions per worker.
+Released worker details share the overall limit of 64 records and 4 MiB
+with those versions. An open review or pending return keeps its own
+reservation. Older eligible details can expire while the small Activity
+row and recorded charges remain visible.
 
 At most `DELEGATION_MAX_PENDING` follow-ups (8) may wait on one worker. A send while the worker is waiting on a
 question is refused: the model answers it first.

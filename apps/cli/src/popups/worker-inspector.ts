@@ -337,16 +337,21 @@ export function inspectWorker(
                 formatElapsed(timing.elapsedMs),
             ]
           : []),
-        ...attempts.map(
-          ({ purpose, effort, ordinal }) =>
-            'Request ' +
+        ...attempts.flatMap(({ purpose, effort, ordinal, model, provider, revision }) => [
+          ...(model && provider
+            ? block(
+                'Assignment ' + String(revision ?? 'unknown') + ' · Request ' + String(ordinal),
+                displayText(provider + ' / ' + model),
+              )
+            : []),
+          'Request ' +
             String(ordinal) +
             ' · ' +
             purpose +
             ' · Client effort ' +
             effort +
             ' · Provider setting unverified',
-        ),
+        ]),
         ...(offer?.reason ? block('Reuse unavailable', offer.reason) : []),
         ...(evidence
           ? facts(evidence, parent, attempts.length > 0)

@@ -3276,3 +3276,75 @@ one skipped. DB passed 1,566. All 177 compiled bootstrap controls
 and the closure check passed with 252 outputs, 1,181 inputs and 18
 external dependencies. The pinned CLI workload remains 571. All 23
 usage and 141 secrets controls still identify a single mutation site.
+
+### Step 7a · First cumulative D64 review
+
+A new cumulative general review of `fc5718189..6ba4144ee` found
+three high and four medium issues. The separate defensive sitting found
+five high and two medium. Both reported the grouped task issue and
+neither reported a blocker. Reproductions used local providers, controlled
+child sessions, synthetic accounts and temporary projects.
+
+**Recipient and scope.** The grouped test failed first with two admitted
+choices and again with only one. Closing the user's turn lost the other
+row's facts. Preserve the revocable facts used by a specific admitted
+assignment while closing unclaimed dispatch. Exercise both arrangements
+and run the discovery, upgrade, work and return sequence with two
+selected rows on both CLI hosts. For a task-scoped lead, a settled leaf
+has its own return window. An open lead's permission cannot reopen the
+leaf's report for a tool read. Check both status and explicit collection.
+
+A reviewed handoff carries its original recipient restrictions past the
+draft. Recheck the exact source revision, including a chain of handoffs.
+A source-only withdrawal withholds the derivative's next request, return
+and reuse. Preserve the provenance of an inherited worker's assignment
+on context lookup. Reject transient model handles in worker briefs and
+follow-ups before copying text into the next conversation. Check a
+replaced workspace even with no explicit choice, including subsequent
+dispatch and relay. Two actual workspace replacement controls now
+exercise follow-up and new worker refusal.
+
+**Decision quality.** Observe only selected reviewed sending accounts
+before painting the final permission pages. Recheck after approval.
+A late local check cannot unlock a different decision. With a new
+packaged test account, replacement during confirmation and after approval
+both block dispatch. Discovery describes existing permissions and the
+withdrawal path. Identify conditional prices as base rates, show time
+multipliers and per-request charges where present. Preserve the provider,
+model, assignment and effort of each attempted request for the live
+inspector. The existing usage event still owns the charge.
+
+**Lifecycle.** A temporary catalog lead had offered delegation despite
+its multiple routes. A child return could leave the lead apparently
+finished with a sibling still running. Offer read tools only in that
+case. Withhold the delegation and relay ports too. Resolve each report
+against its actual next assignment before starting another. Verify an
+empty replacement followed by successful additional work and the
+opposite case with a valid replacement and failed additional work.
+
+Count released worker details including the definition, flow and last
+answer in the shared 64-record, 4 MiB report allowance. Do not displace
+a reserved review or delivery. A 66-worker test in one chat explicitly
+forgot each idle context. The first reviewed answer survived, the next
+eligible copy was released and the bounded set kept 64. Activity kept
+the small outcome row. No new persisted transcript or store.
+
+**Repeat measurement.** Rerun the controlled 19-worker trial on
+`6ba4144ee` and after correction, once under suite load and once
+separately. Each of the three runs had two warmup and six measured
+cycles. Each cycle released the three oldest eligible contexts above
+16 and ended with four resources and zero timers. In the separate
+corrected run, measured heap differences at 16 in KiB were
+1,166 / 1,132 / 1,041 for short and 2,168 / 2,107 / 2,059 for long
+responses. At 19 the corresponding differences were
+1,339 / 1,332 / 1,211 and 2,481 / 2,492 / 2,417. These include parent
+history. The p95 from local launch to the parent request, 57 observations
+per response size, was 97.70 / 116.74 ms before, 122.29 / 144.91 ms
+under load and 98.13 / 116.12 ms separately after correction. This
+measures the scripted transport path on one machine.
+
+All 28 lint, type and test tasks and seven builds passed. CLI passed
+36,943 with 84 skipped, core 6,795 with one skipped and DB 1,566.
+The 177 bootstrap controls and finite closure passed at 252 outputs,
+1,181 inputs and 18 dependencies. The pinned CLI workload stayed at
+571 and all 23 usage and 141 secrets mutation sites matched once.

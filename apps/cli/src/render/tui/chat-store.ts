@@ -1601,6 +1601,34 @@ export function createChatStore(
           return 'handled';
         }
         if (action.kind === 'navigate') {
+          const model = action.next.models;
+          const prepare = action.next.request.modelReview?.prepare;
+          if (
+            prepare &&
+            model?.confirming &&
+            !instructionConsent.models?.confirming &&
+            model.scope !== 'discover'
+          ) {
+            // Verify exactly the checked rows before painting any approval
+            // page. A late observation cannot unlock a replacement card.
+            const pending = { ...model, verifying: true, confirming: false, failed: false };
+            instructionConsent = { ...action.next, models: pending };
+            resetInstructionFrame();
+            flush();
+            const complete = (ready: boolean) => {
+              if (sealed || instructionConsent?.models !== pending) return;
+              instructionConsent = {
+                ...instructionConsent,
+                models: { ...model, confirming: ready, failed: !ready },
+                page: 0,
+                inspected: new Set(),
+              };
+              resetInstructionFrame();
+              flush();
+            };
+            void prepare(model.selected).then(complete, () => complete(false));
+            return 'handled';
+          }
           instructionConsent = action.next;
           resetInstructionFrame();
           flush();

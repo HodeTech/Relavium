@@ -15,6 +15,13 @@ interface RecordEntry {
   readonly frame: DelegatedOutcome;
   readonly revision: number;
   readonly bytes: number;
+  /** Released reports and local inspection details share capacity
+   * with earlier versions, without duplicating the visible row. */
+  readonly details?: {
+    readonly bytes: number;
+    readonly pinned: () => boolean;
+    readonly release: () => void;
+  };
   label: string;
   collected: boolean;
   promise?: {
@@ -37,7 +44,7 @@ export class ReportHistory {
   }
 
   #owned(id: string) {
-    return [...this.#rows.values()].filter((row) => row.frame.worker.id === id);
+    return [...this.#rows.values()].filter((row) => !row.details && row.frame.worker.id === id);
   }
 
   summaries(id: string): PreviousReport[] {
@@ -62,14 +69,22 @@ export class ReportHistory {
     label: string,
     now: number,
     pending?: { deadline: number; additional: boolean },
+    details?: RecordEntry['details'],
   ): boolean {
     // A new callback identity fences old inbox entries, restores and late receipts.
     const frame = { ...prior, revision };
-    const bytes = Buffer.byteLength(JSON.stringify(frame)) + 1024;
-    const row: RecordEntry = { frame, revision, bytes, label, collected: false };
+    const bytes = Buffer.byteLength(JSON.stringify(frame)) + 1024 + (details?.bytes ?? 0);
+    const row: RecordEntry = {
+      frame,
+      revision,
+      bytes,
+      label,
+      collected: false,
+      ...(details ? { details } : {}),
+    };
     const victims: RecordEntry[] = [];
     const owned = this.#owned(frame.worker.id);
-    if (owned.length >= 8) {
+    if (!details && owned.length >= 8) {
       const first = owned.find((entry) => !entry.promise);
       if (!first) return false;
       victims.push(first);
@@ -77,7 +92,7 @@ export class ReportHistory {
     let space = this.#bytes + bytes - (victims[0]?.bytes ?? 0);
     for (const entry of this.#rows.values()) {
       if (space <= 4 * 1024 * 1024 && this.#rows.size - victims.length < 64) break;
-      if (!entry.promise && !victims.includes(entry)) {
+      if (!entry.promise && !entry.details?.pinned() && !victims.includes(entry)) {
         victims.push(entry);
         space -= entry.bytes;
       }
@@ -100,6 +115,17 @@ export class ReportHistory {
     return true;
   }
 
+  /** A later additional task cannot replace the answer of an earlier
+   * transition. Resolve that pair before starting the next assignment. */
+  replacement(id: string, revision: number, valid: boolean, now: number) {
+    const prior = this.find(id, revision - 1);
+    const hold = prior?.promise;
+    if (!prior || hold?.stage !== 'held' || hold.additional) return;
+    this.#finish(
+      prior,
+      valid && hold.deadline > now ? 'Superseded' : 'Earlier report · Read explicitly',
+    );
+  }
   /** Only an accepted answer can replace its predecessor. Distinct
    * deliverables rejoin the FIFO ahead of the newly settled result. */
   settle(id: string, valid: boolean, now: number, post: (frame: DelegatedOutcome) => void) {
@@ -107,7 +133,7 @@ export class ReportHistory {
       const promise = row.promise;
       if (promise?.stage !== 'held') continue;
       if (!valid || promise.deadline <= now) this.#finish(row, 'Earlier report · Read explicitly');
-      else if (!promise.additional) this.#finish(row, 'Superseded');
+      else if (!promise.additional) this.#finish(row, 'Earlier report · Read explicitly');
       else {
         promise.stage = 'ready';
         row.label = 'Ready for parent';
@@ -161,12 +187,22 @@ export class ReportHistory {
   clear() {
     for (const row of this.#rows.values()) this.#remove(row);
   }
+  untrack(id: string) {
+    for (const row of this.#rows.values())
+      if (row.details && row.frame.worker.id === id) {
+        if (this.#rows.delete(row.frame)) this.#bytes -= row.bytes;
+      }
+  }
   close(id: string) {
+    this.untrack(id);
     for (const row of this.#owned(id)) this.#remove(row);
   }
   #remove(row: RecordEntry) {
     this.#finish(row, 'Closed');
-    if (this.#rows.delete(row.frame)) this.#bytes -= row.bytes;
+    if (this.#rows.delete(row.frame)) {
+      this.#bytes -= row.bytes;
+      row.details?.release();
+    }
   }
   #finish(row: RecordEntry, label: string) {
     if (!row.promise) return;
