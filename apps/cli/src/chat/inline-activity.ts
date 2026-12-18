@@ -299,6 +299,14 @@ export function createInlineWorkflowActivity(input: {
           ' gaps · ' +
           String(observation.optionalOmissions?.length ?? 0) +
           ' optional omissions · Task totals exclude the root chat. Open /cost for the full conversation.' +
+          project.unavailableHistory
+            .map(
+              (id) =>
+                '\n' +
+                id +
+                ' · Conversation too long to continue. Review the report or start fresh.',
+            )
+            .join('') +
           observation.jobs
             .flatMap((job, index) =>
               job.state === 'usable'

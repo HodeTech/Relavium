@@ -85,7 +85,8 @@ function identity(entry: ModelPickerEntry) {
   return JSON.stringify([entry.provider, entry.modelId, entry.deployment?.route, entry.routeId]);
 }
 type Capture = () => boolean;
-type Captures = Map<string, Capture | undefined>;
+export type ConnectionCaptures = Map<string, Capture | undefined>;
+type Captures = ConnectionCaptures;
 // Ranking and observation times do not change a reviewed model. Keep
 // all other fields in the comparison, including future capabilities.
 function sameChoice(before: ModelPickerEntry, after: ModelPickerEntry) {
@@ -882,11 +883,24 @@ export class WorkerChoices {
     }
     return page;
   }
+  /** Share this inventory and parent check only within a synchronous
+   * projection. At the next boundary the caller must start a new one. */
+  currentParent(check: object) {
+    try {
+      return this.#page(check).live(this.#host);
+    } catch {
+      return false;
+    }
+  }
   // Discovery and assignment are different scopes. A workflow can only
   // use a contributing model fact after the very same live grant has
   // been admitted for that role in this operation.
-  workflowFacts(keys: readonly string[], recipients: ReadonlySet<string>, owner: object) {
-    const check = inspectRoutes();
+  workflowFacts(
+    keys: readonly string[],
+    recipients: ReadonlySet<string>,
+    owner: object,
+    check = inspectRoutes(),
+  ) {
     return keys.every((id) => {
       const grant = this.#grants.get(id) ?? this.#aliases.get(id);
       return (
@@ -941,6 +955,7 @@ export class WorkerChoices {
     purpose: ModelPurpose,
     tools: boolean,
     owner: object,
+    captures?: Captures,
   ): WorkerRoute | { reason: string } {
     try {
       this.observeMode();
@@ -949,7 +964,8 @@ export class WorkerChoices {
       if (inherited && grant?.expired)
         return { reason: 'Inherited effort limit expired. Review or withdraw it in Activity.' };
       const entry = inherited ? this.#load().find((item) => this.#parent(item)) : grant?.entry;
-      const current = inherited && entry && !grant ? this.#witness(entry) : grant?.current;
+      const current =
+        inherited && entry && !grant ? this.#witness(entry, captures) : grant?.current;
       const scope = inherited ? 'inherited' : grant?.scope;
       const issue = {
         reason: 'Choice unavailable. Review the exact model and account before sending.',
@@ -974,7 +990,20 @@ export class WorkerChoices {
       const why = reason(entry, inquiry, this.#host.capped(), this.#parent(entry));
       if (why) return { reason: why };
       const epoch = this.#epoch;
+      // A first chat-wide effort restriction can arrive after the
+      // assignment. Inspect the current pin for this exact role too.
+      const withinLimit = (page?: InventoryPage) => {
+        if (!inherited || (purpose !== 'workflow' && purpose !== 'synthesis')) return true;
+        const latest = this.inheritedLimit(purpose);
+        return (
+          !latest ||
+          (!latest.expired &&
+            latest.effort === effort &&
+            (latest === grant || latest.current(page)))
+        );
+      };
       const returns = (entries?: InventoryPage) =>
+        withinLimit(entries) &&
         !this.#closed &&
         epoch === this.#epoch &&
         current(entries) &&
@@ -1019,6 +1048,7 @@ export class WorkerChoices {
           !grant?.closed &&
           !reason(entry, inquiry, this.#host.capped(), this.#parent(entry)),
         unchanged: (page) =>
+          withinLimit(page) &&
           !grant?.revoked &&
           epoch === this.#epoch &&
           !this.#closed &&

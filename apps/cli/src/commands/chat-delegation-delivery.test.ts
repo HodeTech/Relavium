@@ -2292,6 +2292,22 @@ it.each(
             : 'Inspect this project, divide the review into independent jobs and run them in parallel. Reconcile the evidence.',
       );
       const summary = built.inlineWorkflows?.list().at(-1);
+      if (scenario === 'default') {
+        const opening = roots[0];
+        const live = roots[1];
+        const workflow = (r: typeof opening) =>
+          JSON.stringify(r?.tools?.find((t) => t.name === 'run_workflow')?.parameters);
+        expect(opening?.system).toContain('Project workflow instructions for this turn');
+        expect(workflow(opening)).toContain('"plan"');
+        expect(workflow(opening)).not.toContain('"tasks"');
+        expect(workflow(live)).toContain('"tasks"');
+        expect(workflow(live)).not.toContain('"plan"');
+        const status = JSON.stringify(
+          opening?.tools?.find((t) => t.name === 'delegation_status')?.parameters,
+        );
+        expect(status).toContain('"synthesis"');
+        expect(status).not.toMatch(/"worker"|"contexts"|"ids"|"wait_ms"/);
+      }
       const evidence = () =>
         JSON.stringify([
           summary,
@@ -2328,7 +2344,18 @@ it.each(
           if (scenario === 'changed') {
             expect(change).toHaveBeenCalledOnce();
             expect(second, evidence()).toHaveLength(0);
-            expect(jobs).not.toContain('synthesis');
+            expect(summary.status, evidence()).toBe('completed');
+            expect(jobs.filter((job) => job === 'area0')).toHaveLength(2);
+            expect(jobs.filter((job) => job === 'area1')).toHaveLength(1);
+            expect(jobs.at(-1)).toBe('synthesis');
+            const reset = roots.findIndex((r) =>
+              JSON.stringify(r.messages).includes('Project evidence changed.'),
+            );
+            expect(reset).toBeGreaterThan(0);
+            expect(JSON.stringify(roots.slice(reset))).not.toContain(
+              'Which line should I inspect?',
+            );
+            expect(approvals).toHaveBeenCalledOnce();
             return;
           }
           expect(JSON.stringify(second[0]?.messages), evidence()).toContain(

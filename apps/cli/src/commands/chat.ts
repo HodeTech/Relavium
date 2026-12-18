@@ -4748,11 +4748,7 @@ export function createChatLineHandler(
               intent,
               brief: line,
               ...(follow ? { selected: follow } : {}),
-              retain: (record) => {
-                if (follow && !follow.independent && record.contexts.length)
-                  projects?.advance(follow.context);
-                projects?.add(activityId, record);
-              },
+              retain: (record) => projects?.add(activityId, record),
               live: owner,
               root: built.agent,
               choices: workerChoices,
@@ -4763,14 +4759,13 @@ export function createChatLineHandler(
               },
               execute: built.runAssignment,
               requiresSynthesis: requestedSynthesis(line),
-              current: () =>
+              current: (check) =>
                 !cancelled() &&
                 !store.isSealed() &&
                 !persister.durabilityFailure &&
                 !built.workOwner?.signal.aborted &&
                 reportWorkspaceCurrent() &&
-                owner.available() &&
-                built.session.canContinueRecipient() &&
+                workerChoices.currentParent(check) &&
                 (intent === 'preview' || store.getSnapshot().mode !== 'plan'),
               review: async (projectReview, signal) =>
                 (await store.requestInstructionConsent(

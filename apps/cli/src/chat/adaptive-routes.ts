@@ -3,6 +3,7 @@ import type { AdaptiveAssignment } from '@relavium/core';
 import type { AdaptivePlan, WorkerChoice } from '@relavium/shared';
 import {
   inspectRoutes,
+  type ConnectionCaptures,
   type WorkerChoices,
   type WorkerRoute,
 } from '../delegation/worker-choices.js';
@@ -11,7 +12,7 @@ import { feasibleRead } from './adaptive-evidence.js';
 
 export type ChoiceHost = Pick<
   WorkerChoices,
-  'admit' | 'retained' | 'reviewReturn' | 'workflowFacts' | 'inheritedLimit'
+  'admit' | 'retained' | 'reviewReturn' | 'workflowFacts'
 >;
 const routeId = (choice: WorkerChoice, synthesis: boolean) =>
   JSON.stringify([synthesis, choice.key, choice.effort]);
@@ -55,14 +56,7 @@ export class AdaptiveRoutes {
       linked ??
       (() => {
         const inspect = inspectRoutes();
-        return (
-          tests.every((check) => check(inspect)) &&
-          routes.every((route) => {
-            if (route.scope !== 'inherited') return true;
-            const limit = choices.inheritedLimit('workflow');
-            return !limit || (!limit.expired && limit.effort === route.effort);
-          })
-        );
+        return tests.every((check) => check(inspect));
       })
     );
   }
@@ -129,6 +123,7 @@ export class AdaptiveRoutes {
     return this.#routes.get(routeId(a.choice, a.role === 'synthesis'));
   }
   resolve(plan: AdaptivePlan, brief: string) {
+    const captures: ConnectionCaptures = new Map();
     const add = (choice: WorkerChoice, synthesis: boolean) => {
       const id = routeId(choice, synthesis);
       if (this.#routes.has(id)) return;
@@ -137,6 +132,7 @@ export class AdaptiveRoutes {
         synthesis ? 'synthesis' : 'workflow',
         !synthesis,
         this,
+        captures,
       );
       if ('reason' in selected) return selected.reason;
       this.#routes.set(id, selected);
@@ -186,12 +182,13 @@ export class AdaptiveRoutes {
       );
     for (const route of this.#routes.values()) this.#releases.push(route.revoke(() => stop()));
   }
-  current() {
+  current(check?: object) {
     try {
+      const inspect = inspectRoutes(check);
       return this.#linked
         ? this.#linked()
-        : [...this.#routes.values()].every(inspectRoutes()) &&
-            this.choices.workflowFacts([...this.#facts], this.#approved, this);
+        : [...this.#routes.values()].every(inspect) &&
+            this.choices.workflowFacts([...this.#facts], this.#approved, this, inspect);
     } catch {
       return false;
     }

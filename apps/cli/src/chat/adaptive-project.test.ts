@@ -208,49 +208,90 @@ describe('activity and recipient ownership', () => {
     }
     expect(release).toHaveBeenCalledOnce();
   });
-  it('does not revive a sibling after manual release and eviction', () => {
-    const { choices, retention, project } = setup();
-    const route = choices.admit(inherit, 'workflow', true, {});
-    if ('reason' in route) throw new Error(route.reason);
-    const memory = new ProjectMemory(retention);
-    expect(memory.consume('Follow up: a regular chat')).toBeUndefined();
-    memory.add('entry', {
-      brief: 'Review',
-      contexts: ['a', 'b'].map((id) => ({
-        assignment: {
-          ...plan.scout,
-          id,
-          role: 'review',
-          optional: false,
-          covers: [],
-          dependsOn: [],
-        },
-        history: [],
-        sources: [],
-        route,
-        current: () => true,
-      })),
-    });
-    expect(memory.actions('entry')?.select('a', 'follow')).toBe(true);
-    const active = memory.consume('Follow up: keep reviewing');
-    if (active?.kind !== 'follow') throw new Error('No active review');
-    expect(retention.usage.held).toBe(1);
-    for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
-    expect(active.owned()).toBe(true);
-    expect(memory.actions('entry')?.select('a', 'follow')).toBe(false);
-    active.finish();
-    active.finish();
-    expect(retention.usage.held).toBe(0);
-    expect(active.owned()).toBe(false);
-    expect(memory.actions('entry')?.select('a', 'follow')).toBe(true);
-    expect(memory.actions('entry')?.select('a', 'release')).toBe(true);
-    expect(memory.actions('entry')?.select('b', 'follow')).toBe(false);
-    for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
-    expect(memory.actions('entry')?.reviewers).toEqual([]);
-    expect(memory.consume('Follow up: check again')).toEqual({ kind: 'expired' });
-    memory.close();
-    return project.close();
+  it.each(['manual release', 'completed follow-up'])(
+    'does not revive a sibling after %s and eviction',
+    (mode) => {
+      const { choices, retention, project } = setup();
+      const route = choices.admit(inherit, 'workflow', true, {});
+      if ('reason' in route) throw new Error(route.reason);
+      const memory = new ProjectMemory(retention);
+      expect(memory.consume('Follow up: a regular chat')).toBeUndefined();
+      memory.add('entry', {
+        brief: 'Review',
+        contexts: ['a', 'b'].map((id) => ({
+          assignment: {
+            ...plan.scout,
+            id,
+            role: 'review',
+            optional: false,
+            covers: [],
+            dependsOn: [],
+          },
+          history: [],
+          sources: [],
+          route,
+          current: () => true,
+        })),
+      });
+      expect(memory.actions('entry')?.select('a', 'follow')).toBe(true);
+      const active = memory.consume('Follow up: keep reviewing');
+      if (active?.kind !== 'follow') throw new Error('No active review');
+      expect(retention.usage.held).toBe(1);
+      for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
+      expect(active.owned()).toBe(true);
+      expect(memory.actions('entry')?.select('a', 'follow')).toBe(false);
+      active.finish();
+      active.finish();
+      expect(retention.usage.held).toBe(0);
+      expect(active.owned()).toBe(false);
+      expect(memory.actions('entry')?.select('a', 'follow')).toBe(true);
+      if (mode === 'manual release')
+        expect(memory.actions('entry')?.select('a', 'release')).toBe(true);
+      else {
+        const next = memory.consume('Follow up: long accepted assignment');
+        if (next?.kind !== 'follow') throw new Error('Missing retry');
+        next.finish(true);
+        next.finish();
+      }
+      expect(memory.actions('entry')?.select('a', 'follow')).toBe(false);
+      expect(retention.usage.held).toBe(0);
+      expect(memory.actions('entry')?.select('b', 'follow')).toBe(false);
+      for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
+      expect(memory.actions('entry')?.reviewers).toEqual([]);
+      expect(memory.consume('Follow up: check again')).toEqual(
+        mode === 'manual release' ? { kind: 'expired' } : undefined,
+      );
+      memory.close();
+      return project.close();
+    },
+  );
+});
+
+it('checks retained evidence once per Activity projection and again on later use', () => {
+  const current = vi.fn(() => true);
+  const memory = new ProjectMemory(new AgentRetention());
+  memory.add('project', {
+    brief: 'Inspect',
+    fixed: { yaml: 'plan', current },
+    contexts: [],
+    results: ['a', 'b'].map((job) => ({
+      job,
+      revision: 1,
+      attempt: 1,
+      text: 'complete',
+      sources: [],
+      current,
+    })),
   });
+  const group = memory.actions('project');
+  expect(group?.results).toHaveLength(2);
+  expect(group?.fixed).toBe(true);
+  expect(current).toHaveBeenCalledOnce();
+  current.mockReturnValue(false);
+  expect(group?.select('', 'save')).toBe(false);
+  expect(memory.actions('project')?.results).toEqual([]);
+  expect(current).toHaveBeenCalledTimes(3);
+  memory.close();
 });
 
 it('interrupts root ownership even during an unanswered planning call', async () => {

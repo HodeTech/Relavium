@@ -190,8 +190,7 @@ function openInline(
   const attachment = port.delegations?.operator?.attachment;
   let preview: WorkerAttachmentPreview | undefined;
   let opening = false;
-  const actions = () => {
-    const group = later();
+  const actions = (group: ReturnType<typeof later>) => {
     if (!group) return [];
     return [
       ...(group.brief
@@ -277,7 +276,10 @@ function openInline(
   let detailLines = linesOf(current);
   let selected: import('../chat/adaptive-project.js').ProjectGuidance | undefined;
   let pending: string | undefined;
-  const menu = (snapshot: InlineWorkflowSnapshot): PopupContent => ({
+  const menu = (
+    snapshot: InlineWorkflowSnapshot,
+    group: ReturnType<typeof later>,
+  ): PopupContent => ({
     kind: 'list',
     lead: historical ? inlineDetail(snapshot) + ' · recorded earlier' : inlineDetail(snapshot),
     heading: {
@@ -287,7 +289,7 @@ function openInline(
     },
     rows: [
       { id: 'detail', label: 'Read detail', detail: 'Node summary, spend and bounded output.' },
-      ...actions(),
+      ...actions(group),
       ...(!historical && snapshot.project
         ? [
             ...(snapshot.project.view.observation.status === 'paused'
@@ -327,6 +329,7 @@ function openInline(
       { id: 'close', label: 'Close' },
     ],
   });
+  const openingGroup = later();
   const spec: PopupSpec = {
     id: `activity-inline-${run.id}`,
     title: 'Activity',
@@ -335,7 +338,7 @@ function openInline(
     steps: [
       {
         name: 'Inline workflow',
-        content: menu(current),
+        content: menu(current, openingGroup),
         enter: 'continue',
       },
       {
@@ -368,7 +371,7 @@ function openInline(
             },
           ]
         : []),
-      ...(!historical && (current.project || later()?.results.length)
+      ...(!historical && (current.project || openingGroup?.results.length)
         ? [
             {
               name: 'Review result',
@@ -399,7 +402,7 @@ function openInline(
     const snapshot = read(child);
     if (!snapshot) return false;
     detailLines = linesOf(snapshot);
-    child.setContent(0, menu(snapshot));
+    child.setContent(0, menu(snapshot, later()));
     child.setContent(1, { kind: 'report', lines: detailLines, page: true });
     return true;
   };
@@ -503,9 +506,8 @@ function openInline(
         child.close();
         return;
       }
-      if (!historical && row && actions().some((item) => item.id === row.id)) {
-        const choices = later();
-        if (!choices) return;
+      const choices = row ? later() : undefined;
+      if (row && choices && actions(choices).some((item) => item.id === row.id)) {
         if (row.id === 'brief') {
           detailLines = [
             'Edit and submit this brief as a new chat request. All recipients need current permission.',

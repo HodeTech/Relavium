@@ -32,8 +32,8 @@ export class EvidenceGrants {
     export: 'omit',
   });
   readonly #entries = new Map<string, readonly Contribution[]>([[this.base.audience, []]]);
-  readonly #active = new Map<string, () => boolean>();
-  workflow(id: string, current: () => boolean) {
+  readonly #active = new Map<string, (check: object) => boolean>();
+  workflow(id: string, current: (check: object) => boolean) {
     this.#active.set(id, current);
     return () => {
       this.#active.delete(id);
@@ -87,7 +87,8 @@ export class EvidenceGrants {
     return parts.every((entry) => {
       if (entry.source === 'workflow-report')
         return (
-          (purpose === 'turn' || purpose === 'summary') && this.#active.get(entry.id)?.() === true
+          (purpose === 'turn' || purpose === 'summary') &&
+          this.#active.get(entry.id)?.(check) === true
         );
       if (entry.source === 'network') return purpose === 'turn' || purpose === 'summary';
       if (this.#policy) return this.#policy(entry, purpose, target, check);

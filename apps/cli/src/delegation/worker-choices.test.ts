@@ -3,6 +3,7 @@ import { projectPublishedBuiltInModels } from '../engine/published-model-roster.
 import { bundledProviderDefinitions } from '../engine/signed-catalog/setup-proposals.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { inspectRoutes, WorkerChoices, type ModelPermission } from './worker-choices.js';
+import { AdaptiveRoutes } from '../chat/adaptive-routes.js';
 import { LiveEvidence } from '../chat/live-evidence.js';
 
 const parent = { provider: 'openai', model: 'parent' };
@@ -533,6 +534,52 @@ it('shows the exact local account label to the operator and falls back safely fo
   expect(choices.recipient()).toContain('parent');
 });
 
+it('rechecks the live inherited effort independently for workflow and synthesis', async () => {
+  const { choices, load, captureConnection } = inventory('chat', 'high');
+  const turn = {};
+  choices.beginTurn(turn);
+  const plan = {
+    goal: 'Review',
+    required: [{ id: 'check', deliverable: 'Report' }],
+    scout: {
+      choice: { key: 'inherit' },
+      reason: 'Scope',
+      instruction: 'List',
+      tools: ['list_directory' as const],
+      inputs: [{ id: 'area', kind: 'directory' as const, path: '.' }],
+    },
+    reviewers: [{ key: 'inherit' }],
+    synthesis: { key: 'inherit' },
+  };
+  const original = new AdaptiveRoutes(choices, ['list_directory']);
+  expect(original.resolve(plan, 'Review')).toBeUndefined();
+  const projection = {};
+  expect(captureConnection).toHaveBeenCalledOnce();
+  load.mockClear();
+  expect(choices.currentParent(projection)).toBe(true);
+  expect(original.current(projection)).toBe(true);
+  expect(original.current(projection)).toBe(true);
+  expect(load).toHaveBeenCalledOnce();
+  expect(original.current()).toBe(true);
+  expect(load).toHaveBeenCalledTimes(2);
+  const prior = original.witnesses();
+  await choices.browse({ ...query, purpose: 'workflow', review: true, query: 'parent' }, 1, turn);
+  expect(choices.inheritedLimit('workflow')?.effort).toBe('high');
+  expect(original.current()).toBe(false);
+  expect(prior()).toBe(false);
+  const next = new AdaptiveRoutes(choices, ['list_directory']);
+  expect(next.resolve(plan, 'Review')).toBeUndefined();
+  expect(next.current()).toBe(true);
+  const valid = next.witnesses();
+  expect(valid()).toBe(true);
+  await choices.browse(
+    { ...query, tools: false, purpose: 'synthesis', review: true, query: 'parent' },
+    1,
+    turn,
+  );
+  expect(next.current()).toBe(false);
+  expect(valid()).toBe(false);
+});
 it('keeps a stale inherited cap visible and closed until review or explicit withdrawal', async () => {
   const { choices, mode, review } = inventory('chat', 'high');
   const turn = {};

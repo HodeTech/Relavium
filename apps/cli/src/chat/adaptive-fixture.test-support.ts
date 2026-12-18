@@ -165,6 +165,23 @@ export function projectFixture(
       action({ action: 'start', plan });
       return;
     }
+    if (last?.type === 'text' && last.text.includes('Project evidence changed.')) {
+      action({ action: 'lookup', page: 1 });
+      return;
+    }
+    const lookup = z
+      .object({ information: z.object({ run: z.string(), revision: z.number() }) })
+      .safeParse(last?.type === 'tool_result' ? last.result : undefined);
+    if (lookup.success) {
+      action({
+        action: 'observe',
+        run: lookup.data.information.run,
+        base: lookup.data.information.revision,
+        after: 0,
+        waitMs: 1000,
+      });
+      return;
+    }
     const result = receipt.safeParse(last?.type === 'tool_result' ? last.result : undefined);
     if (!result.success) {
       scripts.push(textTurn('Check the workflow.'));
@@ -226,8 +243,8 @@ export function projectFixture(
       action({ ...base, action: 'join', omissions: o.gaps });
       return;
     }
-    const failure = o.jobs.find((j) => j.state === 'failed');
-    if (fail && failure?.id === 'area0' && failure.attempt === 1) {
+    const failure = o.jobs.find((j) => j.state === 'failed' || j.state === 'stale');
+    if ((fail || scenario === 'changed') && failure?.id === 'area0' && failure.attempt === 1) {
       action({
         ...base,
         action: 'repair',

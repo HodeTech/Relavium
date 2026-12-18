@@ -25,9 +25,9 @@ const task: AdaptiveAssignment = {
   covers: ['quality'],
   optional: false,
 };
-const read = (path: string, name = 'read_file'): StreamChunk[] => [
+const read = (path: string, name = 'read_file', extra: object = {}): StreamChunk[] => [
   { type: 'tool_call_start', name, id: 'read' },
-  { type: 'tool_call_delta', id: 'read', argsJsonDelta: JSON.stringify({ path }) },
+  { type: 'tool_call_delta', id: 'read', argsJsonDelta: JSON.stringify({ path, ...extra }) },
   { type: 'tool_call_end', id: 'read' },
   stop('tool_use'),
 ];
@@ -43,6 +43,7 @@ function project() {
 }
 async function run(assignment: AdaptiveAssignment, script: StreamChunk[], allowed = true) {
   const { home, dir } = project();
+  if (assignment.tools.includes('search_files')) rmSync(join(dir, 'docs', 'link'));
   const evidence = new AdaptiveEvidence(assignment);
   const attempts = { reserve: vi.fn(() => true), current: () => allowed };
   const sent: LlmRequest[] = [];
@@ -77,6 +78,20 @@ describe('live read witnesses on the inline engine', () => {
     expect(await evidence.current(undefined)).toBe(true);
     writeFileSync(join(dir, 'docs', 'item'), 'different');
     expect(await evidence.current(undefined)).toBe(false);
+  });
+  it('charges search options and every retained assignment through a clarification', async () => {
+    const assignment: AdaptiveAssignment = {
+      ...task,
+      inputs: [{ id: 'files', kind: 'directory', path: 'docs' }],
+      tools: ['search_files'],
+    };
+    const args = { pattern: 'é'.repeat(470), glob: 'item' };
+    const { evidence } = await run(assignment, read('docs', 'search_files', args));
+    expect(evidence.examined).toEqual(['files']);
+    const next = new AdaptiveEvidence(task, evidence);
+    expect(next.retainedBytes).toBeGreaterThanOrEqual(
+      Buffer.byteLength(JSON.stringify([args, assignment, task])),
+    );
   });
   it('uses the real listing when deciding whether discovery is current', async () => {
     const { dir, evidence, sent } = await run(

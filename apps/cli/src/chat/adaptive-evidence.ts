@@ -52,6 +52,7 @@ export class AdaptiveEvidence {
     readonly prior?: AdaptiveEvidence,
   ) {
     if (!feasibleRead(assignment)) refused();
+    this.#retained = Buffer.byteLength(JSON.stringify(assignment));
   }
 
   readonly projectRead = (path: string) =>
@@ -66,6 +67,7 @@ export class AdaptiveEvidence {
     const inspect = async <T extends object>(
       tool: AdaptiveAssignment['tools'][number],
       path: string,
+      opts: object,
       signal: Signal,
       read: (signal: Signal) => Promise<T>,
       complete: (result: T) => boolean,
@@ -96,7 +98,7 @@ export class AdaptiveEvidence {
         empty: empty?.(value) === true,
         ...(item ? { input: item.id } : {}),
       };
-      this.#retained += 512 + Buffer.byteLength(JSON.stringify([tool, path]));
+      this.#retained += 512 + Buffer.byteLength(JSON.stringify([tool, path, opts]));
       this.#raw.set(value, receipt);
       this.#inspections.push(receipt);
       return value;
@@ -109,6 +111,7 @@ export class AdaptiveEvidence {
           : inspect(
               'read_file',
               path,
+              opts,
               signal,
               (s) => fs.readFile(path, opts, s),
               (value) => !value.media && !value.range?.omittedBytes,
@@ -117,6 +120,7 @@ export class AdaptiveEvidence {
         inspect(
           'list_directory',
           path,
+          opts,
           signal,
           (s) => fs.listDirectory(path, opts, s),
           (value) => !value.incomplete && !value.truncated,
@@ -126,6 +130,7 @@ export class AdaptiveEvidence {
         inspect(
           'find_files',
           path,
+          opts,
           signal,
           (s) => fs.findFiles?.(path, opts, s) ?? refused(),
           (value) => !value.stats.incomplete,
@@ -134,6 +139,7 @@ export class AdaptiveEvidence {
         inspect(
           'search_files',
           path,
+          opts,
           signal,
           (s) => fs.searchFiles?.(path, opts, s) ?? refused(),
           (value) => !value.stats.incomplete && value.matches.every((match) => !match.omittedBytes),

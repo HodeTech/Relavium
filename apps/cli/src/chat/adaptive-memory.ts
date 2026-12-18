@@ -32,7 +32,7 @@ export type ProjectSelection =
       instruction: string;
       independent: boolean;
       owned: () => boolean;
-      finish: () => void;
+      finish: (completed?: boolean) => void;
     }
   | { kind: 'save'; yaml: string; current: () => boolean }
   | { kind: 'expired' };
@@ -163,18 +163,26 @@ export class ProjectMemory {
   actions(id: string): ProjectActions | undefined {
     const row = this.#rows.get(id);
     if (!row) return;
+    const checks = new Map<() => boolean, boolean>();
+    const available = (check: () => boolean) => {
+      const prior = checks.get(check);
+      if (prior !== undefined) return prior;
+      const live = check();
+      checks.set(check, live);
+      return live;
+    };
     return {
       brief: row.brief,
       results: [...this.#results].flatMap(([key, { run, result }]) =>
-        run === id && result.current()
+        run === id && available(result.current)
           ? [{ job: result.job, id: key, revision: result.revision, attempt: result.attempt }]
           : [],
       ),
-      fixed: !!row.fixed?.current(),
+      fixed: !!row.fixed && available(row.fixed.current),
       reviewers: row.contexts.map((c) => ({
         id: c.assignment.id,
         recipient: c.route.recipient,
-        available: this.#idle.has(c) && c.current(),
+        available: this.#idle.has(c) && available(c.current),
       })),
       select: (job, mode) => {
         if (this.#rows.get(id) !== row) return false;
@@ -237,15 +245,16 @@ export class ProjectMemory {
       instruction,
       independent,
       owned: () => this.#running.has(context),
-      finish: () => {
+      finish: (completed) => {
+        if (completed && !independent && this.#running.has(context)) {
+          this.#release(context);
+          return;
+        }
         if (this.#running.delete(context)) {
           this.#idle.add(context);
           restore();
         }
       },
     };
-  }
-  advance(context: ProjectContext) {
-    this.#release(context);
   }
 }

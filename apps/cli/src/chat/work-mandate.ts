@@ -119,16 +119,31 @@ export class WorkMandate {
           : blocked;
       }
       const op = adaptiveCall.safeParse(call.args);
+      if (!op.success) {
+        // Only the closed schema's field paths, never rejected keys or values.
+        const fields = op.error.issues
+          .slice(0, 4)
+          .map((issue) => issue.path.join('.') || 'adaptive');
+        const extra = op.error.issues.some((issue) => issue.code === 'unrecognized_keys');
+        return (
+          'Check ' +
+          fields.join(', ') +
+          '. Use one adaptive object, a fresh operation ID and the fields for this action.' +
+          (extra ? ' Remove extra fields. Only start and preview take plan.' : '') +
+          (this.#adaptive.started
+            ? ' Copy run and base from run and revision. Use lookup with page to recover them.'
+            : '')
+        );
+      }
       if (
-        op.success &&
-        (this.#adaptive.linked
+        this.#adaptive.linked
           ? !['follow', 'observe', 'pause', 'resume', 'answer', 'skip', 'stop'].includes(
               op.data.adaptive.action,
             )
-          : op.data.adaptive.action === 'follow')
+          : op.data.adaptive.action === 'follow'
       )
         return blocked;
-      return op.success && (!this.#adaptive.previewOnly || op.data.adaptive.action === 'preview')
+      return !this.#adaptive.previewOnly || op.data.adaptive.action === 'preview'
         ? undefined
         : blocked;
     }

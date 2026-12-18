@@ -78,7 +78,7 @@ export interface ProjectOptions {
   readonly tools: readonly string[];
   readonly execute: RunAssignment;
   readonly slots: Pick<DelegationTree, 'admit' | 'release' | 'retention'>;
-  readonly current: () => boolean;
+  readonly current: (check: object) => boolean;
   readonly interrupt: () => void;
   readonly review: (decision: AdaptiveReview, signal: AbortSignal) => Promise<boolean>;
   readonly update: (view: ProjectView) => void;
@@ -255,9 +255,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     });
     this.#routes = new AdaptiveRoutes(options.choices, options.tools);
     if (linked && source) this.#routes.bind(linked, source.context.route, source.context.current);
-    this.#expire = options.live.grants.workflow(this.#id, () => this.#valid());
+    this.#expire = options.live.grants.workflow(this.#id, (check) => this.#valid(check));
     this.#timer = setTimeout(() => this.stop('interrupted'), durationMs);
     this.#timer.unref();
+  }
+  get started() {
+    return this.#started;
   }
   get linked() {
     return !!this.options.selected;
@@ -279,11 +282,11 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       questions: [...this.#questions].map(([id, detail]) => ({ id, detail })),
     };
   }
-  #valid() {
+  #valid(check: object = {}) {
     if (
       this.#closed ||
       this.#abort.signal.aborted ||
-      !this.options.current() ||
+      !this.options.current(check) ||
       (this.options.selected && !this.options.selected.owned())
     )
       return false;
@@ -291,17 +294,45 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     return (
       state.remainingMs > 0 &&
       !['failed', 'settling', 'interrupted', 'cancelled'].includes(state.status) &&
-      this.#routes.current()
+      this.#routes.current(check)
     );
   }
+  get unavailableHistory() {
+    return this.view.observation.jobs
+      .filter(
+        (job) =>
+          job.state === 'usable' &&
+          ['review', 'verify'].includes(job.role) &&
+          !this.#history.has(job.id),
+      )
+      .map((job) => job.id);
+  }
+  async #plannerReady() {
+    if (this.#parkedObservation !== undefined) {
+      const sequence = this.#parkedObservation;
+      this.#parkedObservation = undefined;
+      await this.#wait(sequence, cap.waitMs, this.#abort.signal);
+    }
+    if (this.#operatorHold) await this.#ready(this.#abort.signal);
+  }
   readonly attempts: AdaptiveAttemptGuard = {
+    resetPlanner: async () => {
+      if (!this.#started) return false;
+      await this.#plannerReady();
+      if (!(await this.#refresh(this.#abort.signal)))
+        throw new Error('Workflow evidence unavailable.');
+      if (!this.#stale) return false;
+      this.#stale = false;
+      this.#parkedObservation = undefined;
+      this.#shownUsage = 0;
+      this.#shownQuestions.clear();
+      for (const record of this.#receipts.values()) this.#issued.delete(record);
+      for (const id of this.#guidance.keys()) this.#newDirections.add(id);
+      return true;
+    },
     ready: async () => {
-      if (this.#parkedObservation !== undefined) {
-        const sequence = this.#parkedObservation;
-        this.#parkedObservation = undefined;
-        await this.#wait(sequence, cap.waitMs, this.#abort.signal);
-      }
-      if (this.#operatorHold) await this.#ready(this.#abort.signal);
+      // Also guard a direct provider admission or a new hold after preparation.
+      await this.#plannerReady();
       if (this.#started && (!(await this.#refresh(this.#abort.signal)) || this.#stale))
         throw new Error('Workflow evidence changed.');
     },
@@ -451,6 +482,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       )
         this.#retain(this.options.retain);
     } finally {
+      // Retire successful versions even when no successor fits the
+      // retention budget or report delivery was not confirmed.
+      this.options.selected?.finish(final.jobs.some((job) => job.state === 'usable'));
       this.#routes.release(this.#started);
       this.#expire();
     }
@@ -576,6 +610,11 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   #prune() {
     for (const job of this.view.observation.jobs) {
       if (job.state !== 'usable') this.#receipts.delete(job.id);
+      if (job.state === 'stale') {
+        this.#history.delete(job.id);
+        this.#guidance.delete(job.id);
+        this.#newDirections.delete(job.id);
+      }
       if (job.state !== 'question') {
         this.#questions.delete(job.id);
         this.#shownQuestions.delete(job.id);
@@ -585,6 +624,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     }
   }
   async #refresh(signal: AbortSignalLike | undefined, dependencies?: readonly string[]) {
+    // Account reads are synchronous. Let pending filesystem completions,
+    // cancellation and operator input run between groups of live checks.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (this.#closed || this.#abort.signal.aborted || signal?.aborted) return false;
     const selected = this.options.selected;
     if (selected && !selected.independent) {
       for (const source of selected.context.sources) {
@@ -660,6 +703,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         !(await this.#refresh(signal))
       )
         return refused('Evidence unavailable.');
+      if (this.#stale && op.action !== 'stop')
+        return refused('Evidence changed. Refresh current tasks.');
       if (op.action === 'join' && [...this.#receipts.values()].some((r) => !this.#confirmed.has(r)))
         return refused('Call observe to read remaining reports before joining.');
       if (op.action === 'answer' && this.options.selected?.independent)
@@ -868,7 +913,6 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
 
   #reply(): AdaptiveReply {
     const { observation, questions } = this.view;
-    this.#stale = false;
     if (
       observation.sequence === this.#lastSequence &&
       !this.#inflight.size &&

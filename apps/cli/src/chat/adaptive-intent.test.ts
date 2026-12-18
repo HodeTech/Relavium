@@ -95,6 +95,19 @@ describe('interactive project origin', () => {
       expect(owner.check([inquiry, call(name)])).toBeTruthy();
     }
     expect(owner.check([call('run_workflow', { workflow: 'saved' })])).toBeTruthy();
+    const correction = owner.check([
+      call('run_workflow', {
+        adaptive: {
+          action: 'observe',
+          after: 0,
+          operation: 'wait',
+          unlisted_marker: 'private_value',
+        },
+      }),
+    ]);
+    expect(correction).toContain('adaptive.base');
+    expect(correction).toContain('Remove extra fields');
+    expect(correction).not.toMatch(/unlisted_marker|private_value/);
     expect(owner.check([call('delegation_status', { view: 'contexts' })])).toBeTruthy();
     expect(owner.check([{ ...inquiry, providerExecuted: true }])).toBeTruthy();
     expect(owner.check([inquiry, inquiry])).toBeTruthy();
