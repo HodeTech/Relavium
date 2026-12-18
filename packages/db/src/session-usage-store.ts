@@ -50,6 +50,7 @@ export interface SessionUsageStore {
   readonly createFreshSession: (
     seed: FreshSessionSeed,
     selection?: Extract<LocalModelSelection, { scope: 'session' }>,
+    titleGeneration?: string,
   ) => void;
   /** Read-only, one SQLite snapshot, never an acknowledgement or receipt capability. */
   readonly loadCoverage: (sessionId: string) => SessionUsageSnapshot | undefined;
@@ -73,7 +74,7 @@ export function createSessionUsageStore(db: Db): SessionUsageStore {
     beginInvocation: (input, owner) => beginSessionUsageInvocation(db, input, owner),
     disposition: (receipt, disposition) => disposeSessionUsageInvocation(db, receipt, disposition),
     retire: (receipt) => retireSessionUsageInvocation(db, receipt),
-    createFreshSession: (seed, selection) => {
+    createFreshSession: (seed, selection, titleGeneration) => {
       if (Object.keys(seed).some((key) => !FRESH_FIELDS.has(key)))
         throw new SessionUsageError('not_fresh');
       const row = toAgentSessionRow({
@@ -104,7 +105,7 @@ export function createSessionUsageStore(db: Db): SessionUsageStore {
             .values(selection === undefined ? row : { ...row, agentSnapshot: null })
             .run();
           if (owner.changes !== 1) throw new SessionUsageError('history_invalid');
-          initializeChatName(tx, row.id, seed.title !== undefined);
+          initializeChatName(tx, row.id, seed.title !== undefined, titleGeneration ?? '');
           // The ONLY clearing write: this transaction just inserted a genuinely new, empty owner.
           const cleared = tx
             .update(agentSessions)

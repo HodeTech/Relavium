@@ -1304,6 +1304,8 @@ export const sessionNames = sqliteTable(
     sessionId: text('session_id')
       .primaryKey()
       .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    // Null on upgrade, empty for a fresh chat started with titles Off.
+    titleGeneration: text('title_generation'),
     seed: text('seed').$type<'legacy' | 'pending' | 'fixed'>().notNull().default('legacy'),
     source: text('source').$type<'none' | 'local' | 'model' | 'user'>().notNull().default('none'),
     value: text('value'),
@@ -1323,6 +1325,46 @@ export const sessionNames = sqliteTable(
       'session_names_value',
       sql`(${t.source} = 'none' and ${t.revision} = 0 and ${t.value} is null and ${t.comparison} is null) or
   (${t.source} <> 'none' and ${t.revision} > 0 and ${t.value} is not null and length(${t.value}) between 1 and 256 and ${t.comparison} is not null and length(${t.comparison}) between 1 and 256)`,
+    ),
+  ],
+);
+
+// ADR-0244. Private operator authority and at most two accounting rows per session.
+export const titleActivations = sqliteTable(
+  'title_activations',
+  {
+    operator: text('operator').primaryKey(),
+    activation: text('activation').notNull(),
+  },
+  (t) => [check('title_activation_bound', sql`length(${t.activation}) between 1 and 32768`)],
+);
+
+export const sessionTitleUsage = sqliteTable(
+  'session_title_usage',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    purpose: text('purpose', { enum: ['automatic', 'suggestion'] }).notNull(),
+    attemptId: text('attempt_id').notNull(),
+    invocation: text('invocation').notNull(),
+    state: text('state', { enum: ['pending', 'incomplete', 'closed', 'settled'] }).notNull(),
+    revision: integer('revision').notNull(),
+    input: integer('input').notNull().default(0),
+    output: integer('output').notNull().default(0),
+    costMicrocents: integer('cost_microcents').notNull().default(0),
+    calls: integer('calls').notNull().default(0),
+    unknown: integer('unknown').notNull().default(0),
+    startedAt: text('started_at').notNull(),
+    chargedAt: text('charged_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.purpose] }),
+    check('session_title_purpose', sql`${t.purpose} in ('automatic','suggestion')`),
+    check('session_title_state', sql`${t.state} in ('pending','incomplete','closed','settled')`),
+    check(
+      'session_title_bounds',
+      sql`${t.input} between 0 and 9007199254740991 and ${t.output} between 0 and 9007199254740991 and ${t.revision} between 0 and 9007199254740991 and ${t.costMicrocents} between 0 and 9007199254740991 and ${t.calls} between 0 and 9007199254740991 and ${t.unknown} between 0 and 9007199254740991`,
     ),
   ],
 );

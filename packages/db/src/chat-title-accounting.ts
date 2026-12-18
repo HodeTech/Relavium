@@ -1,0 +1,369 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { and, eq } from 'drizzle-orm';
+import {
+  canonicalJson,
+  ChatTitleActivationSchema,
+  TitleClaimSchema,
+  type TitleClaim,
+  type ChatTitlePurpose,
+  type ChatTitleActivation,
+} from '@relavium/shared';
+import { openExistingRegistryWriter, type Db, type TxDb } from './client.js';
+import { databaseLocation, verifyDatabaseLocation } from './database-file-identity.js';
+import {
+  agentSessions,
+  sessionNames,
+  sessionTitleUsage,
+  sessionUsageInvocations,
+  titleActivations,
+} from './schema.js';
+import { checkTitleSpend } from './route-spend-store.js';
+import { SessionUsageError } from './session-usage-revision.js';
+import type { SessionUsageReceipt } from './session-usage-receipt.js';
+
+function refuse(): never {
+  throw new SessionUsageError('receipt_invalid');
+}
+export function titleDatabase(db: Db) {
+  if (db.$client.memory || !verifyDatabaseLocation(db)) return refuse();
+  const location = databaseLocation(db.$client.name);
+  if (!location?.file || !verifyDatabaseLocation(db)) return refuse();
+  const { path, file, parent } = location;
+  const identity = createHash('sha256')
+    .update(
+      canonicalJson([
+        path,
+        String(parent.device),
+        String(parent.inode),
+        String(file.device),
+        String(file.inode),
+      ]),
+    )
+    .digest('hex');
+  return { path, identity };
+}
+
+/** Open only an existing file and close on every mismatch. The parent rechecks its original handle at send. */
+export function openTitleDatabase(expected: ReturnType<typeof titleDatabase>) {
+  const client = openExistingRegistryWriter(expected.path);
+  try {
+    const current = titleDatabase(client.db);
+    if (current.path !== expected.path || current.identity !== expected.identity) return refuse();
+    return client;
+  } catch (error) {
+    client.sqlite.close();
+    throw error;
+  }
+}
+
+function natural(n: number): number {
+  return Number.isSafeInteger(n) && n >= 0 ? n : refuse();
+}
+function readActivation(db: Db | TxDb, operator: string): ChatTitleActivation | null {
+  const row = db
+    .select()
+    .from(titleActivations)
+    .where(eq(titleActivations.operator, operator))
+    .get();
+  if (!row) return null;
+  const parsed = ChatTitleActivationSchema.safeParse(JSON.parse(row.activation));
+  if (
+    !parsed.success ||
+    parsed.data.operator !== operator ||
+    canonicalJson(parsed.data) !== row.activation
+  )
+    return refuse();
+  return parsed.data;
+}
+
+/** Use only on the dedicated no-wait owner. Commits serialize with the native send and name publication. */
+export function createTitleAuthority(db: Db) {
+  return {
+    read: (operator: string) => readActivation(db, operator),
+    replace: (expected: string | null, value: Pick<ChatTitleActivation, 'operator' | 'grant'>) => {
+      const fresh = ChatTitleActivationSchema.parse({
+        ...value,
+        version: 1,
+        generation: randomUUID(),
+      });
+      if (db.$client.inTransaction || db.$client.pragma('busy_timeout', { simple: true }) !== 0)
+        return refuse();
+      return db.transaction(
+        (tx) => {
+          const operator = fresh.operator;
+          if ((readActivation(tx, operator)?.generation ?? null) !== expected) return refuse();
+          const activation = canonicalJson(fresh);
+          tx.insert(titleActivations)
+            .values({ operator, activation })
+            .onConflictDoUpdate({ target: titleActivations.operator, set: { activation } })
+            .run();
+          return fresh;
+        },
+        { behavior: 'immediate' },
+      );
+    },
+  };
+}
+
+export type { TitleClaim } from '@relavium/shared';
+
+type Row = typeof sessionTitleUsage.$inferSelect;
+function rows(tx: TxDb, sessionId: string) {
+  return tx
+    .select()
+    .from(sessionTitleUsage)
+    .where(eq(sessionTitleUsage.sessionId, sessionId))
+    .all();
+}
+function counters(row?: Row) {
+  return {
+    calls: natural(row?.calls ?? 0),
+    input: natural(row?.input ?? 0),
+    output: natural(row?.output ?? 0),
+    costMicrocents: natural(row?.costMicrocents ?? 0),
+    unknown: natural(row?.unknown ?? 0),
+    pending: row?.state === 'pending' ? 1 : 0,
+  };
+}
+
+export function titleSubtotals(tx: TxDb, sessionId: string) {
+  const values = rows(tx, sessionId);
+  const name = tx
+    .select({ generation: sessionNames.titleGeneration })
+    .from(sessionNames)
+    .where(eq(sessionNames.sessionId, sessionId))
+    .get();
+  return {
+    fromCreation: typeof name?.generation === 'string',
+    automatic: counters(values.find((v) => v.purpose === 'automatic')),
+    suggestion: counters(values.find((v) => v.purpose === 'suggestion')),
+  };
+}
+export type TitleSubtotals = ReturnType<typeof titleSubtotals>;
+
+export function verifyTitleScope(tx: TxDb, sessionId: string, model: string, claim: TitleClaim) {
+  if (!TitleClaimSchema.safeParse(claim).success) return refuse();
+  const { operator, generation, expectedRevision } = claim;
+  const live = readActivation(tx, operator);
+  if ((live?.generation ?? null) !== generation) return refuse();
+  const name = tx.select().from(sessionNames).where(eq(sessionNames.sessionId, sessionId)).get();
+  if (!name || name.revision !== natural(expectedRevision)) return refuse();
+  if (
+    claim.purpose === 'automatic' &&
+    (!live?.grant ||
+      live.grant.process !== claim.process ||
+      live.grant.connection !== claim.connection ||
+      live.grant.deployment.model !== model ||
+      name.titleGeneration !== generation ||
+      (name.source !== 'none' && name.source !== 'local'))
+  )
+    return refuse();
+}
+
+/** Only the dispatch check may subtract its own confirmed pending row. */
+function verifyAdmission(
+  tx: TxDb,
+  receipt: SessionUsageReceipt,
+  claim: TitleClaim,
+  ownPending: 0 | 1,
+) {
+  const { sessionId, model } = receipt;
+  verifyTitleScope(tx, sessionId, model, claim);
+  const a = agentSessions;
+  const root = tx
+    .select({
+      input: a.totalInputTokens,
+      output: a.totalOutputTokens,
+      cost: a.totalCostMicrocents,
+      conservative: a.totalConservativeMicrocents,
+      pending: a.usagePendingInvocations,
+      unknown: a.usageUnknownCalls,
+      taint: a.usageUnverified,
+      revision: a.usageMutationRevision,
+      ack: a.usageAckRevision,
+      deleted: a.deletedAt,
+      cwd: a.workingDir,
+      status: a.status,
+    })
+    .from(a)
+    .where(eq(a.id, sessionId))
+    .get();
+  if (
+    !root ||
+    root.deleted !== null ||
+    root.cwd !== claim.workingDir ||
+    root.status !== 'active' ||
+    root.pending !== ownPending
+  )
+    return refuse();
+  const tokens = natural(claim.limits.tokens);
+  const usd = natural(claim.limits.usd);
+  const totals = titleSubtotals(tx, sessionId);
+  const { automatic, suggestion } = totals;
+  if (automatic.pending + suggestion.pending !== ownPending) return refuse();
+  if (
+    (tokens || usd) &&
+    (root.taint ||
+      root.revision !== root.ack ||
+      root.unknown !== 0 ||
+      automatic.unknown !== 0 ||
+      suggestion.unknown !== 0)
+  )
+    return refuse();
+  if (
+    tokens &&
+    (!totals.fromCreation ||
+      natural(
+        natural(root.input) +
+          natural(root.output) +
+          automatic.input +
+          automatic.output +
+          suggestion.input +
+          suggestion.output,
+      ) >= tokens)
+  )
+    return refuse();
+  if (usd && natural(natural(root.cost) + natural(root.conservative)) >= usd) return refuse();
+}
+
+function key(receipt: SessionUsageReceipt, purpose: ChatTitlePurpose) {
+  return and(
+    eq(sessionTitleUsage.sessionId, receipt.sessionId),
+    eq(sessionTitleUsage.purpose, purpose),
+  );
+}
+// Match the original review even if a second valid claim is supplied. The live
+// budget is deliberately re-evaluated and never acts as an identity.
+function correlation(receipt: SessionUsageReceipt, claim: TitleClaim) {
+  const authority = createHash('sha256')
+    .update(
+      canonicalJson({ ...claim, limits: null, model: receipt.model, sessionId: receipt.sessionId }),
+    )
+    .digest('hex');
+  return canonicalJson({ invocation: receipt.invocation, authority });
+}
+
+function matching(tx: TxDb, receipt: SessionUsageReceipt, claim: TitleClaim) {
+  const row = tx.select().from(sessionTitleUsage).where(key(receipt, claim.purpose)).get();
+  if (
+    !row ||
+    row.attemptId !== claim.attemptId ||
+    row.revision !== claim.expectedRevision ||
+    row.invocation !== correlation(receipt, claim)
+  )
+    return refuse();
+  return row;
+}
+
+/** Claim and durable pending evidence commit together. Never replace an outstanding attempt. */
+export function claimTitle(tx: TxDb, receipt: SessionUsageReceipt, claim: TitleClaim) {
+  const purpose = claim.purpose;
+  verifyAdmission(tx, receipt, claim, 0);
+  for (const row of rows(tx, receipt.sessionId)) {
+    if (
+      row.state === 'pending' ||
+      row.state === 'incomplete' ||
+      row.attemptId === claim.attemptId ||
+      (row.purpose === 'automatic' && purpose === 'automatic')
+    )
+      return refuse();
+  }
+  const detail = {
+    attemptId: claim.attemptId,
+    invocation: correlation(receipt, claim),
+    state: 'pending' as const,
+    revision: claim.expectedRevision,
+    startedAt: claim.startedAt,
+  };
+  tx.insert(sessionTitleUsage)
+    .values({ sessionId: receipt.sessionId, purpose, ...detail })
+    .onConflictDoUpdate({
+      target: [sessionTitleUsage.sessionId, sessionTitleUsage.purpose],
+      set: detail,
+    })
+    .run();
+}
+
+export function checkTitleHandoff(tx: TxDb, receipt: SessionUsageReceipt, claim: TitleClaim) {
+  if (matching(tx, receipt, claim).state !== 'pending') return refuse();
+  const inv = receipt.invocation;
+  const u = sessionUsageInvocations;
+  const pending = tx
+    .select()
+    .from(u)
+    .where(
+      and(
+        eq(u.sessionId, receipt.sessionId),
+        eq(u.producerId, inv.producerId),
+        eq(u.ordinal, inv.ordinal),
+      ),
+    )
+    .get();
+  if (
+    !pending ||
+    pending.coverageState !== 'pending' ||
+    pending.model !== receipt.model ||
+    pending.dispatchId !== inv.dispatchId ||
+    pending.round !== inv.round ||
+    pending.chainAttempt !== inv.chainAttempt
+  )
+    return refuse();
+  verifyAdmission(tx, receipt, claim, 1);
+  checkTitleSpend(tx, claim.attemptId, receipt, 'handoff', claim.limits.usd);
+}
+
+export function checkTitlePublication(tx: TxDb, receipt: SessionUsageReceipt, claim: TitleClaim) {
+  verifyTitleScope(tx, receipt.sessionId, receipt.model, claim);
+  const row = matching(tx, receipt, claim);
+  checkTitleSpend(tx, claim.attemptId, receipt, 'publication', 0);
+  // Initially only verified zero-rate deployments qualify.
+  if (
+    row.state !== 'settled' ||
+    row.calls < 1 ||
+    row.costMicrocents !== 0 ||
+    row.unknown !== 0 ||
+    !row.chargedAt
+  )
+    return refuse();
+}
+
+/** Caller has already proved possession of the receipt on the original connection. */
+export function settleTitle(
+  tx: TxDb,
+  receipt: SessionUsageReceipt,
+  claim: TitleClaim,
+  result:
+    | 'incomplete'
+    | 'closed'
+    | {
+        inputTokens: number;
+        outputTokens: number;
+        costMicrocents: number;
+        priced: boolean;
+        ts: number;
+      },
+) {
+  const prior = matching(tx, receipt, claim);
+  if (prior.state !== 'pending' && prior.state !== 'incomplete') return refuse();
+  const change =
+    typeof result === 'string'
+      ? {
+          state: result,
+          unknown: natural(prior.unknown + (result === 'incomplete' ? 1 : 0)),
+        }
+      : {
+          state: 'settled' as const,
+          unknown: natural(
+            prior.unknown - (prior.state === 'incomplete' ? 1 : 0) + (result.priced ? 0 : 1),
+          ),
+          input: natural(prior.input + natural(result.inputTokens)),
+          output: natural(prior.output + natural(result.outputTokens)),
+          costMicrocents: natural(prior.costMicrocents + natural(result.costMicrocents)),
+          calls: natural(prior.calls + 1),
+          chargedAt: new Date(natural(result.ts)).toISOString(),
+        };
+  if (
+    tx.update(sessionTitleUsage).set(change).where(key(receipt, claim.purpose)).run().changes !== 1
+  )
+    return refuse();
+}

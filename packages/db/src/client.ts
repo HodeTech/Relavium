@@ -151,6 +151,7 @@ export function openExistingRegistryWriter(
       path,
     );
   }
+  const startingLocation = databaseLocation(path);
   const sqlite = openOwnedExistingSqlite(path, { timeout: 0 });
   const close = (): void => {
     if (sqlite.open) sqlite.close();
@@ -167,6 +168,7 @@ export function openExistingRegistryWriter(
     syncHistoryCheckpoints(sqlite, path);
     const db = drizzle(sqlite, { schema });
     rememberOwnedClient(db, sqlite);
+    rememberDatabaseLocation(db, startingLocation, databaseLocation(path));
     return { db, sqlite, path };
   } catch (cause) {
     close();

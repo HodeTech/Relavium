@@ -95,7 +95,7 @@ export class RouteSpendStateError extends RelaviumError {
   }
 }
 
-interface ReserveInput {
+export interface ReserveInput {
   readonly invocationId: string;
   readonly ownerScopeSha256: string;
   readonly usageSha256?: string;
@@ -116,7 +116,7 @@ interface ReserveInput {
   readonly now: number;
 }
 
-type RouteSpendOutcome =
+export type RouteSpendOutcome =
   | { readonly kind: 'unsent' }
   | { readonly kind: 'uncertain' }
   | {
@@ -248,6 +248,79 @@ function assertSessionCapacity(
 function checkClock(now: number, from: number, to?: number): void {
   if (!isCount(now) || now < from || (to !== undefined && now > to))
     throw new RouteSpendStateError('clock_changed');
+}
+
+export function nonMeteredTitleBasis(basis: RouteSpendBasis) {
+  return (
+    basis.authority.kind === 'operator' &&
+    basis.price.unit === 'USD' &&
+    basis.price.scale === 8 &&
+    basis.price.evidenceRef === NON_METERED_ROUTE_EVIDENCE &&
+    !basis.price.contextTiers.length &&
+    basis.price.rates.every(({ amount }) => amount === '0')
+  );
+}
+
+/** Only a new, zero-price reservation. Do not queue behind another writer. */
+export function reserveTitleSpend(db: Db, input: ReserveInput) {
+  if (
+    db.$client.inTransaction ||
+    db.$client.pragma('busy_timeout', { simple: true }) !== 0 ||
+    !input.usageSha256 ||
+    !input.dispatchIntent ||
+    !nonMeteredTitleBasis(input.basis)
+  )
+    throw new RouteSpendStateError('invalid_basis');
+  return withOwnedSqlite(() =>
+    db.transaction(
+      (tx) => {
+        const result = spendWrites((work) => work(tx), false).reserve(input);
+        if (result.kind !== 'reserved' || result.attempt.reserved !== 0)
+          throw new RouteSpendStateError('conflicting_receipt');
+        return result.attempt;
+      },
+      { behavior: 'immediate' },
+    ),
+  );
+}
+
+/** Called in the dispatch transaction, and again after both ledger writes. */
+export function checkTitleSpend(
+  tx: TxDb,
+  id: string,
+  identity: { sessionId: string; model: string; invocation: UsageInvocation },
+  stage: 'handoff' | 'publication',
+  usd: number,
+) {
+  const row = lookup(tx, id);
+  const owner = spendOwnerSha256({ kind: 'session', id: identity.sessionId });
+  if (
+    !row ||
+    row.ownerScopeSha256 !== owner ||
+    row.usageSha256 !== spendUsageSha256(identity.invocation) ||
+    row.model !== identity.model ||
+    !nonMeteredTitleBasis(basisOf(row)) ||
+    row.reserved !== 0 ||
+    (stage === 'handoff'
+      ? row.status !== 'pending_dispatch' || row.finishedAt !== null
+      : row.status !== 'settled' || row.realized !== 0 || row.sessionCostAcknowledgedAt === null)
+  )
+    throw new RouteSpendStateError('conflicting_receipt');
+  // Require positive headroom even on a free route. This attempt contributes exactly zero.
+  if (stage === 'handoff' && usd)
+    assertSessionCapacity(tx, owner, { id: identity.sessionId, maximum: usd }, 1);
+  return row;
+}
+
+/** Synchronous forecast only. The child must independently settle the original row. */
+export function previewTitleSpend(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: number) {
+  if (
+    row.status !== 'pending_dispatch' ||
+    row.reserved !== 0 ||
+    !nonMeteredTitleBasis(basisOf(row))
+  )
+    throw new RouteSpendStateError('invalid_basis');
+  return closeOutcome(row, outcome, now);
 }
 
 function closeOutcome(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: number) {

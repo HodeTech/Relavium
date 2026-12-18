@@ -33,11 +33,12 @@ export function withSessionUsageWrite<T>(
   body: (tx: TxDb) => T,
   selection?: number | typeof settleSelectedAttempt | typeof maintainSession,
   publishFresh?: (tx: TxDb) => void,
+  admission: 'ordinary' | 'optional' = 'ordinary',
 ): T {
   if (db.$client.inTransaction) throw new SessionUsageError('transaction_active');
   const owners = [...new Set(sessionIds)];
   try {
-    return withBusyRetry(() =>
+    const attempt = () =>
       db.transaction(
         (tx) => {
           if (selection !== undefined && selection !== maintainSession && owners.length !== 1)
@@ -56,8 +57,14 @@ export function withSessionUsageWrite<T>(
           return result;
         },
         { behavior: 'immediate' },
-      ),
-    );
+      );
+    if (admission === 'optional') {
+      // The isolated title connection must never inherit a busy wait.
+      if (db.$client.pragma('busy_timeout', { simple: true }) !== 0)
+        throw new SessionUsageError('receipt_invalid');
+      return attempt();
+    }
+    return withBusyRetry(attempt);
   } catch (error) {
     if (isRevisionExhaustion(error))
       throw new SessionUsageError('revision_exhausted', { cause: error });

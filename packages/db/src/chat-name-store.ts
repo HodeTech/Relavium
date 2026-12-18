@@ -1,8 +1,11 @@
+import { checkTitlePublication, type TitleClaim } from './chat-title-accounting.js';
+import type { SessionUsageReceipt } from './session-usage-receipt.js';
 import { sessionProject } from './session-visibility.js';
 import {
   AgentSessionSchema,
   RelaviumError,
   chatName,
+  modelChatName,
   type ChatName,
   type LocalChatName,
 } from '@relavium/shared';
@@ -196,6 +199,43 @@ export function createChatNameStore(db: Db) {
         'no-wait',
       );
     },
+    publishTitle: (
+      opts: Owner & {
+        readonly name: ChatName;
+        readonly claim: TitleClaim;
+        readonly identity: SessionUsageReceipt;
+        readonly excerpt: string;
+      },
+    ) => {
+      const { name, claim, identity } = opts;
+      const checked = modelChatName(name.value, opts.excerpt, (s) => s);
+      if (
+        !checked ||
+        checked.comparison !== name.comparison ||
+        checked.value !== name.value ||
+        claim.purpose !== 'automatic' ||
+        claim.workingDir !== opts.workingDir ||
+        identity.sessionId !== opts.id ||
+        db.$client.pragma('busy_timeout', { simple: true }) !== 0
+      )
+        throw new ChatNameError('invalid');
+      return guarded(db, opts, (tx, before) => {
+        checkTitlePublication(tx, identity, claim);
+        if (
+          before.seed !== 'fixed' ||
+          before.revision !== claim.expectedRevision ||
+          (before.source !== 'none' && before.source !== 'local')
+        )
+          throw new ChatNameError('stale');
+        update(tx, opts.id, before, {
+          ...checked,
+          source: 'model',
+          clipped: false,
+          revision: before.revision + 1,
+        });
+        return true;
+      });
+    },
     /** A preview does not call this. The reviewed export must still own its session. */
     fixFallback: (owner: Owner) =>
       guarded(db, owner, (tx, before) => {
@@ -206,10 +246,19 @@ export function createChatNameStore(db: Db) {
 }
 
 /** Within the same transaction as creation, prior to any retained exchange. */
-export function initializeChatName(tx: TxDb, id: string, hasSeed: boolean) {
+export function initializeChatName(
+  tx: TxDb,
+  id: string,
+  hasSeed: boolean,
+  titleGeneration?: string,
+) {
   const inserted = tx
     .insert(sessionNames)
-    .values({ sessionId: id, seed: hasSeed ? 'legacy' : 'pending' })
+    .values({
+      sessionId: id,
+      seed: hasSeed ? 'legacy' : 'pending',
+      titleGeneration: titleGeneration ?? null,
+    })
     .run();
   if (inserted.changes !== 1) throw new ChatNameError('unavailable');
 }

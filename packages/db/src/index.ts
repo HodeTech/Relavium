@@ -86,6 +86,10 @@ export {
 } from './signed-catalog-store.js';
 export {
   createRouteSpendStore,
+  nonMeteredTitleBasis,
+  reserveTitleSpend,
+  previewTitleSpend,
+  type RouteSpendOutcome,
   spendOwnerSha256,
   spendUsageSha256,
   RouteSpendStateError,
@@ -351,6 +355,15 @@ export type {
   SessionUsageInvocationInput,
   SessionUsageOwner,
 } from './session-usage-receipt.js';
+export {
+  createTitleAuthority,
+  titleDatabase,
+  openTitleDatabase,
+  checkTitlePublication,
+  checkTitleHandoff,
+  type TitleClaim,
+  type TitleSubtotals,
+} from './chat-title-accounting.js';
 export { ChatNameError, createChatNameStore, type SavedChatName } from './chat-name-store.js';
 export {
   createChatHistoryStore,

@@ -1,4 +1,6 @@
--- Test-only reset for historical schema fixtures before replaying migrations 0052 through 0062.
+-- Test-only reset for historical schema fixtures before replaying migrations 0052 through 0063.
+DROP TABLE IF EXISTS session_title_usage;
+DROP TABLE IF EXISTS title_activations;
 DROP TRIGGER IF EXISTS session_seed_fixed;
 DROP TABLE IF EXISTS session_names;
 DROP TABLE IF EXISTS chat_removals;
