@@ -27,6 +27,7 @@
  * so it shares this window).
  */
 
+import { activeWorkflowTools } from '../tools/adaptive-workflow.js';
 import { isNotesTool } from '../notes/tools.js';
 import { isPrivateContextTool } from '../skills/tools.js';
 
@@ -3637,6 +3638,23 @@ async function driveAgentTurn(
       if (toolTurn > 0) {
         if (params.refreshToolAdvertisement !== undefined && params.signal !== undefined)
           await params.refreshToolAdvertisement(params.signal);
+        const guard = params.dispatchContext.adaptive?.attempts;
+        if (!params.adaptiveAttempt && guard?.resetPlanner && (await guard.resetPlanner())) {
+          // A tool result can become stale together with subsequent model
+          // decisions. Keep the real tool history for accounting, but send
+          // neither stale data nor any derivative messages. The fixed notice
+          // carries no user or host input and confers no new authority.
+          messages.length = 0;
+          messages.push(...firstRequest.messages);
+          const last = messages.at(-1);
+          const notice = {
+            type: 'text' as const,
+            text: 'Project evidence changed. The workflow is still open. Recover its live state with run_workflow lookup page 1, then observe from sequence 0. Review only stale tasks for repair. Do not start a second run.',
+          };
+          if (last?.role === 'user')
+            messages[messages.length - 1] = { ...last, content: [...last.content, notice] };
+          else messages.push({ role: 'user', content: [notice] });
+        }
         // Only real tool results create a new round. The static fields and earlier messages
         // belong to the first owned construction, never to mutable caller containers.
         const nextRequest = { ...firstRequest, messages };
@@ -3647,6 +3665,9 @@ async function driveAgentTurn(
           if (tools.length === 0) delete nextRequest.tools;
           else nextRequest.tools = tools;
         }
+        const project = params.dispatchContext.adaptive;
+        if (nextRequest.tools && project?.started && !project.linked && !project.previewOnly)
+          nextRequest.tools = activeWorkflowTools(nextRequest.tools);
         if (nextRequest.tools && params.describeCommand)
           nextRequest.tools = describeOfferedCommand(nextRequest.tools, params.describeCommand);
         // A tool may be the first source of restricted evidence. Narrow

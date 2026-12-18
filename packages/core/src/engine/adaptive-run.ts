@@ -94,6 +94,7 @@ function validInputs(task: AdaptiveAssignment): boolean {
   const tools = new Set(task.tools);
   return (
     refs.size === task.inputs.length &&
+    new Set(task.inputs.map((item) => item.path)).size === task.inputs.length &&
     tools.size === task.tools.length &&
     task.inputs.every((input) =>
       input.kind === 'file'
@@ -402,7 +403,7 @@ export class AdaptiveRun {
       const ids = new Set(op.plan.required.map((item) => item.id));
       const first = scout(op.plan);
       if (ids.size !== op.plan.required.length || !validInputs(first))
-        return refuse('Use unique coverage and input IDs with matching read tools.');
+        return refuse('Use unique coverage IDs, input IDs and paths with matching read tools.');
       if (op.action === 'preview')
         return host.authorize(op, [first]) ? yes : refuse('Review inputs and recipients.');
       const decision = this.#commit(op, [first], host);
@@ -437,7 +438,9 @@ export class AdaptiveRun {
           entry.covers.some((id) => !plan.required.some((item) => item.id === id)) ||
           (!entry.optional && !entry.covers.length)
         )
-          return refuse('Check inputs, dependencies and required coverage.');
+          return refuse(
+            'Check distinct input IDs and paths, read tools, dependencies and required coverage.',
+          );
         if (
           [...this.#jobs.values()].some(
             (other) =>

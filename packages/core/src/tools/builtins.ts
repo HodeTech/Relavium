@@ -29,6 +29,7 @@ import {
   REASONING_EFFORTS,
 } from '@relavium/shared';
 import { z } from 'zod';
+import { modelInquiryParameters } from './adaptive-workflow.js';
 
 import {
   NOTE_PROPOSAL_RESULTS,
@@ -1694,44 +1695,7 @@ const delegationStatusTool = defineBuiltin({
   llmVisibleParams: {
     type: 'object',
     properties: {
-      inquiry: {
-        type: 'object',
-        description:
-          'Only with view models. List connected, permitted choices locally before delegation.',
-        properties: {
-          purpose: {
-            type: 'string',
-            enum: ['worker', 'workflow', 'authoring', 'synthesis'],
-            description: 'Role of this choice. No cross-role reuse.',
-          },
-          tools: {
-            type: 'boolean',
-            description: 'Whether the job needs tools. The actual grant is checked separately.',
-          },
-          effort: {
-            type: 'string',
-            enum: [...REASONING_EFFORTS],
-            description: 'A required effort tier.',
-          },
-          inputTokens: {
-            type: 'integer',
-            minimum: 1,
-            description: 'Estimate of input for preliminary filtering.',
-          },
-          query: {
-            type: 'string',
-            minLength: 1,
-            maxLength: 160,
-            description: 'Filter by public model label.',
-          },
-          review: {
-            type: 'boolean',
-            description: 'Ask the person to review additional models and permitted uses.',
-          },
-        },
-        required: ['purpose', 'tools'],
-        additionalProperties: false,
-      },
+      inquiry: modelInquiryParameters(false),
       view: {
         type: 'string',
         enum: ['contexts', 'models'],

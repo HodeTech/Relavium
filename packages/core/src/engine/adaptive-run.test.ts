@@ -137,6 +137,12 @@ describe('interactive workflow ordering', () => {
       [{ ...task('a'), choice: { key: 'inherit', effort: 'high' as const } }],
       [{ ...task('a'), tools: ['read_file' as const] }],
       [{ ...task('a'), inputs: [...first.inputs, ...first.inputs] }],
+      [
+        {
+          ...task('a'),
+          inputs: [...first.inputs, { id: 'also', path: '.', kind: 'directory' as const }],
+        },
+      ],
     ].map((tasks) => ({ tasks })),
   )('refuses a whole malformed revision %#', ({ tasks }) => {
     const r = launch();

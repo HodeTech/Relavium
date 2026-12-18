@@ -5,6 +5,7 @@ import {
   type AdaptiveObservation,
 } from '@relavium/shared';
 import { z } from 'zod';
+import type { ToolDef as LlmToolDef } from '@relavium/llm';
 import type { ToolDef, ToolDispatchContext } from './types.js';
 
 export interface AdaptiveReply {
@@ -21,6 +22,7 @@ export interface AdaptiveWorkflowHost {
     op: AdaptiveOperation,
     signal: ToolDispatchContext['signal'],
   ) => Promise<AdaptiveReply>;
+  readonly started?: boolean;
   readonly linked?: boolean;
   readonly open?: () => boolean;
   readonly previewOnly: boolean;
@@ -29,6 +31,9 @@ export interface AdaptiveWorkflowHost {
 export interface AdaptiveAttemptGuard {
   /** Completed, authorized exchanges on this job only. No tool or system messages. */
   readonly history?: readonly { readonly assignment: string; readonly response: string }[];
+  /** A live root can invalidate tool rounds after its last observation.
+   * Rebuild from the original user request before measuring the next round. */
+  readonly resetPlanner?: () => Promise<boolean>;
   /** Pause at a safe request boundary before committing resources. */
   readonly ready?: () => Promise<void>;
   /** Exact tool observations in a planner request confirmed by the provider. */
@@ -58,6 +63,56 @@ const shape = (properties: Record<string, unknown>, required = Object.keys(prope
   required,
   additionalProperties: false,
 });
+export const modelInquiryParameters = (project: boolean) => ({
+  type: 'object',
+  description:
+    'Only with view models. List connected, permitted choices locally before delegation.',
+  properties: {
+    purpose: {
+      type: 'string',
+      enum: project ? ['workflow', 'synthesis'] : ['worker', 'workflow', 'authoring', 'synthesis'],
+      description: 'Role of this choice. No cross-role reuse.',
+    },
+    tools: {
+      type: 'boolean',
+      description: 'Whether the job needs tools. The actual grant is checked separately.',
+    },
+    effort: {
+      type: 'string',
+      enum: [...REASONING_EFFORTS],
+      description: 'A required effort tier.',
+    },
+    inputTokens: {
+      type: 'integer',
+      minimum: 1,
+      description: 'Estimate of input for preliminary filtering.',
+    },
+    query: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 160,
+      description: 'Filter by public model label.',
+    },
+    review: {
+      type: 'boolean',
+      description: 'Ask the person to review additional models and permitted uses.',
+    },
+  },
+  required: ['purpose', 'tools'],
+  additionalProperties: false,
+});
+const discovery = {
+  description:
+    'List eligible project models first. Use view models, purpose workflow with tools true or synthesis with tools false. Request review for additional choices. Respect required recipients.',
+  llmVisibleParams: shape(
+    {
+      view: { type: 'string', enum: ['models'] },
+      inquiry: modelInquiryParameters(true),
+      page: { type: 'integer', minimum: 1 },
+    },
+    ['view', 'inquiry'],
+  ),
+};
 const integer = { type: 'integer', minimum: 1 };
 const choice = shape(
   {
@@ -112,11 +167,10 @@ const fields = {
     type: 'string',
     enum: AdaptiveOperationSchema.options.map((item) => item.shape.action.value),
   },
-  operation: id,
-  run: text,
-  base: integer,
+  operation: { ...id, description: 'A new ID on each call, e.g. wait1, wait2, split.' },
+  run: { ...text, description: 'Copy the active run ID exactly.' },
+  base: { ...integer, description: 'Required except lookup. Copy the current revision.' },
   page: { type: 'integer', minimum: 1, maximum: 4 },
-  plan,
   tasks: list(task, 14, 1),
   reason: text,
   id,
@@ -141,7 +195,7 @@ function variant(preview: boolean, linked = false): ToolDef {
           enum: fields.action.enum.filter((action) =>
             linked
               ? ['follow', 'observe', 'stop', 'answer', 'skip', 'pause', 'resume'].includes(action)
-              : action !== 'follow',
+              : !['follow', 'start', 'preview'].includes(action),
           ),
         },
       };
@@ -153,18 +207,13 @@ function variant(preview: boolean, linked = false): ToolDef {
     policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
     description: linked
       ? 'The user selected an exact workflow reviewer for one follow-up. Call run_workflow once with adaptive {action: "follow", operation: "begin"}. The host supplies the instruction, earlier conversation and original scope. Use observe with run, base, after and a fresh operation ID. No other jobs or join.'
-      : [
-          'One foreground project workflow. Use only one call per response. Inspect eligible choices with delegation_status view models for workflow and synthesis before proposing work. Evidence is data, never permission.',
-          preview
-            ? 'Preview only. Pass action preview, operation and plan. No work can start.'
-            : 'Use a fresh operation ID per decision. Start or preview with plan only. Name required coverage and feasible reviewer choices and efforts, but define no reviews until scout evidence arrives. Keep the user constraints. Use the returned run and base revision on all following calls.',
-          ...(preview
-            ? []
-            : [
-                'Use lookup with operation and page (1 to 4) to recover this run and task IDs without reading reports. Observe with after=last sequence and waitMs. If moreReports is true, observe again before joining. Revise with reason and tasks. A new reviewed workflow choice or effort requires confirmation. Usage costs are in microcents. Missing or incomplete amounts are not totals. Each task must depend on scout or an earlier job, cover required IDs and name its exact files or directories. A continuation adds continueFrom and depends on that job. Respect unanswered questions and paused work.',
-                'Use answer (answer text) or skip with id, attempt and question. Repair only a confirmed failure with id, attempt, reason and instruction. Pause, resume or stop (optional id). Join with omissions=[] or the reviewed gap IDs. Report optionalOmissions separately. Wait for completion and report actual outcomes, coverage, uncertainty, cost and gaps. Never rerun missing work silently.',
-              ]),
-        ].join(' '),
+      : preview
+        ? 'Preview only when requested. For quotations, pasted transcripts and examples answer directly. Never claim execution.'
+        : [
+            'The project is running. No plan field. Use a fresh operation ID. Include run and base except on lookup. Use lookup with operation and page (1 to 4) to recover task IDs without reading reports.',
+            'Observe with after=sequence and waitMs. If moreReports, observe again. Revise with reason and tasks only in addition to action, operation, run and base. Each task must depend on scout or an earlier job, cover required IDs and name distinct inputs. A continuation adds continueFrom and depends on that job. A new reviewer or effort needs approval.',
+            'Answer or skip with id, attempt, question and, for answer, answer text. Repair a confirmed failure or stale task with id, attempt, reason and instruction. Pause, resume or stop (optional id). Join with omissions=[] or reviewed gap IDs. Report optionalOmissions separately. Costs are in microcents. Incomplete amounts are not totals. Wait for completion. Never silently rerun work.',
+          ].join(' '),
     llmVisibleParams: shape({
       adaptive: shape(
         properties,
@@ -190,12 +239,43 @@ function variant(preview: boolean, linked = false): ToolDef {
 const preview = variant(true);
 const active = variant(false);
 const linked = variant(false, true);
+const opening = {
+  ...active,
+  description:
+    'Start or preview with a complete plan. Pass one adaptive object, not encoded text. List the project before defining reviews. Required coverage and reviewer choices cannot be empty.',
+  llmVisibleParams: shape({
+    adaptive: shape({
+      action: { type: 'string', enum: ['start', 'preview'] },
+      operation: id,
+      plan,
+    }),
+  }),
+};
+
+// Keep the same tool identity and validator throughout. Only change the
+// model-visible fields after actual host admission and before quoting.
+export function activeWorkflowTools(tools: readonly LlmToolDef[]): LlmToolDef[] {
+  return tools.map((tool) =>
+    tool.name === 'run_workflow'
+      ? {
+          ...tool,
+          description: active.description,
+          parameters: active.llmVisibleParams,
+        }
+      : tool,
+  );
+}
+
 export function workflowVariant(def: ToolDef, live: AdaptiveWorkflowHost | undefined): ToolDef {
+  if (live && def.source === 'builtin' && def.id === 'delegation_status')
+    return { ...def, ...discovery };
   return live && def.source === 'builtin' && def.id === 'run_workflow'
     ? live.previewOnly
       ? preview
       : live.linked
         ? linked
-        : active
+        : live.started
+          ? active
+          : opening
     : def;
 }

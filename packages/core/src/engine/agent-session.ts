@@ -3118,7 +3118,19 @@ export class AgentSession {
     }
     return {
       ...(evidence ? { evidence } : {}),
-      system: this.#systemPrompt(),
+      system:
+        dispatchContext.adaptive && llmTools.some((tool) => tool.name === 'run_workflow')
+          ? authoredSystemPrompt({
+              kind: 'project',
+              base: this.#systemPrompt(),
+              mode: dispatchContext.adaptive.previewOnly
+                ? 'preview'
+                : dispatchContext.adaptive.linked
+                  ? 'linked'
+                  : 'review',
+              discovery: llmTools.some((tool) => tool.name === 'delegation_status'),
+            })
+          : this.#systemPrompt(),
       messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
       ...(this.#deps.describeCommand ? { describeCommand: this.#deps.describeCommand } : {}),
