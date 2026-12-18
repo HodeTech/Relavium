@@ -23,7 +23,9 @@ A **surface** is a place the CLI draws itself and takes the keyboard. **Who star
 | **Palette** | The user is choosing a command while typing | Part of the prompt: under it on the Home, above it in a chat | `Esc` | Derived from the registry |
 | **Instant** | The user asked, and the result is one line | None | Nothing to close | `Placement.surface: 'instant'` |
 
-A **notification** is the output channel of an instant command and of a closed popup, not a class: one line on the hint row (the last row of the prompt block) for `NOTIFICATION_MS` (3 s), never in the transcript ([`notifications.ts`](../../../apps/cli/src/popups/notifications.ts)).
+A **notification** appears on the hint row or in the popup legend beside the way back. Full screen normally shows it for three seconds. Inline waits for the next deliberate interaction. Repeating a key can leave the same message in place. A warning takes precedence over a clipboard acknowledgement. A decision keeps its keys. These messages stay out of the transcript ([notification channel](../../../apps/cli/src/popups/notifications.ts)).
+
+An inline sheet also writes a single short announcement to terminal history when the question first appears. Returning to an earlier question or resizing does not repeat that line. See [accessibility](accessibility.md#colour-shape-and-motion).
 
 ### 1.2 The rule that picks a class
 
@@ -238,7 +240,7 @@ The slot is the last child of a host's root and the **only absolutely positioned
 
 ### 4.3 The inspection popup
 
-The approval's full view (`[v]`) is a **large popup that belongs to the sheet**: `columns − 2` by `rows − 1` (78 × 23 at 80×24), drawn in the flow in the body's place. `Esc` and `[b]` step back and never reject; the approval stays pending underneath. Read-only `/details` and inspection from a transcript tool call instead use the shared centred overlay slot in the alternate screen, leaving the conversation visible behind them; inline they replace the live region. Their pages, keys, locks and geometry are [chat-session.md](chat-session.md#the-full-view-and-the-tool-details)'s and [ADR-0148 §7](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md#7-the-inspection-popup-the-full-view-and-details)'s.
+The approval's full view (`[v]`) is a **large popup that belongs to the sheet**: `min(columns − 2, 132)` by `rows − 1` (78 × 23 at 80×24), drawn in the flow in the body's place. `Esc` and `[b]` step back and never reject; the approval stays pending underneath. Read-only `/details` and inspection from a transcript tool call instead use the shared centred overlay slot in the alternate screen, leaving the conversation visible behind them; inline they replace the live region. Their pages, keys, locks and geometry are [chat-session.md](chat-session.md#the-full-view-and-the-tool-details)'s and [ADR-0148 §7](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md#7-the-inspection-popup-the-full-view-and-details)'s.
 
 ### 4.4 The Runs screen
 
@@ -246,7 +248,7 @@ The one screen the Home keeps for browsing runs: two tabs, **Active** and **Hist
 
 ## 5. The chat grid
 
-The interactive chat draws on the Home's grid: a **margin** on the left that belongs to the host, and a **content column** that holds every word a person or a model wrote. The margin is 6 columns from 80 to 99 and 8 from 100; the content column is `min(96, columns − 2 × margin)` wide, so 68 at 80 ([`chat-grid.ts`](../../../apps/cli/src/render/tui/chat-grid.ts)). A row's mark is data the host sets from a closed set (`MarginRole`: `yourTurn`, `toolCall`, `modelSwitch`, `agent`, `notice`), never a character of its text, so nothing a model or a person wrote can stand where the host's mark does. In the full-screen renderer the person's turn has `›` (`>` without colour) and a tool call has `▸` (`->`); the inline renderer writes the words `you`, `agent`, `tool` and `note` instead.
+The interactive chat draws on the Home's grid: a **margin** on the left that belongs to the host, and a **content column** that holds every word a person or a model wrote. The margin is 6 columns from 80 to 99 and 8 from 100; the content column is `min(96, columns − 2 × margin)` wide, so 68 at 80. Prose wraps at 84 columns even on a wider grid ([`chat-grid.ts`](../../../apps/cli/src/render/tui/chat-grid.ts)). A row's mark is data the host sets from a closed set (`MarginRole`: `yourTurn`, `toolCall`, `modelSwitch`, `agent`, `notice`), never a character of its text, so nothing a model or a person wrote can stand where the host's mark does. In the full-screen renderer the person's turn has `›` (`>` without colour) and a tool call has `▸` (`->`); the inline renderer writes the words `you`, `agent`, `tool` and `note` instead.
 
 Because a terminal can draw a character wider than the layout counted, the text of a person and a model is changed on its way to the screen, before the layout, and a full-screen cell clips to one row; the three marker glyphs are blanked in those rows (§3.3). The widths, the wrapping, the blank rows, the screen's treatment of text and the copy documents are [chat-session.md, "The transcript grid"](chat-session.md#the-transcript-grid-mvp-11-unit-9-2026-11-27); the decision and its accepted limits are [ADR-0145 §6](../../decisions/0145-the-cli-has-one-surface-language.md#6-the-speaker-marker) and its note of 2026-11-27.
 

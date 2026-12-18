@@ -11,6 +11,12 @@ A bare `relavium` (no subcommand) on an interactive terminal opens a **conversat
 
 Bare Home uses the same [invocation filesystem-root contract](commands.md#global-options) and forwards its process-local authority into chat/resume. The [session reference](chat-session.md#filesystem-authority-and-resume) owns original-workspace resume and policy reuse.
 
+
+For native scrollback and screen readers, start with `relavium --no-alt-screen`.
+You still type at a live prompt. Open `/doctor` for local display details and
+`/settings` for [colour and motion controls](accessibility.md#colour-shape-and-motion).
+Inline and reduced motion skip the Home page slide.
+
 ## The TTY gate (when the Home opens)
 
 The Home opens **only** when the process is genuinely interactive. The gate, evaluated in the existing bare-invocation branch of `run.ts` (**not** a `commander` default action, which would swallow unknown-command errors), is:
@@ -341,7 +347,7 @@ Then the engine re-reads the checkpoint under the lease: a gate already decided,
 - **A key typed ahead or held chooses nothing.** A key that arrived before the popup's first frame was seen is dropped, nothing answers for half a second after the popup appeared, and an answer needs a key that arrived after it did.
 - **Reads happen after the first frame.** The popup opens at once on a loading state and reads the catalogue, the agents or the permissions in work its owner keeps alive until it settles. A fault is a state in the popup, in words (what failed, then the catalogue's own sentence about why, scrubbed, or `Close this and try again.`), with the next action inside the TUI and never a shell command; an empty list says what is empty and what to do. Below 80×24 a note replaces the popup. In the alternate screen it is a centred box over the dimmed Home (colour on); inline it is a framed block that replaces the body, with rules and no side bars, never taller than `rows − 1` lines; with colour off the glyphs are their ASCII forms.
 - **Stored words are scrubbed as the Home's own rows are.** A workflow's, an agent's or a directory's name, a description, a node id and a file's place pass the Home's row scrub (control sequences, the `▲ N more` markers and bracketed key names such as `[Enter]` are made plain), so a name a repository wrote cannot forge a row or a key hint.
-- **Nothing is written into the conversation or the Home's notice.** What a popup did is one transient notification (in the popup's legend row while it is open, on the hint row after it closes). A popup's newer word replaces its own older one once the older one has been drawn (`Nothing was written.` then `Pinned x.` shows the second at once); the Home's and the host's words queue in order and are never replaced, so a notice that a draft looked like an API key is read for its full three seconds before the next word. What a `/workflows` flow said when it hands the popup back (a refusal, a No, an `Esc`) is the reopened popup's own first word. While a popup is open the strip does not refresh, the Active tab does not poll, and `PgUp`/`PgDn` do not page the Home's notice.
+- **Nothing is written into the conversation or the Home's notice.** What a popup did is one transient notification (in the popup's legend row while it is open, on the hint row after it closes). The Home queues notifications in order. A popup can update its own visible message. A warning takes priority over a clipboard acknowledgement. The full screen normally advances after three seconds. Inline waits for a deliberate interaction. What a `/workflows` flow said when it hands the popup back (a refusal, a No, an `Esc`) is the reopened popup's own first word. While a popup is open the strip does not refresh, the Active tab does not poll, and `PgUp`/`PgDn` do not page the Home's notice.
 
 ## `/permissions` on the bare Home (MVP-4 step 7, 2026-11-21; a popup since MVP-11 unit 8, 2026-11-27)
 

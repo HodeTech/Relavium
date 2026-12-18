@@ -1,38 +1,57 @@
 # Operator settings
 
-[ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md)
-adds `/settings` to the Home and both interactive chats. Open it with the
-palette or type `/settings`. In a chat, open it between turns. A section name
-opens that section directly, for example `/settings limits`.
+Open `/settings` from the palette or type it on Home or between turns in
+either interactive chat. Use `↑` and `↓` to select a section and `Enter` to
+open it. To go straight to a section, type its short ID after the command,
+as in `/settings limits`. The ID also appears beside the section title.
 
-| Section name | What you can do |
-| --- | --- |
-| `models` | Open the existing model, mode, effort and permissions views. The Home sets startup effort through Models. |
-| `safeguards` | Review Auto consent, set up Confinement and configure the Reviewer. |
-| `limits` | Set session turns, tool rounds per task, the continue checkpoint, the separate no-progress correction count, command time and independent Web search and page limits. |
-| `delegation` | Set the live-worker ceiling and delegation depth, and optional USD or token budgets for the chat and each delegated worker. |
-| `context` | Configure automatic compaction, instruction and rule loading, Skills, Notes capture, and Undo. |
-| `terminal` | Set the alternate screen, mouse reporting, copy on select, the Home banner and the attention bell. |
-| `requests` | Set prompt caching. |
-| `catalog` | Manage catalog refresh on model listing and open [Signed catalog](provider-and-model-management.md#catalog-health-and-change-review) for local status, manual updates and import. |
-| `install` | On the Home, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Open local diagnostics with `Enter`. |
-| `maintenance` | On the Home, restore editable preferences, archive settled history for this project, and restore an archive. |
+| Section ID | Title | What you can do |
+| --- | --- | --- |
+| `models` | Models & mode | Choose a model and mode, adjust reasoning effort where supported and review permissions. Set startup effort through Models on Home. |
+| `safeguards` | Auto & safeguards | Review Auto consent, set up Confinement and configure the Reviewer. |
+| `limits` | Turn limits | Set chat turns, tool rounds per task, the continue checkpoint, no-progress corrections, command time and independent Web search and page limits. |
+| `delegation` | Agents & budgets | Set [token and USD budgets](#agents--budgets) for a chat and each worker, the number of live workers and delegation depth. |
+| `context` | Context & memory | Configure automatic compaction, instruction and rule loading, Skills, Notes capture and Undo. |
+| `terminal` | Terminal & display | Choose [colours and motion](#terminal--display), screen and mouse behaviour, copy on select, Home banner, workflow export hint and attention bell. |
+| `requests` | Requests & data | Set prompt caching. |
+| `catalog` | Model catalog | Manage refresh on shell model listing and open [Signed catalog](provider-and-model-management.md#catalog-health-and-change-review) for local status, manual updates and import. |
+| `install` | This install | On Home only, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Press `Enter` for local diagnostics. |
+| `maintenance` | Maintenance | On Home only, restore editable preferences, archive settled history for this project or restore an archive. |
 
-Use the arrows and `Enter` to open a section. Highlight a row to read
-what it changes, where it applies and when a saved value takes effect.
-Press `/` to search by setting name or description. A search result
-opens its section on the matching row. Select an unavailable setting to
-read why it is unavailable. Press `f` for the full operator
-config path. On a setting row, `Enter` changes a switch or opens a value
-editor. An integer editor shows the allowed range. Type a
-value, use the arrows to adjust it, or press `Esc` to discard the draft.
-Use `d` to reset a saved value. A switch or accepted value is saved to the
+The Settings list also offers shortcuts to [Permissions](command-permissions.md)
+and [MCP servers](mcp-management.md) when available. Select one and press
+`Enter`, or type `/permissions` or `/mcp` at the prompt. Only section IDs
+work as arguments to `/settings`.
+
+Press `/` inside Settings to search by section, setting or task. Try
+`theme`, `animation` or `prompt caching`. Press `Enter` on a setting result
+to highlight the matching row without editing it. Select an unavailable
+setting to read why it is unavailable. Press `f` on the section list to see the
+full operator config path.
+
+## Editing a preference
+
+Highlight a row to see what it changes and when the change applies.
+Press `Enter` to toggle a switch or open an editor. For whole numbers,
+type a value in the range shown or use the arrows to adjust it. Press
+`Esc` to discard an edit before saving.
+Use `d` to reset a saved preference. A switch or accepted value is saved to the
 selected config one setting at a time. The popup stays open and shows the
 result. Where a change needs confirmation, read the effect and press
-`Ctrl+Y`. This covers the consent-sensitive settings and writes that
-would reformat a manually edited file. If the full config path spans
+`Ctrl+Y`. Budget edits, consent-sensitive changes and writes that would
+reformat a manually edited file require confirmation. If the full config path spans
 several pages, scroll through it and press `Enter` to reach the save
-confirmation.
+confirmation. See [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md).
+
+The target defaults to the operator's `~/.relavium/config.toml`. When
+`--config` is supplied the selected file is read and edited. Discovered
+project and workspace layers are read-only. If the operator file changes
+while a save is pending, the popup refuses that save and shows how to retry.
+The file can still be edited by another program in the interval between
+the final check and atomic rename. For configuration, defaults and
+publication outcomes, see the [operator config contract](../contracts/config-spec.md).
+
+## Turn limits
 
 The three optional session and tool-round limits are Off by default. Setting one to Off
 removes the operator value. A repository or agent can still provide a
@@ -42,8 +61,6 @@ driver's limit separately. Start a new chat, reopen one or rebuild its
 driver to use updated turn limits. See
 [config precedence and limits](../contracts/config-spec.md#chat-limits) and
 [authored agent limits](../contracts/agent-yaml-spec.md#turn-limits).
-Terminal preferences marked for the next start use the invocation flags
-when Relavium next starts.
 
 ## Web limits
 
@@ -73,22 +90,54 @@ Other chat limits, request reviews and service limits still apply.
 
 ## Agents & budgets
 
-**Live workers** is the most delegated workers that may run at once across a chat's whole delegation tree. The
-default is 20; `0` is unlimited. **Delegation depth** is 1 to 3: 1 means a chat and its workers, 2 lets a worker
-start its own worker, and 3 is the contract maximum.
+Open `/settings delegation`. The first four rows are independent and
+start Off. You can set a token budget even when the model price is unknown.
+A USD limit can still require a verified price.
 
-The four budget rows are independent. **Chat cost budget** and **Worker cost budget** are USD amounts entered in
-dollars and stored as exact integer micro-cents; **Chat token budget** and **Worker token budget** are whole token
-counts. `0` means Off. The chat cost cap is checked before each provider call; the chat token cap is checked before
-each new user turn. A worker checks its cost cap before every provider call, including the first, and its token
-cap before each follow-up turn. No budget is set by default.
+| Row | What counts | When Relavium checks |
+| --- | --- | --- |
+| Chat token budget | Saved chat input and output tokens, including earlier turns when you resume | Before each new user turn, including queued messages |
+| Worker token budget | Each worker’s own input and output tokens | Before each follow-up turn for that worker |
+| Chat cost budget | Chat spending in USD, including worker calls | Before each provider call |
+| Worker cost budget | Each worker’s own spending in USD | Before each provider call by that worker, including the first |
 
-A project or workspace `[chat]` value can only lower an operator value; a repository `0` does not erase a positive
-budget. New chats and reopened sessions read the values when they start. See
+A turn can take token usage past a limit. If the chat has reached its
+limit or Relavium cannot verify it, the next user message stays unsent.
+In the **Chat token budget** popup, press `c` to check again, `b` to
+review the budget when offered or `Esc` to return to your draft. Checking
+or editing the limit leaves the message for you to send.
+
+To change a budget, press `Enter` on the row. Type a whole number of
+tokens without separators, or an amount in USD such as `1.50` with up to
+eight decimal places. Relavium stores USD as integer micro-cents. Enter
+`0` to save **Off** or press `d` on a saved row to remove that preference.
+Press `Enter` after typing a value. Review **Effective here** and the file
+path, then confirm with `Ctrl+Y`. Each change affects one operator setting
+across projects.
+
+The project value takes precedence over the workspace value. The lower
+positive limit between that value and your operator setting applies. For
+example, if the project sets 10,000 tokens, saving 20,000 or Off still
+leaves 10,000 in effect here. **Reset** shows what removing the saved
+preference would leave. **warn only** marks a chat cost threshold that
+triggers a warning. Other [spending checks](../shared-core/provider-and-model-resolution.md#budget-and-billing-admission)
+still apply.
+
+**Next user turn** shows the chat token limit that Relavium will read
+again before you send. For the other budgets, compare **This chat** with
+**Start or resume**. Start or reopen a chat to apply changes to those three budgets.
+A model switch that rebuilds the chat also reloads them.
+
+**Live workers** limits concurrent workers across the whole chat tree.
+The default is 20. Enter `0` to remove your ceiling or set it from 1 to
+256. A lower repository limit still applies. **Delegation depth** starts at 3. Set it to 1 for direct workers,
+2 to let them start workers or 3 for one further level. See
 [config precedence and budgets](../contracts/config-spec.md#delegation-and-budgets--phase-26n) and
 [delegation limits](../contracts/delegation-io.md#limits).
 
-In **Context & memory**, use **Automatic compaction** to enable or disable the
+## Context & memory
+
+Use **Automatic compaction** to enable or disable the
 operator default. **Automatic compaction threshold** takes a whole percentage
 from 1 to 100 and defaults to 80%. Relavium measures the projected next request
 against the known context window. It can compact earlier to leave room for the
@@ -97,13 +146,29 @@ value. An authored agent's memory policy governs whether compaction is allowed.
 Use `/compact` to request manual compaction independently of the automatic
 threshold. Changes apply to new or reopened chats. [Compaction settings](../contracts/config-spec.md#chat-limits)
 
-The target defaults to the operator's `~/.relavium/config.toml`. When
-`--config` is supplied the selected file is read and edited. Discovered
-project and workspace layers are read-only. If the operator file changes
-while a save is pending, the popup refuses that save and shows how to retry.
-The file can still be edited by another program in the interval between
-the final check and atomic rename. For configuration, defaults and
-publication outcomes, see the [operator config contract](../contracts/config-spec.md).
+## Terminal & display
+
+Open `/settings terminal`. Press `Enter` on **Colours** and use the arrows
+to preview the sample. Choose **Terminal** (the default) if you are unsure
+of the background, **Pastel dark** for a dark background or **Pastel light**
+for a light one. Without truecolour, Relavium uses Terminal. If colour is
+disabled, the display stays monochrome. Both cases keep your saved choice.
+
+Open **Reduce motion** and choose **On** to skip the Home slide and keep
+progress markers still. The default is **Off**. Inline mode stays still
+either way. Changing motion leaves colour and time limits alone.
+
+For either preview, press `Esc` to leave without saving or `Enter` to
+review a change and `Ctrl+Y` to save it. Both settings apply immediately
+and on restart. Compare **Used now** with the saved value where they differ.
+
+**Alternate screen**, **Mouse reporting**, **Copy on select** and
+**Home banner** take effect on the next start. Mouse reporting needs the alternate
+screen and copy on select needs mouse reporting. The flags `--no-alt-screen`
+and `--no-mouse` override saved choices for that launch.
+**Workflow export hint** controls the tip after the first successful exchange in a new chat.
+**Attention bell** controls the reminder when an approval waits about 30
+seconds.
 
 ## Auto & safeguards
 
@@ -111,7 +176,8 @@ Open this section with `/settings safeguards`. Use `←` and `→` to move
 between **All**, **Auto**, **Confinement** and **Reviewer**. Each tab keeps
 its highlighted setting when you switch away. **All** presents the complete
 list with titled dividers. Use **Auto mode risks** to review the current
-acceptance or withdraw it.
+acceptance with `Enter`. To withdraw it, press `d` and confirm with
+`Ctrl+Y`. Use `/mode` to accept [Auto’s risks](command-permissions.md#the-acceptance).
 
 **Reviewer** controls a separate model request for certain actions in Auto.
 Home shows the potential approval in `/mode` when the setting is On.
@@ -165,7 +231,9 @@ including a locally built bundle. Running the source directly reports `0.0.0-dev
 To restore editable preferences, open Maintenance on the Home and select **Restore editable
 preferences**. Scroll through all changes, press `Enter`, then confirm with `Ctrl+Y`.
 The preview shows what the next chat uses in the current project, including any repository turn
-limit that still applies. Startup model and mode choices, credential and permission data,
+or budget limit that still applies. Resetting saved display choices restores
+**Terminal** colours and turns **Reduce motion** off.
+Startup model and mode choices, credential and permission data,
 file-only preferences, and repository files are outside this action's scope.
 The reset publishes an owner-only config and requires an operator-owned, writable file in a
 trusted directory. The bulk action is unavailable on Windows, where this writer cannot verify

@@ -492,3 +492,152 @@ The new full review of `e8e20e0bd..6d6d8de87` passed with one low finding and no
 The low finding was confirmed at both ends of a retained value. Backspace has no effect at the start and Delete has no effect at the end. Name both remedies in one fixed hint, including a restored draft and an oversized cluster. Keep a failed deletion from clearing the refusal and never vary the password hint by caret position. Thirteen assertions failed on the old hint. The 308 focused checks passed after the change and seven legend checks passed with the revised text and frames.
 
 All 28 tasks passed (24 cached), including 34,902 passing CLI tests and 84 skipped. The 257-round replay took 8.03 seconds. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.
+
+
+## Step 3 · Terminal, transcript and budgets
+
+See [display and input](visual-system.md), [conversation](transcript.md), [usage and limits](usage-and-budgets.md) and [settings](../../../reference/cli/settings.md). These observations use local disposable projects, scripted providers and the same development machine as the initial controls. The scoped trials preceded the combined checks.
+
+Read terminal capabilities before mounting a screen. Keep the renderer and input choices for the invocation. Allow a confirmed palette and motion preference to repaint the current surface. Use plain markers independently of foreground colour. Keep the screen's width, page count, copy and acknowledgement on the same geometry. Full inspection stops at 132 columns. The 128-character tool identity fixture at 150 columns reads the final character from a continuation row before the outcome in both chat hosts.
+
+Keep a draft and its cursor through a token hold. Reading the current policy and the saved counter is independent of the price check. Compare the active worker and money policies with the next settings separately. New session, Home, resume and model switch controls caught stale driver settings. Six additional tests failed when the original stale configuration was deliberately restored. An extra check caught the missing active worker limit in the Home report. The footer gives the cap its own label because the observed meter and the saved input plus output have different scopes.
+
+### Display selection baseline
+
+Before changing the renderer, start the built CLI at `c4306514b` with Node 22.23.1 on macOS arm64. Each case has a separate disposable empty project, operator directory and 80×24 PTY, an explicit environment, no key or provider and no active terminal queries from the fixture. Capture startup, leave setup if offered and count bytes before exit. The colour measure counts SGR foreground selections, excluding resets. These are observed samples, not limits on future screens.
+
+| Terminal | Inputs | Entered alternate screen | Foreground selections | ESC bytes |
+|---|---|---|---|---|
+| Each of dumb, unknown, unset | `NO_COLOR=1 --color` | yes | 7 | 130 |
+| xterm-256color | default or `NO_COLOR=1 --color` | yes | 7 | 130 |
+| xterm-256color | `FORCE_COLOR=1 --no-color` | yes | 0 | 74 |
+| xterm-256color | `NO_COLOR=1 FORCE_COLOR=1` or `FORCE_COLOR=false` | yes | 0 | 74 |
+| xterm-256color | `NO_COLOR=1 --no-alt-screen --color` | no | 5 | 109 |
+| xterm-256color | `CI=true` | no | 0 | 0 |
+
+All ten starts emitted zero bells. The first three are failures of terminal admission. The capable-terminal cases are controls for colour selection, inline operation and ordinary help on CI. The missing-description result is for an unverified Unix terminal. It says nothing about a verified Windows console.
+
+### Home cadence and legacy input before changes
+
+A disposable copy of [the Home resume journey](../../../../apps/cli/src/home/resume-real-channel.test.ts) sent a scripted message, returned to Home and made three page changes with the native renderer limit of 13 fps. Sample the actual writes to the [Ink test terminal](../../../../apps/cli/src/render/tui/surface-matrix/terminal.ts) and read the row containing Sessions after each. The production React profile delivered all four positions on all three changes at each size. No reason to halve the number of steps on this host.
+
+| Columns × rows | First trip down, ms after key | Sessions row, one-based | Back at rest | Second trip down at rest |
+|---|---|---|---|---|
+| 120×40 | 19, 49, 89, 129 | 33, 23, 13, 4 | 126 ms | 128 ms |
+| 80×24 | 7, 46, 86, 126 | 20, 14, 8, 3 | 124 ms | 125 ms |
+
+In a second disposable mount send ESC, [, M, space, #, ! as one report. Ink emitted two inputs, the first indistinguishable from ordinary bracket text and the second containing the coordinates. Appending a word delivered it together with the coordinates. Appending Escape generated an independent key. A bracketed paste containing the same bytes arrived whole on the paste channel. Filtering just the first input in a component cannot preserve ordinary typing.
+
+In a disposable source copy, repeat the Ink input recording after filtering the legacy report before Ink divides it. A complete report and one delivered in four parts emitted no key. Ordinary bracket text, a paste containing a report, a word after a report, a genuine Escape and a Return stayed separate. The first prototype's 20 ms delay combined Escape and the next Return into a Meta key. Keep the independent Escape check.
+
+The admission trial covers Home, bare permissions, chat and both resume routes. Reject cursorless terminals before preparing the renderer. Machine output must keep its own grammar. A run of both the trial and the existing invocation tests timed out on the first cold JSON diagnostic after five seconds. With the workspace's 60-second allowance all 39 passed. A fixture with positive console evidence exercised an absent TERM. A real Windows console remains unverified.
+
+An isolated trial across both chat roots, resume, models and mouse handling passed 165 checks in eight suites. The legacy filter ran in the matrix and in the owned production input. A separate group of 46 checks covered all foreground contrast pairs and the existing emphasis and Text import guards. The mounted painter with the explicit full-depth test fixture produced foreground 38;2;153;216;228 on the dark profile, 38;2;33;101;121 on light, 36 on Terminal, and no foreground with colour off. The body and background were unchanged in all four. The configuration and operator Settings checks passed 92 cases in the isolated tree with the two proposed preferences. This is a rendering and schema trial, not an end-to-end profile switch.
+
+With a turn running and no new model events, the original chat store notified its subscribers 125 times across 125 frames, equivalent to ten seconds at 80 ms. The isolated change emitted no notifications in that interval, one for the next token and one when an available confirmation expired. The two suites passed 251 tests. These are store notifications. A separate ten-second output capture must check terminal writes.
+
+### Isolated terminal capability trial
+
+A temporary CLI bundle with the candidate display resolver used the same source dependencies and the existing native adapter and migrations. Before the glyph changes, run in a fresh keyless 80×24 PTY with the same initial conditions. No package publication or persistent preference was involved.
+
+With `NO_COLOR=1 --color`, each of dumb, unknown and an absent TERM used 64 bytes, no escape sequence, no bell and no Home screen. Each offered `--help`. All seven capable-terminal and CI combinations retained their earlier alternate-screen, foreground and ESC counts. On xterm-256color with explicit colour, `LC_ALL=C`, `C.UTF-8` and `zh_CN.UTF-8` all still drew the same eight non-ASCII characters. Even `LC_ALL=C --no-color` drew the middle dot and both vertical arrows. This is a negative control for the host form. Locale recognition alone did not change projection.
+
+### Host shapes under a limited locale
+
+With the same PTY setup, inspect the initial Home and provider setup frames at `LC_ALL=C`. Before the change, eight distinct non-ASCII symbols remained with colour enabled, and the arrows and separator remained without colour. In the prototype both became zero while the number of foreground selections stayed seven and zero respectively. These measurements cover the two initial frames only.
+
+Putting the implicit glyph lookup in the general key formatter affected module-level callers. The scope check identified 67 such call sites. Pass the form explicitly to the legend builder and measure it before dropping low-priority entries. On the 80-column Home replace the longer commands label with menu beside a named urgent row, leaving room for its shortened name, urgency and count. At 100 columns the wider Down label costs an optional run count. At 120 it fits. Check both widths and check the no-colour output separately from the warning ink. The prototype passed type checking and 535 tests in 17 suites, including the glyph-scope guard.
+
+**Preview trial.** The radio choice supplies a local two-row sample. Its palette is scoped to the example. Leave the instruction to use Terminal outside the sample, in ordinary foreground. With the first layout the preview failed to fit a small inline reservation. Put the fallback instruction in the summary. Test overlay and inline at 80×24 with eight rows of other content. Change the selection without writing. Escape, reopen, select, confirm, then change motion independently. Inspect the stored file and the mounted profile on simulated truecolour, limited and monochrome terminals. Six suites passed 134 tests.
+
+In two simultaneous monochrome inline ChatApp mounts at 80×24 with 40 previous turns, run a ten-second interval with the driver ticking every 80 ms and no new model data. One chat waited for output and the other had an open approval. Each produced **zero bytes and zero frames** during the interval. Inject one token and flush the first store with animation disabled. The fixture observed the new token by 19.82 ms in one sample. These are Ink writes to an instrumented terminal stream. This experiment does not determine physical screen latency.
+
+### Call occurrence and folding control
+
+Feed the chat reducer six synthetic live calls in one turn. In order, two succeed, the third is denied, the fourth fails and the last two succeed. With distinct IDs the old fold produced one group of six instead of two groups and two visible exceptions. Repeating the exact same live ID six times left only one completion in the transcript in a separate direct reducer test.
+
+The second trace is a robustness case. In a normal chat [the session](../../../../packages/core/src/engine/agent-session.ts) assigns a turn key and a slot. [The turn](../../../../packages/core/src/engine/agent-turn.ts) passes that identity as the effect attempt. [The registry](../../../../packages/core/src/tools/registry.ts) reports that identity, or issues its own local counter when the caller supplies none. A repeated provider ID alone does not establish a repeated live ID. Stored [session content](../../../../packages/shared/src/session-content.ts) also uses the turn and slot. Keep the persistence and dispatch contracts unchanged.
+
+With the revised fold in a disposable copy, seven suites passed 268 tests. These cover contiguous successes, duplicate IDs, separate turns, mixed outcomes, missing previews, changed rows of the same appearance, and an append below a selection. Both mounted hosts opened the list at 80×24 in alternate and inline modes. Expand a group, move to its second call, open its summary and use Escape to return to the same member and then to chat. The alternate transcript kept its expansion. Inline retained the individual rows. A separate six-suite run passed 294 checks including model and document controls. These are fixture results.
+
+**Development measurement.** Thirty paired samples, alternating order after eight warm-ups, for 10,000 synthetic calls in 100 turns with 64 recent displays at 80 columns. This isolates folding and wrapping on a fresh transcript array over the same calls. It excludes Ink and terminal output. The mixed case has two failures per turn. The old renderer hid the failures and all 100 turns under one header. The candidate paints separate groups and individual exceptions. Share a host label within a layout for equal-size routine groups. Bind actions to the proper calls on every reuse. Reuse immutable exception rows only without live evidence.
+
+| Trace | Before median / p95 / max (ms) | Candidate median / p95 / max (ms) | Count or identity failures |
+|---|---|---|---|
+| Mixed, first pass over the array | 0.222 / 0.266 / 0.282 | 1.703 / 2.709 / 2.815 | 0 |
+| All successful, first pass over the array | 0.181 / 0.253 / 0.649 | 1.081 / 1.662 / 1.716 | 0 |
+| Mixed, same array | 0.00033 / 0.00083 / 0.00087 | 0.00050 / 0.00138 / 0.00175 | 0 |
+| All successful, same array | 0.00046 / 0.00175 / 0.00225 | 0.00071 / 0.00125 / 0.00133 | 0 |
+
+The mixed p95 before the optimization was 8.969 ms. The additional 2.443 ms on the optimized mixed path still exceeds the relative investigation threshold. It buys per-call exception checks and separate rows across turns. These short CPU measurements do not replace end-to-end interaction trials. Eight suites passed 275 tests after the change.
+
+A repeat with the combined 2a and 2b sources as control and the same 10,000-call input after warm-up gave the following times in milliseconds. No call was lost or duplicated. Every cache hit reused both the folded array and the wrapped rows.
+
+| Case | Original median / p95 / max | Candidate median / p95 / max | Failures in 30 pairs |
+|---|---|---|---|
+| Mixed, new array | 0.112 / 0.142 / 0.498 | 0.831 / 1.299 / 1.335 | 0 |
+| Successful, new array | 0.098 / 0.110 / 0.114 | 0.593 / 0.925 / 0.952 | 0 |
+| Mixed, cached | 0.00017 / 0.00046 / 0.00046 | 0.00021 / 0.00054 / 0.00083 | 0 |
+| Successful, cached | 0.00013 / 0.00033 / 0.00033 | 0.00017 / 0.00033 / 0.00067 | 0 |
+
+### Usage reconciliation before UI changes
+
+A disposable copy of the [chat persistence tests](../../../../apps/cli/src/chat/persister.test.ts) with the unit 6 changes used the existing scripted resolver and a fresh database per case. Read the stored model rows and session counter through a new store over the same database. Each attempt belongs to the root. There is no worker in these four experiments. The amounts are local estimates in microcents for the scripted model, not provider invoices. No live or account request ran.
+
+| Input | Known model usage | Saved chat limit counter | Durable cost | Transcript |
+|---|---|---|---|---|
+| One completed turn, 100 net input, 20 cache read, five written, 40 output including 10 reasoning | 165 | 140 | 3,083 | Two messages |
+| One tool round 10/5, then provider authentication error | At least 15, one unknown call | 15 | 350 known | Four rows including the interruption |
+| Repeated tool requests under a two-round limit | Three 10/5 attempts, 45 observed | 45 | 1,050 | Six rows, retained turn-limit interruption |
+| End the session on the first cost event during a tool round | One 10/5 attempt, 15 observed | 0 | 350 | No messages or turn-completed event |
+
+The live completed events in the first three cases reported 100/40, 10/5 and 30/15. The fourth case had real recorded usage and no completed turn. The terminal and resume summaries must retain both facts. Reading the event alone misses the cancellation. Summing every receipt into the saved counter changes the chat limit.
+
+**Snapshot trial.** Include the saved chat counter in the existing read transaction. The initial version changed four exact accounting results. Restrict the additional field to explicitly requested snapshots. Keep existing results unchanged for other callers. Of three receipts totalling nine tokens, save one turn with three. The requested view still shows three saved and nine observed. Verify that a missing, one-shot or deleted owner has no usable saved counter while recorded costs remain available. The accounting, ordering and coverage suites passed 31 tests. Type checking passed with the shared media test vectors present.
+
+**Worker control.** Queue a second delivery behind a synthetic worker with a 50-token cap. The first turn reports 12 input and five output. A final zero-unit receipt leaves a pending attempt, omits coverage or reports complete coverage with unknown price. In the first two cases the original host sent the second message anyway. The revised turn-boundary check prevented those sends and allowed the unpriced control. The worker suite passed 43 tests on the disposable copy. Keep this separate from the worker lifecycle and follow-up recovery checks.
+
+**Report trial.** A zero call count with positive token units initially passed the capped check. Reject inconsistent counts and keep price outside the token test. The plain report and popup share one projection. The old tests pinned dollar placeholders and percentage shares. Rechecked the 16 fixtures, including exact amounts below four decimal places, mixed rates, release, reservations and missing attribution. A control for a forged separator in a model name first matched the separator in the new host text. Check the whole identifier between its two markers. Six suites passed 175 tests in the temporary copy.
+
+**Reopening worker control.** An extra check after settlement exercised 17 recorded tokens under a limit of 17 and a pending receipt with a limit of 18. The old path accepted both follow-ups and retired the previous delivery before checking the budget. The proposed guard checks before reopening and still checks at dispatch. Verification in the disposable copy kept the completed answer available, sent nothing on a late settlement and permitted a deliberate retry once coverage became complete. All 45 worker tests passed. The live policy read and usage report suites passed 176 checks, including an unreadable policy followed by two different limits.
+
+**Turn boundary and report.** In a fresh local fixture, a pending receipt and an invalid project token limit each allowed a scripted request. With the proposed check, they and a missing saved counter sent none. Change policy, check again with /cost and verify that only a deliberate send invokes the model. Lower the cap to 15 with 10 input and five output already saved. A priced and an unpriced reading both held the next user request. Seven suites passed 185 checks, including the stop and retry cases. These checks cover the admission and report owners. They do not measure retention at the composer.
+
+### Announcements and feedback
+
+Exercise a mounted inline approval, including two resizes and a quiet interval. Emit one plain line through Ink's output channel per sheet request and question step. A repeated request with the same data has a fresh display lifetime. Visiting an earlier question does not announce it again. No request content enters the announcement. The first test used Escape, which stops the turn. Completing the question with the skip chord tests the second request in that turn. The focused sheet and help slice passed 56 tests. No physical screen-reader result is inferred from captured terminal writes.
+
+The notification channel now distinguishes a successful clipboard request from a warning. Inline notices have no expiry timer. Route input against the displayed frame before advancing the specific notice that was present. A new notice survives that key. Ignore reported repeats and releases, recognise legacy repeat chains conservatively and keep only a category of key. A deliberate second press in the same legacy category within two seconds can leave the notice visible. The channel, popup, host and keyboard slice passed 248 tests.
+
+An integrated check caught a missing left margin on announcements and a stale Unicode cut marker in the plain reasoning test. A second run passed all 288 checks. The setup test also caught the order of the saved-config notice and the need to acknowledge inline feedback on a paste. All 28 keyless tests passed after the correction. The mounted tests exercise feedback after silence, a bracketed paste and a fresh key in both chat hosts. The Doctor row reads the effective display when opened. No extra probe runs.
+
+A full tool inspection in inline mode initially appeared one row too tall in 17 cells. The matrix now requires a separate, exact single write for the prior announcement and the same line immediately after the measured static rows. A repeated announcement, a wrapped line or a matching string in a repaint cannot satisfy this check. The follow-up passed 1,408 tests. The colour guard checks the shared interface roles and rejects direct named, hexadecimal and SGR colours outside the three tables. The focused colour and projection run passed 249 tests. The initial status wording refactor broke the import-free glyph table. Reading the words from that table restored the invariant and passed all 369 focused tests.
+
+### Integrated display, shell and accounting checks
+
+The first combined run had 70 failing CLI checks in seven files and two errors in the interrupt fixture. The next full run passed 28 tasks and seven builds, including 35,775 passing CLI checks and 84 skips. The corrections kept the following distinctions.
+
+- The interactive interruption fixture now supplies a terminal with input, output and cursor support. Previously the script branch looked for the synthetic workflow or opened a decision instead of waiting on the renderer import. All three interruptions once again arrive before history opens. The tests still require one unsubscribe, the specific diagnostic and empty stdout.
+- A Home fixture called the controller directly and waited for an earlier notice to expire in inline mode. Send a real navigation key through Ink after observing the prior notice. Six focused restart and interruption checks passed. The alternative renderer still expires the notification on its own timer.
+- Preserve the host's byte counts beside difficult paths. Verify the plain separator independently from the author's filename, including a filename with the same separator. Distinguish the one inert line in inline scrollback from a live answer sheet. Three suites passed 136 checks.
+- The Web fixtures assumed that keyed calls folded into one row. Verify each observed, omitted, missing, denied and excerpt outcome in order in the current projection. Still exercise the aggregate labels with explicit group fixtures. The focused Web and tool-group suites passed 45 checks.
+- Sixteen original run and resume controls caught one extra usage line on plain stdout. Restore the exact stream under [ADR-0122](../../../decisions/0122-the-home-is-the-interactive-product.md) and [ADR-0139](../../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md). The same failed run shows 165 tokens, one call without a price and no dollar amount in the interactive summary. The 60 original characterization cases remain unchanged. Unit 9 owns shell outcome and continuation copy within these contracts.
+- Check status and logs under redirection and on an interactive terminal. The first trial added detail to both streams. The two compatibility checks caught this. The corrected suites passed 104 checks. The human rows show pending and partial usage with the actual units. The redirected rows preserve the earlier event text.
+- A provisional session listing took five additional reads per session and appended a usage field to redirected text. Read usage alongside the identity page in one snapshot on interactive terminals. The 596-session control needs seven SQL reads. The separate 600-session listing and JSON controls cover page boundaries. Legacy rows, cache reads and writes, unknown rates and unsafe totals have separate expectations. The initial scoped run passed 96 tests.
+- Repeat 35 accounting suites before and after the changes. All 1,003 tests passed in each run, including 109 shared, 492 adapter and request, 316 engine and 86 database checks. These include gross provider input, cache attribution, late observations, fallback admission, cancellation and durable reconciliation. The tests overlap the workspace runs.
+
+With the built bundle, Node 22 and disposable 80×24 PTYs, dumb, unknown and absent TERM each printed the 64-byte help advisory under `--color`, without a bell or escape. A capable terminal reached Home. Default and forced colour each emitted seven foreground selections. Explicit colour and the inline flag gave five selections, no alternate buffer. Disabling colour through the flag, NO_COLOR with forced colour or FORCE_COLOR=false produced zero foreground selections. The CI control emitted no escapes. The C locale emitted no non-ASCII host symbols in either colour mode. This verifies startup writes, not the font or a user's interpretation.
+
+The [Markdown contract](../../../reference/cli/markdown-rendering.md) and [dated clarification](../../../decisions/0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md) now agree on the unclassified fence foreground under ADR-0220. The scanner, limits, copy source and colour-off parsing stay the same. The two literal link examples in the Markdown grammar table are syntax samples. The relative-link check excludes those samples.
+
+### Control inventory
+
+The [permanent usage cohort](../../../../tools/usage-coverage-controls/README.md) includes the complete test files. Vitest collected 554 CLI cases before this step. The new cases cover repeated IDs and distinct IDs twice in total, the budget hold and the disclosure on applying a connection, the command printed after leaving the alternate screen and the paged accounting view. Together with the unchanged package cases this moves the required inventory from 631 to 637. Keep all 71 native children. Match the same live export, startup, gate and run files in the [other control inventory](../../../../tools/secrets-controls/README.md). No witness was removed. The first list command gave Vitest a positional filter immediately after its optional JSON flag. Vitest took that filter as its output path. I checked that the result was the test inventory, restored the previously clean test file from the same commit and checked the tree. All subsequent collection used explicit private output paths.
+
+Six workload checks passed, including actual installed collection. Test isolation collected 1,905 files across seven workspaces and passed the artifact and concurrency checks. The application of the final database and CLI changes left the terminal startup byte measurements unchanged.
+
+The two changed price controls each passed all 43 tests with the fixed and restored source. Removing price qualifications caused twelve semantic failures. Forcing a numeric zero without complete evidence caused two. The historical control name remains stable. These focused mutations do not certify the complete cohort.
+
+After preserving the redirected status contract, three media tests passed redirected handles to the new interactive check. The actual reader still calculated the three correct outcomes. Run the human assertion with both TTY flags and cursor support. Retain the separate JSON check and redirected status controls. All 49 focused tests passed. Tool lint and formatting passed.
+
+The combined run passed all 28 lint, type and test tasks (24 cached). The CLI ran 35,776 tests successfully with 84 skipped. The 257-round replay took 7.813 seconds. All seven builds passed (six cached). The relative link and new anchor checks passed. Review this group from `4feefe458` including the settings schema and foreground clarification.

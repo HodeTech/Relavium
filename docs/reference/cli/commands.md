@@ -44,26 +44,29 @@ start Relavium with the official signed Node binary and put its directory on
 
 ## Output modes
 
-The CLI auto-detects its environment and switches presentation accordingly:
+Use `--json` for machine output. Redirecting input or output and setting
+`CI=true` select the plain human driver unless you request JSON.
 
-| Mode | When | Behavior |
-|------|------|----------|
-| **Interactive TUI** | TTY attached, no `--json` | `ink`-rendered live view: animated per-node status, separate bounded live reasoning and answer output for the active node, final cost/duration summary |
-| **Plain** | No TTY or `CI=true` (and no `--json`) | The TUI is disabled; a terse line-per-lifecycle-event human renderer writes to stdout |
-| **NDJSON** | `--json` (anywhere on the command line) | The machine contract: stdout is a pure NDJSON stream — [RunEvent](../contracts/sse-event-schema.md)s for `run` / `gate` / `budget resume`, or [SessionEvent](../contracts/sse-event-schema.md#session-event-namespace)s for `chat` / `agent run` — and all diagnostics go to stderr. See [The `--json` machine-output contract](#the---json-machine-output-contract) |
+| Mode | Selection | Behaviour |
+|---|---|---|
+| **Interactive TUI** | Interactive input and output, cursor positioning available | Ink draws the live view, including bounded reasoning and answer regions. |
+| **Plain** | Redirected stream, CI or a workflow terminal without cursor support | The workflow driver writes human lifecycle lines to stdout. Gates can stay parked for later review. |
+| **NDJSON** | `--json` | stdout carries [RunEvent](../contracts/sse-event-schema.md)s for `run`, `gate` and `budget resume` or [SessionEvent](../contracts/sse-event-schema.md#session-event-namespace)s for `chat` and `agent run`. Diagnostics go to stderr. |
 
-NDJSON is engaged **only** by `--json` (the explicit machine opt-in); a non-TTY or `CI=true`
-environment disables the interactive TUI but does not by itself switch stdout to NDJSON
-([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)). Exit codes are CI-friendly
-(see [Exit codes](#exit-codes)).
+See [ADR-0049](../../decisions/0049-cli-machine-output-contract.md),
+[the JSON contract](#the---json-machine-output-contract) and [exit codes](#exit-codes).
 
-`--no-color` (and `--color`) do **not** change the mode — the interactive TUI stays active and only **colour** is
-removed ([ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §5): ANSI colour and dim are suppressed
-(dim is not relied on), while bold, inverse and underline stay, so the prompt's cursor cell and a selected row remain
-visible. The TUI draws the **plain (ASCII) forms** of its status and marker glyphs exactly when colour is off
-(`NO_COLOR`, `--no-color` or `FORCE_COLOR=0`; the one glyph table is `apps/cli/src/render/tui/glyphs.ts`, and every
-status keeps the word that stands beside its glyph), with no renderer swap. A swap to the Plain renderer happens only on
-no-TTY / `CI=true`, and to NDJSON only on `--json`.
+Home and interactive chat need a cursor-capable terminal even with
+`--no-alt-screen`. If `TERM` is `dumb`, `unknown` or missing without a verified
+console, these entry points give an instruction and exit. Use
+`relavium --help` for available commands. One-shot `chat --print` keeps
+its own input and output contract.
+
+Use `--no-color` for plain markers and no colour or faint styling.
+Bold, inverse and underline keep the selection and cursor visible.
+The CLI also uses plain markers when the locale indicates a character
+set other than UTF-8. The colour flags leave the driver choice unchanged.
+See [accessibility](accessibility.md) and [display settings](settings.md).
 
 **Color precedence.** ANSI styling is orthogonal to the output mode above, resolved with this precedence:
 an explicit `--color` / `--no-color` flag > the `NO_COLOR` env var (**any** non-empty value ⇒ off, the
@@ -144,7 +147,7 @@ before parsing the subcommand).
 | `--cwd <dir>` | Run as if started in `<dir>` (project discovery and relative paths resolve from here). On chat resume this cannot replace the original workspace. The directory is made absolute **as text** at the argv boundary (`apps/cli/src/process/options.ts`; no filesystem read), so `.` and its absolute spelling name one directory to every reader that records or compares it. `run` refuses a credential or secret-store directory as the workspace before anything is read or created, as chat does. |
 | `--config <path>` | Use an explicit global config file instead of `~/.relavium/config.toml` — the project `.relavium/` layers still apply ([config-spec.md](../contracts/config-spec.md)). Chat resume uses this current global override while discovering current project layers at its original workspace. |
 | `--allow-fs-root <absolute-directory>` | Repeatable invocation-only filesystem grant for bare Home (and so a bare `relavium permissions` on a terminal, which opens the Home), `chat`, `chat-resume` and `agent run`; at most 16 arguments, at most 4096 characters each, naming existing accessible directories. Other commands, including workflow `run`, refuse it (exit `2`). [Project/workspace selectors](../contracts/config-spec.md#chat-filesystem-root-selectors) can narrow these grants. |
-| `--no-alt-screen` | Keep the byte-identical inline renderer for the bare Home + `relavium chat` (no full-screen alternate screen) — the screen-reader fallback. Overrides `[preferences].alt_screen`; a non-TTY / `--json` / CI path is always inline regardless ([ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md)). |
+| `--no-alt-screen` | Keep the live prompt and native scrollback in Home and chat. Useful with screen readers. Overrides `[preferences].alt_screen`. A standalone run already stays inline. See [accessibility](accessibility.md). |
 | `--no-mouse` | Disable terminal mouse reporting (DECSET 1002+1006) inside the full-screen renderer. The wheel stops scrolling the transcript (PgUp/PgDn + Ctrl+Home/Ctrl+End still page), in-app selection and copy-on-select go with it, and the emulator's own click-drag selection works again without a modifier. Overrides `[preferences].mouse`, and forces `[preferences].copy_on_select` off. Ignored outside the alt screen ([ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) §e, [accessibility.md](accessibility.md)). |
 | `-v, --verbose` | Print verbose diagnostics to stderr. |
 | `-q, --quiet` | Suppress non-essential output. (`--verbose` and `--quiet` cannot be combined → exit `2`.) |
@@ -246,7 +249,12 @@ and [chat commands](chat-session.md#the-multi-turn-loop).
 interactive chats. [`/models`](provider-and-model-management.md#model-picker-and-preferences)
 offers different scopes on the Home and in a chat.
 
-[`/settings`](settings.md) opens operator preferences on the Home and both idle chats. The bare command opens its sections and a known section argument opens that section.
+[`/settings`](settings.md) opens the section list on Home and between
+turns in either interactive chat. Type one section ID to open it directly,
+as in `/settings delegation`. Only Home accepts `/settings install` and
+`/settings maintenance`. The **Permissions** and **MCP servers** shortcuts
+open [`/permissions`](command-permissions.md) and [`/mcp`](mcp-management.md)
+when available.
 
 The Home and both interactive chats open [`/library`](chat-session.md#template-library) to browse bundled and personal definitions, separately from project catalogs and session-kept drafts. Choosing a library definition prepares a review-only variant; it does not launch a run.
 
@@ -432,6 +440,9 @@ Replay retains the stored content; current declared-secret context protection do
 certify older outputs. Apply the [historical output/error guidance](../shared-core/database-schema.md#historical-output-and-error-data)
 before sharing replay output or recovering the run.
 
+Interactive log rows label pending usage, individual receipts and recorded components of
+incomplete calls. Redirected output and CI keep the previous terse rows.
+
 Raw historical events preserve absent fields: the reader does not synthesize `usageCoverage`,
 `cumulativeUnpricedCalls` or invocation correlation; absence cannot certify complete or free coverage.
 
@@ -441,6 +452,10 @@ Two rows the replay may not be able to read, and it says which is which ([ADR-00
 - a **damaged** row — unreadable JSON, or a `type` this binary knows whose body does not parse — **fails** the command (exit `1`), naming the run and the row's `seq`. It is never silently dropped. Other runs stay listable: `logs`/`status`/`gate list` isolate a damaged run so one bad row cannot blank the whole listing.
 
 ### `relavium status`
+
+An interactive terminal reports the available token totals and qualified cost next
+to the run. Earlier records can lack usage evidence. Redirected output and CI keep
+the previous status lines. JSON keeps its existing fields and ordering.
 
 Shows the currently active/paused runs (from `runs` + `step_executions`) and each one's per-node status. Pending human and budget gates are reconstructed from the strict ordered event log even when only the authoritative budget pause survived a crash; discovery never claims ownership or supplies a decision. Useful while a long workflow runs in another terminal or was launched detached. For any run paused at a human gate it also prints the **pending `gateId`(s)** (with gate type and node id), so a CI author can pass the right one to `relavium gate <runId> --gate <gateId>` — required when a run has more than one gate pending at once. Plain output prints that command under each pending human gate, once for each decision its type accepts (`--approve` or `--reject`; `--input <json>` or `--reject` for an `input` gate), and a recorded identifier that is not shell-inert gets a sentence naming the flags instead. Without an argument it lists every active run; `relavium status <runId>` shows that one run, active or finished, in the same shape (an unknown id is exit `2`) — the re-check the exit-code-`5` guidance names (MVP-1). A finished run has nothing pending, even when it ended while a gate waited (`gate` and `budget resume` answer it with `nothing to resume` and exit `0`), and a step its node never finished prints as `stopped`. A human gate's step row stays open once its gate is decided, since no `node:completed` follows the decision, so `status` reads the decision from the log and prints that step as `completed`, as the engine marks the gate. Each `--json` step keeps the recorded status. A run's full event history stays `relavium logs <runId>`. A run whose event log is damaged is still listed, without its gate detail, rather than aborting the listing ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §5). A run whose TERMINAL is held in the terminal outbox is named as such — it reads `running` in the derived projection because its terminal never became durable, so without the marker it is indistinguishable from a run still working ([exit code `5`](#exit-codes)). The listing READS the outbox and never drains it: draining claims a run lease, and a status read must not take ownership of a run another process may be finishing. Under `--json` each active run is one NDJSON record — `{ runId, workflowId, status, totalCostMicrocents, usageCoverage, unpricedCalls, terminalHeld, startedAt, steps, pendingGates, pendingBudgetGates }`, where each `steps` entry is `{ nodeId, nodeType, status, attemptNumber, startedAt, completedAt, durationMs, costMicrocents, usageCoverage }` and each `pendingGates` entry is `{ gateId, nodeId, gateType, message, expiresAt? }` (the same pending-gate shape [`gate list`](#relavium-gate-list) emits). Each `pendingBudgetGates` entry is `{ gateId, nodeId, allowance, expiresAt? }`: `allowance` is `{ kind: "amount", microcents }`, `{ kind: "legacy" }`, `{ kind: "reject_only", reason: "unpriced" }` or `{ kind: "reject_only", reason: "unrepresentable" }`. Each allowance variant may also carry `excludedEntries?: string[]`: recorded excluded-candidate notices with redacted, quoted, truncated and escaped model identifiers and fixed exclusion reasons. These display strings grant no allowance. The JSON projection exposes no full quote, priced-model identity, endpoint or price provenance. Plain output adds the exact approval/abort commands for an amount-bearing gate. Terminal controls and secret-shaped identifiers are redacted and bounded in the budget display; a modified or shell-active identifier gets generic instructions rather than an executable hint. An active run's damaged log emits empty gate arrays plus `gatesUnavailable: true` and `gatesUnavailableReason: "corrupt_event_log"`, so absence of readable authority is distinguishable from no pending gate; a finished run has nothing pending, so its damaged log adds neither field. Run amounts and per-step amounts/lifecycle are qualified by usage coverage from one SQLite snapshot. A concurrent completion cannot attach an older complete-usage fold to a newer step amount. If strict usage replay fails, the record carries `usageUnavailable: true`, `usageUnavailableReason: "unreadable_event_log"` and explicitly unverified run/step coverage; independently readable step detail remains visible.
 
@@ -685,12 +700,22 @@ A protected run with an active dispatch hold is not offered for a gate decision,
 
 ### `relavium chat-list`
 
-Lists past [agent sessions](../contracts/agent-session-spec.md) from durable `history.db`, most-recently-updated first — the session counterpart of `relavium list`. Human output is one line per session (`<id>  <agentSlug>  [<status>]  <updatedAt>  "<title>"`); an empty history is reported clearly (exit `0`). Under `--json` each session is one NDJSON record — `{ sessionId, agentSlug, title, status, modelId, createdAt, updatedAt, totalCostMicrocents, usageCoverage, unpricedCalls }`, where `title` / `modelId` are `null` when absent (see [Read-command `--json` output](#read-command---json-output)). The known actual amount, usage coverage and independent missing-price count come from one durable accounting snapshot. Human output remains identity/lifecycle metadata only. Soft-deleted sessions are excluded.
+Lists past [agent sessions](../contracts/agent-session-spec.md) from `history.db`, most recently
+updated first. Soft-deleted sessions are excluded. An empty history exits successfully.
 
-JSON discovery exhausts all live sessions in indexed 256-row pages within one read snapshot;
-page size is a working-memory bound, not a result limit. Identity, known money, usage coverage
-and missing-price counts therefore remain consistent across pages while another process writes.
-No per-session attribution or transcript is loaded for this listing.
+- On an interactive terminal, each row gives the session ID, agent, status, timestamp,
+  optional title and recorded usage. A pending or incomplete reading can change.
+  A missing price does not imply a free call.
+- Redirection, CI and terminals without cursor control keep the original plain line
+  `<id>  <agentSlug>  [<status>]  <updatedAt>  "<title>"`. The title is optional.
+- With `--json` each session is one NDJSON record with `sessionId`, `agentSlug`, `title`,
+  `status`, `modelId`, `createdAt`, `updatedAt`, `totalCostMicrocents`, `usageCoverage`
+  and `unpricedCalls`. Absent titles and model IDs are `null`.
+  See [JSON output](#read-command---json-output).
+
+The accounting view reads the list and usage together in one snapshot. It visits all
+live sessions in indexed pages of 256 rows. This bounds working memory while another
+process writes. The listing needs neither transcripts nor per-model attribution.
 
 ### `relavium chat-export`
 
@@ -991,7 +1016,29 @@ For a complete walkthrough (key handling, gates, artifacts, exit-code checks), s
 
 ## Qualified usage and cost totals
 
-Numeric cost totals are known realized sums. Human totals qualify unverified history, pending invocations, unknown usage and missing prices; machine records expose usageCoverage and independent price information. Unknown usage at a numeric zero is never free. The /cost panel includes models with uncertainty but no realized-money row; estimate release leaves usage uncertainty intact. Resumed/reseated views seed the existing durable coverage instead of a fresh zero. Compaction notices distinguish known observed tokens from complete summary usage. See the [seam](../shared-core/llm-provider-seam.md#6-usage), [event contract](../contracts/sse-event-schema.md), and [database contract](../shared-core/database-schema.md).
+Open **Usage & cost** with `/cost`. The recorded model total includes net
+input, output, cache reads and writes. Reasoning already counted in the
+output counts once. A worker can contribute to observed usage without
+consuming the chat token budget. The footer shows the chat cap separately.
+Check the exact saved input and output against that cap in `/cost`.
+
+| What you see | How to read it |
+|---|---|
+| **No model calls** | The available record confirms no calls. A recorded zero-token call has its own count. |
+| **Known tokens · incomplete** | The number covers the attempts with usable records. Check pending or unknown usage before relying on it. |
+| **Price unknown** | Token records can still be available. Use [Agents & budgets](settings.md#agents--budgets) to inspect limits. |
+| **Est.** | The amount uses recorded rates. Where prices are partial, read how many calls the amount covers. Check your provider for billing and balance. |
+
+`/cost --receipts` shows receipt evidence. Releasing a held estimate through
+`/cost --release` leaves provider receipts, recorded usage and the configured
+limits in place. Opening the report again checks current evidence without
+sending a message. Resume and model changes use the saved coverage.
+
+Numeric machine totals contain known recorded amounts. Read `usageCoverage`
+and the separate price fields with them. See the
+[seam](../shared-core/llm-provider-seam.md#6-usage),
+[event contract](../contracts/sse-event-schema.md) and
+[database contract](../shared-core/database-schema.md).
 
 ## Proposed Wave 3 CLI compatibility
 

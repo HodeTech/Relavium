@@ -2,8 +2,11 @@
 
 The interactive surfaces (the bare-invocation [Home](home.md) and [`relavium chat`](chat-session.md))
 render in one of two modes ([ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) §e).
-This note documents the accessibility trade-off between them and the explicit, always-available
-path back to the accessible one — an escape hatch, never a trap.
+Use the inline renderer to keep terminal scrollback and the terminal's own screen-reader support.
+Both interactive renderers require cursor positioning. With `TERM=dumb` or `TERM=unknown`,
+Home and interactive chat ask you to use a capable terminal or run `relavium --help`.
+The same applies when `TERM` is missing or blank, except on a Windows console with
+cursor support. Neither `--color` nor `--no-alt-screen` bypasses this check.
 
 ## The trade-off
 
@@ -27,17 +30,17 @@ transcript. The emulator then forwards clicks to Relavium instead of running its
 runs the selection itself (2.6.F Step 6): **drag to select, release to copy**. The highlight shows exactly
 what will be copied, and that is the content a person sees: the speaker marker in the margin and the
 text form's leading `> ` are not part of it, and a press in the margin starts at the first column of the
-text ([the transcript grid](chat-session.md#selection-copy-and-the-documents)). The selection extends past a screenful by holding the pointer at the viewport's edge (continuous, accelerating scroll) or scrolling the wheel while holding the selection, and
-the copy goes to the system clipboard over **OSC 52**, which works over SSH and inside a container.
+text ([the transcript grid](chat-session.md#selection-copy-and-the-documents)). To extend a selection,
+hold the pointer at the viewport edge or scroll the wheel while dragging. Relavium sends
+the selection to the terminal using **OSC 52**. Set `[preferences].copy_on_select = false`
+to keep the highlight without sending a clipboard request.
 
-Copy-on-select is on by default. Turn it off with **`[preferences].copy_on_select = false`** and the highlight
-stays while the clipboard is left alone. On a copy a brief **`Sent to terminal clipboard` toast** flashes above the status footer for
-~2 s (a plain `[Sent to terminal clipboard]` under `NO_COLOR` / `--no-color`) — rendered outside the transcript so it never re-wraps the
-lines just selected. The toast fires after the **local native write completes**; enqueueing alone is not
-delivery. This is *not* the same as the terminal accepting the clipboard request (see below). A local write failure shows a fixed failure notice without the native error text; a selection too large for the OSC 52 payload shows a transcript note instead.
+**`Sent to terminal · paste to check`** means the local write completed. OSC 52 has no
+acknowledgement. Paste in a safe place to verify the contents before using them. The
+brief message appears above the footer when no warning needs that row. A local write
+failure and an oversized selection each have their own notice.
 
-**OSC 52 has no acknowledgement**, so a copy can be *emitted* — and the `Sent to terminal clipboard` toast shown — but never
-independently *confirmed* to have reached the clipboard:
+Clipboard support depends on the terminal and any remote connection.
 
 - **tmux** honours an application's OSC 52 only under `set-clipboard on`, and the DCS passthrough only under
   `allow-passthrough on`. Relavium emits both forms, so setting *either* option works; stock tmux sets neither.
@@ -53,18 +56,14 @@ Even with mouse reporting on, the emulator's **bypass modifier** still reaches i
 **Shift** (xterm, GNOME Terminal, Konsole, Windows Terminal), **Option (⌥)** on iTerm2. Which modifier applies is
 a property of the terminal, not of Relavium.
 
-Four in-app **copy-and-search hatches** exist, in a live chat on either surface:
-**`/scrollback`** prints the whole transcript to the primary buffer — where the emulator's own scrollback,
-search, selection and copy all work — and waits for Enter before repainting; **`/edit`** opens the transcript
-read-only in `$EDITOR`; **`/copy-last`** copies just the latest nonempty assistant message; **`/copy`** puts the whole transcript on the system clipboard over OSC 52 (the unwrapped
-document, unlike a mouse selection's visual rows). The three whole-transcript hatches carry the transcript's text form: the person's turn
-starts with `> `, and there is no margin and no blank row between turns. None needs the mouse, and all restore every terminal mode on
-the way back.
+In either chat, use `/scrollback` to search or select text in the primary terminal
+buffer. Press Enter to return. Use `/edit` to open a read-only copy in `$EDITOR`.
+Both commands work without terminal clipboard support. `/copy` requests the unwrapped
+text over OSC 52. `/copy-last` requests just the latest available assistant answer.
 
-**Caveat (found by the PR #103 review, 2026-11-28; not fixed):** "whole" means the whole of what the live view holds. On the inline
-renderer, after a `/models` reseat (an inline reseat does not reprint the earlier static entries), the three hatches see the entries
-from the reseat on; the earlier turns stay in the terminal's own scrollback and in the saved session (`relavium chat-export`). The full-screen
-renderer carries its current view across a reseat. Registered in [deferred-tasks.md](../../roadmap/deferred-tasks.md#mvp-11-pr-103-review-follow-ups-2026-11-28).
+All four commands use [the current view](chat-session.md#selection-copy-and-the-documents).
+After a model switch or a tool refresh inline, look in your terminal's scrollback for
+earlier messages. The terminal may have discarded them.
 
 ## The escape hatch — the inline renderer
 
@@ -75,17 +74,15 @@ scrollback and screen-reader support apply**. Choose it in either of two ways:
 - **`--no-alt-screen`** — a per-invocation flag ([commands.md](commands.md#global-options)): `relavium --no-alt-screen`, `relavium chat --no-alt-screen`.
 - **`[preferences].alt_screen = false`** — a durable opt-out in `~/.relavium/config.toml` ([config-spec.md](../contracts/config-spec.md)).
 
-The flag overrides the config key. A **non-TTY / `--json` / CI** path is **always** inline
-regardless (there is no interactive terminal to take over), so machine output is unaffected by the
-default.
+The flag overrides the config key. Plain output, `--json` and one-shot chat use
+[non-interactive output](commands.md#output-modes) and have no interactive grid.
 
 **The inline renderer says who spoke in words** ([the transcript grid](chat-session.md#the-inline-renderers-words)). Each row
 of the chat is a margin (6 columns from 80 to 99 columns, 8 from 100) and the content: `you` on the first row of the person's turn,
 `agent` on the first row of a reply, `tool` on each tool-call row and `note` on the model-switch notice, so a line reads
-`you Add the VAT …` and `agent total() now multiplies …`. The words are a closed set of plain ASCII, not a glyph and not
-colour, so they are the same with `NO_COLOR` and `--no-color`, under a non-UTF-8 code page and under `LC_ALL=C` (nothing in
-the CLI detects the locale; the plain glyph form follows colour, not locale). A wrapped row hangs, with a blank margin and the
-text where the first row's text started; it never begins with the space the line broke at; and one blank row separates
+`you Add the VAT …` and `agent total() now multiplies …`. These four words stay the
+same in every locale and colour setting. Wrapped text starts under the first row's text,
+with a blank margin. One blank row separates
 the person's turns and the replies. A native selection in the terminal copies the margin with the content, so the words
 come with it.
 
@@ -102,22 +99,51 @@ What the words do not do, said plainly:
   person's turn with `> `, so a model line `> x` there looks like the person's turn. The grid does not close this: a flat
   text has no place for a mark that the model cannot write ([ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md#6-the-speaker-marker) §6).
 
+In inline mode a new approval, question, checkpoint or workflow decision gets a
+short line in terminal history. Revisiting a question, resizing and rejected
+input do not repeat it. This line stays out of the conversation, copies and
+machine output. Ordinary feedback stays until the next deliberate interaction.
+A warning takes precedence over a clipboard acknowledgement.
+
+## Terminal setup example
+
+In your terminal emulator, try a monospace font at 15–16 px, line height
+1.2–1.35, ligatures off and a distinct bold face. Check that `› ▸ ⇄ ◐ ◉ ━`
+each fit a cell. Increase the font size if needed and check the resulting
+column count. The CLI does not change your emulator settings. In the
+interactive `/doctor` report, check the current renderer, palette and progress
+style. The emulator determines actual contrast and font coverage.
+
+## Colour, shape and motion
+
+Open `/settings` and choose **Terminal & display**. The display controls show what this
+terminal can use. Saving **Colours** or **Reduce motion** updates the current interface.
+Changes to the alternate screen and mouse settings take effect on the next start.
+
+- **Colours** defaults to **Terminal**. Preview **Pastel dark** on a dark background or
+  **Pastel light** on a light background. Choose **Terminal** again to reset the colours.
+  Pastels require `COLORTERM=truecolor`, `COLORTERM=24bit` or a `TERM` ending in `-direct`.
+  Otherwise the CLI uses terminal colours and keeps your saved choice.
+- **Reduce motion** skips the Home slide and holds progress markers still. It leaves
+  colour unchanged. Inline already uses still markers. Incoming text, new results and
+  expiring choices can still update the screen.
+- **Colour overrides** apply for one invocation. `--color` and `--no-color` take priority
+  over the environment. Otherwise a nonempty `NO_COLOR`, `FORCE_COLOR=0` or
+  `FORCE_COLOR=false` turns colour off. See [output modes](commands.md#output-modes).
+- **Plain markers** help when symbols are missing or misaligned. Try `--no-color`.
+  The prompt uses `>` and the sheet rule uses `=`. The display also checks the first
+  nonempty value of `LC_ALL`, `LC_CTYPE` and `LANG`. A locale such as `C` selects plain
+  forms for controls such as the prompt even with colour enabled. Some text and symbols
+  can still contain Unicode. The locale check leaves your text intact.
+
 ## Other accessibility properties (both renderers)
 
-- **Color is never required for meaning.** `NO_COLOR` / `--no-color` degrade to a legible,
-  color-free rendering; status is carried by text, not color alone.
-- **The plain forms are drawn exactly when colour is off.** With `NO_COLOR`, `--no-color` or `FORCE_COLOR=0` every
-  status and marker glyph of the one glyph table is drawn in its ASCII form (`✓` as `ok`, `✗` as `x`, `‖` as `||`, `◐` as
-  `~`, `›` as `>`, `━` as `=`; each of the 30 roles has its own form of at most three columns), and nothing else switches
-  them: no code reads a locale. A status keeps the word that stands beside its glyph. Bold, inverse and underline are not
-  colour and stay (they are written as literal SGR sequences, so a colour level of 0 cannot strip them), so a selected row
-  is marked by `>` and inverse and the **prompt's cursor cell stays visible**; dim is not relied on, so the Home's dim example
-  reads `e.g. summarize the files in this folder`. (`TERM=dumb` shows no prompt cursor.) The table is
-  [surface-language.md](surface-language.md#3-the-glyph-table); the colour precedence is [commands.md](commands.md#output-modes).
-- **Syntax colour is decoration.** A highlighted code block ([ADR-0144](../../decisions/0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md))
-  only classes text that is already shown, so `NO_COLOR` / `--no-color` draw the source unchanged. It uses five named ANSI
-  colours, bold and dim, so the terminal's own theme sets the shades; a comment is dim, and a diff line also carries its
-  `+` or `-`. The class list and the colours are in [markdown-rendering.md](markdown-rendering.md#syntax-highlighting).
+- **Read the key and its action together.** The [key hints](surface-language.md#2-the-key-hint-grammar)
+  name the way out last. A key marked `(wait)` is temporarily unavailable. Plain hints
+  can use `Up/Down` for the arrow keys and `|` between actions. Bold, inverse and
+  underline remain available with colour off. The cursor uses inverse video.
+- **Syntax colour is optional.** With colour off, code and Markdown markers remain
+  readable as source. See [syntax highlighting](markdown-rendering.md#syntax-highlighting).
 - **Keyboard-only.** Core navigation needs no mouse — **PgUp/PgDn** page the transcript,
   **Ctrl+Home/Ctrl+End** jump to the top/tail, and **auto-follow** re-pins to the newest output.
   Mouse-wheel scrolling is an optional convenience, not a requirement.
@@ -163,9 +189,9 @@ shows as an escape or `(empty)` instead of nothing. The contract is
 **MVP-11 unit 8 (2026-11-27): sheets, the wait clock, the inspection popup and the Home's popups** ([ADR-0147](../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md); [chat-session.md](chat-session.md#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27), [home.md](home.md#the-homes-management-popups-mvp-11-unit-8-2026-11-27)) add these, in words and shapes and none in colour alone:
 
 - **A sheet's rule is told from a thin rule without colour.** The cards that ask for a decision (the approval, the agent's question, the checkpoint, and on the Home the gate and budget cards and the exit guard) open with a heavy rule, `━━ Approval needed ━━━ waiting 0:41 ━━`. With `NO_COLOR` or `--no-color` the heavy glyph is `=` and a thin rule is `-` (`== Approval needed ===== waiting 0:41 ==`), so the two stay apart by shape, and the label and the clock are words. The sides are open: no border glyph is read on every line.
-- **The wait clock is words, and it is still where the person reads.** In the full-screen renderer it reads `waiting 0:41`, then `waiting 2m`, `waiting 1h 07m` and `waiting 1d 03h`; **inline, the accessible mode, it is a static `waiting since 14:05`** (with the day, `Nov 25 14:05`, when the wait began on an earlier day) and **nothing repaints on a timer**, because a live region rewritten every second is hostile to assistive tools and costly over SSH. A locked key says `(wait)` in words. The [decision legend](surface-language.md) keeps the text at full intensity.
+- **The wait clock is in words.** Full screen shows `waiting 0:41`, then `waiting 2m`, `waiting 1h 07m` and `waiting 1d 03h`. Inline shows a static local start time such as `waiting since 14:05`, with the date for an earlier day. The [decision legend](surface-language.md) keeps the text at full intensity.
 - **A popup draws no more than the accessible mode can read.** Inline, a popup is a framed block that replaces the body, with rules and no side bars, no spinner and no ticking text, its lists windowed to ten rows or fewer, and never taller than `rows − 1` lines. With colour off its glyphs are their ASCII forms. The effect of a mode that approves without a card (`accept-edits`, `auto` in `/mode`) is amber, and where colour is off it leads with `! ` (the plain form of the warning glyph), so it reads as a warning before the key that applies it.
-- **The inspection popup names its keys and never answers by accident.** `[v]` opens the approval inspection frame (`columns − 2` by `rows − 1`); read-only `/details` and transcript tool details open a centred, opaque popup over the chat in the alternate screen, dimmed behind with colour on, or replace the live region inline; `Esc` and `[b]` step back to the approval and never reject, a mashed `Esc` right after a step back is ignored for 400 ms, and the legend says `[Ctrl+C] stops the turn`. A page that did not fit its popup cannot be acknowledged, so Allow stays locked rather than unlock for content the person could not see.
+- **The inspection popup names its keys and never answers by accident.** `[v]` opens the approval inspection frame (`min(columns − 2, 132)` by `rows − 1`); read-only `/details` and transcript tool details open a centred, opaque popup over the chat in the alternate screen, dimmed behind with colour on, or replace the live region inline; `Esc` and `[b]` step back to the approval and never reject, a mashed `Esc` right after a step back is ignored for 400 ms, and the legend says `[Ctrl+C] stops the turn`. A page that did not fit its popup cannot be acknowledged, so Allow stays locked rather than unlock for content the person could not see.
 
 These properties do not add assistive-technology semantics to the full-screen renderer.
 
@@ -196,7 +222,7 @@ scrollback and screen-reader support apply; plain output (no TTY or `CI=true`), 
 | 4 | **The sheet's rule is told from a thin rule without colour**: the consent sheet and the mode-labelled approval rule use the same heavy glyph (`=` without colour). The mode and the reason are **words in a row** (`Approval needed · auto mode`, `Asked because: …`), never a colour, and a reason row is at most 77 columns so it is not cut at 80×24 | the approval cards, the consent sheet |
 | 5 | **The escalation is a sentence, not a colour:** the card says in words that the command needs to leave the confinement and that only *Once* is offered (`This command needs to leave confinement: <reason>. Allow once only.`; on the reactive card `It may need to leave confinement: …`, with the reason row `needs more than the confinement allows`; the proactive card's reason row is the command's own `c3_*` words); a warning row begins with the `warning` glyph or its plain `!` and a sentence ([command-permissions.md](command-permissions.md#confinement-in-auto-and-the-escalation-card)) | the escalation card |
 | 6 | **Every new popup works inline**: a framed block that replaces the body, with rules and no side bars, no spinner and no ticking text, lists windowed to ten rows or fewer, never taller than `rows − 1` lines, glyphs in their ASCII forms with colour off. A list longer than its window carries `▲ n more` and `▼ n more` | `/context`, `/undo`, `/notes`, `/skills`, `/init`, `/permissions` |
-| 7 | **Nothing repaints on a timer in the accessible mode.** The consent sheet shows `waiting since 14:05` inline, as every sheet does. The queue strip and the status segments repaint **only when their facts change** (a key, a turn event, a note saved), never on a clock; no new source above 1 Hz exists in any renderer | the sheets, the strip, the status line |
+| 7 | **Inline progress stays still between changes.** Sheets show a fixed local start time such as `waiting since 14:05`. New input, turn events and expiring choices can still change the display. | the sheets, the strip, the status line |
 | 8 | **Reading order follows use.** Inline reads the queue header first, including the pause and `auto` disclosures when applicable, then message previews in arrival order, then the prompt and hint. A popup reads from its top edge through its rail, body and legend to its bottom edge. A sheet reads from its rule through its title, body and key rows | the strip, popups, sheets |
 | 9 | **The attention bell is not an alert channel.** It is written **only by the full-screen renderer**, never inline, never in plain, `--json` or one-shot output, so it adds nothing to the accessible mode and nothing to a stream a tool reads. It is one control byte, advisory (a missing one changes no decision), and the wait clock's words stay the signal that a card is waiting. `[preferences].attention_bell = false` turns it off | the bell |
 | 10 | **The queue has actions in words.** `Esc stop & continue` explains what happens to waiting messages. `[Ctrl+X] [q] Queue` reveals the first waiting message and its `Remove message` action. An empty idle prompt can send all paused messages together with `Enter`. The key legend describes the current state. [Canonical keys](surface-language.md#8-glyphs-and-keys) | the queue |
@@ -230,7 +256,7 @@ key guard. A masked paste is never an instruction to send the test.
 Both renderers describe whether a personal-key search was sent and
 distinguish empty results from unusable ones. Guided search shows
 unverified server text or `No usable response`. The paid route warns
-of possible credits even in a collapsed group. Inspect a call with `/details`. Live evidence expires and a
+of possible credits. Inspect a call with `/details`. Live evidence expires and a
 restored conversation cannot open the old source. The
 [local checks](../../roadmap/phases/mvp-7/results.md) leave real
 assistive technology and participant trials open.
@@ -245,10 +271,10 @@ assistive technology and participant trials open.
 
 ## Terminal keyboard compatibility
 
-Use **Shift+Enter** for a new line and **Enter** to send. Ink requests enhanced keyboard input on interactive terminals and restores the previous mode when it finishes. Capable terminals distinguish the modifier; legacy terminals keep their existing key encoding. A terminal that
-encodes both keys as carriage return cannot distinguish them; **Ctrl+J** always
-remains available. In VS Code, if Shift+Enter still sends, an optional terminal
-keybinding can emit the distinct Shift+Enter sequence instead:
+In the composer, **Enter** sends and **Shift+Enter** inserts a new line if the terminal
+reports the modifier. Both interactive chat hosts request enhanced keyboard input.
+If Shift+Enter sends, use **Ctrl+J** for a new line. In VS Code you can also set a
+terminal keybinding that sends the distinct Shift+Enter sequence.
 
 ```json
 {
@@ -259,5 +285,9 @@ keybinding can emit the distinct Shift+Enter sequence instead:
 }
 ```
 
-This is an editor-level setting, not a Relavium permission or automation setting.
-See [VS Code terminal keybindings](https://code.visualstudio.com/docs/terminal/advanced#_custom-sequence-keyboard-shortcuts).
+This optional binding affects the editor's terminal. See
+[VS Code terminal keybindings](https://code.visualstudio.com/docs/terminal/advanced#_custom-sequence-keyboard-shortcuts).
+
+Home and chat ignore complete legacy X10 mouse reports. If a disconnect leaves a local
+POSIX terminal with missing echo or broken input, first make sure Relavium has exited.
+At the shell prompt, run `stty sane` to restore normal input or `reset` to reset the terminal.

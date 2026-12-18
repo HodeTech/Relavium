@@ -1,13 +1,22 @@
 # Command permissions
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-18
 
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
-and [hard-stop table](#the-hard-stops) for current behavior. Inside a chat, `/permissions`
-shows session approvals, confinement and reviewer status, and recent decisions. The Home shows the repository allowlist.
-To withdraw a session approval select it, press `d` and confirm with `Enter`. Press `r` when recent decisions are available.
+and [hard-stop table](#the-hard-stops) for current behavior.
+
+Open `/permissions` directly or choose **Permissions** from the
+[Settings](settings.md) list or from **Models & mode**. Home shows the
+repository’s read-only allowlist. In a chat, open Permissions between
+turns to inspect session approvals, confinement and reviewer status.
+Press `r` to read recent decisions when available. To withdraw a session
+approval, select it, press `d` or `Delete`, review the effect and confirm
+with `Enter`. Press `Esc` to keep the approval.
+
 On either surface use `w` for [Web access](chat-session.md#global-http-allowance) and `m` for
 [MCP permissions](mcp-management.md) when available.
+To review or withdraw your acceptance of Auto’s risks, open
+[`/settings safeguards`](settings.md#auto--safeguards).
 The [availability reference](#confinement-availability) describes the conditions for OS confinement.
 
 The current approval card labels its optional first step **Review access for this chat**. Press `Ctrl+G` to see whether the grant covers this exact command or verify commands. Only plain Enter confirms the displayed scope after the guard clears. Every other key cancels that question. Ctrl+Y can still allow this command once and Ctrl+N denies it. Denying a command lets the model continue. Stopping the turn denies the command too. A command has no general undo. Withdrawing a grant governs future requests and cannot reverse completed work. Earlier drawings below that include Remember describe the retired control.

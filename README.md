@@ -93,6 +93,10 @@ printf '%s\n' "$ANTHROPIC_API_KEY" |
 relavium chat
 ```
 
+For screen readers or native terminal scrollback, use `relavium chat --no-alt-screen`.
+The [inline view](docs/reference/cli/accessibility.md) keeps progress markers still
+and announces each new question once.
+
 Try giving the agent the same job as the team above.
 
 > Draft a release note from these changes. We added CSV export and made column filters
