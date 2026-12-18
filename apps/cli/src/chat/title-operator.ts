@@ -113,7 +113,11 @@ export function titleOperator(db: Db, path: string, recipient: () => TitleRecipi
       return false;
     }
   }
-  return { read, change, matches };
+  const unsupported =
+    !process.getuid || !titleEntry()
+      ? 'Model titles unavailable on this host. Use /rename locally.'
+      : undefined;
+  return { read, change, matches, ...(unsupported ? { unsupported } : {}) };
 }
 
 export function freshTitleGeneration(

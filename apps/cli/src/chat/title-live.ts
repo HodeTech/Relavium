@@ -43,7 +43,8 @@ export function liveTitles(options: Options) {
   let epoch = 0;
   let automatic = !!options.generation;
   let active: AbortController | undefined;
-  const available = () => !!workOwner && !!titleBilling && !workOwner.signal.aborted;
+  const available = () =>
+    !operator.unsupported && !!workOwner && !!titleBilling && !workOwner.signal.aborted;
   function interrupt() {
     epoch++;
     active?.abort();
@@ -242,6 +243,7 @@ export function liveTitles(options: Options) {
     return { kind: 'ready' as const, target, excerpt, current, run, notice: () => notice };
   }
   function review(expectedRevision: number, editor: () => boolean) {
+    if (operator.unsupported) return { kind: 'unavailable' as const, reason: operator.unsupported };
     try {
       const excerpt = combineTitleExcerpts(recent, maskTitleSource);
       if (!excerpt)

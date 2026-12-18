@@ -2540,3 +2540,30 @@ calls. No address, key or title text entered the accounting channel.
 
 All 28 checks and seven builds passed with 36,830 passing CLI tests
 and 84 skipped. The 571 usage tests and secret mutation counts match.
+
+### Step 6b · Third cumulative D64 review
+
+The general review of `4eed79252..71d53157d` found one medium and one
+low. The separate security review reported zero at each severity and
+111 targeted test executions, including SQLite contention, spacing
+and the compiled internal entry without its parent.
+
+1. Nested brackets and escaped closing brackets let an image or link
+   replace the local name. The shared parser and actual publication
+   both accepted `![[]](icon.png)` in the failing controls. Inspect
+   delimiters over the bounded line without resolving links. Exercise
+   nested, escaped, reference, full-width and wrapped forms alongside
+   ordinary bracketed names and literal manual edits. Rejection leaves
+   the acknowledged publication available for a valid name. The nine
+   shared title tests and fourteen database title tests passed.
+2. On a host without UID evidence or a compiled entry, permission cannot
+   be established. The Settings test previously saw Unconfirmed.
+   Explain Unavailable through the existing reason view and point to
+   local rename. Leave a real failed read unconfirmed with a read-only
+   retry. Both controls passed. Updated the [operator reference](../../../reference/cli/settings.md#automatic-chat-titles).
+   The capability branch was simulated. Windows qualification stays
+   separate.
+
+All 28 checks passed without cache reuse. All seven builds passed.
+The CLI ran 36,831 passing tests with 84 skipped. The usage controls
+and secret mutation counts match the observed inventory.

@@ -94,13 +94,24 @@ export function combineTitleExcerpts(excerpts: readonly string[], mask: Check): 
   return combined && mask(combined) === combined ? combined : undefined;
 }
 
+// Names are bounded and single-line. Inspect the delimiters after *any*
+// closing bracket. A label can contain nested images, brackets or escapes.
+// We only need to decline a formatted suggestion, never resolve its link.
+function formattedTitle(text: string): boolean {
+  if (/<[^>]*>|^(?:```|~~~)|!\[/u.test(text)) return true;
+  const start = text.indexOf('[');
+  if (start < 0) return false;
+  const label = text.slice(start + 1);
+  return label.includes('](') || label.includes('][') || (start === 0 && /\]:\s*\S/u.test(label));
+}
+
 /** A plausible title can still invent a ticket or include formatting and control text. */
 export function modelChatName(raw: string, excerpt: string, project: Check): ChatName | undefined {
   const checked = chatName(raw, project, 60);
   if (
     !checked ||
     !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(checked.value) ||
-    /<[^>]*>|^(?:```|~~~)|^!?\[[^\]]*\](?:\(.*\)|:\s*.+)$/u.test(checked.comparison)
+    formattedTitle(checked.comparison)
   )
     return undefined;
   const references = (s: string) =>

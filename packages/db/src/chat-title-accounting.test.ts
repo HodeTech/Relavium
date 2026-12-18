@@ -237,7 +237,19 @@ describe('ADR-0244 root receipt and title subsets', () => {
         });
       if (mode === 'stop') h.authority.replace(h.generation, { ...activation, grant: null });
       checks = 0;
-      if (mode === 'normal') expect(publish()).toBe(true);
+      if (mode === 'normal') {
+        const value = '![[]](icon.png)';
+        expect(() =>
+          names.publishTitle({
+            ...owner,
+            claim: h.claim,
+            identity: receipt,
+            name: { value, comparison: value },
+            excerpt: 'Fix issue #441',
+          }),
+        ).toThrow();
+        expect(publish()).toBe(true);
+      }
       expect(() => publish()).toThrow();
       expect(names.read(sessionId, '/work')?.source).toBe(
         mode === 'normal' ? 'model' : mode === 'rename' ? 'user' : 'none',

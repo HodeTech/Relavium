@@ -136,6 +136,27 @@ describe('operator Settings', () => {
     };
   };
 
+  it('explains an unsupported host without asking to retry or change permission', () => {
+    const read = vi.fn(() => {
+      throw new Error('No title host');
+    });
+    const test = rig('requests', {
+      titles: {
+        unsupported: 'Model titles unavailable on this host. Use /rename locally.',
+        read,
+        change: () => {
+          throw new Error('Cannot change');
+        },
+        matches: () => false,
+      },
+    });
+    const row = test.rows().all.find((line) => line.includes('Automatic chat titles'));
+    expect(row).toContain('Unavailable');
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('Model titles unavailable on this host.');
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it('keeps a failed Stop unconfirmed until a new read succeeds and allows a deliberate retry', () => {
     let readable = true;
     let enabled = true;

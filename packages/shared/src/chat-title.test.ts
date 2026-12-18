@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { chatName } from './chat-name.js';
 import {
   ChatTitleActivationSchema,
   ChatTitlePurposeSchema,
@@ -129,6 +130,37 @@ describe('plain model names', () => {
     );
     expect(modelChatName('👩‍💻'.repeat(20), 'Emoji', literal)?.value).toBe('👩‍💻'.repeat(20));
     expect(modelChatName('Ö'.repeat(60), 'Şablon', literal)?.value).toBe('Ö'.repeat(60));
+  });
+  it('distinguishes ordinary brackets from a formatted model response', () => {
+    for (const title of [
+      '[Android] Derleme',
+      'Fix CI [Android]',
+      '[Build [test]]',
+      'CI (Android)',
+      'CI [A] and [B]',
+      '#114 [CI]',
+    ]) {
+      expect(modelChatName(title, 'Fix CI #114', literal)?.value).toBe(title);
+    }
+    for (const raw of [
+      '![[]](icon.png)',
+      '![\\]](icon.png)',
+      '[Fix CI [Android]](guide.md)',
+      '[Fix CI [Android]]: guide.md',
+      '[![Alt](icon.png)](guide.md)',
+      '![CI][logo]',
+      '[Guide][ref]',
+      '![CI][]',
+      '![CI]',
+      '［Fix CI ［Android］］（guide.md）',
+      '![a](a) ![b](b)',
+      '[CI](a(b).md "label")',
+      ' **[CI](guide.md)** ',
+      '`[CI](guide.md)`',
+    ]) {
+      expect(modelChatName(raw, 'Fix CI', literal), raw).toBeUndefined();
+      expect(chatName(raw, literal)?.value).toBe(raw.trim());
+    }
   });
   it('rejects markup, hidden lines, fabricated tickets and masked material', () => {
     for (const raw of [

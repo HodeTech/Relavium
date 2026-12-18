@@ -412,6 +412,17 @@ export function openOperatorSettings(
   }
   function titleRows(): PopupListRow[] {
     if (!titles) return [];
+    if (titles.unsupported)
+      return [
+        explainUnavailableSetting({
+          id: 'titles-host',
+          label: 'Automatic chat titles',
+          enabled: false,
+          reason: titles.unsupported,
+          effect:
+            'This CLI cannot change earlier permission. To withdraw it, use a supported CLI with the same operator file.',
+        }),
+      ];
     try {
       titleSeen = titles.read();
     } catch {

@@ -63,6 +63,13 @@ operator file, destination, content and cost, then press Enter and a fresh
 Ctrl+Y. Esc backs out. The permission covers new chats in this CLI on
 that reviewed connection across projects. Start a fresh chat to use it.
 
+Model titles require the compiled CLI and an operating system that
+can verify file ownership with a user ID. On Windows and hosts without
+that compiled entry the setting shows **Unavailable**. Local naming
+and `/rename` still work. **Unconfirmed** means the CLI could not read
+permission. Select **Check again** to read it without repeating a
+change. Neither state revokes earlier permission.
+
 Only a reviewed keyless local chat route with verified zero price, spare
 capacity and the required host controls can qualify. Each request uses
 tokens. An unavailable connection keeps automatic naming off. Restarting
