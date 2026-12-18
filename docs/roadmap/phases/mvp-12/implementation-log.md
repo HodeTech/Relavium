@@ -408,3 +408,14 @@ The fresh cumulative review through `a8f65ec3a` found two medium issues and a do
 - At 80×24, a second pending local program caused the two 520-character paths to exceed the measured card. The host correctly withheld the card. Put the program position beside its server and test the complete rendering with one and two programs. Keep refusal on an oversized card.
 
 All 104 focused tests passed. The complete run passed 28 of 28 tasks (24 cached) with 34,851 CLI tests passed and 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative link checks passed.
+
+### Included guidance and accessible skill decisions
+
+A fourth cumulative review through `3215627dd` found two medium issues. Its independent defensive sitting found no additional issue.
+
+- A change accepted automatically in an included file was counted correctly at the decision sheet but appeared personally approved in `/context`. Two cases reproduced the missing drift and approval action. Retain the original verdict for the exact source version through projection and unrelated withdrawal. Verify that personal approval and a later exact match still work.
+- At 80×24, `/skills` could lose the key to stop using a skill in this chat. A detail page with 24 companion files also lost the withdrawal key. Both cases failed before the change. Keep the applicable actions ahead of secondary hints. Explain their separate effects above the file list, with key names only in the shared legend.
+
+The 257-round durable replay exceeded its 15-second test limit twice during the combined run. It passed in 7.13 seconds in isolation. The first run also caught duplicated key names in the new explanatory copy. The corrected copy, short and long pages and replay passed the focused check. The next complete run limited Vitest to ten workers per package and retained the original timeout. Replay took 9.08 seconds.
+
+All 20 lint, typecheck and prerequisite tasks passed from cache, then all 14 test and prerequisite tasks ran successfully without cache. The CLI passed 34,854 tests with 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative link checks passed.

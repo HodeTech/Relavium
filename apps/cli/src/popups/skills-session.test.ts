@@ -28,8 +28,9 @@ import { createHomeController } from '../render/tui/home-controller.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { settleSkillsScan } from '../skills/inventory.js';
 import { scanSkills } from '../skills/scan.js';
-import { popupBody } from './frame-model.js';
-import { POPUP_FLOOR, popupInnerWidth } from './geometry.js';
+import { popupLegend } from './popup-reducer.js';
+import { popupBody, popupFrameLines } from './frame-model.js';
+import { POPUP_FLOOR, popupInnerWidth, popupGeometry } from './geometry.js';
 import { reportRig, settleWork } from './report.test-support.js';
 import { openReportPopup } from './report-session.js';
 import { openSkillsPopup } from './skills-session.js';
@@ -749,6 +750,68 @@ describe('Skills popup on the real host', () => {
     expect(retained.list.rows[retained.state.index]?.command.name).toBe('settings');
     expect(retained.list.rows[retained.state.index]?.skill).toBeUndefined();
   });
+
+  it.each([0, 24])(
+    'offers Stop and Withdraw together at 80×24 with %i companion files',
+    async (files) => {
+      manifest('Review the prepared checklist.');
+      for (let i = 0; i < files; i++)
+        writeFileSync(join(skill, 'extra-' + String(i) + '.md'), 'Notes.\n');
+      const rig = reportRig();
+      openSkillsPopup({
+        host: rig.host,
+        origin: 'chat',
+        turnInFlight: () => false,
+        skills: {
+          read: inventory,
+          isActive: () => true,
+          use: () => ({ used: true, text: 'Active.' }),
+          stop: () => 'Stopped.',
+          withdrawalFor: (entry) => ({
+            source: {
+              path: entry.path,
+              layer: 'skill',
+              rootKey: 'a'.repeat(64),
+              ledgerPath: entry.path,
+            },
+            withdraw: () => true,
+          }),
+        },
+      });
+      await vi.waitFor(() => expect(rig.words()).toContain('Review releases.'));
+      rig.show();
+      rig.clock.advance(2100);
+      rig.press('', { return: true });
+      await vi.waitFor(() => expect(rig.controls()).toContain('t'));
+      const frame = rig.host.getSnapshot().frame;
+      const geometry = popupGeometry({
+        columns: 80,
+        rows: 24,
+        kind: 'standard',
+        placement: 'overlay',
+        rail: true,
+        bodyRows: 24,
+      });
+      if (!frame || !geometry.fits) throw new Error('Missing skill frame');
+      const body = popupBody(rig.content(), { offset: 0, selected: 0 }, geometry);
+      const painted = popupFrameLines(
+        {
+          title: 'Skills',
+          origin: 'chat',
+          steps: frame.spec.steps.map((step) => step.name),
+          stepIndex: frame.stepIndex,
+          legend: popupLegend(frame, geometry.bodyRows, geometry.innerWidth),
+        },
+        body,
+        geometry,
+      );
+      const keys = painted.at(-2)?.text ?? '';
+      expect(keys).toContain('[d] stop');
+      expect(keys).toContain('[t] withdraw');
+      expect(keys.trimEnd()).toContain('Esc back');
+      if (files > 0) expect(keys).toContain('scroll');
+    },
+  );
 
   it('withdraws only the selected approval on a measured Enter and leaves Stop using separate', async () => {
     manifest('Review the prepared checklist.');

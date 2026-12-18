@@ -45,6 +45,7 @@ import { evaluateInstruction, type InstructionVerdict } from './risk.js';
 import { decodeInstructionBytes, decodeInstructionText } from './text.js';
 
 type AskVerdict = Extract<InstructionVerdict, { kind: 'needs_consent' }>;
+type AutomaticVerdict = Extract<InstructionVerdict, { kind: 'auto_accepted' }>;
 type LoadedVerdict = Exclude<InstructionVerdict, { kind: 'skipped' | 'needs_consent' }>;
 
 export interface InstructionQuestion {
@@ -363,6 +364,9 @@ export class InstructionLoader {
     allowQuestion = true,
   ) {
     const allowed = new Set<InstructionSource>();
+    // projectIncludes copies a source to attach the model-bound text. Keep the
+    // original decision by version so that projection cannot promote a change.
+    const automatic = new Map<string, AutomaticVerdict>();
     let autoAccepted = 0;
     const questions: InstructionQuestion[] = [];
     for (const source of sources) {
@@ -394,11 +398,14 @@ export class InstructionLoader {
             tokensRead: Math.min(source.tokens, option.config.maxFileTokens),
           });
       } else if (verdict.kind !== 'skipped') {
-        if (verdict.kind === 'auto_accepted') autoAccepted++;
+        if (verdict.kind === 'auto_accepted') {
+          automatic.set(sourceVersion(source), verdict);
+          autoAccepted++;
+        }
         allowed.add(source);
       }
     }
-    return { allowed, questions, autoAccepted };
+    return { allowed, questions, autoAccepted, automatic };
   }
 
   canRestoreAdditional(source: InstructionSource, option: InstructionsOption): boolean {
@@ -543,6 +550,7 @@ export class InstructionLoader {
     entries: readonly InstructionEntry[],
     trees: ReturnType<InstructionLoader['findIncludeTrees']>,
     allowed: ReadonlySet<InstructionSource>,
+    automatic: ReadonlyMap<string, AutomaticVerdict>,
     option: InstructionsOption,
     onDemand: ReadonlySet<InstructionSource>,
   ) {
@@ -567,7 +575,9 @@ export class InstructionLoader {
           (source): InstructionEntry => ({
             status: 'loaded',
             source,
-            verdict: { kind: option.mode === 'trust_flag' ? 'trusted_by_flag' : 'approved' },
+            verdict: automatic.get(sourceVersion(source)) ?? {
+              kind: option.mode === 'trust_flag' ? 'trusted_by_flag' : 'approved',
+            },
           }),
         ),
       ];
@@ -867,7 +877,14 @@ export class InstructionLoader {
     const declined = entries.filter(
       (entry) => entry.status === 'skipped' && entry.reason === 'by_choice',
     ).length;
-    const includes = this.projectIncludeTrees(entries, trees, included.allowed, option, onDemand);
+    const includes = this.projectIncludeTrees(
+      entries,
+      trees,
+      included.allowed,
+      included.automatic,
+      option,
+      onDemand,
+    );
     if (option.mode === 'headless')
       headlessSkips.push(
         ...children.filter((source) => !included.allowed.has(source)).map(({ path }) => path),
@@ -1073,6 +1090,7 @@ export class InstructionLoader {
       admitted,
       trees,
       included.allowed,
+      included.automatic,
       option,
       new Set(),
     );
@@ -1282,7 +1300,23 @@ export class InstructionLoader {
         parents.push({ ...entry, source: parent });
         for (const child of includedSources(tree)) if (!removesContent(child)) allowed.add(child);
       }
-      const projected = this.projectIncludeTrees(parents, trees, allowed, option, new Set());
+      const automatic = new Map<string, AutomaticVerdict>();
+      for (const entry of entries) {
+        if (
+          entry.status === 'loaded' &&
+          entry.source.includedFrom !== undefined &&
+          entry.verdict.kind === 'auto_accepted'
+        )
+          automatic.set(sourceVersion(entry.source), entry.verdict);
+      }
+      const projected = this.projectIncludeTrees(
+        parents,
+        trees,
+        allowed,
+        automatic,
+        option,
+        new Set(),
+      );
       staticIncludes = projected?.staticIncludes ?? new Map();
       entries = [
         ...entries.filter(

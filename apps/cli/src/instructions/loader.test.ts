@@ -277,7 +277,11 @@ describe('instruction build and reload decisions', () => {
       writeFileSync(join(project, changed), child ? 'Team advice.\n' : 'See the guide.\n');
       writeFileSync(join(project, 'AGENTS.local.md'), 'More guidance.\n');
       ask.mockResolvedValue('skip');
-      await loader().load(option, signal);
+      const result = await loader().load(option, signal);
+      expect(result.entries.find((entry) => entry.source.path === changed)).toMatchObject({
+        status: 'loaded',
+        verdict: { kind: 'auto_accepted' },
+      });
       const request = ask.mock.lastCall?.[0];
       expect(request?.questions.map((q) => q.source.path)).toEqual(['AGENTS.local.md']);
       expect(request?.available).toEqual({ owned: 0, approved: child ? 1 : 0, autoAccepted: 1 });

@@ -325,6 +325,56 @@ describe('/context over the session’s real instruction and consent state', () 
     expect(app.publish).toHaveBeenCalledTimes(1);
   });
 
+  it('retains the automatic acceptance of an include through withdrawal and offers approval of its current text', async () => {
+    writeFileSync(file, '@include guide.md\n@include second.md\n');
+    const child = join(cwd, 'guide.md');
+    writeFileSync(child, ORIGINAL);
+    writeFileSync(join(cwd, 'second.md'), 'More advice.\n');
+    const confirm = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const rig = reportRig();
+    const app = start(rig, confirm, true);
+    await app.session.ready();
+    writeFileSync(child, UPDATED);
+    writeFileSync(join(cwd, 'AGENTS.local.md'), 'New local advice.\n');
+    confirm.mockResolvedValueOnce('skip');
+    await app.session.reload();
+    expect(confirm.mock.lastCall?.[0].available).toEqual({
+      owned: 0,
+      approved: 2,
+      autoAccepted: 1,
+    });
+    const report = await app.port.read();
+    const row = report.rows.find((item) => item.entry.source.path === 'guide.md');
+    expect(row).toMatchObject({
+      entry: { status: 'loaded', verdict: { kind: 'auto_accepted' } },
+      mayApprove: true,
+      diff: { kind: 'known', changed: 1 },
+    });
+    const other = report.rows.find((item) => item.entry.source.path === 'second.md');
+    if (other?.entry.source.kind !== 'source' || !other.withdrawalIds)
+      throw new Error('Missing second include');
+    expect(app.port.withdraw(other.entry.source, other.withdrawalIds)).toBe(true);
+    const after = (await app.port.read()).rows.find(
+      (item) => item.entry.source.path === 'guide.md',
+    );
+    expect(after).toMatchObject({
+      entry: { status: 'loaded', verdict: { kind: 'auto_accepted' } },
+      mayApprove: true,
+      diff: { kind: 'known', changed: 1 },
+    });
+    await app.open();
+    expect(rig.words()).toContain('auto-accepted');
+    if (after?.entry.source.kind !== 'source') throw new Error('Missing automatic include');
+    expect(await app.port.approve(after.entry.source, confirm, new AbortController().signal)).toBe(
+      'saved',
+    );
+    const current = (await app.port.read()).rows.find(
+      (item) => item.entry.source.path === 'guide.md',
+    );
+    expect(current?.exact?.sha256).toBe(after.entry.source.sha256);
+    expect(current?.mayApprove).toBe(false);
+  });
+
   it.each(['B', 'C'])(
     'compares held version B with the current approval from a second chat (%s)',
     async (version) => {

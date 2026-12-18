@@ -33,7 +33,7 @@ const IMPORT_RESULT = 3;
 const WITHDRAW = 4;
 const BUILTIN_TAB = 2;
 const IMPORT_TAB = 3;
-const COPY = { key: 'c', verb: 'copy details' } as const;
+const COPY = { key: 'c', verb: 'copy details', short: 'copy' } as const;
 const VIEW = { key: 'v', verb: 'details' } as const;
 const LOADING = { kind: 'loading', what: 'Reading Skills and rules' } as const;
 
@@ -359,17 +359,16 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
     context.goToStep(DETAIL);
     work(context, () => {
       withdrawal = readonly ? undefined : skills.withdrawalFor?.(entry);
+      const actions = controls(entry, true);
       details = [
+        ...(withdrawal ? ['Withdrawal affects future use.'] : []),
+        ...(actions.some((action) => action.key === 'd')
+          ? ['Stopping use in this chat keeps saved approvals.']
+          : []),
         ...describe(entry, status(entry)),
         ...(readonly && !('builtin' in entry) ? ['Manage approvals in a chat with /context.'] : []),
-        ...(withdrawal ? ['Withdrawal affects future use. Stopping use keeps approval.'] : []),
       ];
-      context.setContent(
-        DETAIL,
-        { kind: 'report', page: true, lines: details },
-        controls(entry, true),
-        false,
-      );
+      context.setContent(DETAIL, { kind: 'report', page: true, lines: details }, actions, false);
     });
   }
 
@@ -568,7 +567,12 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
       origin,
       steps: [
         { name: 'Catalog', content: LOADING },
-        { name: 'Details', content: LOADING },
+        {
+          name: 'Details',
+          content: LOADING,
+          legendKeep: ['t', 'd', 'u', 'a'],
+          closeGivesWay: true,
+        },
         {
           name: 'Review import',
           content: LOADING,
