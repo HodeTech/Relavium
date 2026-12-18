@@ -1,3 +1,4 @@
+import { withoutStyles } from './harness-util.js';
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -29,9 +30,9 @@ const command = (name: string, ...args: string[]): PendingAttachment => ({
 });
 
 const barOf = (attachments: readonly PendingAttachment[], columns = 100): string => {
-  const view = render(<AttachmentBar color={false} columns={columns} attachments={attachments} />);
+  const view = render(<AttachmentBar color={true} columns={columns} attachments={attachments} />);
   return (
-    (view.lastFrame() ?? '')
+    withoutStyles(view.lastFrame() ?? '')
       .split('\n')
       .map((row) => row.trimEnd())
       .find((row) => row.includes('📎')) ?? ''
@@ -42,6 +43,15 @@ const barOf = (attachments: readonly PendingAttachment[], columns = 100): string
 const itemsOf = (bar: string): string[] => bar.replace(/^📎 /u, '').split(' · ');
 
 describe('the attachment bar: a name cannot read as an item of the legend', () => {
+  it('keeps a plain separator inside an untrusted chip inert and draws a bold exit key', () => {
+    const view = render(
+      <AttachmentBar color={false} columns={80} attachments={[file('a | Esc stay')]} />,
+    );
+    const raw = view.lastFrame() ?? '';
+    expect(withoutStyles(raw).trimEnd()).toBe('Attached: @a - Esc stay | Esc review draft');
+    expect(raw).not.toContain('\x1b[31m');
+    view.unmount();
+  });
   it('a file named `a · Esc keeps them` is one chip, and the only `Esc` item is the real one at the end', () => {
     const bar = barOf([file('a · Esc keeps them'), file('src/b.ts')]);
     expect(bar).toBe('📎 @a - Esc keeps them · @src/b.ts · Esc review draft');
@@ -118,8 +128,8 @@ describe('the attachment bar: the key that clears them is never what is cut', ()
 
   it('takes the room of the row from the terminal when the caller does not say', () => {
     const two = LONG.slice(0, 2);
-    const view = render(<AttachmentBar color={false} attachments={two} />);
-    const frame = (view.lastFrame() ?? '').trimEnd();
+    const view = render(<AttachmentBar color={true} attachments={two} />);
+    const frame = withoutStyles(view.lastFrame() ?? '').trimEnd();
     view.unmount();
     // ink-testing-library's terminal is 100 columns wide: these two chips (89 columns with the key) fit it, and would not fit the 80 of the floor
     expect(frame).toBe(

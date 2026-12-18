@@ -1,3 +1,4 @@
+import { toolOutcome } from './tool-fold.js';
 import { NETWORK_RESULT_WITHHELD, NETWORK_TOOL_UNAVAILABLE } from '@relavium/core';
 import type { ToolDisplay } from './tool-display.js';
 import { UNDO_REASON } from '../../undo/coverage-display.js';
@@ -15,22 +16,36 @@ import { sanitizeInline, sanitizeUntrustedInline, stripTerminalControls } from '
 import { parseMarkdown, layoutMarkdown, type MarkdownBlock } from '../markdown/index.js';
 import type { MarkMarkdownRow } from '../markdown/layout.js';
 import type { MarkdownSpan } from '../markdown/types.js';
-import { formatCacheShare, formatReportedCost, formatTokens } from './format.js';
-import { blankMarkerGlyphs, glyph, glyphWithWord, withGlyphForm } from './glyphs.js';
+import { formatCacheShare, formatTokens } from './format.js';
+import {
+  blankMarkerGlyphs,
+  glyph,
+  glyphOf,
+  glyphWithWord,
+  withGlyphForm,
+  plainFormInForce,
+} from './glyphs.js';
 import { noticeLines, TEXT_FORM_YOUR_TURN } from './transcript-guard.js';
 import { startsWithMarginWord, type ChatGrid, type MarginRole } from './chat-grid.js';
 import { screenPieces, screenText } from './screen-text.js';
 import { selectionText, type SelectionRange } from './selection.js';
-import { formatDuration, formatElapsed, formatUsd } from '../notation.js';
+import { meterForms, seedMeter } from '../usage-summary.js';
+import { formatDuration, formatElapsed } from '../notation.js';
 import type {
   SessionViewState,
   ToolCallView,
   TranscriptEntry,
   TurnSummary,
 } from './session-view-model.js';
-import { exitKey, keyToken, legend, type LegendExit } from './legend.js';
+import { exitKey, keyToken, legend, legendSeparator, type LegendExit } from './legend.js';
 import type { ScrollGeometry } from './scroll.js';
-import { expandTabs, wrapText, type DisplayLine, type LineStyle } from './viewport.js';
+import {
+  displayWidth,
+  expandTabs,
+  wrapText,
+  type DisplayLine,
+  type LineStyle,
+} from './viewport.js';
 import { clipLine } from './sheet-frame.js';
 
 /**
@@ -479,6 +494,8 @@ function hangingRows(
  * A reply's own rows: the markdown laid out at `cols` with colour, the plain text wrapped at `cols` without; either from the source as the screen
  * draws it (the filter runs before the parse and the layout: review round 3, R3S-1).
  */
+export const CHAT_PROSE_COLUMNS = 84;
+
 function replyBodyRows(
   entry: TranscriptEntry,
   source: string,
@@ -486,6 +503,7 @@ function replyBodyRows(
   color: boolean,
   mark: MarkMarkdownRow,
 ): DisplayLine[] {
+  cols = Math.min(CHAT_PROSE_COLUMNS, cols);
   if (!color) return hangingRows(source, 'assistant', cols);
   let blocks = entryParseCache.get(entry);
   if (blocks === undefined) {
@@ -596,7 +614,7 @@ function toolCallRows(
       [
         `${count} tool calls`,
         ...status,
-        group.expanded ? 'click to collapse' : 'click to expand',
+        group.expanded ? 'expanded' : 'collapsed',
         '/details',
       ].join(' · '),
       'notice',
@@ -605,12 +623,17 @@ function toolCallRows(
     );
     rows.push(
       ...header.map(
-        (line): DisplayLine => ({ ...line, action: { kind: 'tool-group', id: group.id } }),
+        (line): DisplayLine => ({
+          ...line,
+          toolOrigin: entry.calls,
+          action: { kind: 'tool-group', id: group.id },
+        }),
       ),
     );
     if (!group.expanded) return rows;
   }
   for (const call of entry.calls) {
+    const toolOrigin = [call];
     const callRows = hangingRows(
       toolCallText(call, displays?.get(call.id)),
       'notice',
@@ -621,8 +644,8 @@ function toolCallRows(
       ...callRows.map(
         (line): DisplayLine =>
           group !== undefined && displays?.has(call.id) === true
-            ? { ...line, action: { kind: 'tool-detail', id: call.id } }
-            : line,
+            ? { ...line, toolOrigin, action: { kind: 'tool-detail', id: call.id } }
+            : { ...line, toolOrigin },
       ),
     );
   }
@@ -646,7 +669,12 @@ function entryRows(
   const source = entryLines(entry, displays);
   const first = source[0]?.text ?? '';
   if (entry.role === 'user')
-    return hangingRows(first.slice(TEXT_FORM_YOUR_TURN.length), 'user', cols, 'yourTurn');
+    return hangingRows(
+      first.slice(TEXT_FORM_YOUR_TURN.length),
+      'user',
+      Math.min(cols, CHAT_PROSE_COLUMNS),
+      'yourTurn',
+    );
   if (entry.role === 'notice')
     return noticeLines(first, entry.hostLead).flatMap((line) =>
       hangingRows(line.text, 'notice', cols, line.margin),
@@ -796,7 +824,11 @@ function cachedEntryRows(
   color: boolean,
   displays: ReadonlyMap<string, ToolDisplay> | undefined,
 ): readonly DisplayLine[] {
-  if (entry.role === 'tools' && displays !== undefined)
+  if (
+    entry.role === 'tools' &&
+    displays !== undefined &&
+    entry.calls.some((call) => displays.has(call.id))
+  )
     return wrapEntry(entry, cols, color, displays);
   const cached = entryWrapCache.get(entry);
   if (cached?.cols === cols && cached.color === color) return cached.lines;
@@ -832,8 +864,26 @@ function* walkTranscript(
   previous: TranscriptEntry | undefined,
 ): Generator<TranscriptStep> {
   let before = previous;
+  // Within one layout, collapsed routine successes of equal length
+  // share the host wording. Rebind the click and selection to their own
+  // calls. Never reuse targets, exception text or a prior frame's rows.
+  const headers = new Map<number, readonly DisplayLine[]>();
   for (const entry of transcript) {
-    const rows = cachedEntryRows(entry, cols, color, displays);
+    let rows: readonly DisplayLine[];
+    if (entry.role === 'tools' && entry.group?.routine && !entry.group.expanded) {
+      const id = entry.group.id;
+      const template = headers.get(entry.calls.length);
+      if (template)
+        rows = template.map((line) => ({
+          ...line,
+          toolOrigin: entry.calls,
+          action: { kind: 'tool-group', id },
+        }));
+      else {
+        rows = wrapEntry(entry, cols, color, displays);
+        headers.set(entry.calls.length, rows);
+      }
+    } else rows = cachedEntryRows(entry, cols, color, displays);
     // An entry that draws no row (a reply with neither words nor a summary) has no separator either (review round 1, C-2), and it is not what the
     // next entry follows: a turn after it at the top of the transcript gets no separator above it (review round 2, C2-4).
     yield { gap: rows.length > 0 && entryGap(before, entry), rows };
@@ -1126,6 +1176,7 @@ export interface BusyLine {
  * caller maps to `<Text dim wrap>` (status) vs `<Text>` (content).
  */
 export function formatBusyLine(input: {
+  readonly plain?: boolean;
   readonly spinner: string;
   readonly hideStopHint?: boolean;
   readonly compacting: boolean;
@@ -1140,21 +1191,32 @@ export function formatBusyLine(input: {
   readonly reasoningActive?: boolean | undefined;
   /** The terminal's width, for the row estimate. Absent ⇒ the projection's fallback. */
   readonly columns?: number | undefined;
-  /** How many rendered rows the streaming content may occupy ({@link liveAnswerRowBudget}). Absent ⇒ unbounded, the
+  /** How many rendered rows the streaming content may occupy (including the host's stream footer). Absent ⇒ unbounded, the
    *  INLINE renderer's behaviour: it has no fixed-height frame to overflow. */
   readonly maxRows?: number | undefined;
 }): BusyLine {
-  const { spinner } = input;
-  const status = (text: string, exit: LegendExit): BusyLine => ({
-    text: input.hideStopHint === true ? text : legend([{ text }], exit),
-    dim: true,
-  });
+  const plain = input.plain === true;
+  const spinner = plain ? glyphOf('running', true) : input.spinner;
+  const dots = plain ? '...' : '…';
+  const status = (text: string, exit: LegendExit): BusyLine => {
+    if (input.hideStopHint === true) return { text, dim: true };
+    const hint = legend([], exit, plain);
+    const columns = input.columns;
+    const fitted =
+      columns === undefined
+        ? text
+        : clipLine(text, Math.max(0, columns - displayWidth(hint) - 3), dots);
+    return { text: fitted ? legend([{ text: fitted }], exit, plain) : hint, dim: true };
+  };
   if (input.compacting) {
-    return status(`${spinner} ⟳ Summarizing conversation…`, CANCEL_IT);
+    return status(
+      spinner + (plain ? ' Summarizing conversation...' : ' ⟳ Summarizing conversation…'),
+      CANCEL_IT,
+    );
   }
   if (input.busyCommand !== undefined) {
     return status(
-      `${spinner} ! ${screenText(sanitizeInline(input.busyCommand))} — running`,
+      `${spinner} ! ${screenText(sanitizeInline(input.busyCommand))}${plain ? ' - running' : ' — running'}`,
       CANCEL_IT,
     );
   }
@@ -1167,7 +1229,7 @@ export function formatBusyLine(input: {
   // Tabs expanded here too, before the row math: a terminal moves a tab to its next stop, which the layout counts as 0 columns (round 2, S2-1).
   const sanitized = expandTabs(screenModelText(stripTerminalControls(input.liveTokens)));
   if (sanitized.length === 0) {
-    const label = input.reasoningActive === true ? 'Thinking…' : 'Working…';
+    const label = (input.reasoningActive === true ? 'Thinking' : 'Working') + dots;
     const elapsed = input.elapsedMs === undefined ? '' : ` ${formatElapsed(input.elapsedMs)}`;
     return status(`${spinner} ${label}${elapsed}`, STOP_THE_TURN);
   }
@@ -1179,7 +1241,7 @@ export function formatBusyLine(input: {
       ? { body: sanitized, tailed: false }
       : tailToRenderedRows(sanitized, input.columns, input.maxRows);
   const elided = input.liveTokensTruncated || tailed;
-  return { text: `${spinner} ${elided ? '…' : ''}${body}`, dim: false };
+  return { text: `${spinner} ${elided ? dots : ''}${body}`, dim: false };
 }
 
 /**
@@ -1258,7 +1320,7 @@ export function dockedTurnRows(input: {
   const width = Math.max(1, Math.floor(input.columns));
   const maxRows = Math.max(0, Math.floor(input.maxRows));
   const row = (text: string, tone: DockedTurnRow['tone']): DockedTurnRow => ({
-    text: clipLine(text, width),
+    text: clipLine(text, width, plainFormInForce() ? '...' : '…'),
     tone,
   });
   const warning =
@@ -1318,29 +1380,6 @@ function dockedReasoningRows(
  * compact regardless of terminal size, while the FULL reasoning is still persisted from the raw events.
  */
 export const MAX_REASONING_PANEL_LINES = 12;
-
-/** The fallback terminal height when the caller has none (a detached / zero-sized TTY). */
-const LIVE_ANSWER_FALLBACK_ROWS = 24;
-
-/**
- * How many rendered rows the STREAMING answer may occupy in the alt screen's fixed-height live region.
- *
- * The frame is `height: rows` and ink clips it there, so an unbounded busy line does not scroll — it COLLIDES with
- * its siblings. Reproduced at 80×24 with a 900-character answer (well under {@link MAX_LIVE_TOKEN_CHARS}): the
- * "Esc to stop" hint and the streamed text landed on the SAME row, overwriting each other, and the transcript
- * viewport was squeezed from 22 rows to 13 (2.6.F Step 6h, Sonnet review).
- *
- * A third of the terminal keeps the viewport, the prompt and the footer intact at every supported size. Nothing is
- * lost: the live region shows a TAIL with the same `…` marker the character cap uses, and the completed turn lands
- * in the transcript whole — since Step 6g's caps-lift, all of it.
- */
-export function liveAnswerRowBudget(terminalRows: number | undefined): number {
-  const rows =
-    terminalRows !== undefined && Math.floor(terminalRows) >= 1
-      ? Math.floor(terminalRows)
-      : LIVE_ANSWER_FALLBACK_ROWS;
-  return Math.max(1, Math.floor(rows / 3));
-}
 
 /** The assumed width when the caller passes no live column count (a headless/test render, or a non-TTY stdout with
  *  no `.columns`). 80 is the conventional terminal width + the 80×24 degrade floor the harness pins. */
@@ -1405,6 +1444,7 @@ function tailToRenderedRows(
  * (`liveReasoningTruncated`) OR this row tail (parity with the answer stream).
  */
 export function formatReasoningPanel(input: {
+  readonly plain?: boolean;
   readonly liveReasoning: string;
   readonly liveReasoningTruncated: boolean;
   readonly visible: boolean;
@@ -1413,7 +1453,7 @@ export function formatReasoningPanel(input: {
    *  or < 1 ⇒ the {@link REASONING_PANEL_FALLBACK_COLUMNS} default, so the row bound still applies headless/in tests. */
   readonly columns?: number | undefined;
 }): ReasoningPanel {
-  const header = `✻ Reasoning · ${keyToken('Ctrl+T')} ${input.visible ? 'hide' : 'show'}`;
+  const header = `${input.plain ? '* Reasoning |' : '✻ Reasoning ·'} ${keyToken('Ctrl+T')} ${input.visible ? 'hide' : 'show'}`;
   if (!input.visible) {
     return { header };
   }
@@ -1423,7 +1463,7 @@ export function formatReasoningPanel(input: {
     input.columns,
   );
   const elided = input.liveReasoningTruncated || tailed;
-  return { header, body: `${elided ? '…' : ''}${body}` };
+  return { header, body: `${elided ? (input.plain ? '...' : '…') : ''}${body}` };
 }
 
 /**
@@ -1440,14 +1480,14 @@ export function formatToolCall(call: ToolCallView, display?: ToolDisplay): strin
  * this. {@link formatToolCall} is the two joined, so the plain driver and the documents keep today's row byte for byte.
  */
 export function toolCallText(call: ToolCallView, display?: ToolDisplay): string {
-  const outcome = display?.outcome ?? call.outcome ?? legacyToolOutcome(call);
+  const outcome = toolOutcome(call, display);
   // A mark is never alone: the word stands beside the glyph (`denied` is the cancelled glyph with the call's own word).
   const marks = {
     success: glyphWithWord('completed'),
     failure: glyphWithWord('failed'),
     denied: `${glyph('cancelled')} denied`,
     unknown: '? outcome unknown',
-    running: '…',
+    running: plainFormInForce() ? '... running' : '… running',
   };
   // The host's `▸` is the row's margin on the grid (and leads `formatToolCall`'s string, which the plain driver and the documents write); the tool's
   // id and its target are not the host's (a model names the id, a path names the target), so a glyph of the speaker marker's set in either is blanked
@@ -1467,56 +1507,56 @@ export function toolCallText(call: ToolCallView, display?: ToolDisplay): string 
     if (outcome === 'failure' && call.workflowStatus === 'refused')
       return name + ' ' + glyph('failed') + ' refused';
   }
+  const gap = legendSeparator(plainFormInForce());
   if (call.webLimit && outcome === 'denied')
     return (
       name +
       ' ' +
       marks[outcome] +
-      ' · ' +
+      gap +
       (call.webLimit === 'search' ? 'Search limit' : 'Page limit') +
-      ' · skipped this turn · not sent'
+      gap +
+      'skipped this turn' +
+      gap +
+      'not sent'
     );
   const target = toolTarget(call, display, outcome);
-  const limit = call.webLimit ? ' · ' + webLimitLabel(call.webLimit) : '';
+  const limit = call.webLimit ? gap + webLimitLabel(call.webLimit) : '';
   const stats =
     display?.stats === undefined
       ? ''
-      : ` · +${display.stats.addedLines} -${display.stats.removedLines}`;
-  const undo =
-    display?.undoUncovered === undefined
-      ? ''
-      : ` · not undoable · ${UNDO_REASON[display.undoUncovered]}`;
+      : `${gap}+${display.stats.addedLines} -${display.stats.removedLines}`;
+  const uncovered = display?.undoUncovered ?? call.undoUncovered;
+  const undo = uncovered === undefined ? '' : `${gap}not undoable${gap}${UNDO_REASON[uncovered]}`;
   // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
-  const reviewed = display?.reviewed === true ? ' · reviewed' : '';
+  const reviewed = display?.reviewed === true || call.reviewed === true ? gap + 'reviewed' : '';
   return `${name} ${marks[outcome]}${target}${limit}${stats}${undo}${reviewed}`;
 }
 
 function toolTarget(
   call: ToolCallView,
   display: ToolDisplay | undefined,
-  outcome: ReturnType<typeof legacyToolOutcome>,
+  outcome: ReturnType<typeof toolOutcome>,
 ): string {
+  const arrow = plainFormInForce() ? ' -> ' : ' → ';
+  const gap = legendSeparator(plainFormInForce());
   if (outcome === 'running' && display?.toolId === 'web_search' && display.target !== undefined) {
-    return display.target === 'Exa MCP'
-      ? ' → Exa MCP · No account'
-      : ' → Exa API · May use credits';
+    return (
+      arrow +
+      (display.target === 'Exa MCP'
+        ? 'Exa MCP' + gap + 'No account'
+        : 'Exa API' + gap + 'May use credits')
+    );
   }
-  if (call.guidedSearch) return ' → Exa MCP · ' + call.guidedSearch;
-  if (call.networkNotSent) return ' → Request not sent';
-  if (call.keyedSearch === 'not-sent') return ' → Search not sent';
+  if (call.guidedSearch) return arrow + 'Exa MCP' + gap + call.guidedSearch;
+  if (call.networkNotSent) return arrow + 'Request not sent';
+  if (call.keyedSearch === 'not-sent') return arrow + 'Search not sent';
   if (call.keyedSearch) {
-    if (outcome === 'unknown') return ' → Sent · May use credits';
-    return ' → Sent · ' + searchLabel(call.keyedSearch) + ' · May use credits';
+    if (outcome === 'unknown') return arrow + 'Sent' + gap + 'May use credits';
+    return arrow + 'Sent' + gap + searchLabel(call.keyedSearch) + gap + 'May use credits';
   }
-  if (display?.target === undefined) return call.pageExcerpt ? ' → Page excerpt' : '';
-  return ` → ${blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)))}`;
-}
-
-function legacyToolOutcome(call: ToolCallView): NonNullable<ToolCallView['outcome']> | 'running' {
-  if (!call.resolved) return 'running';
-  if (call.success === true) return 'success';
-  if (call.success === false) return 'failure';
-  return 'unknown';
+  if (display?.target === undefined) return call.pageExcerpt ? arrow + 'Page excerpt' : '';
+  return arrow + blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)));
 }
 
 /**
@@ -1527,7 +1567,7 @@ function legacyToolOutcome(call: ToolCallView): NonNullable<ToolCallView['outcom
  */
 function formatContextFullness(state: SessionViewState): string | undefined {
   const pct = contextFullnessPercent(state);
-  return pct === undefined ? undefined : `${pct}% ctx`;
+  return pct === undefined ? undefined : 'Window used ' + String(pct) + '%';
 }
 
 /** The figure behind {@link formatContextFullness}, 0 to 100, or `undefined` when there is none to give (no turn completed, or the window is unknown). */
@@ -1551,7 +1591,8 @@ export function contextFullnessPercent(state: SessionViewState): number | undefi
 export function formatSessionFooter(state: SessionViewState): string {
   const parts = [
     state.model === undefined ? undefined : sanitizeInline(state.model),
-    formatReportedCost(state.cumulativeCostMicrocents, state.usageCoverage, state.unpricedCalls),
+    chatCostForms(state).full,
+    chatLimitLabel(state),
     `${state.turnCount} ${state.turnCount === 1 ? 'turn' : 'turns'}`,
     formatContextFullness(state),
   ].filter((part): part is string => part !== undefined);
@@ -1559,24 +1600,24 @@ export function formatSessionFooter(state: SessionViewState): string {
 }
 
 /**
- * The chat's cost in the two forms its status line needs ([ADR-0146](../../../../../docs/decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md)
- * §2). `full` is what the old footer wrote, word for word ({@link formatReportedCost}: `$0.1235`, or `$0.1235 known; usage unverified` when the
- * accounting could not verify the figure). `qualified` is whether any qualifier is present, which is whether the amount is only what is KNOWN.
- * `short` is the same amount with the language's own qualifier and no reasons: `$0.1235 known`. It is the FIRST WORDS of the full form, so the
- * short form needs no new notation and no legend of its own (`known` says the figure is the known part of a bigger unknown), a bare amount
- * never stands for a qualified one, and the full form, which has room whenever the line does, says why. An unqualified cost is its own short form.
+ * The short form always keeps the token count and its coverage together.
+ * Monetary estimates are removable as a unit at compact widths.
  */
-export function chatCostForms(state: SessionViewState): {
-  readonly full: string;
-  readonly short: string;
-  readonly qualified: boolean;
-} {
-  const full = formatReportedCost(
-    state.cumulativeCostMicrocents,
+export function chatCostForms(state: SessionViewState) {
+  return meterForms(
+    state.meter ?? seedMeter([]),
     state.usageCoverage,
-    state.unpricedCalls,
+    state.cumulativeCostMicrocents,
+    state.unpricedCalls ?? 0,
   );
-  const amount = formatUsd(state.cumulativeCostMicrocents);
-  const qualified = full !== amount;
-  return { full, short: qualified ? `${amount} known` : full, qualified };
+}
+
+const capCount = new Intl.NumberFormat('en-US');
+/** The cap applies to saved input + output. Never use the observed token meter as its numerator. */
+export function chatLimitLabel(state: SessionViewState): string | undefined {
+  const limit = state.chatTokenCap;
+  if (limit === undefined || limit === 0) return undefined;
+  return limit === 'unverified' || !Number.isSafeInteger(limit) || limit < 0
+    ? 'Chat cap unverified'
+    : 'Chat cap ' + capCount.format(limit);
 }

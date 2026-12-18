@@ -50,6 +50,22 @@ const toolResult = (seq: number, toolId: string): SessionStreamHandleEvent => ({
 });
 
 describe('createChatStore', () => {
+  it('keeps the last resolved chat cap across start, without repainting on identical policy reads', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    store.setChatTokenCap?.(20000);
+    store.apply(started);
+    expect(store.getSnapshot().state.chatTokenCap).toBe(20000);
+    let notified = 0;
+    store.subscribe(() => (notified += 1));
+    store.setChatTokenCap?.(20000);
+    expect(notified).toBe(0);
+    store.setChatTokenCap?.('unverified');
+    expect(store.getSnapshot().state.chatTokenCap).toBe('unverified');
+    store.setChatTokenCap?.(0);
+    expect(store.getSnapshot().state.chatTokenCap).toBeUndefined();
+    expect(notified).toBe(2);
+  });
+
   it('clamps the agents dock selection to the live list and closes an empty dock', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     store.setAgentsPanel(true, 9, 3);
@@ -92,6 +108,24 @@ describe('createChatStore', () => {
     store.subscribe(() => (notified += 1));
     store.tick();
     expect(notified).toBe(0); // nothing dirty, not running ⇒ no wasted repaint
+  });
+
+  it('quiet frames still deliver the last token without a ten second animation loop', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    store.apply(started);
+    store.apply(turnStarted);
+    let notified = 0;
+    store.subscribe(() => {
+      notified += 1;
+    });
+    for (let frame = 0; frame < 125; frame++) store.tick(false);
+    expect(notified).toBe(0);
+    store.apply(token(2, 'last'));
+    store.tick(false);
+    expect(store.getSnapshot().state.liveTokens).toBe('last');
+    expect(store.getSnapshot().tick).toBe(0);
+    store.tick(false);
+    expect(notified).toBe(1);
   });
 
   it('repaints on tick while a turn is in flight (the live spinner animates)', () => {
@@ -246,6 +280,48 @@ describe('createChatStore', () => {
     store.tick();
     expect(notified).toBe(1);
     expect(store.getSnapshot().state.cumulativeCostMicrocents).toBe(42);
+    expect(store.getSnapshot().state.meter).toEqual({ calls: 1, tokens: 15, incomplete: false });
+  });
+
+  it('publishes one durable meter for delegated, inline and direct calls', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    store.apply(started);
+    store.apply(turnStarted);
+    store.stageUsage({
+      rows: [
+        {
+          inputTokens: 100,
+          outputTokens: 40,
+          cacheReadTokens: 20,
+          cacheWriteTokens: 5,
+          callCount: 3,
+          costMicrocents: 42,
+          conservativeMicrocents: 0,
+          unpricedCalls: 1,
+          isLegacy: false,
+        },
+      ],
+    });
+    const event = {
+      type: 'cost:updated' as const,
+      sessionId: 'sess-1',
+      sequenceNumber: 3,
+      timestamp: '2026-06-25T00:00:03.000Z',
+      nodeId: 'worker',
+      model: 'worker-model',
+      inputTokens: 10,
+      outputTokens: 5,
+      delegated: true as const,
+      costMicrocents: 5,
+      cumulativeCostMicrocents: 42,
+    };
+    store.apply(event);
+    store.apply(event);
+    store.tick();
+    const state = store.getSnapshot().state;
+    expect(state.meter).toEqual({ tokens: 165, calls: 3, incomplete: false });
+    expect(state.activeTurnModel).toBeUndefined();
+    expect(state.turnCacheUsage.input).toBe(0);
   });
 
   it('coalesces an agent:reasoning event like a token (dirty until tick) — EA6', () => {

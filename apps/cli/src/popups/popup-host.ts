@@ -273,7 +273,7 @@ export interface PopupContext {
    * One line for the host's notification channel, drawn in the popup's legend row. It belongs to THIS popup: it is discarded, shown or waiting,
    * when the popup closes (it speaks of the popup's keys), and nothing is said once it is closed.
    */
-  readonly notify: (text: string) => void;
+  readonly notify: (text: string, tone?: 'success') => void;
   /** Retire this popup's feedback when the action it describes has been superseded. */
   readonly discardNotices: () => void;
   /** A published change whose warning still matters after closing this popup or leaving Home. */
@@ -1122,9 +1122,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         return push(spec, handlers);
       },
       // What a popup says is about it: it is discarded when the popup closes, and a popup that is already closed says nothing more.
-      notify: (text) => {
+      notify: (text, tone) => {
         const live = recordOf(runId);
-        if (live !== undefined) channel?.notifyFromPopup(text, live);
+        if (live !== undefined) channel?.notifyFromPopup(text, live, tone);
       },
       notifyHost: (text) => {
         if (recordOf(runId) !== undefined) notify(text);

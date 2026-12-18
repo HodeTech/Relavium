@@ -87,6 +87,33 @@ describe('createInkRenderer', () => {
     expect(summaries[0]).toContain('ok completed a');
   });
 
+  it('keeps ten idle seconds silent while coalescing a final token burst', async () => {
+    vi.useFakeTimers();
+    const painted = vi.fn<(text: string) => void>();
+    const renderer = createInkRenderer({
+      color: true,
+      mount: (store) => {
+        const unsubscribe = store.subscribe(() => painted(store.getSnapshot().state.activeTokens));
+        return { unmount: unsubscribe, waitUntilExit: () => Promise.resolve() };
+      },
+      writeSummary: () => {},
+    });
+    try {
+      const base = { runId: RUN, timestamp: TS, nodeId: 'a' };
+      renderer.onEvent({ ...base, type: 'node:started', sequenceNumber: 1, nodeType: 'agent' });
+      painted.mockClear();
+      vi.advanceTimersByTime(10_000);
+      expect(painted).not.toHaveBeenCalled();
+      renderer.onEvent({ ...base, type: 'agent:token', sequenceNumber: 2, model: 'm', token: 'a' });
+      renderer.onEvent({ ...base, type: 'agent:token', sequenceNumber: 3, model: 'm', token: 'b' });
+      vi.advanceTimersByTime(10_000);
+      expect(painted).toHaveBeenCalledExactlyOnceWith('ab');
+    } finally {
+      await renderer.finalize?.();
+      vi.useRealTimers();
+    }
+  });
+
   it('writes the summary via the injected writeSummary, not stdout', async () => {
     const { mount } = fakeMount();
     const writeSummary = vi.fn();

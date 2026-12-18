@@ -26,7 +26,7 @@ import {
   keychainAccount,
   type KeychainStore,
 } from '../secrets/keychain.js';
-import { SAVED_UNCONFIRMED, SETUP_NEXT_STEP } from './setup-notes.js';
+import { SAVED_UNCONFIRMED, SETUP_INLINE_HINT, SETUP_NEXT_STEP } from './setup-notes.js';
 import { runNativeSetup, type NativeSetupResult, type OnboardingDeps } from './wizard.js';
 
 const io: CliIo = {
@@ -210,13 +210,13 @@ describe('the Done step names the model exactly when the model is the default', 
       'saved',
       { kind: 'saved', durability: 'confirmed' },
       `Connected · ${NAME} · ${MODEL}`,
-      [SETUP_NEXT_STEP],
+      [SETUP_INLINE_HINT, SETUP_NEXT_STEP],
     ],
     [
       'saved, durability unconfirmed',
       { kind: 'saved', durability: 'unconfirmed' },
       `Connected · ${NAME} · ${MODEL}`,
-      [SAVED_UNCONFIRMED, SETUP_NEXT_STEP],
+      [SAVED_UNCONFIRMED, SETUP_INLINE_HINT, SETUP_NEXT_STEP],
     ],
     [
       'selected for this invocation only',

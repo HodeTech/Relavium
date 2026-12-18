@@ -80,6 +80,7 @@ export function homeHelpLines(keys: HomeHelpPort['keys']): readonly string[] {
       labelled(labels[index] ?? '', keyWidth, scrubPopupText(key.verb)),
     ),
     'Forced exit loses unsent work.',
+    'Use --no-alt-screen for native scrollback and screen readers.',
     HEADINGS.commands,
     ...groups.flatMap((group) => labelled(group.label, groupWidth, group.names.join('  '))),
   ];

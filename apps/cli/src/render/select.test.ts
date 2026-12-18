@@ -1,3 +1,4 @@
+import './tui/force-color.js';
 import type { RunEvent } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -7,6 +8,7 @@ import { captureIo, OwnedTtyInput, OwnedTtyOutput } from '../test-support.js';
 import { processIo } from '../process/io.js';
 import { InvocationRegistry } from '../process/invocation-registry.js';
 import { WorkflowTerminal } from '../commands/workflow-terminal.js';
+import { startDisplay } from './surface-display.js';
 import { selectRenderer } from './select.js';
 
 const TS = '2026-06-23T12:00:00.000Z';
@@ -50,6 +52,17 @@ describe('selectRenderer', () => {
     expect(renderer.finalize).toBeUndefined();
   });
 
+  it('keeps workflow output plain when only stdout has a terminal', () => {
+    const captured = captureIo({ TERM: 'xterm-256color' });
+    const io = { ...captured.io, stdoutIsTty: true, stdinIsTty: false };
+    const renderer = selectRenderer(io, globalOptions({}));
+    renderer.onEvent(COMPLETED);
+    expect(captured.out()).toContain('done: run completed');
+    expect(captured.out()).not.toContain('\u001b');
+    expect(captured.err()).toBe('');
+    expect(renderer.finalize).toBeUndefined();
+  });
+
   it('detectOutputMode picks the TUI only for an interactive, non-CI, non-json TTY', () => {
     expect(detectOutputMode({ stdoutIsTty: true, json: false, ci: false })).toBe('tui');
     expect(detectOutputMode({ stdoutIsTty: true, json: true, ci: false })).toBe('plain'); // --json wins
@@ -59,7 +72,7 @@ describe('selectRenderer', () => {
 
   it('refuses a miswired TUI before acquisition and releases its declared native-free owner', async () => {
     const captured = captureIo();
-    const io = { ...captured.io, stdoutIsTty: true };
+    const io = { ...captured.io, stdoutIsTty: true, stdinIsTty: true };
     const registry = new InvocationRegistry({ now: () => 0, schedule: () => () => undefined });
     const terminal = new WorkflowTerminal(
       registry,
@@ -79,6 +92,52 @@ describe('selectRenderer', () => {
     expect(captured.out()).toBe('');
   });
 
+  it.each(['C', 'C.UTF-8'])(
+    'keeps the inline presentation across a prompt in %s',
+    async (locale) => {
+      const nativeStdin = new OwnedTtyInput();
+      const nativeStdout = new OwnedTtyOutput();
+      const io = {
+        ...captureIo({ TERM: 'xterm', LC_ALL: locale, COLORTERM: 'truecolor' }).io,
+        nativeStdin,
+        nativeStdout,
+        stdinIsTty: true,
+        stdoutIsTty: true,
+      };
+      const global = startDisplay(io, globalOptions({}), {
+        altScreen: false,
+        mouse: false,
+        copyOnSelect: false,
+        terminalPalette: 'pastel-dark',
+      });
+      const renderer = selectRenderer(io, global);
+      try {
+        renderer.onEvent({
+          type: 'node:started',
+          runId: 'r',
+          timestamp: TS,
+          sequenceNumber: 1,
+          nodeType: 'agent',
+          nodeId: 'task',
+        });
+        await renderer.suspend?.();
+        await renderer.resume?.();
+        renderer.onEvent({ ...COMPLETED, sequenceNumber: 2 });
+        await renderer.finalize?.();
+        const frames = nativeStdout.frames.join('');
+        expect(frames).toContain(locale === 'C' ? '~  running' : '◐ running');
+        expect(frames).toContain('38;2;153;216;228');
+        expect(frames).not.toMatch(/[\u2800-\u28ff]/u);
+        expect(frames).toContain(locale === 'C' ? 'run id r - replay' : 'run id r — replay');
+        if (locale === 'C') expect(frames).not.toMatch(/[·◐]/u);
+      } finally {
+        await renderer.finalize?.();
+        nativeStdin.destroy();
+        nativeStdout.destroy();
+      }
+    },
+  );
+
   it('mounts installed Ink on the invocation streams even after process globals change', async () => {
     const aInput = new OwnedTtyInput();
     const aOutput = new OwnedTtyOutput();
@@ -97,7 +156,7 @@ describe('selectRenderer', () => {
         const capture = captureIo();
         const io = {
           ...processIo(),
-          env: {},
+          env: { TERM: 'xterm' },
           writeErr: (text: string) => capture.io.writeErr(text),
           writeErrAcknowledged: (text: string) => capture.io.writeErrAcknowledged(text),
         };
@@ -121,7 +180,8 @@ describe('selectRenderer', () => {
         Object.defineProperty(process, 'stdout', outputDescriptor);
       }
       await terminal?.finish();
-      expect(aOutput.frames.join('')).toContain('cost $0.0000 known; usage unverified');
+      expect(aOutput.frames.join('')).toContain('usage unverified');
+      expect(aOutput.frames.join('')).not.toContain('$0.0000 known');
       expect(aOutput.frames.join('')).toContain('\u001b[?25l');
       expect(bOutput.frames).toEqual([]);
       expect(bInput.isRaw).toBe(false);

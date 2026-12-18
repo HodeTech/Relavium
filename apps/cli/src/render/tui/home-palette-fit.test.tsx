@@ -50,7 +50,7 @@ const snapshotWith = (sessions: number): HomeSnapshot => ({
   isEmpty: sessions === 0,
 });
 
-const FOOTER = '↑/↓ select · Enter run · Esc close';
+const FOOTER = 'Up/Down select | Enter run | Esc close';
 
 function mount(size: { cols: number; rows: number }, sessions: number, alternateScreen: boolean) {
   const onExit = vi.fn();
@@ -168,7 +168,7 @@ describe.each([
     // is dim and says so in words, and the highlight is /run.
     // (the names are padded to the widest in view, `/permissions`, so the words start in one column: OB7-L8)
     expect(
-      frame.some((row) => /^ {2}\/resume {2,}unavailable · nothing to resume/u.test(row)),
+      frame.some((row) => /^ {2}\/resume {2,}unavailable \| nothing to resume/u.test(row)),
       'the dim row says why',
     ).toBe(true);
     expect(highlightedOf(frame)).toBe('run');
@@ -247,7 +247,7 @@ describe.each([
       await settleFrames();
       const frame = m.frame();
       expect(frame.length).toBeLessThanOrEqual(23);
-      expect(frame.some((line) => line.startsWith('Notice 1–'))).toBe(true);
+      expect(frame.some((line) => line.startsWith('Notice 1-'))).toBe(true);
       expect(frame, 'the report is drawn').toContain('doctor line 0');
       expect(frame.at(-1)).toBe(FOOTER);
       expect(highlightedOf(frame)).toBe(sessions === 0 ? 'run' : 'resume');

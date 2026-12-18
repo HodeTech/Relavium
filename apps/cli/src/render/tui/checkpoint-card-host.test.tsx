@@ -5,6 +5,7 @@
  * frame has been flushed and has been on screen for the dwell, a typed letter answers nothing, the stop keys are answers and
  * never delayed, `Ctrl+C` also starts the interrupt window, and a terminal too small for the card draws the refusal instead.
  */
+import { withoutStyles } from './harness-util.js';
 import { render } from 'ink';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -201,7 +202,7 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     const frame = f.lastFrameWith('Continue for 32 more?') ?? '';
     expect(frame).toContain('EARLIER-CONVERSATION-LINE');
     expect(frame).toContain('This turn has used 32 tool rounds in');
-    expect(frame).toContain('[Ctrl+Y] Continue · [Ctrl+N] Stop here');
+    expect(frame).toContain('[Ctrl+Y] Continue | [Ctrl+N] Stop here');
     expect(frame).toContain('Esc / [Ctrl+C] stops here');
     expect(frame).not.toMatch(/Approval needed|Question from the agent/u);
     f.store.sealToolPreviews();
@@ -347,7 +348,7 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
     expect(f.aborts.count, 'nothing was aborted: the answer is what ends the turn').toBe(0);
     // The engine ends the turn itself on a "stop" (turn_limit); the idle prompt then shows the armed hint.
     f.store.apply(TURN_ENDED);
-    await vi.waitFor(() => expect(f.text()).toContain(armedHint(host)));
+    await vi.waitFor(() => expect(withoutStyles(f.text())).toContain(armedHint(host)));
     expect(f.submitted).toEqual([]);
     f.input.push(CTRL_C);
     await vi.waitFor(() => expect(f.submitted).toContain('/cancel'));
@@ -363,7 +364,7 @@ describe.each(['chat', 'home'] as const)('the docked checkpoint card %s (ADR-013
       settled = value;
     });
     // the one sentence every card says below its floor, naming the size it needs (never `Checkpoint: terminal too small — resize …`)
-    await vi.waitFor(() => expect(f.text()).toContain('Terminal too small: enlarge to 80×24'));
+    await vi.waitFor(() => expect(f.text()).toContain('Enlarge to 80x24'));
     expect(f.text()).toContain('stops here');
     await settle();
     f.input.push(CTRL_Y);

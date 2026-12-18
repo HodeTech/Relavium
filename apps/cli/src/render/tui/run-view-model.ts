@@ -14,8 +14,9 @@ import {
   budgetPromptContext,
   budgetPromptDetails,
 } from '../../gate/budget.js';
+import type { RunReceipts } from '../receipt-text.js';
 import { formatDuration, formatUsdExact } from '../notation.js';
-import { glyph, wordOf } from './glyphs.js';
+import { glyph, plainFormInForce, wordOf } from './glyphs.js';
 
 /**
  * The pure, framework-free view model for the `ink` streaming TUI (workstream **2.E**). It reduces the
@@ -99,6 +100,7 @@ export interface RunViewState {
   /** The run-wide cost running total (integer micro-cents — 1e-8 USD; database-schema.md). */
   readonly cumulativeCostMicrocents: number;
   readonly usageCoverage?: UsageCoverage;
+  readonly receipts?: RunReceipts;
   readonly unpricedCalls?: number;
   /** The last observed `sequenceNumber`, for gap detection. */
   readonly lastSequenceNumber?: number;
@@ -226,7 +228,7 @@ function trackSeq(state: RunViewState, event: RunEvent): SeqTracking {
         gapDetected: true,
         warnings: pushBounded(
           state.warnings,
-          `event gap: #${last} → #${seq} (some events were not observed)`,
+          `event gap: #${last} ${plainFormInForce() ? '->' : '→'} #${seq} (some events were not observed)`,
           MAX_WARNINGS,
         ),
       },
@@ -259,7 +261,10 @@ function trackSeq(state: RunViewState, event: RunEvent): SeqTracking {
 function clip(text: string, max = 80): string {
   const oneLine = text.replace(/\s+/g, ' ').trim();
   const chars = [...oneLine]; // code-point array — never split a surrogate pair mid-character
-  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : oneLine;
+  const ellipsis = plainFormInForce() ? '...' : '…';
+  return chars.length > max
+    ? `${chars.slice(0, max - ellipsis.length).join('')}${ellipsis}`
+    : oneLine;
 }
 
 /**
@@ -404,7 +409,7 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         ...base,
         toolLines: pushBounded(
           base.toolLines,
-          `✎ patch proposed (${event.patches.length} file${event.patches.length === 1 ? '' : 's'})`,
+          `${glyph('pencil')} patch proposed (${event.patches.length} file${event.patches.length === 1 ? '' : 's'})`,
           MAX_TOOL_LINES,
         ),
       };
@@ -457,7 +462,7 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         ...base,
         toolLines: pushBounded(
           base.toolLines,
-          `⧗ media job (${event.modality}) submitted`,
+          `${plainFormInForce() ? 'Waiting:' : '⧗'} media job (${event.modality}) submitted`,
           MAX_TOOL_LINES,
         ),
       };
@@ -609,7 +614,7 @@ function reduceBudgetNotice(
     return base;
   const details = budgetPromptDetails(budgetPromptContext(allowance));
   const notice = [
-    `budget gate ${budgetIdentifier(event.gateId)} at ${budgetIdentifier(event.nodeId)} — ${budgetAllowanceLabel(allowance)}`,
+    `budget gate ${budgetIdentifier(event.gateId)} at ${budgetIdentifier(event.nodeId)} ${plainFormInForce() ? '-' : '—'} ${budgetAllowanceLabel(allowance)}`,
     ...details,
   ].join('; ');
   return {

@@ -385,6 +385,7 @@ describe('chatCommand', () => {
       expect(code).toBe(EXIT_CODES.success);
       expect(drive).not.toHaveBeenCalled();
       expect(out()).toBe('final answer\n');
+      expect(err()).toContain('15 tokens · Est. $');
       expect(err()).toContain(`session ${sessionId}`);
       expect(store.loadFull(sessionId)?.messages[0]?.content[0]).toEqual({
         type: 'text',
@@ -1011,7 +1012,7 @@ describe('chatCommand', () => {
     {
       label: '/cost (read-only, $0 spend)',
       command: '/cost',
-      expectedErr: 'Session cost: $0.0000',
+      expectedErr: 'No model calls',
     },
     {
       label: 'an undeclared slash argument',
@@ -1586,7 +1587,8 @@ describe('chatCommand', () => {
           home,
         );
         expect(err()).not.toContain(cwd);
-        expect(store.loadFull(sessionId)?.messages).toHaveLength(2);
+        expect(err()).toContain('Cannot verify the token budget');
+        expect(store.loadFull(sessionId)?.messages).toHaveLength(0);
       },
     );
 
@@ -3363,6 +3365,42 @@ describe('chatCommand', () => {
     expect(resumedEstimates).toEqual([17]);
   });
 
+  it('writes one resume command only after leaving the alternate screen of a saved chat', async () => {
+    const { d } = deps([], [textTurn('answer')]);
+    const trace: string[] = [];
+    await chatCommand(
+      { agent: undefined },
+      {
+        ...d,
+        ...INERT_HOIST,
+        io: {
+          ...d.io,
+          stdoutIsTty: true,
+          stdinIsTty: true,
+          writeOut: (text) => {
+            trace.push(text);
+          },
+        },
+        writeControl: (sequence) => {
+          trace.push(sequence);
+        },
+        drive: async (ctx) => {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          await ctx.processLine('first');
+          await ctx.processLine('/exit');
+          return { kind: ctx.stopReason() };
+        },
+      },
+    );
+    const restored = trace.findIndex((text) => text.includes(EXIT_ALT_SCREEN));
+    expect(restored).toBeGreaterThanOrEqual(0);
+    expect(trace.filter((text) => text.includes('relavium chat resume id-0'))).toHaveLength(1);
+    expect(trace.findIndex((text) => text.includes('relavium chat resume id-0'))).toBeGreaterThan(
+      restored,
+    );
+  });
+
   /**
    * F1 (2.6.C) on the STANDALONE path — and its inline mirror image.
    *
@@ -3429,16 +3467,34 @@ describe('chatCommand', () => {
     const cfg = join(cwd, 'inline-carry.toml');
     writeFileSync(cfg, '[preferences]\nalt_screen = false\n'); // INLINE — the opt-out
     const seen: number[] = [];
+    const writes: string[] = [];
     let call = 0;
     const reseatThenExit: ChatDriver = async (ctx) => {
       seen.push(ctx.store.getSnapshot().state.transcript.length);
+      const stop = ctx.handle.subscribe((event) => ctx.store.apply(event));
       ctx.startSession();
       void ctx.onActivated?.(() => !ctx.shouldStop());
       if (call++ === 0) {
         await ctx.processLine('first');
         ctx.onReseat?.({ modelId: 'claude-opus-4-8', provider: 'anthropic' });
+        stop();
         return { kind: ctx.stopReason() };
       }
+      expect(ctx.intro).toContain('This view starts at the model switch.');
+      expect(ctx.intro).toContain('ask mode');
+      expect(ctx.intro).toContain('Session approvals cleared');
+      expect(ctx.intro).toContain('effort');
+      await ctx.processLine('/copy-last');
+      expect(
+        ctx.store
+          .getSnapshot()
+          .state.transcript.map((entry) => entry.text)
+          .join(' '),
+      ).toContain('No assistant answer in this view');
+      expect(writes.some((value) => value.includes(']52;c;'))).toBe(false);
+      await ctx.processLine('second');
+      await ctx.processLine('/copy-last');
+      stop();
       await ctx.processLine('/exit');
       return { kind: ctx.stopReason() };
     };
@@ -3447,11 +3503,17 @@ describe('chatCommand', () => {
       {
         ...d,
         ...INERT_HOIST,
+        writeControl: (sequence) => {
+          writes.push(sequence);
+        },
         io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
         global: { ...globalOptions(cwd), configPath: cfg },
         drive: reseatThenExit,
       },
     );
+    expect(writes.filter((value) => value.includes(']52;c;'))).toEqual([
+      expect.stringContaining(Buffer.from('opus reply').toString('base64')),
+    ]);
     expect(seen).toEqual([0, 0]); // BOTH sessions open empty inline — the carry is dropped by the gate
   });
 
@@ -3488,7 +3550,7 @@ describe('chatCommand', () => {
     expect(seen).toEqual([0, 0]); // the cleared session opens EMPTY even on the full-screen renderer
   });
 
-  it('/clear whose FRESH build fails surfaces the resumable prior session and ends cleanly (ADR-0062 §7)', async () => {
+  it('/clear whose FRESH build fails before a saved turn avoids a false recovery claim and ends cleanly (ADR-0062 §7)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
     let builds = 0;
     // The initial session builds fine; the /clear rebuild REJECTS (e.g. a transient key/MCP fault).
@@ -3506,8 +3568,9 @@ describe('chatCommand', () => {
 
     expect(code).toBe(EXIT_CODES.chatEnded); // ends cleanly despite the failed rebuild (never hangs/loops)
     expect(err()).toContain('could not start a new session after /clear'); // actionable, swap-kind-aware hint
-    expect(err()).toContain('relavium chat resume id-0'); // names the OLD, still-resumable conversation
-    expect(err()).toContain('fresh session. Your previous conversation is saved'); // one full stop, not two
+    expect(err()).not.toContain('relavium chat resume');
+    expect(err()).not.toContain('is saved');
+    expect(err()).toContain('fresh session.');
     expect(store.loadFull('id-0')?.session.status).toBe('ended'); // the prior session is persisted + resumable
   });
 
@@ -3893,7 +3956,7 @@ describe('chatCommand', () => {
     },
   );
   it('/models reseat whose rebuild fails surfaces the resumable prior session and ends cleanly (ADR-0059)', async () => {
-    const { d, err, store } = deps([], [textTurn('hi there')]);
+    const { d, out, err, store } = deps([], [textTurn('hi there')]);
     const interactiveIo = { ...d.io, stdoutIsTty: true, stdinIsTty: true };
     // The reseat's resumed build REJECTS (e.g. a transient MCP/key fault binding the new model).
     const buildResumedSession: typeof buildResumedChatSession = () =>
@@ -3911,7 +3974,8 @@ describe('chatCommand', () => {
     );
     expect(code).toBe(EXIT_CODES.chatEnded); // ends cleanly despite the failed rebuild (never hangs/loops)
     expect(err()).toContain('could not start a new session after a model switch'); // swap-kind-aware hint
-    expect(err()).toContain('relavium chat resume id-0'); // names the OLD, still-resumable conversation
+    expect(err()).toContain('relavium chat resume id-0');
+    expect(out()).not.toContain('relavium chat resume'); // the recovery hint was already on stderr
     expect(store.loadFull('id-0')?.session.status).toBe('ended'); // the prior session is persisted + resumable
   });
 
@@ -4840,11 +4904,10 @@ describe('chatResumeCommand (2.N)', () => {
     expect(await chatResumeCommand({ sessionId: 'id-0' }, d)).toBe(EXIT_CODES.chatEnded);
 
     const panel = err();
-    expect(panel).toContain('Session cost: $');
+    expect(panel).toContain('15 tokens · Est. $0.0000035');
     // The prior process's spend is VISIBLE, not zeroed: its per-model row survived the process boundary with its calls and tokens. (Since
-    // MVP-11 unit 6 the zero-config model is Haiku 5.5, whose one short turn costs under $0.0001 and is drawn as $0.0000, so the money
-    // figure is no longer the evidence; the non-zero token count of the prior process is.)
-    expect(panel).toMatch(/\([1-9]\d* calls?, [1-9]\d* tok\)/);
+    // MVP-11 unit 6 the default model costs under $0.0001 for this turn. Show its exact estimate.)
+    expect(panel).toMatch(/\([1-9]\d* calls?, [1-9]\d* tokens\)/);
   });
 
   it.each([0, 100_000_000])(
@@ -4919,25 +4982,23 @@ describe('chatResumeCommand (2.N)', () => {
       const before = store.loadSessionCostBreakdown('id-0');
       const { d, err } = resumeDeps(['/cost', '/cost --release', '/exit'], [], store);
       expect(await chatResumeCommand({ sessionId: 'id-0' }, d)).toBe(EXIT_CODES.chatEnded);
-      const panels = err().split('Session cost: ').slice(1);
+      const panels = err().split('13 known tokens · incomplete · ').slice(1);
       expect(panels).toHaveLength(2);
       for (const panel of panels) {
         expect(panel.split('\n')[0]).toBe(
-          `${amount === 0 ? '$0.0000' : '$1.0000'} known; 1 usage pending; usage unknown for 1 call; price unknown for 1 call`,
+          `1 usage pending · usage unknown for 1 call · Est. ${amount === 0 ? '$0.0000' : '$1.0000'} for 2 of 3 calls · price unknown for 1`,
         );
         const lines = panel.split('\n');
         expect(lines.find((line) => line.includes('pending-model'))).toBe(
-          '  pending-model — $0.0000 known; 1 usage pending',
+          '  pending-model — Usage unavailable · 1 usage pending',
         );
         expect(lines.find((line) => line.includes('unknown-model'))).toBe(
-          '  unknown-model — $0.0000 known; usage unknown for 1 call',
+          '  unknown-model — Usage unavailable · usage unknown for 1 call',
         );
         const knownLine = lines.find((line) => line.includes('  known-model  '));
-        expect(knownLine).toContain('(1 call, 10 tok)');
+        expect(knownLine).toContain('(1 call, 10 tokens)');
         expect(knownLine).not.toMatch(/usage pending|usage unknown|unverified|price unknown/);
-        expect(lines.find((line) => line.includes('unpriced-model'))).toContain(
-          'price unknown for 1 call',
-        );
+        expect(lines.find((line) => line.includes('unpriced-model'))).toContain('price unknown');
         expect(panel).not.toContain('(0 calls');
         expect(panel).not.toContain('free');
       }

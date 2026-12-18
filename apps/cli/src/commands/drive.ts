@@ -25,7 +25,8 @@ import { budgetIdentifier, budgetPromptContext, type BudgetPromptContext } from 
 import { sanitizeInline, sanitizeUntrustedInline, stringifyJsonLine } from '../render/sanitize.js';
 import { CliError, toUserFacing } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
-import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
+import { isInteractiveTerminal } from '../process/output-mode.js';
+import { terminalDisplay } from '../process/terminal-display.js';
 import type { CliIo } from '../process/io.js';
 import type { RunRenderer } from '../render/renderer.js';
 import type { RendererCreationOwner } from './workflow-terminal.js';
@@ -420,11 +421,13 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     try {
       if (!lifetime.stopped && !terminal.sealed) {
         if (
-          detectOutputMode({
+          isInteractiveTerminal({
+            stdinIsTty: io.stdinIsTty,
             stdoutIsTty: io.stdoutIsTty,
             json: deps.json === true,
-            ci: isCiEnv(io.env),
-          }) === 'tui'
+            env: io.env,
+          }) &&
+          terminalDisplay(io).cursor
         )
           jobControl = terminal.createJobControl((adopt) =>
             wireRunJobControl({

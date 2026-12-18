@@ -11,7 +11,8 @@ import { buildMediaPruneArgs } from './media-input.js';
 import { buildPermissionsRevokeArgs } from './permissions-input.js';
 import type { DispatchCommand } from './input.js';
 import { CliError } from '../process/cli-error.js';
-import { isInteractiveTerminal } from '../process/output-mode.js';
+import { EXIT_CODES } from '../process/exit-codes.js';
+import { admitScreen } from '../process/terminal-display.js';
 
 /** Fixed module edges only; command/model/user strings never become import paths. */
 const loadRuntime = () => import('./dispatch.js');
@@ -49,15 +50,7 @@ for (const id of RUNTIME_IDS) {
   routes.set(id, async (_id, input, ctx) => {
     let runtime: Awaited<ReturnType<typeof loadRuntime>>;
     try {
-      if (
-        (id === 'chat' || id === 'chat-resume') &&
-        isInteractiveTerminal({
-          stdinIsTty: ctx.io.stdinIsTty,
-          stdoutIsTty: ctx.io.stdoutIsTty,
-          env: ctx.io.env,
-          json: ctx.global.json,
-        })
-      ) {
+      if (ctx.global.terminal !== undefined) {
         await ctx.io.prepareRenderer?.();
         if (ctx.invocation?.registry.termination !== undefined) return 0;
       }
@@ -215,6 +208,11 @@ export const executeLazyCommand: DispatchCommand = async (id, input, ctx) => {
       'invalid_invocation',
       '--allow-fs-root applies only to Home, chat, chat-resume and agent run.',
     );
+  }
+  if ((id === 'chat' && input.options['print'] === undefined) || id === 'chat-resume') {
+    const global = admitScreen(ctx.io, ctx.global);
+    if (global === undefined) return EXIT_CODES.invalidInvocation;
+    ctx = { ...ctx, global };
   }
   if (PRICED_IDS.has(id) && !(id === 'agent.run' && typeof input.options['fixture'] === 'string'))
     await ctx.invocation?.seedFileCatalogOnce();

@@ -90,11 +90,13 @@ describe('activity text', () => {
 
   it('distinguishes confirmed zero from missing prices, partial amounts and legacy snapshots', () => {
     const { costComplete, ...legacy } = worker;
-    expect(formatWorkerCost({ ...legacy, costMicrocents: 0, costComplete }).full).toBe('$0.0000');
+    expect(formatWorkerCost({ ...legacy, costMicrocents: 0, costComplete }).full).toBe(
+      'Est. $0.0000',
+    );
     expect(formatWorkerCost({ ...legacy, costMicrocents: 0 }).full).toBe('Cost unverified');
     expect(
       formatWorkerCost({ ...legacy, costMicrocents: 100_000_000, costComplete: false }).full,
-    ).toBe('$1.0000 known · total unverified');
+    ).toBe('Est. $1.0000 known · total unverified');
     const lines = workerReportLines(
       { ...worker, costMicrocents: 0, costComplete: false },
       'done',
@@ -108,7 +110,7 @@ describe('activity text', () => {
     const lines = workerReportLines(worker, 'found three issues', 'completed');
 
     expect(lines[0]).toBe('PR reviewer');
-    expect(lines[1]).toBe('completed · 1s · $0.0000 · 10 in / 4 out');
+    expect(lines[1]).toBe('completed · 1s · 10 in / 4 out · Est. $0.00000012');
     expect(lines).toContain('Agent  reviewer (catalog)');
     expect(lines).toContain('Worker work-1');
     expect(lines).toContain('Task');

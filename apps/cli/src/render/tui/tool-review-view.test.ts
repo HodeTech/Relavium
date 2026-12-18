@@ -8,11 +8,11 @@ import { cardTitleRows, keyTone, reviewUnavailableText } from './tool-review-vie
 
 /** How a key legend's stretches are coloured, by the role its builder gave them: the answers stand out, the words keep normal contrast. */
 describe('keyTone — a legend stretch, coloured by its role', () => {
-  it('draws allow in green, deny in red, a stop in yellow and any other key in cyan, all bold', () => {
+  it('draws allow in green, deny in red, a stop in yellow and navigation in the ordinary foreground, all bold', () => {
     expect(keyTone('ok', true)).toEqual({ color: 'green', bold: true });
     expect(keyTone('danger', true)).toEqual({ color: 'red', bold: true });
     expect(keyTone('warn', true)).toEqual({ color: 'yellow', bold: true });
-    expect(keyTone('strong', true)).toEqual({ color: 'cyan', bold: true });
+    expect(keyTone('strong', true)).toEqual({ bold: true });
   });
 
   it('preserves the foreground for verbs, and draws no colour with colour off, where a key keeps its weight (ADR-0145 §5)', () => {
@@ -25,7 +25,7 @@ describe('keyTone — a legend stretch, coloured by its role', () => {
   it('follows the item, not the text: the keys of a real row are drawn in the role their legend gave them', () => {
     const colours = (row: LegendRender): string[] =>
       rowSegments(row)
-        .filter((segment) => segment.role !== 'dim')
+        .filter((segment) => segment.role !== 'dim' && segment.role !== 'body')
         .map((segment) => `${segment.text}=${String(keyTone(segment.role, true)['color'])}`);
     const [grants, refusals] = cardKeyLegend({
       inspected: true,
@@ -36,11 +36,11 @@ describe('keyTone — a legend stretch, coloured by its role', () => {
     expect(colours(grants)).toEqual(['[Ctrl+Y]=green', '[Ctrl+G]=green']);
     expect(colours(refusals)).toEqual([
       '[Ctrl+N]=red',
-      '[Ctrl+R]=cyan',
-      '[v]=cyan',
+      '[Ctrl+R]=undefined',
+      '[v]=undefined',
       '[Ctrl+C] / Esc=yellow',
     ]);
-    expect(colours(FULL_DENY_LEGEND)).toEqual(['[Ctrl+N]=red', '[Ctrl+C]=yellow', 'Esc=cyan']);
+    expect(colours(FULL_DENY_LEGEND)).toEqual(['[Ctrl+N]=red', '[Ctrl+C]=yellow', 'Esc=undefined']);
   });
 });
 

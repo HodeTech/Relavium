@@ -209,7 +209,7 @@ export const RESUME_RUN_SURFACES: readonly HomeSurface[] = [
     landmark: 'Resume a session',
     selectedRow: 'Fix the flaky test',
     legendRow: '↑/↓ select · Enter resume · Tab all directories · Esc close',
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: liveBox,
     setup: NATIVE,
     notes:
@@ -225,7 +225,7 @@ export const RESUME_RUN_SURFACES: readonly HomeSurface[] = [
     landmark: 'Restore session history?',
     selectedRow: 'Return',
     legendRow: '↑/↓ select · Enter choose · Esc close',
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: liveBox,
     setup: NATIVE,
     notes:
@@ -245,7 +245,7 @@ export const RESUME_RUN_SURFACES: readonly HomeSurface[] = [
       '[Ctrl+Y] Start it (wait) · [Ctrl+N] Cancel · Esc back · [Ctrl+C] denies',
       '[Ctrl+Y] Start it · [Ctrl+N] Cancel · Esc back · [Ctrl+C] denies',
     ],
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: liveBox,
     setup: NATIVE,
     notes:
@@ -266,7 +266,7 @@ export const RESUME_RUN_SURFACES: readonly HomeSurface[] = [
       '[Ctrl+Y] Start it (wait) · [Ctrl+N] Cancel · Esc back · [Ctrl+C] denies',
       '[Ctrl+Y] Start it · [Ctrl+N] Cancel · Esc back · [Ctrl+C] denies',
     ],
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: liveBox,
     setup: NATIVE,
     notes:
@@ -283,7 +283,7 @@ export const RESUME_RUN_SURFACES: readonly HomeSurface[] = [
     exitKey: 'Esc',
     landmark: NATIVE_PROMPT_RESIZED,
     legendRow: 'Enter continue · Esc back · [Ctrl+C] close',
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: liveBox,
     setup: NATIVE,
     notes:

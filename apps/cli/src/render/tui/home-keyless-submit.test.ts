@@ -60,6 +60,7 @@ function session(lines: string[]): HomeChatSession {
 function fixture(
   options: {
     keyless?: boolean;
+    plainGlyphs?: boolean;
     startChat?: () => Promise<HomeChatSession>;
     /** The Home's real notification channel, under the one source the Home's own words have (`driveHome`'s `homeAnnouncements`). */
     channel?: ReturnType<typeof createNotificationChannel>;
@@ -79,6 +80,7 @@ function fixture(
   const source = {};
   const c = createHomeController({
     homeStore: { read: () => SNAPSHOT },
+    plainGlyphs: options.plainGlyphs ?? false,
     startChat,
     onExit: () => {},
     onError: () => {},
@@ -474,6 +476,25 @@ describe('a chat that fails to build for any other reason (G6)', () => {
     expect(notice, 'a chord is made inert').not.toContain('[Ctrl+Y]');
     expect(notice, 'no more than the bound').toHaveLength('Couldn’t start the chat: '.length + 301);
     expect(notice.endsWith('…')).toBe(true);
+  });
+
+  it('uses plain controls and cuts while preserving a non-ASCII failure message', async () => {
+    const f = fixture({
+      plainGlyphs: true,
+      keyless: false,
+      startChat: () => Promise.reject(new Error('文'.repeat(301))),
+    });
+    f.c.handleKey('', ENTER);
+    expect(f.announced).toEqual(['Type a message to chat | [/] commands']);
+    type(f.c, 'hello');
+    f.c.handleKey('', ENTER);
+    await flush();
+    expect(f.c.getSnapshot().notice).toBe(`Couldn’t start the chat: ${'文'.repeat(300)}...`);
+    const keyless = fixture({ plainGlyphs: true });
+    keyless.c.handlePaste(FAKE_KEY);
+    keyless.c.handleKey('', ENTER);
+    expect(keyless.announced).toEqual(['That looked like an API key | it was not kept']);
+    expect(keyless.c.getSnapshot().input.text).toBe('');
   });
 
   it('keeps a failure under the bound whole', async () => {

@@ -1092,6 +1092,7 @@ export function networkReviewProgress(
   document: ReviewDocument,
   page: ReviewPage,
   inspected: readonly SourceRange[],
+  separator: string,
 ): string | undefined {
   if (!document.network || !page.valid || page.visibleSource.length === 0) return undefined;
   let total = 0;
@@ -1125,7 +1126,7 @@ export function networkReviewProgress(
   const first = Math.min(...visible.map(({ start }) => start)) + 1;
   const last = Math.max(...visible.map(({ end }) => end));
   const remaining = firstUnread < total ? `Next unread ${firstUnread + 1}-${until}` : 'All shown';
-  return `Review bytes ${first}-${last}/${total} · ${remaining}`;
+  return `Review bytes ${first}-${last}/${total}${separator}${remaining}`;
 }
 
 type PreviewDiff = NonNullable<ToolPreview['diff']>;

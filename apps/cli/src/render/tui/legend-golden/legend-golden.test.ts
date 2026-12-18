@@ -156,7 +156,7 @@ describe('the legend golden', () => {
    */
   it('records a refusal only in a state that is named for it, never for an ordinary state of a view', () => {
     const REFUSAL =
-      /^(?:Terminal too small|Checkpoint: terminal too small|Prompt does not fit|Review unavailable|Question unavailable|Checkpoint unavailable|Enlarge the terminal)/u;
+      /^(?:Terminal too small|Checkpoint: terminal too small|Prompt does not fit|Review unavailable|Question unavailable|Checkpoint unavailable|Enlarge the terminal|Enlarge to 80x24)/u;
     const NAMED_FOR_IT =
       /small|below|room|fit|floor|too-small|TOO_SMALL|\bsize=(?:[0-6]\d|7\d)x|unavailable|identity|too large|not measured/iu;
     const blind: string[] = [];
@@ -173,23 +173,23 @@ describe('the legend golden', () => {
     const golden = readGolden();
     const row = (id: string, state: string): string | undefined => golden[id]?.[state];
     expect(row('approval-host', 'card: a change colour=off [1]')).toBe(
-      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
+      '[Ctrl+Y] Allow once | [Ctrl+G] Review access for this chat',
     );
     expect(row('approval-host', 'card: a command colour=off [1]')).toBe(
-      '[Ctrl+Y] Allow once · [Ctrl+G] Review access for this chat',
+      '[Ctrl+Y] Allow once | [Ctrl+G] Review access for this chat',
     );
     // The full view is the inspection popup now: its legend sits one column in, like every popup legend in this file.
     expect(row('approval-host', 'full view colour=off [4]')).toBe(
-      ' [Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back',
+      ' [Ctrl+N] Deny | [Ctrl+C] stops the turn | Esc back',
     );
     expect(row('question-card-view', 'size=80x24 colour=off [2]')).toBe(
       'Esc / [Ctrl+C] stops the turn',
     );
     expect(row('checkpoint-card-view', 'size=80x24 colour=off [1]')).toBe(
-      '[Ctrl+Y] Continue · [Ctrl+N] Stop here',
+      '[Ctrl+Y] Continue | [Ctrl+N] Stop here',
     );
     expect(row('home-view-hint', 'idle, nothing to continue colour=off [1]')).toBe(
-      '[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)',
+      '[/] commands | type a message to chat | Tab fill the example | [Ctrl+C] exit (twice)',
     );
     expect(row('chat-idle-hint', 'armed=false emptyDraft=false')).toBe(
       'Enter send · [Ctrl+J] newline · [Ctrl+C] review draft',

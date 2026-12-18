@@ -40,6 +40,11 @@ function makeSession(overrides: Partial<AgentSessionRecord> = {}): AgentSessionR
   };
 }
 
+function terminal() {
+  const capture = captureIo({ TERM: 'xterm' });
+  return { ...capture, io: { ...capture.io, stdinIsTty: true, stdoutIsTty: true } };
+}
+
 describe('chatListCommand (2.O)', () => {
   let client: DbClient;
   let opened: OpenedSessionStore;
@@ -101,14 +106,33 @@ describe('chatListCommand (2.O)', () => {
       makeSession({ id: 'sess-new', updatedAt: '2026-06-17T10:00:00.000Z', agentSlug: 'coder' }),
     );
 
-    const { io, out } = captureIo();
+    const plain =
+      'Agent sessions (2):\n' +
+      '  sess-new  coder  [active]  2026-06-17T10:00:00.000Z\n' +
+      '  sess-old  chatter  [active]  2026-06-17T08:00:00.000Z  "First"\n';
+    for (const signals of [
+      { stdoutIsTty: false },
+      { stdinIsTty: false },
+      { env: { TERM: 'dumb' } },
+      { env: { TERM: 'xterm', CI: 'true' } },
+    ]) {
+      const redirected = terminal();
+      expect(chatListCommand(deps({ ...redirected.io, ...signals }))).toBe(EXIT_CODES.success);
+      expect(redirected.out()).toBe(plain);
+    }
+    closed = false;
+    const { io, out } = terminal();
     expect(chatListCommand(deps(io))).toBe(EXIT_CODES.success);
     const text = out();
     expect(text).toContain('Agent sessions (2):');
     // Title-ABSENT line asserted exactly (incl. trailing newline) so a stray title suffix would fail; the
     // status is bracketed (`[active]`) like `relavium list`'s `[last: …]` column.
-    expect(text).toContain('  sess-new  coder  [active]  2026-06-17T10:00:00.000Z\n');
-    expect(text).toContain('  sess-old  chatter  [active]  2026-06-17T08:00:00.000Z  "First"\n');
+    expect(text).toContain(
+      '  sess-new  coder  [active]  2026-06-17T10:00:00.000Z  Usage unavailable · usage unverified\n',
+    );
+    expect(text).toContain(
+      '  sess-old  chatter  [active]  2026-06-17T08:00:00.000Z  "First"  Usage unavailable · usage unverified\n',
+    );
     // A null/undefined title must never leak as a literal into the human line (the absent branch).
     expect(text).not.toMatch(/"(null|undefined)"/);
     // Most-recent-first ordering: sess-new appears before sess-old.
@@ -130,6 +154,9 @@ describe('chatListCommand (2.O)', () => {
     // Stdout is pure NDJSON: exactly one line per session, no human heading mixed in.
     expect(out().trimEnd().split('\n')).toHaveLength(2);
     expect(out()).not.toContain('Agent sessions');
+    const tty = terminal();
+    expect(chatListCommand(deps(tty.io, true))).toBe(EXIT_CODES.success);
+    expect(tty.out()).toBe(out());
     const records = parseNdjson<{ sessionId: string }>(out());
     // Most-recent-first ordering pinned on the MACHINE path independently of the human test.
     expect(records.map((r) => r.sessionId)).toEqual(['sess-2', 'sess-1']);
@@ -201,6 +228,18 @@ describe('chatListCommand (2.O)', () => {
     ).toBe(true);
     expect(err()).toBe('');
     expect(closed).toBe(true);
+    closed = false;
+    const tty = terminal();
+    expect(chatListCommand(deps(tty.io))).toBe(EXIT_CODES.success);
+    expect(tty.out().split('\n')).toEqual([
+      'Agent sessions (600):',
+      ...records.map(
+        ({ sessionId }) =>
+          `  ${sessionId}  paged  [active]  2026-10-11T00:00:00.000Z  No model calls`,
+      ),
+      '',
+    ]);
+    expect(closed).toBe(true);
   });
 
   it('closes the opened store even on the empty path', () => {
@@ -209,6 +248,57 @@ describe('chatListCommand (2.O)', () => {
     const { io } = captureIo();
     chatListCommand(deps(io));
     expect(closed).toBe(true);
+  });
+
+  it('counts cache meters once and keeps unpriced, legacy and unsafe totals qualified', () => {
+    const usage = createSessionUsageStore(client.db);
+    const sessionId = 'cached';
+    usage.createFreshSession({
+      id: sessionId,
+      agentSlug: 'current',
+      context: CTX,
+      createdAt: '2026-10-11T00:00:00.000Z',
+    });
+    const model = 'private-model';
+    const usageReceipt = usage.beginInvocation({
+      sessionId,
+      model,
+      producerId: 'test',
+      dispatchId: 'turn',
+      round: 0,
+      chainAttempt: 1,
+    });
+    expect(
+      opened.store.recordSessionCost({
+        id: 'real',
+        sessionId,
+        model,
+        inputTokens: 100,
+        outputTokens: 40,
+        cacheReadTokens: 20,
+        cacheWriteTokens: 5,
+        costMicrocents: 0,
+        priced: false,
+        ts: 1,
+        usageReceipt,
+      }),
+    ).toBe(true);
+    const read = () => {
+      const tty = terminal();
+      expect(chatListCommand(deps(tty.io))).toBe(EXIT_CODES.success);
+      expect(tty.out()).not.toContain(model);
+      return tty.out();
+    };
+    expect(read()).toContain('165 tokens · price unknown');
+    expect(read()).not.toContain('$');
+    client.sqlite.exec(`INSERT INTO session_costs
+      (id, session_id, model, input_tokens, call_count, is_legacy, created_at, updated_at)
+      VALUES ('old', 'cached', 'private-model', 900, 1, 1, 1, 1)`);
+    expect(read()).toContain('165 known tokens · incomplete');
+    client.sqlite.exec(
+      `UPDATE session_costs SET cache_read_tokens=9007199254740991 WHERE id='real'`,
+    );
+    expect(read()).toContain('Token total out of range');
   });
 
   it.each([0, 100_000_000])(
@@ -292,13 +382,21 @@ describe('chatListCommand (2.O)', () => {
         });
       }
       expect(json.err()).toBe('');
-      const human = captureIo();
+      const plain = captureIo();
+      expect(chatListCommand(deps(plain.io))).toBe(EXIT_CODES.success);
+      expect(plain.out()).toContain('current-pending');
+      expect(plain.out()).toContain('current-unknown');
+      expect(plain.out()).not.toMatch(
+        /\$|free|usage pending|usage unknown|price unknown|microcents/,
+      );
+      const human = terminal();
       expect(chatListCommand(deps(human.io))).toBe(EXIT_CODES.success);
       expect(human.out()).toContain('current-pending');
       expect(human.out()).toContain('current-unknown');
-      expect(human.out()).not.toMatch(
-        /\$|free|usage pending|usage unknown|price unknown|microcents/,
-      );
+      expect(human.out()).toContain('2 known tokens · incomplete · 1 usage pending');
+      expect(human.out()).toContain('2 known tokens · incomplete · usage unknown for 1 call');
+      expect(human.out()).toContain('for 1 of 2 calls · price unknown for 1');
+      expect(human.out()).not.toMatch(/free|microcents/);
     },
   );
 });

@@ -269,7 +269,7 @@ describe('a Home that starts below the floor tells its popup host so on mount (s
       try {
         await m.settle();
         expect(m.popups.openForUser(testReportPopup('home')).opened).toBe(true);
-        await m.until(() => m.text().includes('Terminal too small for this popup'));
+        await m.until(() => m.text().includes('Enlarge to 80x24'));
         m.notifications.notify('QXF a notification');
         await m.settle();
         expect(m.notifications.getSnapshot().held).toBe(true);

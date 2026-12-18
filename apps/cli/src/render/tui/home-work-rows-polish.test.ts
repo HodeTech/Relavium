@@ -110,20 +110,20 @@ describe('an unreadable run’s row ends with its id, like every other row', () 
 describe('a session row does not repeat the built-in chat agent', () => {
   it('a titled session of the built-in agent is `title · age · cost`', () => {
     expect(sessionLabel(session({ agentSlug: DEFAULT_CHAT_AGENT_ID }), NOW, WIDE)).toBe(
-      'Refactor the billing module · 1h ago · $0.1200',
+      'Refactor the billing module · 1h ago · Est. $0.1200',
     );
   });
 
   it('a titled session of another agent still names it', () => {
-    expect(sessionLabel(session(), NOW, WIDE)).toBe('Refactor the billing module · coder · 1h ago · $0.1200');
+    expect(sessionLabel(session(), NOW, WIDE)).toBe('Refactor the billing module · coder · 1h ago · Est. $0.1200');
   }); // prettier-ignore
 
   it('an UNTITLED session shows its agent once, as its name, built-in or not: it is all the row has to be known by', () => {
     expect(sessionLabel(session({ title: undefined, agentSlug: DEFAULT_CHAT_AGENT_ID }), NOW, WIDE)).toBe(
-      'relavium-chat · 1h ago · $0.1200',
+      'relavium-chat · 1h ago · Est. $0.1200',
     );
     expect(sessionLabel(session({ title: '   ', agentSlug: 'coder' }), NOW, WIDE)).toBe(
-      'coder · 1h ago · $0.1200',
+      'coder · 1h ago · Est. $0.1200',
     );
   }); // prettier-ignore
 
@@ -134,13 +134,32 @@ describe('a session row does not repeat the built-in chat agent', () => {
   });
 });
 
-describe('the qualifier an unverified run carries is shorter and keeps its words', () => {
+describe('the Home shows estimates with their coverage', () => {
   const cost = (over: Partial<HomeSessionRow>): string =>
     sessionLabel(session({ title: 'T', agentSlug: DEFAULT_CHAT_AGENT_ID, ...over }), NOW, WIDE);
 
-  it('`$0.0002 known; usage unverified` (31 columns) is `$0.0002 usage unverified` (24): never a bare amount, never `free`', () => {
+  it('fits the complete usage field in the active form and drops the estimate with its qualification', () => {
+    const row = session({
+      title: 'T',
+      agentSlug: DEFAULT_CHAT_AGENT_ID,
+      usage: '165 tokens · price unknown',
+    });
+    expect(sessionLabel(row, NOW)).toBe('T · 1h ago · 165 tokens · price unknown');
+    expect(withGlyphForm(true, () => sessionLabel(row, NOW))).toBe(
+      'T | 1h ago | 165 tokens | price unknown',
+    );
+    expect(
+      withGlyphForm(true, () => runLabel(run({ usage: '15 tokens · Est. $0.0007' }), NOW)),
+    ).toBe('release-notes | failed | 2h ago | 15 tokens | Est. $0.0007 | 3f9a1c2e');
+    expect(withGlyphForm(true, () => cost({ usageCoverage: UNVERIFIED }))).toBe(
+      'T | 1h ago | Est. $0.1200 recorded | usage unverified',
+    );
+    expect(sessionLabel({ ...row, usage: '15 tokens · Est. $0.0007' }, NOW, 34)).toBe('T · 1h ago');
+  });
+
+  it('keeps a recorded estimate distinct from a complete total', () => {
     const unverified = cost({ totalCostMicrocents: 20_000, usageCoverage: UNVERIFIED });
-    expect(unverified).toBe('T · 1h ago · $0.0002 usage unverified');
+    expect(unverified).toBe('T · 1h ago · Est. $0.0002 recorded · usage unverified');
     expect(unverified).not.toContain('known;');
     expect(unverified).not.toMatch(/\bfree\b/u);
     // a run whose usage was never recorded at all is the same: unverified
@@ -154,33 +173,33 @@ describe('the qualifier an unverified run carries is shorter and keeps its words
       totalCostMicrocents: 20_000,
     };
     expect(sessionLabel(never, NOW, WIDE)).toContain('usage unverified');
-    // a verified zero is the only `free`, and a verified sum is a bare amount
-    expect(cost({ totalCostMicrocents: 0, usageCoverage: VERIFIED })).toContain('free');
+    // even a fully covered zero is an estimate
+    expect(cost({ totalCostMicrocents: 0, usageCoverage: VERIFIED })).toContain('Est. $0.0000');
     expect(cost({ totalCostMicrocents: 20_000, usageCoverage: VERIFIED })).toBe(
-      'T · 1h ago · $0.0002',
+      'T · 1h ago · Est. $0.0002',
     );
   });
 
   it('every other qualified cost keeps its words, as the report writes them', () => {
     expect(cost({ totalCostMicrocents: 20_000, usageCoverage: { ...VERIFIED, pendingInvocations: 2 } })).toContain(
-      '$0.0002 known; 2 usage pending',
+      'Est. $0.0002 recorded · 2 usage pending',
     );
     expect(cost({ totalCostMicrocents: 20_000, usageCoverage: { ...VERIFIED, unknownCalls: 1 } })).toContain(
-      '$0.0002 known; usage unknown for 1 call',
+      'Est. $0.0002 recorded · usage unknown for 1 call',
     );
     expect(cost({ totalCostMicrocents: 20_000, usageCoverage: VERIFIED, unpricedCalls: 3 })).toContain(
-      '$0.0002 known; price unknown for 3 calls',
+      'Est. $0.0002 recorded · price unknown for 3 calls',
     );
     // unverified AND something else: the sentence is the report's, whole
     expect(
       cost({ totalCostMicrocents: 20_000, usageCoverage: { ...UNVERIFIED, pendingInvocations: 1 } }),
-    ).toContain('known; usage unverified; 1 usage pending');
+    ).toContain('recorded · usage unverified · 1 usage pending');
   }); // prettier-ignore
 
   it('a run row (the Runs section and the Attention rows) says it too, before its id', () => {
     const coverage = { usageCoverage: UNVERIFIED, totalCostMicrocents: 20_000 };
     expect(runLabel(run({ ...coverage, status: 'completed' }), NOW, WIDE)).toBe(
-      'release-notes · completed · 2h ago · $0.0002 usage unverified · 3f9a1c2e',
+      'release-notes · completed · 2h ago · Est. $0.0002 recorded · usage unverified · 3f9a1c2e',
     );
   });
 });

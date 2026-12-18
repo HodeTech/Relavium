@@ -14,6 +14,7 @@ import type { AgentSessionRecord, RunStatus, UsageCoverage } from '@relavium/sha
 import { pendingParkDisplays } from '../gate/pending.js';
 import { readPerRunOrDegrade } from '../history/per-run-read.js';
 import { recordedProjectRoot } from '../history/project-root.js';
+import { usageHeadline } from '../render/usage-summary.js';
 import { readRunUsageCoverage, UNVERIFIED_USAGE } from '../history/usage-coverage.js';
 
 /**
@@ -77,6 +78,7 @@ export interface HomeSessionRow {
   /** Cumulative session cost — the agent-first primary row glances with cost too (parity with `HomeRunRow`). */
   readonly totalCostMicrocents: number;
   readonly usageCoverage?: UsageCoverage;
+  readonly usage?: string;
   readonly unpricedCalls?: number;
 }
 
@@ -94,6 +96,7 @@ export interface HomeRunRow {
   readonly completedAt: string | undefined;
   readonly totalCostMicrocents: number;
   readonly usageCoverage?: UsageCoverage;
+  readonly usage?: string;
   readonly unpricedCalls?: number;
 }
 
@@ -273,7 +276,10 @@ interface FoundUnreadable {
   readonly reason: UnreadableRunReason;
 }
 
-type RunUsage = Pick<HomeRunRow, 'totalCostMicrocents' | 'usageCoverage' | 'unpricedCalls'>;
+type RunUsage = Pick<
+  HomeRunRow,
+  'totalCostMicrocents' | 'usageCoverage' | 'unpricedCalls' | 'usage'
+>;
 
 /** The runs of one list that a section shows, and the ones it found unreadable on the way. */
 interface ListRead {
@@ -310,6 +316,7 @@ function readRows(
           totalCostMicrocents: usage.totalCostMicrocents,
           usageCoverage: usage.usageCoverage,
           unpricedCalls: usage.unpricedCalls,
+          ...(usage.summary === undefined ? {} : { usage: usage.summary }),
         };
       },
     );
@@ -439,6 +446,7 @@ export function buildHomeSnapshot(deps: HomeStoreDeps): HomeSnapshot {
       ...toSessionRow(session),
       totalCostMicrocents: costs.totalCostMicrocents,
       usageCoverage: costs.coverage,
+      usage: usageHeadline(costs.rows, costs.totalCostMicrocents, costs.coverage),
       unpricedCalls: costs.rows.reduce((sum, row) => sum + row.unpricedCalls, 0),
     };
   });

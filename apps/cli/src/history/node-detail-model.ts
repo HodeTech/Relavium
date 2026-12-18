@@ -10,7 +10,7 @@ import {
   type MaskedCut,
 } from '../render/output-masking.js';
 import { sanitizeOutput } from '../render/sanitize.js';
-import { formatDuration, formatUsd } from '../render/notation.js';
+import { formatDuration, formatUsdExact } from '../render/notation.js';
 import {
   NODE_ROW_GLYPH,
   absenceText,
@@ -59,7 +59,7 @@ import {
  * and its bounds are this page's own. The summary also reads the NAME of an output (the node's id) and masks a credential
  * value whole when it labels a credential; the page is given the node's id and reads it the same way. The engine already masked secrets at the write boundary (ADR-0050).
  *
- * **Tokens follow the cost, and carry no cached count.** A node's tokens are the sum of the `inputTokens` and
+ * **Tokens follow the cost. Only a receipt may add cache counts.** A node's tokens are the sum of the `inputTokens` and
  * `outputTokens` of its `cost:attempt_settled` rows (the same rows that give its cost), else the step row's tokens
  * for a completed node, else the row's absence sentence — `not recorded` for a finished node, `did not finish` for
  * one left stopped, `in progress` for one still running (see `buildNodeTokens` and `absenceText`); an attempt row
@@ -437,7 +437,7 @@ function timelineDraft(event: RunEvent, nodeId: string): TimelineDraft | undefin
         ...base,
         label: 'Model call settled',
         detail: () =>
-          `${scrubbedBounded(model)} · ${priced ? formatUsd(costMicrocents) : 'price unknown'}`,
+          `${scrubbedBounded(model)} · ${priced ? 'Est. ' + formatUsdExact(costMicrocents) : 'price unknown'}`,
       };
     }
     case 'human_gate:paused': {

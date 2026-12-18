@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import type { ReactElement } from 'react';
 
 import type { ChatGrid, MarginForm } from './chat-grid.js';
@@ -20,7 +21,7 @@ import type { DisplayLine } from './viewport.js';
  * a model wrote. So a reply row that begins with the host's glyph is drawn in the content column, where it is text, and cannot stand where the mark
  * does, whatever it says or however long it is (an over-wide content would wrap inside its own cell, never into the margin).
  *
- * **The person's turn** (OD-18): the host's mark in the accent (cyan, bold) on its first row, and the words in bold on every row of the turn; the
+ * **The person's turn** (OD-18): the host's mark in the accent (cyan, bold) on its first row, and the words in bold on its first row; the
  * reply is plain and its margin is blank (the inline renderer draws the word `agent`). Bold is not colour, so it is written with colour on and off
  * alike (`emphasis.ts`), and with colour off the mark is the ASCII `>` in bold.
  */
@@ -99,7 +100,8 @@ export function TranscriptRowBody(
         selected={selected}
       />
     );
-  if (line.style === 'user') return <UserRowText text={text} selected={selected} />;
+  if (line.style === 'user' && line.margin === 'yourTurn')
+    return <UserRowText text={text} selected={selected} />;
   if (segments === undefined) return <>{text}</>;
   return (
     <>
@@ -139,7 +141,9 @@ export function TranscriptRow(
       role={line.margin}
       grid={grid}
       form={props.form}
-      mark={accent ? colorProps(color, 'cyan') : transcriptStyleProps(line.style, color)}
+      mark={
+        accent ? colorProps(color, ROLE_COLOUR.accent) : transcriptStyleProps(line.style, color)
+      }
       markEmphasis={accent ? 'bold' : undefined}
     >
       <Text

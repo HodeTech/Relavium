@@ -8,6 +8,7 @@ import {
   keyToken,
   legend,
   legendItems,
+  legendSeparator,
   type LegendItem,
   type LegendRender,
 } from './legend.js';
@@ -45,7 +46,7 @@ export const FULL_SPARE_ROWS = 1;
 /** The rows the body is given when a caller does not say how many the chrome takes (a test, a card-less probe). */
 export const FULL_DEFAULT_CHROME_ROWS = 12;
 
-const SEPARATOR = ' · ';
+const separator = () => legendSeparator(plainFormInForce());
 
 /** The columns a row may use: the card's rule, a margin on each side. */
 function usableColumns(columns: number): number {
@@ -76,7 +77,7 @@ export function fullCounts(document: ReviewDocument | undefined): string {
   const masks = `${count} masked value${count === 1 ? '' : 's'}`;
   const diff = document.preview.diff;
   if (diff !== undefined)
-    return `+${diff.stats.addedLines} -${diff.stats.removedLines}${SEPARATOR}${document.changedBytes} bytes${SEPARATOR}${masks}`;
+    return `+${diff.stats.addedLines} -${diff.stats.removedLines}${separator()}${document.changedBytes} bytes${separator()}${masks}`;
   return count > 0 ? masks : '';
 }
 
@@ -93,8 +94,8 @@ export function fullHeaderRows(input: {
 }): readonly string[] {
   const width = usableColumns(input.columns);
   const title = input.title;
-  const identity = input.identity.join(SEPARATOR);
-  const left = identity.length === 0 ? title : `${title}${SEPARATOR}${identity}`;
+  const identity = input.identity.join(separator());
+  const left = identity.length === 0 ? title : `${title}${separator()}${identity}`;
   const one = flush(left, input.counts, width);
   if (one !== undefined) return [one];
   const head = flush(title, input.counts, width) ?? title;
@@ -188,7 +189,9 @@ export function fullStatusRow(input: FullStatusInput): string {
   const width = usableColumns(input.columns);
   const page = input.page;
   const progress =
-    page && input.document && networkReviewProgress(input.document, page, input.inspected ?? []);
+    page &&
+    input.document &&
+    networkReviewProgress(input.document, page, input.inspected ?? [], separator());
   const percent =
     page === undefined
       ? undefined
@@ -208,7 +211,7 @@ export function fullStatusRow(input: FullStatusInput): string {
       ...modes,
       ...(changes === undefined ? [] : [changes]),
     ];
-    const text = parts.length === 0 ? '' : ` ${parts.join(SEPARATOR)} `;
+    const text = parts.length === 0 ? '' : ` ${parts.join(separator())} `;
     const rule = glyph('thinRule');
     return `${rule}${text}${rule.repeat(Math.max(1, width - rule.length - displayWidth(text)))}`;
   };
@@ -255,13 +258,17 @@ function packRows(items: readonly LegendItem[], width: number): readonly LegendR
   const rows: LegendRender[] = [];
   let row: LegendItem[] = [];
   for (const item of items) {
-    if (row.length === 0 || displayWidth(legendItems([...row, item]).text) <= width) row.push(item);
+    if (
+      row.length === 0 ||
+      displayWidth(legendItems([...row, item], plainFormInForce()).text) <= width
+    )
+      row.push(item);
     else {
-      rows.push(legendItems(row));
+      rows.push(legendItems(row, plainFormInForce()));
       row = [item];
     }
   }
-  if (row.length > 0) rows.push(legendItems(row));
+  if (row.length > 0) rows.push(legendItems(row, plainFormInForce()));
   return rows;
 }
 
@@ -299,29 +306,35 @@ const STOP_KEY: LegendItem = { keys: 'Ctrl+C', verb: 'stops the turn', role: 'wa
  * and grants nothing; `Esc` is one of them and, here, also steps back to the card, so the card's `Esc stops the turn` would be false;
  * `Ctrl+C` stops the turn from anywhere and is named, because the stop key stays named wherever it works.
  */
-export const FULL_CONFIRM_ENTER_LEGEND: LegendRender = exitRow(
-  [{ keys: 'Enter', verb: 'confirm' }, { text: 'any other key cancels' }, STOP_KEY],
-  exitKey.step(),
-);
+const confirmLegend = (): LegendRender =>
+  exitRow(
+    [{ keys: 'Enter', verb: 'confirm' }, { text: 'any other key cancels' }, STOP_KEY],
+    exitKey.step(),
+    plainFormInForce(),
+  );
+export const FULL_CONFIRM_ENTER_LEGEND = confirmLegend();
 export const FULL_CONFIRM_ENTER_ROW = FULL_CONFIRM_ENTER_LEGEND.text;
 /**
  * The full view's second answer row: the refusals that exist here, the way back, and the stop key. `Esc` steps back to the card
  * (ADR-0137 §4) and `Ctrl+C` stops the turn; the row names both, so neither is learned by pressing it.
  */
-export const FULL_DENY_LEGEND: LegendRender = exitRow(
-  [{ keys: 'Ctrl+N', verb: 'Deny', role: 'danger' }, STOP_KEY],
-  exitKey.step(),
-);
+const denyLegend = (): LegendRender =>
+  exitRow(
+    [{ keys: 'Ctrl+N', verb: 'Deny', role: 'danger' }, STOP_KEY],
+    exitKey.step(),
+    plainFormInForce(),
+  );
+export const FULL_DENY_LEGEND = denyLegend();
 export const FULL_DENY_ROW = FULL_DENY_LEGEND.text;
 
 /** The grants row the card shows, then the refusals: the same words, minus the keys that only exist on the card, plus the way back. */
 export function fullAnswerLegend(input: CardKeyInput): readonly [LegendRender, LegendRender] {
   const rows = cardKeyLegend(input);
-  if (input.confirmAlways === true) return [rows[0], FULL_CONFIRM_ENTER_LEGEND];
+  if (input.confirmAlways === true) return [rows[0], confirmLegend()];
   // The full view names what is owed in its warning row; the row here only says that Allow is off, not the card's generic cause.
   return [
     input.inspected ? rows[0] : sentenceRow('(Allow is locked — see the warning above)'),
-    FULL_DENY_LEGEND,
+    denyLegend(),
   ];
 }
 
@@ -337,7 +350,11 @@ export function fullAnswerRows(input: CardKeyInput): readonly [string, string] {
  */
 export function fullSearchLegend(): readonly [LegendRender, LegendRender] {
   return [
-    exitRow([{ keys: 'Enter', verb: 'find' }], exitKey.close('Esc', 'close the search box')),
+    exitRow(
+      [{ keys: 'Enter', verb: 'find' }],
+      exitKey.close('Esc', 'close the search box'),
+      plainFormInForce(),
+    ),
     legendItems([STOP_KEY]),
   ];
 }
@@ -357,14 +374,19 @@ export const FULL_COMMAND_NOTE =
  * The one line a details screen ends on: the way back to the list, what viewing does, and its way out, which steps back to the list too
  * (ADR-0148 §7: `Esc` on a call's view steps back to the list, and the list closes).
  */
-export const DETAILS_CLOSE_LEGEND: LegendRender = exitRow(
-  [{ keys: 'b', verb: 'back to the list' }, { text: 'viewing never executes a tool' }],
-  exitKey.step(),
-);
-const TRANSCRIPT_DETAILS_CLOSE_LEGEND: LegendRender = exitRow(
-  [{ keys: 'b', verb: 'all calls' }, { text: 'read-only details' }],
-  exitKey.close(),
-);
+const detailsLegend = (): LegendRender =>
+  exitRow(
+    [{ keys: 'b', verb: 'back to the list' }, { text: 'viewing never executes a tool' }],
+    exitKey.step(),
+    plainFormInForce(),
+  );
+export const DETAILS_CLOSE_LEGEND = detailsLegend();
+const transcriptLegend = (): LegendRender =>
+  exitRow(
+    [{ keys: 'b', verb: 'all calls' }, { text: 'read-only details' }],
+    exitKey.close(),
+    plainFormInForce(),
+  );
 export const DETAILS_CLOSE_NOTE = DETAILS_CLOSE_LEGEND.text;
 
 export interface FullChromeInput {
@@ -423,8 +445,12 @@ function fullNote(
 ): LegendRender {
   if (kind !== 'approval') {
     if (transcriptDetails && searching)
-      return exitRow([{ text: 'read-only details' }], exitKey.close('Esc', 'close search'));
-    return transcriptDetails ? TRANSCRIPT_DETAILS_CLOSE_LEGEND : DETAILS_CLOSE_LEGEND;
+      return exitRow(
+        [{ text: 'read-only details' }],
+        exitKey.close('Esc', 'close search'),
+        plainFormInForce(),
+      );
+    return transcriptDetails ? transcriptLegend() : detailsLegend();
   }
   return sentenceRow(commandFacts === undefined ? FULL_PROTECTED_NOTE : FULL_COMMAND_NOTE);
 }
@@ -512,7 +538,8 @@ export function inspectionGeometry(
   minimumColumns = 112,
 ): InspectionGeometry | undefined {
   const box = popupGeometry({
-    columns: readOnly ? Math.min(size.cols, Math.max(112, minimumColumns)) : size.cols,
+    // The geometry owner removes the two outside columns. Do not trim the page separately.
+    columns: Math.min(134, size.cols, readOnly ? Math.max(112, minimumColumns) : size.cols),
     rows: size.rows,
     kind: 'inspection',
     placement: 'overlay',
@@ -552,7 +579,11 @@ export function inspectionTopEdge(
   const rule = glyph('thinRule');
   // `─ ` + title + ` ` + at least one rule glyph + ` <origin> ─`
   const room = Math.max(1, width - displayWidth(origin) - 7);
-  const shown = displayWidth(title) <= room ? title : `${[...title].slice(0, room - 1).join('')}…`;
+  const cut = plainFormInForce() ? '...'.slice(0, room) : '…';
+  const shown =
+    displayWidth(title) <= room
+      ? title
+      : `${[...title].slice(0, room - cut.length).join('')}${cut}`;
   const lead = `${rule} `;
   const tail = ` ${origin} ${rule}`;
   const between = Math.max(
@@ -591,6 +622,7 @@ export function escapedFit(
   const tokens = escapeReviewText(text);
   const whole = tokens.join('');
   if (displayWidth(whole) <= width) return whole;
+  const cut = plainFormInForce() ? '...'.slice(0, width) : '…';
   const cap = Math.max(16, ROW_TOKENS_PER_COLUMN * width);
   /**
    * The longest run of `pieces`, from the start, that fits with `rest` added: grown by the pieces' own widths (an estimate:
@@ -633,28 +665,28 @@ export function escapedFit(
       ? kept.slice(0, -1)
       : kept;
   const startFit = (budget: number): string => {
-    const kept = fit(tokens, budget, (joined) => `${joined}…`);
+    const kept = fit(tokens, budget, (joined) => `${joined}${cut}`);
     // Giving the base back only when the shorter cut still fits (width is not monotone: a modifier can narrow a cluster).
     const shorter = keepsCluster(kept, tokens[kept.length]);
-    return displayWidth(`${shorter.join('')}…`) <= width ? shorter.join('') : kept.join('');
+    return displayWidth(`${shorter.join('')}${cut}`) <= width ? shorter.join('') : kept.join('');
   };
   if (keep === 'middle' && width >= 5) {
-    const budget = width - 1;
+    const budget = width - cut.length;
     const first = startFit(Math.floor(budget / 3));
     // The tail is grown from the END, so it is fitted over the reversed tokens and put back in order; a mark whose base was
     // left out would open the tail, so it is dropped.
     const reversed = fit(
       [...tokens].reverse(),
       budget - displayWidth(first),
-      (joined) => `${first}…${[...joined].reverse().join('')}`,
+      (joined) => `${first}${cut}${[...joined].reverse().join('')}`,
     );
     while (reversed.length > 0 && displayWidth(reversed.at(-1) ?? '') === 0) reversed.pop();
-    const joined = `${first}…${reversed.toReversed().join('')}`;
+    const joined = `${first}${cut}${reversed.toReversed().join('')}`;
     // a middle cut that keeps nothing on either side (every token wider than its share: a narrow emoji base drawn with its selector,
     // MVP-11 unit 9, review round 3) falls back to the start cut, which keeps what fits
     if (displayWidth(joined) <= width && (first !== '' || reversed.length > 0)) return joined;
   }
-  return `${startFit(width - 1)}…`;
+  return `${startFit(width - cut.length)}${cut}`;
 }
 
 export type CallTone = 'ok' | 'bad' | 'warn' | 'dim';
@@ -675,7 +707,7 @@ export interface CallListView {
 }
 
 /** What a call list entry needs from a {@link ToolDisplay}. */
-export type CallListEntry = Pick<ToolDisplay, 'callId' | 'toolId' | 'outcome' | 'target' | 'stats'>;
+export type CallListEntry = import('./tool-fold.js').DetailRow;
 
 /** A mark that is not a table glyph (`?`, `…`), padded to the list's status column in the form in force. */
 const statusColumn = (mark: string): string => mark.padEnd(statusCellWidth(plainFormInForce()));
@@ -701,7 +733,11 @@ function outcomeMark(outcome: ToolDisplay['outcome']): {
     case 'unknown':
       return { mark: statusColumn('?'), word: 'outcome unknown', tone: 'warn' };
     case 'running':
-      return { mark: statusColumn('…'), word: 'running', tone: 'dim' };
+      return {
+        mark: plainFormInForce() ? statusCell('running') : statusColumn('…'),
+        word: 'running',
+        tone: 'dim',
+      };
   }
 }
 
@@ -729,14 +765,31 @@ export function callListView(input: {
   readonly terminalRows: number;
 }): CallListView {
   const width = usableColumns(input.columns);
-  const hint = legend(
-    [
-      { keys: ['↑/↓', 'PgUp/PgDn'], verb: 'select' },
-      { keys: 'Enter', verb: 'open' },
-      { keys: 'Home/End', verb: 'oldest/newest' },
-    ],
-    exitKey.close(),
-  );
+  const current = input.calls[input.selected];
+  const hint =
+    current?.group || !current?.callId
+      ? legend(
+          [
+            { keys: '↑/↓', verb: 'select' },
+            ...(current?.group
+              ? [{ keys: 't', verb: current.group.expanded ? 'Collapse' : 'Expand' }]
+              : []),
+            ...(current?.callId
+              ? [{ keys: 'Enter', verb: 'open' }]
+              : [{ text: 'Details expired' }]),
+          ],
+          exitKey.close(),
+          plainFormInForce(),
+        )
+      : legend(
+          [
+            { keys: ['↑/↓', 'PgUp/PgDn'], verb: 'select' },
+            { keys: 'Enter', verb: 'open' },
+            { keys: 'Home/End', verb: 'oldest/newest' },
+          ],
+          exitKey.close(),
+          plainFormInForce(),
+        );
   const count = input.calls.length;
   if (count === 0)
     return {
@@ -764,10 +817,12 @@ export function callListView(input: {
     const tool = escapedFit(sanitizeUntrustedInline(call.toolId), toolWidth);
     const right = [
       call.stats === undefined ? '' : `+${call.stats.addedLines} -${call.stats.removedLines}`,
+      call.group?.expanded ? 'in group of ' + call.group.size : '',
+      call.callId ? '' : 'Details expired',
       outcome.word,
     ]
       .filter((part) => part.length > 0)
-      .join(SEPARATOR);
+      .join(separator());
     const head = `${start + index === selected ? glyph('selection') : ' '} ${outcome.mark} ${tool}${' '.repeat(Math.max(0, toolWidth - displayWidth(tool)))}`;
     const room = width - displayWidth(head) - (right.length > 0 ? displayWidth(right) + 2 : 0) - 2;
     const target =
@@ -789,7 +844,7 @@ export function callListView(input: {
     newer > 0 ? `${newer} newer below` : '',
   ]
     .filter((part) => part.length > 0)
-    .join(SEPARATOR);
+    .join(separator());
   return {
     title: 'Tool calls',
     rows,

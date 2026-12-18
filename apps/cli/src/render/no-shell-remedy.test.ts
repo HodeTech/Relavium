@@ -507,7 +507,11 @@ const SURFACE_OVERRIDES: readonly {
     includes: 'In chat, check /context.',
     surfaces: ['home-chat', 'standalone-chat'],
   },
-  { file: 'chat/repl-info.ts', includes: '/resume continues it', surfaces: ['home-chat'] },
+  {
+    file: 'chat/repl-info.ts',
+    includes: 'Use /resume to find saved conversations.',
+    surfaces: ['home-chat'],
+  },
   // The setup's own sentences for the Home. The stand-alone chat's sentence of each pair names no slash command (it says to restart the
   // chat), so a `/providers` written into THAT one is a failure here, not covered by these.
   {

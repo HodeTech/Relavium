@@ -390,7 +390,7 @@ describe('below the 80×24 floor the legend names the level `Esc` steps back to'
   const SMALL = { columns: 79, terminalRows: 24 };
   const smallLines = (state: TabHostState): string[] =>
     tabHostLines(state, SMALL).map((line) => line.text);
-  const HINT = 'Enlarge the terminal.';
+  const HINT = 'Enlarge to 80x24';
 
   it('says `back to the run` on a node page, `back to the list` on a run’s detail, and `back to Home` only at the list', async () => {
     const r = rig();
@@ -484,9 +484,10 @@ describe('the node order follows the frozen snapshot', () => {
     }
     // The cost of `build` is a long sentence; at 80 columns it does not fit beside the label, and the node page has it whole.
     await r.openNode(FIXTURE_RUN_IDS.failed, 'build');
-    expect(r.page().some((line) => line.includes('cost $0.0000 known; usage unverified'))).toBe(
-      true,
-    );
+    expect(
+      r.page().some((line) => line.includes('cost Est. $0.00001 recorded · usage unverified')),
+      r.page().join('\n'),
+    ).toBe(true);
   });
 
   it('never draws an amount of an unverified run without saying so: the header and a node row, at 80 columns and wider', async () => {

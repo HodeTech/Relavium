@@ -87,7 +87,7 @@ export function formatUsd(microcents: number): string {
 export function formatWorkerCost(
   worker: Pick<DelegationSnapshot, 'costMicrocents' | 'costComplete'>,
 ) {
-  const amount = formatUsd(worker.costMicrocents);
+  const amount = 'Est. ' + formatUsdExact(worker.costMicrocents);
   if (worker.costComplete === true) return { full: amount, tag: undefined, subtotal: undefined };
   if (worker.costMicrocents === 0) {
     const tag = 'Cost unverified';

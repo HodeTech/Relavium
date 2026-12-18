@@ -12,10 +12,13 @@ import { sanitizeInline } from '../sanitize.js';
 import { flowLine } from './flow-text.js';
 import { expiryLabel } from './home-deadline.js';
 import { formatCostShort } from './format.js';
-import { glyph, glyphOf } from './glyphs.js';
+import { glyph, glyphOf, plainFormInForce } from './glyphs.js';
 import { exitRow } from './legend-row.js';
 import {
   exitKey,
+  inertLegendText,
+  LEGEND_SEPARATOR,
+  legendSeparator,
   keyLabel,
   type LegendRender,
   waitMark,
@@ -80,7 +83,9 @@ export function waitingLabel(since: string | undefined, nowMs: number): string |
   return unit === 'd' && Number(count) >= 365 ? 'waiting 1y+' : `waiting ${count}${unit}`;
 }
 
-const SEP = '  ·  ';
+function cutRow(text: string, width: number): string {
+  return clipLine(text, width, plainFormInForce() ? '...' : '…');
+}
 
 // ---- The work page's rows (MVP-11 unit 7: the rows simplified) --------------------------------------------------------------------
 // One row per item, its fields joined by the legend's own ` · `, cut at its width and never wrapped. Every stored field (a title, an agent,
@@ -88,12 +93,7 @@ const SEP = '  ·  ';
 // characters, host glyphs, answer chords, and the legend's separators and key tokens made inert) and then the triangles that pass for the
 // page's own `▲`/`▼ N more` marker are blanked ({@link workRowText}) BEFORE it is cut, so the row's own
 // separators are the only ones on it and a cut never splits an escape. A run is named by the first eight characters of its id (`shortId`),
-// last on its row: the whole id is in its detail. A cut is ALWAYS the one ellipsis glyph `…` (the glyph table's), and a stored `…` is never
-// drawn as it is: the scrub's compatibility fold makes it three dots (`rec…` is drawn `rec...`, the rule the status line keeps too), so on one
-// screen a `…` is the Home's own cut and `...` is text a title or a name brought, and the two can never be mistaken for each other.
-
-/** The separator between a work-page row's fields. */
-const ROW_SEP = ' · ';
+// last on its row: the whole id is in its detail. Reserve the cut's actual width before shortening the name.
 
 /**
  * What a field of a row is, for the order a narrow row gives its fields up in ({@link fitRow}): its `name` (cut at its tail), its `cost`, its
@@ -144,7 +144,7 @@ export const SESSION_ROW_FIT: RowFit = {
 
 /** What joins `field` to the field before it: a space for a glued one (`failed 2h ago`), else the separator. */
 function joinerOf(field: RowField): string {
-  return field.glued === true ? ' ' : ROW_SEP;
+  return field.glued === true ? ' ' : legendSeparator(plainFormInForce());
 }
 
 /** The words a field draws: the name as the row has it now for the name field, else its own. */
@@ -182,7 +182,7 @@ function fittedWith(
   if (displayWidth(full) <= max) return full;
   if (name === undefined) return undefined;
   const room = max - (displayWidth(full) - displayWidth(name));
-  return room >= floor ? joinRow(lead, fields, dropped, clipLine(name, room)) : undefined;
+  return room >= floor ? joinRow(lead, fields, dropped, cutRow(name, room)) : undefined;
 }
 
 /**
@@ -203,7 +203,7 @@ export function fitRow(
     : Math.max(1, Math.floor(maxColumns));
   const named = fields.find((field) => field.role === 'name')?.text;
   const name =
-    named === undefined || named.trim().length === 0 ? undefined : clipLine(named, fit.nameColumns);
+    named === undefined || named.trim().length === 0 ? undefined : cutRow(named, fit.nameColumns);
   const dropped: RowFieldRole[] = [];
   let floor = Number.POSITIVE_INFINITY;
   for (const step of [undefined, ...fit.order]) {
@@ -221,8 +221,8 @@ export function fitRow(
   }
   const bare = joinRow(lead, fields, dropped, name);
   const room = name === undefined ? 0 : max - (displayWidth(bare) - displayWidth(name));
-  const kept = room >= 2 && name !== undefined ? clipLine(name, room) : undefined;
-  return clipLine(joinRow(lead, fields, dropped, kept), max);
+  const kept = room >= 2 && name !== undefined ? cutRow(name, room) : undefined;
+  return cutRow(joinRow(lead, fields, dropped, kept), max);
 }
 
 /** An inclusive range of code points: a block of Unicode, or the part of it that is named. */
@@ -286,11 +286,19 @@ export function blankMarkerLookalikes(text: string): string {
 }
 
 /**
+ * Blanking a marker or arrow can leave a separator between spaces. Include a space at each edge too:
+ * a host key or the next field can supply the other space when the row is joined.
+ */
+export function inertHomeField(text: string): string {
+  return inertLegendText(` ${text} `).slice(1, -1);
+}
+
+/**
  * A stored field as a work-page row draws it: the Home's full row scrub ({@link flowLine}), then {@link blankMarkerLookalikes}. Every stored
  * field of a row (a title, an agent, a workflow, a run id) passes it before the row is cut.
  */
 export function workRowText(stored: string): string {
-  return blankMarkerLookalikes(flowLine(stored));
+  return inertHomeField(blankMarkerLookalikes(flowLine(stored)));
 }
 
 /** A run's id as its row names it: the first eight characters of the scrubbed id. The work page dims it where a row ends with it. */
@@ -336,28 +344,11 @@ function runAnchor(row: HomeRunRow): string {
   return anchor ?? row.createdAt;
 }
 
-/** What {@link formatReportedCost} puts between an amount and the one note a verified-nothing run has (`$0.0002 known; usage unverified`). */
-const KNOWN_UNVERIFIED = ' known; usage unverified';
-
-/**
- * A row's cost: the Home's compact cost ({@link formatCostShort}), and for the one qualifier every unverified run carries SHORTER than the
- * report's sentence: `$0.0002 usage unverified` (24 columns) for `$0.0002 known; usage unverified` (31). The qualifier's words stay (a qualified
- * cost never reads as clean, ADR-0145; `free` is only ever a verified, fully priced zero): only the connective `known;` goes, and the full sentence
- * is in the run's own views. Every other qualified cost (pending usage, unknown calls, unknown prices) keeps its words as they are.
- */
-function rowCost(
-  microcents: number,
-  coverage: HomeRunRow['usageCoverage'],
-  unpricedCalls: number | undefined,
-): string {
-  const cost = formatCostShort(microcents, coverage, unpricedCalls);
-  return cost.endsWith(KNOWN_UNVERIFIED)
-    ? `${cost.slice(0, -KNOWN_UNVERIFIED.length)} usage unverified`
-    : cost;
-}
-
 function costOf(row: HomeRunRow | HomeSessionRow): string {
-  return rowCost(row.totalCostMicrocents, row.usageCoverage, row.unpricedCalls);
+  // The store prepares this host-owned field before the renderer selects a glyph form.
+  const usage =
+    row.usage ?? formatCostShort(row.totalCostMicrocents, row.usageCoverage, row.unpricedCalls);
+  return plainFormInForce() ? usage.replaceAll(LEGEND_SEPARATOR, legendSeparator(true)) : usage;
 }
 
 /**
@@ -475,11 +466,12 @@ export function hostedRunIsLive(snapshot: RunHostSnapshot | undefined): boolean 
 export function hostedRunLabel(snapshot: RunHostSnapshot | undefined): string | undefined {
   if (snapshot === undefined || !hostedRunIsLive(snapshot)) return undefined;
   const active = snapshot.active;
-  if (active?.runId === undefined) return `${glyph('starting')} run${SEP}starting`;
+  const separator = ` ${legendSeparator(plainFormInForce())} `;
+  if (active?.runId === undefined) return `${glyph('starting')} run${separator}starting`;
   // Once the engine has named the run, `Enter` at the empty prompt brings its view back: the row says so, because nothing else does. The glyph
   // is the run view's own for the same state (`◐ running`, `■ cancelling`), and the word stands beside it.
   const cancelling = active.cancelling;
-  return `${glyph(cancelling ? 'stopping' : 'running')} ${shortId(flowLine(active.runId))}${SEP}${cancelling ? 'cancelling' : 'running'}${SEP}${HOSTED_RUN_ENTER_CUE}`;
+  return `${glyph(cancelling ? 'stopping' : 'running')} ${inertHomeField(shortId(flowLine(active.runId)))}${separator}${cancelling ? 'cancelling' : 'running'}${separator}${HOSTED_RUN_ENTER_CUE}`;
 }
 
 /** What `Enter` at the empty prompt does while a leg is live and has a run to show: the item the landing's hint draws. */
@@ -536,7 +528,7 @@ export function exitGuardLines(
   const lines = exitGuardContent(phase, snapshot, boundSeconds, locked, width).map((row) =>
     typeof row === 'string' ? row : row.text,
   );
-  return width === undefined ? lines : lines.map((line) => clipLine(line, width));
+  return width === undefined ? lines : lines.map((line) => cutRow(line, width));
 }
 
 export function exitGuardContent(
@@ -552,17 +544,21 @@ export function exitGuardContent(
   const named = active?.runId === undefined ? '' : `: ${sanitizeInline(active.runId)}`;
   if (phase === 'stopping')
     return [
-      `${glyph('stopping')} Stopping the run…`,
+      `${glyph('stopping')} Stopping the run${plainFormInForce() ? '...' : '…'}`,
       `The Home leaves as soon as it has stopped, within about ${formatElapsed(boundSeconds * 1000)}.`,
     ];
   if (!hostedRunIsLive(snapshot))
     return [
       `${glyph('ended')} The run has ended.`,
-      exitRow([{ keys: 'Ctrl+Y', verb: 'leave the Home', ...wait }], EXIT_GUARD_STAY),
+      exitRow(
+        [{ keys: 'Ctrl+Y', verb: 'leave the Home', ...wait }],
+        EXIT_GUARD_STAY,
+        plainFormInForce(),
+      ),
     ];
   if (active?.cancelling === true) {
     const leave = (verb: string): LegendRender =>
-      exitRow([{ keys: 'Ctrl+Y', verb, ...wait }], EXIT_GUARD_STAY);
+      exitRow([{ keys: 'Ctrl+Y', verb, ...wait }], EXIT_GUARD_STAY, plainFormInForce());
     const whole = leave(`leave once it stops (about ${formatElapsed(boundSeconds * 1000)})`);
     return [
       `${glyph('warning')} The run is stopping${named}.`,
@@ -577,6 +573,7 @@ export function exitGuardContent(
     exitRow(
       [{ keys: 'Ctrl+Y', verb: 'stop the run and leave', role: 'danger', ...wait }],
       EXIT_GUARD_STAY,
+      plainFormInForce(),
     ),
   ];
 }

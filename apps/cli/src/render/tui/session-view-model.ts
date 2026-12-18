@@ -1,3 +1,4 @@
+import type { Meter } from '../usage-summary.js';
 import type { RunWorkflowResult, SessionStreamHandleEvent, ToolLiveEvent } from '@relavium/core';
 import { contextWindowForModel } from '@relavium/llm';
 import {
@@ -37,6 +38,8 @@ export interface ToolCallView {
   readonly success?: boolean;
   readonly outcome?: 'success' | 'failure' | 'denied' | 'unknown';
   /** In-memory outcome facts outlive the 64 detailed previews. No addresses, source IDs or result text. */
+  readonly undoUncovered?: import('./tool-display.js').ToolDisplay['undoUncovered'];
+  readonly reviewed?: true;
   readonly workflowStatus?: RunWorkflowResult['status'];
   readonly webLimit?: 'search' | 'page';
   readonly pageExcerpt?: true;
@@ -121,11 +124,13 @@ export type TranscriptEntry =
       readonly calls: readonly ToolCallView[];
       readonly omitted?: number;
       /** View-only disclosure, never persisted or added to the session store. */
-      readonly group?: { readonly id: string; readonly expanded: boolean };
+      readonly group?: { readonly id: string; readonly expanded: boolean; readonly routine?: true };
       readonly summary?: never;
     };
 
 export interface SessionViewState {
+  /** A same-terminal inline rebuild deliberately starts a new view. */
+  readonly viewBoundary?: string;
   readonly memoryPolicy?: Readonly<Memory>;
   readonly agentRef?: string;
   readonly model?: string;
@@ -170,6 +175,9 @@ export interface SessionViewState {
   readonly liveObserver?: boolean;
   /** The session-wide running cost, authoritatively stamped onto every `cost:updated`. */
   readonly cumulativeCostMicrocents: number;
+  /** Last effective limit on saved input and output. Observed usage has a different basis. */
+  readonly chatTokenCap?: number | 'unverified';
+  readonly meter?: Meter;
   readonly usageCoverage?: UsageCoverage;
   readonly unpricedCalls?: number;
   /** The model that produced the IN-FLIGHT turn's tokens, captured from the accurate per-attempt
@@ -303,9 +311,11 @@ export const MAX_WARNINGS = 6;
 export interface SessionViewSeed {
   /** A new session restoration prints its bounded prefix once, including inline. Reseats never set this. */
   readonly initialRestore?: true;
+  readonly reseatReason?: 'model switch' | 'tool refresh' | 'session recovery';
   readonly agentRef?: string;
   readonly model?: string;
   readonly cumulativeCostMicrocents?: number;
+  readonly meter?: Meter;
   readonly usageCoverage?: UsageCoverage;
   readonly unpricedCalls?: number;
   readonly turnCount?: number;
@@ -397,6 +407,13 @@ export function initialSessionViewState(
       carriesSeedTranscript(transcriptBound) || seed?.initialRestore === true
         ? (seed?.transcript ?? [])
         : [],
+    ...(!carriesSeedTranscript(transcriptBound) &&
+    seed?.initialRestore !== true &&
+    seed?.reseatReason !== undefined
+      ? {
+          viewBoundary: `This view starts at the ${seed.reseatReason}. Earlier messages are in terminal scrollback if retained.`,
+        }
+      : {}),
     transcriptBound,
     liveTokens: '',
     liveTokensTruncated: false,
@@ -406,6 +423,7 @@ export function initialSessionViewState(
     liveReasoningTruncated: false,
     liveToolCalls: [],
     cumulativeCostMicrocents: seed?.cumulativeCostMicrocents ?? 0,
+    ...(seed?.meter === undefined ? {} : { meter: seed.meter }),
     ...(seed?.usageCoverage === undefined ? {} : { usageCoverage: seed.usageCoverage }),
     ...(seed?.unpricedCalls === undefined ? {} : { unpricedCalls: seed.unpricedCalls }),
     activeTurnModel: undefined,
@@ -964,6 +982,7 @@ export function reduceToolLiveEvent(
   state: SessionViewState,
   event: ToolLiveEvent,
   observation?: Pick<ToolCallView, 'pageExcerpt' | 'keyedSearch' | 'guidedSearch' | 'webLimit'>,
+  reviewed = false,
 ): SessionViewState {
   if (event.phase === 'started') {
     const transcript =
@@ -989,7 +1008,7 @@ export function reduceToolLiveEvent(
     };
   }
   if (event.phase !== 'completed') return state;
-  const call = state.liveToolCalls.find((entry) => entry.id === event.callId);
+  const call = state.liveToolCalls.find((entry) => entry.id === event.callId && !entry.resolved);
   if (call === undefined || call.resolved) return state;
   // Cancellation during approval or journal preparation precedes source collection.
   const keyedSearch =
@@ -1001,6 +1020,8 @@ export function reduceToolLiveEvent(
     resolved: true,
     outcome: event.outcome,
     success: event.outcome === 'success',
+    ...(event.undoUncovered ? { undoUncovered: event.undoUncovered } : {}),
+    ...(reviewed ? { reviewed: true as const } : {}),
     ...(event.workflowStatus ? { workflowStatus: event.workflowStatus } : {}),
     ...(webLimit ? { webLimit } : {}),
     ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
@@ -1012,9 +1033,7 @@ export function reduceToolLiveEvent(
   };
   return {
     ...state,
-    liveToolCalls: state.liveToolCalls.map((entry) =>
-      entry.id === event.callId ? completed : entry,
-    ),
+    liveToolCalls: state.liveToolCalls.map((entry) => (entry === call ? completed : entry)),
     transcript: appendTranscript(state.transcript, { role: 'tools', text: '', calls: [completed] }),
   };
 }

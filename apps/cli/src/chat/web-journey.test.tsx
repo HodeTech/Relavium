@@ -1103,7 +1103,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           expect(frameText(screen)).toContain(answer);
         }, wait);
         expect(displays[2]?.target).toContain('Page excerpt');
-        expect(frameText(screen)).toContain(alt ? '1 page excerpt' : 'Page excerpt');
+        expect(frameText(screen)).toContain('Page excerpt');
         if (guided) expect(frameText(screen)).toContain('Server text');
         if (!guided) {
           expect(screen.lastFrame()).toContain('Results returned');
@@ -1184,8 +1184,8 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
           expect(f.requests[8]?.tools?.map((tool) => tool.name)).not.toContain('web_search');
           await vi.waitFor(() => expect(screen.lastFrame()).toContain('Second set.'), wait);
           expect(frameText(screen)).toContain('Search limit reached for this turn');
-          if (alt) expect(frameText(screen)).toContain('3 searches sent');
-          else expect(frameText(screen).match(/May use credits/gu)).toHaveLength(6);
+          // The viewport holds the latest turn, while inline retains both.
+          expect(frameText(screen).match(/May use credits/gu)).toHaveLength(alt ? 3 : 6);
         },
         'queue',
       );

@@ -72,6 +72,38 @@ describe('the run store builds its glyphs in the form the colour setting asks fo
     expect(store.summaryText()).toContain('✓ completed a (420ms)');
   });
 
+  it('preserves user Unicode but uses ASCII for host markers, warnings and the receipt when colour is on', () => {
+    const store = createRunStore(true, { plainGlyphs: true, animate: () => true });
+    for (const event of EVENTS) store.apply(event);
+    store.apply({
+      ...base,
+      type: 'agent:tool_result',
+      sequenceNumber: 7,
+      toolId: 'read_file',
+      success: true,
+      outputSummary: 'é'.repeat(81),
+    });
+    store.apply({
+      ...base,
+      type: 'run:completed',
+      sequenceNumber: 8,
+      outputs: { message: '界 · —' + 'a'.repeat(4100) },
+      totalTokensUsed: { input: 0, output: 0 },
+      totalCostMicrocents: 0,
+      durationMs: 420,
+    });
+    const { state } = store.getSnapshot();
+    expect(state.toolLines[0]).toBe('-> read_file');
+    expect(state.toolLines.at(-1)).toBe('ok completed read_file: ' + 'é'.repeat(77) + '...');
+    expect(state.warnings.join(' ')).toContain('#5 -> #7');
+    const summary = store.summaryText();
+    expect(summary).toContain('ok completed a (420ms)');
+    expect(summary).toContain('run id run-1 - replay');
+    expect(summary).toContain('...\n');
+    expect(summary).toContain('界 · —');
+    expect(summary.replace('界 · —', '')).not.toMatch(/\P{ASCII}/u);
+  });
+
   it('the form of one store does not leak into another', () => {
     const plain = stateOf(false);
     const coloured = stateOf(true);

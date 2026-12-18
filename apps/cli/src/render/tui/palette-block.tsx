@@ -5,11 +5,12 @@ import type { EditorState } from './chat-input.js';
 import { glyphOf } from './glyphs.js';
 import { thinRule } from './home-layout.js';
 import type { PaletteList, PaletteState } from './palette-reducer.js';
-import { paletteLegend, PaletteView } from './palette-view.js';
+import { DecisionLegend } from './decision-legend.js';
+import { paletteLegendRow, PaletteView } from './palette-view.js';
 import { dimProps } from './projection.js';
 import { PromptEditor } from './prompt-view.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 
 /**
  * What the palette's query reads as on the prompt's own row: the slash and what was typed, the cursor at the end of it. The one definition the
@@ -49,6 +50,7 @@ export function PaletteAbovePrompt(
   }>,
 ): ReactElement {
   const { palette, color } = props;
+  const plain = usePlainGlyphs(color);
   const inner = (
     <>
       <PaletteView
@@ -61,12 +63,12 @@ export function PaletteAbovePrompt(
       <PromptEditor
         editor={paletteQueryEditor(palette.state.query)}
         color={color}
-        glyph={glyphOf('yourTurn', !color)}
+        glyph={glyphOf('yourTurn', plain)}
         maxRows={PROMPT_WINDOW_MIN_ROWS}
         columns={props.contentColumns ?? props.ruleColumns}
       />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {thinRule(props.ruleColumns, !color)}
+        {thinRule(props.ruleColumns, plain)}
       </Text>
     </>
   );
@@ -80,9 +82,10 @@ export function PaletteAbovePrompt(
           {inner}
         </Box>
       )}
-      <Text {...dimProps(color)} wrap="truncate-end">
-        {paletteLegend(palette.list, palette.state.index)}
-      </Text>
+      <DecisionLegend
+        color={color}
+        row={paletteLegendRow(palette.list, palette.state.index, plain)}
+      />
     </Box>
   );
 }

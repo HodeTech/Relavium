@@ -295,6 +295,7 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     const a = chatSession('claude-opus-4-8');
     a.store.appendUser('what is 2+2');
     const b = chatSession('gpt-5');
+    b.store.setMode('plan');
     const notice = vi.spyOn(b.store, 'notice');
     const reseatChat = vi.fn<
       (
@@ -328,9 +329,11 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     expect(a.teardown).toHaveBeenCalledTimes(1);
     expect(c.getSnapshot().session).toBe(b.session);
     expect(c.getSnapshot().mode).toBe('chat');
-    expect(
-      notice.mock.calls.map((call) => call[0]).some((line) => line.includes('model changed')),
-    ).toBe(true);
+    const marker = notice.mock.calls
+      .map((call) => call[0])
+      .find((line) => line.includes('model changed'));
+    expect(marker).toContain('plan mode · low effort');
+    expect(marker).not.toContain('high effort');
   });
 
   it.each(['build', 'drain'])(

@@ -56,7 +56,7 @@ describe('a native card the screen cannot hold: the landing root is one row (HA0
         await m.settle();
         const rows = lastFrameRows(m.raw());
         expect(rows).toHaveLength(1);
-        expect(rows[0]).toContain('Terminal too small');
+        expect(rows[0]).toContain('Enlarge to 80x24');
       } finally {
         m.unmount();
       }

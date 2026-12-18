@@ -1156,6 +1156,23 @@ describe('the session-wide Ctrl+G is asked with Ctrl+G and granted only by Enter
     expect(await settled(late)).toEqual([{ outcome: 'approve', scope: 'always' }]);
   });
 
+  it('expires an available choice exactly once when motion is off', () => {
+    const r = rig();
+    ask(r);
+    let paints = 0;
+    r.store.subscribe(() => {
+      paints += 1;
+    });
+    at(ASKED_AT + APPROVAL_CONFIRM_MAX_MS);
+    r.store.tick(false);
+    expect(paints).toBe(0);
+    at(ASKED_AT + APPROVAL_CONFIRM_MAX_MS + 1);
+    r.store.tick(false);
+    r.store.tick(false);
+    expect(paints).toBe(1);
+    expect(r.store.getSnapshot().alwaysConfirm).toBe(false);
+  });
+
   it('the question lapses on the card after 5 s (the next repaint no longer shows it)', () => {
     const r = rig();
     ask(r);

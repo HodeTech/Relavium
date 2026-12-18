@@ -248,7 +248,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     writeErr: () => undefined,
     writeOutAcknowledged: () => Promise.resolve(),
     writeErrAcknowledged: () => Promise.resolve(),
-    env: {},
+    env: { TERM: 'xterm-256color' },
     stdoutIsTty: true,
     stdinIsTty: true,
     stdin: Readable.from([]), // a real, already-ended stream (driveHome never reads it)
@@ -4069,8 +4069,12 @@ workflow:
       };
       const realInk = await vi.importActual<typeof import('ink')>('ink');
       inkRenderer.render.mockImplementation((node, options) => {
-        if (!isValidElement<RootAppProps>(node)) throw new Error('expected RootApp');
-        captured = node.props;
+        // Only the production mount wraps RootApp in the display provider.
+        const root =
+          defaultMount && isValidElement<{ children: unknown }>(node) ? node.props.children : node;
+        if (!isValidElement<RootAppProps>(root) || root.type !== RootApp)
+          throw new Error('expected RootApp');
+        captured = root.props;
         instance = realInk.render(node, { ...options, stdin: input, stdout, stderr, debug: false });
         return instance;
       });
@@ -4079,7 +4083,7 @@ workflow:
           captured = props;
         },
         {
-          io: { ...io, env },
+          io: { ...io, env: { ...io.env, ...env } },
           getSize: () => size,
           subscribeResize: (callback) => {
             fireResize = callback;

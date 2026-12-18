@@ -11,7 +11,7 @@ describe('markdown review regressions', () => {
       const parsed = parseMarkdown(`- a\n${block}\nhello\nworld`);
       expect(parsed.at(-1)).toMatchObject({ kind: 'paragraph', text: 'hello\nworld' });
     }
-    expect(rows('- a\n  # nested\n  tail')).toEqual(['• a', '  nested', '  tail']);
+    expect(rows('- a\n  # nested\n  tail')).toEqual(['• a', '  nested', '', '  tail']);
   });
   it('caps cumulative quote depth across spacing and list containers', () => {
     const eight = '>    '.repeat(8) + 'x';

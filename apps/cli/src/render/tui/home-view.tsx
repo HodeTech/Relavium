@@ -1,7 +1,8 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { clipLine } from './sheet-frame.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, type DOMElement } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { useLayoutEffect, useRef, type ReactElement, type RefObject } from 'react';
 import { isSlashCommandLine } from '../../commands/slash-line.js';
 
@@ -10,7 +11,7 @@ import type { HomeSnapshot } from '../../home/home-store.js';
 import type { RunHostSnapshot } from '../../home/run-host.js';
 import type { EditorState } from './chat-input.js';
 import { EmphText } from './emphasis-view.js';
-import { withGlyphForm } from './glyphs.js';
+import { withGlyphForm, plainFormInForce } from './glyphs.js';
 import {
   exitGuardContent,
   homeFitsTerminal,
@@ -22,7 +23,8 @@ import {
   type ExitGuardPhase,
 } from './home-projection.js';
 import { attentionOrder, urgentHeadOf, type ParkedRunRow } from './home-attention.js';
-import { keyHint, legend } from './legend.js';
+import { exitRow } from './legend-row.js';
+import { exitKey, keyHint, legend } from './legend.js';
 import { HomeLanding, LandingPalette, type LandingStatus } from './home-landing.js';
 import { LandingMention, landingMentionRows } from './mention-home.js';
 import { MENTION_WINDOW } from './mention-view.js';
@@ -60,9 +62,14 @@ import {
   paletteLines,
   paletteRowBudget,
 } from './palette-window.js';
-import { colorProps, dimProps } from './projection.js';
+import { colorProps } from './projection.js';
 import { sheetRule } from './sheet-frame.js';
-import { homeContentColumns, homePromptRows, layoutHomeNotice } from './home-notice.js';
+import {
+  homeContentColumns,
+  homePromptRows,
+  layoutHomeNotice,
+  type HomeNoticeLayout,
+} from './home-notice.js';
 import { stripReach, stripRows, isFocused, type StripFocus } from './strip-focus.js';
 import { HOSTED_RUN_EXIT_BOUND_MS } from './tui-constants.js';
 import { displayWidth } from './viewport.js';
@@ -152,6 +159,7 @@ export const EXIT_GUARD_RULE_LABEL = 'Leaving the Home';
 export function ExitGuardCard(
   props: Readonly<{
     phase: ExitGuardPhase;
+    suspended?: boolean;
     hostedRun: RunHostSnapshot | undefined;
     color: boolean;
     /** The columns the card's rule is drawn across (the content column it stands in). Default: the 80-column floor's. */
@@ -163,7 +171,16 @@ export function ExitGuardCard(
   // The sheet's heavy rule (ADR-0147 §1): the exit guard takes the prompt block's place and wears the frame the other sheets wear. Its lines
   // are fitted to the rule's width, so no row runs past the rule's end (unit 8 fix wave, S-11).
   const width = Math.max(1, (props.columns ?? 80) - 2);
-  const lines = withGlyphForm(!props.color, () =>
+  const plain = usePlainGlyphs(props.color);
+  if (props.suspended) {
+    // No proof of a visible decision is possible below the floor. Name only the way back.
+    return props.phase === 'stopping' ? (
+      <Text>Stopping the run</Text>
+    ) : (
+      <DecisionLegend color={props.color} row={exitRow([], exitKey.close('Esc', 'stay'), plain)} />
+    );
+  }
+  const lines = withGlyphForm(plain, () =>
     exitGuardContent(
       props.phase,
       props.hostedRun,
@@ -172,10 +189,10 @@ export function ExitGuardCard(
       width,
     ),
   );
-  const rule = withGlyphForm(!props.color, () => sheetRule(EXIT_GUARD_RULE_LABEL, '', width).text);
+  const rule = withGlyphForm(plain, () => sheetRule(EXIT_GUARD_RULE_LABEL, '', width).text);
   return (
     <Box flexDirection="column">
-      <Text {...colorProps(props.color, 'yellow')} wrap="truncate-end">
+      <Text {...colorProps(props.color, ROLE_COLOUR.attention)} wrap="truncate-end">
         {rule}
       </Text>
       {lines.map((line, row) =>
@@ -184,11 +201,11 @@ export function ExitGuardCard(
         ) : (
           <EmphText
             key={line}
-            {...(row === 0 ? colorProps(props.color, 'yellow') : {})}
+            {...(row === 0 ? colorProps(props.color, ROLE_COLOUR.attention) : {})}
             emphasis={row === 0 ? 'bold' : undefined}
             wrap="truncate-end"
           >
-            {clipLine(line, width)}
+            {clipLine(line, width, plain ? '...' : '…')}
           </EmphText>
         ),
       )}
@@ -200,13 +217,17 @@ export function ExitGuardCard(
  * The standing call to action of a Home with no key (ADR-0146 §5): `Enter` opens the provider setup. A key and a command word, so it has no leaving
  * key of its own: the hint bar under it carries that. On both pages it takes the place of the status line.
  */
-const KEYLESS_SETUP_LINE = keyHint([
-  { text: 'No provider key yet' },
-  { keys: 'Enter', verb: 'connect' },
-  { text: '/providers' },
-]);
+const keylessSetupLine = () =>
+  keyHint(
+    [{ text: 'No provider key yet' }, { keys: 'Enter', verb: 'connect' }, { text: '/providers' }],
+    plainFormInForce(),
+  );
 /** The same call to action while something else owns `Enter` (a focused row, a live run, a command being typed): only the command word is promised. */
-const KEYLESS_SETUP_LINE_ENTER_TAKEN = 'No provider key yet · /providers connects one';
+const keylessSetupLineBusy = () =>
+  keyHint(
+    [{ text: 'No provider key yet' }, { text: '/providers connects one' }],
+    plainFormInForce(),
+  );
 
 /**
  * What the status row says (ADR-0146 §2, §5): with no provider key the call to connect (promising `Enter` only where `Enter` does connect),
@@ -214,11 +235,17 @@ const KEYLESS_SETUP_LINE_ENTER_TAKEN = 'No provider key yet · /providers connec
  */
 function landingStatusOf(view: HomeViewProps, enterIsTaken: boolean): LandingStatus {
   if (view.modelSetupRequired === true)
-    return { kind: 'keyless', line: 'Provider configured · Choose a chat model · /models' };
+    return {
+      kind: 'keyless',
+      line: keyHint(
+        [{ text: 'Provider configured' }, { text: 'Choose a chat model' }, { text: '/models' }],
+        plainFormInForce(),
+      ),
+    };
   if (view.keyless === true)
     return {
       kind: 'keyless',
-      line: enterIsTaken ? KEYLESS_SETUP_LINE_ENTER_TAKEN : KEYLESS_SETUP_LINE,
+      line: enterIsTaken ? keylessSetupLineBusy() : keylessSetupLine(),
     };
   return view.status === undefined ? { kind: 'none' } : { kind: 'facts', facts: view.status };
 }
@@ -314,7 +341,7 @@ interface PageInput {
 
 /** What the landing's rows are made of, worked out once from the page, the notice and the palette (`home-layout.ts`'s one accounting). */
 interface LandingGeometry {
-  readonly noticeLayout: ReturnType<typeof layoutHomeNotice>;
+  readonly noticeLayout: HomeNoticeLayout | undefined;
   readonly editorRows: number;
   readonly topGap: number;
   /** The rows above the prompt row, the top gap included: where the palette's block begins. */
@@ -538,7 +565,7 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
     editor,
     cols,
     rows,
-    color,
+    color: color && !plainFormInForce(),
   });
   // The notice leaves an open palette what its block needs beyond the docked prompt's.
   const docked = workBottomBlock({
@@ -549,7 +576,7 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
     editor,
     cols,
     rows,
-    color,
+    color: color && !plainFormInForce(),
   });
   const noticeLayout = layoutHomeNotice({
     notice: exitGuard === undefined ? view.notice : undefined,
@@ -591,7 +618,7 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
     budget,
     columns: homeContentColumns(cols),
     nowMs: view.nowMs,
-    color,
+    color: color && !plainFormInForce(),
   });
   return (
     <HomeWorkPage
@@ -627,7 +654,7 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
  * body runs inside {@link withGlyphForm}, so every table glyph a row carries is the form that is drawn and every row is measured on it.
  */
 export function HomeView(props: Readonly<HomeViewProps>): ReactElement {
-  return withGlyphForm(!props.color, () => HomeViewBody(props));
+  return withGlyphForm(usePlainGlyphs(props.color), () => HomeViewBody(props));
 }
 
 function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
@@ -645,17 +672,18 @@ function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
   if (!homeFitsTerminal(cols, rows)) {
     return (
       <Box flexDirection="column">
-        <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+        <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
           {tooSmallMessage(cols, rows)}
         </Text>
         {exitGuard === undefined ? (
-          <Text {...dimProps(color)} wrap="truncate-end">
+          <Text>
             {props.editor.text || props.hasAttachments || props.recovery
               ? 'Work kept. Resize to review before leaving.'
               : legend([], interruptArmed ? EXIT_AGAIN : EXIT_TWICE)}
           </Text>
         ) : (
           <ExitGuardCard
+            suspended
             phase={exitGuard}
             hostedRun={props.hostedRun}
             color={color}

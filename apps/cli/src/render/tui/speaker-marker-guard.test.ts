@@ -547,13 +547,18 @@ describe('tool rows: the host’s `▸` is the margin’s, and the words that ar
     const line = withGlyphForm(true, () =>
       formatToolCall({ id: 'c', toolId: 'read▸file', resolved: false }),
     );
-    expect(line).toBe('-> read file …');
+    expect(line).toBe('-> read file ... running');
     const [row] = wrapTranscript(
       [{ role: 'tools', text: '', calls: [{ id: 'c', toolId: 'read▸file', resolved: false }] }],
       80,
       false,
     );
-    expect(row).toEqual({ text: 'read file …', style: 'notice', margin: 'toolCall' });
+    expect(row).toEqual({
+      text: 'read file ... running',
+      style: 'notice',
+      margin: 'toolCall',
+      toolOrigin: [{ id: 'c', toolId: 'read▸file', resolved: false }],
+    });
   });
 });
 

@@ -522,7 +522,7 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     if (content.kind !== 'list') return;
     const row = content.rows.find((candidate) => candidate.id === 'inline:run-1');
     expect(row?.label).toBe('inline-review');
-    expect(row?.detail).toBe('2/2 nodes · $0.1000 known');
+    expect(row?.detail).toBe('2/2 nodes · Est. $0.1000 known');
     expect(row?.tag).toBe('total unverified');
     expect(row?.tail?.words).toBe('completed');
   });
@@ -751,7 +751,9 @@ describe('a refused open is the host’s answer, passed on as it is, and starts 
     expect(result).toEqual({ opened: false, reason: 'turn-running' });
     expect(r.host.getSnapshot().open).toBe(false);
     // The host said so, once.
-    expect(r.notifications.getSnapshot().current?.text).toContain('/' + kind);
+    expect(r.notifications.getSnapshot().current?.text).toContain(
+      kind === 'cost' ? 'Usage & cost' : '/' + kind,
+    );
     expect(r.notifications.getSnapshot().queued).toBe(0);
     // No work was entered or read for a popup that did not open, and nothing failed for it.
     await settleWork();

@@ -16,6 +16,7 @@ import {
   type ProviderResolver,
 } from '../engine/providers.js';
 import type { InvocationWorkOwner } from '../process/invocation-work-owner.js';
+import { tokenComponents } from '../render/receipt-text.js';
 import { containsCredentialText } from './definition-text-safety.js';
 
 export interface DiagnosticHost {
@@ -36,7 +37,19 @@ const PROTOCOL = {
 export function diagnosticUsage(usage: UsageEvidence | null): string {
   if (usage === null || usage.kind === 'missing') return 'usage unconfirmed';
   const counts = usage.kind === 'complete' ? usage.usage : usage.known;
-  return `${counts.inputTokens ?? '?'} in · ${counts.outputTokens ?? '?'} out${usage.kind === 'partial' ? ' · partial' : ''}`;
+  const text = tokenComponents(counts);
+  const media =
+    counts.mediaUnits?.map(
+      (item) =>
+        item.units.toLocaleString('en-US') +
+        ' ' +
+        item.unit +
+        ' ' +
+        item.modality +
+        ' ' +
+        item.direction,
+    ) ?? [];
+  return [text, ...media, usage.kind === 'partial' ? 'partial' : ''].filter(Boolean).join(' · ');
 }
 
 /** Stored scaled integers represent exact units. Avoid floating-point conversion for small charges. */
@@ -57,7 +70,7 @@ export function diagnosticSummary(row: DiagnosticRow): string {
       ? 'charge unknown'
       : bill.realized === null
         ? 'unsettled'
-        : charge(bill.realized, bill.scale, bill.unit);
+        : 'Est. ' + charge(bill.realized, bill.scale, bill.unit);
   return `${state} · ${diagnosticUsage(row.usage)} · ${cost}`;
 }
 

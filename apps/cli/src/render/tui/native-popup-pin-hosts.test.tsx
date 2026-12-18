@@ -305,10 +305,10 @@ describe('the notice drawn in place of a popup below the floor names the keys th
       const flow = flowOn(m, ['One', 'Done']);
       flow.begin();
       const done = flow.done({ message: 'Created', lines: ['one line'] });
-      await m.until(() => m.frame().join('\n').includes('Terminal too small'));
+      await m.until(() => m.frame().join('\n').includes('Enlarge to 80x24'));
       await m.settle();
       const text = m.frame().join('\n');
-      expect(text).toContain('Terminal too small for this popup');
+      expect(text).toContain('Enlarge to 80x24');
       expect(text).toContain('Esc close');
       expect(text).not.toContain('Enter / Esc close');
       expect(text).not.toContain('Enter');
@@ -333,7 +333,7 @@ describe('the notice drawn in place of a popup below the floor names the keys th
         allow: 'Create them',
         deny: 'Create nothing',
       });
-      await m.until(() => m.frame().join('\n').includes('Terminal too small'));
+      await m.until(() => m.frame().join('\n').includes('Enlarge to 80x24'));
       await m.settle();
       const text = m.frame().join('\n');
       expect(text).toContain('Esc denies');

@@ -35,24 +35,37 @@ describe('tool-call presentation', () => {
     ];
     const grid = chatGrid(100);
     const grouped = groupToolCalls(transcript, NO_EXPANDED_GROUPS);
-    expect(grouped[1]).toBe(notice);
+    expect(grouped[3]).toBe(notice);
     const rows = transcriptRows(grouped, grid);
-    expect(rows[0]?.text).toContain('25 tool calls');
-    expect(rows[0]?.text).toContain('1 failed');
-    expect(rows.filter((row) => row.action?.kind === 'tool-group')).toHaveLength(1);
-    expect(rows.filter((row) => row.text.includes('read_file'))).toHaveLength(1);
+    expect(rows[0]?.text).toContain('6 tool calls');
+    expect(rows[1]?.text).toContain('failed');
+    expect(rows[2]?.text).toContain('18 tool calls');
+    expect(rows.filter((row) => row.action?.kind === 'tool-group')).toHaveLength(2);
+    expect(rows.filter((row) => row.text.includes('read_file'))).toHaveLength(2);
     expect(transcriptDocument(transcript).match(/read_file/gu)).toHaveLength(26);
     const id = rows[0]?.action?.id;
     if (id === undefined) throw new Error('Disclosure row not present');
-    const expanded = groupToolCalls(transcript, new Set([id]));
+    const second = rows[2]?.action?.id;
+    if (!second || second === id) throw new Error('Missing second disclosure');
+    const expanded = groupToolCalls(transcript, new Set([id, second]));
     expect(
       transcriptRows(expanded, grid).filter((row) => row.text.includes('read_file')),
     ).toHaveLength(26);
   });
 
+  it('keeps equal-sized group labels tied to distinct calls on the same frame', () => {
+    const history = [tool(1), tool(2), tool(3, false), tool(4), tool(5)];
+    const projected = groupToolCalls(history, NO_EXPANDED_GROUPS);
+    const rows = transcriptRows(projected, chatGrid(80));
+    expect(rows[0]?.text).toBe(rows[2]?.text);
+    expect(rows[0]?.action?.id).not.toBe(rows[2]?.action?.id);
+    expect(rows[2]?.toolOrigin?.[0]?.id).toBe('call-4');
+    expect(rows[1]?.text).toContain('failed');
+  });
+
   it('keeps the whole wrapped disclosure clickable', () => {
     const rows = transcriptRows(
-      groupToolCalls([tool(0), tool(1, false)], NO_EXPANDED_GROUPS),
+      groupToolCalls([tool(0), tool(1)], NO_EXPANDED_GROUPS),
       chatGrid(26),
     );
     expect(rows.length).toBeGreaterThan(1);
@@ -69,6 +82,15 @@ describe('tool-call presentation', () => {
     expect(selectionStillPinned(pinned, [...pinned, line('appended')], 0, 2)).toBe(true);
     expect(selectionStillPinned([], [line('new')], 0, 0)).toBe(true);
     expect(selectionStillPinned(pinned, [line('start')], 0, 2)).toBe(false);
+  });
+
+  it('rejects two identical-looking groups after the underlying calls changed', () => {
+    const group = () =>
+      transcriptRows(groupToolCalls([tool(1), tool(2)], NO_EXPANDED_GROUPS), chatGrid(80));
+    const before = group(),
+      after = group();
+    expect(before[0]?.text).toBe(after[0]?.text);
+    expect(selectionStillPinned(before, after, 0, 0)).toBe(false);
   });
 
   it('refuses a drag anchor replaced by a newly collapsed tool group', () => {
@@ -107,6 +129,50 @@ describe('interactive tool groups in both chat hosts', () => {
     chat = undefined;
   });
 
+  it.each([
+    ['hosted', 'alt'],
+    ['standalone', 'alt'],
+    ['hosted', 'inline'],
+    ['standalone', 'inline'],
+  ] as const)(
+    '%s %s exposes the selected group in Details and returns to it from a member',
+    async (host, renderer) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount({ ...variant, renderer, size: { cols: 80, rows: 24 } });
+      chat = m;
+      for (const [callId, toolId] of [
+        ['one', 'read_file'],
+        ['two', 'list_directory'],
+      ] as const) {
+        m.store.applyToolLiveEvent({ phase: 'started', callId, toolId });
+        m.store.applyToolLiveEvent({
+          phase: 'completed',
+          callId,
+          toolId,
+          outcome: 'success',
+          summary: 'Checked',
+        });
+      }
+      await m.settle();
+      m.store.openDetails();
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Expand'));
+      m.key('t');
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Collapse'));
+      m.key('\x1b[B');
+      await vi.waitFor(() => expect(m.store.getSnapshot().review?.callId).toBe('two'));
+      await m.settle();
+      m.key('\r');
+      await vi.waitFor(() => expect(m.text()).toContain('Result summary'));
+      m.key('\x1b');
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Collapse'));
+      expect(m.store.getSnapshot().review?.callId).toBe('two');
+      expect(m.store.getSnapshot().review?.selected).toBe(1);
+      m.key('\x1b');
+      await vi.waitFor(() => expect(m.store.getSnapshot().review).toBeUndefined());
+      if (renderer === 'alt') await vi.waitFor(() => expect(m.text()).toContain('list_directory'));
+      expect(m.store.getSnapshot().expandedGroups?.size).toBe(1);
+    },
+  );
   it.each(['hosted', 'standalone'] as const)(
     '%s: expand, inspect a specific call, then collapse',
     async (host) => {
@@ -169,7 +235,7 @@ describe('interactive tool groups in both chat hosts', () => {
       await vi.waitFor(() => expect(chat?.store.getSnapshot().review).toBeUndefined());
       await chat.settle();
       await click('2 tool calls');
-      await chat.until(() => chat?.text().includes('click to expand') === true);
+      await chat.until(() => chat?.text().includes('collapsed') === true);
       expect(chat.text()).not.toContain('list_directory');
     },
   );
@@ -266,7 +332,7 @@ describe('interactive tool groups in both chat hosts', () => {
     },
   );
   it.each(['hosted', 'standalone'] as const)(
-    '%s: a complete supported tool identity can grow past the preferred popup width',
+    '%s: a complete tool identity wraps at the 132-column ceiling',
     async (host) => {
       const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
       chat = await mount({ ...variant, size: { cols: 150, rows: 30 } });
@@ -281,8 +347,13 @@ describe('interactive tool groups in both chat hosts', () => {
       });
       chat.store.openDetails('wide');
       await vi.waitFor(() => expect(chat?.text()).toContain('Tool details'));
-      expect(chat.text()).toContain(toolId);
-      expect(chat.text()).toContain('outcome success');
+      const lines = chat.text().split('\n');
+      const first = lines.findIndex((line) => line.trimStart().startsWith('tool tool_'));
+      expect(first).toBeGreaterThanOrEqual(0);
+      const head = lines[first]?.trim() ?? '';
+      expect(head.length).toBe(132);
+      expect(head + lines[first + 1]?.trim()).toBe('tool ' + toolId);
+      expect(lines[first + 2]?.trim()).toBe('outcome success');
       expect(chat.text()).not.toContain('cannot be shown');
     },
   );

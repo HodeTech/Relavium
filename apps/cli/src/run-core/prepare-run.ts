@@ -274,6 +274,8 @@ export interface PreparedRun {
   /** The global content-addressed store root, present exactly when durable history is. */
   readonly mediaCasRoot: string | undefined;
   readonly mediaGcGraceMs: ResolvedConfig['mediaGcGraceMs'];
+  /** Only the operator's paint preferences cross into the shell renderer. */
+  readonly displayPreferences: Pick<ResolvedConfig, 'terminalPalette' | 'reduceMotion'>;
   /**
    * Start the prepared workflow on the prepared engine and adopt its handle: the one place the start options are written. A
    * preparation starts ONE run: a second call throws an `internal` error ({@link PREPARED_RUN_REUSED}) and starts nothing,
@@ -784,6 +786,10 @@ export async function prepareRun(
     history: opened,
     mediaCasRoot,
     mediaGcGraceMs: config.mediaGcGraceMs,
+    displayPreferences: {
+      terminalPalette: config.terminalPalette,
+      reduceMotion: config.reduceMotion,
+    },
     start: () => {
       // One preparation, one run (the `RunResources` rule: a reuse is a host bug, named by fixed text). The flag is set before anything
       // else can throw, so a start that failed (a stop, a plan refusal) cannot be retried into a second leg off the same engine,

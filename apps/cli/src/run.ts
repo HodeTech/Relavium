@@ -14,6 +14,7 @@ import {
   type GlobalOptions,
 } from './process/options.js';
 import { renderUserFacing } from './process/render-user-facing.js';
+import { admitScreen } from './process/terminal-display.js';
 import { buildProgram } from './program.js';
 
 /** Injectable Home boundary; the production implementation is imported only after admission. */
@@ -75,7 +76,9 @@ export async function run(
     });
     // Both routes into the interactive Home admit the invocation's directories, seed the offline catalog and enter the lazy runtime the same way.
     const enterHome = async (extra: Pick<HomeDeps, 'openPermissions'> = {}): Promise<ExitCode> => {
-      const admitted = await admitGlobal(global, assertPreparing);
+      const screen = admitScreen(io, global);
+      if (screen === undefined) return EXIT_CODES.invalidInvocation;
+      const admitted = await admitGlobal(screen, assertPreparing);
       await invocation.seedFileCatalogOnce();
       assertPreparing();
       return await openHome({ io, global: admitted, invocation, ...extra });

@@ -29,6 +29,7 @@ import {
   exitKey,
   inertLegendText,
   keyHint,
+  legendSeparator,
   waitMark,
   type LegendExit,
   type LegendItem,
@@ -37,7 +38,7 @@ import {
 import { nativeLeave, type NativePromptSnapshot } from '../render/tui/native-prompt-channel.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { fieldLine } from '../render/tui/field-line.js';
-import { glyph } from '../render/tui/glyphs.js';
+import { glyph, plainFormInForce } from '../render/tui/glyphs.js';
 import { clipLine, titleRule, type SheetLine } from '../render/tui/sheet-frame.js';
 import { displayWidth, fitColumns } from '../render/tui/viewport.js';
 import { fittedLegendItems, popupNoticeLegend, popupText, wrapRows } from './frame-model.js';
@@ -88,23 +89,28 @@ export function withLiveBullets(row: string, live: NativePromptSnapshot): string
 const CHORD_ALLOW_KEY = 'Ctrl+Y';
 
 /** What the picker says while its page loads (static, as every popup's loading state). */
-export const NATIVE_PICKER_LOADING = 'Loading sessions…';
+export function pickerLoadingText(snapshot: NativePromptSnapshot, plain: boolean): string {
+  return (
+    (snapshot.picker?.purpose === 'choose' ? 'Loading options' : 'Loading sessions') +
+    (plain ? '...' : '…')
+  );
+}
 /** What the picker says when its page has no row for what is typed, or in any directory. */
 export const NATIVE_PICKER_EMPTY = 'No matching sessions';
 /**
  * What the picker says when THIS directory has no session and nothing is typed: there is nothing to match, so it says where the others are
  * (`Tab` flips to all directories; MVP-11 unit 6 round 2, OB-7: `No matching sessions` read as a filter that matched nothing).
  */
-export const NATIVE_PICKER_NONE_HERE = keyHint([
+const NONE_HERE: readonly LegendItem[] = [
   { text: 'No sessions in this directory' },
   { keys: 'Tab', verb: 'shows all' },
-]);
+];
 
-/** What the picker's page says when it has no row: {@link NATIVE_PICKER_NONE_HERE} in this directory with nothing typed, else {@link NATIVE_PICKER_EMPTY}. */
-export function pickerEmptyText(snapshot: NativePromptSnapshot): string {
+/** What the picker's page says when it has no row: {@link NONE_HERE} in this directory with nothing typed, else {@link NATIVE_PICKER_EMPTY}. */
+export function pickerEmptyText(snapshot: NativePromptSnapshot, plain = false): string {
   if (snapshot.picker?.purpose === 'choose') return 'No matches';
   const here = snapshot.picker?.allDirectories !== true && snapshot.display === '';
-  return here ? NATIVE_PICKER_NONE_HERE : NATIVE_PICKER_EMPTY;
+  return here ? keyHint(NONE_HERE, plain) : NATIVE_PICKER_EMPTY;
 }
 
 /** Whether `Enter` resumes a session now: there is a row, and the page is not being read (the picker ignores `Enter` while it loads). */
@@ -372,8 +378,9 @@ function fieldRow(prefix: string, typed: string, width: number): string {
   const text = sanitizeInline(typed);
   const all = `${prefix}${text}`;
   if (displayWidth(all) <= width) return all;
-  const room = Math.max(0, width - displayWidth(prefix) - 1);
-  return clipLine(`${prefix}…${fitColumns(text, room, 'end')}`, width);
+  const cut = plainFormInForce() ? '...' : '…';
+  const room = Math.max(0, width - displayWidth(prefix) - cut.length);
+  return clipLine(`${prefix}${cut}${fitColumns(text, room, 'end')}`, width);
 }
 
 /** A text or a masked field: its rows above, the field (the channel's display: bullets for a secret, never the secret), its error. */
@@ -426,12 +433,13 @@ function pickerStateRows(snapshot: NativePromptSnapshot, width: number): SheetLi
     return [
       {
         kind: 'message',
-        text: snapshot.picker.purpose === 'choose' ? 'Loading options…' : NATIVE_PICKER_LOADING,
+        text: pickerLoadingText(snapshot, plainFormInForce()),
       },
     ];
   }
   if (snapshot.error !== '') return errorRows(snapshot, width);
-  if (snapshot.options.length === 0) return [{ kind: 'text', text: pickerEmptyText(snapshot) }];
+  if (snapshot.options.length === 0)
+    return [{ kind: 'text', text: pickerEmptyText(snapshot, plainFormInForce()) }];
   return [];
 }
 
@@ -445,7 +453,13 @@ function pickerLayout(
   const scope = snapshot.picker?.allDirectories === true ? 'All directories' : 'This directory';
   const head: SheetLine[] = [
     ...wrapped('message', popupText(snapshot.message), width),
-    { kind: 'text', text: snapshot.picker?.purpose === 'choose' ? page : `${scope} · ${page}` },
+    {
+      kind: 'text',
+      text:
+        snapshot.picker?.purpose === 'choose'
+          ? page
+          : `${scope}${legendSeparator(plainFormInForce())}${page}`,
+    },
     { kind: 'row', text: pickerFilterRow(snapshot, width) },
     ...pickerStateRows(snapshot, width),
   ];

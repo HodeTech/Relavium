@@ -144,7 +144,7 @@ describe('driveInk, inline: the header and the provider', () => {
       'in bold: the pair is written by the one emphasis rule',
     ).toContain('\u001b[1m');
     expect(first, 'the provider of the bound agent starts the status line').toContain(
-      'anthropic · ask mode',
+      'anthropic | ask mode',
     );
 
     const written = output.frames.join('').split(WORDMARK).length - 1;
@@ -155,6 +155,6 @@ describe('driveInk, inline: the header and the provider', () => {
     expect(second, 'a /clear or a reseat mounts the next chat over the same io').not.toContain(
       WORDMARK,
     );
-    expect(second).toContain('anthropic · ask mode');
+    expect(second).toContain('anthropic | ask mode');
   }, 60_000);
 });

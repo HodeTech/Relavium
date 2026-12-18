@@ -48,8 +48,24 @@ export function deferred() {
   return { promise, release: () => release() };
 }
 
-export async function expectRestartFrame(stdout: OwnedTtyOutput): Promise<void> {
-  // A fresh chat can still have its initial context announcement ahead of this one.
+export async function expectRestartFrame({
+  stdout,
+  input,
+  props,
+}: {
+  stdout: OwnedTtyOutput;
+  input: OwnedTtyInput;
+  props: RootAppProps;
+}): Promise<void> {
+  // Inline notices wait for input. Drive Ink, since directly calling the
+  // controller would skip the acknowledgement of the displayed frame.
+  const shown = props.notifications?.getSnapshot().current;
+  if (!props.alternateScreen && shown && !shown.text.includes('Added HTTP domains')) {
+    await vi.waitFor(() =>
+      expect(stdout.frames.some((frame) => plain(frame).includes(shown.text))).toBe(true),
+    );
+    input.push('\x1b[D');
+  }
   await vi.waitFor(
     () =>
       expect(stdout.frames.some((line) => plain(line).includes('Added HTTP domains'))).toBe(true),
@@ -236,7 +252,7 @@ export async function fixture(
       nativeStdout: stdout,
       nativeStderr: stderr,
       stdin: input,
-      env: {},
+      env: { TERM: 'xterm' },
       stdoutIsTty: true,
       stdinIsTty: true,
       writeOut: (text) => {
@@ -444,6 +460,7 @@ export async function fixture(
     client,
     store,
     props: mounted,
+    input,
     stdout,
     fresh,
     restored,

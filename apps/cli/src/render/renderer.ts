@@ -1,3 +1,4 @@
+import { RUN_WORD } from './run-words.js';
 import {
   collectDurableMediaHandles,
   type BudgetAllowanceState,
@@ -131,6 +132,8 @@ export function createPlainRenderer(io: CliIo): RunRenderer {
       }
       if (event.type === 'human_gate:paused' && shownBudgetGates.has(budgetGateIdentity(event)))
         return;
+      // ADR-0122 §2 and ADR-0139 §1 pin plain stdout, including resumed runs.
+      // The interactive final summary presents usage separately from this stream.
       const line = describe(event);
       if (line !== undefined) {
         // `describe()` sanitizes each untrusted FIELD as it interpolates it (the `final-summary.ts` pattern), so
@@ -175,15 +178,16 @@ function describe(event: RunEvent): string | undefined {
       return `  paused at gate ${sanitizeInline(event.gateId)} (${sanitizeInline(event.gateType)})`;
     case 'run:completed':
       // The outputs follow as indented rows this file lays out (MVP-A1); every value is sanitized there.
-      return ['done: run completed', ...formatRunOutputs(event.outputs, '  ', event.runId)].join(
-        '\n',
-      );
+      return [
+        'done: run ' + RUN_WORD.completed,
+        ...formatRunOutputs(event.outputs, '  ', event.runId),
+      ].join('\n');
     case 'run:failed':
-      return `done: run failed (${sanitizeInline(event.error.code)})`;
+      return `done: run ${RUN_WORD.failed} (${sanitizeInline(event.error.code)})`;
     case 'run:cancelled':
-      return `done: run cancelled`;
+      return `done: run ${RUN_WORD.cancelled}`;
     case 'run:dispatch_blocked':
-      return 'paused: model admission needs review; work retained';
+      return RUN_WORD.paused + ': model admission needs review; work retained';
     default:
       return undefined; // tokens / cost / per-node detail — quiet in the minimal renderer
   }

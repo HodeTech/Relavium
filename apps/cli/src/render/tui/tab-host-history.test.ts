@@ -948,7 +948,7 @@ describe('the 80×24 budget', () => {
     expect(lines.length).toBeLessThanOrEqual(TAB_HOST_ROWS);
     expect(lines.at(-1)?.kind).toBe('legend');
     const small = tabHostLines(r.state, { columns: 79, terminalRows: 23 }).map((l) => l.text);
-    expect(small.join('\n')).toContain('Enlarge the terminal');
+    expect(small.join('\n')).toContain('Enlarge to 80x24');
   });
 });
 

@@ -43,6 +43,8 @@ export type TranscriptAction =
 export interface DisplayLine {
   /** Host-owned view affordance, never inferred from model text. */
   readonly action?: TranscriptAction;
+  /** Reference to the already rendered calls, for selection invalidation only. */
+  readonly toolOrigin?: readonly import('./session-view-model.js').ToolCallView[];
   readonly text: string;
   readonly style: LineStyle;
   readonly spans?: readonly MarkdownSpan[];

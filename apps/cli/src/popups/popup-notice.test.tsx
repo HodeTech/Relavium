@@ -54,7 +54,7 @@ describe('a notification is read in the open popup’s own legend row (H6)', () 
         const frame = m.frame();
         const box = popupBoxOf(m.popupFrame(), variant, NOTICE);
         const legendRow = box.rows[box.height - 2] ?? '';
-        expect(legendRow.trim()).toBe(`${NOTICE} · Esc close`);
+        expect(legendRow.trim()).toBe(`${NOTICE} ${color ? '·' : '|'} Esc close`);
         if (box.placement === 'overlay') {
           // The legend row of the popup, cell for cell, in the popup's own box.
           const drawn = frame[box.top + box.height - 2] ?? '';
@@ -108,15 +108,14 @@ describe('the notice in place of a popup leaves no cell of the body at the end o
       try {
         await m.settle();
         m.popups.openForUser(testReportPopup('chat'));
-        await m.until(() => m.text().includes('Terminal too small for this popup'));
+        await m.until(() => m.text().includes('Enlarge to 80x24'));
         await m.settle();
         const frame = m.frame();
-        const reason = frame.findIndex((row) => row.includes('Terminal too small for this popup'));
+        const reason = frame.findIndex((row) => row.includes('Enlarge to 80x24'));
         expect(reason).toBeGreaterThanOrEqual(0);
         for (const at of [reason, reason + 1]) {
           const row = frame[at] ?? '';
-          const text =
-            at === reason ? 'Terminal too small for this popup — enlarge it to 80×24' : 'Esc close';
+          const text = at === reason ? 'Enlarge to 80x24' : 'Esc close';
           const end = row.indexOf(text) + text.length;
           expect(row.indexOf(text), JSON.stringify(row)).toBeGreaterThanOrEqual(0);
           expect(row.slice(end).trim(), JSON.stringify(row)).toBe('');

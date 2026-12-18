@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 import { runCell, withSurface } from './cells.js';
 import { checkLegendRow, type Observation, type PopupBox } from './properties.js';
-import { observe } from './run-cell.js';
+import { expectedLabels, observe } from './run-cell.js';
 import type { SurfaceBase } from './registry.js';
 import { chatGrid } from '../chat-grid.js';
 import { CHAT_SURFACES } from './surfaces-chat.js';
@@ -165,8 +165,8 @@ describe('through the cells of the chat the maintainers saw red: /help and /agen
     if (found === undefined) throw new Error(`no surface ${id}`);
     return found;
   };
-  const legendRows = (entry: SurfaceBase): string[] => {
-    const named = entry.legendRow;
+  const legendRows = (entry: SurfaceBase, variant: Variant): string[] => {
+    const named = expectedLabels(entry.legendRow, !variant.color);
     return named === undefined ? [] : typeof named === 'string' ? [named] : [...named];
   };
 
@@ -192,7 +192,7 @@ describe('through the cells of the chat the maintainers saw red: /help and /agen
       expect(violations).toEqual([]);
       expect(box?.placement).toBe('overlay');
       if (box === undefined) throw new Error('no box');
-      const named = legendRows(entry);
+      const named = legendRows(entry, variant);
       const inBox = (line: string): string =>
         Array.from(line)
           .slice(box.left, box.left + box.width)
@@ -247,7 +247,7 @@ describe('through the cells of the chat the maintainers saw red: /help and /agen
       expect(box.width, 'the box is narrower than the content column').toBeLessThan(
         chatGrid(variant.size.cols).content,
       );
-      const named = legendRows(entry);
+      const named = legendRows(entry, variant);
       const inBox = (line: string): string =>
         Array.from(line)
           .slice(box.left, box.left + box.width)
@@ -292,7 +292,7 @@ describe('through the cells of the chat the maintainers saw red: /help and /agen
   it('a legend with another row squeezed into it, inside the box, still fails the cell', async () => {
     expect(
       await tamperedProblems('chat.report-help', (chunk) =>
-        chunk.replace('\u001b[22m scroll · ', '\u001b[22m scroll · /details tail · '),
+        chunk.replace('\u001b[22m scroll | ', '\u001b[22m scroll | /details tail | '),
       ),
     ).toContain('legend-row');
   });
@@ -300,7 +300,7 @@ describe('through the cells of the chat the maintainers saw red: /help and /agen
   it('a legend that the prompt’s words are drawn over, inside the box, still fails the cell', async () => {
     expect(
       await tamperedProblems('chat.report-help', (chunk) =>
-        chunk.replace('\u001b[1m↑/↓\u001b[22m scroll', '> repl scroll'),
+        chunk.replace('\u001b[1mUp/Down\u001b[22m scroll', '> repl scroll'),
       ),
     ).toContain('legend-row');
   });

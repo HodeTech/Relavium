@@ -179,9 +179,9 @@ export const settingsPopupBox = (variant: Variant, live?: PopupFrame, locked = f
 export const OPERATOR_SETTINGS_SURFACE = {
   title: 'The /settings popup shows the turn limits',
   exitKey: 'Esc',
-  landmark: 'Session turns',
-  selectedRow: 'Session turns',
-  belowFloor: /too small for this popup/iu,
+  landmark: 'Chat turns',
+  selectedRow: 'Chat turns',
+  belowFloor: /Enlarge to 80[x×]24/iu,
   popup: settingsPopupBox,
 } as const;
 

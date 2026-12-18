@@ -1,3 +1,4 @@
+import { RunReceiptText } from '../render/receipt-text.js';
 import type { RunHistoryReader, StepRecord } from '@relavium/db';
 import { UsageCoverageFold, type RunEvent, type UsageCoverage } from '@relavium/shared';
 
@@ -71,16 +72,30 @@ export function readRunUsageCoverage(
   readonly usageCoverage: UsageCoverage;
   readonly unpricedCalls: number;
   readonly nodes: ReadonlyMap<string, UsageCoverage>;
+  readonly summary?: string;
 } {
   const facts = createUsageAccumulator();
-  const run = reader.visitRunEventsForReplay(runId, (event) => facts.apply(event), {
-    streamingIncluded: false,
-    ...(visitSteps === undefined ? {} : { visitSteps }),
-  });
+  const receipts = new RunReceiptText();
+  const run = reader.visitRunEventsForReplay(
+    runId,
+    (event) => {
+      facts.apply(event);
+      receipts.apply(event);
+    },
+    {
+      streamingIncluded: false,
+      ...(visitSteps === undefined ? {} : { visitSteps }),
+    },
+  );
   return {
     totalCostMicrocents: run?.totalCostMicrocents ?? 0,
     usageCoverage: run === undefined ? UNVERIFIED_USAGE : facts.coverage(),
     unpricedCalls: facts.unpricedCalls(),
     nodes: facts.nodes(),
+    summary: receipts.summary(
+      run === undefined ? UNVERIFIED_USAGE : facts.coverage(),
+      run?.totalCostMicrocents,
+      facts.unpricedCalls(),
+    ),
   };
 }

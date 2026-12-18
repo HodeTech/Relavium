@@ -123,7 +123,7 @@ describe('Home native prompt custody', () => {
       resize();
       await settleFrames();
       expect(controller.getSnapshot().session?.store).toBe(store);
-      expect(h.lastFrame()).toContain('Terminal too small');
+      expect(h.lastFrame()).toContain('Enlarge to 80x24');
       channel.flow.cancel();
       expect(await answer).toBe(NATIVE_PROMPT_CANCEL);
       await channel.flow.end();

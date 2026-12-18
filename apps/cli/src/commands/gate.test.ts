@@ -382,6 +382,38 @@ describe('gateCommand', () => {
     },
   );
 
+  it('resumes with the configured inline display on a colour-capable ASCII terminal', async () => {
+    const { runId } = await setupPausedRun();
+    const { io } = captureIo({ TERM: 'xterm', LC_ALL: 'C', COLORTERM: 'truecolor' });
+    const configPath = join(home, 'explicit.toml');
+    writeFileSync(
+      configPath,
+      '[preferences]\nterminal_palette_v1 = "pastel-dark"\nreduce_motion = true\n',
+    );
+    const seen: GlobalOptions[] = [];
+    const code = await gateCommand(
+      { runId, approve: true },
+      {
+        ...deps({ ...io, stdoutIsTty: true, stdinIsTty: true }),
+        global: { ...globalOptions(), configPath, color: true },
+        selectRenderer: (_, global) => {
+          seen.push(global);
+          return { onEvent: () => {} };
+        },
+        selectGatePrompter: () => undefined,
+      },
+    );
+    expect(code).toBe(EXIT_CODES.success);
+    expect(seen[0]?.display?.snapshot()).toEqual({
+      mode: 'inline',
+      mouse: false,
+      copyOnSelect: false,
+      plainGlyphs: true,
+      palette: 'pastel-dark',
+      reduceMotion: true,
+    });
+  });
+
   it('forwards the resuming invocation before the actual engine build resolves', async () => {
     const { runId } = await setupPausedRun();
     const invocation = createCliInvocation();

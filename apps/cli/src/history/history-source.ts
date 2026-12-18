@@ -317,11 +317,13 @@ export function createHistorySource(
           ? { kind: 'unreadable' }
           : {
               kind: 'text',
-              text: formatCostShort(
-                read.value.totalCostMicrocents,
-                read.value.usageCoverage,
-                read.value.unpricedCalls,
-              ),
+              text:
+                read.value.summary ??
+                formatCostShort(
+                  read.value.totalCostMicrocents,
+                  read.value.usageCoverage,
+                  read.value.unpricedCalls,
+                ),
             };
       costs.set(row.id, cost);
       if (costs.size > HISTORY_COST_CACHE_MAX) {

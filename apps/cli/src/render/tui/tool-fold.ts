@@ -1,0 +1,167 @@
+import { parseSessionToolCallId } from '@relavium/shared';
+import type { TranscriptEntry, ToolCallView } from './session-view-model.js';
+import type { ToolDisplay } from './tool-display.js';
+
+export const NO_EXPANDED_GROUPS: ReadonlySet<string> = new Set();
+
+type ToolEntry = Extract<TranscriptEntry, { role: 'tools' }>;
+const projectionCache = new WeakMap<
+  readonly TranscriptEntry[],
+  {
+    displays: ReadonlyMap<string, ToolDisplay> | undefined;
+    expanded: ReadonlySet<string>;
+    entries: readonly TranscriptEntry[];
+  }
+>();
+
+export function toolOutcome(call: ToolCallView, display?: ToolDisplay): ToolDisplay['outcome'] {
+  if (display) return display.outcome;
+  if (call.outcome) return call.outcome;
+  if (!call.resolved) return 'running';
+  if (call.success === true) return 'success';
+  if (call.success === false) return 'failure';
+  return 'unknown';
+}
+
+function foldable(call: ToolCallView, display?: ToolDisplay): boolean {
+  return (
+    call.resolved &&
+    toolOutcome(call, display) === 'success' &&
+    !display?.reviewed &&
+    !display?.undoUncovered &&
+    !call.reviewed &&
+    !call.undoUncovered &&
+    !call.networkNotSent &&
+    !call.webLimit &&
+    !call.pageExcerpt &&
+    !call.guidedSearch &&
+    !call.keyedSearch &&
+    (call.toolId !== 'run_workflow' || call.workflowStatus === 'completed')
+  );
+}
+
+/** Partition live and restored calls by the turn key embedded in the
+ * dispatch identity. The store owns one session. An intervening message,
+ * omission or exception also closes the current run. Keep the first
+ * occurrence stable when later calls arrive or a group is expanded. */
+export function groupToolCalls(
+  transcript: readonly TranscriptEntry[],
+  expanded: ReadonlySet<string>,
+  displays?: ReadonlyMap<string, ToolDisplay>,
+): readonly TranscriptEntry[] {
+  const cached = projectionCache.get(transcript);
+  if (cached?.expanded === expanded && cached.displays === displays) return cached.entries;
+  const output: TranscriptEntry[] = [];
+  let pending: ToolCallView[] = [];
+  let first: ToolEntry | undefined;
+  let lastTurn: number | undefined;
+  const repeats = new Map<string, number>();
+  const flush = () => {
+    const head = pending[0];
+    if (!head) return;
+    if (pending.length === 1)
+      output.push(
+        first?.calls.length === 1 && !first.omitted
+          ? first
+          : { role: 'tools', text: '', calls: pending },
+      );
+    else {
+      const occurrence = repeats.get(head.id) ?? 0;
+      repeats.set(head.id, occurrence + 1);
+      const id = JSON.stringify(['calls', lastTurn, head.id, occurrence]);
+      output.push({
+        role: 'tools',
+        text: '',
+        calls: pending,
+        group: { id, expanded: expanded.has(id), routine: true },
+      });
+    }
+    pending = [];
+    first = undefined;
+  };
+  for (const entry of transcript) {
+    if (entry.role !== 'tools') {
+      flush();
+      output.push(entry);
+      continue;
+    }
+    for (const call of entry.calls) {
+      const display = displays?.get(call.id);
+      const turn = parseSessionToolCallId(call.id)?.turnKey;
+      if (turn !== lastTurn) flush();
+      lastTurn = turn;
+      if (foldable(call, display)) {
+        first ??= entry;
+        pending.push(call);
+      } else {
+        flush();
+        output.push(
+          entry.calls.length === 1 && !entry.omitted
+            ? entry
+            : { role: 'tools', text: '', calls: [call] },
+        );
+      }
+    }
+    if (entry.omitted) {
+      flush();
+      output.push({ role: 'tools', text: '', calls: [], omitted: entry.omitted });
+    }
+  }
+  flush();
+  const entries =
+    output.length === transcript.length && output.every((entry, i) => transcript[i] === entry)
+      ? transcript
+      : output;
+  projectionCache.set(transcript, { expanded, displays, entries });
+  return entries;
+}
+
+// A list row refers to existing presentation evidence only. Collapsed
+// calls may still have a single inspectable member after preview eviction.
+export interface DetailRow extends Pick<ToolDisplay, 'toolId' | 'outcome' | 'target' | 'stats'> {
+  readonly callId?: string | undefined;
+  readonly group?: { id: string; size: number; expanded: boolean } | undefined;
+}
+
+export function detailRows(
+  transcript: readonly TranscriptEntry[],
+  expanded: ReadonlySet<string>,
+  displays: ReadonlyMap<string, ToolDisplay>,
+): readonly DetailRow[] {
+  const result: DetailRow[] = [];
+  const recorded = new Set<string>();
+  for (const item of groupToolCalls(transcript, expanded, displays)) {
+    if (item.role !== 'tools') continue;
+    const group = item.group && { ...item.group, size: item.calls.length };
+    const calls = item.calls;
+    if (group && !group.expanded) {
+      let first: ToolDisplay | undefined;
+      for (const call of calls) {
+        recorded.add(call.id);
+        first ??= displays.get(call.id);
+      }
+      result.push({
+        group,
+        callId: first?.callId,
+        toolId: group.size + ' tool calls',
+        outcome: 'success',
+      });
+    } else {
+      for (const call of calls) {
+        recorded.add(call.id);
+        const display = displays.get(call.id);
+        result.push({
+          callId: display?.callId,
+          toolId: call.toolId,
+          outcome: toolOutcome(call, display),
+          ...(display?.target === undefined ? {} : { target: display.target }),
+          ...(display?.stats === undefined ? {} : { stats: display.stats }),
+          group,
+        });
+      }
+    }
+    if (item.omitted) result.push({ toolId: item.omitted + ' omitted', outcome: 'unknown' });
+  }
+  for (const entry of displays.values()) if (!recorded.has(entry.callId)) result.push(entry);
+  return result;
+}

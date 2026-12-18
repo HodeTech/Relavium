@@ -1,3 +1,5 @@
+import { interactiveReport } from '../process/terminal-display.js';
+import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import {
@@ -23,6 +25,7 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import { hostSleep } from '../process/sleep.js';
+import { settledText, tokenComponents } from '../render/receipt-text.js';
 import { formatUsdExact } from '../render/notation.js';
 import { writeRecordLines } from '../render/records.js';
 import { formatRunOutputs } from '../render/run-outputs.js';
@@ -556,7 +559,9 @@ function writeHumanLog(
   const total = `${events.length} event${events.length === 1 ? '' : 's'}`;
   // Both are read back from history.db, the trust boundary, so each gets the one-line floor the rows below get.
   const count = failedOnly ? `${shown.length} of ${total}` : total;
-  io.writeOut(`run ${sanitizeInline(run.id)} — ${sanitizeInline(run.status)} (${count})\n`);
+  io.writeOut(
+    `run ${sanitizeInline(run.id)} — ${sanitizeInline(runWord(run.status))} (${count})\n`,
+  );
   if (failedOnly && closedWithoutFailure(events)) io.writeOut(NO_FAILURE_LINE);
   for (const event of shown) writeHumanEvent(io, run.id, event, !failedOnly);
 }
@@ -568,7 +573,7 @@ function writeHumanLog(
 function writeHumanEvent(io: CliIo, runId: string, event: RunEvent, withOutputs: boolean): void {
   // One row per event: the line carries stored fields (a gate id, `decidedBy`, a node id), so it gets the
   // one-line floor before it reaches the terminal, as the plain run renderer does.
-  io.writeOut(`${sanitizeInline(formatLogLine(event))}\n`);
+  io.writeOut(`${sanitizeInline(formatLogLine(event, interactiveReport(io)))}\n`);
   if (withOutputs && event.type === 'run:completed') {
     for (const line of formatRunOutputs(event.outputs, '    ', runId)) {
       io.writeOut(`${line}\n`);
@@ -577,14 +582,14 @@ function writeHumanEvent(io: CliIo, runId: string, event: RunEvent, withOutputs:
 }
 
 /** A terse one-line human rendering of a durable event: `[<seq>] <type> <nodeId?> <detail?>`. */
-function formatLogLine(event: RunEvent): string {
+function formatLogLine(event: RunEvent, showUsage: boolean): string {
   const head = `[${event.sequenceNumber}] ${event.type}`;
   const node = 'nodeId' in event && typeof event.nodeId === 'string' ? ` ${event.nodeId}` : '';
-  return `${head}${node}${detailOf(event)}`;
+  return `${head}${node}${detailOf(event, showUsage)}`;
 }
 
 /** The event-type-specific tail of a log line — secret-free (the engine masks before persistence). */
-function detailOf(event: RunEvent): string {
+function detailOf(event: RunEvent, showUsage: boolean): string {
   switch (event.type) {
     case 'human_gate:paused':
       return ` — gate ${event.gateId} (${event.gateType})`;
@@ -599,6 +604,16 @@ function detailOf(event: RunEvent): string {
     // did not run and not why, which is the same "silent skip" gap the live surface had.
     case 'node:skipped':
       return ` — ${event.reason}`;
+    case 'cost:attempt_settled':
+      return showUsage ? ' — ' + settledText(event) : '';
+    case 'cost:usage_pending':
+      return showUsage ? ' — Usage pending' : '';
+    case 'cost:usage_disposition': {
+      if (!showUsage || event.disposition.kind !== 'incomplete') return '';
+      const evidence = event.disposition.evidence;
+      const components = evidence.kind === 'partial' ? tokenComponents(evidence.known) : '';
+      return components ? ' — ' + components + ' · incomplete' : ' — Usage unavailable';
+    }
     case 'budget:estimate_committed':
       // ADR-0074 §1 — an ESTIMATE, said in those words. `logs` was the only human surface that showed the event
       // existed at all, and it showed no amount.

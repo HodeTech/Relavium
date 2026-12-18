@@ -61,7 +61,7 @@ const listOf = (content: PopupContent) => {
 };
 
 describe('the formatters the picker had (moved, their cases kept)', () => {
-  it('formats the price, or the "cost cap will not apply" hint when unknown', () => {
+  it('formats the price, or the token limit hint when unknown', () => {
     expect(formatModelPrice(model('x', 'anthropic', { input: 3, output: 15 }))).toBe(
       '$3 / $15 per M',
     );
@@ -70,7 +70,7 @@ describe('the formatters the picker had (moved, their cases kept)', () => {
       priceKnown: false,
       pricingSource: 'none' as const,
     };
-    expect(formatModelPrice(unpriced)).toBe('no price — cost cap will not apply');
+    expect(formatModelPrice(unpriced)).toBe('Price unknown · token limits available');
     const noPricing = {
       modelId: 'z',
       provider: 'anthropic',
@@ -80,7 +80,7 @@ describe('the formatters the picker had (moved, their cases kept)', () => {
       available: true,
       deprecated: false,
     } as const;
-    expect(formatModelPrice(noPricing)).toBe('no price — cost cap will not apply');
+    expect(formatModelPrice(noPricing)).toBe('Price unknown · token limits available');
   });
 
   it('keeps every digit of a fractional price (the old two-digit label showed $0.075 as $0.08)', () => {

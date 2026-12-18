@@ -61,10 +61,12 @@ export function formatRunOutputs(
   indent: string,
   runId?: string,
   leafRedactor?: (text: string) => string,
+  plainGlyphs = false,
 ): string[] {
   const keys = Object.keys(outputs);
   if (keys.length === 0) return [];
   const lines = [`${indent}outputs:`];
+  const ellipsis = plainGlyphs ? '...' : '…';
   let budget = MAX_TOTAL_CHARS;
   let truncated = false;
   let masked = false;
@@ -74,7 +76,7 @@ export function formatRunOutputs(
     if (safeKey !== key) masked = true;
     const label = `${indent}  ${sanitizeInline(sanitizeOutput(safeKey))}:`;
     if (budget <= 0) {
-      lines.push(`${label} …`);
+      lines.push(`${label} ${ellipsis}`);
       truncated = true;
       continue;
     }
@@ -84,6 +86,7 @@ export function formatRunOutputs(
       label,
       indent,
       budget,
+      ellipsis,
       leafRedactor,
     );
     for (const line of output.lines) lines.push(line);
@@ -94,7 +97,7 @@ export function formatRunOutputs(
   if (truncated || masked) {
     const id = runId === undefined ? '<runId>' : sanitizeInline(runId);
     lines.push(
-      `${indent}  (outputs ${noteCause(truncated, masked)} — the full record: \`relavium logs ${id} --json\`)`,
+      `${indent}  (outputs ${noteCause(truncated, masked)} ${plainGlyphs ? '-' : '—'} the full record: \`relavium logs ${id} --json\`)`,
     );
   }
   return lines;
@@ -115,6 +118,7 @@ function renderOutput(
   label: string,
   indent: string,
   budget: number,
+  ellipsis: string,
   leafRedactor?: (text: string) => string,
 ): RenderedOutput {
   const display = displayValue(key, value, leafRedactor);
@@ -127,7 +131,7 @@ function renderOutput(
     return { ...spent, lines: [`${label} ${row === '' ? EMPTY_VALUE : row}`] };
   }
   const lines = [label, ...rows.map((row) => `${indent}    ${row}`)];
-  if (shown.truncated) lines.push(`${indent}    …`);
+  if (shown.truncated) lines.push(`${indent}    ${ellipsis}`);
   return { ...spent, lines };
 }
 

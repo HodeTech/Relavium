@@ -1,5 +1,6 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { Box } from 'ink';
-import { Text } from './text.js';
+import { Text, SurfacePalette } from './text.js';
 import type { ReactElement } from 'react';
 
 import { Emph } from './emphasis-view.js';
@@ -21,20 +22,20 @@ type StyleProps = { readonly color?: StatusColor; readonly dimColor?: true };
 function styleFor(kind: SheetLineKind, color: boolean): StyleProps {
   switch (kind) {
     case 'selected':
-      return colorProps(color, 'cyan');
+      return colorProps(color, ROLE_COLOUR.accent);
     case 'armed':
     case 'notice':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
     case 'question':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
     case 'done':
-      return colorProps(color, 'green');
+      return colorProps(color, ROLE_COLOUR.success);
     case 'failed':
-      return colorProps(color, 'red');
-    case 'text':
-    case 'note':
+      return colorProps(color, ROLE_COLOUR.failure);
     case 'marker':
       return dimProps(color);
+    case 'text':
+    case 'note':
     case 'heading':
     case 'rule':
     case 'hint':
@@ -64,11 +65,16 @@ function roleStyle(role: SheetRole, color: boolean): StyleProps {
     case 'dim':
       return dimProps(color);
     case 'danger':
-      return colorProps(color, 'red');
+      return colorProps(color, ROLE_COLOUR.failure);
     case 'ok':
-      return colorProps(color, 'green');
+      return colorProps(color, ROLE_COLOUR.success);
     case 'warn':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
+    case 'accent':
+      return colorProps(color, ROLE_COLOUR.accent);
+    case 'code':
+      return colorProps(color, ROLE_COLOUR.code);
+    case 'body':
     case 'strong':
       return {};
   }
@@ -76,7 +82,7 @@ function roleStyle(role: SheetRole, color: boolean): StyleProps {
 
 /** The weight of a stretch in its role: a key is bold with colour on and off alike; a dimmed stretch has none of its own. */
 function roleEmphasis(role: SheetRole): EmphasisSet | undefined {
-  return role === 'dim' ? undefined : 'bold';
+  return role === 'dim' || role === 'body' ? undefined : 'bold';
 }
 
 interface Segment {
@@ -127,7 +133,7 @@ function segmentLook(
   const emphasis =
     segment.role === undefined
       ? mergeEmphasis(own, segment.selected ? SELECTED_ROW : undefined)
-      : segment.role === 'dim'
+      : segment.role === 'dim' || segment.role === 'body'
         ? withoutEmphasis(own, 'bold')
         : mergeEmphasis(
             own,
@@ -166,7 +172,7 @@ export function SheetLineText({
   line,
   color,
 }: Readonly<{ line: SheetLine; color: boolean }>): ReactElement {
-  return (
+  const cells = (
     <Text wrap="truncate-end">
       {line.text.length === 0
         ? ' '
@@ -180,5 +186,10 @@ export function SheetLineText({
             );
           })}
     </Text>
+  );
+  return line.preview === undefined ? (
+    cells
+  ) : (
+    <SurfacePalette.Provider value={line.preview}>{cells}</SurfacePalette.Provider>
   );
 }

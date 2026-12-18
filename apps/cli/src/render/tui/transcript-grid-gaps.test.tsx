@@ -25,6 +25,7 @@ import {
   createTranscriptAcknowledgement,
   type TranscriptAcknowledgement,
 } from './transcript-acknowledgement.js';
+import { withGlyphForm } from './glyphs.js';
 import { chatStatusLine } from './chat-status.js';
 import { INITIAL_SCROLL } from './scroll.js';
 import { mountHostedChat, mountStandaloneChat } from './surface-matrix/chat-host.js';
@@ -208,42 +209,38 @@ describe('the tool displays and the colour reach every consumer of the rows', ()
       .frame()
       .map((row) => row.trim())
       .join('');
-    expect(text).toContain('edit_file ok completed →');
-    expect(text).toContain('file.ts · +3 -1');
+    expect(text).toContain('edit_file ok completed ->');
+    expect(text).toContain('file.ts | +3 -1');
   });
 });
 
-describe('the status line is fitted to what the terminal leaves right of the margin', () => {
+describe('the status line stays inside both margins', () => {
   it.each([
     [80, 6],
     [100, 8],
-  ])(
-    'at %i columns the row is the model of the line at (columns, margin %i), not a narrower one',
-    async (cols, margin) => {
-      const mount = mountStandaloneChat(
-        { renderer: 'alt', color: false, size: { cols, rows: 30 } },
-        {
-          standalone: { provider: 'anthropic' },
-          seed: { model: 'claude-sonnet-4-6-20251101-extended', turnCount: 12, transcript: [] },
-          prepare: (store) => {
-            store.setReasoningEffort('high');
-            store.appendUser('hi');
-          },
+  ])('at %i columns the model keeps a margin of %i on both sides', async (cols, margin) => {
+    const mount = mountStandaloneChat(
+      { renderer: 'alt', color: false, size: { cols, rows: 30 } },
+      {
+        standalone: { provider: 'anthropic' },
+        seed: { model: 'claude-sonnet-4-6-20251101-extended', turnCount: 12, transcript: [] },
+        prepare: (store) => {
+          store.setReasoningEffort('high');
+          store.appendUser('hi');
         },
-      );
-      mounts.push(mount);
-      await mount.settle();
-      const rows = mount.frame();
-      const rule = rows.findLastIndex((row) => /^ +-+$/u.test(row));
-      const facts = { mode: 'ask', reasoningEffort: 'high', provider: 'anthropic' } as const;
-      const state = mount.store.getSnapshot().state;
-      const expected = chatStatusLine(state, facts, cols, margin).text;
-      expect(rows[rule + 1]).toBe(`${' '.repeat(margin)}${expected}`);
-      // the line is not one of the narrower budgets a wrong argument would give (the content column's, or the margin counted twice)
-      expect(expected).not.toBe(chatStatusLine(state, facts, cols - margin, margin).text);
-      if (cols === 80) expect(displayWidth(rows[rule + 1] ?? '')).toBe(80);
-    },
-  );
+      },
+    );
+    mounts.push(mount);
+    await mount.settle();
+    const rows = mount.frame();
+    const rule = rows.findLastIndex((row) => /^ +-+$/u.test(row));
+    const facts = { mode: 'ask', reasoningEffort: 'high', provider: 'anthropic' } as const;
+    const state = mount.store.getSnapshot().state;
+    const width = chatGrid(cols).content;
+    const expected = withGlyphForm(true, () => chatStatusLine(state, facts, width).text);
+    expect(rows[rule + 1]).toBe(`${' '.repeat(margin)}${expected}`);
+    expect(displayWidth(rows[rule + 1] ?? '')).toBeLessThanOrEqual(width + margin);
+  });
 });
 
 describe('the mark of a notice the host leads is the notice’s own dim, not the person’s accent', () => {
@@ -411,8 +408,8 @@ describe('the content of a row keeps the style of its kind', () => {
   });
 });
 
-describe('the one-line rows have the room the terminal leaves right of the margin, and the chips only the content column', () => {
-  it('a warning of 70 columns is drawn whole in the lead row at 80 columns (74 of room), not cut at the content column’s 68', async () => {
+describe('the one-line rows share both edges of the content column', () => {
+  it('a warning of 70 columns ends in an explicit cut at the 68-column edge', async () => {
     const mount = mountStandaloneChat(
       { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } },
       { standalone: { provider: 'anthropic' }, prepare: (store) => store.note('w'.repeat(68)) },
@@ -420,8 +417,8 @@ describe('the one-line rows have the room the terminal leaves right of the margi
     mounts.push(mount);
     await mount.settle();
     const row = mount.frame().find((candidate) => candidate.includes('www')) ?? '';
-    expect(displayWidth(row)).toBe(6 + 2 + 68);
-    expect(row.endsWith('w'.repeat(68))).toBe(true);
+    expect(displayWidth(row)).toBe(6 + 68);
+    expect(row.endsWith('w'.repeat(63) + '...')).toBe(true);
   });
 
   it('the attachment bar is fitted to the content column: chips that fit 80 columns but not 68 are counted, not drawn', async () => {
@@ -562,7 +559,7 @@ describe('the full-screen transcript draws the tool displays it is given, and re
       ),
     );
     await mount.settle();
-    expect(mount.frame().join('\n')).toContain('edit_file ok completed → src/a.ts · +3 -1');
+    expect(mount.frame().join('\n')).toContain('edit_file ok completed -> src/a.ts | +3 -1');
   });
 });
 
@@ -618,6 +615,7 @@ describe('the live region keeps what it is given', () => {
         color={color}
         tick={0}
         nowMs={0}
+        terminalRows={24}
         editor={emptyEditor()}
         running
         mode="ask"
@@ -646,7 +644,7 @@ describe('the live region keeps what it is given', () => {
     ]);
     const frame = await frameOf(running({ liveToolCalls: [call('a', true)] }), false, displays);
     expect(frame.find((row) => row.includes('tool_a'))).toBe(
-      'tool  tool_a ok completed → src/a.ts · +3 -1',
+      'tool  tool_a ok completed -> src/a.ts | +3 -1',
     );
     const colour = await frameOf(running({ liveToolCalls: [call('a', true)] }), true, displays);
     expect(colour.find((row) => row.includes('tool_a'))).toBe(
@@ -812,7 +810,7 @@ describe.each(['the stand-alone chat', 'the Home-hosted chat'] as const)(
             preview: { kind: 'operation', target: 'src/a.ts', fields: [] },
           }),
       });
-      expect(copied).toEqual(['write_file … → src/a.ts']);
+      expect(copied).toEqual(['write_file … running → src/a.ts']);
     });
   },
 );

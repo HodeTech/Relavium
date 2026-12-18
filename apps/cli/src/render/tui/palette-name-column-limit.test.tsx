@@ -17,7 +17,7 @@ import { PALETTE_NAME_COLUMN_MAX, PaletteView } from './palette-view.js';
 afterEach(cleanup);
 
 const ESC = String.fromCharCode(0x1b);
-const ELLIPSIS = String.fromCodePoint(0x2026);
+const ELLIPSIS = '...';
 const plain = (text: string): string => text.replace(new RegExp(`${ESC}\\[[\\d;]*m`, 'gu'), '');
 
 const entry = (name: string, description: string): PaletteEntry => {
@@ -62,7 +62,7 @@ describe('the palette’s name column is sixteen columns wide at most', () => {
     const name = nameOfWidth(17);
     const rows = drawn([entry(name, 'Is cut.')]);
     const row = rows.find((line) => line.includes('Is cut.')) ?? '';
-    expect(row, rows.join('\n')).toContain(`/${name.slice(0, 14)}${ELLIPSIS}  Is cut.`);
+    expect(row, rows.join('\n')).toContain(`/${name.slice(0, 12)}${ELLIPSIS}  Is cut.`);
     expect(row).not.toContain(`/${name}`);
   });
 

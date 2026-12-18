@@ -193,7 +193,7 @@ describe('a queue that waited is dropped whole when it could no longer be applie
     r.advance(ONE_SLIDE_MS);
     r.press(ESC); // the slide up to the landing
     r.type('ab');
-    r.controller.setTerminalSize(70, 20); // the resize ends the slide; the queue would be applied under "Terminal too small"
+    r.controller.setTerminalSize(70, 20); // the resize ends the slide; the queue would be applied under "Enlarge to 80x24"
     r.advance(SLIDE_SETTLE_BOUND_MS);
     expect(r.state().input.text).toBe('');
     expect(r.startChat).not.toHaveBeenCalled();

@@ -1,5 +1,7 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { Box } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
+import { homeFitsTerminal } from './home-floor.js';
 import type { ReactElement } from 'react';
 
 import type { RunHostSnapshot } from '../../home/run-host.js';
@@ -42,7 +44,8 @@ export interface RunScreenViewProps {
 }
 
 export function RunScreenView(props: Readonly<RunScreenViewProps>): ReactElement {
-  const model = withGlyphForm(!props.color, () =>
+  const plain = usePlainGlyphs(props.color) || !homeFitsTerminal(props.columns, props.rows);
+  const model = withGlyphForm(plain, () =>
     runScreenModel({
       runId: props.runId,
       snapshot: props.hostedRun,
@@ -59,7 +62,7 @@ export function RunScreenView(props: Readonly<RunScreenViewProps>): ReactElement
   return (
     <Box flexDirection="column" width={layoutColumns(props.columns)}>
       {model.tooSmall !== undefined ? (
-        <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+        <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
           {model.tooSmall}
         </Text>
       ) : (
@@ -69,7 +72,9 @@ export function RunScreenView(props: Readonly<RunScreenViewProps>): ReactElement
           </EmphText>
           {model.status !== undefined && (
             <Text
-              {...(model.phase === 'cancelling' ? colorProps(color, 'yellow') : dimProps(color))}
+              {...(model.phase === 'cancelling'
+                ? colorProps(color, ROLE_COLOUR.attention)
+                : dimProps(color))}
               wrap="truncate-end"
             >
               {model.status}
@@ -89,7 +94,7 @@ export function RunScreenView(props: Readonly<RunScreenViewProps>): ReactElement
                   No live output for this view.
                 </Text>
               ) : (
-                <RunApp store={props.store} />
+                <RunApp store={props.store} columns={props.columns} />
               )}
             </Box>
           </Box>
@@ -115,7 +120,7 @@ export function RunScreenView(props: Readonly<RunScreenViewProps>): ReactElement
           ))}
         </>
       )}
-      <Text {...dimProps(color)} wrap="truncate-end">
+      <Text {...dimProps(color)} wrap={model.fits ? 'truncate-end' : 'wrap'}>
         {model.keys}
       </Text>
     </Box>

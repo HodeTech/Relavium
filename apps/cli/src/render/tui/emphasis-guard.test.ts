@@ -111,6 +111,46 @@ const FILES = sourceFiles(SRC).map((path) => ({
   text: readFileSync(path, 'utf8'),
 }));
 
+// Named tones belong to the role, glyph and syntax tables. Scan literals
+// and SGR strings rather than relying on the prop name at the last call.
+function directColours(text: string, file = 'file.tsx'): string[] {
+  const result: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node)) {
+      const value = node.text;
+      if (
+        /^(?:(?:black|red|green|yellow|blue|magenta|cyan|white)(?:Bright)?|gray|grey|#[\da-fA-F]{3,8}|rgb\(.+\))$/u.test(
+          value,
+        ) ||
+        (value.includes(String.fromCharCode(27) + '[') &&
+          /\[(?:\d+;)*(?:[34]\d|9\d|10\d)(?:;\d+)*m/u.test(value))
+      )
+        result.push(value);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(parse(text, file));
+  return result;
+}
+it('routes interface colours through the shared tables', () => {
+  expect(
+    directColours(
+      'const a = <Text color="red" backgroundColor="#ff00ff" />; const tones = {ok:"green"};',
+    ),
+  ).toEqual(['red', '#ff00ff', 'green']);
+  expect(directColours("const sgr='\\u001b[31m';")).toHaveLength(1);
+  expect(directColours("// 'green'\nconst tone=ROLE_COLOUR.success;")).toEqual([]);
+  const tables = new Set([
+    'render/tui/display-colours.ts',
+    'render/tui/glyphs.ts',
+    'render/tui/syntax-palette.ts',
+  ]);
+  const offenders = FILES.filter(
+    (file) => file.name.startsWith('render/tui/') && !tables.has(file.name),
+  ).flatMap((file) => directColours(file.text, file.path).map((value) => file.name + ': ' + value));
+  expect(offenders).toEqual([]);
+});
+
 describe('the guard reads what it is meant to', () => {
   it('finds a raw prop however it is written, and not a comment, a sentence or a name that is not a prop', () => {
     expect(rawStyleProps('const a = <Text bold>x</Text>;')).toEqual(['bold']);

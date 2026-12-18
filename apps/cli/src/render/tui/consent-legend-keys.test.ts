@@ -40,7 +40,7 @@ const CTRL = { ctrl: true } as const;
 /** The keys a row names, in order: each stretch the builder drew in a key's role, a list (`Esc / [Ctrl+C]`) split into its keys. */
 function keysOf(row: LegendRender): string[] {
   return rowSegments(row)
-    .filter((segment) => segment.role !== 'dim')
+    .filter((segment) => segment.role !== 'dim' && segment.role !== 'body')
     .flatMap((segment) => segment.text.split(' / '));
 }
 

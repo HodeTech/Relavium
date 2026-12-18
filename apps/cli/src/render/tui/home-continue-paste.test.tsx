@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { OwnedTtyInput, OwnedTtyOutput } from '../../test-support.js';
 import { createChatStore } from './chat-store.js';
 import { createHomeController } from './home-controller.js';
+import { withoutStyles } from './harness-util.js';
 import { RootApp } from './home-app.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND, INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 
@@ -82,7 +83,10 @@ describe.each([true, false])('Continue prompt edits alternate=%s', (alternate) =
       );
       try {
         // the landing counts the session (MVP-11 unit 7); `↓` goes down to it on the work page
-        await vi.waitFor(() => expect(output.frames.join('')).toContain('↓ 1 session'));
+        await vi.waitFor(() =>
+          expect(withoutStyles(output.frames.join(''))).toContain('Down 1 session'),
+        );
+        expect(output.frames.join('')).toContain('\x1b[1mDown\x1b[22m 1 session');
         input.push('\x1b[B\r'); // coalesced Enter cannot activate the newly focused, unflushed row
         await vi.waitFor(() => expect(controller.getSnapshot().stripFocus?.id).toBe('saved'));
         expect(resume).not.toHaveBeenCalled();

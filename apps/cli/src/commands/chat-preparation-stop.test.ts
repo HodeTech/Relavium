@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -59,69 +59,84 @@ function latch() {
   return { resolve, promise };
 }
 
-it.each(['immediate', 'journal', 'serialized'])(
-  'a stop before dispatch sends no user request (%s)',
-  async (phase) => {
-    const requests: LlmRequest[] = [];
-    const providers = scriptedResolver([textTurn('deliberate only')], 'openai', (req) =>
-      requests.push(req),
-    );
-    const built = await buildChatSession({
-      operatorHomeDir: home,
-      undoConfig: resolveConfig({}).undo,
-      requestContext: 'none',
-      instructions: noInstructions,
-      chat: {
-        ...resolveConfig({}).chat,
-        defaultProvider: 'openai',
-        defaultModel: 'gpt-6.1-terra',
-        reasoningEffort: 'max',
+it.each([
+  'immediate',
+  'journal',
+  'serialized',
+  'missing session',
+  'pending',
+  'policy read',
+  'different launch directory',
+  'known',
+  'unpriced',
+])('user turn admission and explicit retry (%s)', async (phase) => {
+  const requests: LlmRequest[] = [];
+  const providers = scriptedResolver([textTurn('deliberate only')], 'openai', (req) =>
+    requests.push(req),
+  );
+  const built = await buildChatSession({
+    operatorHomeDir: home,
+    undoConfig: resolveConfig({}).undo,
+    requestContext: 'none',
+    instructions: noInstructions,
+    chat: {
+      ...resolveConfig({}).chat,
+      defaultProvider: 'openai',
+      defaultModel: 'gpt-6.1-terra',
+      reasoningEffort: 'max',
+    },
+    outputStoreFactory: () => Promise.resolve(undefined),
+    agentRef: undefined,
+    cwd,
+    projectConfigDir: undefined,
+    providers,
+    now: Date.now,
+    uuid: () => 'sess-dispatch',
+  });
+  const chat = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+  let row = 0;
+  const persister = createSessionPersister({
+    usageStore: createSessionUsageStore(client.db),
+    mode: 'fresh',
+    attachUsageWriter: built.attachUsageWriter,
+    governor: built.governor,
+    attachDurabilityProbe: built.attachDurabilityProbe,
+    attachEffectTurnAllocator: built.attachEffectTurnAllocator,
+    store,
+    handle: built.handle,
+    sessionId: built.sessionId,
+    agent: built.agent,
+    context: built.context,
+    now: Date.now,
+    uuid: () => `row-dispatch-${String((row += 1))}`,
+  });
+  const { io } = captureIo();
+  const handler = createChatLineHandler(
+    {
+      built,
+      opened: { store, db: client.db, close: () => undefined },
+      store: chat,
+      persister,
+      doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
+    },
+    {
+      io: { ...io, stdoutIsTty: true, stdinIsTty: true },
+      global: {
+        cwd: phase === 'different launch directory' ? home : cwd,
+        json: false,
+        color: false,
+        configPath: undefined,
+        verbosity: 'normal',
       },
-      outputStoreFactory: () => Promise.resolve(undefined),
-      agentRef: undefined,
-      cwd,
-      projectConfigDir: undefined,
-      providers,
-      now: Date.now,
-      uuid: () => 'sess-dispatch',
-    });
-    const chat = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-    let row = 0;
-    const persister = createSessionPersister({
-      usageStore: createSessionUsageStore(client.db),
-      mode: 'fresh',
-      attachUsageWriter: built.attachUsageWriter,
-      governor: built.governor,
-      attachDurabilityProbe: built.attachDurabilityProbe,
-      attachEffectTurnAllocator: built.attachEffectTurnAllocator,
-      store,
-      handle: built.handle,
-      sessionId: built.sessionId,
-      agent: built.agent,
-      context: built.context,
-      now: Date.now,
-      uuid: () => `row-dispatch-${String((row += 1))}`,
-    });
-    const { io } = captureIo();
-    const handler = createChatLineHandler(
-      {
-        built,
-        opened: { store, db: client.db, close: () => undefined },
-        store: chat,
-        persister,
-        doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
-      },
-      {
-        io: { ...io, stdoutIsTty: true, stdinIsTty: true },
-        global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
-        surface: 'home-chat',
-      },
-    );
-    const unsubscribe = built.handle.subscribe((event) => chat.apply(event));
-    try {
-      persister.start();
-      built.session.start();
+      surface: 'home-chat',
+    },
+  );
+  const unsubscribe = built.handle.subscribe((event) => chat.apply(event));
+  try {
+    persister.start();
+    built.session.start();
 
+    if (phase === 'immediate' || phase === 'journal' || phase === 'serialized') {
       const waiting = latch(),
         release = latch();
       if (built.undo === undefined) throw new Error('expected journal');
@@ -142,14 +157,74 @@ it.each(['immediate', 'journal', 'serialized'])(
       expect(store.loadFull(built.sessionId)?.messages).toHaveLength(0);
       await handler.processLine('deliberate');
       expect(requests).toHaveLength(1);
-    } finally {
-      unsubscribe();
-      await handler.closeDelegations();
-      persister.close();
-      built.session.cancel();
-      await built.whenHostSafeToClose();
-      await built.closeOutputStore?.();
-      await built.closeMcp?.();
+
+      return;
     }
-  },
-);
+    const notices = vi.spyOn(chat, 'notice');
+    const dir = join(cwd, '.relavium');
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, 'project.toml');
+    const write = (limit: number) =>
+      writeFileSync(path, '[chat]\nmax_total_tokens = ' + String(limit) + '\n');
+    write(17);
+    if (phase === 'policy read') writeFileSync(path, '[chat]\nmax_total_tokens = -5\n');
+    const read = store.loadSessionCostBreakdown.bind(store);
+    if (phase === 'missing session' || phase === 'pending') {
+      vi.spyOn(store, 'loadSessionCostBreakdown').mockImplementationOnce((id, opts) => {
+        const snapshot = read(id, opts);
+        if (phase === 'missing session') {
+          const { saved, ...noOwner } = snapshot;
+          expect(saved).toBeDefined();
+          return noOwner;
+        }
+        return { ...snapshot, coverage: { ...snapshot.coverage, pendingInvocations: 1 } };
+      });
+    }
+    if (phase === 'known' || phase === 'unpriced' || phase === 'different launch directory') {
+      await handler.processLine('first');
+      expect(requests).toHaveLength(1);
+      const snapshot = read(built.sessionId, { includeSaved: true });
+      expect(snapshot.saved).toEqual({ input: 10, output: 5 });
+      write(15);
+      if (phase === 'unpriced')
+        vi.spyOn(store, 'loadSessionCostBreakdown').mockReturnValueOnce({
+          ...snapshot,
+          rows: snapshot.rows.map((row) => ({
+            ...row,
+            unpricedCalls: row.callCount,
+            costMicrocents: 0,
+          })),
+        });
+      const paused = vi.fn();
+      await handler.processLine('held at dispatch', undefined, undefined, undefined, paused);
+      expect(paused).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'reached', used: 15, cap: 15 }),
+      );
+      expect(requests).toHaveLength(1);
+      await handler.processLine('at limit');
+      expect(notices.mock.calls.at(-1)?.[0]).toContain('15 of 15 tokens used');
+      await handler.processLine('/cost');
+      expect(notices.mock.calls.at(-1)?.[0]).toContain('Next message paused');
+      expect(requests).toHaveLength(1);
+      return;
+    }
+    await handler.processLine('blocked');
+    expect(notices.mock.calls.at(-1)?.[0]).toContain('Cannot verify the token budget');
+    expect(requests).toHaveLength(0);
+    expect(store.loadFull(built.sessionId)?.messages).toHaveLength(0);
+    write(17);
+    await handler.processLine('/cost');
+    expect(notices.mock.calls.at(-1)?.[0]).toContain('0 of 17 tokens used');
+    expect(requests).toHaveLength(0);
+    await handler.processLine('deliberate');
+    expect(requests).toHaveLength(1);
+  } finally {
+    unsubscribe();
+    await handler.closeDelegations();
+    persister.close();
+    built.session.cancel();
+    await built.whenHostSafeToClose();
+    await built.closeOutputStore?.();
+    await built.closeMcp?.();
+  }
+});

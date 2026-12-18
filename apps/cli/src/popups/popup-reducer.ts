@@ -17,6 +17,7 @@
  */
 
 import { chordOf, reduceChordKey } from '../render/tui/chord-guard.js';
+import { plainFormInForce } from '../render/tui/glyphs.js';
 import {
   exitKey,
   legend,
@@ -1179,7 +1180,7 @@ export function popupLegend(
           : 'back',
     );
     const close: LegendItem = { keys: POPUP_KEYS.closeAll, verb: 'close' };
-    const holds = displayWidth(legend([...items, close], exit)) <= width();
+    const holds = displayWidth(legend([...items, close], exit, plainFormInForce())) <= width();
     if (spec.closeGivesWay !== true || holds) items.push(close);
     return finish(exit);
   }
@@ -1202,7 +1203,8 @@ function shortenToFit(
       control.short === undefined ? [] : [[control.key, control.short] as const],
     ),
   );
-  if (shorts.size === 0 || displayWidth(legend(items, exit)) <= width) return [...items];
+  if (shorts.size === 0 || displayWidth(legend(items, exit, plainFormInForce())) <= width)
+    return [...items];
   return items.map((item) => {
     const short =
       'keys' in item && typeof item.keys === 'string' ? shorts.get(item.keys) : undefined;

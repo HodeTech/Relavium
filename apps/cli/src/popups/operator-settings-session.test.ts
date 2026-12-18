@@ -20,7 +20,10 @@ import { AUTO_RISKS_VERSION, GlobalConfigSchema } from '@relavium/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { createSurfaceDisplay } from '../render/surface-display.js';
+import { captureIo } from '../test-support.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { commandsOf } from '../commands/repl-commands.js';
 import { ConfigError } from '../config/errors.js';
 import { loadConfigFile, loadResolvedConfig } from '../config/load.js';
 import {
@@ -60,6 +63,7 @@ describe('operator Settings', () => {
     section?: SettingsSection,
     options: {
       configPath?: string;
+      display?: OperatorSettingsPort['display'];
       surface?: SettingsPort['surface'];
       openDoctor?: () => Promise<void>;
       history?: HistoryMaintenancePort;
@@ -75,6 +79,8 @@ describe('operator Settings', () => {
     );
     const port = {
       ...createOperatorSettingsPort(runtime, cwd, { configPath: options.configPath }, () => {}),
+      onChatTokenCap: vi.fn(),
+      ...(options.display ? { display: options.display } : {}),
       ...(options.history === undefined ? {} : { history: options.history }),
       ...(options.activeLimits ? { activeLimits: options.activeLimits } : {}),
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
@@ -121,6 +127,76 @@ describe('operator Settings', () => {
     };
   };
 
+  it.each(['pastel-dark', 'terminal', 'off'] as const)(
+    'previews only the sample and explicitly saves (%s)',
+    (profile) => {
+      const display = createSurfaceDisplay(
+        captureIo({ TERM: 'xterm-256color', COLORTERM: profile === 'terminal' ? '' : 'truecolor' })
+          .io,
+        { color: profile !== 'off' },
+      );
+      const before = display.start({ altScreen: true, mouse: true, copyOnSelect: false });
+      const settings = rig('terminal', { display });
+      expect(settings.rows().highlighted).toBe('preferences.terminal_palette_v1');
+      settings.key('', ENTER);
+      settings.key('', DOWN);
+      const state = settings.step().state;
+      expect(state.content.kind).toBe('form');
+      for (const placement of ['overlay', 'replace'] as const) {
+        const geometry = popupGeometry({
+          columns: 80,
+          rows: 24,
+          kind: 'standard',
+          placement,
+          rail: true,
+          otherRows: 8,
+        });
+        if (!geometry.fits) throw new Error('Expected room for the preview');
+        const { lines } = popupBody(state.content, state, geometry);
+        const sample = lines.filter((line) => line.preview !== undefined);
+        expect(sample.map((line) => line.preview)).toEqual([profile, profile]);
+        expect(sample.map((line) => line.text).join(' ')).toContain(
+          'Running   Waiting   Completed   Failed',
+        );
+        expect(
+          lines.some((line) => !line.preview && line.text.includes('Use Terminal colours')),
+        ).toBe(true);
+      }
+      expect(display.snapshot()).toBe(before);
+      settings.key('', ESC);
+      expect(existsSync(settings.port.target)).toBe(false);
+      expect(display.snapshot()).toBe(before);
+      settings.key('', ENTER);
+      settings.key('', DOWN);
+      settings.key('', ENTER);
+      expect(settings.lines().join(' ')).toContain('dark background');
+      expect(display.snapshot()).toBe(before);
+      settings.answer();
+      expect(settings.stored()?.preferences?.terminal_palette_v1).toBe('pastel-dark');
+      expect(display.snapshot().palette).toBe(profile);
+      const saved = settings.step().state;
+      const choice = visibleRows(saved)[saved.selected];
+      expect(choice?.detail).toContain('Pastel dark · saved');
+      expect(choice?.effectDetails?.join(' ')).toContain(
+        profile === 'off'
+          ? 'Colour is off here.'
+          : profile === 'terminal'
+            ? 'Used now: Terminal. Pastels need truecolour.'
+            : 'Used now: Pastel dark',
+      );
+      settings.key('', DOWN);
+      expect(settings.rows().highlighted).toBe('preferences.reduce_motion');
+      settings.key('', ENTER);
+      settings.key('', DOWN);
+      expect(display.snapshot().reduceMotion).toBe(false);
+      settings.key('', ENTER);
+      expect(settings.lines().join(' ')).toContain('progress markers stay still');
+      expect(display.snapshot().reduceMotion).toBe(false);
+      settings.answer();
+      expect(settings.stored()?.preferences?.reduce_motion).toBe(true);
+      expect(display.snapshot()).toMatchObject({ palette: profile, reduceMotion: true });
+    },
+  );
   it('covers every supported operator config field with an editor or an explicit disposition', () => {
     const { shape } = GlobalConfigSchema;
     const tables = [
@@ -169,6 +245,16 @@ describe('operator Settings', () => {
         command: 'mcp',
       });
 
+      const linked = rig(undefined, { surface });
+      expect(linked.rows().all).toContain('MCP servers Open /mcp');
+      linked.key('/');
+      linked.settle();
+      linked.host.paste('MCP servers');
+      linked.key('', ENTER);
+      await vi.waitFor(() =>
+        expect(linked.host.getSnapshot().frame?.spec.id).toBe('mcp-management'),
+      );
+
       const popup = settingsRig();
       expect(popup.open({ operator }, 'mcp', surface).opened).toBe(true);
       await vi.waitFor(() => {
@@ -198,7 +284,7 @@ describe('operator Settings', () => {
     expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
     settings.key('', ESC);
     settings.key('', ESC);
-    expect(settings.step().spec.name).toBe('Catalog');
+    expect(settings.step().spec.name).toBe('Model catalog · catalog');
   });
 
   it('runs a signed update only after the review and confirmation, then rereads current status', async () => {
@@ -445,7 +531,9 @@ describe('operator Settings', () => {
         expect.any(Function),
       ),
     );
-    await vi.waitFor(() => expect(available.step().spec.name).toBe('Auto & safeguards'));
+    await vi.waitFor(() =>
+      expect(available.step().spec.name).toBe('Auto & safeguards · safeguards'),
+    );
     for (let index = 0; index < 20; index += 1) {
       const selected = available.step().state;
       if (visibleRows(selected)[selected.selected]?.label === 'Node for confined tests') break;
@@ -461,7 +549,7 @@ describe('operator Settings', () => {
 
   it('opens and discards a number without a write, then saves and removes the operator limit', () => {
     const test = rig('limits');
-    expect(test.rows().all[0]).toBe('Session turns Off');
+    expect(test.rows().all[0]).toBe('Chat turns Off');
     test.key('', ENTER);
     expect(test.lines().join(' ')).toContain('Off removes your operator cap.');
     expect(test.step().state.filter).toBe('50');
@@ -475,7 +563,7 @@ describe('operator Settings', () => {
     test.key('', ENTER);
     expect(test.stored()?.preferences?.max_turns).toBe(40);
     const saved = test.step().state.content;
-    expect(saved.kind === 'list' ? saved.lead : undefined).toContain('Saved Session turns');
+    expect(saved.kind === 'list' ? saved.lead : undefined).toContain('Saved Chat turns');
     test.key('d');
     expect(test.stored()?.preferences?.max_turns).toBeUndefined();
   });
@@ -525,25 +613,109 @@ describe('operator Settings', () => {
     },
   );
 
-  it('edits the delegation ceiling and a USD/token budget from one section', () => {
+  it('edits token budgets before money and reviews one operator value at a time', () => {
     const test = rig('delegation');
-    expect(test.rows().all[0]).toBe('Live workers 20');
-    expect(test.rows().all[3]).toContain('Chat token budget Off');
+    expect(test.rows().all).toEqual([
+      'Chat token budget Off',
+      'Worker token budget Off',
+      'Chat cost budget Off',
+      'Worker cost budget Off',
+      'Live workers 20',
+      'Delegation depth 3',
+    ]);
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('0 = Off');
+    test.host.paste('1000000000000');
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('1,000,000,000,000 (Operator)');
+    expect(existsSync(test.port.target)).toBe(false);
+    test.answer();
+    expect(test.stored()?.preferences?.chat_max_total_tokens).toBe(1_000_000_000_000);
     test.key('', DOWN);
     test.key('', DOWN);
-    expect(test.rows().highlighted).toBe('preferences.chat_max_cost_microcents');
     test.key('', ENTER);
-    expect(test.step().state.filter).toBe('0');
-    test.host.paste('1.50');
+    test.host.paste('1.50000001');
     test.key('', ENTER);
-    expect(test.stored()?.preferences?.chat_max_cost_microcents).toBe(150_000_000);
+    expect(test.stored()?.preferences?.chat_max_cost_microcents).toBeUndefined();
+    test.answer();
+    expect(test.stored()?.preferences?.chat_max_cost_microcents).toBe(150_000_001);
+    expect(test.stored()?.preferences?.chat_max_total_tokens).toBe(1_000_000_000_000);
+  });
+
+  it.each(['3.5', '-1', '1e3', '1000000000001', ''])('refuses invalid token input %s', (text) => {
+    const test = rig('delegation');
+    test.key('', ENTER);
+    test.key('', { backspace: true });
+    test.host.paste(text);
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('Enter a whole number');
+    test.answer();
+    expect(existsSync(test.port.target)).toBe(false);
+  });
+
+  it('keeps the reviewed project cap after Off and refuses a changed repository on reset', () => {
+    const project = join(cwd, '.relavium', 'project.toml');
+    mkdirSync(join(cwd, '.relavium'));
+    writeFileSync(project, '[chat]\nmax_total_tokens = 1200\n');
+    const configPath = join(home, 'operator.toml');
+    writeFileSync(configPath, '[preferences]\nchat_max_total_tokens = 750\n');
+    const test = rig('delegation', { configPath });
+    test.key('', ENTER);
+    test.host.paste('0');
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('Effective here: 1,200 (Project)');
+    expect(test.stored()?.preferences?.chat_max_total_tokens).toBe(750);
+    expect(test.port.onChatTokenCap).toHaveBeenLastCalledWith(750);
+    test.answer();
+    expect(test.stored()?.preferences?.chat_max_total_tokens).toBe(0);
+    expect(test.port.onChatTokenCap).toHaveBeenLastCalledWith(1200);
+    test.key('d');
+    expect(test.lines().join(' ')).toContain('Effective here: 1,200 (Project)');
+    writeFileSync(project, '[chat]\nmax_total_tokens = 1000\n');
+    test.answer();
+    expect(test.stored()?.preferences?.chat_max_total_tokens).toBe(0);
+    test.key('d');
+    expect(test.lines().join(' ')).toContain('Effective here: 1,000 (Project)');
+    test.answer();
+    expect(test.stored()?.preferences?.chat_max_total_tokens).toBeUndefined();
+    expect(test.port.onChatTokenCap).toHaveBeenLastCalledWith(1000);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'previews the remaining workspace cap on bulk reset',
+    () => {
+      const configPath = join(home, 'operator.toml');
+      writeFileSync(configPath, '[preferences]\ndelegation_child_max_cost_microcents = 1\n');
+      mkdirSync(join(cwd, '.relavium'));
+      writeFileSync(
+        join(cwd, '.relavium', 'workspace.toml'),
+        '[chat]\ndelegation_child_max_cost_microcents = 300000000\n',
+      );
+      const test = rig('maintenance', { configPath });
+      test.key('', ENTER);
+      expect(test.lines().join(' ')).toContain(
+        'Worker cost budget: $0.00000001 → $3.0000 (Workspace)',
+      );
+      test.key('', ESC);
+      expect(test.stored()?.preferences?.delegation_child_max_cost_microcents).toBe(1);
+    },
+  );
+
+  it('reviews a warning threshold and refuses a changed spending policy', () => {
+    const project = join(cwd, '.relavium', 'project.toml');
+    mkdirSync(join(cwd, '.relavium'));
+    writeFileSync(project, '[chat]\non_exceed = "warn"\n');
+    const test = rig('delegation');
     test.key('', DOWN);
-    expect(test.rows().highlighted).toBe('preferences.chat_max_total_tokens');
+    test.key('', DOWN);
     test.key('', ENTER);
-    expect(test.step().state.filter).toBe('0');
-    test.host.paste('2000');
+    test.host.paste('8.00');
     test.key('', ENTER);
-    expect(test.stored()?.preferences?.chat_max_total_tokens).toBe(2_000);
+    expect(test.lines().join(' ')).toContain('Effective here: $8.0000 (Operator) · warn only');
+    writeFileSync(project, '[chat]\non_exceed = "fail"\n');
+    test.answer();
+    expect(test.lines().join(' ')).toContain('Repository budget changed');
+    expect(existsSync(test.port.target)).toBe(false);
   });
 
   it('shows why a saved Skills preference is paused when instructions are off', () => {
@@ -580,6 +752,10 @@ describe('operator Settings', () => {
     test.host.paste('73');
     test.key('', ENTER);
     expect(test.stored()?.preferences?.compact_threshold).toBe(0.73);
+    const updated = test.step().state;
+    expect(visibleRows(updated)[updated.selected]?.effectDetails).toContain(
+      'Reset: 82.5% (Project)',
+    );
     expect(loadResolvedConfig({ cwd, home }).config.chat.compactThreshold).toBe(0.825);
     test.key('d');
     expect(test.stored()?.preferences?.compact_threshold).toBeUndefined();
@@ -623,12 +799,14 @@ describe('operator Settings', () => {
       return visibleRows(state)[state.selected]?.effectDetails?.join(' ') ?? '';
     };
     // The control: a limit that can be turned off says so in auto, and warns that a repository's own value can differ.
-    select('Session turns');
+    select('Chat turns');
     expect(hintsOf()).toContain('Off removes this operator limit');
     test.key('', ENTER);
     expect(test.lines().join(' ')).toContain('Lower limits apply across repositories');
     test.key('', ESC);
     // The time limit has no Off, and no repository layer.
+    select('No-progress corrections');
+    expect(hintsOf()).not.toContain('Off removes');
     select('Command time limit');
     expect(hintsOf()).not.toContain('Off removes');
     test.key('', ENTER);
@@ -681,7 +859,7 @@ describe('operator Settings', () => {
     );
     expect(existsSync(globalConfigPath(home))).toBe(false);
     test.key('', ESC);
-    expect(test.rows().all[0]).toBe('Session turns Off');
+    expect(test.rows().all[0]).toBe('Chat turns Off');
   });
 
   it('retains a numeric draft and offers retry when the config becomes unreadable', () => {
@@ -816,7 +994,7 @@ describe('operator Settings', () => {
     test.key('', ENTER);
     test.key('', ENTER);
     const result = test.step().state.content;
-    expect(result.kind === 'error' ? result.what : '').toContain('Saved Session turns');
+    expect(result.kind === 'error' ? result.what : '').toContain('Saved Chat turns');
     expect(result.kind === 'error' ? result.what : '').toContain('Directory sync');
     expect(result.kind === 'error' ? result.next : '').toContain('could not be reloaded');
     expect(test.stored()?.preferences?.max_turns).toBe(50);
@@ -867,7 +1045,7 @@ describe('operator Settings', () => {
       const test = rig('maintenance', { configPath });
       test.host.bindPageRows(() => 4);
       test.key('', ENTER);
-      expect(test.lines()).toContain('Session turns: 50 → Off (Default)');
+      expect(test.lines()).toContain('Chat turns: 50 → Off (Default)');
       expect(test.lines()).toContain('Web searches per turn: 2 → Off (Default)');
       expect(test.lines()).toContain('Web page reads per turn: 8 → Off (Default)');
       expect(test.lines().join(' ')).toContain(
@@ -884,7 +1062,7 @@ describe('operator Settings', () => {
       test.answer();
       expect(test.bytes()).toBe(original);
       test.key('', ESC);
-      expect(test.step().spec.name).toBe('Maintenance');
+      expect(test.step().spec.name).toBe('Maintenance · maintenance');
       test.key('', ENTER);
       for (let i = 0; i < 15; i++) test.key('', { pageDown: true });
       test.key('', ENTER);
@@ -912,7 +1090,7 @@ describe('operator Settings', () => {
     test.key('diagnostics');
     expect(test.rows().highlighted).toBe('install');
     test.key('', ENTER);
-    expect(test.step().spec.name).toBe('This install');
+    expect(test.step().spec.name).toBe('This install · install');
   });
 
   it('archives and restores this project through the guarded Maintenance actions', async () => {
@@ -961,7 +1139,7 @@ describe('operator Settings', () => {
       expect(test.lines()).toContain('Archived 1 conversation · 0 runs.');
       expect(sessions.loadSession('settled-chat')).toBeUndefined();
       test.key('', ESC);
-      expect(test.step().spec.name).toBe('Maintenance');
+      expect(test.step().spec.name).toBe('Maintenance · maintenance');
       for (let i = 0; i < 3 && test.rows().highlighted !== 'restore-history'; i++)
         test.key('', DOWN);
       test.key('', ENTER);
@@ -1016,26 +1194,126 @@ describe('operator Settings', () => {
     expect(test.stored()?.undo?.retention_days).toBe(2);
   });
 
-  it('routes a safe section argument on each host and reserves install details for the Home', () => {
-    const { port } = rig();
-    for (const surface of ['home', 'home-chat', 'standalone-chat'] as const) {
-      const settings: SettingsPort = { surface, operator: port, announce: () => {} };
-      expect(routePopupLine('/settings limits', { doctor: false, settings })).toEqual({
-        kind: 'operator-settings',
-        section: 'limits',
-      });
-      expect(routePopupLine('/settings safeguards', { doctor: false, settings })).toEqual({
-        kind: 'operator-settings',
-        section: 'safeguards',
-      });
-      expect(routePopupLine('/settings limits 4', { doctor: false, settings })).toBeUndefined();
-      expect(routePopupLine('/settings install', { doctor: false, settings }) !== undefined).toBe(
-        surface === 'home',
+  it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+    'opens each visible section by ID and from the bare Settings list on %s',
+    (surface) => {
+      const sections = [
+        ['models', 'Models & mode'],
+        ['safeguards', 'Auto & safeguards'],
+        ['limits', 'Turn limits'],
+        ['delegation', 'Agents & budgets'],
+        ['context', 'Context & memory'],
+        ['terminal', 'Terminal & display'],
+        ['requests', 'Requests & data'],
+        ['catalog', 'Model catalog'],
+        ['install', 'This install'],
+        ['maintenance', 'Maintenance'],
+      ] as const;
+      const allowed = sections.filter(
+        ([id]) => surface === 'home' || (id !== 'install' && id !== 'maintenance'),
       );
-      expect(
-        routePopupLine('/settings maintenance', { doctor: false, settings }) !== undefined,
-      ).toBe(surface === 'home');
-    }
+      const command = commandsOf(surface).find(({ name }) => name === 'settings');
+      expect(command?.positional?.values).toEqual(allowed.map(([id]) => id));
+      if (surface !== 'home') expect(command?.description).toContain('Home only');
+      const { port } = rig(undefined, { surface });
+      const settings: SettingsPort = { surface, operator: port, announce: () => {} };
+      const route = (line: string) => routePopupLine(line, { doctor: false, settings });
+      expect(route('/settings')).toEqual({ kind: 'operator-settings' });
+      for (const [id, label] of sections) {
+        const listed = rig(undefined, { surface });
+        const direct = route('/settings ' + id);
+        if (!allowed.some(([section]) => section === id)) {
+          expect(direct).toBeUndefined();
+          expect(listed.rows().all).not.toContain(label);
+          continue;
+        }
+        expect(direct).toEqual({ kind: 'operator-settings', section: id });
+        const title = label + ' · ' + id;
+        expect(rig(id, { surface }).step().spec.name).toBe(title);
+        expect(listed.rows().all).toContain(label);
+        for (let left = listed.rows().all.length; left > 0; left--) {
+          if (listed.rows().highlighted === id) break;
+          listed.key('', DOWN);
+        }
+        expect(listed.rows().highlighted).toBe(id);
+        listed.key('', ENTER);
+        expect(listed.step().spec.name).toBe(title);
+      }
+      for (const invalid of ['limits 4', 'unknown', 'mcp', 'permissions'])
+        expect(route('/settings ' + invalid)).toBeUndefined();
+      expect(existsSync(globalConfigPath(home))).toBe(false);
+    },
+  );
+
+  it.each([
+    ['Model catalog', 'signed-catalog'],
+    ['refresh catalog', 'catalog.auto_refresh'],
+    ['prompt caching', 'preferences.prompt_cache'],
+    ['theme', 'preferences.terminal_palette_v1'],
+    ['animation', 'preferences.reduce_motion'],
+    ['command timeout', 'preferences.command_timeout_seconds'],
+    ['reset settings', 'restore'],
+    ['delegation', 'preferences.chat_max_total_tokens'],
+  ] as const)('finds a task by “%s” without making a change', (query, target) => {
+    const test = rig();
+    test.key('/');
+    test.settle();
+    test.host.paste(query);
+    expect(test.rows().highlighted).toBe(target);
+    test.key('', ENTER);
+    expect(test.rows().highlighted).toBe(target);
+    expect(existsSync(globalConfigPath(home))).toBe(false);
+  });
+
+  it.each([undefined, 'models'] as const)(
+    'opens Permissions from %s through its own port',
+    async (section) => {
+      const load = vi.fn(() => ({ session: [] }));
+      const test = rig(section, {
+        surface: 'standalone-chat',
+        permissions: {
+          port: { surface: 'chat', load, withdraw: () => ({ tone: 'note', text: 'No approval.' }) },
+        },
+      });
+      expect(test.rows().all).toContain('Permissions Open /permissions');
+      expect(load).not.toHaveBeenCalled();
+      if (section === undefined) test.key('', DOWN);
+      expect(test.rows().highlighted).toBe('link:permissions');
+      test.key('', ENTER);
+      await vi.waitFor(() => expect(test.host.getSnapshot().frame?.spec.id).toBe('permissions'));
+      expect(load).toHaveBeenCalled();
+      expect(existsSync(globalConfigPath(home))).toBe(false);
+    },
+  );
+
+  it('warns when resetting the operator default would invalidate a project correction count', () => {
+    mkdirSync(join(cwd, '.relavium'));
+    writeFileSync(join(cwd, '.relavium', 'project.toml'), '[chat]\nmax_tool_corrections = 4\n');
+    const configPath = join(home, 'operator.toml');
+    writeFileSync(configPath, '[preferences]\nmax_tool_corrections = 5\n');
+    const test = rig('limits', { configPath });
+    for (let row = 0; row < 3; row++) test.key('', DOWN);
+    const { state } = test.step();
+    const selected = visibleRows(state)[state.selected];
+    expect(selected?.effectDetails).toContain('Reset conflicts with a repository limit.');
+    test.key('d');
+    expect(test.stored()?.preferences?.max_tool_corrections).toBe(5);
+  });
+
+  it('shows what is in use when a saved terminal setting must wait for restart', () => {
+    const display = createSurfaceDisplay(captureIo({ TERM: 'xterm' }).io, { color: true });
+    display.start({ altScreen: true, mouse: true, copyOnSelect: false });
+    const test = rig('terminal', { display });
+    test.key('', DOWN);
+    test.key('', DOWN);
+    test.key('', ENTER);
+    expect(test.stored()?.preferences?.alt_screen).toBe(false);
+    const { state } = test.step();
+    const selected = visibleRows(state)[state.selected];
+    expect(selected?.effectDetails).toContain('Used now: On');
+    expect(selected?.effectDetails).toContain('Reset: On (Default)');
+    expect(selected?.detail).toContain('Off · saved');
+    expect(display.snapshot().mode).toBe('alt');
   });
 
   it('finds and explains the Reviewer setting once and opens its section without editing', () => {
@@ -1050,7 +1328,7 @@ describe('operator Settings', () => {
       'extra review request',
     );
     test.key('', ENTER);
-    expect(test.step().spec.name).toBe('Auto & safeguards');
+    expect(test.step().spec.name).toBe('Auto & safeguards · safeguards');
     expect(test.rows().highlighted).toBe('reviewer.model');
     expect(existsSync(globalConfigPath(home))).toBe(false);
   });
@@ -1067,7 +1345,7 @@ describe('operator Settings', () => {
     expect(test.lines().join(' ')).toContain('Applies to new or reopened chats.');
     test.answer();
     test.key('', ESC);
-    expect(test.step().spec.name).toBe('Auto & safeguards');
+    expect(test.step().spec.name).toBe('Auto & safeguards · safeguards');
 
     test.key('/');
     expect(test.step().spec.name).toBe('Search');
@@ -1132,7 +1410,7 @@ describe('operator Settings', () => {
     test.host.paste('undo retention');
     expect(test.rows().all).toEqual(['Context & memory / Undo retention 14']);
     test.key('', ENTER);
-    expect(test.step().spec.name).toBe('Context & memory');
+    expect(test.step().spec.name).toBe('Context & memory · context');
     expect(test.rows().highlighted).toBe('undo.retention_days');
     expect(existsSync(globalConfigPath(home))).toBe(false);
   });

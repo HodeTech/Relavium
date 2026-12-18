@@ -50,7 +50,7 @@ function rig(duringStop: (props: RootAppProps) => void = () => undefined, refuse
     stdin: Readable.from([]),
     stdinIsTty: true,
     stdoutIsTty: true,
-    env: {},
+    env: { TERM: 'xterm-256color' },
     writeOut: () => {},
     writeErr: () => {},
     writeOutAcknowledged: (text) =>

@@ -161,7 +161,7 @@ describe.each(PATHS)('a write to a path with %s', (_name, path, token) => {
       const title = frame.find((row) => row.includes('Create file report')) ?? '';
       // escaped, never dropped: the code points are on the card as tokens
       expect(title, label).toContain(`report${token}`);
-      expect(label).toContain('+1 -0 · 2 bytes');
+      expect(label).toContain(variant.color ? '+1 -0 · 2 bytes' : '+1 -0 | 2 bytes');
       // the card's header is drawn and no row of the frame is wider than the terminal draws it
       expect(label).toContain('Approval needed');
       const cols = variant.size.cols;

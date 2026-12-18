@@ -11,6 +11,7 @@ import type { PopupSpec, PopupStep } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest } from './report-port.js';
 import {
+  activityTokens,
   inlineWorkflowReportLines,
   inlineWorkflowStatusWord as inlineStatusWord,
   workerChatLines,
@@ -77,6 +78,7 @@ function workerDetail(worker: DelegationSnapshot): string {
     statusWord(worker),
     ...(worker.question === undefined ? [] : ['waiting for an answer']),
     formatElapsed(worker.elapsedMs),
+    activityTokens(worker.tokens, worker.costComplete),
     formatWorkerCost(worker).full,
     ...(worker.pendingMessages === 0 ? [] : [`${String(worker.pendingMessages)} queued`]),
   ].join(' · ');
@@ -101,6 +103,7 @@ function inlineDetail(run: InlineWorkflowSnapshot): string {
     inlineStatusWord(run),
     `${String(done)}/${String(run.summary.length)} nodes`,
     formatElapsed(run.elapsedMs),
+    run.status === 'running' ? 'Usage pending' : activityTokens(run.tokens, run.usageComplete),
     run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
   ].join(' · ');
 }

@@ -408,6 +408,7 @@ export function projectInstructionCard(
       rows: [
         `Instruction ${card.textKind === 'changes' ? 'changes' : 'text'} · ${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${shown}`,
         ...(page?.rows ?? []),
+        ...(card.textReview.message === '' ? [] : [card.textReview.message]),
       ],
       ...instructionKeys(
         [

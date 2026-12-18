@@ -451,6 +451,104 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
+  it.each(['at limit', 'pending'])(
+    'keeps the completed worker and its delivery when a new message is refused (%s)',
+    async (reason) => {
+      const { host, children, outcomes } = rig({
+        childMaxTotalTokens: reason === 'at limit' ? 17 : 18,
+      });
+      try {
+        const launch = await host.delegateTask({ name: 'reader', task: 'first' });
+        if (launch.status !== 'accepted') throw new Error('missing worker');
+        await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+        const child = children[0];
+        const prior = outcomes[0];
+        if (!child || !prior) throw new Error('missing result');
+        if (reason === 'pending')
+          child.emit({
+            ...base('cost:updated', 'child-1'),
+            nodeId: 'worker',
+            model: PARENT.model,
+            inputTokens: 0,
+            outputTokens: 0,
+            costMicrocents: 0,
+            cumulativeCostMicrocents: 34,
+            priced: false,
+            usageCoverage: { unverified: false, pendingInvocations: 1, unknownCalls: 0 },
+          });
+        const follow = () =>
+          host.control({ action: 'send', id: launch.worker.id, message: 'second' });
+        expect(await follow()).toMatchObject({ status: 'refused' });
+        expect(host.list()[0]).toMatchObject({ status: 'completed', resultAvailable: true });
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        expect(child.sent).toHaveLength(1);
+        if (reason === 'pending') {
+          child.emit({
+            ...base('cost:updated', 'child-1'),
+            nodeId: 'worker',
+            model: PARENT.model,
+            inputTokens: 0,
+            outputTokens: 0,
+            costMicrocents: 0,
+            cumulativeCostMicrocents: 34,
+            priced: false,
+            usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+          });
+          expect(child.sent).toHaveLength(1);
+          expect(await follow()).toMatchObject({ status: 'ok' });
+          await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+        }
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it.each(['pending', 'unavailable', 'unpriced'] as const)(
+    'checks worker usage before queued delivery (%s)',
+    async (condition) => {
+      const { host, children } = rig({ childMaxTotalTokens: 50, hang: true });
+      try {
+        const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
+        if (launch.status !== 'accepted') throw new Error('launch refused');
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
+        const child = children[0];
+        if (!child) throw new Error('worker missing');
+        expect(
+          await host.control({ action: 'send', id: launch.worker.id, message: 'next' }),
+        ).toMatchObject({ status: 'ok' });
+        child.release();
+        child.emit({
+          ...base('cost:updated', 'child-1'),
+          nodeId: 'worker',
+          model: PARENT.model,
+          inputTokens: 0,
+          outputTokens: 0,
+          costMicrocents: 0,
+          cumulativeCostMicrocents: 34,
+          priced: false,
+          ...(condition === 'unavailable'
+            ? {}
+            : {
+                usageCoverage: {
+                  unverified: false,
+                  pendingInvocations: condition === 'pending' ? 1 : 0,
+                  unknownCalls: 0,
+                },
+              }),
+        });
+        if (condition === 'unpriced') {
+          await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+          child.release();
+        }
+        await host.status([launch.worker.id], 300);
+        expect(child.sent).toHaveLength(condition === 'unpriced' ? 2 : 1);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
   it('charges summary tokens once before admitting a queued follow-up', async () => {
     const { host, children } = rig({ childMaxTotalTokens: 50, hang: true });
     try {

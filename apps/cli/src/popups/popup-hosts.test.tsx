@@ -399,7 +399,7 @@ describe('a native prompt a flow drew as a popup (the channel’s descriptor, AD
         await m.settle();
         const frame = m.frame();
         const text = frame.join('\n');
-        expect(text).toContain('from ' + (host === 'home' ? 'Home' : 'chat') + ' · step 1 of 2');
+        expect(text).toContain('from ' + (host === 'home' ? 'Home' : 'chat') + ' | step 1 of 2');
         expect(text).toMatch(/> First/u);
         if (renderer === 'alt') {
           // the body stays drawn behind it: a row of the body that the box does not cover is still there
@@ -571,7 +571,7 @@ describe('the measured frame and the loading clock (ADR-0147 §2, ADR-0148 §2)'
       }
       await m.settle();
       // the clock was read at its last one-second tick: 79 or 80 seconds into the 80
-      expect(m.frame().join('\n')).toMatch(/Checking… {2}(?:79|80) s/u);
+      expect(m.frame().join('\n')).toMatch(/Checking\.{3} {2}(?:79|80) s/u);
       expect(observed.host.getSnapshot()).toBe(snapshot);
       expect(observed.visible(), 'still acknowledged after every tick').toBe(true);
       expect(observed.shown(), 'the frame was new once: no tick restarted it').toBe(1);

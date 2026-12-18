@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { ignoredFieldChord } from './native-prompt-guards.js';
 import { DiscardReviewView } from './discard-review-view.js';
 import { decisionReadingKey, useDecisionScroll } from './decision-scroll.js';
@@ -30,10 +31,11 @@ import {
   nativePromptFits,
 } from './native-prompt-acknowledgement.js';
 import { displayWidth } from './viewport.js';
-import { inkRows } from './sheet-frame.js';
+import { withGlyphForm } from './glyphs.js';
+import { clipLine } from './sheet-frame.js';
 import { screenText } from './screen-text.js';
 import { Box, useApp, useInput, usePaste, useStdout, type DOMElement, type Key } from 'ink';
-import { BackdropDim, Text } from './text.js';
+import { BackdropDim, Text, usePlainGlyphs } from './text.js';
 import {
   useEffect,
   useLayoutEffect,
@@ -106,9 +108,11 @@ import { currentStep } from '../../popups/popup-reducer.js';
 import { wheelPopupReport } from '../../popups/popup-wheel.js';
 import type { GateCardFrame } from './gate-card-frame.js';
 import { ExitGuardCard, HomeView } from './home-view.js';
-import { exitKey, keyToken, legend } from './legend.js';
+import { exitKey, keyToken, legend, legendSeparator } from './legend.js';
 import { RunScreenView } from './run-screen-view.js';
 import { RunCardView } from './run-card-view.js';
+import { createNoticeKeys } from './notice-keys.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, waitClockForm, type WaitClockForm } from './wait-clock.js';
 import { createGateCardFrame } from './gate-card-frame.js';
 import {
@@ -545,6 +549,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     };
   }, []);
   const { controller, getSize, subscribeResize, color } = props;
+  const plain = usePlainGlyphs(color);
   const { stdout } = useStdout();
   const getSizeRef = useRef(getSize);
   getSizeRef.current = getSize;
@@ -802,7 +807,11 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     const store = state.session?.store;
     if (store === undefined) return undefined;
     const snapshot = store.getSnapshot();
-    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const transcript = groupToolCalls(
+      snapshot.state.transcript,
+      groups.currentExpanded(),
+      snapshot.toolDisplays,
+    );
     const lines = transcriptRows(
       transcript,
       chatGrid(size.cols),
@@ -913,7 +922,11 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     return store === undefined
       ? scrollGeomRef.current
       : transcriptScrollGeometry(
-          groupToolCalls(store.getSnapshot().state.transcript, groups.currentExpanded()),
+          groupToolCalls(
+            store.getSnapshot().state.transcript,
+            groups.currentExpanded(),
+            store.getSnapshot().toolDisplays,
+          ),
           chatGrid(size.cols), // the grid the hosted `ChatView` draws with: its viewport's columns are these
           scrollGeomRef.current.height,
           store.getSnapshot().color,
@@ -1020,7 +1033,11 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       return;
     // The content a person sees, without the margin (OQ9): the one copy path of both chat hosts.
     const snapshot = store.getSnapshot();
-    const transcript = groupToolCalls(snapshot.state.transcript, groups.currentExpanded());
+    const transcript = groupToolCalls(
+      snapshot.state.transcript,
+      groups.currentExpanded(),
+      snapshot.toolDisplays,
+    );
     const grid = chatGrid(size.cols);
     const rows = transcriptRows(transcript, grid, snapshot.color, snapshot.toolDisplays);
     const range = normalizeSelection(state_);
@@ -1239,18 +1256,20 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     // The notice is laid out for the page in front, exactly as the view lays it out (the landing keeps the hosted run's row under its status line).
     const onLanding =
       current.homePage !== 'work' || homeIsEmpty(current.snapshot, current.parkedRuns);
-    const layout = layoutHomeNotice({
-      notice: current.notice,
-      editor: current.input,
-      cols: live.cols,
-      rows: live.rows,
-      showBanner: props.showBanner,
-      onLanding,
-      hasSessions: current.snapshot.recentSessions.length > 0,
-      ...stripReach(current.parkedRuns, current.snapshot),
-      reservedRows: onLanding && hostedRunLabel(current.hostedRun) !== undefined ? 1 : 0,
-      page: same ? previous.page : 0,
-    });
+    const layout = withGlyphForm(plain, () =>
+      layoutHomeNotice({
+        notice: current.notice,
+        editor: current.input,
+        cols: live.cols,
+        rows: live.rows,
+        showBanner: props.showBanner,
+        onLanding,
+        hasSessions: current.snapshot.recentSessions.length > 0,
+        ...stripReach(current.parkedRuns, current.snapshot),
+        reservedRows: onLanding && hostedRunLabel(current.hostedRun) !== undefined ? 1 : 0,
+        page: same ? previous.page : 0,
+      }),
+    );
     if (layout === undefined || layout.maxPage === 0) return false;
     const next = {
       revision: current.noticeRevision,
@@ -1402,7 +1421,21 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   };
   // The Home's one reader never hears a key's release (`pressesOnly`: a release would type a letter twice and give a card or a line a second
   // `Ctrl+Y`).
-  useInput(pressesOnly(readHomeKey));
+  const [noticeKeys] = useState(createNoticeKeys);
+  useInput(
+    pressesOnly<Key>((input, key) => {
+      const advance =
+        props.alternateScreen !== true &&
+        props.inputEnabled?.() !== false &&
+        props.nativePrompt?.getSnapshot().active !== true &&
+        !notification.held &&
+        noticeKeys(input, key, performance.now());
+      // Finish routing against the displayed frame first. A notice posted by
+      // this very interaction must remain until the next deliberate input.
+      readHomeKey(input, key);
+      if (advance) props.notifications?.advance(notification.current);
+    }),
+  );
   // Bracketed paste is one text event on Ink's separate channel (ADR-0068).
   // A busy composer accepts type-ahead. A card or overlay gets first
   // refusal and a pasted chord never reaches the key reducers.
@@ -1426,11 +1459,13 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (props.popups?.getSnapshot().open === true) {
       props.popups.paste(text);
+      if (text) props.notifications?.advance(notification.current);
       return;
     }
     const live = getSizeRef.current();
     if (current.mode !== 'chat' && !homeFitsTerminal(live.cols, live.rows)) return;
     controller.handlePaste(text);
+    if (text) props.notifications?.advance(notification.current);
   });
   const flushVisible = useVisibleRenderFlush(
     props.onRendererError,
@@ -1569,6 +1604,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   }
   if (discardCard) return discardCard;
   if (state.mode === 'loading') {
+    const suspended = !homeFitsTerminal(size.cols, size.rows);
+    const separator = legendSeparator(plain || suspended);
     return (
       <LoadingEcho
         width={layoutColumns(size.cols)}
@@ -1579,38 +1616,35 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         }}
       >
         <BackdropDim dimmed={dimmed}>
-          {state.pendingMessage !== '' && (
+          {!suspended && state.pendingMessage !== '' && (
             // A chat that starts with no typed message (an agent's `c`, ADR-0140 §3) has nothing to echo: no bare `>` is drawn for it.
-            <Text {...colorProps(color, 'cyan')} wrap="truncate-end">
-              {
-                inkRows(
-                  `> ${screenText(sanitizeInline(state.pendingMessage))}`,
-                  layoutColumns(size.cols),
-                  'truncate',
-                )[0]
-              }
+            <Text {...colorProps(color, ROLE_COLOUR.accent)} wrap="truncate-end">
+              {clipLine(
+                `> ${screenText(sanitizeInline(state.pendingMessage))}`,
+                layoutColumns(size.cols),
+                plain ? '...' : '…',
+              )}
             </Text>
           )}
-          {!homeFitsTerminal(size.cols, size.rows) && (
-            // The landing says so below 80×24 and so does its echo: a card drawn in the degrade, and a `Ctrl+Y` that answers nothing
-            // there, are explained by the one line that says what to do about it.
-            <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+          {suspended && (
+            <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
               {tooSmallMessage(size.cols, size.rows)}
             </Text>
           )}
           {state.startupRecovery && (
-            <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
-              {`Exit loses · drafts ${state.startupRecovery.drafts} · waiting ${state.startupRecovery.messages} · attachments ${state.startupRecovery.files}${state.startupRecovery.reading ? ` · reading ${state.startupRecovery.reading}` : ''}`}
+            <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
+              {`Exit loses${separator}drafts ${state.startupRecovery.drafts}${separator}waiting ${state.startupRecovery.messages}${separator}attachments ${state.startupRecovery.files}${state.startupRecovery.reading ? `${separator}reading ${state.startupRecovery.reading}` : ''}`}
             </Text>
           )}
           {state.exitGuard === undefined ? (
-            <Text {...dimProps(color)} wrap="truncate-end">
+            <Text {...dimProps(color)} wrap={suspended ? 'wrap' : 'truncate-end'}>
               {state.pendingMessage
-                ? startingMessageLine(state.pendingFiles ?? 0)
-                : STARTING_CHAT_LINE}
+                ? startingMessageLine(state.pendingFiles ?? 0, plain || suspended)
+                : startingChatLine(plain || suspended)}
             </Text>
           ) : (
             <ExitGuardCard
+              suspended={suspended}
               phase={state.exitGuard}
               hostedRun={state.hostedRun}
               color={color}
@@ -1723,16 +1757,22 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 }
 
 /** The line under the echo of a message while the first chat is built: `Ctrl+C` leaves the Home from here (ADR-0145 §3). Exported for the legend golden. */
-export function startingMessageLine(files: number): string {
+export function startingMessageLine(files: number, plain = false): string {
   const loss =
     'lose message' +
     (files ? ' + ' + String(files) + (files === 1 ? ' attachment' : ' attachments') : '');
-  return legend([{ text: 'Starting chat…' }], exitKey.leave('exit and ' + loss, 'Ctrl+C'));
+  return startingChatLine(plain, 'exit and ' + loss);
 }
-export const STARTING_CHAT_LINE = legend(
-  [{ text: 'Starting chat…' }],
-  exitKey.leave('exit', 'Ctrl+C'),
-);
+
+function startingChatLine(plain: boolean, verb = 'exit'): string {
+  return legend(
+    [{ text: plain ? 'Starting chat...' : 'Starting chat…' }],
+    exitKey.leave(verb, 'Ctrl+C'),
+    plain,
+  );
+}
+
+export const STARTING_CHAT_LINE = startingChatLine(false);
 
 /**
  * The echo shown while the first chat is being built: the person's first line, and the exit-guard card when one is open. Every commit of
@@ -1796,6 +1836,15 @@ function GateCardScreenView(
   const clock = useWaitClock(
     snapshot.phase === 'open' ? props.screen.waitingSinceMs : undefined,
     props.waitClock,
+  );
+  const waitingGate = snapshot.phase === 'open' ? snapshot.gates[snapshot.cursor] : undefined;
+  useInlineDecision(
+    props.waitClock,
+    clock,
+    waitingGate,
+    waitingGate && 'allowance' in waitingGate
+      ? 'Budget decision needed'
+      : 'Workflow decision needed',
   );
   // The lockout as the legend draws it (`(wait)`): the card's display value, one repaint when it opens; no frame's identity changes.
   const locked = useSyncExternalStore(card.lock.subscribe, card.lock.read);

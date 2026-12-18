@@ -15,7 +15,7 @@ import { formatElapsed, formatWorkerCost } from '../render/notation.js';
 import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import { wrapRows } from './frame-model.js';
-import { POPUP_TEXT_COLUMNS, wrapHanging } from './popup-text.js';
+import { POPUP_TEXT_COLUMNS, wrapHanging, wrapUsage } from './popup-text.js';
 
 const WIDTH = POPUP_TEXT_COLUMNS;
 const INDENT = '  ';
@@ -247,21 +247,14 @@ export function inlineWorkflowReportLines(
   width = WIDTH,
 ): readonly string[] {
   const done = run.summary.filter((node) => node.status === 'completed').length;
-  const counts = `${String(run.tokens.input)} in / ${String(run.tokens.output)} out`;
   const tokens =
-    run.status === 'running'
-      ? 'Usage pending'
-      : run.usageComplete === true
-        ? counts
-        : run.tokens.input === 0 && run.tokens.output === 0
-          ? 'Token usage unverified'
-          : counts + ' known · token totals unverified';
+    run.status === 'running' ? 'Usage pending' : activityTokens(run.tokens, run.usageComplete);
   const summary = [
     inlineWorkflowStatusWord(run),
     `${String(done)}/${String(run.summary.length)} nodes`,
     formatElapsed(run.elapsedMs),
-    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
     tokens,
+    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
   ].join(' · ');
   const definition =
     run.definition === undefined
@@ -313,7 +306,7 @@ export function inlineWorkflowReportLines(
       ? []
       : ['Outputs', ...boundedLines(valueLines(run.outputs, INDENT, width))];
   return joinBlocks([
-    [...wrapRows(sanitizeUntrustedInline(run.workflowId), width), ...wrapRows(summary, width)],
+    [...wrapRows(sanitizeUntrustedInline(run.workflowId), width), ...wrapUsage(summary, width)],
     ...(run.historyNote === undefined
       ? []
       : [['Notice', ...prose(run.historyNote, INDENT, width)]]),
@@ -324,12 +317,27 @@ export function inlineWorkflowReportLines(
   ]);
 }
 
-/** The one-line state beside a worker's name: `status · elapsed · spend · tokens`. */
+// These historical counters contain input and output only. They cannot
+// establish a total including cache or prove that an earlier worker made no call.
+export function activityTokens(
+  tokens: DelegationSnapshot['tokens'],
+  complete: boolean | undefined,
+): string {
+  const { input, output } = tokens;
+  if (![input, output, input + output].every((n) => Number.isSafeInteger(n) && n >= 0))
+    return 'Token total out of range';
+  if (!complete && input === 0 && output === 0) return 'Token usage unverified';
+  const text = input.toLocaleString('en-US') + ' in / ' + output.toLocaleString('en-US') + ' out';
+  return complete ? text : text + ' known · token totals unverified';
+}
+
 function workerSummary(worker: DelegationSnapshot, status: string): string {
-  const tokens = `${String(worker.tokens.input)} in / ${String(worker.tokens.output)} out`;
-  return [status, formatElapsed(worker.elapsedMs), formatWorkerCost(worker).full, tokens].join(
-    ' · ',
-  );
+  return [
+    status,
+    formatElapsed(worker.elapsedMs),
+    activityTokens(worker.tokens, worker.costComplete),
+    formatWorkerCost(worker).full,
+  ].join(' · ');
 }
 
 /** The worker's identity header, shared by its chat flow and its result so the two name the same state. */
@@ -340,7 +348,7 @@ export function workerSummaryLines(
 ): readonly string[] {
   return [
     ...wrapRows(sanitizeUntrustedInline(worker.name), width),
-    ...wrapRows(workerSummary(worker, status), width),
+    ...wrapUsage(workerSummary(worker, status), width),
   ];
 }
 

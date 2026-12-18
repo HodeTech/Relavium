@@ -95,13 +95,13 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
         m.store.apply(turnStarted);
         await m.until(() => hintRow(m).startsWith('Enter queue'));
         expect(hintRow(m), 'the running hint is the hint row before the notification').toMatch(
-          /^Enter queue · \[Ctrl\+C\] stop & arm exit · Esc stops the turn$/u,
+          /^Enter queue \| \[Ctrl\+C\] stop & arm exit \| Esc stops the turn$/u,
         );
         expect(lastRow(m), 'the hint row starts at the content column').toMatch(/^ {8}Enter/u);
         m.notifications.notify(MODE_CHANGE_RUNNING_NOTICE, undefined, 'mode');
         const shown = await m.until(() => hintRow(m).includes('Mode changes apply between turns'));
         expect(shown, m.text()).toBe(true);
-        expect(hintRow(m)).toContain('[Ctrl+C] stop & arm · Esc stop');
+        expect(hintRow(m)).toContain('[Ctrl+C] stop & arm | Esc stop');
         expect(
           m.notifications.getSnapshot().held,
           'the channel is not held by a turn that is running',
@@ -111,6 +111,24 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
       }
     },
   );
+
+  it('keeps inline feedback through silence, then advances once per paste or fresh key', async () => {
+    const m = await mountIn(host, 'inline');
+    try {
+      m.notifications.notify('Previous action saved');
+      m.notifications.notify('Check this choice');
+      expect(await m.until(() => hintRow(m).includes('Previous action saved'))).toBe(true);
+      await new Promise<void>((resolve) => setTimeout(resolve, 3200));
+      expect(hintRow(m)).toContain('Previous action saved');
+      m.key('\u001b[200~hello\u001b[201~');
+      expect(await m.until(() => hintRow(m).includes('Check this choice'))).toBe(true);
+      m.key('x');
+      expect(await m.until(() => m.notifications.getSnapshot().current === undefined)).toBe(true);
+      expect(m.text()).toContain('hellox');
+    } finally {
+      m.unmount();
+    }
+  }, 10000);
 
   it('still holds the channel where the hint row is not drawn: while the history search owns the bottom of the view', async () => {
     const m = await mountIn(host, 'alt');
@@ -226,11 +244,11 @@ describe.each(HOSTS)(
         const m = await mountWithControl(renderer);
         try {
           expect(hintRow(m), 'the idle hint lists the key it is about to be pressed for').toContain(
-            ' · Shift+Tab mode · ',
+            ' | Shift+Tab mode | ',
           );
-          expect(m.text()).toContain(' · ask mode · ');
+          expect(m.text()).toContain(' | ask mode | ');
           m.key(SHIFT_TAB);
-          const changed = await m.until(() => m.text().includes(' · plan mode · '));
+          const changed = await m.until(() => m.text().includes(' | plan mode | '));
           expect(changed, m.text()).toBe(true);
           expect(m.store.getSnapshot().mode).toBe('plan');
         } finally {

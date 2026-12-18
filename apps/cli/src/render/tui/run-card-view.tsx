@@ -1,7 +1,8 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { PromptEditor } from './prompt-view.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, type DOMElement } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { useLayoutEffect, useRef, type ReactElement } from 'react';
 
 import { EmphText } from './emphasis-view.js';
@@ -53,15 +54,15 @@ function rowProps(
   const role: RunCardRole = row.role;
   switch (role) {
     case 'rule':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
     case 'title':
       return color ? { color: projection.tone } : {};
     case 'warn':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
     case 'cursor':
-      return colorProps(color, 'cyan');
+      return colorProps(color, ROLE_COLOUR.accent);
     case 'note':
-      return projection.state === 'not-answered' ? colorProps(color, 'red') : {};
+      return projection.state === 'not-answered' ? colorProps(color, ROLE_COLOUR.failure) : {};
     case 'field':
     case 'fact':
     case 'keys':
@@ -91,7 +92,7 @@ export function RunCardView(props: Readonly<RunCardViewProps>): ReactElement {
   useLayoutEffect(() => {
     props.onFrame?.(frame.current);
   });
-  const projection = withGlyphForm(!props.color, () =>
+  const projection = withGlyphForm(usePlainGlyphs(props.color), () =>
     projectRunCard(props.snapshot, {
       columns: props.columns,
       rows: props.rows,
@@ -104,7 +105,7 @@ export function RunCardView(props: Readonly<RunCardViewProps>): ReactElement {
   return (
     <Box ref={frame} flexDirection="column" width={layoutColumns(props.columns)}>
       {projection.tooSmall !== undefined && (
-        <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+        <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
           {projection.tooSmall}
         </Text>
       )}

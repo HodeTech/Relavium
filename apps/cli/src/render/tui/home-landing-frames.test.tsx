@@ -40,6 +40,7 @@ const FACTS: HomeStatusFacts = {
   mode: 'ask',
   directory: '~/acme-web',
 };
+const PLAIN_STATUS_TEXT = 'anthropic | claude-haiku-5-5 | ask mode   ~/acme-web';
 const STATUS_TEXT = 'anthropic · claude-haiku-5-5 · ask mode   ~/acme-web';
 
 // eslint-disable-next-line no-control-regex -- the escape that starts a styling sequence
@@ -145,6 +146,14 @@ describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
     const at = (name: keyof typeof OFFSET): number => wordmarkRow + OFFSET[name];
     const column = (offset: number): number => oracle.margin + offset;
 
+    const taggedHint = (separator: string): string =>
+      [
+        '⟦bold: [/]⟧ commands',
+        ...(oracle.cols === 100 ? ['type a message to chat'] : []),
+        '⟦bold: Tab⟧ fill the example',
+        '⟦bold: [Ctrl+C]⟧ exit (twice)',
+      ].join(separator);
+
     describe.each([
       ['with colour', true],
       ['without colour', false],
@@ -195,10 +204,12 @@ describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
         expect(rows[at('rule')], 'the rule').toBe(
           `${margin}${(color ? '─' : '-').repeat(oracle.rail)}`,
         );
-        expect(rows[at('status')], 'the status line').toBe(`${margin}${STATUS_TEXT}`);
+        expect(rows[at('status')], 'the status line').toBe(
+          `${margin}${color ? STATUS_TEXT : PLAIN_STATUS_TEXT}`,
+        );
         expect(rows[at('hint')], 'the hint').toMatch(
           new RegExp(
-            `^ {${String(oracle.margin)}}\\[/\\] commands · .*\\[Ctrl\\+C\\] exit \\(twice\\)$`,
+            `^ {${String(oracle.margin)}}\\[/\\] commands ${color ? '·' : '\\|'} .*\\[Ctrl\\+C\\] exit \\(twice\\)$`,
             'u',
           ),
         );
@@ -242,7 +253,7 @@ describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
       );
       expect(tagged[at('rule')]?.trim().startsWith('⟦dim: ─')).toBe(true);
       expect(tagged[at('status')]?.trim()).toBe(`⟦gray: ${STATUS_TEXT}⟧`);
-      expect(tagged[at('hint')]?.trim().startsWith('⟦dim: [/] commands')).toBe(true);
+      expect(tagged[at('hint')]?.trim()).toBe(taggedHint(' · '));
     });
 
     it('without colour draws no colour sequence at all, and keeps the cursor on the example’s first letter, which is visible', () => {
@@ -255,6 +266,7 @@ describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
       expect(tagged[at('prompt')]?.trim()).toBe(`> ⟦inverse: e⟧.g. ${EXAMPLE_PROMPT}`);
       expect(tagged[wordmarkRow]?.trim()).toBe(`⟦bold: ${WORDMARK}⟧`);
       expect(tagged[at('labels')]).toContain('⟦bold: Start as an agent⟧');
+      expect(tagged[at('hint')]?.trim()).toBe(taggedHint(' | '));
     });
   });
 });
@@ -294,13 +306,17 @@ describe('the keyless landing: the status line is the call to connect, in the ac
       const m = mount({ cols: 80, rows: 24, alternateScreen: true, color, keyless: true });
       const rows = m.rows();
       expect(rows[12]?.trim(), `colour=${String(color)}`).toBe(
-        'No provider key yet · Enter connect · /providers',
+        color
+          ? 'No provider key yet · Enter connect · /providers'
+          : 'No provider key yet | Enter connect | /providers',
       );
       expect(rows.join('\n'), 'the status line is replaced, not repeated').not.toContain(
         'claude-haiku-5-5',
       );
       expect(rows[14]?.trim(), 'the hint keeps its keyless words').toBe(
-        'Enter connect a provider · [/] commands · [Ctrl+C] exit (twice)',
+        color
+          ? 'Enter connect a provider · [/] commands · [Ctrl+C] exit (twice)'
+          : 'Enter connect a provider | [/] commands | [Ctrl+C] exit (twice)',
       );
       // Above the prompt there is the blank row of the gap and no line of its own: the call moved into the status row.
       expect(rows[9]?.trim()).toBe('');
@@ -435,7 +451,7 @@ describe('the hosted run’s row, the exit guard and a notice on the landing', (
       expect(rows[gap + 7]?.trim().startsWith('> e.g. summarize'), 'the prompt has not moved').toBe(
         true,
       );
-      expect(rows[gap + 10]).toMatch(/^ {6}~ run-0001 {2}· {2}running/u);
+      expect(rows[gap + 10]).toMatch(/^ {6}~ run-0001 {2}\| {2}running/u);
       expect(rows[gap + 11]?.trim(), 'the blank row under it').toBe('');
       expect(rows[gap + 12]).toContain('[Ctrl+C] exit (twice)');
       expect(used(rows)).toBe(gap + 13);

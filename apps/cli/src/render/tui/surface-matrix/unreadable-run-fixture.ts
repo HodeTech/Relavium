@@ -49,7 +49,7 @@ export const UNREADABLE_RUN_SURFACES: readonly HomeSurface[] = [
     exitKey: 'Esc',
     landmark: UNREADABLE_LANDMARK,
     legendRow: UNREADABLE_LEGEND_ROW,
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: unreadableRunBox,
     backdropHasNoInverse:
       'a focused Attention row is › + bold + its tint with no inverse (MVP-11 unit 7), and no prompt cursor is drawn while a row is focused',

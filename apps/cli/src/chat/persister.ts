@@ -107,6 +107,11 @@ export function makeCatalogIdResolver(
 
 export interface SessionPersisterDeps {
   readonly usageStore: SessionUsageStore;
+  /** The foreground meter sees the same transaction as the published amount.
+   * This includes inline attempts without their own chat cost event. */
+  readonly onUsageSnapshot?: (
+    snapshot: ReturnType<SessionStore['loadSessionCostBreakdown']>,
+  ) => void;
   readonly mode: 'fresh' | 'adopt';
   /** Acquire before adopting the stored money state, release after closing receipts. */
   readonly claimSessionWriter?: () => () => void;
@@ -876,6 +881,7 @@ export function createSessionPersister(
     readSnapshot: () => {
       const snapshot = deps.store.loadSessionCostBreakdown(deps.sessionId);
       totalCostMicrocents = snapshot.totalCostMicrocents;
+      deps.onUsageSnapshot?.(snapshot);
       return {
         cumulativeCostMicrocents: snapshot.totalCostMicrocents,
         cumulativeUnpricedCalls: snapshot.rows.reduce((sum, row) => sum + row.unpricedCalls, 0),

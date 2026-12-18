@@ -11,7 +11,7 @@ import {
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 
 /**
- * The notice the chat the Home hosts opens a fresh conversation with (MVP-11 Step 2 review round 2, Q5): `/resume continues it`, and not the
+ * The notice the chat the Home hosts opens a fresh conversation with (MVP-11 Step 2 review round 2, Q5): `/resume`, and not the
  * stand-alone chat's 'start Relavium without arguments', which sends a person who is already on the Home away from it. The Home's controller
  * calls `clearedNotice()` with no argument and relies on its default, which was unpinned: a default changed to the stand-alone surface
  * passed the whole suite. A new file (`chat/repl-info.test.ts` belongs to the permanent workload pin).
@@ -27,8 +27,7 @@ const SNAPSHOT: HomeSnapshot = {
 };
 const ENTER = { return: true } as const;
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-const HOME_SENTENCE =
-  '✨ Started a fresh conversation. The previous one is saved; /resume continues it.';
+const HOME_SENTENCE = '✨ Started a fresh conversation. Use /resume to find saved conversations.';
 
 function session(id: string, clear?: () => Promise<HomeChatSession>): HomeChatSession {
   let stopReason: 'exit' | 'clear' = 'exit';

@@ -195,7 +195,7 @@ export function mountHome(
   const chordHistory = createChordHistory();
   const channel =
     setup.nativePrompt === true ? createNativePromptChannel({ history: chordHistory }) : undefined;
-  const notifications = createNotificationChannel();
+  const notifications = createNotificationChannel({ inline: variant.renderer === 'inline' });
   // The popup host's clock is real time plus what a surface skipped: a dwell or a settle can pass at once, and nothing else moves.
   let skipped = 0;
   const popupNow = (): number => performance.now() + skipped;

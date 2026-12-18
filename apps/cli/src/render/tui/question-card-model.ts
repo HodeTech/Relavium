@@ -48,6 +48,8 @@ export interface QuestionEntry {
 }
 
 export interface QuestionCardState {
+  /** One display lifetime, even when a caller reuses the same request. */
+  readonly instance: object;
   /** The store refused a repeated choice. Keep recovery visible until the next action. */
   readonly heldChoice?: true;
   /** A terminal with software flow control can reserve Ctrl+S. Tab on
@@ -95,6 +97,7 @@ const HINT_LIMIT = `Limit reached: ${String(ASK_USER_BOUNDS.ownTextCodePoints)} 
 export function initialQuestionCard(request: AskUserRequest): QuestionCardState {
   return {
     request,
+    instance: {},
     index: 0,
     entries: request.questions.map(() => ({
       highlight: 0,

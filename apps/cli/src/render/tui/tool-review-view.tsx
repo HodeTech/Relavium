@@ -1,3 +1,5 @@
+import { ROLE_COLOUR } from './display-colours.js';
+import { detailRows, NO_EXPANDED_GROUPS } from './tool-fold.js';
 import { Placed } from '../../popups/popup-slot.js';
 import { topCursor } from './tool-review-scroll.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
@@ -53,21 +55,23 @@ import {
   type InspectionGeometry,
   type InspectionPending,
 } from './tool-review-screen.js';
-import { glyph, glyphOf, withGlyphForm } from './glyphs.js';
+import { glyph, glyphOf, plainFormInForce, withGlyphForm } from './glyphs.js';
 import {
   exitKey,
   keyToken,
-  legend,
   legendItems,
+  legendSeparator,
   legendRows,
   type LegendExit,
   type LegendItem,
 } from './legend.js';
+import { exitRow } from './legend-row.js';
 import { DecisionLegend as KeyRow } from './decision-legend.js';
 export { keyTone } from './decision-legend.js';
 import { EmphText } from './emphasis-view.js';
 import { SELECTED_ROW, type EmphasisSet } from './emphasis.js';
 import { inkRows, sheetRule } from './sheet-frame.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 import { colorProps, dimProps } from './projection.js';
 import {
@@ -77,13 +81,13 @@ import {
   REVIEW_START,
   type ReviewPage,
 } from './tool-review-projection.js';
-import { attemptClipboardWrite, type ClipboardWriter } from '../clipboard.js';
+import type { ClipboardWriter } from '../clipboard.js';
 import { sanitizeUntrustedInline } from '../sanitize.js';
 import { displayWidth } from './viewport.js';
 
 const escaped = (text: string): string => escapeReviewText(text).join('');
 
-function inputDisplay(text: string): string {
+function inputDisplay(text: string, plain: boolean): string {
   let output = '',
     count = 0;
   const chars = [...text];
@@ -94,7 +98,10 @@ function inputDisplay(text: string): string {
     count++;
   }
   return (
-    output + (count < chars.length ? `… (${chars.length - count} input characters omitted)` : '')
+    output +
+    (count < chars.length
+      ? `${plain ? '...' : '…'} (${chars.length - count} input characters omitted)`
+      : '')
   );
 }
 
@@ -104,6 +111,7 @@ export function toolReviewIdentity(
   label: 'action' | 'outcome',
   value: string,
   columns: number,
+  full = false,
 ): Pick<ReviewPage, 'rows' | 'valid'> {
   const document = createReviewDocument({
     kind: 'operation',
@@ -124,10 +132,17 @@ export function toolReviewIdentity(
     },
     REVIEW_START,
     Math.max(0, columns - 2),
-    2,
+    // A full view has measured header rows. Keep wrapped identities above the body on every page.
+    full ? 6 : 2,
   );
   return {
-    rows: page.rows,
+    // A wrapped suffix belongs to the preceding field. Repeating the field name
+    // could make it look like a second tool or action.
+    rows: page.rows.map((row, index) => {
+      const field = page.labels[index];
+      if (!field || field !== page.labels[index - 1] || !row.startsWith(field + ' ')) return row;
+      return ' '.repeat(field.length) + row.slice(field.length);
+    }),
     valid:
       page.valid &&
       page.next === undefined &&
@@ -161,6 +176,14 @@ export function ToolReviewHost(
   // The wait clock: a display value of this host, not of the store's snapshot, re-rendered by the host's own one-second timer while the card
   // is on screen; no guard reads it (ADR-0147 §2).
   const clock = useWaitClock(cardWaitOrigin(snapshot), props.waitClock);
+  useInlineDecision(
+    props.waitClock,
+    clock,
+    review?.screen === 'card' && !props.overlay ? snapshot.approval : undefined,
+    'Approval needed',
+    0,
+    props.hasCustody,
+  );
   // The answer lockout as the grants draw it (`(wait)`): the store's display value, beside the snapshot; one repaint when it opens.
   const locked = useSyncExternalStore(
     props.store.answerLock.subscribe,
@@ -220,12 +243,7 @@ export function ToolReviewHost(
     props.store.bindReviewVisibility(() =>
       acknowledgement.visible(props.store.getSnapshot().review),
     );
-    const clipboard = props.clipboard;
-    props.store.bindReviewClipboard(
-      clipboard === undefined
-        ? undefined
-        : async (text) => (await attemptClipboardWrite(clipboard, text)).kind === 'written',
-    );
+    props.store.bindReviewClipboard(props.clipboard);
     return () => {
       props.store.bindReviewVisibility(undefined);
       props.store.bindReviewClipboard(undefined);
@@ -269,7 +287,7 @@ export function ToolReviewHost(
       <InspectionNotice
         overlay={overlay}
         columns={props.size.cols}
-        text={reviewExitHint(review, TERMINAL_TOO_SMALL_TEXT, props.size.cols)}
+        text={reviewExitHint(review, TERMINAL_TOO_SMALL_TEXT, props.size.cols, true)}
       />
     );
   if (blocked === review || page?.valid === false || identity?.valid === false)
@@ -287,6 +305,7 @@ export function ToolReviewHost(
                 onCard: review.screen === 'card',
               }),
           props.size.cols,
+          plain,
         )}
       />
     );
@@ -408,7 +427,7 @@ export function reviewPageSize(
 }
 
 // Grow a read-only frame only when the selected tool's complete identity needs
-// more than the preferred width. Approval keeps its original geometry.
+// more than the preferred width. Both full views share the 132-column ceiling.
 function inspectionGeometryForReview(
   snapshot: ChatStoreSnapshot,
   size: { readonly cols: number; readonly rows: number },
@@ -637,11 +656,16 @@ const STOP_KEY: LegendItem = { keys: 'Ctrl+C', verb: 'stops the turn', role: 'wa
  * those states act on a frame the person can read — so only the two exits are true there: Esc closes the box and `Ctrl+C` stops the turn.
  * The explanation is the legend's first item, its closing full stop dropped (a legend has none).
  */
-function reviewExitHint(review: ToolReviewState, explanation: string, columns: number): string {
+function reviewExitHint(
+  review: ToolReviewState,
+  explanation: string,
+  columns: number,
+  plain: boolean,
+): string {
   const because: LegendItem = { text: explanation.replace(/\.$/u, '') };
   // Drawn in rows cut between items, so a terminal too narrow for one row never splits `[Ctrl+C]` from what it does.
   const rows = (items: readonly LegendItem[], exit: LegendExit): string =>
-    legendRows(items, exit, columns, displayWidth).join('\n');
+    legendRows(items, exit, columns, displayWidth, plain).join('\n');
   if (review.kind !== 'approval') return rows([because], exitKey.close());
   const modal = review.denial !== undefined || review.searching;
   if (modal) return rows([because, STOP_KEY], exitKey.close('Esc', 'close the box'));
@@ -690,6 +714,7 @@ export function reviewUnavailableText(why: {
 
 /** The card's title rows: a delivered saved result's, an unlabelled call's, or the verb and the target's rows. */
 export function cardTitleRows(input: {
+  readonly plain?: boolean;
   readonly savedResult: boolean;
   readonly verb: string;
   readonly toolId: string;
@@ -704,7 +729,7 @@ export function cardTitleRows(input: {
       ...targetRows.map((row) => `  ${row}`),
     ];
   if (targetRows.length === 0)
-    return [`${verb} ${inputDisplay(sanitizeUntrustedInline(input.toolId))}`];
+    return [`${verb} ${inputDisplay(sanitizeUntrustedInline(input.toolId), input.plain === true)}`];
   // A command's title wraps under its own first word, so a continuation of the line is not mistaken for an argument's row below.
   const indent = ' '.repeat(input.command ? verb.length + 1 : 2);
   return targetRows.map((row, index) => (index === 0 ? `${verb} ${row}` : `${indent}${row}`));
@@ -746,7 +771,7 @@ function CardTitleRows(
 function summaryText(identity: string, stats: string, gap: number | undefined): string {
   return [identity, gap === undefined ? stats : '']
     .filter((part) => part.length > 0)
-    .join(' \u00b7 ');
+    .join(legendSeparator(plainFormInForce()));
 }
 
 /**
@@ -775,9 +800,12 @@ function approvalRule(
   clock: string,
   mode?: ChatStoreSnapshot['mode'],
   command = false,
+  plain = false,
 ): string {
-  const label = mode === undefined ? RULE_LABEL : RULE_LABEL + ' · ' + mode + ' mode';
-  return sheetRule(command ? `${label} · no undo` : label, clock, Math.max(1, columns - 1)).text;
+  const separator = legendSeparator(plain);
+  const label = mode === undefined ? RULE_LABEL : RULE_LABEL + separator + mode + ' mode';
+  return sheetRule(command ? `${label}${separator}no undo` : label, clock, Math.max(1, columns - 1))
+    .text;
 }
 
 /**
@@ -824,8 +852,8 @@ function cardBodyRow(row: string, kind: ReviewPage['kinds'][number]): string {
 
 /** The colour of a diff row by its role: additions green, removals red, context dim, anything else plain. */
 function rowTone(kind: ReviewPage['kinds'][number], color: boolean): Record<string, unknown> {
-  if (kind === 'added') return colorProps(color, 'green');
-  if (kind === 'removed') return colorProps(color, 'red');
+  if (kind === 'added') return colorProps(color, ROLE_COLOUR.success);
+  if (kind === 'removed') return colorProps(color, ROLE_COLOUR.failure);
   return kind === 'context' ? dimProps(color) : {};
 }
 
@@ -876,6 +904,7 @@ function ReviewCardBody({
   // A delivered saved result is not a new operation: its card says so, and shows no invented fresh diff.
   const savedResult = document?.preview.kind === 'saved-result';
   const titleRows = cardTitleRows({
+    plain,
     savedResult,
     verb,
     toolId,
@@ -919,12 +948,13 @@ function ReviewCardBody({
   const statsGap = titleStatsGap(titleRows[0], stats, columns);
   return (
     <>
-      <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+      <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
         {approvalRule(
           columns,
           clock,
           snapshot.approval?.why === undefined ? undefined : snapshot.mode,
           toolId === 'run_command',
+          plain,
         )}
       </Text>
       <CardTitleRows rows={titleRows} stats={stats} gap={statsGap} color={color} />
@@ -946,7 +976,7 @@ function ReviewCardBody({
           <Text {...dimProps(color)}>{summaryText(identityText, stats, statsGap)}</Text>
           {cut && (
             <Text {...dimProps(color)}>
-              {`\u2026 ${page?.hiddenLines ?? 0} more line${page?.hiddenLines === 1 ? '' : 's'} (${page?.hiddenBytes ?? 0} bytes hidden)`}
+              {`${plain ? '...' : '…'} ${page?.hiddenLines ?? 0} more line${page?.hiddenLines === 1 ? '' : 's'} (${page?.hiddenBytes ?? 0} bytes hidden)`}
             </Text>
           )}
         </Box>
@@ -959,7 +989,7 @@ function ReviewCardBody({
           !warning.startsWith(glyph('warning')) &&
           !warning.startsWith(' ')
             ? dimProps(color)
-            : colorProps(color, 'yellow'))}
+            : colorProps(color, ROLE_COLOUR.attention))}
         >
           {warning}
         </Text>
@@ -977,18 +1007,20 @@ function ReviewCardBody({
           <Text wrap="truncate-end">
             {
               inkRows(
-                `Reason to deny: ${inputDisplay(review.denial)}${glyphOf('caret', plain)}`,
+                `Reason to deny: ${inputDisplay(review.denial, plain)}${glyphOf('caret', plain)}`,
                 Math.max(1, columns - 2),
                 'truncate',
               )[0]
             }
           </Text>
-          <Text wrap="truncate-end">
-            {legend(
-              [{ keys: 'Enter', verb: 'deny and continue' }, STOP_KEY],
+          <KeyRow
+            color={color}
+            row={exitRow(
+              [{ keys: 'Enter', verb: 'deny and continue', role: 'danger' }, STOP_KEY],
               exitKey.close('Esc', 'close this box'),
+              plain,
             )}
-          </Text>
+          />
         </Box>
       ) : (
         keyed(keys, (row) => row.text).map(({ key, item: row, index }) => (
@@ -1018,6 +1050,7 @@ function reviewIdentity(
       'action',
       snapshot.approval.request.action,
       columns,
+      review.screen === 'full',
     );
   const selectedCall =
     review.callId === undefined ? undefined : snapshot.toolDisplays.get(review.callId);
@@ -1026,6 +1059,7 @@ function reviewIdentity(
     'outcome',
     selectedCall?.outcome ?? 'unknown',
     columns,
+    review.screen === 'full',
   );
 }
 function reviewTitle(review: ToolReviewState, toolId: string | undefined): string {
@@ -1034,7 +1068,7 @@ function reviewTitle(review: ToolReviewState, toolId: string | undefined): strin
     return 'Deliver saved result — no new filesystem operation';
   const preview = review.document?.preview;
   if (toolId === 'delete_file' || (toolId === 'write_file' && preview?.diff !== undefined))
-    return `Review · ${cardVerb(toolId, 'fs_write', preview)}`;
+    return `Review${legendSeparator(plainFormInForce())}${cardVerb(toolId, 'fs_write', preview)}`;
   return 'Review';
 }
 /** The tool-call list ([ADR-0134](../../../../../docs/decisions/0134-the-full-view-and-the-tool-details-are-one-readable-inspection-screen.md) §5). */
@@ -1056,7 +1090,11 @@ function ReviewCallList({
 }>): ReactElement {
   const view = withGlyphForm(plain, () =>
     callListView({
-      calls: [...snapshot.toolDisplays.values()],
+      calls: detailRows(
+        snapshot.state.transcript,
+        snapshot.expandedGroups ?? NO_EXPANDED_GROUPS,
+        snapshot.toolDisplays,
+      ),
       selected: review.selected,
       columns,
       terminalRows: rows,
@@ -1091,8 +1129,8 @@ function ReviewCallList({
 }
 
 function callToneProps(tone: CallListRow['tone'], color: boolean): Record<string, unknown> {
-  if (tone === 'bad') return colorProps(color, 'red');
-  if (tone === 'warn') return colorProps(color, 'yellow');
+  if (tone === 'bad') return colorProps(color, ROLE_COLOUR.failure);
+  if (tone === 'warn') return colorProps(color, ROLE_COLOUR.attention);
   if (tone === 'dim') return dimProps(color);
   return {};
 }
@@ -1149,7 +1187,8 @@ function ReviewScreen({
   const targetText = withoutLabel(target?.rows[0] ?? '', 'target');
   const drawn = page?.rows.length ?? 0;
   const body = compact ? drawn : fullBodyRows(rows, chrome.rows);
-  const targetEllipsis = target?.next !== undefined || (target?.rows.length ?? 0) > 1 ? ' …' : '';
+  const targetEllipsis =
+    target?.next !== undefined || (target?.rows.length ?? 0) > 1 ? (plain ? ' ...' : ' …') : '';
   return (
     <>
       {keyed(chrome.header, (row) => row).map(({ key, item: row, index }) => (
@@ -1163,7 +1202,7 @@ function ReviewScreen({
         </Text>
       )}
       {keyed(chrome.warnings, (warning) => warning).map(({ key, item: warning }) => (
-        <Text key={key} wrap="truncate-end" {...colorProps(color, 'yellow')}>
+        <Text key={key} wrap="truncate-end" {...colorProps(color, ROLE_COLOUR.attention)}>
           {warning}
         </Text>
       ))}
@@ -1200,16 +1239,18 @@ function ReviewScreen({
       </Text>
       <Text wrap="truncate-end">{review.message === '' ? ' ' : escaped(review.message)}</Text>
       {review.searching && (
-        <Text wrap="truncate-end">
-          {
-            legendItems([
+        <KeyRow
+          color={color}
+          row={legendItems(
+            [
               {
-                text: `Search visible source: ${inputDisplay(review.query ?? '')}${glyphOf('caret', plain)}`,
+                text: `Search visible source: ${inputDisplay(review.query ?? '', plain)}${glyphOf('caret', plain)}`,
               },
               { keys: 'Enter', verb: 'find' },
-            ]).text
-          }
-        </Text>
+            ],
+            plain,
+          )}
+        />
       )}
       {keyed(chrome.legends.nav, (row) => row.text).map(({ key, item: row }) => (
         <KeyRow key={`nav-${key}`} row={row} color={color} />

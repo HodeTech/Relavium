@@ -27,7 +27,7 @@ describe('a key row of a card (ADR-0145 §3)', () => {
     // the keys keep the role their item gave them: the allow green, the other emphasised
     expect(
       rowSegments(row)
-        .filter((segment) => segment.role !== 'dim')
+        .filter((segment) => segment.role !== 'dim' && segment.role !== 'body')
         .map((segment) => `${segment.text}=${segment.role}`),
     ).toEqual(['[Ctrl+Y]=ok', '[v]=strong']);
   });
@@ -37,10 +37,10 @@ describe('a key row of a card (ADR-0145 §3)', () => {
     expect(legendItems([{ keys: 'Enter', verb: 'find' }]).text).toBe('Enter find');
   });
 
-  it('is a dim sentence where a legend would be, with no key in it', () => {
+  it('is a normal sentence where a legend would be, with no key in it', () => {
     const row = sentenceRow('(Allow is locked until you inspect the change)');
     expect(rowSegments(row)).toEqual([
-      { text: '(Allow is locked until you inspect the change)', role: 'dim' },
+      { text: '(Allow is locked until you inspect the change)', role: 'body' },
     ]);
     expect(sentenceRow('')).toEqual({ text: '', spans: [] });
   });

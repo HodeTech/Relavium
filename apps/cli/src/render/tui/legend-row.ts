@@ -9,7 +9,7 @@
  *
  * - {@link exitRow}: items and the key that leaves, by `legend` and `legendSpans`;
  * - `legendItems` of `legend.ts`: items only (the grants row);
- * - {@link sentenceRow}: a sentence in the place of a legend (the question a wider grant asks, the lock that says Allow is off), dim.
+ * - {@link sentenceRow}: a sentence in the place of a legend (the question a wider grant asks, the lock that says Allow is off), in the normal foreground.
  *
  * Framework-free and pure.
  */
@@ -24,13 +24,17 @@ import {
 import type { SheetRole } from './sheet-frame.js';
 
 /** The row of `items` and the key that leaves, exactly as {@link legend} and {@link legendSpans} write it. */
-export function exitRow(items: readonly LegendItem[], exit: LegendExit): LegendRender {
-  return { text: legend(items, exit), spans: legendSpans(items, exit) };
+export function exitRow(
+  items: readonly LegendItem[],
+  exit: LegendExit,
+  plain = false,
+): LegendRender {
+  return { text: legend(items, exit, plain), spans: legendSpans(items, exit, plain) };
 }
 
-/** A sentence drawn where a legend would be: the whole of it dim, no keys. */
+/** A sentence drawn where a legend would be: normal foreground, no keys. */
 export function sentenceRow(text: string): LegendRender {
-  return { text, spans: text.length === 0 ? [] : [{ from: 0, to: text.length, role: 'dim' }] };
+  return { text, spans: text.length === 0 ? [] : [{ from: 0, to: text.length, role: 'body' }] };
 }
 
 /** The row cut at its spans' edges: each stretch of text with the role it is drawn in. A stretch no span covers is dim. */

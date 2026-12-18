@@ -1,3 +1,7 @@
+import { seedMeter } from '../render/usage-summary.js';
+import { startDisplay } from '../render/surface-display.js';
+import { paintRoot } from '../render/tui/text.js';
+import { withoutLegacyMouse } from '../render/tui/legacy-mouse.js';
 import { ModelChoiceChangedError } from '../popups/model-confirmation.js';
 import { CHAT_KEYBOARD_OPTIONS } from '../render/tui/composer-keyboard.js';
 import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
@@ -88,6 +92,7 @@ import type {
   ChatBudgetWarning,
 } from '../chat/session-host.js';
 import { createDelegationPort, type DelegationPort } from '../delegation/port.js';
+import { delegationLimits } from '../delegation/driver-limits.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
 import { type ChatRequestContext } from '../chat/request-context-port.js';
 import type { ChatUndo } from '../undo/session.js';
@@ -109,6 +114,7 @@ import type { loadChatConfig } from '../config/load.js';
 import {
   McpRegistrationCollisionError,
   requiresVerifiedChatPricing,
+  type ResolvedChatConfig,
   chatDriverPreferenceFields,
 } from '../config/resolve.js';
 import { autoRisksMemberOf } from '../chat/auto-risks-store.js';
@@ -178,7 +184,6 @@ import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { GlobalOptions } from '../process/options.js';
 import { detectOutputMode, isCiEnv } from '../process/output-mode.js';
-import { resolveCopyOnSelect, resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { findProjectConfigDir, globalConfigDir, projectStateRoot } from '../config/paths.js';
@@ -453,6 +458,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     );
   }
   const { config, projectConfigDir, homeDir, globalConfig, globalConfigPath } = initialConfig;
+  const global = startDisplay(deps.io, deps.global, config);
+  deps = { ...deps, global };
   const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
   const here = fsPolicyWorkspace(fsPolicy);
   let confinedOutput: ReturnType<typeof createNodeFsCapability> | undefined;
@@ -491,7 +498,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // The Home's one notification channel and its popup host (ADR-0148 §2): the popup host is built once the renderer is known (a popup is an
   // overlay in the alternate screen and a block in the flow inline), on the SAME chord history, which the chat stores share too, so a key
   // typed into a popup is seen by the guards of any card that opens next.
-  const notifications = createNotificationChannel();
+  const notifications = createNotificationChannel({
+    inline: global.display.snapshot().mode === 'inline',
+  });
   // What the Home itself says on that channel (its `announce`, a provider run's last word) carries this as its source, so the controller can
   // withdraw it when a chat comes in front: the Home's words are not the chat's (MVP-11 unit 7, round 1: CO76). No popup is this source.
   const homeAnnouncements: NotificationSource = {};
@@ -789,6 +798,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // and an in-process generation the leg's event reader bumps for every event it sees, which does.
     const changeProbe = createChangeProbe(dataVersionOf(opened.db));
     const runFeed = createRunViewFeed({
+      display: global.display,
       color: () => deps.global.color,
       onEvent: changeProbe.bump,
     });
@@ -1066,6 +1076,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     const doctorProbes =
       deps.doctorProbes ??
       assembleDoctorProbes({
+        display: deps.global.display,
         noticeSurface: noticeSurfaceOf('home'), // the Home is a TTY surface: `/import`, never a shell command
         confinement: homeConfinement,
         readConfig: () => {
@@ -1093,7 +1104,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
       clipboard,
       cachedKeys: () => keySample,
-      plainGlyphs: !deps.global.color,
+      plainGlyphs: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
       // The doctor's remedy is a HAND-OFF (maintainer, 2026-11-25; MVP-11 unit 6): `Enter` on a failing key row closes the doctor and opens
       // `/providers` on the Home, through the Home's own opening gate (a refusal is one notification); `Esc` there returns to the Home. The
       // provider popup cannot be the doctor's child: the channel's flow is a sheet source that would close every open popup unanswered.
@@ -1304,6 +1315,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       store: ChatStoreController,
       opts: {
         readonly open: boolean;
+        readonly driverChat: ResolvedChatConfig;
         readonly current: () => boolean;
         readonly usedNext?: InvocationModelDefault | undefined;
         readonly initialSequenceNumber?: number;
@@ -1335,6 +1347,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const chatDoctorProbes =
           deps.doctorProbes ??
           assembleDoctorProbes({
+            display: deps.global.display,
             noticeSurface: noticeSurfaceOf('home-chat'), // the Home-hosted chat is read in the TUI
             readConfig: () => {
               startingModes.read(built.context.workingDir);
@@ -1444,6 +1457,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             store,
             persister,
             doctorProbes: chatDoctorProbes,
+            driverLimits: delegationLimits(opts.driverChat),
             startingModes,
             sendGuard,
             authoringServices: { providers, mcpSecretResolver },
@@ -1456,7 +1470,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 projectConfigDir: currentProjectConfigDir(),
                 homeDir,
                 providers,
-                chat: { ...config.chat, fsScope: built.context.fsScopeTier },
+                chat: {
+                  ...config.chat,
+                  ...chatDriverPreferenceFields(opts.driverChat, config.chat),
+                  fsScope: built.context.fsScopeTier,
+                },
                 now,
                 uuid,
                 ...(built.fsPolicy === undefined ? {} : { fsPolicy: built.fsPolicy }),
@@ -1466,12 +1484,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               projectConfigDir: currentProjectConfigDir(),
               homeDir,
               providers,
-              parentMaxCostMicrocents: config.chat.maxCostMicrocents,
-              maxTotalTokens: config.chat.maxTotalTokens,
-              maxActive: config.chat.delegationMaxActive,
-              maxDepth: config.chat.delegationMaxDepth,
-              childMaxCostMicrocents: config.chat.delegationChildMaxCostMicrocents,
-              childMaxTotalTokens: config.chat.delegationChildMaxTotalTokens,
+              ...delegationLimits(opts.driverChat),
             },
           },
           {
@@ -1547,7 +1560,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ownSessionSubscriber(built.hostOwner?.work, (event) => store.apply(event)),
           );
         const startFrame = (): (() => void) => {
-          frame = setInterval(() => store.tick(), FRAME_MS);
+          frame = setInterval(
+            () => store.tick(altScreenActive && !deps.global.display?.snapshot().reduceMotion),
+            FRAME_MS,
+          );
           frame.unref();
           return () => clearInterval(frame);
         };
@@ -1661,7 +1677,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             try {
               await processLine(line, display, source, admit);
             } finally {
-              if (persister?.hasSavedTurns === true) lastSavedSessionId = built.sessionId;
+              if (persister?.durabilityFailure !== undefined) {
+                if (lastSavedSessionId === built.sessionId) lastSavedSessionId = undefined;
+              } else if (persister?.hasSavedTurns === true) lastSavedSessionId = built.sessionId;
             }
           },
           shouldStop,
@@ -1700,7 +1718,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             unpublishedRestarts.delete(chat);
             if (isActive() && opts.usedNext !== undefined && nextModel === opts.usedNext)
               nextModel = undefined;
-            if (isActive() && persister?.hasSavedTurns === true)
+            if (
+              isActive() &&
+              persister?.hasSavedTurns === true &&
+              persister.durabilityFailure === undefined
+            )
               lastSavedSessionId = built.sessionId;
             const activate = async () => {
               if (!opts.open)
@@ -1780,7 +1802,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
                   // `[c] copy` rides the Home's one clipboard closure, as `/copy` and the doctor's `[c]` do.
                   clipboard,
-                  plainGlyphs: !deps.global.color,
+                  plainGlyphs: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
                 },
               }),
           // ADR-0148 §3, §6: the settings popups (`/mode`, `/effort`, `/models`, `/permissions`: ADR-0137 §2 as a popup, over this session's
@@ -1805,7 +1827,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...(built.workOwner === undefined ? {} : { workOwner: built.workOwner }),
             clipboard,
             cachedKeys: () => keySample,
-            plainGlyphs: !deps.global.color,
+            plainGlyphs: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
           },
           ...(mentionReader === undefined ? {} : { mentionReader }),
           runShellCommand,
@@ -2010,6 +2032,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         if ((bound?.undo?.describe().files ?? 0) > 0)
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
         return wireHomeChatSession(runtime, built, store, {
+          driverChat: start.loaded.config.chat,
           open: true,
           delegationPort,
           current: () => !clearSignal?.aborted && start.current(),
@@ -2267,6 +2290,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               model: built.agent.model,
               // The amount and its qualifiers share this read even if another live host settled during build.
               cumulativeCostMicrocents: costs.totalCostMicrocents,
+              meter: seedMeter(costs.rows),
               usageCoverage: costs.coverage,
               unpricedCalls: costs.rows.reduce((sum, row) => sum + row.unpricedCalls, 0),
               turnCount: built.resumeState.turnCount,
@@ -2274,7 +2298,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               // scrollback, so a reseat that seeded `[]` blanked the screen. The gate drops this on the inline renderer,
               // where ink's `<Static>` already printed the lines and re-seeding would double-print them.
               transcript: carriedTranscript,
-              ...(initialRestore ? { initialRestore: true } : {}),
+              ...(initialRestore
+                ? { initialRestore: true }
+                : {
+                    reseatReason:
+                      target?.refreshTools === undefined ? 'model switch' : 'tool refresh',
+                  }),
             },
             transcriptBoundFor(altScreenActive),
             { history: chordHistory },
@@ -2290,6 +2319,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           pendingNotes.length = 0;
           transferred = true;
           return await wireHomeChatSession(runtime, built, store, {
+            driverChat: start.loaded.config.chat,
             open: false,
             // The picker releases its signal on successful close, before adoption.
             // Only the controller's model switch owns a signal across publication.
@@ -2604,23 +2634,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // `DISABLE_BRACKETED_PASTE` writes in `restoreTerminalControls` are belt-and-suspenders (usePaste also
     // disables on unmount) so an external signal can never leave the terminal in bracketed-paste mode.
 
-    // Resolve the effective render mode (2.6.F, ADR-0068 §e). driveHome only runs on a TTY interactive path
-    // (shouldOpenHome-gated), so the output mode is 'tui'; the resolver still short-circuits a 'plain' path to
-    // inline defensively, then applies `--no-alt-screen` → `[preferences].alt_screen` → phase default (opt-in until
-    // the viewport lands at Step 4b). `alt` mounts ink 7's native alternate screen (DECSET 1049 enter on mount /
-    // exit on unmount — the finally's `instance.unmount()` restores the primary buffer before the terminal-state
-    // cleanup below). An injected `deps.render` receives both decisions and owns its supplied terminal streams.
+    // Keep the buffer and pointer decisions pinned across renderer replacement.
+    const display = global.display.snapshot();
     const outputMode = detectOutputMode({
       stdoutIsTty: deps.io.stdoutIsTty,
       json: deps.global.json,
       ci: isCiEnv(deps.io.env),
     });
-    const renderMode = resolveRenderMode({
-      outputMode,
-      noAltScreenFlag: deps.global.noAltScreen === true,
-      configAltScreen: config.altScreen,
-    });
-
     result = await new Promise<ExitCode>((resolve, reject) => {
       stopHomeInput = (): void => {
         if (homeInputSealed) return;
@@ -2838,9 +2858,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         return result;
       };
       controller = createHomeController({
-        plainGlyphs: !deps.global.color,
+        plainGlyphs: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
         // The alternate screen slides between the Home's two pages; inline swaps them (MVP-11 unit 7).
-        slideTransitions: renderMode === 'alt' && deps.pageSlide !== false,
+        get slideTransitions() {
+          return (
+            display.mode === 'alt' &&
+            deps.pageSlide !== false &&
+            !deps.global.display?.snapshot().reduceMotion
+          );
+        },
         ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
         chordHistory,
         popupOpen: () => popups?.getSnapshot().open === true,
@@ -2996,7 +3022,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               origin: 'home',
               now,
               clipboard,
-              plainGlyphs: !deps.global.color,
+              plainGlyphs: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
             }),
           );
         },
@@ -3070,7 +3096,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           openOnHome((host) =>
             openHomePopup({
               host,
-              port: { ...port, clipboard, plainGlyphs: !deps.global.color },
+              port: {
+                ...port,
+                clipboard,
+                plainGlyphs: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
+              },
               kind,
               origin: 'home',
               at,
@@ -3268,7 +3298,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // ends when it is closed. A popup opens on a host that is mounted (it refuses every open before its gate is bound), so it is asked for
       // once the renderer is ready (`onRendererReady`), not here.
       let permissionsCommandOpened = false;
-      const alternateScreen = renderMode === 'alt';
+      const alternateScreen = display.mode === 'alt';
       const interactive = outputMode === 'tui';
       altScreenActive = alternateScreen; // the hatch ports read this lazily (see `terminal()` above)
       popups = createPopupHost({
@@ -3276,18 +3306,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         notifications,
         placement: alternateScreen ? 'overlay' : 'replace',
       });
-      // Mouse reporting (Step 5e, ADR-0068 §e) — resolved from the SAME render mode, so the two cannot disagree.
-      mouseActive = resolveMouseMode({
-        renderMode,
-        noMouseFlag: deps.global.noMouse === true,
-        configMouse: config.mouse,
-      });
-      // Copy-on-select (Step 6e): a durable preference, resolved from the ALREADY-RESOLVED mouse decision, so
-      // `--no-mouse` turns it off structurally. `/copy` is unaffected — it has its own clipboard binding.
-      const copyOnSelect = resolveCopyOnSelect({
-        mouseEnabled: mouseActive,
-        configCopyOnSelect: config.copyOnSelect,
-      });
+      mouseActive = display.mouse;
+      const copyOnSelect = display.copyOnSelect;
       if (ownership !== undefined) {
         if (
           deps.render === undefined &&
@@ -3457,11 +3477,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       };
       const mount = () =>
         deps.render === undefined
-          ? render(createElement(RootApp, props), {
+          ? render(paintRoot(createElement(RootApp, props), deps.global.display), {
               ...(ownership === undefined
                 ? {}
                 : {
-                    stdin: deps.io.nativeStdin,
+                    stdin: deps.io.nativeStdin && withoutLegacyMouse(deps.io.nativeStdin),
                     stdout: deps.io.nativeStdout,
                     stderr: deps.io.nativeStderr,
                   }),

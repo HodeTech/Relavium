@@ -1,4 +1,5 @@
-import { exitRow } from './legend-row.js';
+import { ROLE_COLOUR } from './display-colours.js';
+import { exitRow as renderExit } from './legend-row.js';
 /**
  * The Home's human-gate card
  * ([ADR-0139](../../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §3, §4): what a run parked at a human gate
@@ -61,7 +62,13 @@ import {
 } from './chord-guard.js';
 import type { StatusColor } from './format.js';
 import { editGateInput, openGateInput, type GateInput } from './gate-input.js';
-import { blankHostGlyphs, glyph, toneOf, type StatusGlyphRole } from './glyphs.js';
+import {
+  blankHostGlyphs,
+  glyph,
+  plainFormInForce,
+  toneOf,
+  type StatusGlyphRole,
+} from './glyphs.js';
 import { formatUsdExact } from '../notation.js';
 import { deadlinePassed, expiryLabel } from './home-deadline.js';
 import { homeFitsTerminal, tooSmallMessage } from './home-floor.js';
@@ -70,6 +77,8 @@ import {
   inertLegendText,
   keyToken,
   type LegendRender,
+  type LegendExit,
+  legendSeparator,
   waitMark,
   type LegendItem,
 } from './legend.js';
@@ -843,11 +852,11 @@ interface Appearance {
 export const RUN_CARD_APPEARANCE: Readonly<Record<RunCardState, Appearance>> = {
   waiting: { role: 'paused', word: 'waiting for you', tone: toneOf('paused') },
   // The word is the deadline's own (`expired`, as the work page's row and page 1 say it: `home-deadline.ts`); the state keeps its name.
-  overdue: { role: 'warning', word: 'expired', tone: 'red' },
+  overdue: { role: 'warning', word: 'expired', tone: ROLE_COLOUR.failure },
   answering: { role: 'starting', word: 'answering', tone: toneOf('starting') },
   answered: { role: 'completed', word: 'answered', tone: toneOf('completed') },
   submitted: { role: 'starting', word: 'submitted', tone: toneOf('starting') },
-  unverified: { role: 'warning', word: 'unverified', tone: 'yellow' },
+  unverified: { role: 'warning', word: 'unverified', tone: ROLE_COLOUR.attention },
   finished: { role: 'ended', word: 'run ended', tone: toneOf('ended') },
   decided: { role: 'ended', word: 'already decided', tone: toneOf('ended') },
   'not-answered': { role: 'failed', word: 'not answered', tone: toneOf('failed') },
@@ -1105,6 +1114,7 @@ function policyWords(gate: RunGate): string {
  * The keys the open card offers, in the legend's grammar. Only what the gate accepts, and only host text; below the terminal minimum
  * (`fits` is false) only the way out, because no other key is live there.
  */
+const separator = () => legendSeparator(plainFormInForce());
 function keysFor(
   snapshot: RunCardSnapshot,
   gate: RunCardGate | undefined,
@@ -1112,9 +1122,15 @@ function keysFor(
   locked: boolean,
   width: number,
 ): LegendRender {
+  const plain = plainFormInForce();
+  const exitRow = (items: readonly LegendItem[], exit: LegendExit) =>
+    renderExit(items, exit, plain);
   switch (snapshot.phase) {
     case 'answering':
-      return exitRow([{ text: 'Answering…' }], exitKey.leave('leaves the view'));
+      return exitRow(
+        [{ text: plain ? 'Answering...' : 'Answering…' }],
+        exitKey.leave('leaves the view'),
+      );
     case 'answered':
     case 'submitted':
     case 'unverified':
@@ -1125,7 +1141,11 @@ function keysFor(
     case 'open': {
       const pending = exitKey.leave('leaves it pending');
       // Below the minimum the Home delivers no answer key and no cursor key (only its way out is live), so the line offers none.
-      if (!fits) return exitRow([], pending);
+      if (!fits)
+        return exitRow(
+          [],
+          width < exitRow([], pending).text.length ? exitKey.leave('keep pending') : pending,
+        );
       if (gate && acceptsText(gate)) {
         const value: LegendItem = !snapshot.field
           ? { keys: 'Enter', verb: 'type value' }
@@ -1147,7 +1167,9 @@ function keysFor(
       // `↑/↓ choose a gate` is the one item that gives way when the line does not fit (a `(wait)` makes it longer): the answers and the way
       // back are never the part a narrow line cuts (ADR-0145 §2, the fit rule unit 6 built).
       const choose: LegendItem[] =
-        snapshot.gates.length > 1 ? [{ keys: '↑/↓', verb: 'choose a gate' }] : [];
+        snapshot.gates.length > 1
+          ? [{ keys: '↑/↓', verb: plain ? 'choose' : 'choose a gate' }]
+          : [];
       const whole = exitRow([...choose, ...items], pending);
       return displayWidth(whole.text) <= width ? whole : exitRow(items, pending);
     }
@@ -1248,7 +1270,7 @@ function inputRows(gate: RunGate, snapshot: RunCardSnapshot): RunCardRow[] {
   if (pages > 1)
     rows.push({
       role: 'fact',
-      text: `Message ${page + 1} of ${pages} · ${keyToken('PgUp')}/${keyToken('PgDn')} read more`,
+      text: `Message ${page + 1} of ${pages}${separator()}${keyToken('PgUp')}/${keyToken('PgDn')} read more`,
     });
   return rows;
 }
@@ -1260,7 +1282,9 @@ function humanGateNotes(gate: RunGate, width: number, overdue: boolean): readonl
       'Gate ' + scrubConsentText(gate.gateId),
       ...(gate.expiresAt
         ? [
-            (overdue ? 'Deadline expired · ' : 'Deadline · ') + sanitizeInline(gate.expiresAt),
+            (overdue ? 'Deadline expired' : 'Deadline') +
+              separator() +
+              sanitizeInline(gate.expiresAt),
             policyWords(gate),
           ]
         : ['No deadline.']),
@@ -1365,8 +1389,8 @@ function gateFacts(
     {
       role: 'fact',
       text: clipLine(
-        `node ${sanitizeInline(gate.nodeId)} · ${gateKind(gate)} gate` +
-          (deadline === undefined ? '' : ` · ${deadline}`),
+        `node ${sanitizeInline(gate.nodeId)}${separator()}${gateKind(gate)} gate` +
+          (deadline === undefined ? '' : `${separator()}${deadline}`),
         width,
       ),
     },
@@ -1394,7 +1418,7 @@ function listRows(snapshot: RunCardSnapshot, width: number): readonly RunCardRow
     return {
       role: here ? 'cursor' : 'list',
       text: clipLine(
-        `${here ? glyph('selection') : ' '} ${sanitizeInline(gate.gateId)} · ${gateKind(gate)} · node ${sanitizeInline(gate.nodeId)}`,
+        `${here ? glyph('selection') : ' '} ${sanitizeInline(gate.gateId)}${separator()}${gateKind(gate)}${separator()}node ${sanitizeInline(gate.nodeId)}`,
         width,
       ),
     };
@@ -1431,7 +1455,7 @@ export function projectRunCard(
   const keyRow = keysFor(snapshot, gate, fits, input.locked === true, width);
   const keys: RunCardRow = {
     role: 'keys',
-    text: clipLine(keyRow.text, width),
+    text: fits ? clipLine(keyRow.text, width) : clipLine(keyRow.text, input.columns, '...'),
     ...(fits ? { legend: keyRow } : {}),
   };
   if (!fits) {
@@ -1448,7 +1472,7 @@ export function projectRunCard(
   }
   const place =
     snapshot.gates.length > 1
-      ? `  ·  gate ${String(snapshot.cursor + 1)} of ${String(snapshot.gates.length)}`
+      ? ` ${separator()} gate ${String(snapshot.cursor + 1)} of ${String(snapshot.gates.length)}`
       : '';
   const open = snapshot.phase === 'open' && gate !== undefined ? gate : undefined;
   // The facts, the list and the notice are counted before the message is: the message block takes what the terminal has left of them.
@@ -1472,7 +1496,7 @@ export function projectRunCard(
     text: titleText(
       mark,
       titleName(state, snapshot, word),
-      `${place}  ·  run ${sanitizeInline(snapshot.runId)}`,
+      `${place} ${separator()} run ${sanitizeInline(snapshot.runId)}`,
       width,
     ),
   };

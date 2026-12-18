@@ -9,7 +9,7 @@ import '../render/tui/force-color.js';
  * floor and above it.
  *
  * Round 3 (security L2): the same for a line's WIDTH. The frame cuts each row to the popup's inner width (66 columns at 80 columns, both
- * placements; 74 from 88 columns), so a line with a row one column wider than that is drawn ending in `…`: it takes no answer and its legend
+ * placements; 74 from 88 columns), so a line with a row one column wider than that is drawn ending in `...` in plain mode: it takes no answer and its legend
  * names none; a row of exactly the inner width is whole and answered; at 88 columns a row of 70 is whole, its legend names `Ctrl+Y` and it
  * is answered (the slot judges the legend on its own row, not the floor's).
  */
@@ -121,7 +121,7 @@ describe.each(['standalone-chat', 'home'] as const)('%s', (host) => {
       it('one column wider is drawn cut: its legend names no Ctrl+Y and Ctrl+Y answers nothing', async () => {
         const { answered: yes, screen } = await pressed(host, variant, wideRows(67));
         expect(yes).toBe(false);
-        expect(screen).toContain('…');
+        expect(screen).toContain('.exa...');
         expect(screen).not.toContain('.example');
         expect(screen).not.toContain('[Ctrl+Y] send');
       });

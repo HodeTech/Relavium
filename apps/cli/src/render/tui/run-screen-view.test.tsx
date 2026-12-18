@@ -146,12 +146,12 @@ describe('at 80×24', () => {
     await waitFor(() => (lastFrame() ?? '').includes('streamed line 3'));
     const frame = lastFrame() ?? '';
     const lines = linesOf(frame);
-    expect(lines[0]).toBe('~ running  ·  run run-0001');
+    expect(lines[0]).toBe('~ running  |  run run-0001');
     expect(frame).toContain('node-00');
     expect(frame).toContain('streamed line 3');
     expect(frame).toContain('note: a withheld-effort warning');
     expect(frame).toContain('note: an unpriced-model warning');
-    expect(lines.at(-1)).toBe('[Ctrl+C] cancel the run (twice) · Esc leaves it running');
+    expect(lines.at(-1)).toBe('[Ctrl+C] cancel the run (twice) | Esc leaves it running');
     expect(lines.length, 'never more than the terminal less one row').toBeLessThanOrEqual(23);
   });
 
@@ -164,12 +164,12 @@ describe('at 80×24', () => {
     const frame = lastFrame() ?? '';
     const lines = linesOf(frame);
     expect(lines.length).toBeLessThanOrEqual(23);
-    expect(lines[0]).toBe('~ running  ·  run run-0001');
-    expect(lines.at(-1)).toBe('[Ctrl+C] cancel the run (twice) · Esc leaves it running');
+    expect(lines[0]).toBe('~ running  |  run run-0001');
+    expect(lines.at(-1)).toBe('[Ctrl+C] cancel the run (twice) | Esc leaves it running');
     // The newest of the output and its cost footer stay; the oldest node rows are what scrolled off the top.
     expect(frame).toContain('node-39');
     expect(frame).toContain('streamed line 3');
-    expect(frame).toContain('run run-0001  ·  cost');
+    expect(frame).toContain('run run-0001 | Usage unavailable | usage unverified');
     expect(frame).not.toContain('node-00');
     // The notices are the newest three, with how many came before.
     expect(frame).toContain('note: notice 49');
@@ -182,7 +182,7 @@ describe('at 80×24', () => {
     const { lastFrame } = view({ store: storeWithNodes(2) });
     await waitFor(() => (lastFrame() ?? '').includes('streamed line 3'));
     const lines = linesOf(lastFrame());
-    expect(lines[0]).toBe('~ running  ·  run run-0001');
+    expect(lines[0]).toBe('~ running  |  run run-0001');
     expect(lines[1], 'the first node row, with no gap between').toContain('node-00');
   });
 
@@ -196,12 +196,12 @@ describe('at 80×24', () => {
 
   it('says that one more Ctrl+C cancels once the keymap is armed, and that the leg is stopping once it is cancelling', () => {
     expect(view({ armed: true }).lastFrame()).toContain(
-      '[Ctrl+C] cancel the run (again) · Esc leaves it running',
+      '[Ctrl+C] cancel the run (again) | Esc leaves it running',
     );
     const stopping = view({ hostedRun: running(true), armed: true }).lastFrame() ?? '';
-    expect(stopping).toContain('# cancelling  ·  run run-0001');
-    expect(stopping).toContain('Cancelling · the run stops at its next safe point (up to 10s)');
-    expect(stopping).toContain('Waiting for the run to stop · Esc leaves the view');
+    expect(stopping).toContain('# cancelling  |  run run-0001');
+    expect(stopping).toContain('Cancelling | the run stops at its next safe point (up to 10s)');
+    expect(stopping).toContain('Waiting for the run to stop | Esc leaves the view');
     expect(stopping).not.toContain('[Ctrl+C] cancel the run');
   });
 
@@ -223,7 +223,7 @@ describe('at 80×24', () => {
     });
     const frame = lastFrame() ?? '';
     const lines = linesOf(frame);
-    expect(lines[0]).toBe('x failed  ·  run run-0001');
+    expect(lines[0]).toBe('x failed  |  run run-0001');
     expect(frame).toContain('Run run-0001 failed.');
     expect(frame).toContain('Read `relavium logs run-0001`');
     expect(frame).toContain('Reason: the provider refused');
@@ -244,7 +244,7 @@ describe('the card is the end of a leg', () => {
         },
         store: storeWithNodes(2),
       }).lastFrame() ?? '';
-    expect(linesOf(frame)[0]).toBe('~ running  ·  run run-0001  ·  resumed');
+    expect(linesOf(frame)[0]).toBe('~ running  |  run run-0001  |  resumed');
     expect(frame).not.toContain('Open the run to continue it.');
     expect(frame).not.toContain('Esc / [Ctrl+C] close');
   });
@@ -286,7 +286,7 @@ describe('every state has a glyph and a word, with colour off', () => {
   it.each(STATES)('$name: "$title", bold, and not one colour sequence', ({ hostedRun, title }) => {
     const options = { hostedRun, store: storeWithNodes(2), notices: ['a notice'] };
     const frame = view(options).lastFrame() ?? '';
-    expect(linesOf(frame)[0]).toBe(`${title}  ·  run run-0001`);
+    expect(linesOf(frame)[0]).toBe(`${title}  |  run run-0001`);
     // "No colour" means colour only (ADR-0145 §5): the title keeps its weight, and no sequence of the frame is a colour.
     const raw = rawView(options).lastFrame() ?? '';
     expect(linesOf(raw)[0]).toContain('\x1b[1m');
@@ -322,12 +322,23 @@ describe('below 80×24', () => {
       });
       const lines = linesOf(lastFrame());
       expect(lines).toHaveLength(2);
-      expect(lines[0]).toBe(
-        `Terminal too small (${String(columns)}×${String(rows)}) — resize to at least 80×24.`,
-      );
-      expect(lines[1]).toBe('[Ctrl+C] cancel the run (twice) · Esc leaves it running');
+      expect(lines[0]).toBe(`Enlarge to 80x24 | relavium --help`);
+      expect(lines[1]).toBe('[Ctrl+C] cancel the run (twice) | Esc leaves it running');
       expect(lastFrame()).not.toContain('node-00');
       expect(lastFrame()).not.toContain('note:');
+    },
+  );
+
+  it.each([16, 22, 27, 28, 40])(
+    'keeps Esc and the cancellation warning at %i columns',
+    (columns) => {
+      const { lastFrame } = view({ columns, rows: 12, color: true });
+      const lines = linesOf(lastFrame());
+      const text = lines.join(' ').replace(/\s+/gu, ' ');
+      expect(text).toContain('Enlarge to 80x24');
+      expect(text).toContain('[Ctrl+C] cancel the run (twice)');
+      expect(text).toContain('Esc leaves it running');
+      for (const line of lines) expect(line.length).toBeLessThanOrEqual(columns);
     },
   );
 
@@ -374,7 +385,7 @@ describe('below 80×24', () => {
         hostedRun: settled(ended('paused', 'Open the run to continue it.')),
         openGate: true,
       }).lastFrame() ?? '';
-    expect(linesOf(at(80, 24)).at(-1)).toBe('Enter open the gate · Esc / [Ctrl+C] close');
+    expect(linesOf(at(80, 24)).at(-1)).toBe('Enter open the gate | Esc / [Ctrl+C] close');
     expect(linesOf(at(79, 24)).at(-1)).toBe('Esc / [Ctrl+C] close');
   });
 });
@@ -474,7 +485,7 @@ describe.each([
     const frame = harness.lastFrame() ?? '';
     expect(frame).toContain('note: a departure diagnostic');
     expect(frame).toContain('streamed line 3');
-    expect(frame).not.toContain('[Ctrl+C] exit (twice)');
+    expect(withoutStyles(frame)).not.toContain('[Ctrl+C] exit (twice)');
     expect(linesOf(frame).length).toBeLessThanOrEqual(23);
 
     harness.stdin.write(CTRL_C);
@@ -483,9 +494,9 @@ describe.each([
     expect(cancel, 'the first press only arms').not.toHaveBeenCalled();
 
     harness.stdin.write(CTRL_C);
-    await waitFor(() => (harness.lastFrame() ?? '').includes('■ cancelling'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('# cancelling'));
     expect(cancel).toHaveBeenCalledTimes(1);
-    expect(harness.lastFrame()).toContain('Cancelling · the run stops at its next safe point');
+    expect(harness.lastFrame()).toContain('Cancelling | the run stops at its next safe point');
   });
 
   it('Esc brings the Home back with the leg still running, and the strip row is the way back', async () => {
@@ -501,17 +512,17 @@ describe.each([
     await vi.waitFor(() => expect(harness.lastFrame()).toContain('~ run-0001'), {
       timeout: WAIT_MS,
     });
-    expect(harness.lastFrame()).toContain('[Ctrl+C] exit (twice)');
+    expect(withoutStyles(harness.lastFrame() ?? '')).toContain('[Ctrl+C] exit (twice)');
     expect(cancel).not.toHaveBeenCalled();
     harness.stdin.write('\r');
     await waitFor(() => controller.getSnapshot().screen !== undefined);
-    await waitFor(() => (harness.lastFrame() ?? '').includes('~ running  ·  run run-0001'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('~ running  |  run run-0001'));
     // `waitFor` only waits: what it waited for is asserted here, or the test would end on a stale frame.
     expect(controller.getSnapshot().screen, 'Enter brought the run view back').toMatchObject({
       kind: 'run-view',
       runId: 'run-0001',
     });
-    expect(harness.lastFrame()).toContain('~ running  ·  run run-0001');
+    expect(harness.lastFrame()).toContain('~ running  |  run run-0001');
     expect(cancel, 'coming back to the view cancels nothing').not.toHaveBeenCalled();
   });
 
@@ -520,7 +531,7 @@ describe.each([
       alternateScreen,
       size: { cols: 60, rows: 20 },
     });
-    await waitFor(() => (harness.lastFrame() ?? '').includes('Terminal too small (60×20)'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('Enlarge to 80x24'));
     expect(harness.lastFrame()).toContain('[Ctrl+C] cancel the run (twice)');
     harness.stdin.write('x');
     await settleFrames();

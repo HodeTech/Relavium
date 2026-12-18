@@ -1,3 +1,4 @@
+import { liveAnswerRowBudget } from './chat-layout.js';
 import { describe, expect, it } from 'vitest';
 
 import { ERROR_CODES, SCOPED_REFUSAL_NOTICE } from '@relavium/shared';
@@ -21,7 +22,6 @@ import {
   transcriptDocument,
   streamingAbortHint,
   wrapTranscript,
-  liveAnswerRowBudget,
 } from './chat-projection.js';
 import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
 import { formatTokens } from './format.js';
@@ -466,7 +466,7 @@ describe('chat-projection', () => {
   describe('formatToolCall', () => {
     it('marks an unresolved call as pending and a resolved call as done — id only, no arguments', () => {
       expect(formatToolCall({ id: 'tc-1', toolId: 'read_file', resolved: false })).toBe(
-        '▸ read_file …',
+        '▸ read_file … running',
       );
       expect(formatToolCall({ id: 'tc-1', toolId: 'read_file', resolved: true })).toBe(
         '▸ read_file ? outcome unknown',
@@ -481,7 +481,7 @@ describe('chat-projection', () => {
       });
       // eslint-disable-next-line no-control-regex -- asserting the ABSENCE of control bytes
       expect(line).not.toMatch(/[\x00-\x1f\x7f]/); // no ESC/CR/NUL/tab/newline survived
-      expect(line).toBe('▸ read file …'); // escapes stripped; the bare newline collapsed to a space
+      expect(line).toBe('▸ read file … running'); // escapes stripped; the bare newline collapsed to a space
     });
   });
 
@@ -607,6 +607,15 @@ describe('chat-projection', () => {
 
   describe('formatReasoningPanel (2.5.H thinking panel)', () => {
     const base = { liveReasoning: 'weighing the options', liveReasoningTruncated: false } as const;
+    it('uses plain host marks without rewriting model text', () => {
+      const panel = formatReasoningPanel({
+        liveReasoning: '日本語',
+        liveReasoningTruncated: true,
+        visible: true,
+        plain: true,
+      });
+      expect(panel).toEqual({ header: '* Reasoning | [Ctrl+T] hide', body: '...日本語' });
+    });
 
     it('collapsed: a header with the "show" hint and NO body', () => {
       const panel = formatReasoningPanel({ ...base, visible: false });
@@ -793,7 +802,7 @@ describe('chat-projection', () => {
         initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
       );
       expect(footer).toContain('0 turns');
-      expect(footer).toMatch(/^\$/); // starts with the cost (no leading model segment / separator)
+      expect(footer).toBe('Usage unavailable · usage unverified · 0 turns');
     });
 
     it('sanitizes the model name so it cannot inject control sequences into the footer', () => {
@@ -814,7 +823,7 @@ describe('chat-projection', () => {
         contextWindowTokens: 1_000_000,
         turnCount: 2,
       });
-      expect(footer).toContain('50% ctx');
+      expect(footer).toContain('Window used 50%');
     });
 
     it('omits the fullness segment with no completed turn OR an unknown (custom-model) window', () => {
@@ -824,14 +833,14 @@ describe('chat-projection', () => {
           ...initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
           contextWindowTokens: 1_000_000,
         }),
-      ).not.toContain('% ctx');
+      ).not.toContain('Window used');
       // A last-turn count but an unknown window (a custom base-URL model) ⇒ no segment.
       expect(
         formatSessionFooter({
           ...initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
           lastInputTokens: 100,
         }),
-      ).not.toContain('% ctx');
+      ).not.toContain('Window used');
     });
 
     it('clamps the fullness to 100% for a preamble-heavy over-window turn', () => {
@@ -840,7 +849,7 @@ describe('chat-projection', () => {
         lastInputTokens: 1_500_000,
         contextWindowTokens: 1_000_000,
       });
-      expect(footer).toContain('100% ctx');
+      expect(footer).toContain('Window used 100%');
     });
   });
 
@@ -1268,9 +1277,9 @@ describe('transcriptDocument — what `/edit` hands to $EDITOR', () => {
  * the "Esc stops the turn" hint and the streamed text landed on the SAME frame row, overwriting each other.
  */
 describe('liveAnswerRowBudget', () => {
-  it('is a third of the terminal, so the viewport, prompt and footer all survive', () => {
-    expect(liveAnswerRowBudget(24)).toBe(8);
-    expect(liveAnswerRowBudget(60)).toBe(20);
+  it('uses the available rows after preserving the conversation and controls', () => {
+    expect(liveAnswerRowBudget(23)).toBe(15);
+    expect(liveAnswerRowBudget(59)).toBe(51);
   });
 
   it('never returns zero — a one-row terminal still shows one row of the answer', () => {
@@ -1279,9 +1288,9 @@ describe('liveAnswerRowBudget', () => {
   });
 
   it('falls back for a detached / zero-sized TTY rather than dividing by nothing', () => {
-    expect(liveAnswerRowBudget(undefined)).toBe(8);
-    expect(liveAnswerRowBudget(0)).toBe(8);
-    expect(liveAnswerRowBudget(-5)).toBe(8);
+    expect(liveAnswerRowBudget(undefined)).toBe(1);
+    expect(liveAnswerRowBudget(0)).toBe(1);
+    expect(liveAnswerRowBudget(-5)).toBe(1);
   });
 });
 
@@ -1472,4 +1481,18 @@ describe('policy-aware overflow display (ADR-0096)', () => {
       });
     }
   }
+});
+
+it('keeps a complete stop action after long commands in the plain host form', () => {
+  const busy = formatBusyLine({
+    spinner: '*',
+    plain: true,
+    compacting: false,
+    liveTokens: '',
+    liveTokensTruncated: false,
+    busyCommand: 'run ' + 'x'.repeat(180),
+    columns: 68,
+  });
+  expect(busy.text).toMatch(/^~ ! run x+\.{3} \| Esc cancels it$/u);
+  expect(busy.text.length).toBeLessThanOrEqual(68);
 });

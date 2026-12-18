@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import {
@@ -24,6 +25,7 @@ import { sheetRule } from './sheet-frame.js';
 import { withGlyphForm } from './glyphs.js';
 import { Text } from './text.js';
 import { displayWidth } from './viewport.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 
 export function InstructionConsentHost(
@@ -47,6 +49,14 @@ export function InstructionConsentHost(
   const clock = useWaitClock(
     card?.screen === 'sheet' ? snapshot.state.approvalSinceMs : undefined,
     props.waitClock,
+  );
+  useInlineDecision(
+    props.waitClock,
+    clock,
+    card?.screen === 'sheet' ? card.request : undefined,
+    'Review instructions',
+    0,
+    props.hasCustody,
   );
   const app = useApp();
   const { stdout } = useStdout();
@@ -146,6 +156,7 @@ export function InstructionConsentHost(
           escape,
           props.size.cols,
           displayWidth,
+          true,
         ).join('\n')}
       </Text>
     );
@@ -160,7 +171,7 @@ export function InstructionConsentHost(
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0} alignSelf="stretch">
       {rule === undefined ? null : (
-        <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+        <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
           {rule}
         </Text>
       )}

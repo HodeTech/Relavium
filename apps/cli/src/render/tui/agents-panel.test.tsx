@@ -1,3 +1,4 @@
+import { withoutStyles } from './harness-util.js';
 import { createElement } from 'react';
 import { Box } from 'ink';
 import { cleanup, render } from 'ink-testing-library';
@@ -49,9 +50,9 @@ describe('the delegated-agents dock', () => {
         }),
       ),
     );
-    const lines = view.lastFrame()?.split('\n');
+    const lines = withoutStyles(view.lastFrame() ?? '')?.split('\n');
     expect(lines).toHaveLength(agentsPanelHeight({ open: true, selected: 0 }, workers.length));
-    expect(lines?.[1]).toContain('$0.1200 known · total unverified');
+    expect(lines?.[1]).toContain('$0.1200 known | total unverified');
     expect(lines?.[2]).toContain('Cost unverified');
     expect(lines?.[2]).not.toContain('$0.0000');
     expect(lines?.[3]).toContain('$0.1200');
@@ -94,9 +95,9 @@ describe('the delegated-agents dock', () => {
       }),
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(collapsed.lastFrame()).toContain('Agents · 1 working · 1 settled');
-    expect(collapsed.lastFrame()).toContain('↓ open');
-    expect(collapsed.lastFrame()).not.toContain('tester');
+    expect(withoutStyles(collapsed.lastFrame() ?? '')).toContain('Agents | 1 working | 1 settled');
+    expect(withoutStyles(collapsed.lastFrame() ?? '')).toContain('Down open');
+    expect(withoutStyles(collapsed.lastFrame() ?? '')).not.toContain('tester');
 
     const open = render(
       createElement(AgentsPanel, {
@@ -107,9 +108,9 @@ describe('the delegated-agents dock', () => {
       }),
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(open.lastFrame()).toContain('reviewer · running');
-    expect(open.lastFrame()).toContain('tester · completed');
-    expect(open.lastFrame()).toContain('↑/↓ select');
+    expect(withoutStyles(open.lastFrame() ?? '')).toContain('reviewer | running');
+    expect(withoutStyles(open.lastFrame() ?? '')).toContain('tester | completed');
+    expect(withoutStyles(open.lastFrame() ?? '')).toContain('Up/Down select');
   });
 
   it('counts a waiting question apart from working, names the mid-turn Esc, and marks the selection', async () => {
@@ -133,10 +134,10 @@ describe('the delegated-agents dock', () => {
       }),
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(open.lastFrame()).toContain('Agents · 1 working · 1 waiting');
-    expect(open.lastFrame()).toContain('asker · waiting');
-    expect(open.lastFrame()).toContain('Esc stops the turn');
-    expect(open.lastFrame()).toContain('> ~');
+    expect(withoutStyles(open.lastFrame() ?? '')).toContain('Agents | 1 working | 1 waiting');
+    expect(withoutStyles(open.lastFrame() ?? '')).toContain('asker | waiting');
+    expect(withoutStyles(open.lastFrame() ?? '')).toContain('Esc stops the turn');
+    expect(withoutStyles(open.lastFrame() ?? '')).toContain('> ~');
   });
 
   it('keeps six rows plus the overflow row when more workers exist', async () => {
@@ -154,8 +155,8 @@ describe('the delegated-agents dock', () => {
       }),
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(open.lastFrame()).toContain('3 more · /activity');
-    expect(open.lastFrame()).not.toContain('worker 6');
+    expect(withoutStyles(open.lastFrame() ?? '')).toContain('3 more | /activity');
+    expect(withoutStyles(open.lastFrame() ?? '')).not.toContain('worker 6');
   });
 
   it('draws a workflow-only work status beside the agents line', async () => {
@@ -169,8 +170,8 @@ describe('the delegated-agents dock', () => {
       }),
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(onlyWorkflows.lastFrame()).toContain('Workflows · 2 workflows');
-    expect(onlyWorkflows.lastFrame()).toContain('↓ open');
+    expect(withoutStyles(onlyWorkflows.lastFrame() ?? '')).toContain('Workflows | 2 workflows');
+    expect(withoutStyles(onlyWorkflows.lastFrame() ?? '')).toContain('Down open');
   });
 
   it('draws nothing when no worker is live or recent', () => {
@@ -182,6 +183,6 @@ describe('the delegated-agents dock', () => {
         color: false,
       }),
     );
-    expect(view.lastFrame()).toBe('');
+    expect(withoutStyles(view.lastFrame() ?? '')).toBe('');
   });
 });

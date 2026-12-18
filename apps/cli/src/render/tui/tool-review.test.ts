@@ -823,12 +823,26 @@ it('copies only the escaped masked page after reveal, and never leaks raw detail
   let copied: string | undefined;
   store.bindReviewClipboard((text) => {
     copied = text;
-    return Promise.resolve(true);
+    return { kind: 'written', characters: text.length };
   });
   store.handleReviewInput('c', {});
   await vi.waitFor(() => expect(copied).toBeDefined());
   expect(copied).toContain('<MASK:');
   expect(copied).not.toMatch(/abcdefghijkl|zyxwvutsrq/);
+  await vi.waitFor(() =>
+    expect(store.getSnapshot().review?.message).toContain('Sent to terminal · paste to check'),
+  );
+  for (const [outcome, message] of [
+    [{ kind: 'too-large', base64Length: 80000, limit: 74994 }, 'Masked page too large to copy.'],
+    [{ kind: 'failed' }, 'Clipboard request failed locally.'],
+  ] as const) {
+    const current = store.getSnapshot().review;
+    if (current === undefined) throw new Error('missing review');
+    store.acknowledgeReviewFrame(current, toolReviewPage(current, 80, 24));
+    store.bindReviewClipboard(() => outcome);
+    store.handleReviewInput('c', {});
+    await vi.waitFor(() => expect(store.getSnapshot().review?.message).toBe(message));
+  }
   expect(transcriptDocument(store.getSnapshot().state.transcript)).not.toContain('file.txt');
   expect(JSON.stringify(store.getSnapshot().state)).not.toMatch(/abcdefghijkl|zyxwvutsrq/);
 });
@@ -1022,7 +1036,7 @@ it('refuses explicit copy when no source page has been acknowledged', async () =
   store.openDetails();
   store.bindReviewVisibility(() => true);
   store.handleReviewInput('', { return: true });
-  const copy = vi.fn(() => Promise.resolve(true));
+  const copy = vi.fn(() => ({ kind: 'empty' as const }));
   store.bindReviewClipboard(copy);
   store.handleReviewInput('c', {});
   await Promise.resolve();

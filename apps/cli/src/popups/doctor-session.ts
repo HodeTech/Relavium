@@ -251,6 +251,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       if (!live()) return;
       checks.push(checkConfig(port.probes.config));
       checks.push(checkTools(port.probes.toolHost));
+      if (port.probes.renderer) checks.push(port.probes.renderer());
       if (port.probes.modelConnection !== undefined) checks.push(...port.probes.modelConnection());
       checks.push(...(port.probes.reviewer?.(false) ?? []));
       if (port.probes.confinement !== undefined) {

@@ -56,8 +56,7 @@ describe('legendRows', () => {
 
 describe('the sentence a card says on a terminal below its floor', () => {
   it('names the size it needs, and is one row with the keys that leave on the floor’s own width', () => {
-    expect(TERMINAL_TOO_SMALL_TEXT).toContain('80×24');
-    expect(TERMINAL_TOO_SMALL_TEXT.toLowerCase()).toContain('too small');
+    expect(TERMINAL_TOO_SMALL_TEXT).toBe('Enlarge to 80x24');
     // the longest refusal (a review's full view: the sentence, Deny, the stop key and Esc) fits 80 columns whole, in at most two rows
     const rows = legendRows(
       [

@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import { Text } from './text.js';
@@ -21,6 +22,7 @@ import {
   TERMINAL_TOO_SMALL_TEXT,
 } from './measured-frame-acknowledgement.js';
 import { colorProps } from './projection.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 
 /**
@@ -48,6 +50,7 @@ export function CheckpointCardHost(
     card === undefined ? undefined : snapshot.state.approvalSinceMs,
     props.waitClock,
   );
+  useInlineDecision(props.waitClock, clock, card, 'Continue this turn?', 0, props.hasCustody);
   // The lockout as the card draws it (`(wait)`): the store's display value, one repaint when it opens; the frame's identity does not change.
   const locked = useSyncExternalStore(
     props.store.answerLock.subscribe,
@@ -111,6 +114,7 @@ export function CheckpointCardHost(
           CHECKPOINT_STOP,
           props.size.cols,
           displayWidth,
+          true,
         ).join('\n')}
       </Text>
     );
@@ -126,7 +130,7 @@ export function CheckpointCardHost(
   );
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0}>
-      <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+      <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
         {withGlyphForm(props.color === false, () => checkpointRule(props.size.cols, clock))}
       </Text>
       <Text wrap="truncate-end">{view.fact}</Text>

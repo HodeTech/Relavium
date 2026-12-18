@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 
 import { sanitizeInline } from '../sanitize.js';
+import { usePlainGlyphs } from './text.js';
 import { withGlyphForm } from './glyphs.js';
 import { screenText } from './screen-text.js';
 import { SheetLinesView } from './sheet-lines-view.js';
@@ -37,7 +38,7 @@ function drawable(line: SheetLine): SheetLine {
 
 export function TabHostView(props: Readonly<TabHostViewProps>): ReactElement {
   // The model builds its rows (and measures them) in the glyph form the colour setting asks for: the plain forms when colour is off.
-  const lines = withGlyphForm(!props.color, () =>
+  const lines = withGlyphForm(usePlainGlyphs(props.color), () =>
     tabHostLines(props.state, { columns: props.columns, terminalRows: props.rows }),
   ).map(drawable);
   return <SheetLinesView lines={lines} color={props.color} />;

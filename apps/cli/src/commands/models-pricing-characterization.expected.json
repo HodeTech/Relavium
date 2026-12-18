@@ -616,7 +616,7 @@
   "clear an override of a model the catalog does not price": {
     "exit": 0,
     "refusal": null,
-    "stdout": "Cleared the user price for acme-custom-1 (openai). The catalog does not price this model, so its cost cap will not apply until you price it again.\n",
+    "stdout": "Cleared the user price for acme-custom-1 (openai). The catalog does not price this model. Token limits remain available. Check your billing policy before sending.\n",
     "stderr": "",
     "rows": []
   },

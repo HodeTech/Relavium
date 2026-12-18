@@ -105,7 +105,7 @@ describe('the / palette', () => {
   it('is the same bytes with colour on and off apart from the marker: the weight is not what colour switches', () => {
     const on = frameOf(<PaletteView list={list} state={{ query: '', index: 0 }} color />);
     const off = frameOf(<PaletteView list={list} state={{ query: '', index: 0 }} color={false} />);
-    expect(on.replace('›', '>')).toBe(off);
+    expect(on.replace('›', '>').replace('↑/↓', 'Up/Down').replaceAll(' · ', ' | ')).toBe(off);
   });
 });
 

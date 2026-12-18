@@ -484,12 +484,6 @@ const ALLOWED_READS: readonly {
     reason:
       'builds the transcript of a restored session: text stored in the transcript, in the Unicode form, as the live record of a question is (`questionTranscriptText`). That is text kept as data and not a frame; that a plain session shows `›` there is a gap of the transcript, not of this call',
   },
-  {
-    file: 'render/tui/home-app.tsx',
-    reader: 'hostedRunLabel',
-    reason:
-      'only tested against `undefined` (is there a run label, so is a row reserved): the label is never drawn from this call',
-  },
 ];
 
 // ── the rule ───────────────────────────────────────────────────────────────────────────────────────────────────────────────

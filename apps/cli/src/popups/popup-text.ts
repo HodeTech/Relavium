@@ -106,3 +106,13 @@ export function fitNotice(...forms: readonly string[]): string {
   const fits = forms.find((text) => displayWidth(text) <= POPUP_NOTICE_MAX_COLUMNS);
   return fits ?? clipLine(forms.at(-1) ?? '', POPUP_NOTICE_MAX_COLUMNS);
 }
+
+/** An estimate is a single word for layout. Restore the ordinary space
+ * before display and copy. Approval amounts never take this path. */
+export function wrapUsage(text: string, columns = POPUP_TEXT_COLUMNS, hang = 0): string[] {
+  const grouped = text.replace(/Est\. \$[0-9]{1,8}\.[0-9]{4,8}/gu, (pair) =>
+    pair.length > columns - hang ? '' : pair.replace(' ', '\ue000'),
+  );
+  const rows = hang === 0 ? wrapPopupText(grouped, columns) : wrapHanging(grouped, columns, hang);
+  return rows.map((row) => row.replaceAll('Est.\ue000$', 'Est. $'));
+}

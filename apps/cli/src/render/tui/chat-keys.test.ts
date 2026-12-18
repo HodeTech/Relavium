@@ -566,7 +566,9 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         queueDraft(m.store, 'added during preparation', [], true);
         await vi.waitFor(() => {
           const text = m.text();
-          expect(text).toContain('2 preparing to send · 1 waiting');
+          expect(text).toContain(
+            variant.color ? '2 preparing to send · 1 waiting' : '2 preparing to send | 1 waiting',
+          );
           expect(text).toContain('first pending');
           expect(text).toContain('added during preparation');
           expect(text).toContain('Esc pauses the queue');
@@ -615,7 +617,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
           const text = m.text();
           expect(text).toContain('Turn limit 50 reached');
           if (!proactive) expect(text).toContain('Session turn limit reached (limit 50)');
-          expect(text).toContain('↑ take back');
+          expect(text).toContain('Up take back');
           expect(text).not.toContain('Enter send waiting');
         });
         m.key('\r');
@@ -810,7 +812,7 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
         m.key(kind === 'prefix' ? '\x18' : '\x18q');
         await vi.waitFor(() =>
           expect(m.text()).toContain(
-            kind === 'prefix' ? '[q] Queue · Esc back' : '[d] Remove message',
+            kind === 'prefix' ? '[q] Queue | Esc back' : '[d] Remove message',
           ),
         );
         const head = m.store.getSnapshot().queue.items[0];
@@ -1140,10 +1142,10 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       await m.settle();
       await vi.waitFor(() => expect(m.text()).toContain('[Ctrl+X] [q] Queue'));
       pressAll(m, 'queueManage', 0);
-      await vi.waitFor(() => expect(m.text()).toContain('[q] Queue · Esc back'));
+      await vi.waitFor(() => expect(m.text()).toContain('[q] Queue | Esc back'));
       pressAll(m, 'queueManage', 1);
       await vi.waitFor(() => {
-        expect(m.text()).toContain('[d] Remove message · Esc back');
+        expect(m.text()).toContain('[d] Remove message | Esc back');
         expect(m.text()).toContain('remove this');
         expect(m.text()).not.toContain('Esc stops the turn');
       });
@@ -1152,7 +1154,7 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       await vi.waitFor(() => {
         expect(m.store.getSnapshot().queue.items.map((item) => item.text)).toEqual(['keep this']);
         expect(m.text()).toContain(
-          'Message removed · [Ctrl+C] stop, pause & arm · Esc stop & continue',
+          'Message removed | [Ctrl+C] stop, pause & arm | Esc stop & continue',
         );
       });
       m.key('dd');

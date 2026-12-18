@@ -205,10 +205,11 @@ describe('a chat in `auto` whose operator file changes while it runs', () => {
     writeGlobal({ mode: 'ask', accepted: true });
     let seen: readonly string[] = [];
     let mode: string | undefined;
-    const { deps } = chatDeps(async (ctx) => {
+    const { deps, policy } = chatDeps(async (ctx) => {
       ctx.startSession();
       await ctx.onActivated?.(() => !ctx.shouldStop());
       ctx.onModeChange?.('auto');
+      expect(ctx.store.getSnapshot().mode).toBe('auto');
       writeFileSync(configFile(), '[preferences\nauto_risks_accepted = = 1\n'); // not TOML
       await ctx.processLine('hello');
       seen = noticesOf(ctx.store);
@@ -217,7 +218,42 @@ describe('a chat in `auto` whose operator file changes while it runs', () => {
     }, 1);
     await chatCommand({ agent: undefined }, deps);
     expect(mode).toBe('ask');
+    expect(policy()?.hostLabel).toBe('ask');
+    expect(modeRecords()).toEqual(['ask→auto', 'auto→ask']);
+    expect(seen.some((text) => text.includes('Cannot verify the token budget'))).toBe(true);
     expect(seen.filter((text) => text === AUTO_UNREADABLE_NOTICE)).toHaveLength(1);
     expect(seen).not.toContain(AUTO_WITHDRAWN_NOTICE);
   });
 });
+
+it.each([true, false])(
+  'keeps the budget pause and independently samples Auto acceptance (accepted=%s)',
+  async (accepted) => {
+    writeGlobal({ mode: 'ask', accepted: true });
+    const paused = vi.fn();
+    const { deps, policy } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      ctx.onModeChange?.('auto');
+      await ctx.processLine('first');
+      expect(ctx.store.getSnapshot().mode).toBe('auto');
+      writeFileSync(
+        configFile(),
+        '[preferences]\nchat_max_total_tokens = 15\n' +
+          (accepted ? 'auto_risks_accepted = ' + String(AUTO_RISKS_VERSION) + '\n' : ''),
+      );
+      await ctx.processLine('held', undefined, undefined, undefined, paused);
+      expect(paused).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'reached', used: 15, cap: 15 }),
+      );
+      expect(ctx.store.getSnapshot().mode).toBe(accepted ? 'auto' : 'ask');
+      expect(noticesOf(ctx.store).filter((text) => text === AUTO_WITHDRAWN_NOTICE)).toHaveLength(
+        accepted ? 0 : 1,
+      );
+      return { kind: 'exit' };
+    }, 1);
+    await chatCommand({ agent: undefined }, deps);
+    expect(policy()?.hostLabel).toBe(accepted ? 'auto' : 'ask');
+    expect(modeRecords()).toEqual(accepted ? ['ask→auto'] : ['ask→auto', 'auto→ask']);
+  },
+);

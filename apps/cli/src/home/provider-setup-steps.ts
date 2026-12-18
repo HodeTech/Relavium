@@ -22,6 +22,7 @@ import type { StandardEnvKeyPolicy } from '../engine/standard-env-policy.js';
 import { scrubSetupText, type OnboardingDeps, type SetupPrompts } from '../onboarding/wizard.js';
 import {
   SAVED_UNCONFIRMED,
+  SETUP_INLINE_HINT,
   SETUP_NEXT_STEP,
   STARTER_ONCE_NOTICE,
   STARTER_SAVED_NOTICE,
@@ -345,13 +346,14 @@ const STARTER_GRANT: Record<
   saved: () => ({
     notice: STARTER_SAVED_NOTICE,
     named: true,
-    lines: [SETUP_NEXT_STEP],
+    lines: [SETUP_INLINE_HINT, SETUP_NEXT_STEP],
   }),
   unconfirmed: () => ({
     notice: STARTER_UNCONFIRMED_NOTICE,
     named: true,
     lines: [
       'The default model was saved, but persistence after a crash is unconfirmed.',
+      SETUP_INLINE_HINT,
       SETUP_NEXT_STEP,
     ],
   }),

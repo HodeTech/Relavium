@@ -245,21 +245,29 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     return f.lastFrameWith('Standing:') ?? '';
   };
 
-  it('says what the command is, where it stands and where it runs, and words the answers for this command', async () => {
-    const f = fast();
-    await f.ready();
-    open(f, ['npm', 'test'], facts());
-    const frame = await shown(f);
-    expect(frame).toContain('Run npm test');
-    expect(frame).toContain('Standing: not pre-approved \u00b7 Runs in: /work/project');
-    expect(frame).toContain('[Ctrl+Y] Allow once Â· [Ctrl+G] Review access for this chat');
-    expect(frame, 'no answer remembers a command').not.toContain('[Ctrl+O]');
-    expect(frame).toContain('[v] view');
-    expect(frame).toContain('[Ctrl+C] / Esc stops the turn');
-    expect(frame).not.toContain('Allow all');
-    expect(frame, 'a command card has no tool-identity row').not.toMatch(/^run_command/mu);
-    for (const row of frame.split('\n')) expect(row.length, row).toBeLessThanOrEqual(80);
-  });
+  it.each([
+    [false, ' | '],
+    [true, ' Â· '],
+  ] as const)(
+    'says what the command is, where it stands and where it runs, and words the answers for this command (color=%s)',
+    async (color, separator) => {
+      const f = fixture(host, true, color, new PlainTtyOutput(), {}, FAST);
+      await f.ready();
+      open(f, ['npm', 'test'], facts());
+      const frame = await shown(f);
+      expect(frame).toContain('Run npm test');
+      expect(frame).toContain(`Standing: not pre-approved${separator}Runs in: /work/project`);
+      expect(frame).toContain(
+        `[Ctrl+Y] Allow once${separator}[Ctrl+G] Review access for this chat`,
+      );
+      expect(frame, 'no answer remembers a command').not.toContain('[Ctrl+O]');
+      expect(frame).toContain('[v] view');
+      expect(frame).toContain('[Ctrl+C] / Esc stops the turn');
+      expect(frame).not.toContain('Allow all');
+      expect(frame, 'a command card has no tool-identity row').not.toMatch(/^run_command/mu);
+      for (const row of frame.split('\n')) expect(row.length, row).toBeLessThanOrEqual(80);
+    },
+  );
 
   it('a command on the projectâ€™s allowlist says whose list it is', async () => {
     const f = fast();
@@ -319,7 +327,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     // The full view's own second row: Esc steps back here (the card's "Esc stops the turn" would be false), Ctrl+C stops.
     await vi.waitFor(() =>
       expect(f.text()).toContain(
-        'Enter confirm Â· any other key cancels Â· [Ctrl+C] stops the turn Â· Esc back',
+        'Enter confirm | any other key cancels | [Ctrl+C] stops the turn | Esc back',
       ),
     );
     f.input.push('\x1b');
@@ -376,7 +384,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
       .then((answer) => answers.push(answer))
       .catch(() => undefined);
     await vi.waitFor(() => {
-      expect(f.text()).toContain('Approval needed Â· ask mode');
+      expect(f.text()).toContain('Approval needed | ask mode');
       expect(f.text()).toContain('Asked because: ask mode asks before every action');
       expect(f.text()).toContain('[Ctrl+G] Review access for this chat');
     });
@@ -436,7 +444,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     open(f, argv, facts());
     const frame = await shown(f);
     for (const argument of argv) expect(frame, argument).toContain(`  ${argument}\n`);
-    const keys = '[Ctrl+Y] Allow once Â· [Ctrl+G] Review access for this chat';
+    const keys = '[Ctrl+Y] Allow once | [Ctrl+G] Review access for this chat';
     expect(frame).toContain(keys);
     expect(frame).not.toMatch(/more lines|not shown/u);
     // A key typed just before an answer is refused with a note; the note takes the row kept for it, not a row of the command.
@@ -472,13 +480,13 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     expect(card.replace(/\n {2}/gu, ' ')).toMatch(/\d rows of this command are not shown/u);
     await seen();
     f.input.push('v');
-    await vi.waitFor(() => expect(f.text()).toContain('Review \u00b7 tool run_command'));
-    const full = f.lastFrameWith('Review \u00b7 tool run_command') ?? '';
+    await vi.waitFor(() => expect(f.text()).toContain('Review | tool run_command'));
+    const full = f.lastFrameWith('Review | tool run_command') ?? '';
     expect(full).toContain('Standing: not pre-approved');
     expect(full).toContain('/work/project');
     for (const argument of ['--silent', '--coverage'])
       expect(full, argument).toContain(`  ${argument}\n`);
-    expect(full).toContain('[Ctrl+Y] Allow once Â· [Ctrl+G] Review access for this chat');
+    expect(full).toContain('[Ctrl+Y] Allow once | [Ctrl+G] Review access for this chat');
     expect(full).not.toContain('[Ctrl+O]');
     expect(full, 'a command is not held to the file toolsâ€™ path rules, and says so').toContain(
       'Approving runs exactly this command; file-tool path rules do not limit it.',
@@ -516,7 +524,7 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     expect(answers).toEqual([]);
     // Reading it (the full view, then reveal) is what unlocks the answers.
     f.input.push('v');
-    await vi.waitFor(() => expect(f.text()).toContain('Review \u00b7 tool run_command'));
+    await vi.waitFor(() => expect(f.text()).toContain('Review | tool run_command'));
     await wait(60);
     f.input.push('r');
     await wait(APPROVAL_TYPEAHEAD_MS + 300);
@@ -747,6 +755,7 @@ describe.each(['chat', 'home'] as const)(
       await wait(250);
       f.input.push('v');
       await wait(200);
+      expect(f.text()).not.toContain('Review | tool run_command');
       expect(f.text()).not.toContain('Review Â· tool run_command');
       expect(answers).toEqual([]);
     });

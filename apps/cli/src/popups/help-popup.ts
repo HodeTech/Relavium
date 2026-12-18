@@ -78,6 +78,20 @@ export function helpLines(surface: ReportSurface, keys: HelpPort['keys']): reado
     ...labelled('b', 8, 'Return to the card outside search.'),
     ...labelled('Ctrl+N', 8, 'Deny the request. The model may continue.'),
     ...labelled('Ctrl+C', 8, 'Deny the request and stop this turn.'),
+    '',
+    'Screen readers and native scrollback',
+    ...wrapHanging(
+      'Start with relavium --no-alt-screen to keep terminal history and hear new questions once. Inline progress markers stay still.',
+      POPUP_TEXT_COLUMNS,
+      0,
+    ),
+    '',
+    'Copying',
+    ...wrapHanging(
+      'tmux and remote terminals may block clipboard requests. Paste to check, or use /scrollback or /edit.',
+      POPUP_TEXT_COLUMNS,
+      0,
+    ),
   ];
 }
 

@@ -7,7 +7,7 @@ const rows = (source: string, width = 80): string[] =>
 
 describe('markdown subset and geometry', () => {
   it('parses nested constructs in quotes, including fences and headings', () => {
-    expect(rows('> # Title\n> ```ts\n>   x\n> ```')).toEqual(['│ Title', '│ ts', '│ │   x']);
+    expect(rows('> # Title\n> ```ts\n>   x\n> ```')).toEqual(['│ Title', '', '│ ts', '│ │   x']);
     expect(rows('> - one\n>   - two')).toEqual(['│ • one', '│   • two']);
   });
   it('recognizes blocks inside list items with hanging indentation', () => {
@@ -204,4 +204,18 @@ describe('markdown subset and geometry', () => {
       }
     }
   });
+});
+
+it('keeps heading depth and one following gap across a streaming cache boundary', () => {
+  const source = '# First\n\n## Second\n### Third\n#### Fourth\n##### Fifth\n###### Sixth';
+  const lines = rows(source);
+  expect(lines).toEqual([
+    'First',
+    '',
+    'Second',
+    '### Third',
+    '#### Fourth',
+    '##### Fifth',
+    '###### Sixth',
+  ]);
 });

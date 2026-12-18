@@ -3,11 +3,13 @@ import './force-color.js';
 import { render } from 'ink-testing-library';
 import { describe, expect, it } from 'vitest';
 
+import { withoutStyles } from './harness-util.js';
 import { HomeView } from './home-view.js';
+import { tagStyles } from './legend-golden/frames.js';
 
 /**
  * The keyless call to action is the accent colour and not dim (MVP-11 Step 2.4, ADR-0146 §5): it must not read like a footnote. The hint
- * under the prompt stays dim. `./force-color.js` comes first so that chalk emits the sequences the frame is read from.
+ * under the prompt uses bold keys and full-contrast verbs. `./force-color.js` comes first so that chalk emits the sequences the frame is read from.
  */
 const CYAN = '\x1b[36m';
 const DIM = '\x1b[2m';
@@ -35,7 +37,7 @@ function rowOf(color: boolean, needle: string): string {
   );
   const frame = view.lastFrame() ?? '';
   view.unmount();
-  const row = frame.split('\n').find((line) => line.includes(needle));
+  const row = frame.split('\n').find((line) => withoutStyles(line).includes(needle));
   if (row === undefined) throw new Error(`no row with "${needle}" in:\n${frame}`);
   return row;
 }
@@ -48,15 +50,30 @@ describe('the keyless line colour', () => {
   });
 
   it('is plain words with colour off: no colour and no dim sequence', () => {
-    const row = rowOf(false, LINE);
-    expect(row).toContain(LINE);
+    const line = 'No provider key yet | Enter connect | /providers';
+    const row = rowOf(false, line);
+    expect(row).toContain(line);
     expect(row).not.toContain(CYAN);
     expect(row).not.toContain(DIM);
   });
 
-  it('leaves the hint under the prompt dim, so the call to action is the louder of the two', () => {
-    const hint = rowOf(true, 'Enter connect a provider');
-    expect(hint).toContain(DIM);
-    expect(hint).not.toContain(CYAN);
-  });
+  it.each([true, false])(
+    'draws the keys in bold and their verbs at full contrast (colour=%s)',
+    (color) => {
+      const hint = rowOf(color, 'Enter connect a provider');
+      const separator = color ? ' · ' : ' | ';
+      expect(withoutStyles(hint).trim()).toBe(
+        ['Enter connect a provider', '[/] commands', '[Ctrl+C] exit (twice)'].join(separator),
+      );
+      expect(tagStyles(hint).trim()).toBe(
+        [
+          '⟦bold: Enter⟧ connect a provider',
+          '⟦bold: [/]⟧ commands',
+          '⟦bold: [Ctrl+C]⟧ exit (twice)',
+        ].join(separator),
+      );
+      expect(hint).not.toContain(DIM);
+      expect(hint).not.toContain(CYAN);
+    },
+  );
 });

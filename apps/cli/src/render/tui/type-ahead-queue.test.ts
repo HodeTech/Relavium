@@ -8,7 +8,7 @@ import {
 import { createChatStore } from './chat-store.js';
 import { releaseQueuedDrafts, type QueuedTurnAdmission } from './queue-host.js';
 import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
-import { queueStripRows } from './queue-strip.js';
+import { queueStripRows as renderedQueue } from './queue-strip.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 import {
   beginQueuedTurn,
@@ -423,7 +423,7 @@ describe('type-ahead ownership', () => {
     expect(rows[1]).not.toContain('›');
     expect(rows[1]).not.toContain('[Ctrl+Y]');
     expect(rows.slice(2)).toEqual(['… 2 more', 'four']);
-    const actions = '[Ctrl+X] [q] Queue';
+    const actions = true;
     expect(queueStripRows(state, 68, true, false, actions)[0]).toBe(
       '4 waiting · auto unasked · [Ctrl+X] [q] Queue',
     );
@@ -449,3 +449,7 @@ describe('type-ahead ownership', () => {
       );
   });
 });
+
+function queueStripRows(...args: Parameters<typeof renderedQueue>) {
+  return renderedQueue(...args).map((row) => row.text);
+}

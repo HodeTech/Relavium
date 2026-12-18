@@ -75,7 +75,7 @@ describe.each(['alt', 'inline'] as const)(
         const { open } = await withNotice(m, report);
         expect(open.length).toBeLessThanOrEqual(23);
         expect(hintRow(open)).toBeGreaterThan(promptRow(open));
-        expect(open.some((row) => row.startsWith('      Notice 1–'))).toBe(true);
+        expect(open.some((row) => row.startsWith('      Notice 1-'))).toBe(true);
       } finally {
         m.unmount();
       }

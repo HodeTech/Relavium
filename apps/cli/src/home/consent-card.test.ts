@@ -472,7 +472,7 @@ describe('a path at the gate`s bound is painted whole at 80x24, and a longer one
       const painted = output.frames
         .join('')
         .replace(new RegExp(String.raw`\u001B\[[0-9;?]*[A-Za-z]`, 'g'), '')
-        .replace(/│/g, '')
+        .replace(/^[ \t]*[│|] /gm, '')
         .replace(/\s+/g, '');
       return { outcome, painted };
     } finally {

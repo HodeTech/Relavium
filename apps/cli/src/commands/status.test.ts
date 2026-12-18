@@ -80,6 +80,14 @@ describe('statusCommand', () => {
     );
     expect(finished.out()).toContain('run done-1 — completed');
     expect(finished.out()).not.toContain('live-1');
+    expect(finished.out()).not.toContain('Usage unavailable');
+    const interactive = captureIo({ TERM: 'xterm-256color' });
+    const screen = { ...interactive.io, stdinIsTty: true, stdoutIsTty: true };
+    expect(await statusCommand({ ...deps(screen), ...noOutbox }, { runId: 'done-1' })).toBe(
+      EXIT_CODES.success,
+    );
+    expect(interactive.out()).toContain('Usage unavailable');
+    expect(interactive.out()).toContain('usage unverified');
     const active = captureIo();
     await statusCommand({ ...deps(active.io, true), ...noOutbox }, { runId: 'live-1' });
     const records = parseNdjson(active.out());

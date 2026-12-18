@@ -41,13 +41,13 @@ import { UNVERIFIED_USAGE, createUsageAccumulator } from './usage-coverage.js';
  *
  * **Cost is never a bare zero.** A node's money is read in this order and the row says which it used:
  * (1) the sum of the node's `cost:attempt_settled` rows (exact, ADR-0076); (2) failing that, the node's boundary
- * cost from `step_executions.cost_microcents`, marked approximate (`~`) because under a fan-out it is a delta of
+ * cost from `step_executions.cost_microcents`, marked approximate because under a fan-out it is a delta of
  * the run-wide counter; (3) failing both, the row's absence sentence (below). The column defaults to `0`, so a `0`
  * there is indistinguishable from "never written" and is treated as absent, never shown as a price.
  *
  * **Tokens follow the cost, never a bare zero either.** A node's tokens are read in this order and the row says
  * which it used: (1) the sum of the `inputTokens` and `outputTokens` of the node's `cost:attempt_settled` rows,
- * the very attempts that give its cost, so a node that failed after a billed call and a node that succeeded on its
+ * plus any disjoint cache reads and writes. These are the same attempts that give its cost, so a node that failed after a billed call and a node that succeeded on its
  * second attempt both show every attempt's tokens beside a cost that covers every attempt; (2) failing that, the
  * step row's tokens, for a COMPLETED node only (the step row of a failed attempt carries no tokens, so its `0` is
  * "never written", not a count); (3) failing both, the row's absence sentence. The run header's total is the same sum
@@ -323,7 +323,7 @@ export type NodeCost =
       readonly text: string;
     }
   | {
-      /** The step row's boundary cost — a delta of the run-wide counter, so approximate (`~`). */
+      /** The step row's boundary cost — a delta of the run-wide counter, so approximate. */
       readonly source: 'boundary';
       readonly microcents: number;
       readonly approximate: true;
@@ -372,13 +372,13 @@ export function buildNodeCost(input: {
       microcents: boundaryMicrocents,
       approximate: true,
       unpricedCalls: 0,
-      text: `~${formatReportedCost(boundaryMicrocents, coverage, 0)}`,
+      text: formatReportedCost(boundaryMicrocents, coverage, 0),
     };
   }
   return { source: 'none', approximate: false, unpricedCalls: 0, text: absence };
 }
 
-/** A node's (or an attempt's) tokens, with the source they were read from. There is no cached count: the column is never written. */
+/** A node's (or an attempt's) tokens, with the source they were read from. Cache counts come only from durable receipts. */
 export type NodeTokens =
   | {
       /** The sum of `cost:attempt_settled` rows — the same attempts that give the cost. */
@@ -399,6 +399,28 @@ export type NodeTokens =
       readonly source: 'none';
       readonly text: AbsenceText;
     };
+
+function attemptTokens(
+  sum: { input: number; output: number },
+  rows: readonly CostAttemptSettledEvent[],
+): string {
+  const read = rows.reduce((n, row) => n + (row.cacheReadTokens ?? 0), 0);
+  const written = rows.reduce((n, row) => n + (row.cacheWriteTokens ?? 0), 0);
+  const total = sum.input + sum.output + read + written;
+  if (!Number.isSafeInteger(total)) return 'Token total out of range';
+  const count = (n: number) => n.toLocaleString('en-US');
+  const io = '↑' + count(sum.input) + ' ↓' + count(sum.output);
+  return read + written === 0
+    ? io
+    : count(total) +
+        ' tokens · ' +
+        io +
+        ' · ' +
+        count(read) +
+        ' cache read · ' +
+        count(written) +
+        ' cache write';
+}
 
 /** The `inputTokens` and `outputTokens` of `rows`, summed. */
 function sumSettledTokens(rows: readonly CostAttemptSettledEvent[]): {
@@ -447,7 +469,7 @@ export function buildNodeTokens(input: {
   const { settled, completedStep, absence = NOT_RECORDED } = input;
   if (settled.length > 0) {
     const sum = sumSettledTokens(settled);
-    return { source: 'attempts', ...sum, text: formatTokens(sum) };
+    return { source: 'attempts', ...sum, text: attemptTokens(sum, settled) };
   }
   if (completedStep !== undefined) {
     return { source: 'step', ...completedStep, text: formatTokens(completedStep) };
@@ -917,7 +939,7 @@ function runTokens(
   );
   if (settledRows.length > 0) {
     const sum = sumSettledTokens(settledRows);
-    return { ...sum, text: formatTokens(sum) };
+    return { ...sum, text: attemptTokens(sum, settledRows) };
   }
   const totals = { input: run.totalInputTokens, output: run.totalOutputTokens };
   const unrecorded = totals.input === 0 && totals.output === 0;

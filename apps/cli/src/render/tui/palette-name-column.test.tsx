@@ -99,7 +99,7 @@ describe.each(['down', 'up'] as const)('the description column of a %s palette',
   it('reads the dim row’s reason in the same column, and a no-colour terminal loses nothing', () => {
     const rows = drawn(COMMANDS, layout);
     const dim = rows.find((line) => line.includes('/clear')) ?? '';
-    expect(dim).toContain('unavailable · no conversation to clear');
+    expect(dim).toContain('unavailable | no conversation to clear');
     expect(descriptionColumn(dim, '/clear')).toBe(
       descriptionColumn(rows.find((l) => l.includes('/cost')) ?? '', '/cost'),
     );
@@ -134,10 +134,12 @@ describe.each(['down', 'up'] as const)('the description column of a %s palette',
     );
     const cutRow = rows.find((line) => line.includes('Does a thing.')) ?? '';
     const okRow = rows.find((line) => line.includes('/ok')) ?? '';
-    const ELLIPSIS = String.fromCodePoint(0x2026);
-    expect(cutRow).toContain(`${long.slice(0, PALETTE_NAME_COLUMN_MAX - 1)}${ELLIPSIS}  Does`);
+    const ELLIPSIS = '...';
+    expect(cutRow).toContain(
+      `${long.slice(0, PALETTE_NAME_COLUMN_MAX - ELLIPSIS.length)}${ELLIPSIS}  Does`,
+    );
     expect(cutRow).not.toContain(long);
-    expect(descriptionColumn(okRow, '/ok')).toBe(descriptionColumn(cutRow, '…'));
+    expect(descriptionColumn(okRow, '/ok')).toBe(descriptionColumn(cutRow, ELLIPSIS));
     expect(descriptionColumn(okRow, '/ok')).toBe(2 + PALETTE_NAME_COLUMN_MAX + 2);
   });
 

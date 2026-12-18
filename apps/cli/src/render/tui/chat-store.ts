@@ -44,6 +44,9 @@ import {
   type ChordKey,
   type LockDisplay,
 } from './chord-guard.js';
+import { detailRows, groupToolCalls, NO_EXPANDED_GROUPS, type DetailRow } from './tool-fold.js';
+import { attemptClipboardWrite, maskedCopyNotice, type ClipboardWriter } from '../clipboard.js';
+import { addReceipt, seedMeter, type Meter, type UsageRow } from '../usage-summary.js';
 import type { ToolDisplay } from './tool-display.js';
 import {
   initialQuestionCard,
@@ -226,6 +229,7 @@ export interface ChatStoreSnapshot {
   readonly instructionFrame?: object;
   /** Identity of the frame the checkpoint card is showing: fresh when it opens and when the terminal is resized or resumed. */
   readonly checkpointFrame: object | undefined;
+  readonly expandedGroups?: ReadonlySet<string>;
   readonly toolDisplays: ReadonlyMap<string, ToolDisplay>;
   readonly tick: number;
   readonly color: boolean;
@@ -272,6 +276,7 @@ export interface ChatStoreController extends ChatStore {
   /** A retired writer clears its transient queue without a user edit. */
   readonly isSealed: () => boolean;
   sealToolPreviews: () => void;
+  toggleToolGroup: (id: string) => void;
   openDetails: (callId?: string) => void;
   closeDetails: () => void;
   invalidateToolReview: () => void;
@@ -288,7 +293,7 @@ export interface ChatStoreController extends ChatStore {
    */
   readonly answerLock: LockDisplay;
   bindReviewVisibility: (visible: (() => boolean) | undefined) => void;
-  bindReviewClipboard: (copy: ((text: string) => Promise<boolean>) | undefined) => void;
+  bindReviewClipboard: (copy: ClipboardWriter | undefined) => void;
   acknowledgeReviewFrame: (review: ToolReviewState, page: ReviewPage | undefined) => void;
   /**
    * The single keyboard owner of every card. `'abort'`: a card was settled as a stop and the surface must now abort the turn (an
@@ -304,8 +309,10 @@ export interface ChatStoreController extends ChatStore {
   /** Bind the frozen instance policy before the session receives input. */
   setMemoryPolicy: (memory: Readonly<Memory> | undefined) => void;
   /** Bind actual endpoint capacity; undefined deliberately clears a catalog alias. */
+  setChatTokenCap?: (cap: number | 'unverified' | undefined) => void;
   setContextWindow?: (window: number | undefined) => void;
   /** Reduce a session event; flush immediately for a lifecycle event, else mark dirty (coalesced). */
+  stageUsage: (snapshot: { readonly rows: readonly UsageRow[] }) => void;
   apply: (event: SessionStreamHandleEvent) => void;
   /** Bind the current session's authority for a cap already reached on restore or during a turn. */
   bindSessionTurnCap: (readReachedCap: () => number | undefined) => void;
@@ -327,7 +334,7 @@ export interface ChatStoreController extends ChatStore {
    * The frame loop: advance the spinner tick and repaint when there is coalesced (dirty) state, when a turn is in flight and not blocked on the
    * person, or while the confirmation of a wider grant is shown. A card that waits is not repainted by it (ADR-0147 §2).
    */
-  tick: () => void;
+  tick: (animate?: boolean) => void;
   /** Force a repaint (used on finalize to paint the last frame). */
   flush: () => void;
   /** The persistent one-line session summary (model · cost · turns) for after-unmount output (Step-5 teardown). */
@@ -464,6 +471,7 @@ export function createChatStore(
   // width, so the tail must be laid out from the text as it is drawn. Chunk-safe: it holds back what a later chunk could still change.
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
+  let recorded: Meter | undefined;
   let queue = EMPTY_QUEUE;
   let readReachedCap: (() => number | undefined) | undefined;
   let turnStopRequested = false;
@@ -649,11 +657,36 @@ export function createChatStore(
   // The frame last flushed still asks the confirmation of a wider grant, which lapses with time: the tick repaints until it is gone.
   const confirmationShown = (): boolean => snapshot.alwaysConfirm;
   let toolDisplays = new Map<string, ToolDisplay>();
+  let expandedGroups = NO_EXPANDED_GROUPS;
+  const listCalls = () => detailRows(state.transcript, expandedGroups, toolDisplays);
+  const toggleToolGroup = (id: string) => {
+    if (
+      sealed ||
+      waitingOnPerson() ||
+      (review && !(review.kind === 'details' && review.screen === 'list'))
+    )
+      return;
+    const groups = groupToolCalls(state.transcript, expandedGroups, toolDisplays);
+    const active = new Set<string>();
+    for (const row of groups) if (row.role === 'tools' && row.group) active.add(row.group.id);
+    if (!active.has(id)) return;
+    const next = new Set([...expandedGroups].filter((k) => active.has(k)));
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    expandedGroups = next;
+    if (review) {
+      const rows = listCalls();
+      const selected = rows.findIndex((item) => item.group?.id === id);
+      review = { ...review, selected: Math.max(0, selected), callId: rows[selected]?.callId };
+      reviewPage = undefined;
+    }
+    flush();
+  };
   let sources: import('../../web/live-sources.js').LiveSources | undefined;
   let unbindSources: (() => void) | undefined;
   let sealed = false;
   let reviewVisible: (() => boolean) | undefined;
-  let reviewClipboard: ((text: string) => Promise<boolean>) | undefined;
+  let reviewClipboard: ClipboardWriter | undefined;
   let reviewPage: ReviewPage | undefined;
   // A read-only inspection must never cover a newly arrived decision card.
   const dismissDetails = (): boolean => {
@@ -780,6 +813,7 @@ export function createChatStore(
         ? {}
         : { instructionConsent, instructionFrame }),
       toolDisplays,
+      expandedGroups,
       tick: tickCount,
       color,
       markdown,
@@ -826,29 +860,32 @@ export function createChatStore(
       return;
     }
     const masked = reviewPage.maskedRows.join('\n');
-    void reviewClipboard(masked).then(
-      (ok) => {
-        if (review !== expected || sealed) return;
-        review = {
-          ...review,
-          message: ok ? 'Masked page sent to terminal clipboard.' : 'Clipboard write failed.',
-        };
-        flush();
-      },
-      () => {
-        if (review === expected && !sealed) {
-          review = { ...review, message: 'Clipboard write failed.' };
-          flush();
-        }
-      },
-    );
+    void attemptClipboardWrite(reviewClipboard, masked).then((outcome) => {
+      if (review !== expected || sealed) return;
+      review = { ...review, message: maskedCopyNotice(outcome) };
+      flush();
+    });
   };
 
   const reconcileListSelection = (): void => {
     if (review?.screen !== 'list') return;
-    const callId = review.callId ?? toolDisplays.keys().next().value;
-    const selected = callId === undefined ? -1 : [...toolDisplays.keys()].indexOf(callId);
-    review = selected < 0 ? undefined : { ...review, callId, selected };
+    const rows = listCalls();
+    const before = detailRows(snapshot.state.transcript, expandedGroups, snapshot.toolDisplays)[
+      review.selected
+    ];
+    const previous = review.callId;
+    const selected = rows.findIndex((row) =>
+      before?.group && !before.group.expanded
+        ? row.group?.id === before.group.id
+        : previous !== undefined && row.callId === previous,
+    );
+    if (selected < 0 && previous !== undefined) {
+      // Never make Enter inspect a neighbour after eviction.
+      dismissDetails();
+      return;
+    }
+    const index = selected < 0 ? Math.max(0, Math.min(rows.length - 1, review.selected)) : selected;
+    review = { ...review, callId: rows[index]?.callId, selected: index };
     reviewPage = undefined;
   };
 
@@ -897,7 +934,7 @@ export function createChatStore(
   const transitionReviewState = (
     previous: ToolReviewState,
     next: ToolReviewState,
-    calls: readonly ToolDisplay[],
+    calls: readonly DetailRow[],
   ): ToolReviewState => {
     if (next.screen !== 'list') return next;
     return {
@@ -906,7 +943,10 @@ export function createChatStore(
       selected:
         previous.screen === 'list'
           ? next.selected
-          : calls.findIndex((call) => call.callId === previous.callId),
+          : Math.max(
+              0,
+              calls.findIndex((call) => call.callId === previous.callId),
+            ),
     };
   };
 
@@ -1157,7 +1197,12 @@ export function createChatStore(
     applyToolLiveEvent: (event) => {
       if (sealed) return;
       const observation = event.phase === 'completed' ? sources?.display(event.callId) : undefined;
-      state = reduceToolLiveEvent(state, event, observation);
+      state = reduceToolLiveEvent(
+        state,
+        event,
+        observation,
+        toolDisplays.get(event.callId)?.reviewed === true,
+      );
       if (event.phase === 'started') {
         markdown.reset();
         terminal.reset();
@@ -1227,6 +1272,7 @@ export function createChatStore(
       if (pendingInstruction !== undefined) closeInstructionCard()?.reject(abortError());
       flush();
     },
+    toggleToolGroup,
     openDetails: (callId) => {
       if (
         !sealed &&
@@ -1248,7 +1294,7 @@ export function createChatStore(
           return;
         }
         // The list opens on the newest call: the one the person has just seen happen is the one they are asking about.
-        const ids = [...toolDisplays.keys()];
+        const ids = listCalls().map((row) => row.callId);
         review = {
           ...initialToolReview('details', ids.at(-1)),
           selected: Math.max(0, ids.length - 1),
@@ -1390,11 +1436,29 @@ export function createChatStore(
           if (
             action.kind === 'copy' &&
             instructionVisible?.() === true &&
-            instructionFrameContent?.review?.valid === true
-          )
-            void reviewClipboard?.(instructionFrameContent.review.maskedRows.join('\n')).catch(
-              () => false,
-            );
+            instructionFrameContent?.review?.valid === true &&
+            reviewClipboard !== undefined
+          ) {
+            const expected = instructionFrame;
+            const masked = instructionFrameContent.review.maskedRows.join('\n');
+            void attemptClipboardWrite(reviewClipboard, masked).then((outcome) => {
+              if (
+                sealed ||
+                expected !== instructionFrame ||
+                instructionConsent?.textReview === undefined
+              )
+                return;
+              instructionConsent = {
+                ...instructionConsent,
+                textReview: {
+                  ...instructionConsent.textReview,
+                  message: maskedCopyNotice(outcome),
+                },
+              };
+              resetInstructionFrame();
+              flush();
+            });
+          }
         }
         return 'handled';
       }
@@ -1502,7 +1566,8 @@ export function createChatStore(
         keyHistory.lastForeignKeyAt = now;
         return undefined;
       }
-      const calls = [...toolDisplays.values()];
+      const calls: readonly DetailRow[] =
+        review.kind === 'details' ? listCalls() : [...toolDisplays.values()];
       const cacheable = approval?.cacheable === true;
       const visible = reviewVisible?.() === true;
       const action = reduceToolReviewKey(
@@ -1699,6 +1764,11 @@ export function createChatStore(
           reviewPage = undefined;
           flush();
           break;
+        case 'toggle-group': {
+          const group = calls[review.selected]?.group;
+          if (group) toggleToolGroup(group.id);
+          break;
+        }
         case 'select': {
           const selected =
             review.callId === undefined ? undefined : toolDisplays.get(review.callId);
@@ -1726,6 +1796,14 @@ export function createChatStore(
       state = memory === undefined ? rest : { ...rest, memoryPolicy: Object.freeze({ ...memory }) };
       flush();
     },
+    setChatTokenCap: (cap) => {
+      const limit = cap === 0 ? undefined : cap;
+      if (state.chatTokenCap === limit) return;
+      const next = { ...state };
+      delete next.chatTokenCap;
+      state = limit === undefined ? next : { ...next, chatTokenCap: limit };
+      flush();
+    },
     setContextWindow: (window) => {
       const rest = { ...state };
       delete rest.contextWindowTokens;
@@ -1749,6 +1827,11 @@ export function createChatStore(
       if (cap === undefined) return;
       state = { ...state, sessionTurnCap: cap };
       flush();
+    },
+    stageUsage: ({ rows }) => {
+      // No independent repaint or attempt count here. The next accounting
+      // event publishes this durable snapshot and its coverage together.
+      recorded = seedMeter(rows);
     },
     apply: (event) => {
       observeQueuedTurn?.();
@@ -1804,6 +1887,11 @@ export function createChatStore(
       state = fresh
         ? {
             ...next,
+            ...(recorded && event.cumulativeCostMicrocents !== undefined
+              ? { meter: recorded }
+              : event.type === 'cost:updated'
+                ? { meter: addReceipt(state.meter ?? seedMeter([]), event) }
+                : {}),
             ...('usageCoverage' in event && event.usageCoverage !== undefined
               ? { usageCoverage: event.usageCoverage }
               : {}),
@@ -1872,14 +1960,12 @@ export function createChatStore(
       state = appendNotice(state, stripTerminalControls(text), hostLead);
       flush();
     },
-    tick: () => {
+    tick: (animate = true) => {
+      // Cosmetic motion never owns delivery, release or a time-limited choice.
       observeQueuedTurn?.();
-      tickCount += 1;
-      // Repaint when there is coalesced state, or a turn is streaming and NOT blocked on the person (so the spinner animates live). A card
-      // that waits keeps the turn `running`, and nothing it draws animates: its wait clock is its host's own display value, re-rendered by
-      // the host's one-second timer (ADR-0147 §2), so a pending card no longer repaints twelve times a second. The open confirmation of a
-      // wider grant is the one thing on a card that changes with time (it lapses), so the tick goes on until the frame no longer shows it.
-      if (dirty || (state.status === 'running' && !waitingOnPerson()) || confirmationShown()) {
+      if (animate) tickCount += 1;
+      const expired = confirmationShown() && !alwaysAsked(performance.now());
+      if (dirty || expired || (animate && state.status === 'running' && !waitingOnPerson())) {
         flush();
       }
     },

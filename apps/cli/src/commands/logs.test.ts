@@ -342,8 +342,19 @@ describe('logsCommand', () => {
       '1 event written by a newer version of Relavium was skipped (seq 99)',
     );
     expect(json.out()).not.toContain('newer version');
-    const human = captureIo();
-    expect(logsCommand({ runId: 'raw-accounting' }, deps(human.io))).toBe(EXIT_CODES.success);
+    const plain = captureIo({ TERM: 'xterm' });
+    expect(logsCommand({ runId: 'raw-accounting' }, deps(plain.io))).toBe(EXIT_CODES.success);
+    expect(plain.out()).toMatch(/cost:usage_pending n1\n/u);
+    expect(plain.out()).toMatch(/cost:usage_disposition n1\n/u);
+    const human = captureIo({ TERM: 'xterm' });
+    expect(
+      logsCommand(
+        { runId: 'raw-accounting' },
+        deps({ ...human.io, stdinIsTty: true, stdoutIsTty: true }),
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(human.out()).toContain('cost:usage_pending n1 — Usage pending');
+    expect(human.out()).toContain('cost:usage_disposition n1 — 2 out · incomplete');
     expect(human.out()).toContain('~$0.00009876 estimated, possibly billed (~$0.00009876 total)');
     expect(human.out()).not.toMatch(/123456|free|realized|Session cost|µ¢/);
     // The only money on the human line is the estimate: no realized figure leaks in.

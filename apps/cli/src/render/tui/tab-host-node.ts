@@ -15,7 +15,7 @@ import { EMPTY_OUTPUT, NOT_RECORDED, NO_OUTPUT, SKIPPED, UNAVAILABLE } from '../
 import { sanitizeInline } from '../sanitize.js';
 import type { ChatKey } from './chat-input.js';
 import { formatDuration } from '../notation.js';
-import { blankHostGlyphs, glyph, statusCell } from './glyphs.js';
+import { blankHostGlyphs, glyph, statusCell, plainFormInForce } from './glyphs.js';
 import { exitKey, keyToken, type LegendItem, type LegendKey } from './legend.js';
 import { screenText } from './screen-text.js';
 import {
@@ -197,7 +197,9 @@ function outputLines(model: NodeDetailModel): readonly NodeLine[] {
   // The notes are a row of their own under the heading, not its right-hand side: the heading's room is what a narrow terminal drops first,
   // and `masked` and `shortened` are what the person most needs to read beside an output.
   const noted: readonly NodeLine[] =
-    notes.length === 0 ? [] : [{ kind: 'notice', left: `${INDENT}${notes.join(' · ')}` }];
+    notes.length === 0
+      ? []
+      : [{ kind: 'notice', left: `${INDENT}${notes.join(plainFormInForce() ? ' | ' : ' · ')}` }];
   return [heading, ...noted, ...(preview.text === '' ? [empty] : textRows(preview.text, INDENT))];
 }
 
@@ -234,7 +236,12 @@ function toolLines(model: NodeDetailModel): readonly NodeLine[] {
   if (!trace.recorded) return [heading, { kind: 'text', left: `${INDENT}${trace.text}` }];
   const rest: readonly NodeLine[] =
     trace.truncated > 0
-      ? [{ kind: 'marker', left: `${INDENT}… ${String(trace.truncated)} more, not stored` }]
+      ? [
+          {
+            kind: 'marker',
+            left: `${INDENT}${plainFormInForce() ? '...' : '…'} ${String(trace.truncated)} more, not stored`,
+          },
+        ]
       : [];
   return [
     heading,
@@ -288,9 +295,19 @@ function readyLines(read: NodeDetailRead): readonly NodeLine[] {
     model.authored.agent === undefined ? '' : `agent ${model.authored.agent}`,
     model.authored.model === undefined ? '' : `model ${model.authored.model}`,
   ].filter((part) => part !== '');
-  const took = model.durationText === undefined ? '' : `  ·  took ${model.durationText}`;
+  const took =
+    model.durationText === undefined
+      ? ''
+      : `  ${plainFormInForce() ? '|' : '·'}  took ${model.durationText}`;
   const authoredLine: readonly NodeLine[] =
-    authored.length === 0 ? [] : [{ kind: 'text', left: `Authored: ${authored.join('  ·  ')}` }];
+    authored.length === 0
+      ? []
+      : [
+          {
+            kind: 'text',
+            left: `Authored: ${authored.join(plainFormInForce() ? '  |  ' : '  ·  ')}`,
+          },
+        ];
   const ranOn: readonly NodeLine[] =
     model.modelsUsed.length === 0
       ? []
@@ -303,10 +320,16 @@ function readyLines(read: NodeDetailRead): readonly NodeLine[] {
       kind: 'heading',
       left: `${glyph(NODE_ROW_ROLE[model.status])} ${model.status}  ${model.label}`,
     },
-    { kind: 'text', left: `${positionText(read.position)}  ·  type ${typeText(read)}` },
+    {
+      kind: 'text',
+      left: `${positionText(read.position)}  ${plainFormInForce() ? '|' : '·'}  type ${typeText(read)}`,
+    },
     ...authoredLine,
     ...ranOn,
-    { kind: 'text', left: `Tokens ${model.tokens.text}  ·  cost ${model.cost.text}${took}` },
+    {
+      kind: 'text',
+      left: `Tokens ${model.tokens.text}  ${plainFormInForce() ? '|' : '·'}  cost ${model.cost.text}${took}`,
+    },
     ...partial,
     ...attemptLines(model),
     ...toolLines(model),
@@ -333,9 +356,15 @@ function noAttemptLines(
   const why = row.status === 'skipped' ? skippedWhy : absence;
   return [
     { kind: 'heading', left: `${glyph(NODE_ROW_ROLE[row.status])} ${row.status}  ${row.label}` },
-    { kind: 'text', left: `${positionText(load.position)}  ·  type ${type}` },
+    {
+      kind: 'text',
+      left: `${positionText(load.position)}  ${plainFormInForce() ? '|' : '·'}  type ${type}`,
+    },
     { kind: 'text', left: why },
-    { kind: 'text', left: `Tokens ${row.tokens.text}  ·  cost ${row.cost.text}` },
+    {
+      kind: 'text',
+      left: `Tokens ${row.tokens.text}  ${plainFormInForce() ? '|' : '·'}  cost ${row.cost.text}`,
+    },
     { kind: 'text', left: `Tool activity: ${row.toolActivity.text}` },
     { kind: 'text', left: `Output: ${absence}` },
   ];

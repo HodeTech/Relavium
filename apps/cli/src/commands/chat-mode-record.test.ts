@@ -463,7 +463,9 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
       expect(result.err).toContain(RELEASE_FAILED);
       expect(result.err).not.toContain(READ_FAILED);
       expect(result.err).not.toContain('/Users/someone');
-      expect(result.err, 'no panel follows a failed release').not.toContain('Session cost:');
+      expect(result.err, 'no panel follows a failed release').not.toContain(
+        'Check your provider for remaining usage and billing.',
+      );
       expect(result.held).toBe(640);
     });
 
@@ -498,7 +500,8 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
 
     it('a release that succeeds still prints the panel after it', async () => {
       const result = await plainCost('/cost --release', () => undefined);
-      expect(result.err).toContain('Session cost:');
+      expect(result.err).toContain('Check your provider for remaining usage and billing.');
+      expect(result.err).toContain('Released ~$0.0000064');
       expect(result.err).not.toContain('could not');
       expect(result.held).toBe(0);
     });

@@ -45,7 +45,7 @@ import {
   type McpConnection,
 } from '@relavium/mcp';
 import type { AbortSignalLike, Agent, AgentSessionRecord, SessionMessage } from '@relavium/shared';
-import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import {
@@ -4771,6 +4771,17 @@ describe('the interactive output default (MVP-A7, ADR-0101 amendment of 2026-11-
 });
 
 describe('the default model follows the stored key (MVP-A4)', () => {
+  // A native adapter checks its installed catalog even when key lookup
+  // and transport are fixtures. Never consult the operator's own history.
+  beforeEach(() => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-session-catalog-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    return () => {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    };
+  });
   const keyedOnly = (keyed: readonly string[]): ProviderResolver => ({
     ...scriptedResolver([textTurn('hi')]),
     hasKey: (id) => keyed.includes(id),

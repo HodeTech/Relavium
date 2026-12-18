@@ -13,6 +13,7 @@ import { Emph } from './emphasis-view.js';
 import { createChordHistory } from './chord-guard.js';
 import { createNativePromptAcknowledgement } from './native-prompt-acknowledgement.js';
 import { createNativePromptChannel, type NativePromptSnapshot } from './native-prompt-channel.js';
+import { reportPopupBox } from './surface-matrix/report-fixture.js';
 import { withSurface } from './surface-matrix/cells.js';
 import { KEYS } from './surface-matrix/home-host.js';
 import { mountInk } from './surface-matrix/mount.js';
@@ -408,6 +409,8 @@ const POPUP_SURFACES = ALL_SURFACES.filter(
     surface.popup !== undefined &&
     !surface.id.includes('.doctor-') &&
     !surface.id.includes('.report-') &&
+    // Activity and the authoring choosers also use a live report box. The matrix inspects the mounted frame.
+    surface.popup !== reportPopupBox &&
     !surface.id.includes('.settings-') &&
     !surface.id.includes('.permissions-') &&
     !surface.id.includes('.native-popup-') &&

@@ -1,9 +1,71 @@
+import '../force-color.js';
+import { createElement } from 'react';
+import { RunApp } from '../RunApp.js';
+import { createRunStore } from '../run-store.js';
+import { mountInk } from './mount.js';
+import { checkProperties } from './properties.js';
 import { describe, expect, it } from 'vitest';
 
 import { commandsOf, placementOf } from '../../../commands/repl-commands.js';
 import { ALL_SURFACES } from './all-surfaces.js';
-import { NOT_COVERED_YET, PRODUCT_SURFACES } from './product-surfaces.js';
+import {
+  homeEntry,
+  chatEntry,
+  popupGaps,
+  NOT_COVERED_YET,
+  PRODUCT_SURFACES,
+} from './product-surfaces.js';
+import { BELOW_FLOOR, cellsOf, variantName } from './variants.js';
 import { knownFailuresOf } from './registry.js';
+
+// RunApp subscribes directly to a store and has no keyboard. Exercise its
+// standalone lifecycle here, separately from the interactive Home run view.
+const liveRun = 'run-app.live';
+it.each(
+  [...cellsOf(undefined), { renderer: 'inline' as const, color: false, size: BELOW_FLOOR }].map(
+    (variant) => ({ variant, name: variantName(variant) }),
+  ),
+)(liveRun + ' $name', async ({ variant }) => {
+  const store = createRunStore(variant.color);
+  const mount = mountInk(createElement(RunApp, { store }), variant);
+  try {
+    await mount.settle();
+    const runId = '11111111-0000-4000-8000-000000000001';
+    const event = { runId, timestamp: '2026-12-18T00:00:00.000Z' };
+    store.apply({
+      ...event,
+      sequenceNumber: 1,
+      type: 'run:started',
+      workflowId: '00000000-0000-4000-8000-000000000001',
+      inputs: {},
+      executionMode: 'local',
+    });
+    store.apply({
+      ...event,
+      sequenceNumber: 2,
+      type: 'node:started',
+      nodeId: 'writer',
+      nodeType: 'agent',
+    });
+    await mount.settle();
+    expect(mount.frame().join('\n')).toMatch(/running +writer/u);
+    store.apply({
+      ...event,
+      sequenceNumber: 3,
+      type: 'agent:token',
+      nodeId: 'writer',
+      model: 'local',
+      token: 'first live token',
+    });
+    store.tick();
+    await mount.settle();
+    const lines = mount.frame();
+    expect(lines.join('\n')).toContain('first live token');
+    expect(checkProperties({ variant, lines, raw: mount.raw() }, {})).toEqual([]);
+  } finally {
+    mount.unmount();
+  }
+});
 
 /**
  * The matrix is only a safety net if nothing slips past it. Every surface of the product (the hand-kept table) is mounted by the matrix or
@@ -12,7 +74,7 @@ import { knownFailuresOf } from './registry.js';
  */
 describe('the surface matrix is complete', () => {
   const productIds = PRODUCT_SURFACES.map((surface) => surface.id);
-  const registered = ALL_SURFACES.map((surface) => surface.id);
+  const registered = [...ALL_SURFACES.map((surface) => surface.id), liveRun];
   const listed = Object.keys(NOT_COVERED_YET);
 
   it('names every surface of the product once', () => {
@@ -38,7 +100,8 @@ describe('the surface matrix is complete', () => {
   });
 
   it('every reason says which seam is missing', () => {
-    for (const [id, reason] of Object.entries(NOT_COVERED_YET)) {
+    for (const [id, { owner, reason }] of Object.entries(NOT_COVERED_YET)) {
+      expect(owner.trim().length, id).toBeGreaterThan(0);
       expect(reason.length, id).toBeGreaterThan(30);
     }
   });
@@ -47,6 +110,7 @@ describe('the surface matrix is complete', () => {
     for (const entry of ALL_SURFACES) {
       expect(entry.id.startsWith(`${entry.host}.`), entry.id).toBe(true);
       expect(entry.exitKey, entry.id).not.toBe('');
+      expect(cellsOf(entry.variants).length, entry.id).toBeGreaterThan(0);
       expect(String(entry.landmark), entry.id).not.toBe('');
     }
   });
@@ -60,42 +124,6 @@ describe('the surface matrix is complete', () => {
   });
 });
 
-// A popup placement is an entry point. A mounted state under it is a witness,
-// not a claim that the matrix exercises the whole flow or its dispatcher.
-const homeEntry = {
-  resume: 'resume-picker',
-  run: 'run-launch',
-  workflows: 'workflows-list',
-  agents: 'agents-list',
-  providers: 'native-provider-list',
-  models: 'settings-models',
-  mode: 'mode-flow',
-  permissions: 'permissions-popup',
-  pricing: 'pricing-card',
-  settings: 'settings-operator',
-  init: 'init-card',
-  import: 'import-card',
-  doctor: 'doctor-checks',
-  help: 'help',
-};
-const chatEntry = {
-  models: 'settings-models',
-  mode: 'settings-mode',
-  effort: 'settings-effort',
-  permissions: 'permissions-list',
-  settings: 'settings-operator',
-  context: 'report-context',
-  cost: 'report-cost',
-  details: 'details-list',
-  agent: 'report-agent',
-  workflows: 'report-workflows',
-  doctor: 'doctor-checks',
-  help: 'report-help',
-  export: 'export-confirm',
-};
-// MVP-12 unit 1e tracks these missing entry witnesses separately from the
-// non-command exceptions in PRODUCT_SURFACES. Shrink this list on registration.
-const sharedGaps = ['create', 'author', 'library', 'skills', 'notes', 'mcp'];
 const chatInstant = [
   'thinking',
   'remember',
@@ -113,12 +141,18 @@ it.each(['home', 'home-chat', 'standalone-chat'] as const)(
   (surface) => {
     const host = surface === 'home-chat' ? 'chat' : surface;
     const witnesses = surface === 'home' ? homeEntry : chatEntry;
-    const gaps = [...sharedGaps];
+    const gaps = Object.keys(popupGaps[surface]);
+    for (const [command, gap] of Object.entries(popupGaps[surface])) {
+      expect(gap.owner.trim().length, command).toBeGreaterThan(0);
+      expect(gap.reason.trim().length, command).toBeGreaterThan(30);
+      expect(
+        ALL_SURFACES.some(({ id }) => id === host + '.' + command),
+        'Remove stale gap for /' + command,
+      ).toBe(false);
+    }
     const instant = ['clear', 'exit'];
     if (surface !== 'home') {
       instant.push(...chatInstant);
-      gaps.push('undo', 'activity');
-      if (surface === 'home-chat') gaps.push('resume');
     }
     const commands = commandsOf(surface);
     const placed = (kind: string) =>

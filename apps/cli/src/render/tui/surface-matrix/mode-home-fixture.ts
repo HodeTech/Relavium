@@ -133,7 +133,7 @@ function modeSurface(
   return {
     host: 'home',
     exitKey: 'Esc',
-    belowFloor: /too small for this popup/iu,
+    belowFloor: /Enlarge to 80[x×]24/iu,
     popup: liveModeBox,
     setup: NATIVE,
     notes: NOTES,
@@ -166,7 +166,7 @@ const MODE_LIST_SURFACE: HomeSurface = {
   landmark: 'Choose the startup default for new chats.',
   selectedRow: 'every action asks first',
   legendRow: '↑/↓ select · Enter keep · Esc close',
-  belowFloor: /too small for this popup/iu,
+  belowFloor: /Enlarge to 80[x×]24/iu,
   popup: modeListBox,
   setup: {
     deps: {

@@ -133,6 +133,20 @@ describe('native prompt geometry and visible acknowledgement', () => {
     expect(await outcome).toBe(signal?.reason);
     await f.channel.flow.end();
   });
+  it('keeps an overwide unframed chord unanswered when only its wait would be cut', async () => {
+    const f = fixture(80, 24);
+    const answer = f.channel.flow.chord({ message: 'Confirm?', allow: 'a'.repeat(65), deny: 'No' });
+    await f.ready();
+    await vi.waitFor(() => expect(f.text()).toContain('Prompt does not fit'));
+    expect(f.text()).toContain('Esc denies');
+    expect(f.text()).not.toContain('[Ctrl+Y]');
+    expect(() => f.channel.ui.assertVisible(f.channel.ui.getSnapshot())).toThrow(
+      NativePromptVisibilityRefusedError,
+    );
+    f.input.push('\x1b');
+    expect(await answer).toBe(NATIVE_PROMPT_CANCEL);
+    await f.channel.flow.end();
+  });
   it('refuses an oversized decision instead of accepting a clipped card', async () => {
     const f = fixture(80, 24);
     const answer = f.channel.flow.select({

@@ -273,7 +273,7 @@ describe('on the drawn Home', () => {
     fire?.();
     await waitFor(() => !(harness.lastFrame() ?? '').includes('(wait)'));
     expect(withoutStyles(harness.lastFrame() ?? '')).toContain(
-      '[Ctrl+Y] stop the run and leave · Esc',
+      '[Ctrl+Y] stop the run and leave | Esc',
     );
   });
 });

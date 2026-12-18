@@ -91,9 +91,9 @@ describe('the legend builder: a key that waits (LegendKey.wait)', () => {
     const text = legend(items, exitKey.decide('denies'));
     const spans = legendSpans(items, exitKey.decide('denies'));
     const at = (from: number) => spans.find((span) => span.from === from);
-    // `[Ctrl+Y]` dim, then ` Create them (wait)` dim, ending exactly before the separator.
-    expect(at(0)).toEqual({ from: 0, to: 8, role: 'dim' });
-    expect(at(8)).toEqual({ from: 8, to: '[Ctrl+Y] Create them (wait)'.length, role: 'dim' });
+    // `[Ctrl+Y]` warns, then ` Create them (wait)` in normal foreground, ending exactly before the separator.
+    expect(at(0)).toEqual({ from: 0, to: 8, role: 'warn' });
+    expect(at(8)).toEqual({ from: 8, to: '[Ctrl+Y] Create them (wait)'.length, role: 'body' });
     // The refusal that acts now is drawn as it always was.
     const denyAt = text.indexOf('[Ctrl+N]');
     expect(at(denyAt)).toEqual({ from: denyAt, to: denyAt + 8, role: 'danger' });
@@ -109,8 +109,8 @@ describe('the legend builder: a key that waits (LegendKey.wait)', () => {
   it('a hint and an answer row draw it by the same rule (the card’s `[Ctrl+Y]` row is built here)', () => {
     expect(keyHint([{ keys: 'Ctrl+Y', verb: 'Allow', wait: true }])).toBe('[Ctrl+Y] Allow (wait)');
     expect(legendItems([{ keys: 'Enter', verb: 'choose', wait: true }]).spans).toEqual([
-      { from: 0, to: 5, role: 'dim' },
-      { from: 5, to: ' choose (wait)'.length + 5, role: 'dim' },
+      { from: 0, to: 5, role: 'warn' },
+      { from: 5, to: ' choose (wait)'.length + 5, role: 'body' },
     ]);
   });
 

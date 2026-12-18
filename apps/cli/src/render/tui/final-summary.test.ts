@@ -45,9 +45,10 @@ describe('renderFinalSummary', () => {
     ]);
     const out = renderFinalSummary(state);
     expect(out).toContain('run completed');
-    expect(out).toContain('$0.0500');
+    expect(out).toContain('Est. $0.0500 recorded');
+    expect(out).toContain('usage unverified');
     expect(out).toContain('1.2s');
-    expect(out).toContain('↑10 ↓5');
+    expect(out).toContain('Completed steps 10 in / 5 out');
     expect(out).toContain('✓ completed a (420ms)');
     expect(out.endsWith('\n')).toBe(true);
   });

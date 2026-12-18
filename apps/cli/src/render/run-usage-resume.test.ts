@@ -223,7 +223,7 @@ describe('run usage coverage across actual checkpoint resume', () => {
       else if (kind === 'unpriced' || kind === 'image-unpriced')
         expect(view.summaryText()).toContain('price unknown for 1 call');
       else if (kind !== 'positive') {
-        expect(view.summaryText()).toContain('cost $0.0000');
+        expect(view.summaryText()).toContain('Est. $0.0000');
         expect(view.summaryText()).not.toMatch(/usage unknown|price unknown|unverified/);
       }
       if (kind === 'missing' || kind === 'unpriced' || kind === 'image-unpriced')

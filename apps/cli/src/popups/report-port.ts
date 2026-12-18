@@ -34,6 +34,8 @@ export type ReportSurface = Extract<Surface, 'home-chat' | 'standalone-chat'>;
 export interface CostReading {
   readonly presentation?: Pick<
     CostPresentation,
+    | 'budget'
+    | 'activeBudgets'
     | 'composition'
     | 'memoryNone'
     | 'longCacheTtlRequested'
@@ -72,7 +74,13 @@ export interface CostRelease {
  * What the `/cost` popup reads and does. **Both are called only in work the popup starts or at a confirmed answer**, never while the popup is
  * drawn: a read is a synchronous query of the database.
  */
+export type ChatBudget = NonNullable<CostPresentation['budget']>;
+export type BudgetPause = Extract<ChatBudget, { kind: 'hold' | 'reached' }>;
+export type OnBudgetPause = (reason: BudgetPause) => void;
 export interface CostPort {
+  /** Native draft preparation and review have their own accounting owners. */
+  readonly authoringRequest?: (text: string) => boolean;
+  readonly checkBudget?: () => ChatBudget;
   /** Read the session's cost now. May throw (its code is what the popup says, never its message). */
   readonly read: () => CostReading | Promise<CostReading>;
   /**
@@ -193,6 +201,11 @@ export interface ParsedReportLine {
   /** `/cost --release`: the popup opens ON its confirmation step (ADR-0148 §6) and still needs the chord. Only a `/cost` line has it. */
   readonly release?: boolean;
   readonly receipts?: true;
+  /** Only an interactive pause supplies this action. It never carries a draft. */
+  readonly budgetPause?: {
+    readonly current: ChatBudget;
+    readonly review?: (() => void) | undefined;
+  };
   readonly skill?: SkillInvocation;
 }
 

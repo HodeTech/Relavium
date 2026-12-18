@@ -193,6 +193,8 @@ export interface ResolvedConfig {
    *  preference (no project/workspace layer — it is a per-user UX choice, not a per-repo default), so it reads
    *  straight from the global config. `undefined` ⇒ the phase default in `resolveRenderMode`. */
   readonly altScreen: boolean | undefined;
+  readonly terminalPalette?: NonNullable<GlobalConfig['preferences']>['terminal_palette_v1'];
+  readonly reduceMotion?: boolean | undefined;
   /** `[preferences].mouse` (2.6.F Step 5e, ADR-0068 §e) — terminal mouse reporting inside the full-screen renderer.
    *  A GLOBAL-only preference for the same reason as {@link altScreen}. `undefined` ⇒ the phase default in
    *  `resolveMouseMode`. */
@@ -279,6 +281,8 @@ export function resolveConfig(layers: ConfigLayers): ResolvedConfig {
       maxStoreMb: global?.undo?.max_store_mb ?? UNDO_DEFAULTS.maxStoreMb,
     },
     altScreen: global?.preferences?.alt_screen,
+    terminalPalette: global?.preferences?.terminal_palette_v1,
+    reduceMotion: global?.preferences?.reduce_motion,
     mouse: global?.preferences?.mouse,
     copyOnSelect: global?.preferences?.copy_on_select,
     showBanner: global?.preferences?.show_banner,
@@ -377,6 +381,44 @@ function resolveCapped(
   return Math.min(repository, operatorValue);
 }
 
+const BUDGET_KEYS = {
+  chat_max_total_tokens: 'max_total_tokens',
+  delegation_child_max_total_tokens: 'delegation_child_max_total_tokens',
+  chat_max_cost_microcents: 'max_cost_microcents',
+  delegation_child_max_cost_microcents: 'delegation_child_max_cost_microcents',
+} as const;
+
+export type BudgetKey = keyof typeof BUDGET_KEYS;
+export function isBudgetKey(name: string): name is BudgetKey {
+  return Object.hasOwn(BUDGET_KEYS, name);
+}
+
+/** The same project-first repository value and operator ceiling govern admission and Settings. */
+export function describeBudget(
+  name: BudgetKey,
+  project: ProjectConfig['chat'],
+  workspace: ProjectConfig['chat'],
+  global: GlobalConfig | undefined,
+): {
+  readonly warnOnly: boolean;
+  readonly value: number | undefined;
+  readonly source: 'Project' | 'Workspace' | 'Operator' | 'Default';
+} {
+  const key = BUDGET_KEYS[name];
+  const local = project?.[key];
+  const shared = workspace?.[key];
+  const operator = global?.preferences?.[name];
+  const value = resolveCapped(local, shared, operator);
+  const warnOnly =
+    name === 'chat_max_cost_microcents' &&
+    (value ?? 0) > 0 &&
+    (project?.on_exceed ?? workspace?.on_exceed) === 'warn';
+  if (value === undefined) return { value, source: 'Default', warnOnly };
+  if (value === (local ?? shared))
+    return { value, source: local === undefined ? 'Workspace' : 'Project', warnOnly };
+  return { value, source: 'Operator', warnOnly };
+}
+
 export function describeChatLimit(
   key: ChatLimitKey,
   project: ProjectConfig['chat'],
@@ -420,6 +462,11 @@ export function chatDriverPreferenceFields(chat: ResolvedChatConfig, selection =
     defaultDeployment: selection.defaultDeployment,
     defaultModelSource: selection.defaultModelSource,
     maxCostMicrocents: chat.maxCostMicrocents,
+    maxTotalTokens: chat.maxTotalTokens,
+    delegationMaxActive: chat.delegationMaxActive,
+    delegationMaxDepth: chat.delegationMaxDepth,
+    delegationChildMaxCostMicrocents: chat.delegationChildMaxCostMicrocents,
+    delegationChildMaxTotalTokens: chat.delegationChildMaxTotalTokens,
     strictCostCap: chat.strictCostCap,
     onExceed: chat.onExceed,
     maxTurns: chat.maxTurns,
@@ -530,16 +577,8 @@ function resolveChat(
     maxMessages: p?.max_messages ?? w?.max_messages,
     autoCompact: describeCompactionPreference('auto_compact', p, w, global).value,
     compactThreshold: describeCompactionPreference('compact_threshold', p, w, global).value,
-    maxCostMicrocents: resolveCapped(
-      p?.max_cost_microcents,
-      w?.max_cost_microcents,
-      global?.preferences?.chat_max_cost_microcents,
-    ),
-    maxTotalTokens: resolveCapped(
-      p?.max_total_tokens,
-      w?.max_total_tokens,
-      global?.preferences?.chat_max_total_tokens,
-    ),
+    maxCostMicrocents: describeBudget('chat_max_cost_microcents', p, w, global).value,
+    maxTotalTokens: describeBudget('chat_max_total_tokens', p, w, global).value,
     delegationMaxActive:
       resolveCapped(
         p?.delegation_max_active,
@@ -554,16 +593,14 @@ function resolveChat(
         global?.preferences?.delegation_max_depth,
         DELEGATION_DEFAULT_MAX_DEPTH,
       ) ?? DELEGATION_DEFAULT_MAX_DEPTH,
-    delegationChildMaxCostMicrocents: resolveCapped(
-      p?.delegation_child_max_cost_microcents,
-      w?.delegation_child_max_cost_microcents,
-      global?.preferences?.delegation_child_max_cost_microcents,
-    ),
-    delegationChildMaxTotalTokens: resolveCapped(
-      p?.delegation_child_max_total_tokens,
-      w?.delegation_child_max_total_tokens,
-      global?.preferences?.delegation_child_max_total_tokens,
-    ),
+    delegationChildMaxCostMicrocents: describeBudget(
+      'delegation_child_max_cost_microcents',
+      p,
+      w,
+      global,
+    ).value,
+    delegationChildMaxTotalTokens: describeBudget('delegation_child_max_total_tokens', p, w, global)
+      .value,
     maxTokens: p?.max_tokens ?? w?.max_tokens,
     onExceed: p?.on_exceed ?? w?.on_exceed,
     strictCostCap: (p?.strict_cost_cap ?? w?.strict_cost_cap) === true,

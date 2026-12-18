@@ -69,9 +69,18 @@ identical case inventories and final source/dependency identity checks. The extr
 shared 100,000-case scale files run separately from repeated small mutation cohorts; permanent
 crash, lock, receipt and scale tests remain part of ordinary package CI.
 
+Two price controls now operate on the common parts of the displayed estimate.
+`unqualified-reported-cost` returns an amount without its qualifications.
+The historical `unconditional-free-zero` control forces a numeric zero even
+when evidence is incomplete. Its witness distinguishes that zero from a
+confirmed zero estimate.
+
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 631 cases and 71 joined native children, including Wave 2's two DB readiness
-controls. PR #108 adds two plain chat diagnostic cases in `commands/chat` for HTTP 400
+cohort pins 637 cases and 71 joined native children, including Wave 2's two DB readiness
+controls. MVP-12 adds two repeated-dispatch cases in `render/tui/session-view-model`,
+two cases in `chat/repl-info` for the usage hold and connection disclosure and
+one exit case in `commands/chat`. A session listing case in `commands/chat-list`
+checks the interactive accounting projection. These add no native children. PR #108 adds two plain chat diagnostic cases in `commands/chat` for HTTP 400
 and unconfirmed delivery with invalid reasoning metadata. Both use captured output
 and add no native child. The PR #107 review adds one collected `commands/chat` case for the bounded
 headless `/agent` notice, with no additional native child. MVP-7 adds ten `commands/chat` cases for refresh, queue and resume

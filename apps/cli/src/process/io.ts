@@ -5,6 +5,8 @@ import { CliError } from './cli-error.js';
  * TTY, stdout, or environment. The `bin` entry wires this to `process`; tests pass a capture.
  */
 export interface CliIo {
+  /** Explicit host support for cursor positioning without a Unix TERM. */
+  readonly verifiedConsole?: boolean;
   /** Native-only setup for the first interactive renderer import. */
   readonly prepareRenderer?: () => Promise<void>;
   /** Captured native TUI/prompt sink. Memory-only hosts omit it and cannot silently acquire the real TTY. */
@@ -35,6 +37,10 @@ export interface CliIo {
 export function processIo(): CliIo {
   const { stdout, stderr, stdin } = process;
   return {
+    verifiedConsole:
+      process.platform === 'win32' &&
+      stdout.isTTY === true &&
+      typeof stdout.cursorTo === 'function',
     nativeStdout: stdout,
     nativeStderr: stderr,
     nativeStdin: stdin,

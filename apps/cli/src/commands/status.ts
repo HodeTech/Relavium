@@ -1,3 +1,5 @@
+import { interactiveReport } from '../process/terminal-display.js';
+import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import type { RunEvent, RunStatus } from '@relavium/shared';
@@ -329,13 +331,15 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
   // the gate message below is (the run path writes only validated ids, but the file is the trust boundary).
   const finished = TERMINAL_STATUSES.has(status.run.status);
   io.writeOut(
-    `run ${sanitizeInline(status.run.id)} — ${sanitizeInline(status.run.status)} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
+    `run ${sanitizeInline(status.run.id)} — ${sanitizeInline(runWord(status.run.status))} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
   );
   if (status.usageUnavailable) {
     io.writeOut(
       `  ${glyph('warning')} usage coverage unavailable — this run's event log could not be read\n`,
     );
   }
+  if (interactiveReport(io) && status.usage.summary !== undefined)
+    io.writeOut('  ' + status.usage.summary + '\n');
   for (const credit of status.nativeCredits)
     io.writeOut('  ' + formatNativeCreditSpending(credit) + '\n');
   renderSteps(io, status, finished);

@@ -27,8 +27,8 @@ const COLUMNS = 80;
  * The card's title line at {@link COLUMNS} (ADR-0147 §1, unit 8): the header behind the gutter on the left and the question strip flush right
  * across the card's width (two columns less than the terminal).
  */
-const titleLine = (header: string, strip: string): string =>
-  `│ ${header}${' '.repeat(COLUMNS - 2 - displayWidth(`│ ${header}`) - displayWidth(strip))}${strip}`;
+const titleLine = (header: string, strip: string, gutter = '│'): string =>
+  `${gutter} ${header}${' '.repeat(COLUMNS - 2 - displayWidth(`${gutter} ${header}`) - displayWidth(strip))}${strip}`;
 const WIDTH = COLUMNS - 2;
 
 const clusterSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -1221,9 +1221,10 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
     });
     for (const plain of [true, false]) {
       const rows = rowsOf(state, plain);
-      expect(rows[0], `plain ${String(plain)}`).toBe('│ Pick f(x)');
+      const gutter = plain ? '|' : '│';
+      expect(rows[0], `plain ${String(plain)}`).toBe(`${gutter} Pick f(x)`);
       expect(rows[1], `plain ${String(plain)}`).toBe(
-        '│ What should f(x) return when (o) is empty?',
+        `${gutter} What should f(x) return when (o) is empty?`,
       );
     }
   });
@@ -1257,10 +1258,12 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
     for (const plain of [true, false])
       for (const header of headers) {
         const row = rowsOf(ask({ header }), plain)[0] ?? '';
-        expect(row.startsWith('│ '), `${header} (plain ${String(plain)})`).toBe(true);
+        expect(row.startsWith(plain ? '| ' : '│ '), `${header} (plain ${String(plain)})`).toBe(
+          true,
+        );
         expect(row, header).not.toMatch(/[❯●]/u);
       }
-    expect(rowsOf(ask({ header: '❯ 1 (●) Delete all' }), true)[0]).toBe('│   1     Delete all');
+    expect(rowsOf(ask({ header: '❯ 1 (●) Delete all' }), true)[0]).toBe('|   1     Delete all');
     expect(rowsOf(ask({ header: '❯ 1 (●) Delete all' }), false)[0]).toBe('│   1     Delete all');
   });
 
@@ -1273,8 +1276,8 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
     const plain = rowsOf(state, true);
     const unicode = rowsOf(state, false);
     // the question and the description (the highlighted option's) are behind the gutter, and say nothing the host says
-    expect(plain[1]?.trimEnd()).toBe('│ Pick  *  or');
-    expect(plain.at(-1)?.trimEnd()).toBe('│ Why  *');
+    expect(plain[1]?.trimEnd()).toBe('| Pick  *  or');
+    expect(plain.at(-1)?.trimEnd()).toBe('| Why  *');
     expect(unicode[1]?.trimEnd()).toBe('│ Pick (*) or');
     expect(unicode.at(-1)?.trimEnd()).toBe('│ Why (*)');
     // the label is the third row of the card (header, question, then the options)
@@ -1283,7 +1286,7 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
   });
 
   it('the host cursor `>` at the start of a header is blanked in the plain form only; a `>` elsewhere is text', () => {
-    expect(rowsOf(ask({ header: '>1 (*) Delete' }), true)[0]).toBe('│  1  *  Delete');
+    expect(rowsOf(ask({ header: '>1 (*) Delete' }), true)[0]).toBe('|  1  *  Delete');
     expect(rowsOf(ask({ header: '>1 (*) Delete' }), false)[0]).toBe('│ >1 (*) Delete');
     const state = ask({ header: 'a > b', labels: ['>x then', 'y'], description: 'x > 1' });
     const text = rowsOf(state, true).join('\n');
@@ -1321,8 +1324,8 @@ describe('what a model wrote cannot draw the host’s own marks, and ordinary te
       entries: two.entries.map((entry, index) => (index === 0 ? { ...entry, ticked: [0] } : entry)),
     };
     expect(rowsOf(answered, true).slice(1)).toEqual([
-      '+ 1 Head  *  → Keep (x)  *  it',
-      'o 2   Also → not answered yet',
+      '+ 1 Head  *  -> Keep (x)  *  it',
+      'o 2   Also -> not answered yet',
     ]);
     expect(rowsOf(answered, false).slice(1)).toEqual([
       '● 1 Head (*) → Keep (x) (*) it',
@@ -1359,7 +1362,7 @@ describe('the current dot of the tab strip is not a key token without colour (ro
 
   it('is `<o>` and `<+>` in the plain form and `[○]` and `[●]` with the Unicode form', () => {
     const state = initialQuestionCard(request);
-    expect(head(state, true)).toBe(titleLine('Pick', '<o> o · Review'));
+    expect(head(state, true)).toBe(titleLine('Pick', '<o> o | Review', '|'));
     expect(head(state, false)).toBe(titleLine('Pick', '[○] ○ · Review'));
     const answered: QuestionCardState = {
       ...state,
@@ -1367,9 +1370,9 @@ describe('the current dot of the tab strip is not a key token without colour (ro
         index === 0 ? { ...entry, ticked: [0] } : entry,
       ),
     };
-    expect(head(answered, true)).toBe(titleLine('Pick', '<+> o · Review'));
+    expect(head(answered, true)).toBe(titleLine('Pick', '<+> o | Review', '|'));
     expect(head(answered, false)).toBe(titleLine('Pick', '[●] ○ · Review'));
-    expect(head({ ...answered, index: 1 }, true)).toBe(titleLine('Also', '+ <o> · Review'));
+    expect(head({ ...answered, index: 1 }, true)).toBe(titleLine('Also', '+ <o> | Review', '|'));
   });
 
   it('the plain header holds no bracketed letter or sign that the legend would write as a key', () => {
@@ -1420,6 +1423,12 @@ describe('labels that would draw alike are written one-to-one (review round 4, R
     ['a triangle the host does not draw, not blanked', ['A▹B', 'A B'], ['A▹B', 'A B']],
   ] as const)('%s', (_name, labels, expected) => {
     expect(drawn(labels)).toEqual(expected);
+  });
+
+  it('fits the actual cut in both forms without changing dots or arrows in a label', () => {
+    const labels = ['A · … → B', 'x'.repeat(35)];
+    expect(drawn(labels, true, 40)).toEqual([labels[0], 'x'.repeat(27) + '...']);
+    expect(drawn(labels, false, 40)).toEqual([labels[0], 'x'.repeat(29) + '…']);
   });
 
   it('the plain form’s radio shape: `A(*)B` and `A * B`', () => {

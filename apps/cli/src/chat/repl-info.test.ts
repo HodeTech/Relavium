@@ -22,9 +22,20 @@ const entry = (slug: string, valid = true): CatalogEntry => ({
 });
 
 describe('costNotice', () => {
+  it('keeps a live hold separate from a claim that no model was called', () => {
+    const notice = costNotice(0, [], {
+      coverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+      routeHeldMicrocents: 1,
+    });
+    expect(notice).toContain('Usage unavailable');
+    expect(notice).toContain('Provider receipts hold $0.00000001');
+    expect(notice).not.toContain('No model calls');
+    expect(notice).not.toContain('Est. $');
+  });
+
   it('formats the cumulative spend in USD (micro-cents → $X.XXXX)', () => {
-    expect(costNotice(0, [])).toBe('Session cost: $0.0000 known; usage unverified');
-    expect(costNotice(5_000_000, [])).toBe('Session cost: $0.0500 known; usage unverified');
+    expect(costNotice(0, [])).toContain('Usage unavailable · usage unverified');
+    expect(costNotice(5_000_000, [])).toContain('Est. $0.0500 recorded · breakdown incomplete');
   });
 });
 
@@ -207,6 +218,21 @@ describe('clearedNotice (ADR-0062 §7, MVP-11 OD-20)', () => {
  * corrected disclosure are pinned below.
  */
 describe('modelSwitchNotice — the mid-session /models marker', () => {
+  it('also discloses transfers on a re-applied connection, using the effective session', () => {
+    const marker = modelSwitchNotice('same', 'same', true, {
+      mode: 'plan',
+      reasoningEffort: 'high',
+    });
+    expect(marker).toContain('Model connection updated');
+    expect(marker).toContain('plan mode');
+    expect(marker).toContain('high effort');
+    expect(marker).toContain('Session approvals cleared');
+    expect(marker).toContain('@-attached file contents included');
+    expect(marker).toContain('what you were asked and how you answered');
+    expect(marker).toContain('Prior tool arguments and results');
+    expect(marker).toContain('bounded content-free records');
+  });
+
   it('names BOTH ends of the switch', () => {
     expect(modelSwitchNotice('claude-sonnet-4-6', 'claude-opus-4-8')).toContain(
       'claude-sonnet-4-6 \u2192 claude-opus-4-8',
@@ -280,8 +306,8 @@ describe('costNotice — the per-model breakdown', () => {
     ...over,
   });
 
-  it('with no rows it is the total alone — a session that has not spent says so in one line', () => {
-    expect(costNotice(0, [])).toBe('Session cost: $0.0000 known; usage unverified');
+  it('an empty breakdown cannot prove usage without coverage', () => {
+    expect(costNotice(0, [])).toContain('Usage unavailable · usage unverified');
   });
 
   it('shows a conservative estimate as ESTIMATED, never folded into the money (ADR-0074 §1/§4)', () => {
@@ -304,7 +330,7 @@ describe('costNotice — the per-model breakdown', () => {
     expect(out).toContain('(no completed call)');
     expect(out).not.toContain('0 calls');
     // The money line stays the realized total.
-    expect(out).toContain('Session cost: $0.0000');
+    expect(out).not.toContain('Est. $');
   });
 
   it('shows BOTH figures when a model has realized spend AND a live commitment', () => {
@@ -320,7 +346,7 @@ describe('costNotice — the per-model breakdown', () => {
     ]);
     expect(out).toContain('(2 calls,');
     expect(out).toContain('estimated, possibly billed');
-    expect(out).toContain('100%'); // the share is of REALIZED spend — the estimate does not move it
+    expect(out).toContain('Est. $0.0001 recorded');
   });
 
   it('renders one line per model, and the ROWS SUM TO THE TOTAL the panel shows', () => {
@@ -331,8 +357,8 @@ describe('costNotice — the per-model breakdown', () => {
     const out = costNotice(10_000, rows);
     expect(out).toContain('claude-opus-4-8');
     expect(out).toContain('claude-sonnet-4-6');
-    expect(out).toContain('75%'); // the share is of the authoritative total
-    expect(out).toContain('25%');
+    expect(out).toContain('Est. $0.000075');
+    expect(out).toContain('Est. $0.000025');
     // The invariant, restated at the surface: what the rows add up to is what the total says.
     const summed = rows.reduce((n, r) => n + r.costMicrocents, 0);
     expect(summed).toBe(10_000);
@@ -342,15 +368,17 @@ describe('costNotice — the per-model breakdown', () => {
     const out = costNotice(0, [
       row({ model: 'gpt-5.4-pro', costMicrocents: 0, callCount: 2, unpricedCalls: 2 }),
     ]);
-    expect(out).toContain('price unknown for 2 of 2 calls');
-    expect(out).toContain('300 tok'); // the tokens were real, even though the money is unknown
+    expect(out).toContain('price unknown');
+    expect(out).toContain('2 calls');
+    expect(out).not.toMatch(/[$%]/u);
+    expect(out).toContain('300 known tokens'); // the tokens were real, even though the money is unknown
   });
 
   it('a PARTIALLY unpriced row still flags the unpriced calls (2.6.Q can price a model mid-session)', () => {
     const out = costNotice(500, [
       row({ model: 'gpt-5.4-pro', costMicrocents: 500, callCount: 5, unpricedCalls: 2 }),
     ]);
-    expect(out).toContain('price unknown for 2 of 5 calls');
+    expect(out).toContain('Est. $0.000005 for 3 of 5 calls · price unknown for 2');
   });
 
   it('a LEGACY session renders its aggregate honestly — not as a single-model session', () => {
@@ -376,7 +404,7 @@ describe('costNotice — the per-model breakdown', () => {
       row({ model: LEGACY_COST_SENTINEL, isLegacy: false, costMicrocents: 3000, callCount: 4 }),
     ]);
     expect(out).not.toContain('breakdown unavailable');
-    expect(out).toContain('(4 calls, 300 tok)'); // its real work, attributed to it
+    expect(out).toContain('(4 calls, 300 known tokens'); // its real work, attributed to it
   });
 
   it('a RESUMED legacy session that spends AGAIN keeps the sentinel honest beside its real model rows', () => {

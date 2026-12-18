@@ -8,7 +8,7 @@ import { InlineTextFactory } from './inline-text.js';
 import type { InlineTabSpace, InlineTextNode, InlineTextWork } from './inline-text.js';
 import { isAutolinkTarget, isInvalidLinkTargetCharacter } from './opaque-targets.js';
 import { PositionIndex } from './position-index.js';
-import { layoutMarkdown } from './layout.js';
+import { headingGap, layoutMarkdown } from './layout.js';
 import {
   BlockLineClassifier,
   HtmlTagLine,
@@ -3725,10 +3725,12 @@ export class MarkdownStream {
       }));
       return { ...block, spans };
     });
-    const stableLines = selected.flatMap((preview) => {
+    const stableLines = selected.flatMap((preview, index) => {
       if (preview.layout?.columns !== columns)
         preview.layout = { columns, lines: layoutMarkdown([preview.block], columns) };
-      return preview.layout.lines;
+      return headingGap(preview.block, selected[index + 1]?.block ?? expandedBlocks[0], columns)
+        ? [...preview.layout.lines, { text: '', spans: [] }]
+        : preview.layout.lines;
     });
     const laidOut = [...stableLines, ...layoutMarkdown(expandedBlocks, columns)];
     this.layoutElided = laidOut.length > rows;

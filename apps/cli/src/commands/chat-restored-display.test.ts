@@ -164,7 +164,7 @@ describe('MVP-2 restored display shell integration', () => {
       );
       expect(users).toEqual(['visible plain prompt']);
       expect(read).toHaveBeenCalledTimes(1);
-      expect(out.out()).toContain('relavium chat resume id-0');
+      expect(out.out().match(/relavium chat resume id-0/gu)).toHaveLength(1);
     },
   );
 

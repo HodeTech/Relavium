@@ -27,7 +27,7 @@ export type SheetLineKind =
   | 'legend';
 
 /** A role a stretch of a line can take over the style of its kind: a dimmed value, an emphasised key, a danger, a success, an attention. */
-export type SheetRole = 'dim' | 'strong' | 'danger' | 'ok' | 'warn';
+export type SheetRole = 'body' | 'dim' | 'strong' | 'danger' | 'ok' | 'warn' | 'accent' | 'code';
 
 /** A stretch of a line's text, by JS string index (`from` inclusive, `to` exclusive), that takes a role. */
 export interface SheetSpan {
@@ -42,6 +42,8 @@ export interface SheetSpan {
 }
 
 export interface SheetLine {
+  /** Only a local colour sample can override the surrounding palette. */
+  readonly preview?: import('./display-colours.js').EffectivePalette;
   readonly kind: SheetLineKind;
   readonly text: string;
   /** Stretches of {@link SheetLine.text} that override the line's own style; absent ⇒ the whole line takes its kind's style. */
@@ -87,10 +89,10 @@ export function usableColumns(columns: number): number {
  * `text` cut to at most `width` display columns, the cut shown by `…`; whole when it fits. Only whole clusters that fit are kept ({@link fitColumns}):
  * a wide character or a chain of conjoined letters that straddles the cut is left out, never counted over the width (review round 5, R5-S-6).
  */
-export function clipLine(text: string, width: number): string {
+export function clipLine(text: string, width: number, cut: '…' | '...' = '…'): string {
   if (displayWidth(text) <= width) return text;
-  if (width <= 1) return fitColumns(text, width);
-  return `${fitColumns(text, width - 1)}…`;
+  if (width <= cut.length) return fitColumns(text, width);
+  return fitColumns(text, width - cut.length) + cut;
 }
 
 /**

@@ -160,6 +160,7 @@ describe('buildHomeSnapshot (2.5.B Home aggregation; MVP-11 unit 7: this directo
         startedAt: ISO(T0 + 2_000),
         completedAt: ISO(T0 + 2_000),
         totalCostMicrocents: 100,
+        usage: 'Usage unavailable · Est. $0.000001 recorded · usage unverified',
         usageCoverage: { unverified: true, pendingInvocations: 0, unknownCalls: 0 },
         unpricedCalls: 0,
       },
@@ -174,6 +175,7 @@ describe('buildHomeSnapshot (2.5.B Home aggregation; MVP-11 unit 7: this directo
         startedAt: ISO(T0 + 1_000),
         completedAt: ISO(T0 + 1_000),
         totalCostMicrocents: 100,
+        usage: 'Usage unavailable · Est. $0.000001 recorded · usage unverified',
         usageCoverage: { unverified: true, pendingInvocations: 0, unknownCalls: 0 },
         unpricedCalls: 0,
       },
@@ -371,6 +373,7 @@ describe('buildHomeSnapshot (2.5.B Home aggregation; MVP-11 unit 7: this directo
       status: 'active',
       updatedAt: ISO(T0),
       totalCostMicrocents: 0,
+      usage: 'Usage unavailable · usage unverified',
       usageCoverage: { unverified: true, pendingInvocations: 0, unknownCalls: 0 },
       unpricedCalls: 0,
     });
@@ -1002,6 +1005,7 @@ it('Home qualifies the atomic current amount when another SQLite writer settles 
     const row = snapshot.recentRuns[0];
     expect(row).toMatchObject({
       runId: 'race',
+      usage: '15 tokens · Est. $0.0007',
       totalCostMicrocents: 70_000,
       usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
     });

@@ -122,24 +122,24 @@ describe('the (5, 5, 5) page as drawn', () => {
     const { rows } = frame({ cols: 80, rows: 24 });
     expect(rows).toHaveLength(23);
     const pad = ' '.repeat(6);
-    expect(rows[0]).toBe(`${pad}↑ start page`);
+    expect(rows[0]).toBe(`${pad}Up start page`);
     expect(listOf(rows).map(squash)).toEqual([
       `${pad}Attention required`,
-      `${pad}    || release-1 · approval · expires in 10m · p1000000`,
-      `${pad}    || release-2 · approval · expires in 15m · p2000000`,
-      `${pad}    || release-3 · approval · expires in 20m · p3000000`,
-      `${pad}    x wf-f1 · failed 1h ago · $0.0400 · f1-0000-`,
-      `${pad}    x wf-f2 · failed 2h ago · $0.0400 · f2-0000-`,
+      `${pad}    || release-1 | approval | expires in 10m | p1000000`,
+      `${pad}    || release-2 | approval | expires in 15m | p2000000`,
+      `${pad}    || release-3 | approval | expires in 20m | p3000000`,
+      `${pad}    x wf-f1 | failed 1h ago | Est. $0.0400 | f1-0000-`,
+      `${pad}    x wf-f2 | failed 2h ago | Est. $0.0400 | f2-0000-`,
       `${pad}Continue`,
       `${pad}  Sessions`,
-      `${pad}    Session 1 · chat · 10m ago · free`,
-      `${pad}    Session 2 · chat · 20m ago · free`,
-      `${pad}    Session 3 · chat · 30m ago · free`,
+      `${pad}    Session 1 | chat | 10m ago | Est. $0.0000`,
+      `${pad}    Session 2 | chat | 20m ago | Est. $0.0000`,
+      `${pad}    Session 3 | chat | 30m ago | Est. $0.0000`,
       `${pad}    v 2 more`,
       `${pad}  Runs`,
-      `${pad}    wf-r1 · completed · 30m ago · $0.0400 · r1-0000-`,
-      `${pad}    wf-r2 · completed · 1h ago · $0.0400 · r2-0000-`,
-      `${pad}    wf-r3 · completed · 1h ago · $0.0400 · r3-0000-`,
+      `${pad}    wf-r1 | completed | 30m ago | Est. $0.0400 | r1-0000-`,
+      `${pad}    wf-r2 | completed | 1h ago | Est. $0.0400 | r2-0000-`,
+      `${pad}    wf-r3 | completed | 1h ago | Est. $0.0400 | r3-0000-`,
       `${pad}    v 2 more`,
     ]);
   }); // prettier-ignore
@@ -153,7 +153,7 @@ describe('the (5, 5, 5) page as drawn', () => {
     expect(list.filter((row) => row.startsWith('Session '))).toHaveLength(5);
     expect(list.filter((row) => row.startsWith('wf-r'))).toHaveLength(5);
     expect(list.some((row) => /^v \d+ more/u.test(row))).toBe(false);
-    expect(list.at(-1)).toBe('reviewer · 30m ago');
+    expect(list.at(-1)).toBe('reviewer | 30m ago');
   });
 
   it.each([
@@ -186,14 +186,15 @@ describe('the (5, 5, 5) page as drawn', () => {
       const list = rows.map((row) => row.trim());
       const marker = color ? '›' : '>';
       const paused = color ? '‖' : '||';
-      expect(list).toContain(`${marker} ${paused} release-1 · approval · expires in 10m · p1000000`);
-      expect(list).toContain('Session 5 · chat · 50m ago · free');
-      expect(list).toContain('wf-r5 · completed · 2h ago · $0.0400 · r5-0000-');
-      expect(list).toContain('reviewer · 30m ago');
+      const separator = color ? ' · ' : ' | ';
+      expect(list).toContain([`${marker} ${paused} release-1`, 'approval', 'expires in 10m', 'p1000000'].join(separator));
+      expect(list).toContain(['Session 5', 'chat', '50m ago', 'Est. $0.0000'].join(separator));
+      expect(list).toContain(['wf-r5', 'completed', '2h ago', 'Est. $0.0400', 'r5-0000-'].join(separator));
+      expect(list).toContain(['reviewer', '30m ago'].join(separator));
       expect(list.some((row) => /^[▼v] \d+ more/u.test(row))).toBe(false);
       const prompt = list.findIndex((row) => row.endsWith('type a message, or / for commands'));
       expect(prompt, 'the docked prompt').toBeGreaterThan(0);
-      expect(list[prompt + 3]).toBe('↑/↓ select · Enter open · type to chat · Esc start page');
+      expect(list[prompt + 3]).toBe(color ? '↑/↓ select · Enter open · type to chat · Esc start page' : 'Up/Down select | Enter open | type to chat | Esc start page');
     } finally {
       home.unmount();
     }
@@ -213,7 +214,7 @@ describe('the (5, 5, 5) page as drawn', () => {
     const plain = frame({ cols: 80, rows: 24 });
     const coloured = frame({ cols: 80, rows: 24, color: true });
     const words = (rows: readonly string[]): string[] =>
-      rows.map((row) => row.replace(/[‖✗]/gu, '').replace(/\|\||\bx\b/gu, '').replace(/[▼v] /gu, 'M ').replace(/\s+/gu, ' ').trim());
+      rows.map((row) => row.replaceAll(' · ', ' | ').replace(/[‖✗]/gu, '').replace(/\|\||\bx\b/gu, '').replace(/[▼v] /gu, 'M ').replace(/\s+/gu, ' ').trim());
     expect(words(listOf(coloured.rows))).toEqual(words(listOf(plain.rows)));
     // the marker column (two blanks) and the marker, dim
     expect(coloured.raw).toContain(`${ESC}[2m  ▼ 2 more`);
@@ -227,9 +228,9 @@ describe('the marker counts the TRUE total and says where the rest are only wher
     const list = listOf(frame({ snapshot: many, cols: 80, rows: 24 }).rows).map((row) =>
       row.trim(),
     );
-    expect(list).toContain('v 28 more · /workflows, then [h]');
-    expect(list).toContain('v 37 more · /resume');
-    expect(list).toContain('v 74 more · /workflows, then [h]');
+    expect(list).toContain('v 28 more | /workflows, then [h]');
+    expect(list).toContain('v 37 more | /resume');
+    expect(list).toContain('v 74 more | /workflows, then [h]');
     // the rows shown + N = the total, section by section
     const attention = list.filter((row) => row.startsWith('||') || row.startsWith('x ')).length;
     expect(attention + 28).toBe(32);
@@ -246,14 +247,14 @@ describe('the marker counts the TRUE total and says where the rest are only wher
     // the last session (five rows, three drawn): the window ends at the last row with only the `▲`
     const last = listOf(frame({ cols: 80, rows: 24, focus: focusAt(rows, 9) }).rows).map((row) => row.trim());
     expect(last).toContain('^ 2 more');
-    expect(last).toContain('> Session 5 · chat · 50m ago · free');
+    expect(last).toContain('> Session 5 | chat | 50m ago | Est. $0.0000');
     // the Attention rows are all drawn (five rows, the cap four, the fifth takes the marker's line): there is nothing above to count
     const attention = listOf(frame({ cols: 80, rows: 24, focus: focusAt(rows, 4) }).rows).map((row) => row.trim());
     expect(attention.some((row) => /^\^ \d+ more/u.test(row))).toBe(false);
-    expect(attention.map(squash)).toContain('> x wf-f2 · failed 2h ago · $0.0400 · f2-0000-');
+    expect(attention.map(squash)).toContain('> x wf-f2 | failed 2h ago | Est. $0.0400 | f2-0000-');
   }); // prettier-ignore
 
-  it('the agents, which `↓` never reaches, say where they are when some are hidden', () => {
+  it('the agents, which `Down` never reaches, say where they are when some are hidden', () => {
     const agents: HomeSnapshot = {
       ...FIVE,
       failedRuns: [],
@@ -264,7 +265,7 @@ describe('the marker counts the TRUE total and says where the rest are only wher
     };
     const list = listOf(frame({ snapshot: agents, parked: [], cols: 80, rows: 24 }).rows).map((row) => row.trim());
     // five agents, their cap three: three rows and the marker for the other two
-    expect(list).toContain('v 2 more · /agents');
+    expect(list).toContain('v 2 more | /agents');
   }); // prettier-ignore
 });
 
@@ -289,8 +290,10 @@ describe('the rows the rulings word (ruling 4)', () => {
     const rows = stripRows(PARKED, FIVE);
     const { rows: drawn } = frame({ cols: 100, rows: 30, focus: focusAt(rows, 0) });
     const list = listOf(drawn);
-    expect(list.join('\n')).not.toMatch(/Enter|↑\/↓|select/u);
-    expect(drawn.at(-1)?.trim()).toBe('↑/↓ select · Enter open · type to chat · Esc start page');
+    expect(list.join('\n')).not.toMatch(/Enter|Up\/Down|↑\/↓|select/u);
+    expect(drawn.at(-1)?.trim()).toBe(
+      'Up/Down select | Enter open | type to chat | Esc start page',
+    );
   });
 });
 

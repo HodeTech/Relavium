@@ -87,12 +87,12 @@ const residue = (m: ChatMount) => ({
       : undefined,
 });
 
-const LINES: readonly (readonly [string, string, ReportState])[] = [
+const LINES = [
   ['/agent', 'agent', 'agent'],
   ['/cost', 'cost', 'cost-held'],
   ['/workflows', 'workflows', 'workflows'],
   ['/help', 'help', 'help'],
-];
+] as const satisfies readonly (readonly [string, string, ReportState])[];
 
 describe.each(HOSTS)('the reports in the %s host', (host) => {
   describe.each(RENDERERS)('%s', (renderer) => {
@@ -149,7 +149,7 @@ describe.each(HOSTS)('the reports in the %s host', (host) => {
           expect(shown.lines.length).toBeGreaterThan(1);
           expect(written[0]).toBe(reportCopyText(shown.lines, false));
           expect(written[0]?.split('\n')).toHaveLength(shown.lines.length);
-          const said = `${{ agent: 'Agent', cost: 'Cost', workflows: 'Workflows', help: 'Help' }[id as 'agent']}: sent ${String(written[0]?.length)} characters to the clipboard.`;
+          const said = `${{ agent: 'Agent', cost: 'Usage & cost', workflows: 'Workflows', help: 'Help' }[id]}: Sent to terminal · paste to check`;
           expect(m.submitted).toEqual([]);
           // One notification, and it is the popup's: it is said in the popup's own legend row while the popup is open (the host's hint row is
           // under it, and the inline block hides it), and it goes with the popup (a note about this popup's keys is not left after it).

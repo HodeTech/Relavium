@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
 import { Text } from './text.js';
@@ -29,21 +30,22 @@ import {
   questionRule,
   type QuestionRowTone,
 } from './question-card.js';
+import { useInlineDecision } from './inline-decision.js';
 import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 
 /** The colour of a row by its tone (none with colour off); the weight of a row is {@link toneEmphasis}, which colour does not switch. */
 function toneProps(tone: QuestionRowTone, color: boolean): Record<string, unknown> {
   switch (tone) {
     case 'highlight':
-      return colorProps(color, 'cyan');
+      return colorProps(color, ROLE_COLOUR.accent);
     case 'chosen':
-      return colorProps(color, 'green');
+      return colorProps(color, ROLE_COLOUR.success);
     case 'description':
     case 'own':
     case 'pending':
       return {};
     case 'hint':
-      return colorProps(color, 'yellow');
+      return colorProps(color, ROLE_COLOUR.attention);
     default:
       return {};
   }
@@ -78,6 +80,17 @@ export function QuestionCardHost(
   const clock = useWaitClock(
     card === undefined ? undefined : snapshot.state.approvalSinceMs,
     props.waitClock ?? 'static',
+  );
+  useInlineDecision(
+    props.waitClock,
+    clock,
+    card?.instance,
+    card && card.index === card.request.questions.length
+      ? 'Review answers'
+      : 'Question from the agent',
+    card?.index,
+    props.hasCustody,
+    card?.request.questions.length,
   );
   const app = useApp();
   const { stdout } = useStdout();
@@ -140,7 +153,7 @@ export function QuestionCardHost(
       : TERMINAL_TOO_SMALL_TEXT;
     return (
       <Text>
-        {legendRows([{ text }, ...required], exit, props.size.cols, displayWidth).join('\n')}
+        {legendRows([{ text }, ...required], exit, props.size.cols, displayWidth, true).join('\n')}
       </Text>
     );
   }
@@ -154,7 +167,7 @@ export function QuestionCardHost(
   reviewPages.current = view.reviewPages ?? 0;
   return (
     <Box ref={ref} flexDirection="column" flexShrink={0}>
-      <Text {...colorProps(color, 'cyan')} wrap="truncate-end">
+      <Text {...colorProps(color, ROLE_COLOUR.accent)} wrap="truncate-end">
         {withGlyphForm(props.color === false, () => questionRule(props.size.cols, clock))}
       </Text>
       {view.body.map((row, index) => (

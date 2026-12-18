@@ -183,3 +183,12 @@ export function headerRow(title: string, columns: number): HeaderRow {
   const gap = Math.max(HEADER_TITLE_GAP, Math.floor(columns) - wordmarkWidth - displayWidth(cut));
   return { wordmark: WORDMARK, gap: ' '.repeat(gap), title: cut };
 }
+
+/**
+ * Include the stream footer in the available rows. The host supplies
+ * the actual draft, queue, dock and tool reservations as occupied rows.
+ * With no known screen height show only one line of activity.
+ */
+export function liveAnswerRowBudget(frameRows: number | undefined, occupied = 1): number {
+  return Math.max(1, (liveRegionRows(frameRows) ?? 1) - occupied);
+}

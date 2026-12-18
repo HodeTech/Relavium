@@ -339,3 +339,19 @@ export class FakeStdout extends OwnedTtyOutput {
     this.emit('resize');
   }
 }
+
+/** Match a literal in the final screen. Offsets and the emulator both use UTF-16 units. */
+export function paintedRanges(
+  rows: readonly (readonly ScreenCell[])[],
+  text: string,
+): readonly (readonly ScreenCell[])[] {
+  if (text.length === 0) return [];
+  return rows.flatMap((row) => {
+    const line = row.map(({ char }) => char).join('');
+    const matches: ScreenCell[][] = [];
+    for (let start = line.indexOf(text); start !== -1; start = line.indexOf(text, start + 1)) {
+      matches.push(row.slice(start, start + text.length));
+    }
+    return matches;
+  });
+}

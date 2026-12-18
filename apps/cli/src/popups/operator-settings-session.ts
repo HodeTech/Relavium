@@ -5,9 +5,9 @@ import { REVIEWER_SESSION_MODEL, type GlobalConfig } from '@relavium/shared';
 import type { LoadedConfig } from '../config/load.js';
 import {
   OPERATOR_SETTINGS,
-  SETTINGS_SECTIONS,
   configuredSetting,
   homeOnlySettingsSection,
+  settingsSectionsFor,
   settingEffect,
   settingId,
   settingValueFits,
@@ -15,7 +15,12 @@ import {
   type SettingValue,
 } from '../config/operator-settings.js';
 import { ConfigRecoveryError, RetainedConfigRecoveryError } from '../config/recovery.js';
-import { describeChatLimit, describeCompactionPreference } from '../config/resolve.js';
+import {
+  describeBudget,
+  describeChatLimit,
+  describeCompactionPreference,
+  isBudgetKey,
+} from '../config/resolve.js';
 import {
   ConfigRevisionChangedError,
   ConfigWriteRefusedError,
@@ -91,7 +96,7 @@ const LINKS = [
     id: 'models',
     label: 'Models',
     detail: 'Open /models',
-    effect: 'Choose the model and provider used in this chat.',
+    effect: 'Choose the connection, model and reasoning effort for this chat.',
   },
   {
     id: 'mode',
@@ -107,12 +112,22 @@ const LINKS = [
   },
   {
     id: 'permissions',
-    label: 'Command permissions',
+    label: 'Permissions',
     detail: 'Open /permissions',
-    effect:
-      'See which commands can run, which ask for approval and whether confinement is available.',
+    effect: 'Review what is allowed, what needs approval and what you can withdraw.',
   },
-] as const satisfies readonly { id: SettingsKind; label: string; detail: string; effect: string }[];
+  {
+    id: 'mcp',
+    label: 'MCP servers',
+    detail: 'Open /mcp',
+    effect: 'Review server registrations, available tools and attachments.',
+  },
+] as const satisfies readonly {
+  id: SettingsKind;
+  label: string;
+  detail: string;
+  effect: string;
+}[];
 
 interface SectionSteps {
   readonly section: SettingsSection;
@@ -159,12 +174,16 @@ function valueLabel(row: OperatorSetting, value: SettingValue | undefined): stri
     return value < 0.01
       ? '<1%'
       : new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2 }).format(value);
+  if (isBudgetKey(row.name) && typeof value === 'number') return value.toLocaleString('en-US');
   return String(value);
 }
 
 function timing(row: OperatorSetting): string {
+  if (row.timing === 'user-turn') return 'Before each user turn, including queued messages.';
+  if (isBudgetKey(row.name)) return 'Applies on start or resume.';
   if (row.kind === 'count' && row.webLimit)
     return 'Applies on chat start, resume, model switch or Refresh tools.';
+  if (row.timing === 'display') return 'Applies now and on restart.';
   if (row.timing === 'restart') return 'Applies the next time Relavium starts.';
   if (row.timing === 'model-list') return 'Applies the next time you list models from the shell.';
   return 'Applies to new or reopened chats.';
@@ -211,7 +230,7 @@ export function openOperatorSettings(
   const confinement = request.port.permissions?.confinement;
   const projectConfinement = confinement?.currentProject;
   const atHome = request.port.surface === 'home';
-  const sections = SETTINGS_SECTIONS.filter(({ id }) => atHome || !homeOnlySettingsSection(id));
+  const sections = settingsSectionsFor(atHome);
   const target = reviewedPath(displayPath(port.target, displayRoots(undefined, port.home)));
   const fileLabel = reviewedPath(basename(port.target));
   const targetSummary = displayWidth(target) <= 42 ? target : clipLine(`…/${fileLabel}`, 42);
@@ -256,7 +275,7 @@ export function openOperatorSettings(
     sectionSteps.set(section.id, steps);
     specs.push(
       {
-        name: section.label,
+        name: `${section.label} · ${section.id}`,
         back: 0,
         content: { kind: 'list', rows: [] },
         controls: [SEARCH, PATH],
@@ -388,8 +407,52 @@ export function openOperatorSettings(
     return `Next chat: ${valueLabel(row, value ?? row.default)} (${source})`;
   };
 
+  const budgetDetails = (row: OperatorSetting, editing = false): string[] => {
+    if (loaded === undefined || !isBudgetKey(row.name)) return [];
+    const project = loaded.projectConfig?.chat;
+    const workspace = loaded.workspaceConfig?.chat;
+    const { value, source, warnOnly } = describeBudget(
+      row.name,
+      project,
+      workspace,
+      loaded.globalConfig,
+    );
+    const next = row.timing === 'user-turn' ? 'Next user turn' : 'Start or resume';
+    const money = row.name === 'chat_max_cost_microcents';
+    const warning = warnOnly ? ' · warn only' : '';
+    const lines = [`${next}: ${valueLabel(row, value)} (${source})${warning}`];
+    if (!atHome && row.name !== 'chat_max_total_tokens') {
+      const active = port.activeBudgets?.[row.name];
+      const warn = money && port.activeCostWarn && active ? ' · warn only' : '';
+      const shown = port.activeBudgets ? valueLabel(row, active) : 'Unavailable';
+      lines.unshift(`This chat: ${shown}${warn}`);
+    }
+    if (!editing && configuredSetting(config(), row) !== undefined) {
+      const reset = describeBudget(row.name, project, workspace, undefined);
+      lines.push(
+        `Reset: ${valueLabel(row, reset.value)} (${reset.source})${reset.warnOnly ? ' · warn only' : ''}`,
+      );
+    }
+    return lines;
+  };
+
   const terminalHint = (row: OperatorSetting): string | undefined => {
     const prefs = config().preferences;
+    const current = port.display?.snapshot();
+    if (current && row.name === 'terminal_palette_v1') {
+      if (current.palette === 'off') return 'Colour is off here. Your saved choice is kept.';
+      if (
+        current.palette === 'terminal' &&
+        prefs?.terminal_palette_v1?.startsWith('pastel') &&
+        port.display?.preview(prefs.terminal_palette_v1) === 'terminal'
+      )
+        return 'Used now: Terminal. Pastels need truecolour.';
+      return 'Used now: ' + valueLabel(row, current.palette);
+    }
+    if (current && row.name === 'reduce_motion')
+      return current.mode === 'inline'
+        ? 'Used now: still. Inline does not use motion.'
+        : 'Used now: ' + valueLabel(row, current.reduceMotion);
     const mode = resolveRenderMode({
       outputMode: 'tui',
       noAltScreenFlag: port.noAltScreen,
@@ -423,10 +486,35 @@ export function openOperatorSettings(
     return `Next chat: ${valueLabel(row, effective.value ?? row.default)} (${effective.source}).`;
   };
 
+  const resetHint = (row: OperatorSetting): string => {
+    const project = loaded?.projectConfig?.chat;
+    const workspace = loaded?.workspaceConfig?.chat;
+    const key =
+      row.kind === 'count' && row.chatLimit !== undefined
+        ? row.chatLimit
+        : row.name === 'auto_compact' || row.name === 'compact_threshold'
+          ? row.name
+          : undefined;
+    if (key !== undefined) {
+      if (
+        row.kind === 'count' &&
+        row.chatLimit !== undefined &&
+        row.default !== undefined &&
+        ((project?.[row.chatLimit] ?? 0) > row.default ||
+          (workspace?.[row.chatLimit] ?? 0) > row.default)
+      )
+        return 'Reset conflicts with a repository limit.';
+      const layer = project?.[key] ?? workspace?.[key];
+      if (layer !== undefined)
+        return `Reset: ${valueLabel(row, layer)} (${project?.[key] !== undefined ? 'Project' : 'Workspace'})`;
+    }
+    return `Reset: ${valueLabel(row, row.default)} (Default)`;
+  };
+
   const nodeTestConfinementAvailable = () => canEnableNodeTestConfinement(confinement?.peek());
   const nodeTestConfinementBlocker = (state: ConfinementState | undefined): string => {
     if (state?.kind === 'off')
-      return 'This session has confinement turned off. Check [preferences].confinement in the operator config.';
+      return 'Confinement is off here. Check [preferences].confinement in the operator config.';
     if (state?.kind === 'unavailable') return `${unavailableDetail(state)}. See /doctor.`;
     if (confinement !== undefined && state === undefined)
       return 'Checking this checkout for confinement.';
@@ -455,26 +543,41 @@ export function openOperatorSettings(
       detail: skillsPaused
         ? 'Paused · instructions off'
         : `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
-      match: `${row.detail} ${row.name.replaceAll('_', ' ')}`,
+      match: `${row.detail} ${row.name.replaceAll('_', ' ')} ${row.tasks ?? ''}`,
     };
     const resolved = activeLimit(row);
     const special = row.section === 'terminal' ? terminalHint(row) : undefined;
+    const display = row.section === 'terminal' ? port.display?.snapshot() : undefined;
+    const used =
+      display === undefined
+        ? undefined
+        : row.name === 'alt_screen'
+          ? display.mode === 'alt'
+          : row.name === 'mouse'
+            ? display.mouse
+            : row.name === 'copy_on_select'
+              ? display.copyOnSelect
+              : undefined;
     const extra = [
+      ...budgetDetails(row),
       resolved,
+      used === undefined ? undefined : 'Used now: ' + valueLabel(row, used),
       special,
       compactionHint(row),
+      configured !== undefined && row.section !== 'delegation' ? resetHint(row) : undefined,
       skillsPaused ? 'Skills is set to On. Turn on Instructions and rules to use it.' : undefined,
       row.name === 'auto_compact' ? 'An authored agent can set its own memory policy.' : undefined,
       row.table === 'reviewer' && row.name === 'mode'
         ? 'A review sends your eligible recent typed messages and the command as shown to the session’s model provider.'
         : undefined,
       row.name === 'node_test_confinement' ? nodeTestConfinementHint() : undefined,
-      row.kind === 'count'
+      row.kind === 'count' && !isBudgetKey(row.name)
         ? `Range: ${String(row.bounds.min)}–${String(row.bounds.max)}${row.unit === 'percent' ? '%' : ''}`
         : undefined,
       row.section === 'limits' &&
       row.kind === 'count' &&
       row.chatLimit !== undefined &&
+      row.default === undefined &&
       (port.activeMode?.() ?? loaded?.config.chat.defaultMode) === 'auto'
         ? 'Off removes this operator limit. Approval and budget checks still apply.'
         : undefined,
@@ -491,7 +594,10 @@ export function openOperatorSettings(
             reason: nodeTestConfinementBlocker(confinementState),
           }
         : {}),
-      effect: `${row.detail} ${timing(row)}`,
+      effect:
+        isBudgetKey(row.name) && row.timing !== 'user-turn'
+          ? row.detail
+          : `${row.detail} ${timing(row)}`,
       effectDetails: extra,
       enterVerb: row.kind === 'toggle' ? 'toggle' : 'edit',
       ...(row.kind === 'toggle' ? { deliberateEnter: true } : {}),
@@ -512,7 +618,7 @@ export function openOperatorSettings(
   const modelRows = (): PopupListRow[] => {
     const state = confinement?.peek();
     const confinementStatus = state?.kind === 'active' ? 'ready' : state?.kind;
-    return LINKS.filter(({ id }) => settingsAvailable(request.port, id)).map(
+    return LINKS.filter(({ id }) => id !== 'mcp' && settingsAvailable(request.port, id)).map(
       ({ id, label, detail, effect }) => ({
         id: `link:${id}`,
         label,
@@ -678,6 +784,7 @@ export function openOperatorSettings(
           {
             id: 'restore',
             label: RESTORE,
+            match: 'reset settings restore defaults',
             detail: process.platform === 'win32' ? 'Unavailable' : 'Review saved settings',
             enabled: loaded !== undefined && process.platform !== 'win32',
             reason:
@@ -737,11 +844,21 @@ export function openOperatorSettings(
     };
   };
 
+  const shortcuts = LINKS.filter(
+    ({ id }) => (id === 'permissions' || id === 'mcp') && settingsAvailable(request.port, id),
+  ).map(({ id, label, detail, effect }) => ({
+    id: 'link:' + id,
+    label,
+    detail,
+    effect,
+    match: effect,
+    enterVerb: 'open',
+  }));
   const searchSections = new Map<string, SettingsSection>();
 
   const paintSections = (context: PopupContext): void => {
     searchSections.clear();
-    const rows: PopupListRow[] = [];
+    const rows: PopupListRow[] = [...shortcuts];
     for (const { id, label, effect } of sections) {
       const steps = sectionSteps.get(id);
       if (steps === undefined) continue;
@@ -768,12 +885,12 @@ export function openOperatorSettings(
           ? safeguardRows().map(explainUnavailableSetting)
           : content.rows;
       for (const row of searchable) {
-        if (row.section === true) continue;
+        if (row.section === true || shortcuts.some((action) => action.id === row.id)) continue;
         const unavailable = row.id.startsWith(UNAVAILABLE_SETTING_PREFIX);
         rows.push({
           ...row,
           label: `${label} / ${row.label}`,
-          match: [row.match, row.effect].filter((part) => part !== undefined).join(' '),
+          match: [id, row.match, row.effect].filter((part) => part !== undefined).join(' '),
           enterVerb: unavailable ? 'view reason' : 'go to setting',
           deliberateEnter: undefined,
           controls: [],
@@ -787,8 +904,10 @@ export function openOperatorSettings(
   const read = (context: PopupContext, publishedResult?: string): boolean => {
     try {
       loaded = port.load();
+      port.onChatTokenCap?.(loaded.config.chat.maxTotalTokens);
     } catch {
       loaded = undefined;
+      port.onChatTokenCap?.('unverified');
       const error =
         publishedResult === undefined
           ? LOAD_ERROR
@@ -832,7 +951,10 @@ export function openOperatorSettings(
       {
         kind: 'list',
         lead: header,
-        rows: sections.map(({ id, label, effect }) => ({ id, label, effect })),
+        rows: sections.flatMap(({ id, label, effect }) => [
+          { id, label, effect },
+          ...(id === 'models' ? shortcuts : []),
+        ]),
       },
       [SEARCH, PATH],
       'open',
@@ -960,7 +1082,7 @@ export function openOperatorSettings(
         ({ row }) =>
           row.kind === 'count' && row.chatLimit !== undefined && row.default === undefined,
       );
-      const lines = prepared.removals.flatMap(({ row, previous, effective, source }) => {
+      const lines = prepared.removals.flatMap(({ row, previous, effective, source, warnOnly }) => {
         const after = source === 'Default' ? effective : row.default;
         const effect = settingEffect(settingId(row), previous, after);
         const lowersCap =
@@ -970,7 +1092,7 @@ export function openOperatorSettings(
           typeof previous === 'number' &&
           after < previous;
         return [
-          `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})`,
+          `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})${warnOnly ? ' · warn only' : ''}`,
           timing(row),
           ...(source === 'Default' ? [] : [`Operator fallback: ${valueLabel(row, row.default)}.`]),
           ...(effect === undefined ? [] : [effect]),
@@ -1042,7 +1164,12 @@ export function openOperatorSettings(
       const { durability, recoveryPath } = prepared.publish(() =>
         assertMaintenanceAdmitting(context),
       );
-      const label = `Restored ${String(prepared.removals.length)} editable preferences.`;
+      for (const { row } of prepared.removals) {
+        if (row.name === 'terminal_palette_v1') port.display?.update({ choice: 'terminal' });
+        if (row.name === 'reduce_motion') port.display?.update({ reduceMotion: false });
+      }
+      const count = prepared.removals.length;
+      const label = `Restored ${String(count)} editable ${count === 1 ? 'preference' : 'preferences'}.`;
       const reloaded = read(context, label);
       showReceipt(context, [
         label,
@@ -1081,7 +1208,9 @@ export function openOperatorSettings(
       row.unit === 'percent'
         ? `Enter a whole percentage from 1 to 100. ${timing(row)}`
         : `Whole number from ${String(row.bounds.min)} to ${String(row.bounds.max)}. ${timing(row)}`,
-      // Only the chat limits meet a repository's own value; the command time limit is the operator's alone.
+      ...(isBudgetKey(row.name)
+        ? ['0 = Off for the operator. Other limits still apply.', ...budgetDetails(row, true)]
+        : []),
       ...(row.section === 'limits' && row.chatLimit !== undefined ? [LOW_LIMIT] : []),
       ...(error === undefined ? [] : [error]),
     ]);
@@ -1090,7 +1219,9 @@ export function openOperatorSettings(
     report([
       row.label,
       row.detail,
-      `Enter a USD amount, such as 1.50. 0 turns the budget off.${row.section === 'delegation' ? ` ${LOW_LIMIT}` : ''}`,
+      `Maximum USD amount: ${usdDecimal(row.bounds.max)} with up to 8 decimal places.`,
+      '0 = Off for the operator. Other limits still apply.',
+      ...budgetDetails(row, true),
       ...(error === undefined ? [] : [error]),
     ]);
 
@@ -1127,6 +1258,13 @@ export function openOperatorSettings(
             'A verified macOS Node profile is required. See /doctor.',
           );
       });
+      if (
+        current.row.name === 'terminal_palette_v1' &&
+        (value === 'terminal' || value === 'pastel-light' || value === 'pastel-dark')
+      )
+        port.display?.update({ choice: value });
+      if (current.row.name === 'reduce_motion')
+        port.display?.update({ reduceMotion: value === true });
       result =
         durability === 'confirmed'
           ? `Saved ${current.row.label} to ${fileLabel}. ${timing(current.row)}`
@@ -1170,13 +1308,20 @@ export function openOperatorSettings(
 
     const next = value === null ? current.row.default : value;
     const effect = settingEffect(settingId(current.row), prepared.previous, next);
-    if (effect !== undefined || prepared.reformats === true) {
+    if (prepared.budget || effect !== undefined || prepared.reformats === true) {
       const nodeHint =
         current.row.name === 'node_test_confinement' && next === true
           ? nodeTestConfinementHint()
           : undefined;
       const disclosure = [
         `Save ${current.row.label} as ${valueLabel(current.row, next)}?`,
+        ...(prepared.budget
+          ? [
+              'Changes the operator setting across projects.',
+              timing(current.row),
+              `Effective here: ${valueLabel(current.row, prepared.budget.value)} (${prepared.budget.source})${prepared.budget.warnOnly ? ' · warn only' : ''}`,
+            ]
+          : []),
         ...(effect === undefined ? [] : [effect]),
         ...(nodeHint === undefined ? [] : [nodeHint]),
         ...(prepared.reformats === true
@@ -1240,6 +1385,33 @@ export function openOperatorSettings(
     const value = configuredSetting(config(), row) ?? row.default;
     switch (row.kind) {
       case 'toggle':
+        if (row.name === 'reduce_motion') {
+          draft = current;
+          context.setContent(steps.choice, {
+            kind: 'form',
+            guarded: true,
+            summary: row.label,
+            radio: {
+              label: 'Preview',
+              verb: 'choose',
+              initial: value === true ? 'on' : 'off',
+              options: [
+                {
+                  id: 'off',
+                  label: 'Off',
+                  warning: 'Home slides and progress moves on a full screen. Inline stays still.',
+                },
+                {
+                  id: 'on',
+                  label: 'On',
+                  warning: 'Home opens directly. Progress stays still. Deadlines still apply.',
+                },
+              ],
+            },
+          });
+          context.goToStep(steps.choice);
+          break;
+        }
         commit(context, current, value !== true);
         break;
       case 'count': {
@@ -1285,14 +1457,37 @@ export function openOperatorSettings(
         context.setContent(steps.choice, {
           kind: 'form',
           guarded: true,
-          summary: row.label,
+          summary:
+            row.name === 'terminal_palette_v1'
+              ? 'Use Terminal colours if the background is unknown.'
+              : row.label,
           radio: {
-            label: 'Value',
+            label: row.name === 'terminal_palette_v1' ? 'Colours' : 'Value',
             verb: 'choose',
             initial: String(value),
-            options: row.options.map(({ value: id, label }) => ({ id, label })),
+            options: row.options.map(({ value: id, label }) => {
+              if (
+                row.name !== 'terminal_palette_v1' ||
+                (id !== 'terminal' && id !== 'pastel-dark' && id !== 'pastel-light')
+              )
+                return { id, label };
+              const preview = port.display?.preview(id) ?? 'terminal';
+              const target =
+                id === 'terminal'
+                  ? 'Uses the terminal palette.'
+                  : id === 'pastel-dark'
+                    ? 'For a dark background.'
+                    : 'For a light background.';
+              const effect =
+                preview === 'off'
+                  ? 'Colour is off here.'
+                  : preview !== id
+                    ? 'Needs truecolour. Using Terminal here.'
+                    : 'Applies after saving.';
+              return { id, label, preview, warning: target + ' ' + effect };
+            }),
           },
-          warning: `${row.detail} ${timing(row)}`,
+          warning: row.name === 'terminal_palette_v1' ? undefined : `${row.detail} ${timing(row)}`,
         });
         context.goToStep(steps.choice);
         break;
@@ -1420,6 +1615,17 @@ export function openOperatorSettings(
         } else if (step === pickStep && draft?.row.kind === 'model' && selected !== undefined) {
           if (selected.id === KEEP_REVIEWER_MODEL_ROW) context.goToStep(draft.steps.list);
           else commit(context, draft, reviewerModelOfRow(selected.id) ?? null);
+        } else if (
+          selected?.id.startsWith('link:') === true &&
+          (step !== 1 || shortcuts.some((action) => action.id === selected.id))
+        ) {
+          const link = LINKS.find(({ id }) => `link:${id}` === selected.id);
+          if (link !== undefined && settingsAvailable(request.port, link.id)) {
+            context.close();
+            void openSettings({ host, command: link.id, port: request.port, origin }).catch(() => {
+              request.port.announce('The selected popup could not open.');
+            });
+          }
         } else if (step === 0 && selected !== undefined) openSection(context, selected.id);
         else if (step === 1) {
           if (selected === undefined) return;
@@ -1454,7 +1660,8 @@ export function openOperatorSettings(
             return;
           }
           const text = entry.trim();
-          const number = /^[0-9]{1,10}$/u.test(text) ? Number(text) : Number.NaN;
+          const digits = isBudgetKey(draft.row.name) ? /^[0-9]+$/u : /^[0-9]{1,10}$/u;
+          const number = digits.test(text) ? Number(text) : Number.NaN;
           const value = draft.row.unit === 'percent' ? number / 100 : number;
           if (settingValueFits(draft.row, value)) commit(context, { ...draft, entry }, value);
           else
@@ -1496,16 +1703,13 @@ export function openOperatorSettings(
           if (row !== undefined) openRow(context, steps, row);
           if (selected?.id === AUTO_RISKS_ROW_ID && port.autoRisks !== undefined)
             openAutoRisksReader(context, origin, port.autoRisks);
-          const link = LINKS.find(({ id }) => `link:${id}` === selected?.id);
-          if (link !== undefined) {
-            context.close();
-            void openSettings({ host, command: link.id, port: request.port, origin }).catch(() => {
-              request.port.announce('The selected popup could not open.');
-            });
-          }
         }
       },
       apply: (context, { radio }) => {
+        if (draft?.row.name === 'reduce_motion' && (radio === 'on' || radio === 'off')) {
+          commit(context, draft, radio === 'on');
+          return;
+        }
         if (
           draft?.row.kind === 'choice' &&
           radio !== undefined &&

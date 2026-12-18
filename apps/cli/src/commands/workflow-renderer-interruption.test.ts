@@ -8,7 +8,7 @@ import { runCommand } from './run.js';
 it.each(['gate', 'budget', 'run'])(
   'reports SIGINT while %s loads the interactive renderer, before opening history',
   async (command) => {
-    const captured = captureIo();
+    const captured = captureIo({ TERM: 'xterm-256color' });
     const removeSignals = vi.fn();
     const openDb = vi.fn((): never => {
       throw new Error('history accessed after interrupt');
@@ -22,7 +22,7 @@ it.each(['gate', 'budget', 'run'])(
     };
     let interrupt: (() => void) | undefined;
     const deps = {
-      io: { ...captured.io, stdoutIsTty: true },
+      io: { ...captured.io, stdinIsTty: true, stdoutIsTty: true },
       global,
       openDb,
       subscribeSignals: (onSignal: (signo: number) => void) => {

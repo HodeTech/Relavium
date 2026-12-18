@@ -88,7 +88,7 @@ async function mountHome(shape: {
     io: {
       ...(shape.owned ? { nativeStdin: input, nativeStdout: owned, nativeStderr: stderr } : {}),
       stdin: input,
-      env: {},
+      env: { TERM: 'xterm-256color' },
       stdoutIsTty: true,
       stdinIsTty: true,
       writeOut: () => undefined,

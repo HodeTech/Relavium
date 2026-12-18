@@ -250,14 +250,14 @@ describe('the Home status line: mode and effort are never cut', () => {
 describe('the chat status line: its words', () => {
   it('reads provider, model, mode, turns, cost and context in that order', () => {
     expect(statusLine(CHAT, 120)).toEqual({
-      text: 'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.0123 · ctx 18% used',
+      text: 'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.0123 · Window used 18%',
       cut: [],
     });
   });
 
   it('puts the effort after the mode when it is set, and leaves it out when it is not', () => {
     expect(statusLine({ ...CHAT, effort: 'high' }, 120).text).toBe(
-      'anthropic · claude-sonnet-4-6 · ask mode · effort high · 3 turns · $0.0123 · ctx 18% used',
+      'anthropic · claude-sonnet-4-6 · ask mode · effort high · 3 turns · $0.0123 · Window used 18%',
     );
     expect(statusLine(CHAT, 120).text).not.toContain('effort');
   });
@@ -291,10 +291,10 @@ describe('the chat status line: its words', () => {
       'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.0123',
     );
     expect(statusLine({ ...CHAT, contextPercent: Number.NaN }, 120).text).not.toContain('ctx');
-    expect(statusLine({ ...CHAT, contextPercent: 0 }, 120).text).toContain(' · ctx 0% used');
-    expect(statusLine({ ...CHAT, contextPercent: 17.6 }, 120).text).toContain(' · ctx 18% used');
-    expect(statusLine({ ...CHAT, contextPercent: 250 }, 120).text).toContain(' · ctx 100% used');
-    expect(statusLine({ ...CHAT, contextPercent: -3 }, 120).text).toContain(' · ctx 0% used');
+    expect(statusLine({ ...CHAT, contextPercent: 0 }, 120).text).toContain(' · Window used 0%');
+    expect(statusLine({ ...CHAT, contextPercent: 17.6 }, 120).text).toContain(' · Window used 18%');
+    expect(statusLine({ ...CHAT, contextPercent: 250 }, 120).text).toContain(' · Window used 100%');
+    expect(statusLine({ ...CHAT, contextPercent: -3 }, 120).text).toContain(' · Window used 0%');
   });
 
   it('leaves the provider and its separator out when the provider is unknown', () => {
@@ -307,23 +307,23 @@ describe('the chat status line: its words', () => {
       contextPercent: 18,
     };
     expect(statusLine(input, 120).text).toBe(
-      'claude-sonnet-4-6 · ask mode · 3 turns · $0.0123 · ctx 18% used',
+      'claude-sonnet-4-6 · ask mode · 3 turns · $0.0123 · Window used 18%',
     );
   });
 });
 
 describe('the chat status line: what goes first, one step at a time', () => {
-  it('fits at its budget and cuts nothing: 81 columns hold 75', () => {
-    expect(statusLine(CHAT, 81).cut).toEqual([]);
-    expect(displayWidth(statusLine(CHAT, 81).text)).toBe(75);
+  it('fits at its budget and cuts nothing: 84 columns hold 78', () => {
+    expect(statusLine(CHAT, 84).cut).toEqual([]);
+    expect(displayWidth(statusLine(CHAT, 84).text)).toBe(78);
   });
 
   it('drops the TURNS first', () => {
     expect(statusLine(CHAT, 80)).toEqual({
-      text: 'anthropic · claude-sonnet-4-6 · ask mode · $0.0123 · ctx 18% used',
+      text: 'anthropic · claude-sonnet-4-6 · ask mode · $0.0123 · Window used 18%',
       cut: ['turns'],
     });
-    expect(statusLine(CHAT, 71).cut).toEqual(['turns']);
+    expect(statusLine(CHAT, 74).cut).toEqual(['turns']);
   });
 
   it('drops the CONTEXT second, before the cost is touched (the ADR’s refinement of OD-9)', () => {
@@ -379,13 +379,13 @@ describe('the chat status line: what goes first, one step at a time', () => {
 describe('a qualified cost never reads as a clean amount', () => {
   it('shows the full qualified form while it fits', () => {
     expect(statusLine(QUALIFIED, 130).text).toBe(
-      'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.12 known; usage unverified · ctx 18% used',
+      'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.12 known; usage unverified · Window used 18%',
     );
   });
 
   it('gives up the turns and the context before it gives up the qualifier, and then uses the short form WITH ITS MARKER', () => {
     expect(statusLine(QUALIFIED, 100)).toEqual({
-      text: 'anthropic · claude-sonnet-4-6 · ask mode · $0.12 known; usage unverified · ctx 18% used',
+      text: 'anthropic · claude-sonnet-4-6 · ask mode · $0.12 known; usage unverified · Window used 18%',
       cut: ['turns'],
     });
     // 84 columns (78 of budget) leave 6 free after both are dropped, and 62 (56) leave 6 free after the short form (`status-line-restore.test.ts`:

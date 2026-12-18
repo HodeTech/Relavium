@@ -4,8 +4,8 @@
  * MVP-11 §4.4, `popup-models-step1-80x24.png` and `popup-models-step2-80x24.png`): two steps, `Model` and `Effort & scope`.
  *
  * - **Model**: the merged catalog as a list, typed into to filter it, opened on the model in force so a bare `Enter` changes nothing. A row is
- *   the model's id, then the model in force marked `current`, its context window, its price per million tokens in and out (or that a cost cap
- *   will not apply), its provider and a deprecated flag. After the models it can use, one row refreshes the list. A model this person cannot
+ *   the model's id, then the model in force marked `current`, its context window, its price per million tokens in and out
+ *   (or a token-limit hint), its provider and a deprecated flag. After the models it can use, one row refreshes the list. A model this person cannot
  *   use is drawn dim under its own heading with why (ADR-0064 §6: dimmed, never hidden), and cannot be chosen. A line above the rows says how
  *   many there are and how fresh the list is, or that it is being refreshed, or which provider could not be refreshed (the refresh never
  *   blocks: ADR-0064 §5c).
@@ -68,13 +68,13 @@ const UNAVAILABLE_SECTION_ID = 'unavailable-section';
 
 /**
  * A model's price: `$in / $out per M` (the one per-million notation of `render/notation.ts`, every digit the price has) from the effective
- * (user or catalog) pricing, or ADR-0064 §6's honest `no price — cost cap will not apply` when it is unknown: a session cap cannot bound it.
+ * (user or catalog) pricing. A missing rate leaves the token limit available. A binding policy still governs admission.
  */
 export function formatModelPrice(entry: ModelPickerEntry, scrub = scrubPopupText): string {
   if (entry.creditVerificationRequired === true) return 'credit billing unverified';
   if (entry.effectiveRateLabel !== undefined) return scrub(entry.effectiveRateLabel);
-  if (entry.routeId !== undefined && !entry.priceKnown) return 'price unverified';
-  if (!entry.priceKnown || entry.pricing === undefined) return 'no price — cost cap will not apply';
+  if (!entry.priceKnown || entry.pricing === undefined)
+    return 'Price unknown · token limits available';
   const { inputPerMtokMicrocents, outputPerMtokMicrocents } = entry.pricing;
   return formatPricePair(inputPerMtokMicrocents, outputPerMtokMicrocents);
 }

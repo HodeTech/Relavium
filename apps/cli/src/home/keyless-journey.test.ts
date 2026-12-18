@@ -19,7 +19,6 @@ import { CliError } from '../process/cli-error.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import type { CliIo } from '../process/io.js';
 import type { RootAppProps } from '../render/tui/home-app.js';
-import { KEY_SHAPED_DRAFT_NOTICE } from '../render/tui/home-controller.js';
 import {
   CONFIG_REWRITTEN_LINE,
   SETUP_SKIP_NOT_SAVED,
@@ -600,6 +599,7 @@ describe('the keyless journey', () => {
       // The starter default rewrote the journey's hand-made global config: the Done step keeps that fact, once, before the next step (CO-1).
       expect(ui(p).getSnapshot().details).toEqual([
         'Access unchecked · no test request sent.',
+        'For native scrollback and screen readers, use --no-alt-screen.',
         CONFIG_REWRITTEN_LINE,
         'Type a message to start, or /init to set up this folder',
       ]);
@@ -661,7 +661,11 @@ describe('the keyless journey', () => {
         await settled(() => expect(ui(p).getSnapshot().active).toBe(true));
         await skipFirstRun(p, j.notified);
 
+        // This harness mounts no RootApp. Mirror its acknowledgement of
+        // the skip message on the first deliberate paste.
+        const visible = p.notifications?.getSnapshot().current;
         p.controller.handlePaste(keyShaped);
+        p.notifications?.advance(visible);
         expect(p.controller.getSnapshot().input.text).toBe(keyShaped);
         p.controller.handleKey('', { return: true });
         await settled(() => expect(ui(p).getSnapshot().message).toBe('Which provider?'));
@@ -671,7 +675,9 @@ describe('the keyless journey', () => {
         // One notification says why; nothing of it, or of the draft, is a Home notice or carried into the popup (MVP-11 unit 6).
         expect(state.notice).toBeUndefined();
         expect(ui(p).getSnapshot().note).not.toContain('API key');
-        await settled(() => expect(j.notified).toContain(KEY_SHAPED_DRAFT_NOTICE));
+        await settled(() =>
+          expect(j.notified).toContain('That looked like an API key | it was not kept'),
+        );
         expect(j.built).toEqual([]);
 
         // Close it: nothing of the key is left to recall.

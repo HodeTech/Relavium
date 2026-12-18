@@ -1,9 +1,10 @@
+import { runWord } from '../run-words.js';
 import { STALLED_REASON, type ActiveRow } from '../../history/active-model.js';
 import type { ActiveRead } from '../../history/active-source.js';
 import { RUN_STATUS_ROLE } from '../../history/history-model.js';
 import { MEDIA_ACCOUNT_REVIEW } from '../../run-core/media-status.js';
 import type { ChatKey } from './chat-input.js';
-import { glyph, statusCell } from './glyphs.js';
+import { glyph, statusCell, plainFormInForce } from './glyphs.js';
 import { keyToken, type LegendItem, type LegendKey } from './legend.js';
 import {
   clampSpans,
@@ -133,8 +134,8 @@ export const ACTIVE_SCOPE_WORDS: Readonly<Record<ActiveScope, string>> = {
 export const ACTIVE_FRESHNESS = 'as of each node boundary; streamed output is not stored.';
 export const ACTIVE_HELD_UNREAD = 'Outbox unreadable: a run whose end is held may show as running.';
 export const ACTIVE_STALE_READ = 'The runs could not be read again: this is the last list read.';
-export const ACTIVE_FOCUS_LEFT = `The run you had selected left the list. ${keyToken('↑/↓')} select another.`;
-export const ACTIVE_SELECT_FIRST = `No run is selected. ${keyToken('↑/↓')} select one.`;
+export const ACTIVE_FOCUS_LEFT = `The run you had selected left the list. Use Up/Down to select another.`;
+export const ACTIVE_SELECT_FIRST = `No run is selected. Use Up/Down to select one.`;
 
 const clamp = (value: number, last: number): number => Math.max(0, Math.min(value, last));
 
@@ -333,7 +334,7 @@ function rowGlyph(row: ActiveRow, group: ActiveGroup): string {
 
 /** The word of a row: the status for a run that is running or pending, else its group. A glyph never stands alone. */
 function wordOf(row: ActiveRow, group: ActiveGroup): string {
-  return group === 'running' ? row.status : group;
+  return group === 'running' ? runWord(row.status) : group;
 }
 
 /** What the row says at its right edge: who has it, or what it waits for. */
@@ -365,7 +366,7 @@ function moreLines(read: ActiveRead | undefined, width: number): readonly SheetL
     (more): SheetLine => ({
       kind: 'marker',
       text: clipLine(
-        `… ${String(more.count)}${more.atLeast ? '+' : ''} more ${more.status} not listed`,
+        `${plainFormInForce() ? '...' : '…'} ${String(more.count)}${more.atLeast ? '+' : ''} more ${more.status} not listed`,
         width,
       ),
     }),
@@ -379,7 +380,10 @@ function footerLine(state: ActiveTabState, width: number): SheetLine {
     return { kind: 'notice', text: clipLine(ACTIVE_HELD_UNREAD, width) };
   return {
     kind: 'hint',
-    text: clipLine(`${ACTIVE_SCOPE_WORDS[state.scope]} · ${ACTIVE_FRESHNESS}`, width),
+    text: clipLine(
+      `${ACTIVE_SCOPE_WORDS[state.scope]} ${plainFormInForce() ? '|' : '·'} ${ACTIVE_FRESHNESS}`,
+      width,
+    ),
   };
 }
 
@@ -393,7 +397,10 @@ export function activeBody(
   width: number,
   room: number,
 ): readonly SheetLine[] {
-  if (state.phase === 'loading') return [{ kind: 'text', text: ACTIVE_LOADING }];
+  if (state.phase === 'loading')
+    return [
+      { kind: 'text', text: plainFormInForce() ? 'Reading the active runs...' : ACTIVE_LOADING },
+    ];
   if (state.phase === 'unreadable') return [{ kind: 'failed', text: ACTIVE_UNREADABLE }];
   const footer = footerLine(state, width);
   const beyond = moreLines(state.read, width);

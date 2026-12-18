@@ -219,6 +219,31 @@ describe('assembleDoctorProbes', () => {
     ]);
   });
 
+  it('uses current local renderer facts without running another probe', () => {
+    let reduced = false;
+    const renderer = assembleDoctorProbes({
+      noticeSurface: 'tui',
+      cwd: '/tmp/x',
+      resolver,
+      display: {
+        snapshot: () => ({
+          mode: 'alt',
+          mouse: false,
+          copyOnSelect: false,
+          palette: 'terminal',
+          plainGlyphs: true,
+          reduceMotion: reduced,
+        }),
+      },
+    }).renderer;
+    expect(renderer?.().detail).toContain('Full screen, terminal, animated progress');
+    reduced = true;
+    expect(renderer?.().detail).toContain('still progress');
+    expect(renderer?.().detail).toContain(
+      '--no-alt-screen for native scrollback and screen readers',
+    );
+  });
+
   it('reports "none configured" when the bound agent declares no MCP servers (the Home default agent)', async () => {
     const probes = assembleDoctorProbes({ noticeSurface: 'tui', cwd: '/tmp/x', resolver });
     expect(await probes.deepMcp?.()).toEqual([

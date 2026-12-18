@@ -6,6 +6,7 @@ import { lineSpan, splitRow, type SelectionRange } from './selection.js';
 import { effectiveOffset, type ScrollState, type ViewportGeometry } from './scroll.js';
 import { windowLines, type DisplayLine } from './viewport.js';
 import { TranscriptRow } from './transcript-row.js';
+import { usePlainGlyphs } from './text.js';
 import { marginFormFor } from './margin-row.js';
 
 /**
@@ -79,6 +80,7 @@ function frameOffset(node: DOMElement): { top: number; left: number } {
 
 export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): ReactElement {
   const ref = useRef<DOMElement | null>(null);
+  const plain = usePlainGlyphs(props.color);
   // Seed 0 (a one-frame blank transcript before the post-commit measure lands) — the SAFE transient. Seeding an
   // over-estimated terminal-rows height instead windowed past the real box capacity and rendered a garbled,
   // non-contiguous slice on the first frame (Step-4b-1 Sonnet review).
@@ -142,7 +144,7 @@ export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): Re
             line={line}
             grid={props.grid}
             color={props.color}
-            form={marginFormFor(true, props.color)}
+            form={marginFormFor(true, !plain)}
             segments={segments}
           />
         );

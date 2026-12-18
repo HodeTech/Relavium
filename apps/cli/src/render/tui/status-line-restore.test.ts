@@ -1,6 +1,6 @@
 /**
  * OB7-L3 (the observation of unit 7's chat half): the ladder of a chat's status line gives parts up in a fixed order (the turns, then the context,
- * then the cost's reasons, then the model and the provider) until the line fits, and it is not minimal: it dropped `3 turns` AND `ctx 18% used`
+ * then the cost's reasons, then the model and the provider) until the line fits, and it is not minimal: it dropped `3 turns` AND `Window used 18%`
  * to find the 11 columns it needed, and then never looked again, so a line with room for the turns (55 of 80 columns used) read shorter than it had
  * to. After the ladder the line now tries to take back what it dropped while it still fits, in the reverse of the loss order (the context, which the
  * ADR's order values over the turns, first), and never what the ladder did to the model, the provider or the cost: a cost that was shortened stays in
@@ -31,12 +31,12 @@ const QUALIFIED: ChatStatusInput = {
 const line = (input: ChatStatusInput, columns: number) => statusLine(input, columns, 0);
 
 const TURNS = ' · 3 turns';
-const CONTEXT = ' · ctx 18% used';
+const CONTEXT = ' · Window used 18%';
 
 describe('a chat line takes back what it dropped while it fits', () => {
   it('restores the turns when the ladder dropped them together with the context and the room that frees would hold them', () => {
-    // 75 columns hold everything; at 64 the ladder drops the turns (10) and the context (15) for the 11 it needs, and 14 columns are then free.
-    expect(line(CHAT, 75).cut).toEqual([]);
+    // 78 columns hold everything; at 64 the ladder drops the turns (10) and the context (18) for the 14 it needs, and 14 columns are then free.
+    expect(line(CHAT, 78).cut).toEqual([]);
     expect(line(CHAT, 64)).toEqual({
       text: 'anthropic · claude-sonnet-4-6 · ask mode · 3 turns · $0.0123',
       cut: ['context'],
@@ -44,15 +44,15 @@ describe('a chat line takes back what it dropped while it fits', () => {
   });
 
   it('restores the context first when only one of the two fits: the loss order values it over the turns', () => {
-    // The ladder shortens the cost for 22 columns and leaves 20 free at 70: room for the context (15) or the turns (10), not for both (25).
+    // The ladder shortens the cost for 22 columns and leaves 20 free at 70: room for the context (18) or the turns (10), not for both (28).
     expect(line(QUALIFIED, 70)).toEqual({
-      text: 'anthropic · claude-sonnet-4-6 · ask mode · ~$0.12? · ctx 18% used',
+      text: 'anthropic · claude-sonnet-4-6 · ask mode · ~$0.12? · Window used 18%',
       cut: ['turns', 'cost'],
     });
   });
 
   it('leaves what the ladder left when no dropped part fits in the room that is free', () => {
-    // at 58 the ladder stops at 50 columns and 8 are free: neither the turns (10) nor the context (15) fits
+    // at 58 the ladder stops at 50 columns and 8 are free: neither the turns (10) nor the context (18) fits
     expect(line(CHAT, 58)).toEqual({
       text: 'anthropic · claude-sonnet-4-6 · ask mode · $0.0123',
       cut: ['turns', 'context'],
@@ -105,7 +105,7 @@ describe('the restore leaves no room it could have used, and the line never grow
         const { text } = line(input, columns);
         const wide = displayWidth(text);
         const turnsDropped = !/\d+ turns?/u.test(text);
-        const contextDropped = !text.includes('ctx ');
+        const contextDropped = !text.includes('Window used ');
         if (turnsDropped)
           expect(wide + displayWidth(TURNS), `${String(columns)} turns`).toBeGreaterThan(columns);
         if (contextDropped)
@@ -120,7 +120,9 @@ describe('the restore leaves no room it could have used, and the line never grow
       for (let columns = 30; columns <= 200; columns += 1) {
         const { text, cut } = line(input, columns);
         expect(cut.includes('turns'), `${String(columns)} turns`).toBe(!/\d+ turns?/u.test(text));
-        expect(cut.includes('context'), `${String(columns)} context`).toBe(!text.includes('ctx '));
+        expect(cut.includes('context'), `${String(columns)} context`).toBe(
+          !text.includes('Window used '),
+        );
       }
     },
   );
@@ -152,7 +154,7 @@ describe('the restore leaves no room it could have used, and the line never grow
         if (!cut.includes('model') && !cut.includes('provider')) continue;
         reached += 1;
         expect(text, String(columns)).not.toMatch(/\d+ turns?/u);
-        expect(text, String(columns)).not.toContain('ctx ');
+        expect(text, String(columns)).not.toContain('Window used ');
       }
     }
     expect(reached, 'the probe reaches lines with a cut model or provider').toBeGreaterThan(60);

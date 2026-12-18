@@ -174,8 +174,10 @@ describe.each(HOSTS)('the idle chat on the grid, in the %s host', (host) => {
         );
         // the status line under it starts at the content column and fits what the terminal leaves right of the margin
         const status = frame[rule + 1] ?? '';
-        expect(status.startsWith(`${margin}anthropic · `), shown).toBe(true);
-        expect(displayWidth(status) - grid.margin, shown).toBeLessThanOrEqual(grid.text);
+        expect(status.startsWith(`${margin}anthropic${variant.color ? ' · ' : ' | '}`), shown).toBe(
+          true,
+        );
+        expect(displayWidth(status) - grid.margin, shown).toBeLessThanOrEqual(grid.content);
         // the hint under that, at the content column, the last row of the frame
         expect(frame[rule + 2], shown).toMatch(
           new RegExp(`^ {${String(grid.margin)}}\\[/\\] commands`, 'u'),
@@ -733,22 +735,27 @@ describe.each(HOSTS)(
 
 describe.each(HOSTS)('the room of the one-line rows of the chat, in the %s host', (host) => {
   it.each([[80], [100]] as const)(
-    'gives the hint row and the notification what the terminal leaves right of the margin, not the content column’s: at %i columns',
+    'fits the hint and notification to the prompt rail at %i columns',
     async (cols) => {
       const grid = chatGrid(cols);
       const variant: Variant = { renderer: 'alt', color: false, size: { cols, rows: 24 } };
       const m = await mountIn(host, variant, { prepare: (store) => store.notice('A notice.') });
       try {
-        const room = 'n'.repeat(grid.text);
+        const room = 'n'.repeat(grid.content);
         // a notification as long as the room is drawn whole; one more column is cut by the terminal's edge of the row, by one character
         m.notifications.notify(room, undefined, 'mode');
         await m.until(() => m.text().includes('nnnn'));
         await m.settle();
         const row = m.frame().findLast((candidate) => candidate.includes('nnnn')) ?? '';
         expect(row, m.text()).toBe(`${' '.repeat(grid.margin)}${room}`);
-        expect(grid.text, 'the hint row has more room than the content column').toBeGreaterThan(
-          grid.content,
-        );
+        m.notifications.notify(room + 'n', undefined, 'mode');
+        await m.until(() => m.text().includes('nnn...'));
+        expect(
+          m
+            .frame()
+            .findLast((candidate) => candidate.includes('nnn...'))
+            ?.trimEnd(),
+        ).toBe(' '.repeat(grid.margin) + room.slice(3) + '...');
       } finally {
         m.unmount();
       }
@@ -869,9 +876,11 @@ describe.each(HOSTS)(
         await m.settle();
         const frame = m.frame();
         const shown = frame.join('\n');
-        const body = frame.filter((row) => /^ +…?[a-i]/u.test(row) && !row.includes('Reasoning'));
+        const body = frame.filter(
+          (row) => /^ +(?:\.\.\.)?[a-i]/u.test(row) && !row.includes('Reasoning'),
+        );
         expect(
-          frame.some((row) => /^…|^ +…[a-i]/u.test(row)),
+          frame.some((row) => /^ *\.\.\.[a-i]/u.test(row)),
           shown,
         ).toBe(cut);
         expect(body.length, shown).toBeGreaterThan(8);
@@ -911,9 +920,10 @@ describe.each(HOSTS)(
         const grid = chatGrid(80);
         // Count only the stream marker. Ordinary hint text can include an x in exit.
         const drawn = frame.join('').split('z').length - 1;
-        // `liveAnswerRowBudget(24)` is 8 rows of the content column's 68 columns: the line is cut to what they hold
-        expect(drawn, shown).toBeLessThanOrEqual(8 * grid.content);
-        expect(drawn, shown).toBeGreaterThan(8 * grid.content - 2 * grid.content);
+        // 24 frame rows minus the header, one previous row, five prompt rows and the stop hint.
+        expect(drawn, shown).toBeLessThanOrEqual(15 * grid.content);
+        expect(drawn, shown).toBeGreaterThan(13 * grid.content);
+        expect(frame.at(-1), shown).toContain('Esc');
         for (const row of frame) expect(displayWidth(row), shown).toBeLessThanOrEqual(80);
       } finally {
         mounted.unmount();
@@ -966,10 +976,11 @@ describe.each(HOSTS)(
           expect(markedRows(list, grid), shown).toEqual([]);
           // pick the file: its chip is the attachment bar above the prompt, a row of the content column
           m.key('\r');
-          await m.until(() => m.text().includes('📎'));
+          const marker = variant.color ? '📎' : 'Attached: ';
+          await m.until(() => m.text().includes(marker));
           await m.settle();
           const bar = m.frame();
-          const chip = bar.findIndex((row) => row.includes('📎'));
+          const chip = bar.findIndex((row) => row.includes(marker));
           expect(chip, bar.join('\n')).toBeGreaterThan(0);
           expect(bar[chip]?.startsWith(' '.repeat(grid.margin)), bar.join('\n')).toBe(true);
           expect(displayWidth(bar[chip] ?? '') - grid.margin, bar.join('\n')).toBeLessThanOrEqual(
@@ -1081,10 +1092,8 @@ describe('the model-switch intro is the same notice in both forms of the glyph t
 });
 
 describe('the status line of the frame’s own session at the terminal’s widths (unit 9, review round 1, C-3: a recorded deviation)', () => {
-  // The frame `chat-idle-80x24.png` draws `anthropic · claude-sonnet-4-6 · ask · 42 turns · $0.1235 · ctx 18%` (66 columns, shorter words); the shipped
-  // line says `ask mode` and `ctx 18% used` and is fitted to what the terminal leaves right of the margin (`columns − margin`: the Home's budget, 74 at
-  // 80 columns, which was 80 before the grid). So at 80 and 81 columns the line drops `turns`, its first cut, and fits whole from 82. The wording and
-  // the budget are the shipped ones; this pins them so that a later change of the ladder or of the budget is a conscious one.
+  // The historical 76-cell fixture had a narrower context label.
+  // The prompt, hints, and the new label now share the inner width.
   const FRAME: ChatStatusInput = {
     surface: 'chat',
     provider: 'anthropic',
@@ -1094,24 +1103,26 @@ describe('the status line of the frame’s own session at the terminal’s width
     cost: { full: '$0.1235', short: '$0.1235', qualified: false },
     contextPercent: 18,
   };
-  const WHOLE = 'anthropic · claude-sonnet-4-6 · ask mode · 42 turns · $0.1235 · ctx 18% used';
-  const WITHOUT_TURNS = 'anthropic · claude-sonnet-4-6 · ask mode · $0.1235 · ctx 18% used';
+  const WHOLE = 'anthropic · claude-sonnet-4-6 · ask mode · 42 turns · $0.1235 · Window used 18%';
+  const WITHOUT_TURNS = 'anthropic · claude-sonnet-4-6 · ask mode · $0.1235 · Window used 18%';
 
   it.each([
     [80, WITHOUT_TURNS, ['turns']],
     [81, WITHOUT_TURNS, ['turns']],
-    [82, WHOLE, []],
+    ...[82, 83, 84, 85, 86, 87].map((cols) => [cols, WITHOUT_TURNS, ['turns']] as const),
     [100, WHOLE, []],
   ] as const)('at %i columns the line is `%s` (cut: %j)', (columns, text, cut) => {
     const grid = chatGrid(columns);
-    const line = statusLine(FRAME, grid.columns, grid.margin);
+    const line = statusLine(FRAME, grid.content, 0);
     expect(line.text).toBe(text);
     expect(line.cut).toEqual(cut);
-    expect(displayWidth(line.text)).toBeLessThanOrEqual(grid.text);
+    expect(displayWidth(line.text)).toBeLessThanOrEqual(grid.content);
   });
 
-  it('the whole line is 76 columns: it needs a budget of 76, which is 82 columns less the margin', () => {
-    expect(displayWidth(WHOLE)).toBe(76);
+  it('fits the historical 76-cell line inside the rail only at 88 columns', () => {
+    expect(displayWidth(WHOLE.replace('Window used 18%', 'ctx 18% used'))).toBe(76);
+    expect(chatGrid(87).content).toBe(75);
+    expect(chatGrid(88).content).toBe(76);
     expect(chatGrid(80).text).toBe(74);
     expect(chatGrid(81).text).toBe(75);
     expect(chatGrid(82).text).toBe(76);
@@ -1133,10 +1144,11 @@ describe('the status line of the frame’s own session at the terminal’s width
     );
     try {
       await m.settle();
-      const row = m.frame().find((line) => line.includes('claude-sonnet-4-6 · ask mode')) ?? '';
-      expect(
-        row.trim().startsWith('anthropic · claude-sonnet-4-6 · ask mode · 42 turns · $0.1235'),
-      ).toBe(true);
+      const row = m.frame().find((line) => line.includes('claude-sonnet-4-6 | ask mode')) ?? '';
+      expect(row.trim(), m.text()).toContain('anthropic | claude-sonnet-4-6 | ask mode');
+      expect(displayWidth(row)).toBeLessThanOrEqual(74);
+      // A historical charge with no token receipt cannot supply a total.
+      expect(row.trim(), m.text()).toContain('Usage unavailable');
     } finally {
       m.unmount();
     }

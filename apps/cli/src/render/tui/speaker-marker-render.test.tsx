@@ -83,7 +83,7 @@ const contentOf = (row: string): string => withoutStyles(row).slice(GRID.margin)
 
 describe('the full-screen viewport draws the person’s turn: the mark in the margin, in the accent and bold, the words in bold', () => {
   // Moved from step 7a: the `›` was the start of the row's text; it is the margin cell now, and the words start at the content column.
-  it('colour on: the first row opens the accent and bold on the margin’s `›`, and every row of the turn is bold words', async () => {
+  it('colour on: the first row opens the accent and bold on the margin’s `›`, and only the first row uses bold words', async () => {
     const lines = transcriptRows(
       [user('hello world, a long message that wraps around')],
       chatGrid(32),
@@ -96,7 +96,7 @@ describe('the full-screen viewport draws the person’s turn: the mark in the ma
     for (const row of rows.slice(1, 3)) {
       expect(marginOf(row), JSON.stringify(row)).toBe(BLANK_MARGIN); // a wrapped row hangs…
       expect(row).not.toContain(ACCENT); // …with no accent…
-      expect(row.slice(GRID.margin).startsWith(BOLD_ON), JSON.stringify(row)).toBe(true); // …and bold words
+      expect(row.slice(GRID.margin).startsWith(BOLD_ON), JSON.stringify(row)).toBe(false); // continuation text stays in the ordinary weight
     }
     expect(contentOf(rows[1] ?? '')).toBe('message that wraps');
   });
@@ -125,7 +125,7 @@ describe('the full-screen viewport draws the person’s turn: the mark in the ma
     expect(frame).not.toContain(ACCENT);
     const [first, second] = rowsOf(frame);
     expect(marginOf(first ?? '')).toBe(BLANK_MARGIN);
-    expect(first?.slice(GRID.margin).startsWith(BOLD_ON)).toBe(true); // the person's style is bold words…
+    expect(first?.slice(GRID.margin).startsWith(BOLD_ON)).toBe(false); // only a first row carrying the role is bold
     expect(second).toBe(`${BLANK_MARGIN}› looks like a turn`); // …and a reply row is plain text, glyph and all, in the content column
   });
 

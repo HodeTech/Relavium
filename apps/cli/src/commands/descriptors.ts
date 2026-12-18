@@ -2490,7 +2490,7 @@ export const GLOBAL_OPTION_DESCRIPTORS: readonly GlobalOptionDescriptor[] = free
   globalOption(
     'noAltScreen',
     ['--no-alt-screen'],
-    'keep the inline renderer (no full-screen alt screen)',
+    'use native scrollback and screen readers without full-screen redraws',
   ),
   globalOption(
     'noMouse',

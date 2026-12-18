@@ -9,6 +9,7 @@ import {
 } from './home-layout.js';
 import { DOCKED_CHROME_ROWS, workEditorRows, workListRows } from './home-pages.js';
 import { workListFloor } from './home-work-budget.js';
+import { plainFormInForce } from './glyphs.js';
 import { keyHint } from './legend.js';
 import { PROMPT_WINDOW_MIN_ROWS, wrappedRowCount } from './prompt-window.js';
 import { wrapWords } from './viewport.js';
@@ -97,11 +98,11 @@ export const MAX_HOME_NOTICE_CHARS = 32_768;
  * `notice`, or its first {@link MAX_HOME_NOTICE_CHARS} characters and a `…` when it is longer; a surrogate pair is never cut in two.
  * Exported for the run view's notice rows, which sanitize and clip an unbounded line by the same cost class (PR #102 review).
  */
-export function boundedNotice(notice: string): string {
+export function boundedNotice(notice: string, plain = plainFormInForce()): string {
   if (notice.length <= MAX_HOME_NOTICE_CHARS) return notice;
   const last = notice.charCodeAt(MAX_HOME_NOTICE_CHARS - 1);
   const end = last >= 0xd800 && last <= 0xdbff ? MAX_HOME_NOTICE_CHARS - 1 : MAX_HOME_NOTICE_CHARS;
-  return `${notice.slice(0, end)}…`;
+  return `${notice.slice(0, end)}${plain ? '...' : '…'}`;
 }
 
 /**
@@ -213,11 +214,17 @@ export function layoutHomeNotice(options: HomeNoticeOptions): HomeNoticeLayout |
   const page = Number.isSafeInteger(requested) ? Math.min(maxPage, Math.max(0, requested)) : 0;
   const start = page * pageSize;
   const lines = all.slice(start, start + pageSize);
+  const plain = plainFormInForce();
   const footer = overflow
-    ? keyHint([
-        { text: `Notice ${start + 1}–${start + lines.length} of ${all.length}` },
-        { keys: 'PgUp/PgDn', verb: 'read' },
-      ])
+    ? keyHint(
+        [
+          {
+            text: `Notice ${start + 1}${plain ? '-' : '–'}${start + lines.length} of ${all.length}`,
+          },
+          { keys: 'PgUp/PgDn', verb: 'read' },
+        ],
+        plain,
+      )
     : undefined;
   return { lines, footer, page, maxPage, rowCount: lines.length + (footer === undefined ? 0 : 1) };
 }

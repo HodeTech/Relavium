@@ -71,6 +71,7 @@ export const KEY_REQUIRED_TEXT = 'Paste your key to continue.';
 export const UNKNOWN_KEY_HOST = 'the configured endpoint';
 
 /** The next step a connected Home names (ADR-0146 §6, G18): `/init` is named, never offered. */
+export const SETUP_INLINE_HINT = 'For native scrollback and screen readers, use --no-alt-screen.';
 export const SETUP_NEXT_STEP = 'Type a message to start, or /init to set up this folder';
 
 /**

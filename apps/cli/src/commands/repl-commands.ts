@@ -20,7 +20,7 @@
  */
 
 import { CHAT_MODES, REASONING_EFFORTS } from '@relavium/shared';
-import { SETTINGS_SECTIONS } from '../config/operator-settings.js';
+import { settingsHomeHint, settingsSectionsFor } from '../config/operator-settings.js';
 
 import type { Surface } from '../render/surface.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -93,7 +93,7 @@ export interface ReplCommandContext {
    *  effect on the running REPL differs by surface: a live chat (standalone or in-Home) tears the current session
    *  down and swaps in a fresh one; the BARE Home (no live session) is dim, with the reason, and a typed `/clear` answers the same words.
    *  Interactive-only — a `--json` / plain non-TTY session rejects it (one machine stream is one session lifecycle).
-   *  Its notice says the previous conversation is saved and where `/resume` is (`clearedNotice`), and names no id or shell command. */
+   *  Its notice says where to find saved conversations with `/resume` is (`clearedNotice`), and names no id or shell command. */
   readonly clearSession: () => void | Promise<void>;
   /** `/models` (2.5.G S7, [ADR-0064](../../../../docs/decisions/0064-live-model-catalog.md) §10 · ADR-0059) — open the
    *  in-tree model picker over the merged live/static catalog. Offered on the bare Home and in a chat, with a surface-specific
@@ -116,7 +116,7 @@ export interface ReplCommandContext {
   /** `/edit` (2.6.F Step 5d, ADR-0068 §e) — open the transcript READ-ONLY in `$EDITOR` for search + copy, via ink's
    *  `suspendTerminal`. Edits are never read back. Same surface story as {@link dumpScrollback}. */
   readonly editTranscript: () => void | Promise<void>;
-  /** `/copy` (2.6.F Step 6e) — put the WHOLE transcript on the system clipboard over OSC 52. The UNWRAPPED document,
+  /** `/copy` (2.6.F Step 6e) — request a copy of this view’s transcript over OSC 52. The UNWRAPPED document,
    *  unlike a mouse selection's visual rows. Suspends nothing; a single control write. */
   readonly copyTranscript: () => void | Promise<void>;
   readonly copyLastAnswer: () => void | Promise<void>;
@@ -208,6 +208,8 @@ export interface Placement {
   readonly group: CommandGroup;
   /** The position inside the group on this surface: lower first. Unique within a group. */
   readonly rank: number;
+  /** Restrict typed arguments to the sections available on this surface. */
+  readonly positional?: ReplCommand['positional'];
   /** The row's words on this surface (one per surface, because the meaning differs: `/exit` leaves Relavium, ends a chat or goes home). */
   readonly description: string;
   /** The class of surface the result takes: declared ahead of use (ADR-0145 §1, §7), read by tests until the popup step ({@link SurfaceClass}). */
@@ -530,7 +532,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
   },
   {
     name: 'cost',
-    label: 'Cost',
+    label: 'Usage & cost',
     // `read` for the bare form. `--release` MUTATES (ADR-0074 §1's deliberate user decision), but the flag is
     // opt-in by typing it — the palette submits the bare form, exactly like `/doctor --deep`.
     effect: 'read',
@@ -553,7 +555,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'inspect',
       rank: 10,
-      description: "Show this session's cumulative cost; --release clears held estimates.",
+      description: 'Usage & cost for this chat, tokens, budget and billing.',
       surface: 'popup',
     }),
   },
@@ -645,19 +647,21 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     name: 'settings',
     label: 'Settings',
     effect: 'write',
-    positional: { name: 'section', values: SETTINGS_SECTIONS.map(({ id }) => id) },
+    rejectHint: settingsHomeHint,
     run: (ctx) => ctx.settingsUnavailable?.(),
     placements: {
       home: {
         group: 'setup',
         rank: 55,
         description: 'View and edit operator preferences.',
+        positional: { name: 'section', values: settingsSectionsFor(true).map(({ id }) => id) },
         surface: 'popup',
       },
       ...inChats({
         group: 'model',
         rank: 60,
-        description: 'View operator preferences and the settings this chat uses.',
+        description: `Edit preferences. ${settingsHomeHint}`,
+        positional: { name: 'section', values: settingsSectionsFor(false).map(({ id }) => id) },
         surface: 'popup',
         available: ({ turnRunning }) =>
           turnRunning === true
@@ -858,7 +862,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'takeaway',
       rank: 40,
-      description: 'Dump the transcript into the terminal’s native scrollback (to copy or search).',
+      description: 'Print this view’s transcript to terminal scrollback.',
       surface: 'instant',
     }),
   },
@@ -871,7 +875,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'takeaway',
       rank: 30,
-      description: 'Open the transcript in $EDITOR (read-only — to search or copy).',
+      description: 'Open this view’s transcript in $EDITOR (read-only).',
       surface: 'instant',
     }),
   },
@@ -884,7 +888,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'takeaway',
       rank: 10,
-      description: 'Copy the whole transcript to the system clipboard (OSC 52).',
+      description: 'Request a clipboard copy of this view’s transcript via OSC 52.',
       surface: 'instant',
     }),
   },
@@ -896,7 +900,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'takeaway',
       rank: 11,
-      description: 'Copy only the latest assistant message.',
+      description: 'Copy the latest answer in this view.',
       surface: 'instant',
     }),
   },
@@ -1047,7 +1051,13 @@ function freezeDefinition(definition: CommandDefinition): CommandDefinition {
     Object.freeze(definition.positional.values);
     Object.freeze(definition.positional);
   }
-  for (const placement of Object.values(definition.placements)) Object.freeze(placement);
+  for (const placement of Object.values(definition.placements)) {
+    if (placement.positional !== undefined) {
+      Object.freeze(placement.positional.values);
+      Object.freeze(placement.positional);
+    }
+    Object.freeze(placement);
+  }
   Object.freeze(definition.placements);
   return Object.freeze(definition);
 }
@@ -1103,6 +1113,7 @@ function replCommandFor(definition: CommandDefinition, surface: PaletteSurface):
   if (cached !== undefined) return cached;
   const placement = definition.placements[surface];
   if (placement === undefined) throw new Error(`/${definition.name} has no ${surface} placement`);
+  const positional = placement.positional ?? definition.positional;
   const command: ReplCommand = Object.freeze({
     name: definition.name,
     label: definition.label ?? definition.name,
@@ -1110,7 +1121,7 @@ function replCommandFor(definition: CommandDefinition, surface: PaletteSurface):
     effect: definition.effect,
     ...(definition.args === undefined ? {} : { args: definition.args }),
     ...(definition.rejectHint === undefined ? {} : { rejectHint: definition.rejectHint }),
-    ...(definition.positional === undefined ? {} : { positional: definition.positional }),
+    ...(positional === undefined ? {} : { positional }),
     ...(definition.rest === true ? { rest: true } : {}),
     run: definition.run ?? refuseToRun(definition.name),
   });

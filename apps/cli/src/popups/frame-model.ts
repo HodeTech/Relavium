@@ -27,6 +27,7 @@
  * Pure and `.ts`: it reads the glyph form in force, so a view runs it inside `withGlyphForm(!color, …)` (`glyph-form-scope.test.ts`).
  */
 
+import { TERMINAL_TOO_SMALL_TEXT } from '../render/tui/home-floor.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import {
   blankHostGlyphs,
@@ -40,7 +41,8 @@ import {
   fitLegend,
   inertLegendText,
   legend,
-  LEGEND_SEPARATOR,
+  legendSeparator,
+  renderedLegendRows,
   legendSpans,
   type LegendExit,
   type LegendItem,
@@ -85,6 +87,14 @@ export const HOME_EXIT_VERB = 'back to Home';
 /** The words of an origin. */
 export function originLabel(origin: PopupOrigin): string {
   return ORIGIN_LABEL[origin];
+}
+
+function cutMark(): '…' | '...' {
+  return plainFormInForce() ? '...' : '…';
+}
+
+function clipPopupLine(text: string, width: number): string {
+  return clipLine(text, width, cutMark());
 }
 
 /** The status a row ends with ({@link PopupListRow.tail}): the role whose glyph leads it, and its words. */
@@ -177,6 +187,7 @@ export interface PopupListRow {
  * (`switches the model now; the conversation stays`) and the warning drawn while it is the chosen one.
  */
 export interface PopupFormOption {
+  readonly preview?: import('../render/tui/display-colours.js').EffectivePalette;
   readonly id: string;
   readonly label: string;
   /** A radio option's words after its label; a tab has none. */
@@ -503,7 +514,7 @@ function clippedLine(
   spans: SheetSpan[],
   width: number,
 ): SheetLine {
-  const clipped = clipLine(text, width);
+  const clipped = clipPopupLine(text, width);
   return { kind, text: clipped, spans: [...clampSpans(spans, clipped.length)] };
 }
 
@@ -516,7 +527,7 @@ function tabsLine(labels: readonly string[], chosen: number, width: number): She
   const parts = labels.map(
     (label, index) => `${index === chosen ? glyph('selection') : ' '} ${popupText(label)}`,
   );
-  const ellipsis = '…';
+  const ellipsis = cutMark();
   const build = (from: number, to: number): { text: string; spans: SheetSpan[] } => {
     let text = from > 0 ? ` ${ellipsis} ` : ' ';
     const spans: SheetSpan[] = [];
@@ -600,6 +611,35 @@ export function formLines(
       bodyLine('text', popupText(radio.label), width),
       ...radioLines(radio, chosen, width),
     ]);
+  const option = radio?.options[chosen];
+  if (option?.preview !== undefined) {
+    const preview = option.preview;
+    const first = 'Sample text    Selected    Hint';
+    const second = 'Running   Waiting   Completed   Failed   let x = 1';
+    blocks.push([
+      {
+        kind: 'row',
+        preview,
+        text: first,
+        spans: [
+          { from: 15, to: 23, role: 'accent', selected: true },
+          { from: 27, to: 31, role: 'strong' },
+        ],
+      },
+      {
+        kind: 'row',
+        preview,
+        text: second,
+        spans: [
+          { from: 0, to: 7, role: 'accent' },
+          { from: 10, to: 17, role: 'warn' },
+          { from: 20, to: 29, role: 'ok' },
+          { from: 32, to: 38, role: 'danger' },
+          { from: 41, to: second.length, role: 'code' },
+        ],
+      },
+    ]);
+  }
   const room = warningRoom(form, width);
   if (room > 0) {
     const warning = formWarning(form, chosen);
@@ -694,7 +734,8 @@ function doneBody(content: PopupDone, rows: number, width: number): SheetLine[] 
   const close = drawn.at(-1);
   const kept = drawn.slice(0, Math.max(0, rows - 1));
   const last = kept.at(-1);
-  if (last !== undefined) kept[kept.length - 1] = bodyLine(last.kind, `${last.text}…`, width);
+  if (last !== undefined)
+    kept[kept.length - 1] = bodyLine(last.kind, `${last.text}${cutMark()}`, width);
   return close === undefined ? kept : [...kept, close];
 }
 
@@ -786,7 +827,7 @@ export function bodyPageRows(
 
 /** A row of the body: `text` clipped to the inner width (the frame pads it), in a kind the painter styles. */
 function bodyLine(kind: SheetLine['kind'], text: string, width: number): SheetLine {
-  return { kind, text: clipLine(text, width) };
+  return { kind, text: clipPopupLine(text, width) };
 }
 
 /** The marker column of a list row: the selection glyph when selected, a space otherwise. */
@@ -832,8 +873,8 @@ function withTag(own: string, row: PopupListRow, width: number): string {
   if (row.tag === undefined || row.enabled === false) return own;
   const tag = popupText(row.tag);
   const room = width - displayWidth(tag) - TAG_GAP;
-  if (room < 1) return clipLine(tag, width);
-  const lead = clipLine(own, room);
+  if (room < 1) return clipPopupLine(tag, width);
+  const lead = clipPopupLine(own, room);
   return `${lead}${' '.repeat(room - displayWidth(lead) + TAG_GAP)}${tag}`;
 }
 
@@ -1022,15 +1063,14 @@ function inputRow(state: PopupBodyState, input: string, width: number): string {
   const caret = glyph('caret');
   const label = state.entryLabel;
   const value = popupText(state.entryDisplay?.(input) ?? input);
-  if (label === undefined)
-    return `${state.integerEntry === true ? 'Value' : 'Filter'}: ${value}${caret}`;
-  const prefix = popupText(label) + ': ';
+  const prefix = popupText(label ?? (state.integerEntry === true ? 'Value' : 'Filter')) + ': ';
   const available = width - displayWidth(prefix + caret);
   const used = displayWidth(value);
   const visible =
     used <= available
       ? value
-      : '…' + sliceDisplayColumns(value, Math.max(0, used - available + 2), used);
+      : cutMark() +
+        sliceDisplayColumns(value, Math.max(0, used - available + cutMark().length + 1), used);
   return prefix + visible + caret;
 }
 
@@ -1048,7 +1088,7 @@ export function popupBody(
   switch (content.kind) {
     case 'loading': {
       const clock = elapsed === undefined ? '' : `  ${elapsed}`;
-      lines.push(bodyLine('message', `${popupText(content.what)}…${clock}`, width));
+      lines.push(bodyLine('message', `${popupText(content.what)}${cutMark()}${clock}`, width));
       break;
     }
     case 'empty':
@@ -1064,7 +1104,8 @@ export function popupBody(
       if (wrapped.length > room) {
         const kept = wrapped.slice(0, room);
         const last = kept.at(-1);
-        if (last !== undefined) kept[kept.length - 1] = bodyLine(last.kind, `${last.text}…`, width);
+        if (last !== undefined)
+          kept[kept.length - 1] = bodyLine(last.kind, `${last.text}${cutMark()}`, width);
         lines.push(...kept);
       } else lines.push(...wrapped);
       break;
@@ -1165,7 +1206,7 @@ export interface PopupFrameParts {
  */
 function framedRow(line: SheetLine, geometry: PopupBoxGeometry): SheetLine {
   const margin = ' '.repeat(POPUP_SIDE_MARGIN);
-  const content = clipLine(foldLineSeparators(line.text), geometry.innerWidth);
+  const content = clipPopupLine(foldLineSeparators(line.text), geometry.innerWidth);
   const spans = line.spans
     ?.map(
       (span): SheetSpan => ({
@@ -1182,6 +1223,7 @@ function framedRow(line: SheetLine, geometry: PopupBoxGeometry): SheetLine {
     );
   return {
     kind: line.kind,
+    ...(line.preview === undefined ? {} : { preview: line.preview }),
     text: padTo(`${margin}${content}`, geometry.width),
     ...(spans === undefined ? {} : { spans }),
   };
@@ -1197,15 +1239,15 @@ function topEdge(parts: PopupFrameParts, geometry: PopupBoxGeometry): SheetLine 
   const width = geometry.innerWidth;
   const right =
     parts.steps.length > 1
-      ? `${originLabel(parts.origin)} · step ${String(parts.stepIndex + 1)} of ${String(parts.steps.length)}`
+      ? `${originLabel(parts.origin)}${legendSeparator(plainFormInForce())}step ${String(parts.stepIndex + 1)} of ${String(parts.steps.length)}`
       : originLabel(parts.origin);
   // `─ ` + title + ` ` + at least two rules + ` ` + right + ` ─`
   const room = width - displayWidth(right) - 7;
-  const title = clipLine(popupText(parts.title), Math.max(1, room));
+  const title = clipPopupLine(popupText(parts.title), Math.max(1, room));
   const lead = `${rule} ${title} `;
   const tail = ` ${right} ${rule}`;
   const between = Math.max(0, width - displayWidth(lead) - displayWidth(tail));
-  const text = clipLine(`${lead}${rule.repeat(between)}${tail}`, width);
+  const text = clipPopupLine(`${lead}${rule.repeat(between)}${tail}`, width);
   const gutter = ' '.repeat(POPUP_SIDE_MARGIN);
   const at = gutter.length;
   // The rule and the origin are dim; the command's name is what the eye looks for.
@@ -1274,13 +1316,19 @@ function rail(parts: PopupFrameParts, geometry: PopupBoxGeometry): SheetLine {
  * unit for one: the measure is the same before and after).
  */
 function noticeRow(notice: string, exit: LegendExit, geometry: PopupBoxGeometry): SheetLine {
-  const way = `${LEGEND_SEPARATOR}${legend([], exit)}`;
+  const plain = plainFormInForce();
+  const separator = legendSeparator(plain);
+  const way = `${separator}${legend([], exit, plain)}`;
   const room = Math.max(1, geometry.innerWidth - displayWidth(way));
-  const said = clipLine(notice, room);
-  const at = said.length + LEGEND_SEPARATOR.length;
+  const said = clipPopupLine(notice, room);
+  const at = said.length + separator.length;
   const spans: SheetSpan[] = [
     { from: said.length, to: at, role: 'dim' },
-    ...legendSpans([], exit).map((span) => ({ ...span, from: span.from + at, to: span.to + at })),
+    ...legendSpans([], exit, plain).map((span) => ({
+      ...span,
+      from: span.from + at,
+      to: span.to + at,
+    })),
   ];
   return framedRow({ kind: 'notice', text: `${said}${way}`, spans }, geometry);
 }
@@ -1325,6 +1373,7 @@ export function fittedLegendItems(
     parts.exit,
     innerWidth,
     displayWidth,
+    plainFormInForce(),
   );
 }
 
@@ -1338,8 +1387,8 @@ function legendRow(parts: PopupFrameParts, geometry: PopupBoxGeometry): SheetLin
   return framedRow(
     {
       kind: 'legend',
-      text: legend(kept, parts.legend.exit),
-      spans: legendSpans(kept, parts.legend.exit),
+      text: legend(kept, parts.legend.exit, plainFormInForce()),
+      spans: legendSpans(kept, parts.legend.exit, plainFormInForce()),
     },
     geometry,
   );
@@ -1391,9 +1440,9 @@ export type PopupNoticeReason = 'below-floor' | 'no-room' | 'too-long';
 
 /** What a popup says in place of its frame when it cannot be drawn whole. */
 export function popupNoticeText(reason: PopupNoticeReason): string {
-  if (reason === 'below-floor') return 'Terminal too small for this popup — enlarge it to 80×24';
+  if (reason === 'below-floor') return TERMINAL_TOO_SMALL_TEXT;
   return reason === 'no-room'
-    ? 'No room for this popup — enlarge the terminal'
+    ? 'No room for this popup - enlarge the terminal'
     : 'This is too long for a popup';
 }
 
@@ -1406,16 +1455,28 @@ export function popupNoticeLines(
   keys: { readonly items: readonly LegendItem[]; readonly exit: LegendExit },
   columns: number,
 ): readonly SheetLine[] {
-  const width = Math.max(1, Math.trunc(columns));
-  // The reason wraps (at most three rows) rather than losing its end on a narrow terminal; the keys row is the way back.
-  const reasonRows = wrappedLines(popupNoticeText(reason), Math.max(1, width - 1), 3);
-  const row = clipLine(` ${legend(keys.items, keys.exit)}`, width);
-  const spans = legendSpans(keys.items, keys.exit)
-    .map((span) => ({ ...span, from: span.from + 1, to: span.to + 1 }))
-    .filter((span) => span.from < row.length)
-    .map((span) => (span.to <= row.length ? span : { ...span, to: row.length }));
+  const width = Number.isFinite(columns) ? Math.max(1, Math.trunc(columns)) : 1;
+  // Keep the complete exit on a separate row when two leaving keys do not fit side by side.
+  const indent = width > 16 ? ' ' : '';
+  const room = width - indent.length;
+  const reasonRows = wrappedLines(popupNoticeText(reason), room, 3);
+  const rows = renderedLegendRows(keys.items, keys.exit, room, displayWidth, plainFormInForce());
   return [
-    ...reasonRows.map((text): SheetLine => ({ kind: 'notice', text: padTo(` ${text}`, width) })),
-    { kind: 'legend', text: padTo(row, width), spans },
+    ...reasonRows.map((text): SheetLine => ({ kind: 'notice', text: padTo(indent + text, width) })),
+    ...rows.map(({ text, spans }): SheetLine => {
+      const row = clipPopupLine(indent + text, width);
+      return {
+        kind: 'legend',
+        text: padTo(row, width),
+        spans: clampSpans(
+          spans.map((span) => ({
+            ...span,
+            from: span.from + indent.length,
+            to: span.to + indent.length,
+          })),
+          row.length,
+        ),
+      };
+    }),
   ];
 }

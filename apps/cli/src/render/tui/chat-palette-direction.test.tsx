@@ -74,7 +74,7 @@ describe('the chat’s palette opens above the prompt, and its first row is the 
     const rows = frame();
     const at = (word: string): number =>
       rows.findIndex((line) => row(`[> ] /${word}( |$)`).test(line));
-    const legendRow = `${' '.repeat(GAP)}↑/↓ select · Enter run · Esc close`;
+    const legendRow = `${' '.repeat(GAP)}Up/Down select | Enter run | Esc close`;
     // ADR-0146 §4: the typed `/` is the PROMPT's text, the legend is the hint row, and the rule stays between them: no row of the palette's own
     // carries the query, none carries the legend, and nothing (no blank row, no status line) separates the list from the prompt.
     const promptAt = rows.findIndex((line) => row('> \\/ ?$').test(line));

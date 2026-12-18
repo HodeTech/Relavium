@@ -426,7 +426,7 @@ describe('the landing’s hint', () => {
     expect(landing({ runCanBeShown: true, keyless: true }).text, 'Enter shows the run first').not.toContain(
       'connect',
     );
-    expect(landing({ armed: true, counts: H3 })).toEqual({ text: '[Ctrl+C] exit (again)' });
+    expect(landing({ armed: true, counts: H3 })).toMatchObject({ text: '[Ctrl+C] exit (again)' });
   }); // prettier-ignore
 });
 

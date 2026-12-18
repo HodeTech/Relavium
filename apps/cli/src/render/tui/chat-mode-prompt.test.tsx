@@ -275,7 +275,7 @@ describe('mounted standalone chat mode prompt', () => {
     f.output.rows = 23;
     f.output.emit('resize');
     await f.rendered();
-    expect(f.text()).toContain('Terminal too small');
+    expect(f.text()).toContain('Enlarge to 80x24');
     f.input.push('\r');
     await f.rendered();
     expect(f.channel.ui.getSnapshot().active).toBe(true);

@@ -94,7 +94,9 @@ describe('the report says what costNotice says', () => {
     const continued = lines.filter((line) => line.startsWith('    ') && !line.startsWith('     '));
     expect(continued.length).toBeGreaterThan(0);
     expect(lines.at(-1)).toBe('Cache: no cache tokens recorded');
-    for (const line of lines.slice(1, -1)) expect(line.startsWith('  ')).toBe(true);
+    const firstRow = lines.findIndex((line) => line.startsWith('  Est. '));
+    expect(firstRow).toBeGreaterThan(0);
+    for (const line of lines.slice(firstRow, -1)) expect(line.startsWith('  ')).toBe(true);
   });
 });
 
@@ -186,7 +188,7 @@ describe('the confirmation line and the result', () => {
     const done = releaseDoneContent({ durable: 450, live: 450 }, costReading(0, undefined, []));
     if (done.kind !== 'report') throw new Error('a report');
     expect(done.lines[0]).toBe('Released ~$0.0000045 back to the cap.');
-    expect(done.lines.join('\n')).toContain('Session cost: $0.0001');
+    expect(done.lines.join('\n')).toContain('Est. $0.0001');
     const zero = releaseDoneContent({ durable: 0, live: undefined }, undefined);
     expect(zero.kind === 'report' && zero.lines[0]).toBe(
       'Nothing was held against the cap, so nothing was released.',
@@ -197,6 +199,7 @@ describe('the confirmation line and the result', () => {
 describe('the spec', () => {
   it('has the report, a chord step that holds its answer, and a final result; a typed release opens on the line', () => {
     const spec = costSpec('chat', false);
+    expect(spec.title).toBe('Usage & cost');
     expect(spec.steps.map((step) => step.name)).toEqual(['Cost', 'Release', 'Done', 'Receipts']);
     expect(spec.steps[COST_STEP.receipts]?.back).toBe(COST_STEP.cost);
     expect(costSpec('chat', false, true).initialStep).toBe(COST_STEP.receipts);
@@ -216,6 +219,16 @@ describe('the spec', () => {
 });
 
 describe('the total wraps like every other line (the notice’s words, the popup’s width)', () => {
+  it('wraps every estimate with its amount while retaining incomplete coverage', () => {
+    const reading = { ...costReading(), coverage: { ...COMPLETE, unknownCalls: 1 } };
+    for (const width of [12, 25, 30, 45, 60]) {
+      const lines = costReportLines(reading, width);
+      const amounts = lines.filter((line) => line.includes('$'));
+      expect(amounts.length).toBe(width === 12 ? 0 : 2);
+      for (const amount of amounts) expect(amount).toContain('Est. $0.00012');
+      expect(lines.join(' ').replaceAll(/\s+/gu, ' ')).toContain('usage unknown for 1 call');
+    }
+  });
   it('a total wider than the popup continues on the next line and no word is lost', () => {
     const reading: CostReading = {
       ...costReading(0, undefined, []),

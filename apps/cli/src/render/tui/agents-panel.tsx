@@ -4,8 +4,9 @@ import type { DelegationSnapshot } from '@relavium/shared';
 
 import { SELECTED_ROW } from './emphasis.js';
 import { EmphText } from './emphasis-view.js';
-import { legendItems } from './legend.js';
-import { Text } from './text.js';
+import { DecisionLegend } from './decision-legend.js';
+import { legendItems, legendSeparator } from './legend.js';
+import { Text, usePlainGlyphs } from './text.js';
 
 import { formatElapsed, formatWorkerCost } from '../notation.js';
 import { flowLine } from './flow-text.js';
@@ -79,12 +80,12 @@ export function agentsPanelHeight(
   );
 }
 
-function countWords(working: number, waiting: number, settled: number): string {
+function countWords(working: number, waiting: number, settled: number, separator: string): string {
   const parts: string[] = [];
   if (working > 0) parts.push(`${String(working)} working`);
   if (waiting > 0) parts.push(`${String(waiting)} waiting`);
   if (settled > 0) parts.push(`${String(settled)} settled`);
-  return parts.length === 0 ? 'no live workers' : parts.join(' · ');
+  return parts.length === 0 ? 'no live workers' : parts.join(separator);
 }
 
 function WorkerRow(
@@ -94,23 +95,27 @@ function WorkerRow(
     color: boolean;
   }>,
 ): ReactElement {
+  const plain = usePlainGlyphs(props.color);
+  const separator = legendSeparator(plain);
   const role = statusRole(props.worker);
-  const mark = glyphOf(role, !props.color);
+  const mark = glyphOf(role, plain);
   const word = props.worker.question === undefined ? wordOf(role) : 'waiting';
   const spend =
     props.worker.costComplete !== true || props.worker.costMicrocents > 0
-      ? formatWorkerCost(props.worker).full
+      ? formatWorkerCost(props.worker).full.replaceAll(' · ', separator)
       : '';
   const tail = [formatElapsed(props.worker.elapsedMs), spend].filter((part) => part.length > 0);
   const pending =
-    props.worker.pendingMessages > 0 ? ` · ${String(props.worker.pendingMessages)} queued` : '';
+    props.worker.pendingMessages > 0
+      ? `${separator}${String(props.worker.pendingMessages)} queued`
+      : '';
   return (
     <Box>
-      <Text>{props.selected ? glyphOf('selection', !props.color) : ' '} </Text>
+      <Text>{props.selected ? glyphOf('selection', plain) : ' '} </Text>
       <Text {...(props.color ? { color: toneOf(role) } : {})}>{mark} </Text>
       <Box flexShrink={1} minWidth={0}>
         <EmphText emphasis={props.selected ? SELECTED_ROW : undefined} wrap="truncate-end">
-          {`${flowLine(props.worker.name)} · ${word}${pending}`}
+          {`${flowLine(props.worker.name)}${separator}${word}${pending}`}
         </EmphText>
         <Text dimColor wrap="truncate-end">
           {`  ${flowLine(props.worker.question ?? props.worker.task)}`}
@@ -118,7 +123,7 @@ function WorkerRow(
       </Box>
       <Box flexGrow={1} />
       <Box flexShrink={0}>
-        <Text dimColor>{tail.join(' · ')}</Text>
+        <Text dimColor>{tail.join(separator)}</Text>
       </Box>
     </Box>
   );
@@ -142,6 +147,8 @@ export function AgentsPanel(
     running?: boolean;
   }>,
 ): ReactElement | undefined {
+  const plain = usePlainGlyphs(props.color);
+  const separator = legendSeparator(plain);
   const visible = visibleAgents(props.workers, props.nowMs);
   const workflows = props.workflows ?? 0;
   if (visible.length === 0 && workflows === 0) return undefined;
@@ -153,26 +160,29 @@ export function AgentsPanel(
   const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
   const header =
     visible.length === 0
-      ? `Workflows · ${workflowWords}`
+      ? `Workflows${separator}${workflowWords}`
       : workflows === 0
-        ? `Agents · ${countWords(working, waiting, settled)}`
-        : `Agents · ${countWords(working, waiting, settled)} · ${workflowWords}`;
+        ? `Agents${separator}${countWords(working, waiting, settled, separator)}`
+        : `Agents${separator}${countWords(working, waiting, settled, separator)}${separator}${workflowWords}`;
   const hint = props.state.open
-    ? legendItems([
-        { keys: '↑/↓', verb: 'select' },
-        { keys: 's', verb: 'stop' },
-        { keys: 'Enter', verb: 'details' },
-        { keys: 'Esc', verb: props.running === true ? 'stops the turn' : 'close' },
-      ]).text
-    : legendItems([{ keys: '↓', verb: 'open' }]).text;
+    ? legendItems(
+        [
+          { keys: '↑/↓', verb: 'select' },
+          { keys: 's', verb: 'stop' },
+          { keys: 'Enter', verb: 'details' },
+          { keys: 'Esc', verb: props.running === true ? 'stops the turn' : 'close' },
+        ],
+        plain,
+      )
+    : legendItems([{ keys: '↓', verb: 'open' }], plain);
   return (
     <Box flexDirection="column" paddingLeft={1} paddingRight={1}>
       <Box>
         <EmphText emphasis="bold">{header}</EmphText>
         <Box flexGrow={1} />
-        <Text dimColor wrap="truncate-end">
-          {hint}
-        </Text>
+        <Box flexShrink={0}>
+          <DecisionLegend row={hint} color={props.color} />
+        </Box>
       </Box>
       {props.state.open && (
         <Box flexDirection="column">
@@ -186,7 +196,7 @@ export function AgentsPanel(
           ))}
           {visible.length > AGENTS_PANEL_MAX_ROWS && (
             <Text dimColor>
-              {`${String(visible.length - AGENTS_PANEL_MAX_ROWS)} more · /activity`}
+              {`${String(visible.length - AGENTS_PANEL_MAX_ROWS)} more${separator}/activity`}
             </Text>
           )}
         </Box>

@@ -114,7 +114,7 @@ describe('the exit-guard card through RootApp', () => {
     harness.stdin.write(CTRL_C);
     await waitFor(() => controller.discard.getSnapshot() !== undefined);
     shrink();
-    await waitFor(() => harness.lastFrame()?.includes('Terminal too small') === true);
+    await waitFor(() => harness.lastFrame()?.includes('Enlarge to 80x24') === true);
     expect(controller.discard.getSnapshot()).toBeUndefined();
     harness.stdin.write('\r');
     await settleFrames();
@@ -182,14 +182,14 @@ describe('the exit-guard card through RootApp', () => {
     await settleFrames(); // the card's exact frame is measured and flushed: only then does Ctrl+Y count
     pass(); // and read for the lockout that runs from its appearance
     harness.stdin.write(CTRL_Y);
-    await waitFor(() => (harness.lastFrame() ?? '').includes('Stopping the run…'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('Stopping the run...'));
     expect(
       withoutStyles(harness.lastFrame() ?? '')
         .split('\n')
-        .find((line) => line.includes('Stopping the run…'))
+        .find((line) => line.includes('Stopping the run...'))
         ?.trim(),
       'the waiting card has its glyph too',
-    ).toBe(`${glyphOf('stopping', true)} Stopping the run…`);
+    ).toBe(`${glyphOf('stopping', true)} Stopping the run...`);
   });
 
   it('Ctrl+N closes it and the Home is back: the prompt hint returns', async () => {
@@ -213,7 +213,7 @@ describe('the exit-guard card through RootApp', () => {
     await settleFrames(); // the card's exact frame is measured and flushed: only then does Ctrl+Y count
     pass(); // and read for the lockout that runs from its appearance
     harness.stdin.write(CTRL_Y);
-    await waitFor(() => (harness.lastFrame() ?? '').includes('Stopping the run…'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('Stopping the run...'));
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(harness.lastFrame()).toContain(
       `within about ${String(HOSTED_RUN_EXIT_BOUND_MS / 1000)}s`, // the grace and then the host's settle bound
@@ -230,7 +230,7 @@ describe('the exit-guard card through RootApp', () => {
     harness.stdin.write(CTRL_C);
     await waitFor(() => controller.getSnapshot().exitGuard === 'confirm');
     await waitFor(() => (harness.lastFrame() ?? '').includes('[Ctrl+Y] stop the run and leave'));
-    expect(harness.lastFrame()).not.toContain('Starting chat… · [Ctrl+C] exit');
+    expect(harness.lastFrame()).not.toContain('Starting chat... | [Ctrl+C] exit');
   });
 
   it('Ctrl+Y counts in the loading echo too, once that frame is on screen: the echo is measured like the landing', async () => {
@@ -245,7 +245,7 @@ describe('the exit-guard card through RootApp', () => {
     await settleFrames(); // the echo's exact frame is measured and flushed: only then does Ctrl+Y count
     pass(); // and read for the lockout that runs from its appearance
     harness.stdin.write(CTRL_Y);
-    await waitFor(() => (harness.lastFrame() ?? '').includes('Stopping the run…'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('Stopping the run...'));
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
@@ -272,7 +272,7 @@ describe('the exit-guard card through RootApp', () => {
       shrink();
       pass();
       await settleFrames();
-      expect(harness.lastFrame()).toContain('Terminal too small');
+      expect(harness.lastFrame()).toContain('Enlarge to 80x24');
       harness.stdin.write('\r');
       await settleFrames();
       finish();
@@ -292,25 +292,27 @@ describe('the exit-guard card through RootApp', () => {
     },
   );
 
-  it('below the 80×24 minimum the loading echo says to resize, with the card drawn in the same degrade as on the landing', async () => {
+  it('below the 80×24 minimum the loading echo shows only the way back from the exit guard', async () => {
     const { controller, harness } = mount({ size: { cols: 60, rows: 20 } });
     await settleFrames();
     controller.handleKey('h', {});
     controller.handleKey('', { return: true });
     await waitFor(() => controller.getSnapshot().mode === 'loading');
-    await waitFor(() => (harness.lastFrame() ?? '').includes('Starting chat…'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('Starting chat...'));
     expect(harness.lastFrame(), 'the resize line, before any card is open').toContain(
-      'Terminal too small (60×20) — resize to at least 80×24.',
+      'Enlarge to 80x24 | relavium --help',
     );
     harness.stdin.write(CTRL_C);
     await waitFor(() => controller.getSnapshot().exitGuard === 'confirm');
-    await waitFor(() => (harness.lastFrame() ?? '').includes('[Ctrl+Y] stop the run and leave'));
-    const frame = harness.lastFrame() ?? '';
+    await waitFor(() => withoutStyles(harness.lastFrame() ?? '').includes('Esc stay'));
+    const frame = withoutStyles(harness.lastFrame() ?? '');
     expect(frame, 'the card and the line that explains why Ctrl+Y answers nothing').toContain(
-      'Terminal too small (60×20) — resize to at least 80×24.',
+      'Enlarge to 80x24 | relavium --help',
     );
-    expect(frame.indexOf('Terminal too small'), 'the line comes before the card').toBeLessThan(
-      frame.indexOf('A workflow run is executing'),
+    expect(frame).not.toContain('Ctrl+Y');
+    expect(frame).toContain('Esc stay');
+    expect(frame.indexOf('Enlarge to 80x24'), 'the line comes before the card').toBeLessThan(
+      frame.indexOf('Esc stay'),
     );
   });
 
@@ -320,16 +322,16 @@ describe('the exit-guard card through RootApp', () => {
     controller.handleKey('h', {});
     controller.handleKey('', { return: true });
     await waitFor(() => controller.getSnapshot().mode === 'loading');
-    await waitFor(() => (harness.lastFrame() ?? '').includes('Starting chat…'));
+    await waitFor(() => (harness.lastFrame() ?? '').includes('Starting chat...'));
     const frame = harness.lastFrame() ?? '';
     // `waitFor` never throws, so the echo must be shown to be on screen before an absence on it means anything.
     expect(frame, 'the loading echo is what is drawn').toContain(
-      'Starting chat… · [Ctrl+C] exit and lose message',
+      'Starting chat... | [Ctrl+C] exit and lose message',
     );
-    expect(frame).not.toContain('Terminal too small');
+    expect(frame).not.toContain('Enlarge to 80x24');
   });
 
-  it('below the 80×24 minimum the card is drawn, Ctrl+N and Esc still reach it, and Ctrl+Y answers nothing', async () => {
+  it('below the 80×24 minimum Esc and Ctrl+N still work, and Ctrl+Y is hidden and answers nothing', async () => {
     const { controller, harness, cancel } = mount({ size: { cols: 60, rows: 20 } });
     await settleFrames();
     harness.stdin.write(CTRL_Y);
@@ -340,8 +342,10 @@ describe('the exit-guard card through RootApp', () => {
     ).not.toHaveBeenCalled();
     harness.stdin.write(CTRL_D);
     await waitFor(() => controller.getSnapshot().exitGuard === 'confirm');
-    await waitFor(() => (harness.lastFrame() ?? '').includes('[Ctrl+Y] stop the run and leave'));
-    expect(harness.lastFrame()).toContain('Terminal too small (60×20)');
+    await waitFor(() => withoutStyles(harness.lastFrame() ?? '').includes('Esc stay'));
+    expect(harness.lastFrame()).toContain('Enlarge to 80x24');
+    expect(withoutStyles(harness.lastFrame() ?? '')).toContain('Esc stay');
+    expect(harness.lastFrame()).not.toContain('Ctrl+Y');
     // A cancel that cannot be undone needs the card on screen as the person is meant to read it: at 80×24 or more, never in the degrade.
     harness.stdin.write(CTRL_Y);
     await settleFrames();

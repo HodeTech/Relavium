@@ -139,7 +139,7 @@ describe('Home HTTP authority across session changes', () => {
         expect(f.freshOptions).toHaveLength(2);
         pending.release();
         await vi.waitFor(() => expect(cancel).toHaveBeenCalled());
-        await expectRestartFrame(f.stdout);
+        await expectRestartFrame(f);
         expect(restarts()).toBe(1);
         expect(start).not.toHaveBeenCalled();
         expect(f.publications).toHaveLength(1);
@@ -253,7 +253,7 @@ describe('Home HTTP authority across session changes', () => {
         expect(restarts()).toBe(1);
         controller.handleKey('z', {});
         controller.handleKey('', { backspace: true });
-        await expectRestartFrame(f.stdout);
+        await expectRestartFrame(f);
         if (queued) {
           expect(restoreQueuedDraft(original.store)).toMatchObject({ text: 'Save this' });
           expect(original.store.getSnapshot().queue.items).toHaveLength(0);
@@ -348,7 +348,7 @@ describe('Home HTTP authority across session changes', () => {
         await settled.promise;
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(open).toHaveBeenCalledTimes(opened);
-        await expectRestartFrame(f.stdout);
+        await expectRestartFrame(f);
         expect(restarts()).toBe(1);
         expect(f.store.loadSession(first.sessionId)).toMatchObject({
           status: 'ended',
@@ -541,7 +541,7 @@ describe('Home HTTP authority across session changes', () => {
         f.command('/clear');
         expect(await f.ready()).toBe(first);
         expect(restarts()).toBe(1);
-        if (inline) await expectRestartFrame(f.stdout);
+        if (inline) await expectRestartFrame(f);
         else expect(notices.getSnapshot().queued).toBeGreaterThan(0);
         const boundary = f.stdout.frames.length;
         f.writeDomains();
@@ -593,7 +593,7 @@ describe('Home HTTP authority across session changes', () => {
         expect(await f.ready()).toBe(prior);
         expect(f.freshOptions[0]?.startingMode?.http?.domains()).toEqual([]);
         expect(restarts()).toBe(1);
-        await expectRestartFrame(f.stdout);
+        await expectRestartFrame(f);
       } finally {
         await f.close();
       }

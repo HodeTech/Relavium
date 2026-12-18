@@ -6,13 +6,13 @@ import { glyphOf } from './glyphs.js';
 import { foldKeyLookalikes } from './home-attention.js';
 import { homeRailWidth, thinRule } from './home-layout.js';
 import { homeContentColumns } from './home-notice.js';
-import { DOCKED_PLACEHOLDER, MENTION_HINT } from './home-pages.js';
+import { DOCKED_PLACEHOLDER, mentionHint } from './home-pages.js';
 import { workRowText } from './home-projection.js';
 import { mentionListLines, MentionView } from './mention-view.js';
 import type { MentionState } from './mention.js';
 import { dimProps } from './projection.js';
 import { PromptEditor } from './prompt-view.js';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 
 /**
  * The `@` file picker on the Home's two prompts (ADR-0061, the maintainer's question of 2026-11-26: `@` at the Home's prompt did nothing). The
@@ -20,7 +20,7 @@ import { Text } from './text.js';
  *
  * - **On the landing** it opens BELOW the prompt row, which stays where it was (page 1 does not move): the prompt with the draft and its cursor,
  *   the thin rule, the picker's `@ dir/` header and its list, the blank rows that keep the hint on the frame's last row in the alternate screen,
- *   and the hint row, which says the picker's keys ({@link MENTION_HINT}).
+ *   and the hint row, which says the picker's keys ({@link mentionHint}).
  * - **On the work page** it runs UP from the docked prompt, as the palette does there: a blank row, the header and the list, then the prompt,
  *   the rule and the hint row.
  *
@@ -59,18 +59,19 @@ export interface LandingMentionProps {
 /** The picker's block on the landing: the prompt (the draft, its cursor), the rule, the picker, the fill and the hint. */
 export function LandingMention(props: Readonly<LandingMentionProps>): ReactElement {
   const { cols, color } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box flexDirection="column" flexShrink={0}>
       <PromptEditor
         editor={props.editor}
         color={color}
-        glyph={glyphOf('yourTurn', !color)}
+        glyph={glyphOf('yourTurn', plain)}
         cursor={props.editor.cursor >= 0}
         maxRows={props.editorRows}
         columns={homeContentColumns(cols)}
       />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {thinRule(homeRailWidth(cols), !color)}
+        {thinRule(homeRailWidth(cols), plain)}
       </Text>
       <MentionView
         state={props.mention}
@@ -82,7 +83,7 @@ export function LandingMention(props: Readonly<LandingMentionProps>): ReactEleme
       />
       <Blank rows={props.fillRows} />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {MENTION_HINT}
+        {mentionHint(plain)}
       </Text>
     </Box>
   );
@@ -110,6 +111,7 @@ export interface DockedMentionProps {
 /** The picker's block on the work page, running up from the docked prompt: a blank row, the picker, the prompt, the rule and the hint. */
 export function DockedMention(props: Readonly<DockedMentionProps>): ReactElement {
   const { cols, color } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box flexDirection="column" flexShrink={0}>
       <Box height={1} />
@@ -124,17 +126,17 @@ export function DockedMention(props: Readonly<DockedMentionProps>): ReactElement
       <PromptEditor
         editor={props.editor}
         color={color}
-        glyph={glyphOf('yourTurn', !color)}
+        glyph={glyphOf('yourTurn', plain)}
         placeholder={DOCKED_PLACEHOLDER}
         cursor={props.editor.cursor >= 0}
         maxRows={props.editorRows}
         columns={homeContentColumns(cols)}
       />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {thinRule(homeRailWidth(cols), !color)}
+        {thinRule(homeRailWidth(cols), plain)}
       </Text>
       <Text {...dimProps(color)} wrap="truncate-end">
-        {MENTION_HINT}
+        {mentionHint(plain)}
       </Text>
     </Box>
   );

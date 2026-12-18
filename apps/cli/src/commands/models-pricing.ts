@@ -453,7 +453,7 @@ export function clearedPricingSentence(
   }
   const shipped = plan.shipped;
   if (shipped === undefined) {
-    return `Cleared the user price for ${safeModel} (${providerName}). The catalog does not price this model, so its cost cap will not apply until you price it again.`;
+    return `Cleared the user price for ${safeModel} (${providerName}). The catalog does not price this model. Token limits remain available. Check your billing policy before sending.`;
   }
   return `Cleared the user price for ${safeModel} (${providerName}). It falls back to the catalog: ${catalogTokenRates(shipped)}.`;
 }
@@ -471,7 +471,7 @@ export function writePricingResult(
     const cleared = outcome.kind === 'clear' && outcome.cleared;
     if (deps.global.json) {
       // `source` is the EFFECTIVE price source after the clear, decided by the catalog exactly as the human sentence decides its
-      // words — 'catalog' iff the catalog actually prices the model, else null (unpriced, the cost cap will not apply). `cleared ?
+      // words — 'catalog' iff the catalog actually prices the model, else null (unpriced). `cleared ?
       // 'catalog'` was wrong: a cleared model the catalog does NOT price reported 'catalog' while the human line said the opposite.
       const source = plan.shipped !== undefined ? 'catalog' : null;
       writeRecordLines(deps.io, [{ model: plan.model, provider: plan.provider, cleared, source }]);

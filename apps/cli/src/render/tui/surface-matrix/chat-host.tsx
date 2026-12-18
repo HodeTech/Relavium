@@ -115,7 +115,7 @@ export function mountStandaloneChat(
     setup.nativePrompt === true
       ? createNativePromptChannel({ history: store.keyHistory })
       : undefined;
-  const notifications = createNotificationChannel();
+  const notifications = createNotificationChannel({ inline: variant.renderer === 'inline' });
   let skipped = 0;
   const popups = createPopupHost({
     now: () => performance.now() + skipped,

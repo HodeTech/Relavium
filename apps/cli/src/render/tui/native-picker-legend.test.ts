@@ -129,7 +129,7 @@ describe('the resume picker’s legend', () => {
     h.stdout.emit('resize');
     await waitFor(() => (h.lastFrame() ?? '').includes('No sessions in this directory'));
     const frame = h.lastFrame() ?? '';
-    expect(frame).toContain('No sessions in this directory · Tab shows all');
+    expect(frame).toContain('No sessions in this directory | Tab shows all');
     expect(frame).not.toContain('No matching sessions');
     expect(frame).not.toContain('Enter resume');
     flow.cancel();

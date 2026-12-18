@@ -1,3 +1,4 @@
+import type { ClipboardWriter } from '../clipboard.js';
 import { withoutStyles } from './harness-util.js';
 import { sanitizeModelBoundText } from '@relavium/shared';
 import { render } from 'ink';
@@ -51,7 +52,12 @@ function question(body: string, path = 'AGENTS.md', linkTarget?: string): Instru
   };
 }
 
-function mount(cols: number, rows: number, alternateScreen: boolean) {
+function mount(
+  cols: number,
+  rows: number,
+  alternateScreen: boolean,
+  reviewClipboard?: ClipboardWriter,
+) {
   const input = new OwnedTtyInput();
   const output = new OwnedTtyOutput();
   const stderr = new OwnedTtyOutput();
@@ -73,6 +79,7 @@ function mount(cols: number, rows: number, alternateScreen: boolean) {
       onModeChange={() => undefined}
       shouldStop={() => false}
       alternateScreen={alternateScreen}
+      reviewClipboard={reviewClipboard}
     />,
     {
       stdin: input,
@@ -151,6 +158,25 @@ describe.each([
     expect(f.onSubmit).not.toHaveBeenCalled();
     expect(f.onError).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  [{ kind: 'written', characters: 20 }, 'Masked page · Sent to terminal · paste to check'],
+  [{ kind: 'too-large', base64Length: 80000, limit: 74994 }, 'Masked page too large to copy'],
+  [{ kind: 'failed' }, 'Clipboard request failed locally'],
+] as const)('reports a %s instruction page copy without answering', async (outcome, message) => {
+  const copy = vi.fn(() => outcome);
+  const f = mount(80, 24, false, copy);
+  void f.request([question('Use the ordinary fixture.')]).catch(() => undefined);
+  await vi.waitFor(() => expect(f.text()).toContain('Approving saves'));
+  await f.press('v');
+  await vi.waitFor(() => expect(f.text()).toContain('[c] copy page'));
+  await f.press('c');
+  await vi.waitFor(() => expect(f.text()).toContain(message));
+  expect(copy).toHaveBeenCalledOnce();
+  expect(f.store.getSnapshot().instructionConsent?.screen).toBe('text');
+  expect(f.onSubmit).not.toHaveBeenCalled();
+  expect(f.onError).not.toHaveBeenCalled();
 });
 
 it('opens the changes first for a changed source and can switch to all held text', async () => {
@@ -299,7 +325,7 @@ it('discards disclosure evidence on resize and permits a skip below the terminal
   );
   await f.press('b');
   f.resize(62, 20);
-  await vi.waitFor(() => expect(f.text()).toContain('Terminal too small'));
+  await vi.waitFor(() => expect(f.text()).toContain('Enlarge to 80x24'));
   expect(f.store.getSnapshot().instructionConsent?.inspected.size).toBe(0);
   await f.settle();
   await f.press(CTRL_Y);

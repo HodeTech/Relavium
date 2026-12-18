@@ -111,7 +111,7 @@ export function footRows(lines: readonly SheetLine[], options: FootOptions = {})
 export function rolesOf(line: SheetLine | undefined): string {
   if (line === undefined) return '(no line)';
   return (line.spans ?? [])
-    .filter((span) => span.role !== 'dim')
+    .filter((span) => span.role !== 'dim' && span.role !== 'body')
     .map((span) => `${line.text.slice(span.from, span.to)}=${span.role}`)
     .join('  ');
 }

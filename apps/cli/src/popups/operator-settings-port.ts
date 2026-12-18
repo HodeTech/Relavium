@@ -4,6 +4,7 @@ import type { EgressWorkOptions, HistoryArchiveStore } from '@relavium/db';
 import { withdrawAutoRisks } from '../chat/auto-risks-store.js';
 import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
 import { ConfigError } from '../config/errors.js';
+import type { BudgetKey } from '../config/resolve.js';
 import type { LoadedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { catalogPublicBase } from '../engine/signed-catalog/catalog-profile.js';
@@ -109,6 +110,7 @@ export interface OperatorSettingsPort {
   readonly target: string;
   readonly home: string;
   readonly explicit: boolean;
+  readonly display?: GlobalOptions['display'];
   readonly noAltScreen: boolean;
   readonly noMouse: boolean;
   readonly load: () => LoadedConfig;
@@ -167,7 +169,14 @@ export interface OperatorSettingsPort {
   ) => Promise<void>;
   readonly assertAdmitting: () => void;
   readonly assertMaintenanceAdmitting?: () => void;
+  /** The driver keeps these limits. The chat token limit reloads before each user turn. */
+  readonly activeCostWarn?: boolean;
+  readonly activeBudgets?: Readonly<
+    Record<Exclude<BudgetKey, 'chat_max_total_tokens'>, number | undefined>
+  >;
   readonly activeLimits?: () => Readonly<Record<ChatLimitKey, number | undefined>> & WebTurnLimits;
+  /** Publish the same resolved chat policy the editor just read, including after restore. */
+  readonly onChatTokenCap?: ((cap: number | 'unverified' | undefined) => void) | undefined;
   readonly activeMode?: () => ChatMode;
   /** The acceptance of `auto`'s risks: its row's read and its closed withdrawal (ADR-0174 §3). */
   readonly autoRisks?: OperatorAutoRisksPort;
@@ -178,7 +187,7 @@ const loadMcpManagement = () => import('../mcp/management-runtime.js');
 export function createOperatorSettingsPort(
   runtime: StartingModeRuntime,
   cwd: string,
-  global: Pick<GlobalOptions, 'configPath' | 'noAltScreen' | 'noMouse'>,
+  global: Pick<GlobalOptions, 'configPath' | 'noAltScreen' | 'noMouse' | 'display'>,
   assertAdmitting: () => void,
   /** The chat in front moves out of `auto` now when the acceptance is withdrawn (its per-turn step); other chats follow before their next action. */
   afterWithdrawn?: () => void,
@@ -207,6 +216,7 @@ export function createOperatorSettingsPort(
     target: runtime.configPath,
     home: runtime.homeDir,
     explicit,
+    display: global.display,
     noAltScreen: global.noAltScreen === true,
     noMouse: global.noMouse === true,
     load: () => runtime.read(cwd),

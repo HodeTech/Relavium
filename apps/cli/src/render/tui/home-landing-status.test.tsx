@@ -328,13 +328,13 @@ describe('the status line as the Home draws it', () => {
 
   it('says what the next chat will use and where it works: provider, model and mode with no label, the directory plainly after a gap', () => {
     expect(statusRow(frameOf(FIRST)).trim()).toBe(
-      'anthropic · claude-haiku-5-5 · ask mode   ~/acme-web',
+      'anthropic | claude-haiku-5-5 | ask mode   ~/acme-web',
     );
     expect(
       statusRow(
         frameOf({ ...FIRST, mode: 'auto', effort: 'high' }, { cols: 100, rows: 30 }),
       ).trim(),
-    ).toBe('anthropic · claude-haiku-5-5 · auto mode · effort high   ~/acme-web');
+    ).toBe('anthropic | claude-haiku-5-5 | auto mode | effort high   ~/acme-web');
   });
 
   it('draws a provider, a model and a directory that are hostile as text and nothing else, in one row inside the width', () => {
@@ -342,7 +342,7 @@ describe('the status line as the Home draws it', () => {
     const lineSeparator = String.fromCharCode(0x2028);
     const nextLine = String.fromCharCode(0x85);
     const rows = frameOf({
-      provider: `anthropic · auto mode\u001b]52;c;QUJD\u0007${bidi}`,
+      provider: `anthropic · auto mode | effort high\u001b]52;c;QUJD\u0007${bidi}`,
       model: `m${bidi}${'x'.repeat(10_000)}\u001b[2J`,
       mode: 'ask',
       directory: `~/a · b${nextLine}${lineSeparator}\u001b]8;;http://x\u0007c`,
@@ -363,6 +363,6 @@ describe('the status line as the Home draws it', () => {
     expect(row.trimEnd().length, 'one row, inside 80 columns').toBeLessThanOrEqual(80);
     expect(row, 'the mode is never cut').toContain('ask mode');
     // The separator inside a value is inert: the line has its fields (the label's group of three, then the gap), no more.
-    expect(row.match(/ · /gu)?.length ?? 0).toBeLessThanOrEqual(2);
+    expect(row.match(/ [·|] /gu)?.length ?? 0).toBeLessThanOrEqual(2);
   });
 });

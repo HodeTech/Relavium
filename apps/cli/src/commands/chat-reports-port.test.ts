@@ -121,7 +121,12 @@ describe('the report port a chat driver is handed', () => {
       // the cost port reads and releases, the catalog port reads (their behaviour is the tests below).
       expect(boundAgent).toBeDefined();
       expect(reports?.agent).toBe(boundAgent);
-      expect(Object.keys(reports?.cost ?? {}).sort()).toEqual(['read', 'release']);
+      expect(Object.keys(reports?.cost ?? {}).sort()).toEqual([
+        'authoringRequest',
+        'checkBudget',
+        'read',
+        'release',
+      ]);
       expect(typeof reports?.cost?.read).toBe('function');
       expect(typeof reports?.cost?.release).toBe('function');
       expect(Object.keys(reports?.workflows ?? {})).toEqual(['read']);

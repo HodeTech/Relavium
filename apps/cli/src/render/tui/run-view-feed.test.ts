@@ -6,6 +6,8 @@
 import type { RunEvent } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createSurfaceDisplay } from '../surface-display.js';
+import { captureIo } from '../../test-support.js';
 import { createRunViewFeed } from './run-view-feed.js';
 
 const TS = '2026-11-23T12:00:00.000Z';
@@ -71,6 +73,42 @@ describe('the run view feed', () => {
     expect(store?.getSnapshot().state.nodes['a']?.status).toBe('running');
     expect(feed.storeFor('run-2'), 'a run this Home has not hosted has no output').toBeUndefined();
   });
+
+  it.each([
+    { locale: 'C', altScreen: true, reduceMotion: false },
+    { locale: 'C.UTF-8', altScreen: false, reduceMotion: false },
+    { locale: 'C.UTF-8', altScreen: true, reduceMotion: true },
+  ])(
+    'keeps static runs quiet and drains pending tokens ($locale, alt $altScreen, reduced $reduceMotion)',
+    ({ locale, altScreen, reduceMotion }) => {
+      const display = createSurfaceDisplay(captureIo({ TERM: 'xterm', LC_ALL: locale }).io, {
+        color: true,
+      });
+      display.start({ altScreen, mouse: false, copyOnSelect: false, reduceMotion });
+      const frames = scriptedFrames();
+      const feed = createRunViewFeed({ color: () => true, display, everyFrame: frames.everyFrame });
+      const renderer = feed.renderer({ runId: 'run-1' });
+      renderer.onEvent(nodeStarted('run-1'));
+      const store = feed.storeFor('run-1');
+      const initial = store?.getSnapshot();
+      expect(initial?.animate).toBe(false);
+      for (let i = 0; i < 200; i += 1) frames.loops[0]?.tick();
+      expect(store?.getSnapshot()).toBe(initial);
+      renderer.onEvent(token('run-1', 2, 'tail'));
+      frames.loops[0]?.tick();
+      expect(store?.getSnapshot().state.activeTokens).toBe('tail');
+      expect(store?.getSnapshot().tick).toBe(0);
+      display.update({ reduceMotion: false });
+      frames.loops[0]?.tick();
+      expect(store?.getSnapshot().animate).toBe(altScreen && locale === 'C.UTF-8');
+      display.update({ reduceMotion: true });
+      frames.loops[0]?.tick();
+      const stopped = store?.getSnapshot();
+      expect(stopped?.animate).toBe(false);
+      frames.loops[0]?.tick();
+      expect(store?.getSnapshot()).toBe(stopped);
+    },
+  );
 
   it('starts its frame loop with the leg and coalesces a token burst to the next frame, dropping none', () => {
     const frames = scriptedFrames();

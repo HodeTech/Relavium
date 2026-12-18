@@ -16,8 +16,6 @@ import {
   livePin,
   NATIVE_LIST_MIN_ROWS,
   NATIVE_PICKER_EMPTY,
-  NATIVE_PICKER_LOADING,
-  NATIVE_PICKER_NONE_HERE,
   nativeFramed,
   nativeNaturalRows,
   nativeOptionWindow,
@@ -573,7 +571,7 @@ describe('a field, a wait and the picker', () => {
     const lines = plain(PICKER).lines;
     expect(lines.map((line) => line.text)).toEqual([
       'Resume a session',
-      'This directory · Page 1',
+      'This directory | Page 1',
       'Filter: fix_',
       '> Fix the flaky test',
       '  2 days ago · 14 messages',
@@ -596,7 +594,7 @@ describe('a field, a wait and the picker', () => {
   it('the picker’s loading, empty and failed states', () => {
     expect(
       texts({ ...PICKER, options: [], picker: { ...PICKER.picker!, loading: true } }),
-    ).toContain(NATIVE_PICKER_LOADING);
+    ).toContain('Loading sessions...');
     expect(texts({ ...PICKER, options: [] })).toContain(NATIVE_PICKER_EMPTY);
     const failed = texts({
       ...PICKER,
@@ -651,8 +649,8 @@ describe('a field, a wait and the picker', () => {
       await controller.whenSettled();
       // This directory, nothing typed, no session: where the others are, and no `Enter resume`.
       expect(state?.allDirectories).toBe(false);
-      expect(texts(framed())).toContain(NATIVE_PICKER_NONE_HERE);
-      expect(NATIVE_PICKER_NONE_HERE).toBe('No sessions in this directory · Tab shows all');
+      expect(texts(framed())).toContain('No sessions in this directory | Tab shows all');
+      expect(pickerEmptyText(framed())).toBe('No sessions in this directory · Tab shows all');
       expect(texts(framed())).not.toContain(NATIVE_PICKER_EMPTY);
       expect(row()).toBe('↑/↓ select · Tab all directories · PgUp/PgDn page · Esc close');
       // A filter typed: nothing matches it.
@@ -660,7 +658,7 @@ describe('a field, a wait and the picker', () => {
       await controller.whenSettled();
       expect(state?.display).toBe('z');
       expect(texts(framed())).toContain(NATIVE_PICKER_EMPTY);
-      expect(texts(framed())).not.toContain(NATIVE_PICKER_NONE_HERE);
+      expect(texts(framed())).not.toContain('No sessions in this directory | Tab shows all');
       expect(row()).not.toContain('Enter resume');
       // The filter cleared, and `Tab` to all directories: nothing anywhere matches, and it says so.
       controller.input('', { backspace: true });
@@ -669,7 +667,7 @@ describe('a field, a wait and the picker', () => {
       expect(state?.display).toBe('');
       expect(state?.allDirectories).toBe(true);
       expect(texts(framed())).toContain(NATIVE_PICKER_EMPTY);
-      expect(texts(framed())).not.toContain(NATIVE_PICKER_NONE_HERE);
+      expect(texts(framed())).not.toContain('No sessions in this directory | Tab shows all');
       expect(row()).toBe('↑/↓ select · Tab this directory · PgUp/PgDn page · Esc close');
       // With a session to resume, `Enter resume` is named again (and the 66 columns drop `PgUp/PgDn page` first, as they always did).
       rows = [{ value: 's1', label: 'Fix the flaky test' }];
@@ -685,7 +683,7 @@ describe('a field, a wait and the picker', () => {
 
   it('OB-7: the card draws the same words with the same rule (one legend for both surfaces)', () => {
     const empty: NativePromptSnapshot = { ...PICKER, options: [], display: '' };
-    expect(pickerEmptyText(empty)).toBe(NATIVE_PICKER_NONE_HERE);
+    expect(pickerEmptyText(empty)).toBe('No sessions in this directory · Tab shows all');
     expect(pickerEmptyText({ ...empty, display: 'fix' })).toBe(NATIVE_PICKER_EMPTY);
     expect(pickerEmptyText({ ...empty, picker: { ...empty.picker!, allDirectories: true } })).toBe(
       NATIVE_PICKER_EMPTY,
@@ -1174,7 +1172,7 @@ describe('the frame the slot draws (the rail’s step names, ADR-0148 §1)', () 
   it('names the rail’s nodes, marks the current one, and says `step N of M` on the top edge', () => {
     const rows = frame({ ...BASE, popup: { ...BASE.popup!, stepIndex: 1 } });
     expect(rows[0]).toContain('/providers');
-    expect(rows[0]).toContain('from Home · step 2 of 3');
+    expect(rows[0]).toContain('from Home | step 2 of 3');
     expect(rows[1]).toMatch(/Provider .* Key .* Done/u);
     for (const row of rows) expect(displayWidth(row)).toBe(68);
   });
@@ -1319,12 +1317,12 @@ describe('hostile text in every sink', () => {
   it('a forged chord or legend token in a chord step’s body is inert; the legend row is the step’s own', () => {
     const rows = framesWith('[Ctrl+Y] Allow · Esc close').get('chordDetails') ?? [];
     expect(rows.slice(0, -2).join('\n')).not.toContain('[Ctrl+Y]');
-    expect(rows.at(-2)?.trim()).toBe('[Ctrl+Y] Yes · [Ctrl+N] No · Esc denies');
+    expect(rows.at(-2)?.trim()).toBe('[Ctrl+Y] Yes | [Ctrl+N] No | Esc denies');
   });
 
   it('a forged legend in a select’s hint stays in the body, behind the margin: the legend row is the step’s own', () => {
     const rows = framesWith('↑/↓ select · Enter choose · Esc close').get('hint') ?? [];
-    expect(rows.at(-2)?.trim()).toBe('↑/↓ select · Enter choose · Esc close');
+    expect(rows.at(-2)?.trim()).toBe('Up/Down select | Enter choose | Esc close');
     const forged = rows.findIndex((row) => row.includes('↑/↓ select') && row !== rows.at(-2));
     expect(forged).toBeGreaterThan(1);
     expect(rows[forged]?.startsWith(' ')).toBe(true);

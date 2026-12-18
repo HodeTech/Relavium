@@ -97,7 +97,7 @@ describe('a line typed in the palette of the chat the Home hosts', () => {
     expect(c.getSnapshot().palette).toBeUndefined();
   });
 
-  it.each(['/start', '/fr', '/fresh', '/summari', '/hom', '/leave', '/go', '/ini'])(
+  it.each(['/start', '/fr', '/fresh', '/summari', '/leave', '/go', '/ini'])(
     '%s, which no row is highlighted for, is dispatched as typed: nothing is run in its place',
     async (line) => {
       const { c, lines } = await homeChat();
@@ -119,6 +119,14 @@ describe('a line typed in the palette of the chat the Home hosts', () => {
     c.handleKey('', ENTER);
     await flush();
     expect(lines).toEqual(['/trim 20']);
+  });
+
+  it('/hom matches the Home-only settings guidance without suggesting exit', async () => {
+    const { c } = await homeChat();
+    c.handleKey('/', {});
+    type(c, 'hom');
+    const palette = c.getSnapshot().palette;
+    expect(palette?.list.rows[palette.state.index]?.command.name).toBe('settings');
   });
 
   it('still runs the highlighted row for a query that has one', async () => {

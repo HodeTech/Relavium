@@ -334,7 +334,7 @@ export type ReviewKeyAction =
   | { readonly kind: 'state'; readonly state: ToolReviewState }
   | { readonly kind: 'approve'; readonly scope: 'once' | 'always' | 'kind' }
   | { readonly kind: 'deny'; readonly reason?: string }
-  | { readonly kind: 'abort' | 'copy' | 'close' | 'select' | 'none' };
+  | { readonly kind: 'abort' | 'copy' | 'close' | 'toggle-group' | 'select' | 'none' };
 
 /**
  * What an answer key says. Every key that answers an approval card is a CTRL CHORD, never a bare letter: while a turn runs
@@ -946,8 +946,22 @@ function reduceModalReviewKey(
 ): ReviewKeyAction | undefined {
   if (state.denial !== undefined)
     return visible ? reduceDenialKey(state, input, key) : { kind: 'none' };
-  if (state.screen === 'list')
+  if (state.screen === 'list') {
+    if (
+      visible &&
+      state.kind === 'details' &&
+      input === 't' &&
+      !key.ctrl &&
+      !key.meta &&
+      !key.shift &&
+      !key.super &&
+      !key.hyper &&
+      key.eventType !== 'repeat' &&
+      key.eventType !== 'release'
+    )
+      return { kind: 'toggle-group' };
     return visible ? reduceListKey(state, key, callCount) : { kind: 'none' };
+  }
   if (state.searching) return visible ? reduceSearchKey(state, input, key) : { kind: 'none' };
   return undefined;
 }

@@ -101,6 +101,14 @@ describe.each(['standalone-chat', 'home-chat'] as const)(
       expect(text.includes('/resume')).toBe(surface === 'home-chat');
     });
 
+    it('gives a single clipboard caveat and both fallbacks', () => {
+      const words = helpLines(surface, KEYS).join(' ').replaceAll(/\s+/gu, ' ');
+      expect(words.match(/tmux/gu)).toHaveLength(1);
+      expect(words).toContain('remote terminals');
+      expect(words).toContain('/scrollback or /edit');
+      expect(words).toContain('relavium --no-alt-screen');
+    });
+
     it('wrap under themselves, and no line is wider than the popup', () => {
       for (const line of helpLines(surface, KEYS))
         expect(displayWidth(line), line).toBeLessThanOrEqual(POPUP_TEXT_COLUMNS);

@@ -335,7 +335,7 @@ describe('the frame of the setup popup', () => {
     await r.until((s) => s.message === 'Which provider?');
     // The top edge says what the popup is: the first run, not a `/providers` the person opened from the Home.
     const top = frameRows(r.snapshot())[0] ?? '';
-    expect(top).toContain('first run · step 1 of 3');
+    expect(top).toContain('first run | step 1 of 3');
     expect(top).not.toContain('from Home');
     expect(r.snapshot().popup).toEqual({
       title: FIRST_RUN_POPUP_TITLE,
@@ -364,7 +364,7 @@ describe('the frame of the setup popup', () => {
     expect(r.snapshot().popup?.title, 'the person typed `/providers`').toBe(PROVIDERS_POPUP_TITLE);
     // OB-5a: `/providers` keeps its origin; only the automatic first run says `first run`.
     expect(r.snapshot().popup?.origin).toBe('home');
-    expect(frameRows(r.snapshot())[0]).toContain('from Home · step 1 of 3');
+    expect(frameRows(r.snapshot())[0]).toContain('from Home | step 1 of 3');
     await r.choose('openai');
     await r.until((s) => s.message.startsWith('OPENAI_API_KEY is set for OpenAI.'));
     expect(r.snapshot().escape).toBe('back');
@@ -517,6 +517,7 @@ describe('the key step (ADR-0146 §6, G20) and its secret, inside the frame', ()
     ).toBe(true);
     expect(r.snapshot().message).toBe('Connected · OpenAI · gpt-5.4-mini');
     expect(r.snapshot().details).toEqual([
+      'For native scrollback and screen readers, use --no-alt-screen.',
       'Type a message to start, or /init to set up this folder',
     ]);
     expect(r.snapshot().popup?.stepIndex).toBe(2);
@@ -569,6 +570,7 @@ describe('the key step (ADR-0146 §6, G20) and its secret, inside the frame', ()
     expect(r.snapshot().message).toBe('Saved · Anthropic · claude-haiku-5-5');
     expect(r.snapshot().details).toEqual([
       UNVERIFIED_KEY_LINE,
+      'For native scrollback and screen readers, use --no-alt-screen.',
       'Type a message to start, or /init to set up this folder',
     ]);
     await r.closeDone('esc');
@@ -888,6 +890,7 @@ describe('the environment-key consent (ADR-0146 §6, G15; ADR-0148 §3)', () => 
     expect(r.snapshot().message).toBe('Using OPENAI_API_KEY · OpenAI · gpt-5.4-mini');
     expect(r.snapshot().details).toEqual([
       'Saved to your global config; the variable stays yours.',
+      'For native scrollback and screen readers, use --no-alt-screen.',
       'Type a message to start, or /init to set up this folder',
     ]);
     expect(r.policy.allows('openai', 'OPENAI_API_KEY')).toBe(true);

@@ -259,6 +259,7 @@ const chatView = (item: ChatCase, color: boolean) => {
       {...(item.host === undefined ? {} : { surface: item.host })}
       cardDocked={item.cardDocked === true}
       columns={100}
+      terminalRows={30}
     />
   );
 };

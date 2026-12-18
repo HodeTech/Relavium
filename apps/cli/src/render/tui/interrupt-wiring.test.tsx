@@ -8,7 +8,7 @@ import { ChatApp } from './chat-ink.js';
 import { createChatStore, type ChatStoreController } from './chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 import { INTERRUPT_ARM_WINDOW_MS } from './interrupt-keymap.js';
-import { bracketed, settleFrames } from './harness-util.js';
+import { bracketed, settleFrames, withoutStyles } from './harness-util.js';
 
 /**
  * The interrupt keymap on the standalone chat, driven through real stdin bytes (ADR-0115 §1–§2). The table itself is pinned in
@@ -100,7 +100,7 @@ function mount(
       />
     </WritableCapture>,
   );
-  return { h, store, submitted, onAbort, frame: () => h.lastFrame() ?? '' };
+  return { h, store, submitted, onAbort, frame: () => withoutStyles(h.lastFrame() ?? '') };
 }
 
 const press = async (m: ReturnType<typeof mount>, bytes: string): Promise<void> => {

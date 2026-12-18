@@ -44,6 +44,9 @@ export interface DoctorHostInputs {
   readonly operatorHomeDir?: string;
   readonly workOwner?: ProviderProbeDeps['workOwner'];
   readonly cwd: string;
+  readonly display?:
+    | Pick<import('../render/surface-display.js').SurfaceDisplay, 'snapshot'>
+    | undefined;
   readonly confinement?: ConfinementAvailability | undefined;
   readonly configPath?: string;
   /** A live chat supplies its pinned invocation reader so every observation can revoke startup auto. */
@@ -78,7 +81,30 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
   const confinement = inputs.confinement;
   const reviewer = inputs.reviewer;
   const deployment = inputs.modelDeployment;
+  const display = inputs.display;
   return {
+    ...(display && inputs.noticeSurface === 'tui'
+      ? {
+          renderer: () => {
+            const current = display.snapshot();
+            const screen = current.mode === 'inline' ? 'Inline' : 'Full screen';
+            const motion =
+              current.mode === 'inline' || current.reduceMotion
+                ? 'still progress'
+                : 'animated progress';
+            return okCheck(
+              'renderer',
+              'terminal',
+              screen +
+                ', ' +
+                current.palette +
+                ', ' +
+                motion +
+                '. Use --no-alt-screen for native scrollback and screen readers.',
+            );
+          },
+        }
+      : {}),
     ...(deployment === undefined
       ? {}
       : {

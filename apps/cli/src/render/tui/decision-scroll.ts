@@ -65,7 +65,7 @@ export function useDecisionScroll(reader: DecisionReader) {
     const current = anchor.current;
     if (current?.mapped === scroll.current.offset && current.columns === reader.columns) return;
     const rows = transcriptRows(
-      groupToolCalls(snapshot.state.transcript, reader.expanded()),
+      groupToolCalls(snapshot.state.transcript, reader.expanded(), snapshot.toolDisplays),
       chatGrid(reader.columns),
       snapshot.color,
       snapshot.toolDisplays,

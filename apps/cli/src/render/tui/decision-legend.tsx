@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import type { ReactElement } from 'react';
 import { emphasisDescription, type EmphasisSet } from './emphasis.js';
 import { EmphText } from './emphasis-view.js';
@@ -6,13 +7,14 @@ import type { LegendRender } from './legend.js';
 import type { SheetRole } from './sheet-frame.js';
 import { Text } from './text.js';
 
-// "dim" in the legacy span grammar includes the verb and the wait
-// explanation. Both need the terminal's full foreground on a decision.
 const KEY_COLOURS = {
-  ok: 'green',
-  danger: 'red',
-  warn: 'yellow',
-  strong: 'cyan',
+  ok: ROLE_COLOUR.success,
+  danger: ROLE_COLOUR.failure,
+  warn: ROLE_COLOUR.attention,
+  strong: undefined,
+  body: undefined,
+  accent: ROLE_COLOUR.accent,
+  code: ROLE_COLOUR.code,
   dim: undefined,
 } as const satisfies Record<SheetRole, string | undefined>;
 
@@ -21,7 +23,7 @@ function keyColour(role: SheetRole, color: boolean): { color?: string } {
   return foreground === undefined ? {} : { color: foreground };
 }
 function keyEmphasis(role: SheetRole): EmphasisSet | undefined {
-  return role === 'dim' ? undefined : 'bold';
+  return role === 'dim' || role === 'body' ? undefined : 'bold';
 }
 
 export function keyTone(role: SheetRole, color: boolean): Record<string, unknown> {

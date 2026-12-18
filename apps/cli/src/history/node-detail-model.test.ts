@@ -562,8 +562,8 @@ describe('buildNodeDetailModel', () => {
     expect(
       model.attempts.map((attempt) => [attempt.attempt, attempt.status, attempt.cost.text]),
     ).toEqual([
-      [1, 'failed', '$0.0300'],
-      [2, 'completed', '$0.0400'],
+      [1, 'failed', 'Est. $0.0300'],
+      [2, 'completed', 'Est. $0.0400'],
     ]);
     expect(model.attempts[0]?.cost).toMatchObject({ source: 'attempts', microcents: 3_000_000 });
     expect(model.attempts[1]?.cost).toMatchObject({ source: 'attempts', microcents: 4_000_000 });
@@ -587,7 +587,11 @@ describe('buildNodeDetailModel', () => {
       unpricedCalls: 0,
       text: NOT_RECORDED,
     });
-    expect(model.cost).toMatchObject({ source: 'boundary', approximate: true, text: '~$0.0500' });
+    expect(model.cost).toMatchObject({
+      source: 'boundary',
+      approximate: true,
+      text: 'Est. $0.0500',
+    });
   });
 
   it('lists the models the node actually ran on, distinct, in first-use order, sanitized', () => {
@@ -903,7 +907,7 @@ describe('buildNodeDetailModel', () => {
     });
     expect(model.timeline.map((row) => [row.sequenceNumber, row.label, row.detail])).toEqual([
       [1, 'Started', 'attempt 1'],
-      [2, 'Model call settled', 'primary · $0.0100'],
+      [2, 'Model call settled', 'primary · Est. $0.0100'],
       [4, 'Retrying', 'attempt 1 failed (tool_failed); next in 2.0s'],
       [5, 'Started', 'attempt 2'],
       [6, 'Model call settled', 'free-ish · price unknown'],
@@ -1042,7 +1046,7 @@ describe('buildNodeDetailModel', () => {
       microcents: 3_000_000,
       approximate: false,
     });
-    expect(model.cost.text).toBe('$0.0300');
+    expect(model.cost.text).toBe('Est. $0.0300');
     expect(model.cost.text.startsWith('~')).toBe(false);
   });
 
@@ -1323,7 +1327,7 @@ describe('buildNodeDetailModel', () => {
       source: 'boundary',
       microcents: 4_000_000,
       approximate: true,
-      text: '~$0.0400',
+      text: 'Est. $0.0400',
     });
   });
 
@@ -1357,8 +1361,8 @@ describe('buildNodeDetailModel', () => {
     const model = buildNodeDetailModel({ detail: stepDetail(), attempts: [], events });
     expect(model.timeline).toHaveLength(MAX_TIMELINE_ROWS);
     expect(model.timelineOmitted).toBe(501 - MAX_TIMELINE_ROWS);
-    expect(model.timeline[1]?.detail).toBe('model-0 · $0.0000');
-    expect(model.timeline.at(-1)?.detail).toBe(`model-${MAX_TIMELINE_ROWS - 2} · $0.0000`);
+    expect(model.timeline[1]?.detail).toBe('model-0 · Est. $0.00000001');
+    expect(model.timeline.at(-1)?.detail).toBe(`model-${MAX_TIMELINE_ROWS - 2} · Est. $0.00000001`);
     expect(scrubbedModelNames()).toEqual(
       new Set(Array.from({ length: MAX_TIMELINE_ROWS - 1 }, (_, index) => `model-${index}`)),
     );

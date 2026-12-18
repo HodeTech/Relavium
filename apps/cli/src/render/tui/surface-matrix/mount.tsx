@@ -1,3 +1,4 @@
+import { withoutLegacyMouse } from '../legacy-mouse.js';
 import { Box, render, type DOMElement, type Instance, type KittyKeyboardOptions } from 'ink';
 import type { ReactElement } from 'react';
 
@@ -102,7 +103,7 @@ export function mountInk(
   let printedRows = 0;
   const instance: Instance = render(probed(null), {
     stdout,
-    stdin,
+    stdin: withoutLegacyMouse(stdin),
     exitOnCtrlC: false,
     patchConsole: false,
     interactive: true,

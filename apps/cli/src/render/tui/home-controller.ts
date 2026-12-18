@@ -66,6 +66,7 @@ import type { ReseatTarget } from '../../commands/chat.js';
 import type { ChatRequestContext } from '../../chat/request-context-port.js';
 import type { ChatUndo } from '../../undo/session.js';
 import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
+import { flowLine } from './flow-text.js';
 import { clearedNotice, modelSwitchNotice, TOOL_REFRESH_NOTICE } from '../../chat/repl-info.js';
 import type { DoctorPort } from '../../popups/doctor-port.js';
 import type { OperatorSettingsPort, SettingsSection } from '../../popups/operator-settings-port.js';
@@ -285,8 +286,10 @@ import {
   type ChordKey,
   type LockDisplay,
 } from './chord-guard.js';
+import type { BudgetPause, OnBudgetPause } from '../../popups/report-port.js';
+import { pauseForBudget } from '../../popups/budget-pause.js';
 import { createFieldCancel } from './native-prompt-guards.js';
-import { exitKey, keyHint, keyToken, legend } from './legend.js';
+import { exitKey, keyHint, keyToken, legend, legendSeparator } from './legend.js';
 import { resolveApprovalGuard, type ApprovalGuard } from './tool-review-model.js';
 import { looksLikeProviderKey } from '../provider-key-shape.js';
 import { sanitizeInline } from '../sanitize.js';
@@ -327,6 +330,7 @@ export interface HomeChatSession {
     display?: string,
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
+    onPause?: OnBudgetPause,
   ) => Promise<void>;
   /** `true` once `/exit`, `/cancel`, or `/clear` has run — the chat ends (or swaps). */
   readonly shouldStop: () => boolean;
@@ -1180,22 +1184,22 @@ export interface HomeController {
  * What `Enter` on an empty prompt answers when it has nothing to open (no hosted run to show, no key to connect; ADR-0146 §1): ONE notification
  * on the Home's channel instead of nothing, saying how to start. The key it names is written by the legend's bracket rule.
  */
-export const EMPTY_PROMPT_ENTER_NOTICE = keyHint([
-  { text: 'Type a message to chat' },
-  { keys: '/', verb: 'commands' },
-]);
+const emptyPromptEnterNotice = (plain: boolean) =>
+  keyHint([{ text: 'Type a message to chat' }, { keys: '/', verb: 'commands' }], plain);
+export const EMPTY_PROMPT_ENTER_NOTICE = emptyPromptEnterNotice(false);
 
-export const SWAP_INPUT_PAUSED = legend(
-  [{ text: 'Input paused during the switch' }],
-  exitKey.decide('cancels'),
-);
+const swapInputPaused = (plain: boolean) =>
+  legend([{ text: 'Input paused during the switch' }], exitKey.decide('cancels'), plain);
+export const SWAP_INPUT_PAUSED = swapInputPaused(false);
 
 /**
  * What a draft that looks like a provider key is answered with when there is no key yet (ADR-0146 §6): the draft was cleared, not kept and not
  * recorded, and never carried into the setup's key step. ONE notification on the Home's channel (ADR-0148 §6, MVP-11 unit 6), never a Home
  * notice or the setup's note, so it fits the 54 columns a notification has inside a popup. Fixed text: it never echoes the draft.
  */
-export const KEY_SHAPED_DRAFT_NOTICE = 'That looked like an API key · it was not kept';
+const keyShapedDraftNotice = (plain: boolean) =>
+  `That looked like an API key${legendSeparator(plain)}it was not kept`;
+export const KEY_SHAPED_DRAFT_NOTICE = keyShapedDraftNotice(false);
 
 /**
  * What a draft that looks like a provider key is answered with when a key already exists (ADR-0146 §6, round 2 A1): Enter on it would build a
@@ -1254,12 +1258,12 @@ function configRepair(error: unknown): string | undefined {
   return error instanceof ConfigError && error.filePath === '' ? error.message : undefined;
 }
 
-function failureLine(error: unknown): string {
+function failureLine(error: unknown, plain: boolean): string {
   const line = authorLine(error instanceof Error ? error.message : String(error));
   const characters = Array.from(line);
   return characters.length <= FAILURE_NOTICE_MAX
     ? line
-    : `${characters.slice(0, FAILURE_NOTICE_MAX).join('')}…`;
+    : `${characters.slice(0, FAILURE_NOTICE_MAX).join('')}${plain ? '...' : '…'}`;
 }
 
 /**
@@ -1437,6 +1441,9 @@ function readStatusFacts(
 }
 
 export function createHomeController(deps: HomeControllerDeps): HomeController {
+  const plain = deps.plainGlyphs === true;
+  const separator = legendSeparator(plain);
+  const webAccess = `Check /permissions ${plain ? '->' : '→'} Web access.`;
   const listeners = new Set<() => void>();
   // The strip's change token as it is BEFORE the first read of the strip (the state below reads it), so the idle tick compares with a
   // token that cannot be newer than what the Home shows.
@@ -1546,14 +1553,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const newSwap = (): Swap => {
     const swap = new AbortController();
     pendingSwap = swap;
-    set({ swapHint: SWAP_INPUT_PAUSED, submitBusy: true });
+    set({ swapHint: swapInputPaused(plain), submitBusy: true });
     return swap;
   };
   const abortSwap = (): void => {
     const swap = pendingSwap;
     if (swap === undefined || swap.signal.aborted) return;
     swap.abort();
-    if (!exiting && pendingSwap === swap) set({ swapHint: 'Cancelling · Input paused' });
+    if (!exiting && pendingSwap === swap) set({ swapHint: `Cancelling${separator}Input paused` });
   };
   const finishSwap = (swap: Swap): void => {
     if (pendingSwap !== swap) return;
@@ -2101,7 +2108,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (chat === undefined || tearingDown === chat) return;
     if (state.screen?.kind === 'run-view' && state.screen.runId === end.runId) return;
     const row = state.parkedRuns.find((parked) => parked.runId === end.runId);
-    const line = withGlyphForm(deps.plainGlyphs === true, () =>
+    const line = withGlyphForm(plain, () =>
       hostedEndNotice({ runId: end.runId, disposition: end.terminal.disposition }, row),
     );
     // A fact about the session's world, not an answer to a gesture: it stays until `/clear` or the chat ends, and the next message does not
@@ -2808,7 +2815,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       activeTeardown = td;
       finishRetirement(old, td);
       cancelFired = false; // the fresh session starts with a clean cancel latch (parity with endChat)
-      fresh.store.notice(clearedNotice()); // say in the fresh transcript that the prior (resumable) conversation is saved
+      fresh.store.notice(clearedNotice()); // point to saved conversations without assuming a completed turn
       if (discarded > 0) fresh.store.notice(discardedQueueNotice(discarded));
       set({
         session: fresh,
@@ -2990,21 +2997,28 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           if (buildInFlight === build) buildInFlight = undefined;
           finishSwap(switching);
           cancelFired = false; // the reseated session starts with a clean cancel latch (parity with clearChat)
-          next.store.notice(
+          const snapshot = next.store.getSnapshot();
+          const model = snapshot.state.model ?? target.modelId;
+          const notice =
             target.refreshTools !== undefined
               ? TOOL_REFRESH_NOTICE
-              : withGlyphForm(deps.plainGlyphs === true, () =>
+              : withGlyphForm(plain, () =>
                   modelSwitchNotice(
                     old.store.getSnapshot().state.model ?? '(unknown)',
-                    target.modelId,
+                    model,
                     target.reapplyConnection,
+                    snapshot,
                   ),
-                ),
-            'modelSwitch', // the sentence leads with the host's own `⇄`
+                );
+          next.store.notice(
+            snapshot.state.viewBoundary === undefined
+              ? notice
+              : `${notice} ${snapshot.state.viewBoundary}`,
+            'modelSwitch',
           );
           if (carried > 0)
             next.store.notice(
-              `${carried} queued messages kept and paused · when sent: ${target.provider} / ${target.modelId}`,
+              `${carried} queued messages kept and paused${separator}when sent: ${flowLine(`${next.provider ?? target.provider} / ${model}`)}`,
             );
           set({
             session: next,
@@ -3034,8 +3048,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             (deps.announce ?? old.settings?.announce)?.(
               configRepair(error)
                 ? target.refreshTools !== undefined
-                  ? 'Tool refresh failed. Check /permissions → Web access.'
-                  : 'Switch failed. Check /permissions → Web access.'
+                  ? `Tool refresh failed. ${webAccess}`
+                  : `Switch failed. ${webAccess}`
                 : switchNotice(),
             );
             set({ submitBusy: false });
@@ -3057,6 +3071,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     display?: string,
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
+    restore?: () => void,
   ): Promise<void> | undefined => {
     // Gate input for the WHOLE submit — streaming AND any after-turn auto-compaction (ADR-0062), which runs
     // inside processLine AFTER session:turn_completed flipped the view idle. Without this a message typed then
@@ -3073,12 +3088,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const clearing = intent === 'clear' ? newSwap() : undefined;
     if (!clearing) set({ submitBusy: true });
     if (admit === undefined) active.store.updateQueue(startQueueWork);
+    let held: BudgetPause | undefined;
+    const onPause: OnBudgetPause = (reason) => {
+      held = reason;
+    };
     const submitted =
-      admit !== undefined
-        ? active.processLine(line, display, source, admit)
-        : source === undefined || isSlashCommandLine(line)
-          ? active.processLine(line, display)
-          : active.processLine(line, display, source);
+      restore && active.reports?.cost?.checkBudget
+        ? active.processLine(
+            line,
+            display,
+            isSlashCommandLine(line) ? undefined : source,
+            undefined,
+            onPause,
+          )
+        : admit !== undefined
+          ? active.processLine(line, display, source, admit)
+          : source === undefined || isSlashCommandLine(line)
+            ? active.processLine(line, display)
+            : active.processLine(line, display, source);
     return submitted
       .then(
         () => {
@@ -3087,6 +3114,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           const changed = clearing !== undefined && !sameWork(original, pendingWork());
           active.store.updateQueue(settleQueueHostWork);
           if (!exiting && state.session === active) set({ submitBusy: false });
+          if (held && isCurrentChat(active) && !active.shouldStop()) {
+            active.store.updateQueue(pauseQueue);
+            keepBudgetDraft(active, restore, held);
+          }
           const stopped = isCurrentChat(active) && active.shouldStop();
           if (stopped && !cancelFired && active.stopReason() === 'clear') {
             if (changed) {
@@ -3737,7 +3768,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         if (old ? isCurrentChat(old) : !exiting && state.session === undefined)
           (deps.announce ?? old?.settings?.announce)?.(
             error.filePath === ''
-              ? 'Resume failed. Check /permissions → Web access.'
+              ? `Resume failed. ${webAccess}`
               : 'Resume failed. Check project and workspace settings.',
           );
         return;
@@ -4288,7 +4319,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     dropLandingAttachments();
-    openProviderSetup({ patch: { input: emptyEditor() }, announce: KEY_SHAPED_DRAFT_NOTICE });
+    openProviderSetup({ patch: { input: emptyEditor() }, announce: keyShapedDraftNotice(plain) });
   };
 
   /**
@@ -4333,7 +4364,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       if (openRunView()) return; // the strip's run row: `Enter` brings back the view of the run that is executing
       if (state.keyless) openProviderSetup();
       else if (state.modelSetupRequired === true) reviewConnectedModels();
-      else deps.announce?.(EMPTY_PROMPT_ENTER_NOTICE); // nothing to open: say how to start, never nothing (ADR-0146 §1)
+      else deps.announce?.(emptyPromptEnterNotice(plain)); // nothing to open: say how to start, never nothing (ADR-0146 §1)
       return;
     }
     // A command line is no message: the draft it replaced takes its pending attachments along.
@@ -4381,6 +4412,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * still in the line), and the pending message and the transcript show the compact form. The draft and its attachments are taken now; a build
    * that fails gives both back when the prompt is still empty.
    */
+  const keepBudgetDraft = (
+    active: HomeChatSession,
+    retain?: () => void,
+    refused?: BudgetPause,
+  ): boolean =>
+    pauseForBudget(
+      active.reports?.cost,
+      (line) => {
+        if (deps.openReport && active.reports) openPopupOverChat(active, { kind: 'report', line });
+        else active.store.note('Next message paused. Check /cost before sending.');
+      },
+      overlayCommandFor(active, '/settings delegation'),
+      retain,
+      refused,
+    );
+
   const startChatWith = (trimmed: string, draft: string, startSkill: boolean): void => {
     const editor = state.input;
     const taken = state.attachments;
@@ -4418,8 +4465,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     awaitBuild(
       deps.startChat(),
       (built) => {
-        waitingFirst.set(built, () => {
-          if (!waitingFirst.delete(built)) return;
+        const restore = () => {
           if (
             state.input.text ||
             state.attachments.length ||
@@ -4435,6 +4481,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             promptRestored();
             built.store.note('First message not sent. Draft kept.');
           }
+        };
+        waitingFirst.set(built, () => {
+          if (waitingFirst.delete(built)) restore();
         });
         set({ session: built, mode: 'chat', submitBusy: true, exitGuard: undefined });
         activateSession(built, () => {
@@ -4445,10 +4494,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           // A failed build returns an unsent draft. It must not be
           // recallable after the person decides to discard it on Home.
           const send = () => {
+            if (
+              waitingFirst.has(built) &&
+              !startSkill &&
+              !(taken.length === 0 && built.reports?.cost?.authoringRequest?.(draft)) &&
+              keepBudgetDraft(built, () => {
+                waitingFirst.get(built)?.();
+                finishWithoutTurn(built);
+              })
+            )
+              return;
             if (!waitingFirst.delete(built)) return finishWithoutTurn(built);
             history = recordHistory(history, trimmed);
             set({ historyEntries: history.entries });
-            return sendChatLine(built, submitted, display, source);
+            return sendChatLine(built, submitted, display, source, undefined, restore);
           };
           const catalog = startSkill ? built.reports?.skills : undefined;
           if (catalog === undefined) {
@@ -4481,7 +4540,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         // used to be cut the remedy off at 80 columns (observed). A draft that looks like a key never gets here: it was refused above.
         const restorable = state.input.text === '';
         set({
-          notice: `Couldn’t start the chat: ${failureLine(err)}`,
+          notice: `Couldn’t start the chat: ${failureLine(err, plain)}`,
           ...(restorable ? { input: editorFromText(draft), attachments: taken } : {}),
           pendingMessage: '',
           mode: 'home', // route a build failure back to Home
@@ -5514,6 +5573,51 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       !isSlashCommandLine(trimmed)
     )
       return;
+    if (
+      parsed === undefined &&
+      !isSlashCommandLine(trimmed) &&
+      !(state.attachments.length === 0 && active.reports?.cost?.authoringRequest?.(line)) &&
+      keepBudgetDraft(active)
+    )
+      return;
+    const before = {
+      editor: state.input,
+      files: state.attachments,
+      note: noteEvidenceIneligible,
+      literal: literalEvidenceIneligible,
+      bulk: reviewerBulkInput,
+    };
+    const restore = () => {
+      if (
+        state.input.text ||
+        fileReads ||
+        state.attachments.some((item) => !before.files.includes(item)) ||
+        overlayOwnsKeyboard(overlayFlags())
+      ) {
+        if (
+          queueDraft(
+            active.store,
+            line,
+            before.files,
+            !before.note,
+            before.bulk ? false : undefined,
+          )
+        ) {
+          active.store.updateQueue(pauseQueue);
+          active.store.note('Message paused. Take it back from the queue to edit.');
+        } else {
+          active.store.note(
+            `Message paused. Recall your earlier line with ${plain ? 'Up' : '↑'} and review attachments.`,
+          );
+        }
+        return;
+      }
+      set({ input: before.editor, attachments: before.files });
+      noteEvidenceIneligible = before.note;
+      literalEvidenceIneligible = before.literal;
+      reviewerBulkInput = before.bulk;
+      promptRestored();
+    };
     if (trimmed === '/resume' && managementCommand(trimmed)) return;
     if (navigation) {
       // A palette action can race a late file selection. Keep that editor
@@ -5553,11 +5657,19 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             active.store.note(QUEUE_FILE_REFUSED);
             return;
           }
+          if (keepBudgetDraft(active, () => active.store.updateQueue(settleQueueHostWork))) return;
           submitEpoch += 1;
           const { message, display, consumed } = buildOutbound(line, prepared);
           history = recordHistory(history, line);
           set({ input: emptyEditor(), historyEntries: history.entries, attachments: [] });
-          return sendChatLine(active, message, display, withSubmittedFileTouches(source, consumed));
+          return sendChatLine(
+            active,
+            message,
+            display,
+            withSubmittedFileTouches(source, consumed),
+            undefined,
+            restore,
+          );
         })
         .catch(failHome);
       return;
@@ -5581,7 +5693,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       // a slash command, or a plain message with no attachments — the simple path
       history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });
-      void sendChatLine(active, line, line, source);
+      void sendChatLine(active, line, line, source, undefined, restore);
       return;
     }
     // a message WITH attachments → expand into the outbound frame; the transcript shows the compact display.
@@ -5592,7 +5704,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     history = recordHistory(history, line); // history recalls the PROSE the user typed, not the framed message
     set({ input: emptyEditor(), historyEntries: history.entries, attachments: remaining });
-    void sendChatLine(active, message, display, withSubmittedFileTouches(source, consumed));
+    void sendChatLine(
+      active,
+      message,
+      display,
+      withSubmittedFileTouches(source, consumed),
+      undefined,
+      restore,
+    );
   };
 
   /**
@@ -6430,7 +6549,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         if (state.mode === 'home') openRunView();
         else
           state.session?.store.note(
-            'Workflow started in background · /activity to watch or stop it.',
+            `Workflow started in background${separator}/activity to watch or stop it.`,
             'session',
           );
       }

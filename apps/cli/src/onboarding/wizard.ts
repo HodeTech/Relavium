@@ -30,6 +30,7 @@ import {
   FIRST_RUN_NOTE_TITLE,
   KEY_REQUIRED_TEXT,
   SAVED_UNCONFIRMED,
+  SETUP_INLINE_HINT,
   SETUP_NEXT_STEP,
   STARTER_SAVING_TEXT,
   UNKNOWN_KEY_HOST,
@@ -821,12 +822,12 @@ const STARTER_WORDS: Record<
 > = {
   saved: (starterModel) => ({
     card: `Your default model is ${starterModel}.`,
-    done: [SETUP_NEXT_STEP],
+    done: [SETUP_INLINE_HINT, SETUP_NEXT_STEP],
     named: true,
   }),
   unconfirmed: (starterModel) => ({
     card: `Your default model is ${starterModel}; crash durability could not be confirmed.`,
-    done: [SAVED_UNCONFIRMED, SETUP_NEXT_STEP],
+    done: [SAVED_UNCONFIRMED, SETUP_INLINE_HINT, SETUP_NEXT_STEP],
     named: true,
   }),
   ephemeral: (starterModel, model) => ({

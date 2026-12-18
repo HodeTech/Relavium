@@ -184,7 +184,7 @@ async function submitKey(m: HomeMount, channel: NativePromptChannel): Promise<vo
 const NATIVE = { nativePrompt: true } as const;
 const NOTES =
   'the body behind the popup: the empty, keyed landing; the setup is the real coordinator drawn as the Home draws it, over a scripted resolver';
-const BELOW = /too small for this popup/iu;
+const BELOW = /Enlarge to 80[x×]24/iu;
 
 export const PROVIDER_FLOW_SURFACES: readonly HomeSurface[] = [
   {

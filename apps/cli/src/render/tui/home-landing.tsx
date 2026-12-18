@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { Box } from 'ink';
 import { useMemo, type ReactElement, type ReactNode } from 'react';
 
@@ -16,6 +17,7 @@ import {
   type RailPlacement,
 } from './home-layout.js';
 import { homeContentColumns } from './home-notice.js';
+import { DecisionLegend } from './decision-legend.js';
 import type { HintRow } from './home-pages.js';
 import { paletteQueryEditor, type PaletteBlockPalette } from './palette-block.js';
 import { paletteLegend, PaletteView } from './palette-view.js';
@@ -23,7 +25,7 @@ import { colorProps, dimProps } from './projection.js';
 import { PromptEditor } from './prompt-view.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
 import { statusLine } from './status-line.js';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 
 /**
  * The Home's LANDING ([ADR-0146](../../../../../docs/decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md)
@@ -95,7 +97,7 @@ function NodeRow(props: Readonly<{ node: string; color: boolean }>): ReactElemen
   const [first = '', ...rest] = Array.from(props.node);
   return (
     <Text wrap="truncate-end">
-      <Text {...colorProps(props.color, 'cyan')}>{first}</Text>
+      <Text {...colorProps(props.color, ROLE_COLOUR.accent)}>{first}</Text>
       <Text {...dimProps(props.color)}>{rest.join('')}</Text>
     </Text>
   );
@@ -125,10 +127,14 @@ function LabelsRow(
 
 /** The block: the wordmark, a blank row, the rail's nodes, its labels and its notes (five rows: `LANDING_BLOCK_HEAD_ROWS`). */
 function LandingBlock(props: Readonly<{ cols: number; color: boolean }>): ReactElement {
-  const rail = railRows(homeRailWidth(props.cols), !props.color);
+  const rail = railRows(homeRailWidth(props.cols), usePlainGlyphs(props.color));
   return (
     <Box flexDirection="column">
-      <EmphText {...colorProps(props.color, 'cyan')} emphasis="bold" wrap="truncate-end">
+      <EmphText
+        {...colorProps(props.color, ROLE_COLOUR.accent)}
+        emphasis="bold"
+        wrap="truncate-end"
+      >
         {WORDMARK}
       </EmphText>
       <Blank rows={1} />
@@ -144,7 +150,7 @@ function LandingBlock(props: Readonly<{ cols: number; color: boolean }>): ReactE
 /** The one-line title the Home draws when the block is not shown (the spaced wordmark: the same form of the name as the chat's header). */
 function LandingTitle(props: Readonly<{ color: boolean }>): ReactElement {
   return (
-    <EmphText {...colorProps(props.color, 'cyan')} emphasis="bold" wrap="truncate-end">
+    <EmphText {...colorProps(props.color, ROLE_COLOUR.accent)} emphasis="bold" wrap="truncate-end">
       {WORDMARK}
     </EmphText>
   );
@@ -155,12 +161,13 @@ function FactsRow(
   props: Readonly<{ facts: HomeStatusFacts; cols: number; color: boolean }>,
 ): ReactElement {
   const { facts, cols, color } = props;
+  const plain = usePlainGlyphs(color);
   const text = useMemo(
-    () => withGlyphForm(!color, () => statusLine({ surface: 'home', ...facts }, cols).text),
-    [facts, cols, color],
+    () => withGlyphForm(plain, () => statusLine({ surface: 'home', ...facts }, cols).text),
+    [facts, cols, plain],
   );
   return (
-    <Text {...colorProps(props.color, 'gray')} wrap="truncate-end">
+    <Text {...colorProps(props.color, ROLE_COLOUR.secondary)} wrap="truncate-end">
       {text}
     </Text>
   );
@@ -175,7 +182,7 @@ export function StatusRow(
     return <FactsRow facts={status.facts} cols={props.cols} color={props.color} />;
   if (status.kind === 'keyless')
     return (
-      <Text {...colorProps(props.color, 'cyan')} wrap="truncate-end">
+      <Text {...colorProps(props.color, ROLE_COLOUR.accent)} wrap="truncate-end">
         {status.line}
       </Text>
     );
@@ -189,6 +196,8 @@ export function StatusRow(
  */
 export function HomeHintText(props: Readonly<{ hint: HintRow; color: boolean }>): ReactElement {
   const { hint, color } = props;
+  if (hint.spans !== undefined)
+    return <DecisionLegend color={color} row={{ text: hint.text, spans: hint.spans }} />;
   const warn = hint.warn;
   if (warn === undefined || !color)
     return (
@@ -199,7 +208,9 @@ export function HomeHintText(props: Readonly<{ hint: HintRow; color: boolean }>)
   return (
     <Text wrap="truncate-end">
       <Text {...dimProps(color)}>{hint.text.slice(0, warn.from)}</Text>
-      <Text {...colorProps(color, warn.tone === 'danger' ? 'red' : 'yellow')}>
+      <Text
+        {...colorProps(color, warn.tone === 'danger' ? ROLE_COLOUR.failure : ROLE_COLOUR.attention)}
+      >
         {hint.text.slice(warn.from, warn.to)}
       </Text>
       <Text {...dimProps(color)}>{hint.text.slice(warn.to)}</Text>
@@ -223,23 +234,24 @@ function LandingPromptBlock(
   }>,
 ): ReactElement {
   const { cols, color, editor } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box flexDirection="column">
       <PromptEditor
         editor={editor}
         color={color}
-        glyph={glyphOf('yourTurn', !color)}
-        placeholder={exampleText(!color)}
+        glyph={glyphOf('yourTurn', plain)}
+        placeholder={exampleText(plain)}
         cursor={editor.cursor >= 0}
         maxRows={props.editorRows}
         columns={homeContentColumns(cols)}
       />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {thinRule(homeRailWidth(cols), !color)}
+        {thinRule(homeRailWidth(cols), plain)}
       </Text>
       <StatusRow status={props.status} cols={cols} color={color} />
       {props.runRow !== undefined && (
-        <Text {...colorProps(color, 'cyan')} wrap="truncate-end">
+        <Text {...colorProps(color, ROLE_COLOUR.accent)} wrap="truncate-end">
           {props.runRow}
         </Text>
       )}
@@ -282,17 +294,18 @@ export function LandingPalette(
   }>,
 ): ReactElement {
   const { palette, color } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box flexDirection="column" flexShrink={0}>
       <PromptEditor
         editor={paletteQueryEditor(palette.state.query)}
         color={color}
-        glyph={glyphOf('yourTurn', !color)}
+        glyph={glyphOf('yourTurn', plain)}
         maxRows={PROMPT_WINDOW_MIN_ROWS}
         columns={homeContentColumns(props.cols)}
       />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {thinRule(homeRailWidth(props.cols), !color)}
+        {thinRule(homeRailWidth(props.cols), plain)}
       </Text>
       <PaletteView
         list={palette.list}
@@ -304,7 +317,7 @@ export function LandingPalette(
       />
       <Blank rows={props.fillRows} />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {paletteLegend(palette.list, palette.state.index)}
+        {paletteLegend(palette.list, palette.state.index, plain)}
       </Text>
     </Box>
   );

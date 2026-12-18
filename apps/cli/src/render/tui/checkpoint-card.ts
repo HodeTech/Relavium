@@ -16,6 +16,7 @@
 import { formatElapsed } from '../notation.js';
 import type { ChatKey } from './chat-input.js';
 import { isInterruptKey } from './interrupt-keymap.js';
+import { plainFormInForce } from './glyphs.js';
 import { exitRow } from './legend-row.js';
 import { exitKey, type LegendRender, legendItems, waitMark, type LegendExit } from './legend.js';
 import { sheetRule } from './sheet-frame.js';
@@ -97,11 +98,14 @@ export function projectCheckpointCard(
 ): CheckpointCardView {
   const width = Math.max(1, columns - 2);
   const rule = checkpointRule(columns);
-  const answers = legendItems([
-    { keys: 'Ctrl+Y', verb: 'Continue', role: 'ok', ...waitMark(locked) },
-    { keys: 'Ctrl+N', verb: 'Stop here', role: 'danger' },
-  ]);
-  const stop = exitRow([], CHECKPOINT_STOP);
+  const answers = legendItems(
+    [
+      { keys: 'Ctrl+Y', verb: 'Continue', role: 'ok', ...waitMark(locked) },
+      { keys: 'Ctrl+N', verb: 'Stop here', role: 'danger' },
+    ],
+    plainFormInForce(),
+  );
+  const stop = exitRow([], CHECKPOINT_STOP, plainFormInForce());
   const rounds = `${String(state.rounds)} tool round${state.rounds === 1 ? '' : 's'}`;
   return {
     rule: head(rule, columns),

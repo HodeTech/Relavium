@@ -57,10 +57,12 @@ describe('a failed build at 80 columns', () => {
     expect(words(frame)).toContain(`Couldn’t start the chat: ${REMEDY}`);
     expect(frame, 'the remedy is not the part that is cut').toContain('review its source.');
     // Across rows: it wrapped, instead of being truncated with an ellipsis on one row.
-    expect(
-      frame.split('\n').filter((row) => row.includes('provider') || row.includes('source')).length,
-    ).toBeGreaterThan(1);
     expect(frame).not.toContain('…');
+    const reportRows = frame
+      .split('\n')
+      .filter((row) => row.includes('provider') || row.includes('source'));
+    expect(reportRows.length).toBeGreaterThan(1);
+    expect(reportRows.join(' ')).not.toContain('...');
     // (Measured without the bold pair the landing writes round its strong label: it is zero-width on a terminal.)
     for (const row of withoutStyles(frame).split('\n'))
       expect(row.length, row).toBeLessThanOrEqual(80);
@@ -86,18 +88,18 @@ describe('the keyless hint bar', () => {
     );
     const frame = view.lastFrame() ?? '';
     view.unmount();
-    return frame;
+    return withoutStyles(frame);
   };
 
   it('keyless and idle: Enter connects a provider, / opens the commands, Ctrl+C twice exits', () => {
     const frame = frameOf('', true);
-    expect(frame).toContain('No provider key yet · Enter connect · /providers');
-    expect(frame).toContain('Enter connect a provider · [/] commands · [Ctrl+C] exit (twice)');
+    expect(frame).toContain('No provider key yet | Enter connect | /providers');
+    expect(frame).toContain('Enter connect a provider | [/] commands | [Ctrl+C] exit (twice)');
   });
 
   it('keyless with a draft: Enter connects a provider and says the message is kept', () => {
     const frame = frameOf('hello', true);
-    expect(frame).toContain('Enter connect a provider · your message is kept');
+    expect(frame).toContain('Enter connect a provider | your message is kept');
     expect(frame, 'the keyed draft hint would promise a chat that cannot start').not.toContain(
       'Enter start the chat',
     );
@@ -105,10 +107,10 @@ describe('the keyless hint bar', () => {
 
   it('with a key the hints are the ones they were', () => {
     expect(frameOf('hello', false)).toContain(
-      'Enter start the chat · [Ctrl+J] newline · [Ctrl+C] review draft',
+      'Enter start the chat | [Ctrl+J] newline | [Ctrl+C] review draft',
     );
     expect(frameOf('', false)).toContain(
-      '[/] commands · Tab fill the example · [Ctrl+C] exit (twice)', // 80 columns: the standing sentence is what does not fit
+      '[/] commands | Tab fill the example | [Ctrl+C] exit (twice)', // 80 columns: the standing sentence is what does not fit
     );
   });
 });

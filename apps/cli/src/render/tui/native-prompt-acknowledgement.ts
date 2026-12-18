@@ -94,6 +94,7 @@ export function createNativePromptAcknowledgement(
    */
   let notedSize = getSize();
   /** The page a framed select's `PgUp`/`PgDn` move by, bound by the popup slot that draws it (its window); `undefined` while none is. */
+  let cardPage: (() => number | undefined) | undefined;
   let framedPage: (() => number | undefined) | undefined;
   let observed:
     | {
@@ -213,7 +214,8 @@ export function createNativePromptAcknowledgement(
   // A card pages by the window it draws itself; a prompt drawn in the popup frame by the window the slot draws it in.
   ui.bindPageRows(() => {
     const snapshot = ui.getSnapshot();
-    return nativeFramed(snapshot) ? framedPage?.() : selectPageRows(snapshot, getSize());
+    if (nativeFramed(snapshot)) return framedPage?.();
+    return cardPage === undefined ? selectPageRows(snapshot, getSize()) : cardPage();
   });
   return {
     invalidate,
@@ -230,6 +232,10 @@ export function createNativePromptAcknowledgement(
      */
     bindFramedPage: (page: (() => number | undefined) | undefined): void => {
       framedPage = page;
+    },
+    /** Follow the exact window the native card drew, including its locale and locked legend. */
+    bindCardPage: (page: (() => number | undefined) | undefined): void => {
+      cardPage = page;
     },
     current: () => ui.getSnapshot(),
     /**

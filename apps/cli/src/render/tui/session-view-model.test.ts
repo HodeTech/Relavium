@@ -1,3 +1,4 @@
+import { groupToolCalls, NO_EXPANDED_GROUPS } from './tool-fold.js';
 import type { SessionStreamHandleEvent } from '@relavium/core';
 import { contextWindowForModel } from '@relavium/llm';
 import type { ErrorCode, SessionStopReason } from '@relavium/shared';
@@ -331,6 +332,25 @@ describe('session-view-model', () => {
     ]);
   });
 
+  it.each([true, false])(
+    'keeps individual outcomes across repeated calls (same dispatch id %s)',
+    (repeat) => {
+      const e = events();
+      let state = reduceAll([e.started(), e.turnStarted()]);
+      for (const [idx, outcome] of (
+        ['success', 'success', 'denied', 'failure', 'success', 'success'] as const
+      ).entries()) {
+        const call = { callId: repeat ? 'a' : String(idx), toolId: 'read_file' };
+        state = reduceToolLiveEvent(state, { ...call, phase: 'started' });
+        state = reduceToolLiveEvent(state, { ...call, phase: 'completed', outcome });
+      }
+      const groups = groupToolCalls(state.transcript, NO_EXPANDED_GROUPS);
+      const shown = groups.flatMap((entry) =>
+        entry.role === 'tools' ? [entry.group ? entry.calls.length : entry.calls[0]?.outcome] : [],
+      );
+      expect(shown).toEqual([2, 'denied', 'failure', 2]);
+    },
+  );
   it.each(['completed', 'queued', 'failed', 'refused'] as const)(
     'shows the live workflow status %s',
     (workflowStatus) => {

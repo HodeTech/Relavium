@@ -255,7 +255,7 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
     await vi.waitFor(() =>
       expect(f.store.getSnapshot().question?.field?.text).toBe('half a thought'),
     );
-    await vi.waitFor(() => expect(f.text()).toContain('[Ctrl+C] stops the turn · Esc close'));
+    await vi.waitFor(() => expect(f.text()).toContain('[Ctrl+C] stops the turn | Esc close'));
     const mark = f.output.frames.length; // only frames drawn AFTER the Esc count for the legend that follows
     f.input.push('\u001b'); // Esc: one level back, not out
     await vi.waitFor(() => expect(f.store.getSnapshot().question?.field).toBeUndefined());
@@ -292,12 +292,12 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
       }
       await vi.waitFor(() => expect(f.text()).toContain('Esc ' + effect));
       f.resize(60, 20);
-      await vi.waitFor(() => expect(f.text()).toContain('Terminal too small'));
-      expect(f.lastFrameWith('Terminal too small')).toContain('Esc ' + effect);
-      expect(f.lastFrameWith('Terminal too small')).toContain('[Ctrl+C] stops the turn');
+      await vi.waitFor(() => expect(f.text()).toContain('Enlarge to 80x24'));
+      expect(f.lastFrameWith('Enlarge to 80x24')).toContain('Esc ' + effect);
+      expect(f.lastFrameWith('Enlarge to 80x24')).toContain('[Ctrl+C] stops the turn');
       f.input.push('\x1b');
       await vi.waitFor(() =>
-        expect(f.lastFrameWith('Terminal too small')).toMatch(/Esc \/\s+\[Ctrl\+C\]/u),
+        expect(f.lastFrameWith('Enlarge to 80x24')).toMatch(/Esc \/\s+\[Ctrl\+C\]/u),
       );
       expect(f.store.getSnapshot().question).toBeDefined();
       f.store.sealToolPreviews();
@@ -310,8 +310,8 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
     f.resize(60, 20);
     await f.ready();
     const answer = f.store.requestQuestion(QUESTION);
-    await vi.waitFor(() => expect(f.text()).toContain('Terminal too small'));
-    expect(f.lastFrameWith('Terminal too small') ?? '').toMatch(/Esc \/\s+\[Ctrl\+C\]/u);
+    await vi.waitFor(() => expect(f.text()).toContain('Enlarge to 80x24'));
+    expect(f.lastFrameWith('Enlarge to 80x24') ?? '').toMatch(/Esc \/\s+\[Ctrl\+C\]/u);
     f.input.push('1');
     f.input.push('s');
     await settle();
@@ -384,7 +384,7 @@ describe.each(['chat', 'home'] as const)(
       const f = fixture(host, true, false);
       await f.ready();
       const answer = f.store.requestQuestion(THREE);
-      await vi.waitFor(() => expect(f.text()).toMatch(/One {2,}<o> o o · Review/u));
+      await vi.waitFor(() => expect(f.text()).toMatch(/One {2,}<o> o o \| Review/u));
       await settle();
       // A held Enter repeats every few tens of milliseconds: only the first lands on a settled frame. (Keys pushed in the SAME
       // tick reach the card as one chunk, which it ignores whole, so they are spaced the way key repeat spaces them.)
@@ -468,17 +468,17 @@ describe.each(['chat', 'home'] as const)(
       const f = fixture(host, true, false);
       await f.ready();
       const answer = f.store.requestQuestion(THREE);
-      await vi.waitFor(() => expect(f.text()).toMatch(/Pick {2,}<o> o o · Review/u));
+      await vi.waitFor(() => expect(f.text()).toMatch(/Pick {2,}<o> o o \| Review/u));
       await settle();
       await tap(f, RIGHT); // look at question 2 without answering question 1
       await vi.waitFor(() =>
-        expect(f.lastFrameWith('Which more?') ?? '').toMatch(/Also {2,}o <o> o · Review/u),
+        expect(f.lastFrameWith('Which more?') ?? '').toMatch(/Also {2,}o <o> o \| Review/u),
       );
       await tap(f, RIGHT);
       await tap(f, RIGHT); // the Review tab
       await vi.waitFor(() =>
         expect(f.lastFrameWith('Review your answers') ?? '').toContain(
-          'o 1 Pick → not answered yet',
+          'o 1 Pick -> not answered yet',
         ),
       );
       await tap(f, '\r'); // Enter with holes: goes to the first unanswered question, with a note
@@ -491,7 +491,7 @@ describe.each(['chat', 'home'] as const)(
       await tap(f, '1'); // yes → the Review tab, which does NOT send
       expect(f.store.getSnapshot().question?.index).toBe(3);
       await vi.waitFor(() =>
-        expect(f.lastFrameWith('Review your answers') ?? '').toContain('+ 2 Also → one'),
+        expect(f.lastFrameWith('Review your answers') ?? '').toContain('+ 2 Also -> one'),
       );
       f.input.push('\r');
       expect(await answer).toEqual({
@@ -559,8 +559,8 @@ describe.each(['chat', 'home'] as const)(
   'the sheet’s wait clock follows the screen in the %s host (ADR-0147 §2; unit 8 fix wave, M-12 I04)',
   (host) => {
     it.each([
-      [true, /^== Question from the agent · not an approval =+ waiting 0:\d\d ==$/mu],
-      [false, /^== Question from the agent · not an approval =+ waiting since \d\d:\d\d ==$/mu],
+      [true, /^== Question from the agent \| not an approval =+ waiting 0:\d\d ==$/mu],
+      [false, /^== Question from the agent \| not an approval =+ waiting since \d\d:\d\d ==$/mu],
     ] as const)('alternate=%s: the rule carries the clock in its form', async (alternate, rule) => {
       const f = fixture(host, alternate, false);
       await f.ready();

@@ -1,5 +1,7 @@
+import { foreground, type EffectivePalette } from './display-colours.js';
 import { Text as InkText } from 'ink';
 import {
+  useSyncExternalStore,
   createContext,
   useContext,
   type ComponentProps,
@@ -31,6 +33,14 @@ import {
  * anyway); nothing writes a dim sequence by hand.
  */
 
+export const SurfacePalette = createContext<EffectivePalette>('terminal');
+const PlainGlyphContext = createContext(false);
+
+/** Local to the mounted surface. A colour-capable terminal may still need ASCII. */
+export function usePlainGlyphs(color: boolean): boolean {
+  const plain = useContext(PlainGlyphContext);
+  return plain || !color;
+}
 const BackdropDimContext = createContext(false);
 
 /**
@@ -62,6 +72,29 @@ export type TextProps = ComponentProps<typeof InkText>;
  */
 export function Text(props: Readonly<TextProps>): ReactElement | null {
   const dimmed = useBackdropDim();
-  if (!dimmed) return <InkText {...props} />;
-  return <InkText {...props} dimColor bold={false} />;
+  const palette = useContext(SurfacePalette);
+  const { color, backgroundColor, ...base } = props;
+  const tone = foreground(palette, color);
+  return (
+    <InkText
+      {...base}
+      {...(tone ? { color: tone } : {})}
+      {...(backgroundColor && palette !== 'off' ? { backgroundColor } : {})}
+      {...(dimmed ? { dimColor: true, bold: false } : {})}
+    />
+  );
+}
+
+type Display = import('../surface-display.js').SurfaceDisplay;
+function PaintRoot({ display, children }: { display: Display; children: ReactNode }) {
+  const { palette, plainGlyphs } = useSyncExternalStore(display.subscribe, display.snapshot);
+  return (
+    <PlainGlyphContext.Provider value={plainGlyphs}>
+      <SurfacePalette.Provider value={palette}>{children}</SurfacePalette.Provider>
+    </PlainGlyphContext.Provider>
+  );
+}
+
+export function paintRoot(root: ReactElement, display: Display | undefined): ReactElement {
+  return display === undefined ? root : <PaintRoot display={display}>{root}</PaintRoot>;
 }

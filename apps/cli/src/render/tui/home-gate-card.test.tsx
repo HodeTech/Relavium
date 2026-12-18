@@ -267,13 +267,13 @@ describe('the Attention rows', () => {
     const m = mount();
     await settleFrames();
     // the landing names it (MVP-11 unit 7, `run` and its id when no workflow names it): the rows themselves are the work page's
-    expect(m.frame()).toContain('↓ run run-0001 needs approval');
+    expect(m.frame()).toContain('Down run run-0001 needs approval');
     expect(m.frame()).not.toContain('|| approval');
     await toWorkPagePrompt(m);
     const frame = m.frame();
     expect(frame).toContain('Attention required');
-    expect(frame).toContain('|| approval · run-0001');
-    expect(frame).not.toContain('|| approval · run-0001 ·');
+    expect(frame).toContain('|| approval | run-0001');
+    expect(frame).not.toContain('|| approval | run-0001 |');
     expect(frame.split('\n').filter((line) => line.includes('run-0001'))).toHaveLength(1);
   });
 
@@ -287,17 +287,17 @@ describe('the Attention rows', () => {
     expect(frame).toContain('Start as an agent'); // the empty Home's landing (ADR-0146 §1)
   });
 
-  it('`↓` at the empty prompt goes down onto the row, which then names Enter, and `Esc` goes back up to the landing', async () => {
+  it('`Down` at the empty prompt goes down onto the row, which then names Enter, and `Esc` goes back up to the landing', async () => {
     const m = mount();
     await settleFrames();
     m.harness.stdin.write(DOWN);
-    await eventually(() => m.frame().includes('> || approval · run-0001'));
+    await eventually(() => m.frame().includes('> || approval | run-0001'));
     // the row names no key; the hint names the focused row's `Enter` (MVP-11 unit 7)
-    expect(m.frame()).toContain('↑/↓ select · Enter open · type to chat · Esc start page');
+    expect(m.frame()).toContain('Up/Down select | Enter open | type to chat | Esc start page');
     expect(m.controller.getSnapshot().stripFocus?.id).toBe(RUN);
     m.harness.stdin.write(ESC);
     await eventually(() => m.controller.getSnapshot().stripFocus?.id === undefined);
-    await eventually(() => m.frame().includes('↓ run run-0001 needs approval'));
+    await eventually(() => m.frame().includes('Down run run-0001 needs approval'));
     expect(m.frame()).not.toContain('Enter open');
   });
 
@@ -321,7 +321,7 @@ describe('the Attention rows', () => {
     await toWorkPagePrompt(m);
     await eventually(() => m.frame().includes('Continue'), 'the Continue list');
     const frame = m.frame();
-    expect(frame, 'the parked row, once').toContain('|| approval · run-0001');
+    expect(frame, 'the parked row, once').toContain('|| approval | run-0001');
     expect(frame.split('\n').filter((line) => line.includes('run-0001'))).toHaveLength(1);
     expect(frame, 'its recent-run row is not repeated under Runs').not.toContain('deploy-flow');
     expect(frame, 'a recent run that is not parked still is').toContain('nightly-flow');
@@ -344,7 +344,7 @@ describe('the Attention rows', () => {
       .split('\n')
       .filter((line) => /^\s*(?:> )?(?:!|\|\|) /u.test(line));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('|| approval · run-0001');
+    expect(lines[0]).toContain('|| approval | run-0001');
     expect(m.frame()).not.toContain('Ship the release?');
   });
 });
@@ -359,7 +359,7 @@ describe('the Attention rows keep a row on screen at 80×24, whatever else the H
     '\n',
   );
 
-  it('with a 16-line notice, `↓` never focuses a row that is not drawn: every focus is a row the frame shows', async () => {
+  it('with a 16-line notice, `Down` never focuses a row that is not drawn: every focus is a row the frame shows', async () => {
     const m = mount({ rows: ROWS, size: { cols: 80, rows: 24 } });
     m.controller.setProviderState(false, LONG_NOTICE);
     await settleFrames();
@@ -372,7 +372,7 @@ describe('the Attention rows keep a row on screen at 80×24, whatever else the H
         `focus on ${expected.runId}`,
       );
       await eventually(
-        () => m.frame().includes(`> || approval · ${expected.runId}`),
+        () => m.frame().includes(`> || approval | ${expected.runId}`),
         `the row of ${expected.runId} drawn when it is focused`,
       );
       seen.push(expected.runId);
@@ -387,19 +387,19 @@ describe('opening the card', () => {
     const m = mount({ rows: [{ ...ROW, workflow: 'release-notes' }] });
     await openCard(m);
     const frame = m.frame();
-    expect(frame).toContain('|| release-notes  ·  run run-0001');
+    expect(frame).toContain('|| release-notes  |  run run-0001');
     expect(frame).not.toContain('waiting for you');
     expect(frame).toMatch(/^== Waiting for you =+/mu);
   });
 
   it.each([
     // The chord is made inert by the row scrub, and its brackets folded as page 1's hint folds them (unit 8 fix wave 3, S3-2).
-    ['a key token', '[Ctrl+Y] Approve', '|| ((chord)) Approve  ·  run run-0001'],
-    ['a list marker', 'release ▼ 9 more', '|| release 9 more  ·  run run-0001'],
+    ['a key token', '[Ctrl+Y] Approve', '|| ((chord)) Approve  |  run run-0001'],
+    ['a list marker', 'release ▼ 9 more', '|| release 9 more  |  run run-0001'],
     [
       'an invisible character',
       `rel${String.fromCharCode(0x200b)}ease`,
-      '|| release  ·  run run-0001',
+      '|| release  |  run run-0001',
     ],
   ])(
     'a stored slug with %s is drawn as the Home’s row draws it, at 80 columns (unit 8 fix wave 2, S2-1)',
@@ -408,18 +408,18 @@ describe('opening the card', () => {
       await openCard(m);
       const frame = m.frame();
       expect(frame).toContain(title);
-      expect(frame).not.toContain('Ctrl+Y] Approve  ·');
+      expect(frame).not.toContain('Ctrl+Y] Approve  |');
       expect(frame).not.toMatch(/▼|\u200b/u);
     },
   );
 
   it.each([
-    [80, '[Enter] Allow', '|| (Enter) Allow  ·  run run-0001'],
-    [100, '[Enter] Allow', '|| (Enter) Allow  ·  run run-0001'],
-    [80, '[Ctrl+Y]', '|| ((chord))  ·  run run-0001'],
-    [100, '[Ctrl+Y]', '|| ((chord))  ·  run run-0001'],
-    [80, '▼ 9 more', '|| 9 more  ·  run run-0001'],
-    [100, '▼ 9 more', '|| 9 more  ·  run run-0001'],
+    [80, '[Enter] Allow', '|| (Enter) Allow  |  run run-0001'],
+    [100, '[Enter] Allow', '|| (Enter) Allow  |  run run-0001'],
+    [80, '[Ctrl+Y]', '|| ((chord))  |  run run-0001'],
+    [100, '[Ctrl+Y]', '|| ((chord))  |  run run-0001'],
+    [80, '▼ 9 more', '|| 9 more  |  run run-0001'],
+    [100, '▼ 9 more', '|| 9 more  |  run run-0001'],
   ] as const)(
     'at %i columns a slug `%s` reads as no key beside the card’s real ones (unit 8 fix wave 3, S3-2: the key lookalikes are folded)',
     async (cols, slug, title) => {
@@ -456,7 +456,7 @@ describe('opening the card', () => {
     m.harness.stdin.write(ENTER);
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card', 'the card');
     await eventually(() => m.frame().includes('Waiting for you'), 'the card`s frame');
-    expect(m.frame()).toContain('|| release-notes  ·  run run-0001');
+    expect(m.frame()).toContain('|| release-notes  |  run run-0001');
     expect(m.frame()).not.toContain('first-flow');
   });
 
@@ -465,10 +465,10 @@ describe('opening the card', () => {
     await openCard(m);
     const frame = m.frame();
     // This row names no workflow: the title says the state's word.
-    expect(frame).toContain('|| waiting for you  ·  run run-0001');
+    expect(frame).toContain('|| waiting for you  |  run run-0001');
     expect(frame).toContain('│ Ship the release?');
-    expect(frame).toContain('node review-step · approval gate');
-    expect(frame).toContain('[Ctrl+Y] Approve · [Ctrl+N] Reject · Esc leaves it pending');
+    expect(frame).toContain('node review-step | approval gate');
+    expect(frame).toContain('[Ctrl+Y] Approve | [Ctrl+N] Reject | Esc leaves it pending');
     expect(frame).not.toContain('Attention required');
     expect(m.controller.getSnapshot().screen).toMatchObject({ kind: 'gate-card', back: 'landing' });
   });
@@ -536,7 +536,7 @@ describe('opening the card', () => {
     await settleFrames();
     expect(m.controller.openScreen('run-view', { runId: RUN })).toBe(true);
     await eventually(() => m.frame().includes('Enter open the gate'));
-    expect(m.frame()).toContain('Enter open the gate · Esc / [Ctrl+C] close');
+    expect(m.frame()).toContain('Enter open the gate | Esc / [Ctrl+C] close');
     m.harness.stdin.write(ENTER);
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card');
     await eventually(() => m.frame().includes('Waiting for you'));
@@ -559,7 +559,7 @@ describe('opening the card', () => {
       'the reason in the run view',
     );
     expect(m.frame()).toContain('note: Not parked in this directory any more: run run-0001.');
-    expect(m.frame()).toContain('Enter try the gate again · Esc / [Ctrl+C] close');
+    expect(m.frame()).toContain('Enter try the gate again | Esc / [Ctrl+C] close');
     expect(m.controller.getSnapshot().screen, 'the view stays; no card opened').toMatchObject({
       kind: 'run-view',
       runId: RUN,
@@ -643,7 +643,7 @@ describe('Ctrl+Y answers the gate once', () => {
     });
     await openCard(m);
     expect(m.frame()).toContain('no priced allowance');
-    expect(m.frame()).toContain('[Ctrl+N] Abort · Esc leaves it pending');
+    expect(m.frame()).toContain('[Ctrl+N] Abort | Esc leaves it pending');
     expect(m.frame()).not.toContain('Ctrl+Y');
     for (let press = 0; press < 20; press += 1) {
       m.harness.stdin.write(CTRL_Y);
@@ -703,7 +703,7 @@ describe('a card that has not been painted refuses an answer', () => {
     m.controller.handleKey('', { downArrow: true });
     m.controller.handleKey('', { return: true });
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card');
-    await eventually(() => m.frame().includes('Terminal too small (60×20)'));
+    await eventually(() => m.frame().includes('Enlarge to 80x24'));
     for (let press = 0; press < 10; press += 1) {
       m.harness.stdin.write(CTRL_Y);
       await flush();
@@ -761,7 +761,7 @@ describe('Esc and Ctrl+C close the card and decide nothing', () => {
     expect(m.resume, 'Esc decides nothing').not.toHaveBeenCalled();
     expect(m.controller.getSnapshot().screen).toBeUndefined();
     await eventually(() => m.frame().includes('Attention required'));
-    expect(m.frame()).toContain('|| approval · run-0001');
+    expect(m.frame()).toContain('|| approval | run-0001');
     expect(m.controller.getSnapshot().parkedRuns).toEqual([ROW]);
   });
 
@@ -897,7 +897,7 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
     expect(m.frame(), 'the tail is not on screen').not.toContain('step 30');
     expect(m.frame()).toContain('The message continues. To read all of it, run:');
     expect(m.frame()).toContain('relavium gate list run-0001');
-    expect(m.frame()).toContain('[Ctrl+Y] Approve · [Ctrl+N] Reject · Esc leaves it pending');
+    expect(m.frame()).toContain('[Ctrl+Y] Approve | [Ctrl+N] Reject | Esc leaves it pending');
     await answerOnceThePaintLanded(m);
     expect(m.resume).toHaveBeenCalledOnce();
   });
@@ -965,7 +965,7 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
       'the focused input row, which says what Enter does',
     );
     // the row names its kind; the hint says what `Enter` does on it (MVP-11 unit 7)
-    expect(m.frame()).toContain('> || input · run-0001');
+    expect(m.frame()).toContain('> || input | run-0001');
     expect(m.frame()).toContain('Enter open input gate');
     m.harness.stdin.write(ENTER);
     await eventually(() => m.controller.getSnapshot().screen?.kind === 'gate-card', 'the card');
@@ -974,7 +974,7 @@ describe('the message and the input gate, at 80×24 through the mounted app', ()
     expect(frame).toContain('Text is saved with this run. Do not enter secrets.');
     expect(frame).toContain('Gate destination');
     expect(frame).toContain('Rejecting does not stop the run: the workflow routes on a rejection.');
-    expect(frame).toContain('[Ctrl+N] Reject · Esc leave');
+    expect(frame).toContain('[Ctrl+N] Reject | Esc leave');
     expect(frame).not.toContain('[Ctrl+Y] Approve');
     await settleFrames();
     m.harness.stdin.write(ENTER);
@@ -1000,8 +1000,8 @@ describe('what an Attention row says of the run it names', () => {
   // MVP-11 unit 7 (the maintainer's simplified rows): `workflow · kind · deadline · short id`, no key on the row (the hint names the focused
   // row's `Enter`), the same words at 80 and 100 columns: the row fits both whole.
   it.each([
-    [80, '|| deploy · approval · expires in 5m · 0b8f3a52', '> || deploy · approval · expires in 5m · 0b8f3a52'],
-    [100, '|| deploy · approval · expires in 5m · 0b8f3a52', '> || deploy · approval · expires in 5m · 0b8f3a52'],
+    [80, '|| deploy | approval | expires in 5m | 0b8f3a52', '> || deploy | approval | expires in 5m | 0b8f3a52'],
+    [100, '|| deploy | approval | expires in 5m | 0b8f3a52', '> || deploy | approval | expires in 5m | 0b8f3a52'],
   ] as const)(
     'at %i columns it keeps the workflow, the kind, the deadline and the short id',
     async (cols, unfocused, focusedRow) => {
@@ -1052,7 +1052,7 @@ describe('what an Attention row says of the run it names', () => {
       ],
     });
     await toWorkPagePrompt(m);
-    expect(m.frame()).toContain('|| deploy · approval · expired · run-0001');
+    expect(m.frame()).toContain('|| deploy | approval | expired | run-0001');
   });
 });
 
@@ -1136,7 +1136,7 @@ describe('reading a fresh input gate frame', () => {
     screen.card.lock.sync();
     await eventually(() => m.cardPainted(true));
     m.resize(60, 20);
-    await eventually(() => m.frame().includes('Terminal too small'));
+    await eventually(() => m.frame().includes('Enlarge to 80x24'));
     m.harness.stdin.write(press);
     await settleFrames();
     m.resize(80, 24);

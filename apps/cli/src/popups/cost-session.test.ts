@@ -8,6 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../process/errors.js';
+import { pauseForBudget } from './budget-pause.js';
 import { COST_STEP } from './cost-popup.js';
 import { CTRL, ENTER, ESC } from './doctor.test-support.js';
 import { popupLegend } from './popup-reducer.js';
@@ -86,6 +87,48 @@ async function arm(r: ReportRig, after = 0): Promise<number> {
   return at;
 }
 
+describe('the unsent turn budget report', () => {
+  it('is a check without a turn or a release, with a route back to settings', () => {
+    const r = reportRig();
+    const fake = fakeCost({ held: 450 });
+    const checkBudget = vi
+      .fn<NonNullable<CostPort['checkBudget']>>()
+      .mockReturnValueOnce({
+        kind: 'reached',
+        used: 10240,
+        cap: 10000,
+        message: '10,240 of 10,000 tokens used · Next message paused',
+      })
+      .mockImplementationOnce(() => {
+        throw new Error(SECRET);
+      })
+      .mockReturnValue({ kind: 'available', used: 10240, cap: 11000 });
+    const cost = { ...fake.port, checkBudget };
+    const review = vi.fn();
+    const restore = vi.fn();
+    expect(pauseForBudget(cost, (line) => r.open({ cost }, line), review, restore)).toBe(true);
+    expect(restore).toHaveBeenCalledOnce();
+    r.show();
+    r.clock.advance(600);
+    expect(r.words()).toContain('10,240 of 10,000');
+    r.press('c');
+    expect(r.words()).toContain('Cannot verify');
+    expect(r.words()).not.toContain(SECRET);
+    r.show();
+    r.clock.advance(600);
+    r.press('c');
+    expect(r.words()).toContain('10,240 of 11,000');
+    expect(r.words()).toContain('not been sent');
+    r.show();
+    r.clock.advance(600);
+    r.press('b');
+    expect(review).toHaveBeenCalledOnce();
+    expect(r.host.getSnapshot().open).toBe(false);
+    expect(fake.release).not.toHaveBeenCalled();
+    expect(checkBudget).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('the report (ADR-0148 §10)', () => {
   it.each(['key', 'command', 'release'])(
     'opens a read-only review of the original route and receipt (%s)',
@@ -156,7 +199,7 @@ describe('the report (ADR-0148 §10)', () => {
   it('shows the total, the held estimate and the model, in the words of the notice', async () => {
     const { r } = await opened(450);
     const words = r.words();
-    expect(words).toContain('Session cost: $0.0001');
+    expect(words).toContain('Est. $0.0001');
     expect(words).toContain('claude-opus-4-8');
     expect(words).toContain('~$0.0000045 estimated, possibly billed');
   });
@@ -478,7 +521,7 @@ describe('the release is a confirmed step (ADR-0148 §3, §6)', () => {
     back.clock.advance(600);
     back.press('', ESC);
     expect(back.step()).toBe(COST_STEP.cost);
-    expect(back.words()).toContain('Session cost:');
+    expect(back.words()).toContain('Est. $');
     expect(again.release).not.toHaveBeenCalled();
   });
 
@@ -512,7 +555,7 @@ describe('the answer (what the release does, and what it will not do)', () => {
     // The refreshed total lands under the line, and there is nothing held now.
     expect(fake.calls).toEqual(['read', 'read', 'read', 'release', 'read']);
     expect(r.words()).toContain('Released ~$0.0000045 back to the cap.');
-    expect(r.words()).toContain('Session cost: $0.0001');
+    expect(r.words()).toContain('Est. $0.0001');
     // No timer closes it: it stays until it is closed.
     r.clock.advance(60_000);
     expect(r.host.getSnapshot().open).toBe(true);
@@ -841,7 +884,12 @@ describe('the report is scrubbed (ADR-0145 §5)', () => {
     expect(words).not.toContain('\u001b');
     expect(words).not.toContain('Ctrl+Y');
     expect(words).not.toContain(SECRET);
-    expect(words).not.toContain(' · ');
+    // Host-authored separators belong in the usage summary. The identifier cannot supply one.
+    const start = words.indexOf('evil');
+    const end = words.indexOf('xxxxx', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    expect(words.slice(start, end)).not.toContain('·');
     expect(words).not.toContain('✓');
     expect(words).not.toContain('›');
   });

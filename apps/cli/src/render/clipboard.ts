@@ -89,6 +89,22 @@ export type ClipboardOutcome =
   /** Past the terminal's escape-length floor. Refused rather than truncated. */
   | { readonly kind: 'too-large'; readonly base64Length: number; readonly limit: number };
 
+// A local write has no remote acknowledgement, even when the terminal is local.
+export const CLIPBOARD_SENT = 'Sent to terminal · paste to check';
+
+export function maskedCopyNotice(outcome: ClipboardOutcome): string {
+  switch (outcome.kind) {
+    case 'written':
+      return `Masked page · ${CLIPBOARD_SENT}`;
+    case 'too-large':
+      return 'Masked page too large to copy.';
+    case 'failed':
+      return 'Clipboard request failed locally.';
+    case 'empty':
+      return 'Nothing to copy on this page.';
+  }
+}
+
 export interface ClipboardDeps {
   /** Deliver a raw control sequence to the TTY (the alt-buffer sink). Native ports retain their own
    * infrastructure failure observation; awaiting here does not replace that ownership. */

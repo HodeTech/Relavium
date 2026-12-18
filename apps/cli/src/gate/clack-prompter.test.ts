@@ -46,7 +46,7 @@ describe('createClackGatePrompter', () => {
     expect(note.mock.calls[0]?.[1]).toBe('‖ Approval gate · review');
     const plainNote = vi.fn<(message: string, title: string) => void>();
     await createClackGatePrompter(deps({ note: plainNote, plainGlyphs: true })).prompt(gate());
-    expect(plainNote.mock.calls[0]?.[1]).toBe('|| Approval gate · review');
+    expect(plainNote.mock.calls[0]?.[1]).toBe('|| Approval gate | review');
   });
 
   it('sanitizes the card body and title while retaining readable multiline gate text (G44)', async () => {

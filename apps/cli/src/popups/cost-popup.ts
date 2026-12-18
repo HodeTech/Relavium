@@ -5,7 +5,7 @@
  * the keys and releases is `cost-session.ts`; neither is loaded until the person first opens a report (`report-port.ts`).
  *
  * **The report is `costNotice`'s facts and `costNotice`'s words** (`costParts`, `chat/repl-info.ts`): the total with its coverage qualifier, the
- * notes (the durability warning), the models seen only by usage and one row per model with its share, calls, tokens, the unpriced note, the
+ * notes (the durability warning), the models seen only by usage and one row per model with calls, tokens, the unpriced note, the
  * legacy line and the held estimate. A model id is a provider's text and a shared database's, so it is the one thing the popup does not take from
  * the notice's own sanitiser: every model passes the FULL scrub of the run cards ({@link scrubPopupText}).
  *
@@ -23,7 +23,13 @@ import type { PopupContent, PopupOrigin } from './frame-model.js';
 import { COPY_CONTROL } from './popup-copy.js';
 import type { ChordRefusal } from './popup-host.js';
 import type { PopupControl, PopupSpec } from './popup-reducer.js';
-import { POPUP_TEXT_COLUMNS, scrubPopupText, wrapHanging, wrapPopupText } from './popup-text.js';
+import {
+  POPUP_TEXT_COLUMNS,
+  scrubPopupText,
+  wrapHanging,
+  wrapPopupText,
+  wrapUsage,
+} from './popup-text.js';
 import type { CostReading, CostRelease } from './report-port.js';
 
 /** The popup's steps: the report, the release's confirmation line (reached from the report, or opened on by `/cost --release`) and its result. */
@@ -130,9 +136,9 @@ export function costReportLines(
 ): readonly string[] {
   const parts = partsOf(reading);
   return [
-    ...wrapPopupText(parts.total, columns),
+    ...wrapUsage(parts.total, columns),
     ...[...parts.notes, ...parts.rows].flatMap((line) =>
-      wrapHanging(costLineText(line, scrubPopupText), columns),
+      wrapUsage(costLineText(line, scrubPopupText), columns, 4),
     ),
     ...parts.context.flatMap((line) => wrapHanging(line, columns)),
   ];
@@ -210,7 +216,7 @@ export function releaseDoneContent(
         : 'Nothing was held against the cap, so nothing was released.',
     ),
   ];
-  if (after !== undefined) lines.push('', ...wrapPopupText(partsOf(after).total));
+  if (after !== undefined) lines.push('', ...wrapUsage(partsOf(after).total));
   return { kind: 'report', lines };
 }
 
@@ -230,7 +236,7 @@ export const COST_LOADING_CONTENT: PopupContent = { kind: 'loading', what: COST_
 export function costSpec(origin: PopupOrigin, onRelease: boolean, receipts = false): PopupSpec {
   return {
     id: 'cost',
-    title: '/cost',
+    title: 'Usage & cost',
     origin,
     rail: 'path',
     initialStep: receipts ? COST_STEP.receipts : onRelease ? COST_STEP.release : COST_STEP.cost,

@@ -2,12 +2,13 @@ import type { ToolPreview } from '@relavium/core';
 
 import type { CommandCardFacts } from '../../chat/command-facts.js';
 import type { DisplayPathRoots } from '../notation.js';
-import { glyph } from './glyphs.js';
+import { glyph, plainFormInForce } from './glyphs.js';
 import { frameRows } from './home-layout.js';
 import {
   exitKey,
   keyToken,
   legendItems,
+  legendSeparator,
   waitMark,
   type LegendItem,
   type LegendRender,
@@ -33,6 +34,8 @@ import { displayWidth, measuredClusters } from './viewport.js';
  * the safety machinery: what must be inspected, what disables an answer and what a frame must contain are still
  * decided by the review state machine and projection. This module only decides how the card SAYS it.
  */
+
+const separator = () => legendSeparator(plainFormInForce());
 
 /** The transcript rows that stay on screen above the card, whatever the terminal size. */
 export const CARD_MIN_TRANSCRIPT_ROWS = 8;
@@ -140,7 +143,7 @@ export function cardVerb(
 export function cardStats(document: ReviewDocument | undefined): string {
   const diff = document?.preview.diff;
   if (document === undefined || diff === undefined) return '';
-  return `+${diff.stats.addedLines} -${diff.stats.removedLines} · ${document.changedBytes} bytes`;
+  return `+${diff.stats.addedLines} -${diff.stats.removedLines}${separator()}${document.changedBytes} bytes`;
 }
 
 /** How a side's line-ending convention reads in a warning. */
@@ -262,14 +265,16 @@ export function commandFactRows(
         bound,
       );
     // One row when the directory still has room to say where it is, else two: a row saved is a row of the command.
-    const separator = ' \u00b7 ';
-    const room = columns - displayWidth(standing) - separator.length - label.length;
-    if (room >= 24) rows.push(`${standing}${separator}${label}${directory(room)}`);
+    const joiner = separator();
+    const room = columns - displayWidth(standing) - joiner.length - label.length;
+    if (room >= 24) rows.push(`${standing}${joiner}${label}${directory(room)}`);
     else rows.push(standing, `${label}${directory(Math.max(8, columns - label.length))}`);
   }
   // One row each: the key that is not offered is already missing from the legend, so these say why in few words.
   if (!compact && facts.commandClass === 'C1')
-    rows.push('Kind: verify · tests, lint, type checks, builds · runs project code');
+    rows.push(
+      ['Kind: verify', 'tests, lint, type checks, builds', 'runs project code'].join(separator()),
+    );
   // A hard stop's card says why in its `Asked because` row and shows its one answer in its keys: it adds no warning row (ADR-0174 §2).
   if (facts.commandClass === 'C3' && facts.stop === undefined)
     rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
@@ -336,7 +341,7 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
     const diff = document.preview.diff;
     const endings = diff && endingsWarning(diff);
     if (endings) facts.push(endings);
-    return wrapWords(facts.join(' · '), input.columns);
+    return wrapWords(facts.join(separator()), input.columns);
   }
   warnings.push(...folders);
   const factRows = warnings.length;
@@ -345,7 +350,7 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
   //. The fact itself stays — it is what the person was shown.
   if (input.shortenedTarget && folders.length && !input.inspected) {
     warnings.push(
-      `${glyph('warning')} Target shortened · ${input.targetHiddenBytes} bytes omitted. ${keyToken('v')} inspect before Allow.`,
+      `${glyph('warning')} Target shortened${separator()}${input.targetHiddenBytes} bytes omitted. ${keyToken('v')} inspect before Allow.`,
     );
   } else if (input.shortenedTarget) {
     warnings.push(
@@ -414,7 +419,9 @@ export const CARD_ENTER_NOTE = `Nothing allowed. Press ${keyToken('Ctrl+G')} aga
 export function cardScopePhrase(toolId: string): string {
   if (toolId === 'write_file') return 'file writes';
   if (toolId === 'edit_file') return 'file edits';
-  const shown = [...toolId].length > 16 ? `${[...toolId].slice(0, 15).join('')}…` : toolId;
+  const cut = plainFormInForce() ? '...' : '…';
+  const shown =
+    [...toolId].length > 16 ? `${[...toolId].slice(0, 16 - cut.length).join('')}${cut}` : toolId;
   return `${shown} calls`;
 }
 
@@ -485,7 +492,11 @@ function grantItems(input: CardKeyInput): readonly LegendItem[] {
   const items = allowItems(input).map((item) => ({ ...item, ...waitMark(locked) }));
   if (!locked || input.columns === undefined) return items;
   const kept = [...items];
-  while (kept.length > 1 && displayWidth(legendItems(kept).text) > input.columns) kept.pop();
+  while (
+    kept.length > 1 &&
+    displayWidth(legendItems(kept, plainFormInForce()).text) > input.columns
+  )
+    kept.pop();
   return kept;
 }
 
@@ -513,7 +524,7 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
   if (input.confirmAlways === true && input.kind === 'verify')
     return [
       sentenceRow(`Press ${enter} to allow verify commands for this session`),
-      exitRow(CONFIRM_ITEMS, stop),
+      exitRow(CONFIRM_ITEMS, stop, plainFormInForce()),
     ];
   if (input.confirmAlways === true)
     return [
@@ -522,11 +533,11 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
           ? `Press ${enter} to allow this exact command for this session`
           : `Press ${enter} to allow all ${input.scope} this session`,
       ),
-      exitRow(CONFIRM_ITEMS, stop),
+      exitRow(CONFIRM_ITEMS, stop, plainFormInForce()),
     ];
   const command = input.command === true;
   const grants = input.inspected
-    ? legendItems(grantItems(input))
+    ? legendItems(grantItems(input), plainFormInForce())
     : lockedAllowRow(command, input.network === true);
   return [
     grants,
@@ -537,6 +548,7 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
         { keys: 'v', verb: command || input.network === true ? 'view' : 'diff' },
       ],
       stop,
+      plainFormInForce(),
     ),
   ];
 }

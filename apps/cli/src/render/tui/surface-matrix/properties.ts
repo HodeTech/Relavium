@@ -1,7 +1,7 @@
 import type { DOMElement } from 'ink';
 import stringWidth from 'string-width';
 
-import { cellsAreSound, type ScreenCell } from './terminal.js';
+import { cellsAreSound, paintedRanges, type ScreenCell } from './terminal.js';
 import type { Variant } from './variants.js';
 
 /**
@@ -13,6 +13,7 @@ import type { Variant } from './variants.js';
  */
 
 export type PropertyId =
+  | 'cell-style'
   | 'height'
   | 'width'
   | 'exit-key'
@@ -599,4 +600,41 @@ export function checkProperties(
       ? []
       : checkLegendRow(observation, expectations.legendRow, expectations.popupBox)),
   ];
+}
+
+/** Independently specified words for a single, unambiguous occurrence in a fixture. */
+export interface PaintExpectation {
+  readonly text: string;
+  readonly foreground?: '31' | '32' | '33' | undefined;
+  /** Bold key followed by its plain verb. The verb must fit on the same row. */
+  readonly verb?: string | undefined;
+  /** Focused Attention keeps its yellow tint instead of inverse in colour. */
+  readonly selection?: 'attention' | 'ordinary' | undefined;
+}
+
+export function checkPaint(
+  rows: readonly (readonly ScreenCell[])[],
+  color: boolean,
+  expected: PaintExpectation,
+): Violation[] {
+  const { text, foreground, verb, selection } = expected;
+  const phrase = verb === undefined ? text : text + ' ' + verb;
+  const ranges = paintedRanges(rows, phrase);
+  const failure = (reason: string): Violation[] => [
+    { property: 'cell-style', message: phrase + ' ' + reason },
+  ];
+  const [cells] = ranges;
+  if (ranges.length !== 1 || cells === undefined)
+    return failure('must appear once on a single row');
+  const inverse = selection === 'ordinary' || (selection === 'attention' && !color);
+  for (const [index, cell] of cells.entries()) {
+    const { style } = cell;
+    const onKey = verb !== undefined && index < text.length;
+    if (style.dim || style.bold !== (onKey || selection !== undefined) || style.inverse !== inverse)
+      return failure('has incorrect emphasis at offset ' + String(index));
+    if (selection === 'ordinary' && color) continue;
+    const fg = color && (onKey || verb === undefined) ? foreground : undefined;
+    if (style.fg !== fg) return failure('has incorrect foreground at offset ' + String(index));
+  }
+  return [];
 }

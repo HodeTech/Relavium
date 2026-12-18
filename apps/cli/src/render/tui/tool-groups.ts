@@ -1,72 +1,14 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 
 import type { ChatStoreController } from './chat-store.js';
 import { chatGrid } from './chat-grid.js';
 import type { MouseEvent } from './mouse.js';
 import type { ViewportGeometry } from './scroll.js';
-import type { TranscriptEntry, ToolCallView } from './session-view-model.js';
+import type { TranscriptEntry } from './session-view-model.js';
 import type { DisplayLine, TranscriptAction } from './viewport.js';
 
-export const NO_EXPANDED_GROUPS: ReadonlySet<string> = new Set();
-
-type ToolEntry = Extract<TranscriptEntry, { role: 'tools' }>;
-const projectionCache = new WeakMap<
-  readonly TranscriptEntry[],
-  { expanded: ReadonlySet<string>; entries: readonly TranscriptEntry[] }
->();
-
-/** Presentation only: never replace the store's transcript or lose the original notice identities. */
-export function groupToolCalls(
-  transcript: readonly TranscriptEntry[],
-  expanded: ReadonlySet<string>,
-): readonly TranscriptEntry[] {
-  const cached = projectionCache.get(transcript);
-  if (cached?.expanded === expanded) return cached.entries;
-  const entries: TranscriptEntry[] = [];
-  for (let index = 0; index < transcript.length; ) {
-    const entry = transcript[index];
-    if (entry === undefined) break;
-    if (entry.role !== 'tools') {
-      entries.push(entry);
-      index += 1;
-      continue;
-    }
-    const start = index;
-    const calls: ToolCallView[] = [];
-    let omitted = 0;
-    while (index < transcript.length) {
-      const next = transcript[index];
-      if (next?.role !== 'tools') break;
-      for (const call of next.calls) calls.push(call);
-      omitted += next.omitted ?? 0;
-      index += 1;
-    }
-    if (calls.length + omitted < 2) {
-      for (let i = start; i < index; i += 1) {
-        const original = transcript[i];
-        if (original !== undefined) entries.push(original);
-      }
-      continue;
-    }
-    // Position disambiguates restored histories with repeated provider call IDs.
-    const id = `tools:${start}:${calls[0]?.id ?? 'omitted'}`;
-    const group: ToolEntry = {
-      role: 'tools',
-      text: '',
-      calls,
-      omitted,
-      group: { id, expanded: expanded.has(id) },
-    };
-    entries.push(group);
-  }
-  const projected =
-    entries.length === transcript.length &&
-    entries.every((entry, index) => entry === transcript[index])
-      ? transcript
-      : entries;
-  projectionCache.set(transcript, { expanded, entries: projected });
-  return projected;
-}
+import { NO_EXPANDED_GROUPS } from './tool-fold.js';
+export { NO_EXPANDED_GROUPS, groupToolCalls } from './tool-fold.js';
 
 export interface ToolInteractionFrame {
   readonly source: readonly TranscriptEntry[];
@@ -107,6 +49,12 @@ export function sameSelectionAnchor(
   if (before === after) return true;
   if (before === undefined || after === undefined) return false;
   if (before.text !== after.text || before.style !== after.style || before.margin !== after.margin)
+    return false;
+  if (
+    before.toolOrigin !== after.toolOrigin &&
+    (before.toolOrigin?.length !== after.toolOrigin?.length ||
+      before.toolOrigin?.some((call, index) => after.toolOrigin?.[index] !== call))
+  )
     return false;
   if (before.action === undefined) return after.action === undefined;
   if (after.action === undefined) return false;
@@ -149,11 +97,6 @@ export function useToolGroups(
    */
   liveFrame?: () => ToolInteractionFrame | undefined,
 ) {
-  const [state, setState] = useState<{
-    owner: ChatStoreController | undefined;
-    expanded: ReadonlySet<string>;
-  }>({ owner, expanded: NO_EXPANDED_GROUPS });
-  const current = useRef(state);
   const visible = useRef<ToolInteractionFrame | undefined>(undefined);
   const anchor = useRef<{ owner: ChatStoreController; frame: ToolInteractionFrame } | undefined>(
     undefined,
@@ -169,10 +112,8 @@ export function useToolGroups(
     | undefined
   >(undefined);
 
-  const expanded = state.owner === owner ? state.expanded : NO_EXPANDED_GROUPS;
-  const currentExpanded = () =>
-    current.current.owner === owner ? current.current.expanded : NO_EXPANDED_GROUPS;
-
+  const currentExpanded = () => owner?.getSnapshot().expandedGroups ?? NO_EXPANDED_GROUPS;
+  const expanded = currentExpanded();
   return {
     expanded,
     currentExpanded,
@@ -235,11 +176,7 @@ export function useToolGroups(
         owner.openDetails(action.id);
         return undefined;
       }
-      const next = new Set(currentExpanded());
-      if (next.has(action.id)) next.delete(action.id);
-      else next.add(action.id);
-      current.current = { owner, expanded: next };
-      setState(current.current);
+      owner.toggleToolGroup(action.id);
       // Keep the disclosure in place, rather than following the newly grown tail.
       return frame.firstRow;
     },

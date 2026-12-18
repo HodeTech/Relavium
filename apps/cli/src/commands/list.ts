@@ -1,3 +1,4 @@
+import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { globalArtifactsNotice } from '../authoring/global-artifacts.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
@@ -159,7 +160,7 @@ function listRuns(deps: ListCommandDeps, homeDir: string): void {
       const started = run.startedAt ?? run.createdAt;
       // The run id is read back from history.db: one line, controls stripped, never masked (it is copied).
       deps.io.writeOut(
-        `${sanitizeInline(run.id)}  ${sanitizeInline(run.status).padEnd(9)}  ${workflow}  ${started}\n`,
+        `${sanitizeInline(run.id)}  ${sanitizeInline(runWord(run.status)).padEnd(9)}  ${workflow}  ${started}\n`,
       );
     }
   } finally {

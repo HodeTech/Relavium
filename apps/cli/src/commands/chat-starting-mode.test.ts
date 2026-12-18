@@ -18,7 +18,7 @@ import { buildChatSession, buildResumedChatSession } from '../chat/session-host.
 import { assertStartingModeDispatch, type ChatModeSelection } from '../chat/starting-mode.js';
 import * as osKeychain from '../secrets/os-keychain.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
-import { scriptedResolver } from '../chat/test-support.js';
+import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import { captureIo } from '../test-support.js';
 import { chatCommand, chatResumeCommand, type ChatCommandDeps, type ChatDriver } from './chat.js';
 
@@ -356,6 +356,120 @@ describe('standalone starting mode construction', () => {
       expect(freshModes).toEqual([]);
     },
   );
+
+  it.each(['fresh', 'resume'])(
+    'captures the latest financial and worker limits after %s preflight without replacing the selected model',
+    async (operation) => {
+      const path = join(home, '.relavium', 'config.toml');
+      writeGlobal('ask');
+      appendFileSync(path, 'default_model="claude-opus-4-8"\n');
+      if (operation === 'resume') {
+        const seed = dependencies(async (ctx) => {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          return { kind: 'exit' };
+        });
+        await chatCommand({ agent: undefined }, seed.d);
+      }
+      const expected = {
+        chat_max_cost_microcents: 900_000_000,
+        delegation_child_max_cost_microcents: 100_000_000,
+        delegation_child_max_total_tokens: 15,
+      };
+      const run = dependencies(async (ctx) => {
+        ctx.startSession();
+        await ctx.onActivated?.(() => !ctx.shouldStop());
+        expect(ctx.settings?.effort?.model()).toBe('claude-opus-4-8');
+        // Remove the saved controls before starting a worker. The active driver keeps them.
+        writeGlobal('ask');
+        expect(ctx.settings?.operator?.activeBudgets).toEqual(expected);
+        const delegates = ctx.delegationHost?.delegates;
+        const launched = await delegates?.delegateTask({
+          name: 'Reader',
+          task: 'Summarize the folder',
+          tools: ['list_directory'],
+        });
+        expect(launched?.status).toBe('accepted');
+        if (launched?.status !== 'accepted') throw new Error('Worker launch failed');
+        const id = launched.worker.id;
+        expect(await delegates?.delegationStatus([id], 5000)).toMatchObject([
+          { worker: { status: 'completed', tokens: { input: 10, output: 5 } } },
+        ]);
+        const followUp = await delegates?.delegationControl({
+          action: 'send',
+          id,
+          message: 'again',
+        });
+        expect(followUp?.status === 'refused' && followUp.reason).toContain('15 of 15 tokens');
+        return { kind: 'exit' };
+      });
+      const buildSession = vi.fn(buildChatSession);
+      const buildResumedSession = vi.fn(buildResumedChatSession);
+      const options = {
+        ...run.d,
+        providers: scriptedResolver([textTurn('worker'), textTurn('synthesis')]),
+        buildSession,
+        buildResumedSession,
+        resolveKeys: () => {
+          writeGlobal('ask');
+          appendFileSync(
+            path,
+            'default_model="claude-opus-5-5"\n' +
+              Object.entries(expected)
+                .map(([key, value]) => `${key}=${value}\n`)
+                .join(''),
+          );
+          return {};
+        },
+      };
+      if (operation === 'fresh') await chatCommand({ agent: undefined }, options);
+      else await chatResumeCommand({ sessionId: 'starting-mode-0' }, options);
+      const root = operation === 'fresh' ? buildSession : buildResumedSession;
+      expect(root.mock.calls[0]?.[0].chat.maxCostMicrocents).toBe(
+        expected.chat_max_cost_microcents,
+      );
+      expect(buildSession.mock.calls.at(-1)?.[0].chat).toMatchObject({
+        maxCostMicrocents: expected.delegation_child_max_cost_microcents,
+        strictCostCap: true,
+        onExceed: 'fail',
+        delegationChildMaxTotalTokens: 15,
+      });
+    },
+  );
+
+  it('refreshes budgets on clear and model switch, including removing a prior limit', async () => {
+    const path = join(home, '.relavium', 'config.toml');
+    writeGlobal('ask');
+    appendFileSync(path, 'default_model="claude-opus-4-8"\ndelegation_child_max_total_tokens=15\n');
+    let mount = 0;
+    const { d } = dependencies(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      const active = ctx.settings?.operator?.activeBudgets;
+      expect(active).toBeDefined();
+      if (++mount === 1) {
+        expect(active?.delegation_child_max_total_tokens).toBe(15);
+        writeGlobal('ask');
+        appendFileSync(
+          path,
+          'default_model="claude-opus-5-5"\ndelegation_child_max_total_tokens=30\n',
+        );
+        return { kind: 'clear' };
+      }
+      if (mount === 2) {
+        expect(ctx.settings?.effort?.model()).toBe('claude-opus-4-8');
+        expect(active?.delegation_child_max_total_tokens).toBe(30);
+        writeGlobal('ask');
+        ctx.onReseat?.({ modelId: 'claude-opus-5-5', provider: 'anthropic' });
+        return { kind: ctx.stopReason() };
+      }
+      expect(ctx.settings?.effort?.model()).toBe('claude-opus-5-5');
+      expect(active?.delegation_child_max_total_tokens).toBeUndefined();
+      return { kind: 'exit' };
+    });
+    await chatCommand({ agent: undefined }, d);
+    expect(mount).toBe(3);
+  });
 
   it.each(['clear', 'reseat'])('uses current registrations on %s', async (operation) => {
     writeGlobal('ask');

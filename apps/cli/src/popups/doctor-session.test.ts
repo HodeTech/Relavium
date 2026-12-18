@@ -1297,10 +1297,10 @@ describe('what the person is told is short enough for the popup and in these wor
   it('says what happened to the copy, in these words, and nothing when nothing was selected', () => {
     // The doctor's sentences are the family every popup's copy speaks (`popup-copy.ts`), under the doctor's name.
     expect(popupCopyNotice('Doctor', { kind: 'written', characters: 1234 })).toBe(
-      'Doctor: sent 1234 characters to the clipboard.',
+      'Doctor: Sent to terminal · paste to check',
     );
     expect(popupCopyNotice('Doctor', { kind: 'failed' })).toBe(
-      'Doctor: the clipboard request failed.',
+      'Doctor: clipboard request failed locally.',
     );
     expect(
       popupCopyNotice('Doctor', { kind: 'too-large', base64Length: 80_000, limit: 74_994 }),
@@ -1323,7 +1323,7 @@ describe('what the person is told is short enough for the popup and in these wor
     );
   });
 
-  it('[c] says how many characters went to the terminal clipboard', async () => {
+  it('[c] says the terminal request still needs a paste check', async () => {
     const r = doctorRig();
     const seam = stubResolver({ keys: {}, providers: {} });
     const copied: string[] = [];
@@ -1341,7 +1341,7 @@ describe('what the person is told is short enough for the popup and in these wor
     await settleWork();
     expect(copied).toHaveLength(1);
     expect(r.notifications.getSnapshot().current?.text).toBe(
-      `Doctor: sent ${String(copied[0]?.length)} characters to the clipboard.`,
+      `Doctor: Sent to terminal · paste to check`,
     );
   });
 

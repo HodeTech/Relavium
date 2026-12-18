@@ -108,7 +108,7 @@ function mount(alternate: boolean, size: { cols: number; rows: number }) {
         .filter((frame) => frame.includes(needle))
         .at(-1) ?? ''
     ).split('\n');
-  return { store, output, open, rowsWith };
+  return { store, input, output, open, rowsWith };
 }
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -210,6 +210,21 @@ describe('what a pending sheet writes while it waits (ADR-0147 §2: the byte-cou
     expect(m.rowsWith('Esc stops the turn').join('\n')).toMatch(
       /^== Approval needed =+ waiting since \d\d:\d\d ==$/mu,
     );
+    const announcements = () =>
+      m.output.frames.filter((data) =>
+        /^ +Approval needed - waiting since \d\d:\d\d\n$/u.test(data),
+      );
+    expect(announcements()).toHaveLength(1);
+    m.output.columns = 100;
+    m.output.emit('resize');
+    await pause(120);
+    m.output.columns = 80;
+    m.output.emit('resize');
+    await pause(120);
+    expect(announcements()).toHaveLength(1);
+    expect(JSON.stringify(m.store.getSnapshot().state.transcript)).not.toContain(
+      'Approval needed - waiting',
+    );
     const written = await waitWithTicks(m, 2500);
     expect(
       { bytes: written.bytes, frames: written.frames },
@@ -261,6 +276,38 @@ describe('the agent’s question and the continue checkpoint wear the clock too 
       },
     ],
   };
+  it('announces one line per step, including a later request with the same data', async () => {
+    const m = mount(false, { cols: 80, rows: 24 });
+    await pause(40);
+    for (const event of TURN) m.store.apply(event);
+    const request = { questions: [...QUESTION.questions, ...QUESTION.questions] };
+    const counts = () =>
+      m.output.frames
+        .map((data) => data.trimStart())
+        .filter((data) => /^(Question [12] of 2|Review answers) - waiting since /u.test(data))
+        .map((data) => data.split(' - ')[0]);
+    const run = m.store.requestQuestion(request);
+    await vi.waitFor(() => expect(counts()).toEqual(['Question 1 of 2']));
+    for (const key of ['\x1b[C', '\x1b[C', '\x1b[D', '\x1b[D']) {
+      await pause(320);
+      m.input.push(key);
+    }
+    await pause(320);
+    expect(counts()).toEqual(['Question 1 of 2', 'Question 2 of 2', 'Review answers']);
+    m.input.push('\x13');
+    await run;
+    await pause(150);
+    void m.store.requestQuestion(request).catch(() => undefined);
+    await vi.waitFor(() =>
+      expect(counts()).toEqual([
+        'Question 1 of 2',
+        'Question 2 of 2',
+        'Review answers',
+        'Question 1 of 2',
+      ]),
+    );
+  });
+
   const CARDS = [
     [
       'the agent’s question',
@@ -284,6 +331,12 @@ describe('the agent’s question and the continue checkpoint wear the clock too 
         await pause(120);
         const clock = alternate ? 'waiting 0:\\d\\d' : 'waiting since \\d\\d:\\d\\d';
         const expected = new RegExp(rule.source.replace('CLOCK', clock), 'u');
+        const label = name.includes('question') ? 'Question from the agent' : 'Continue this turn?';
+        expect(
+          m.output.frames.filter((data) =>
+            data.trimStart().startsWith(label + ' - waiting since '),
+          ),
+        ).toHaveLength(alternate ? 0 : 1);
         const rows = m.rowsWith(needle);
         expect(
           rows.find((row) => row.startsWith('== ')),

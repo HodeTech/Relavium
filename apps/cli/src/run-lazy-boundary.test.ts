@@ -5,7 +5,7 @@ import { CliError } from './process/cli-error.js';
 import { createCliInvocation, type CliInvocation } from './process/invocation.js';
 import type { CliIo } from './process/io.js';
 import type { ExitCode } from './process/exit-codes.js';
-import { run } from './run.js';
+import { run, type OpenHome } from './run.js';
 
 const state = vi.hoisted(() => {
   const trace: string[] = [];
@@ -46,7 +46,7 @@ function fixture(interactive = false) {
       err += text;
       return Promise.resolve();
     },
-    env: {},
+    env: { TERM: 'xterm-direct' },
     stdoutIsTty: interactive,
     stdinIsTty: interactive,
     stdin: Readable.from([]),
@@ -129,9 +129,10 @@ describe('lazy run boundary with injected admission/runtime observers', () => {
 
   it('threads the same invocation into the injected interactive Home boundary after admission and seed', async () => {
     const f = fixture(true);
-    const open = vi.fn((deps: { invocation?: CliInvocation }): Promise<ExitCode> => {
+    const open = vi.fn<OpenHome>((deps): Promise<ExitCode> => {
       state.trace.push('home');
       expect(deps.invocation).toBe(f.invocation);
+      expect(deps.global.terminal).toEqual({ cursor: true, unicode: true, trueColor: true });
       return Promise.resolve(4);
     });
     expect(await run(argv(), f.io, open, f.invocation)).toBe(4);

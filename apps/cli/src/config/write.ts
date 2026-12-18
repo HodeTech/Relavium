@@ -84,7 +84,9 @@ import {
   globalConfigDir,
 } from './paths.js';
 import {
+  describeBudget,
   describeChatLimit,
+  isBudgetKey,
   describeCompactionPreference,
   McpRegistrationCollisionError,
   resolveChatLimit,
@@ -518,9 +520,11 @@ export interface PreparedOperatorSetting extends PreparedConfigWrite {
   /** The effective operator value before this edit, read from the prepared revision. */
   readonly previous: SettingValue | undefined;
   readonly previousConfigured: SettingValue | undefined;
+  readonly budget?: ReturnType<typeof describeBudget>;
 }
 
 interface PreferenceRemoval {
+  readonly warnOnly?: true;
   readonly row: OperatorSetting;
   readonly previous: SettingValue;
   readonly effective: SettingValue | undefined;
@@ -557,7 +561,9 @@ export function preparePreferenceRestore(
       const { project, workspace } = validateSettingContext(options, existing, candidate, []);
       const next = fields.map(({ row, previous }): PreferenceRemoval => {
         let policy;
-        if (row.kind === 'count' && row.chatLimit !== undefined)
+        if (isBudgetKey(row.name))
+          policy = describeBudget(row.name, project?.chat, workspace?.chat, candidate);
+        else if (row.kind === 'count' && row.chatLimit !== undefined)
           policy = describeChatLimit(row.chatLimit, project?.chat, workspace?.chat, candidate);
         else if (row.name === 'auto_compact' || row.name === 'compact_threshold')
           policy = describeCompactionPreference(
@@ -570,6 +576,7 @@ export function preparePreferenceRestore(
           row,
           previous,
           effective: policy?.value ?? row.default,
+          ...(policy && 'warnOnly' in policy && policy.warnOnly ? { warnOnly: true } : {}),
           source:
             policy?.source === 'Project' || policy?.source === 'Workspace'
               ? policy.source
@@ -580,7 +587,9 @@ export function preparePreferenceRestore(
       else if (
         removals.some(
           (row, index) =>
-            row.effective !== next[index]?.effective || row.source !== next[index]?.source,
+            row.effective !== next[index]?.effective ||
+            row.source !== next[index]?.source ||
+            row.warnOnly !== next[index]?.warnOnly,
         )
       )
         throw new CliError(
@@ -605,6 +614,7 @@ export function prepareOperatorSetting(
 
   let previous: SettingValue | undefined;
   let previousConfigured: SettingValue | undefined;
+  let budget: ReturnType<typeof describeBudget> | undefined;
   const prepared = prepareWrite(
     (existing) => {
       const configured = configuredSetting(existing, row);
@@ -619,15 +629,26 @@ export function prepareOperatorSetting(
     options.home ?? homedir(),
     options.configPath,
     options.observer,
-    (existing, candidate) =>
-      validateSettingContext(
+    (existing, candidate) => {
+      const { project, workspace } = validateSettingContext(
         options,
         existing,
         candidate,
         row.kind === 'count' && row.chatLimit !== undefined ? [row.chatLimit] : [],
-      ),
+      );
+      if (!isBudgetKey(row.name)) return;
+      const next = describeBudget(row.name, project?.chat, workspace?.chat, candidate);
+      if (
+        budget &&
+        (budget.value !== next.value ||
+          budget.source !== next.source ||
+          budget.warnOnly !== next.warnOnly)
+      )
+        throw new CliError('invalid_invocation', 'Repository budget changed. Review and retry.');
+      budget = next;
+    },
   );
-  return { ...prepared, previous, previousConfigured };
+  return { ...prepared, previous, previousConfigured, ...(budget ? { budget } : {}) };
 }
 
 /** Prepare one atomic save for the changed rows in the operator's turn-limit settings. */

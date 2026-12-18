@@ -355,13 +355,13 @@ describe('RootApp (Home) live-turn timer — 2.5.H frozen-clock regression (func
 
       store.apply(turnStarted('2026-07-09T10:00:00.000Z')); // turnStartedAtMs = T0
       store.tick();
-      await waitFor(() => frame().includes('Working… 0s'));
-      expect(frame()).toContain('Working… 0s');
+      await waitFor(() => frame().includes('Working... 0s'));
+      expect(frame()).toContain('Working... 0s');
 
       vi.setSystemTime(new Date('2026-07-09T10:00:03.000Z'));
       store.tick(); // running turn → ChatRegion re-renders → re-reads now()
-      await waitFor(() => frame().includes('Working… 3s'));
-      expect(frame()).toContain('Working… 3s');
+      await waitFor(() => frame().includes('Working... 3s'));
+      expect(frame()).toContain('Working... 3s');
     } finally {
       vi.useRealTimers();
     }
@@ -813,9 +813,9 @@ describe('RootApp — mouse selection in the in-Home chat', () => {
  * `useCopiedToast` through `ChatRegion` (a separate mount from `relavium chat`'s `ChatApp`), so `chat-app.test.tsx`'s
  * toast tests prove nothing here — a `copied` prop dropped between `RootApp` and `ChatRegion`, or a `flashCopied()`
  * left off the Home's `copySelection`, would ship green there and dark here. Colour is off by default (`mountHome`),
- * so the toast renders as the plain `[Sent to terminal clipboard]` pill — `.toContain('Sent to terminal clipboard')` matches either rendering.
+ * so the toast renders as the plain `[Sent to terminal · paste to check]` pill — `.toContain('Sent to terminal · paste to check')` matches either rendering.
  */
-describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', () => {
+describe('RootApp — the copy-on-select "Sent to terminal · paste to check" toast', () => {
   const seedThree = (): ChatStoreController => {
     const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
     store.notice('AAAA');
@@ -845,12 +845,15 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
       });
       const m = mountHome(seedThree(), { alternateScreen: true, clipboard: () => pending });
       await copyOnce(m);
-      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
       deliver(failed ? { kind: 'failed' } : { kind: 'written', characters: 3 });
-      const wanted = failed ? 'Clipboard request failed locally' : 'Sent to terminal clipboard';
+      const wanted = failed
+        ? 'Clipboard request failed locally'
+        : 'Sent to terminal · paste to check';
       await waitFor(() => (m.harness.lastFrame() ?? '').includes(wanted));
       expect(m.harness.lastFrame() ?? '').toContain(wanted);
-      if (failed) expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+      if (failed)
+        expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
     },
   );
 
@@ -877,7 +880,7 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
       deliver(failed ? { kind: 'failed' } : { kind: 'written', characters: 3 });
       await settleFrames();
       expect(note).not.toHaveBeenCalled();
-      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
       expect(
         next.store
           .getSnapshot()
@@ -898,7 +901,7 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
     await copyOnce(m);
     expect(copied).toEqual(['AAA']); // the write happened
     const rows = (m.harness.lastFrame() ?? '').split('\n');
-    const toastRow = rows.findIndex((r) => r.includes('Sent to terminal clipboard'));
+    const toastRow = rows.findIndex((r) => r.includes('Sent to terminal · paste to check'));
     const footerRow = rows.findIndex((r) => r.includes('turns'));
     expect(toastRow).toBeGreaterThanOrEqual(0);
     expect(toastRow).toBeLessThan(footerRow); // the toast sits just above the status footer
@@ -917,10 +920,10 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
         },
       });
       await copyOnce(m);
-      expect(m.harness.lastFrame() ?? '').toContain('Sent to terminal clipboard');
+      expect(m.harness.lastFrame() ?? '').toContain('Sent to terminal · paste to check');
       await vi.advanceTimersByTimeAsync(COPIED_TOAST_MS + 50);
       await settleFrames();
-      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+      expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
     } finally {
       vi.useRealTimers();
     }
@@ -929,7 +932,7 @@ describe('RootApp — the copy-on-select "Sent to terminal clipboard" toast', ()
   it('WITHOUT a clipboard port (copy-on-select off) there is no toast', async () => {
     const m = mountHome(seedThree(), { alternateScreen: true }); // no `clipboard` ⇒ copy is inert
     await copyOnce(m);
-    expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal clipboard');
+    expect(m.harness.lastFrame() ?? '').not.toContain('Sent to terminal · paste to check');
   });
 });
 
@@ -1172,6 +1175,8 @@ describe('RootApp — a /models reseat keeps the conversation on screen (F1)', (
     const carried = m.c.getSnapshot().session?.store.getSnapshot().state.transcript ?? [];
     expect(carried.at(-1)?.role).toBe('notice');
     expect(carried.at(-1)?.text).toContain('claude-sonnet-4-6 → claude-opus-4-8'); // the marker, in order
+    expect(carried.at(-1)?.text).toContain('Session approvals cleared');
+    expect(carried.at(-1)?.text).not.toContain('This view starts');
     expect(carried.at(-1)?.text).toContain('@-attached file contents included'); // ADR-0059's bound disclosure
   });
 });

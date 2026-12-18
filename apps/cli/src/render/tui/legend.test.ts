@@ -86,7 +86,7 @@ describe('legend', () => {
     expect(legend([], exitKey.step())).toBe('Esc back');
   });
 
-  it('draws free text between the keys as it is, dim, and an answer row with the one separator', () => {
+  it('draws free text between the keys at full contrast, and an answer row with the one separator', () => {
     const items: readonly LegendItem[] = [
       { text: 'Notice 1–17 of 60' },
       { keys: 'PgUp/PgDn', verb: 'read' },
@@ -128,26 +128,18 @@ describe('legend', () => {
     expect(spans[0]?.from).toBe(0);
     expect(spans.at(-1)?.to).toBe(text.length);
     for (let i = 1; i < spans.length; i += 1) expect(spans[i]?.from).toBe(spans[i - 1]?.to);
-    // each key is emphasised unless it names its own role (the deciding exit is a stop); words and separators are dim
-    expect(spans.filter((span) => span.role !== 'dim').map((span) => span.role)).toEqual([
-      'strong',
-      'danger',
-      'warn',
-    ]);
+    // each key is emphasised unless it names its own role (the deciding exit is a stop); only the separators are dim
     expect(
-      spans.filter((span) => span.role !== 'dim').map((span) => text.slice(span.from, span.to)),
+      spans.filter((span) => span.role !== 'dim' && span.role !== 'body').map((span) => span.role),
+    ).toEqual(['strong', 'danger', 'warn']);
+    expect(
+      spans
+        .filter((span) => span.role !== 'dim' && span.role !== 'body')
+        .map((span) => text.slice(span.from, span.to)),
     ).toEqual(['↑/↓', '[d]', 'Esc']);
     expect(
-      spans.filter((span) => span.role === 'dim').map((span) => text.slice(span.from, span.to)),
-    ).toEqual([
-      ' select',
-      LEGEND_SEPARATOR,
-      'reason',
-      LEGEND_SEPARATOR,
-      ' withdraw',
-      LEGEND_SEPARATOR,
-      ' stops the turn',
-    ]);
+      spans.filter((span) => span.role === 'body').map((span) => text.slice(span.from, span.to)),
+    ).toEqual([' select', 'reason', ' withdraw', ' stops the turn']);
   });
 
   it('indexes a bracketed key and a key list exactly', () => {
@@ -174,10 +166,9 @@ describe('legendItems: a render with no key that leaves', () => {
     expect(spans[0]?.from).toBe(0);
     expect(spans.at(-1)?.to).toBe(text.length);
     for (let i = 1; i < spans.length; i += 1) expect(spans[i]?.from).toBe(spans[i - 1]?.to);
-    expect(spans.filter((span) => span.role !== 'dim').map((span) => span.role)).toEqual([
-      'strong',
-      'danger',
-    ]);
+    expect(
+      spans.filter((span) => span.role !== 'dim' && span.role !== 'body').map((span) => span.role),
+    ).toEqual(['strong', 'danger']);
     expect(legendItems([])).toEqual({ text: '', spans: [] });
   });
 

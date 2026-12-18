@@ -130,7 +130,7 @@ describe('the approval card says (wait) while the lockout holds its grants', () 
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     await pause(60); // the frame is measured and acknowledged
     m.advance(1_000); // read for longer than the dwell
     m.input.push(CTRL_Y);
@@ -161,7 +161,7 @@ describe('the approval card says (wait) while the lockout holds its grants', () 
     expect(m.store.answerLock.read()).toBe(false);
     expect(flips, 'one change: one repaint').toBe(1);
     stop();
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     expect(m.frame()).not.toContain('(wait)');
     expect(m.store.getSnapshot().review, 'the lock is no field of the card: the same state').toBe(
       card,
@@ -176,7 +176,7 @@ describe('the approval card says (wait) while the lockout holds its grants', () 
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     expect(m.store.answerLock.read()).toBe(false);
     expect(m.frame()).not.toContain('(wait)');
   });
@@ -194,10 +194,10 @@ describe('the checkpoint card says (wait) on Continue while the lockout holds it
     await vi.waitFor(() => expect(m.answers).toHaveLength(1));
     void m.store.requestCheckpoint({ rounds: 12, interval: 8 }).catch(() => undefined);
     await vi.waitFor(() =>
-      expect(m.frame()).toContain('[Ctrl+Y] Continue (wait) · [Ctrl+N] Stop here'),
+      expect(m.frame()).toContain('[Ctrl+Y] Continue (wait) | [Ctrl+N] Stop here'),
     );
     m.advance(APPROVAL_LOCKOUT_MS);
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Continue · [Ctrl+N] Stop here'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Continue | [Ctrl+N] Stop here'));
   });
 
   it('the projection marks only Continue', () => {
@@ -250,7 +250,7 @@ describe('the host hands the fit rule the card’s own width', () => {
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     await pause(60);
     m.advance(1_000);
     m.input.push(CTRL_Y);
@@ -293,7 +293,7 @@ describe('the host hands the fit rule the card’s own width', () => {
         .split('\n')
         .find((row) => row.includes('Allow once (wait)')) ?? '';
     expect(grants.trimEnd()).toBe(
-      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Review access for this chat (wait)',
+      '[Ctrl+Y] Allow once (wait) | [Ctrl+G] Review access for this chat (wait)',
     );
     expect(m.frame()).not.toContain('Ctrl+O');
   });
@@ -304,7 +304,7 @@ describe('the inspection popup’s grants row says (wait) too', () => {
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     await pause(60);
     m.advance(1_000);
     m.input.push(CTRL_Y);
@@ -331,7 +331,7 @@ describe('the inspection popup hands the fit rule its own width (unit 8 fix wave
     const m = mount();
     await pause(40);
     m.open('a');
-    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once · [Ctrl+G]'));
+    await vi.waitFor(() => expect(m.frame()).toContain('[Ctrl+Y] Allow once | [Ctrl+G]'));
     await pause(60);
     m.advance(1_000);
     m.input.push(CTRL_Y);
@@ -379,9 +379,9 @@ describe('the inspection popup hands the fit rule its own width (unit 8 fix wave
     await vi.waitFor(() => expect(popup().join('\n')).toContain('Allow once (wait)'));
     const grants = popup().find((row) => row.includes('Allow once (wait)')) ?? '';
     expect(grants.trim()).toBe(
-      '[Ctrl+Y] Allow once (wait) · [Ctrl+G] Review access for this chat (wait)',
+      '[Ctrl+Y] Allow once (wait) | [Ctrl+G] Review access for this chat (wait)',
     );
     expect(popup().join('\n')).not.toContain('Ctrl+O');
-    expect(popup().join('\n')).not.toContain('…');
+    expect(popup().join('\n')).not.toMatch(/…|\.\.\./u);
   });
 });

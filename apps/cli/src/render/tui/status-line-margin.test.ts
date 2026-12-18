@@ -56,11 +56,12 @@ describe('the status line budget is the columns less the left margin the caller 
   });
 
   it('gives a caller who names no margin the Home’s: 6 columns below 100 and 8 from 100', () => {
-    // 90 columns: the Home's margin leaves 84, so the line (90 wide) loses its turns; named 0, it fits.
-    expect(statusLine(CHAT, 90).cut).toEqual(['turns']);
-    expect(statusLine(CHAT, 90, 0).cut).toEqual([]);
-    // 100 columns leave 92 with the margin of 8 and 94 with a margin of 6: a line of 93 columns tells the two apart.
-    const wide: ChatStatusInput = { ...CHAT, model: 'claude-sonnet-4-6-extra' };
+    // The whole row still fits below 100 columns only if drawn flush left.
+    expect(FULL_WIDTH).toBeLessThan(100);
+    expect(statusLine(CHAT, FULL_WIDTH).cut).toEqual(['turns']);
+    expect(statusLine(CHAT, FULL_WIDTH, 0).cut).toEqual([]);
+    // Distinguish the four-column explicit margin from the Home defaults.
+    const wide: ChatStatusInput = { ...CHAT, model: 'claude-sonnet-4-6-v1' };
     const wideWidth = displayWidth(statusLine(wide, 400, 0).text);
     expect(wideWidth).toBe(96);
     expect(statusLine(wide, 100).cut, 'a margin of 8 at 100 columns leaves 92').toEqual(['turns']);

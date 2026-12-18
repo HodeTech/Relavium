@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import type { ReactElement, ReactNode } from 'react';
 
 import { Emph } from './emphasis-view.js';
@@ -29,7 +30,7 @@ export function selectedTone(
   selected: boolean | undefined,
   color: boolean,
 ): { readonly color?: StatusColor } {
-  return selected === true ? colorProps(color, 'cyan') : {};
+  return selected === true ? colorProps(color, ROLE_COLOUR.accent) : {};
 }
 
 /** `children` drawn as the selected row of a list: bold and inverse. Not selected ⇒ the children as they are. */

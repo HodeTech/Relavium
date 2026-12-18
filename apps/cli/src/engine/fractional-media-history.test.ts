@@ -280,14 +280,9 @@ async function runMedia(finish: Finish) {
           ? 'run cancelled'
           : 'run failed';
     expect(projection.summaryText()).toContain(headline);
-    // This small known charge rounds to four-decimal USD; raw history/JSON preserve the integer.
-    expect(
-      projection
-        .summaryText()
-        .split('\n')[0]
-        ?.split(' · ')
-        .filter((part) => part.startsWith('cost ')),
-    ).toEqual(['cost $0.0000']);
+    // Tiny positive amounts must remain exact, even under a four-place display threshold.
+    expect(projection.summaryText().match(/Est\. \$[\d.]+/gu)).toEqual(['Est. $0.00002513']);
+    expect(projection.summaryText()).not.toContain('No model calls');
     const jsonEvents = parseNdjson(json.out());
     expect(jsonEvents).toEqual(events);
     expect(jsonEvents.filter((event) => event['type'] === 'cost:updated')).toMatchObject([

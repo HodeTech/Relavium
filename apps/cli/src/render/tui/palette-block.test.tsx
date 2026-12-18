@@ -75,7 +75,7 @@ describe('the palette above the prompt', () => {
       '> /models  Switch model.',
       '> /mo ',
       '-'.repeat(20),
-      '↑/↓ select · Enter run · Esc close',
+      'Up/Down select | Enter run | Esc close',
     ]);
   });
 
@@ -129,7 +129,7 @@ describe('PaletteView `bare`: the list alone, in the order of its layout', () =>
     const lines = draw('down', false);
     expect(lines[0]).toBe('');
     expect(lines).toContain('/');
-    expect(lines.at(-1)).toBe('↑/↓ select · Enter run · Esc close');
+    expect(lines.at(-1)).toBe('Up/Down select | Enter run | Esc close');
   });
 
   it('an `up` list is the same body either way: bare changes nothing for it', () => {

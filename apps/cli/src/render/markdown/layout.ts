@@ -27,7 +27,7 @@ function sameStyle(left: MarkdownSpan, right: MarkdownSpan): boolean {
  */
 function codeSpans(block: MarkdownBlock): MarkdownSpan[] {
   const segments = highlightCode(block.text, block.highlightInfo ?? block.info);
-  if (!segments) return [{ text: block.text, code: true }];
+  if (!segments) return [{ text: block.text, code: true, token: 'text' }];
   return segments.map((segment) => ({ text: segment.text, code: true, token: segment.token }));
 }
 
@@ -534,6 +534,22 @@ export type MarkMarkdownRow = (
   rest?: number,
 ) => void;
 
+// A trailing heading needs no spacer until a following block arrives.
+// The streaming cache may keep the two blocks in separate segments.
+export function headingGap(
+  block: MarkdownBlock,
+  next: MarkdownBlock | undefined,
+  columns: number,
+): boolean {
+  return (
+    block.kind === 'heading' &&
+    (block.heading ?? 1) === 1 &&
+    next !== undefined &&
+    displayWidth(block.prefix ?? '') < columns &&
+    !(next.kind === 'literal' && next.source.trim() === '')
+  );
+}
+
 /** Lay out parsed blocks into terminal rows, without emitting ANSI. */
 export function layoutMarkdown(
   blocks: readonly MarkdownBlock[],
@@ -609,7 +625,9 @@ export function layoutMarkdown(
         );
       continue;
     }
-    const prefix = block.kind === 'code' ? containerPrefix + '│ ' : containerPrefix;
+    const depth = block.kind === 'heading' ? (block.heading ?? 1) : 0;
+    const prefix =
+      containerPrefix + (block.kind === 'code' ? '│ ' : depth >= 3 ? '#'.repeat(depth) + ' ' : '');
     if (prefix && displayWidth(prefix) >= columns) {
       appendRows(
         result,
@@ -650,7 +668,8 @@ export function layoutMarkdown(
       : (block.spans?.map((span) => ({ ...baseStyle, ...span })) ??
         parseInline(block.text, baseStyle));
     const continuation =
-      block.continuation ?? (block.kind === 'list' ? ' '.repeat(displayWidth(prefix)) : prefix);
+      block.continuation ??
+      (block.kind === 'list' || depth >= 3 ? ' '.repeat(displayWidth(prefix)) : prefix);
     // A row the wrap starts begins at its text (the chat's hanging wrap, MVP-11 unit 9, review round 1, D-2): the space a paragraph, a list item, a
     // quotation or a heading broke at is dropped, never a source indent. A literal line keeps its spaces unless it is prose (the plain live tail)
     // or a table's source; a code block keeps its own (above).
@@ -666,6 +685,7 @@ export function layoutMarkdown(
         markLine,
       ),
     );
+    if (headingGap(block, blocks[blockIndex + 1], columns)) result.push(line([]));
   }
   return result;
 }

@@ -2,6 +2,7 @@ import { isSlashCommandLine } from '../../commands/slash-line.js';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { EditorState } from './chat-input.js';
 import type { ParkedRunKind } from './home-attention.js';
+import { plainFormInForce } from './glyphs.js';
 import { frameRows } from './home-layout.js';
 import { workListFloor } from './home-work-budget.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
@@ -10,7 +11,9 @@ import {
   exitKey,
   keyHint,
   legend,
-  LEGEND_SEPARATOR,
+  legendSeparator,
+  legendSpans,
+  type LegendRender,
   type LegendExit,
   type LegendItem,
   type LegendKey,
@@ -305,7 +308,7 @@ function fitInOrder(
     .filter((entry): entry is { index: number; priority: number } => entry.priority !== 'required')
     .sort((a, b) => a.priority - b.priority || b.index - a.index);
   for (const drop of order) {
-    if (width(legend(build(), exit)) <= columns) break;
+    if (width(legend(build(), exit, plainFormInForce())) <= columns) break;
     kept.delete(drop.index);
   }
   return build();
@@ -316,6 +319,7 @@ function fitInOrder(
  * stay with it), where that part is, and its tone: `danger` (red) for an item whose deadline has passed, else the warning colour.
  */
 export interface HintRow {
+  readonly spans?: LegendRender['spans'];
   readonly text: string;
   readonly warn?:
     | { readonly from: number; readonly to: number; readonly tone?: 'warn' | 'danger' | undefined }
@@ -332,18 +336,31 @@ function hintRow(
   warnItems: readonly LegendItem[],
   tone?: 'warn' | 'danger',
 ): HintRow {
-  const text = legend(items, exit);
+  const text = legend(items, exit, plainFormInForce());
+  const spans = legendSpans(items, exit, plainFormInForce());
   const at = items.findIndex((item) => warnItems.includes(item));
-  if (at < 0) return { text };
+  if (at < 0) return { text, spans };
   let last = at;
   const warned = (index: number): boolean => {
     const item = items[index];
     return item !== undefined && warnItems.includes(item);
   };
   while (warned(last + 1)) last += 1;
-  const from = at === 0 ? 0 : keyHint(items.slice(0, at)).length + LEGEND_SEPARATOR.length;
-  const to = from + keyHint(items.slice(at, last + 1)).length;
-  return { text, warn: tone === 'danger' ? { from, to, tone } : { from, to } };
+  const from =
+    at === 0
+      ? 0
+      : keyHint(items.slice(0, at), plainFormInForce()).length +
+        legendSeparator(plainFormInForce()).length;
+  const to = from + keyHint(items.slice(at, last + 1), plainFormInForce()).length;
+  return {
+    text,
+    spans: spans.map((span) =>
+      span.from >= from && span.to <= to && span.role !== 'dim'
+        ? { ...span, role: tone ?? 'warn' }
+        : span,
+    ),
+    warn: tone === 'danger' ? { from, to, tone } : { from, to },
+  };
 }
 
 /** `Ctrl+C` twice leaves the Home (ADR-0115): the key that leaves the landing, last in every state of its hint. */
@@ -364,13 +381,16 @@ const BACK_TO_START = exitKey.step('Esc', 'start page');
  * chooses (a directory opens, a file is added to the draft), `Esc` closes the picker and the `@` comes back into the draft. It takes the hint's
  * place for as long as the picker is open: no other key of the page answers then.
  */
-export const MENTION_HINT = legend(
-  [
-    { keys: '↑/↓', verb: 'select' },
-    { keys: 'Enter', verb: 'choose' },
-  ],
-  exitKey.close(),
-);
+export const mentionHint = (plain: boolean) =>
+  legend(
+    [
+      { keys: '↑/↓', verb: 'select' },
+      { keys: 'Enter', verb: 'choose' },
+    ],
+    exitKey.close(),
+    plain,
+  );
+export const MENTION_HINT = mentionHint(false);
 
 /** The fewest rows the picker's list keeps on either page: a marker, the highlighted row and the other marker. */
 export const MENTION_MIN_ROWS = 3;
@@ -399,7 +419,7 @@ const CONNECT_A_PROVIDER: LegendKey = { keys: 'Enter', verb: 'connect a provider
 /** `↑` from the docked prompt's first line goes back onto the list's last row. */
 const BACK_TO_LIST: LegendKey = { keys: '↑', verb: 'back to the list' };
 /** The work page's way back, as its first row draws it (dim). */
-export const WAY_BACK_LINE = keyHint([{ keys: '↑', verb: 'start page' }]);
+export const wayBackLine = (plain: boolean) => keyHint([{ keys: '↑', verb: 'start page' }], plain);
 /** What the docked prompt invites while it is empty: never part of the draft, never sent. */
 export const DOCKED_PLACEHOLDER = 'type a message, or / for commands';
 
@@ -498,7 +518,12 @@ function emptyLandingParts(
   const parts: HintPart[] = [];
   if (action !== undefined)
     parts.push({ item: action, priority: indicator === undefined ? 'required' : 1 });
-  parts.push({ item: SLASH_COMMANDS, priority: 'required' });
+  // Preserve a named urgent item beside the wider plain Down label.
+  const compact = plainFormInForce() && state.urgent !== undefined && state.columns < 80;
+  parts.push({
+    item: compact ? { keys: '/', verb: 'menu' } : SLASH_COMMANDS,
+    priority: 'required',
+  });
   if (indicator !== undefined) {
     parts.push({ item: indicator.head, priority: 'required' });
     for (const extra of indicator.extras) parts.push({ item: extra, priority: 'required' });
@@ -616,7 +641,7 @@ function urgentIndicators(
   const name = urgent.name;
   if (name !== undefined)
     for (let columns = width(name) - 1; columns >= URGENT_NAME_FLOOR; columns -= 1)
-      all.push(partsOf(clipLine(name, columns), kept));
+      all.push(partsOf(clipLine(name, columns, plainFormInForce() ? '...' : '…'), kept));
   return all;
 }
 
@@ -640,7 +665,7 @@ function urgentHint(
       : emptyLandingParts(state, indicator);
     const exit = landingInterrupt(state);
     const items = fitInOrder(parts, exit, state.columns, width);
-    if (width(legend(items, exit)) <= state.columns)
+    if (width(legend(items, exit, plainFormInForce())) <= state.columns)
       return hintRow(items, exit, [indicator.head, ...indicator.extras], indicator.tone);
   }
   return undefined;
@@ -667,7 +692,7 @@ function urgentHint(
  * With a draft and no key `your message is kept` gives way before the `↓ N need you` cue does, as `[Ctrl+J] newline` does ({@link draftItems}).
  */
 export function landingHint(state: LandingHintState, width: (text: string) => number): HintRow {
-  if (state.interruptArmed) return { text: legend([], EXIT_AGAIN) };
+  if (state.interruptArmed) return hintRow([], EXIT_AGAIN, []);
   if (state.urgent !== undefined) {
     const named = urgentHint(state, state.urgent, width);
     if (named !== undefined) return named;
@@ -755,7 +780,7 @@ export function workHint(
   runShowItem: LegendKey,
   width: (text: string) => number,
 ): HintRow {
-  if (state.interruptArmed) return { text: legend([], EXIT_AGAIN) };
+  if (state.interruptArmed) return hintRow([], EXIT_AGAIN, []);
   const parts: HintPart[] = [];
   if (state.row !== undefined) {
     parts.push(
@@ -766,7 +791,7 @@ export function workHint(
       { item: rowEnterItem(state.row), priority: 'required' },
       { item: { text: 'type to chat' }, priority: 1 },
     );
-    return { text: legend(fitInOrder(parts, BACK_TO_START, state.columns, width), BACK_TO_START) };
+    return hintRow(fitInOrder(parts, BACK_TO_START, state.columns, width), BACK_TO_START, []);
   }
   if (hasDraft(state.draft)) {
     // The draft's own words first; `↑ back to the list` before `[Ctrl+J] newline`, which is the first to give way.
@@ -778,7 +803,7 @@ export function workHint(
     parts.push({ item: emptyDockedItem(state, runShowItem), priority: 'required' });
     if (state.hasRows) parts.push({ item: BACK_TO_LIST, priority: 2 });
   }
-  return { text: legend(fitInOrder(parts, BACK_TO_START, state.columns, width), BACK_TO_START) };
+  return hintRow(fitInOrder(parts, BACK_TO_START, state.columns, width), BACK_TO_START, []);
 }
 
 // ---- The work page's rows ------------------------------------------------------------------------------------------------------

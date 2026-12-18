@@ -260,14 +260,14 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /effort  Set the reasoning-effort tier: off / low / medium / high / max.',
     '  /thinking  Show or hide the reasoning ("thinking") panel (or [Ctrl+T] to toggle).',
     '  /permissions  Web domains, MCP and recent decisions. [d] withdraws a session approval.',
-    '  /settings  View operator preferences and the settings this chat uses.',
+    '  /settings  Edit preferences. Home only: install, maintenance.',
     '  /mcp  View local MCP servers and discovery status.',
     '  /context  Inspect the instructions loaded in this chat.',
     '  /remember  Save a project note, or use --global to save it for every project.',
     '  /notes  Review pending, project and global notes.',
     '  /trim  Deterministically drop older messages (no LLM call); /trim [n], default [chat].max_messages.',
     '  /compact  Summarise the conversation so far to reclaim context (spends tokens).',
-    "  /cost  Show this session's cumulative cost; --release clears held estimates.",
+    '  /cost  Usage & cost for this chat, tokens, budget and billing.',
     '  /details  Inspect recent tool calls and their available previews.',
     '  /undo  Review and revert recorded file-tool changes.',
     '  /agent  Show the agent this chat is bound to.',
@@ -276,14 +276,14 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /activity  Open this chat’s work: delegated agents and inline workflows.',
     '  /doctor  Check your setup; --deep also validates keys and MCP.',
     '  /help  List the available slash commands.',
-    '  /copy  Copy the whole transcript to the system clipboard (OSC 52).',
-    '  /copy-last  Copy only the latest assistant message.',
+    '  /copy  Request a clipboard copy of this view’s transcript via OSC 52.',
+    '  /copy-last  Copy the latest answer in this view.',
     '  /export  Scaffold the session so far to a .relavium.yaml.',
     '  /create  Create and review an agent or workflow.',
     '  /author  Draft a workflow with the current model; review before saving.',
     '  /library  Browse and review bundled or personal templates.',
-    '  /edit  Open the transcript in $EDITOR (read-only — to search or copy).',
-    '  /scrollback  Dump the transcript into the terminal’s native scrollback (to copy or search).',
+    '  /edit  Open this view’s transcript in $EDITOR (read-only).',
+    '  /scrollback  Print this view’s transcript to terminal scrollback.',
     '  /clear  End this conversation (saved + resumable) and start a fresh session.',
     '  /cancel  End this chat and stop its turn.',
     '  /exit  End the chat session.',
@@ -478,6 +478,21 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'a row inside the TUI names no shell command (ADR-0122 §6)',
     ).toBe('Set or clear your own price for a model.');
   });
+
+  it.each(['standalone-chat', 'home-chat'] as const)(
+    'finds /cost by tokens, budget and billing in %s',
+    (surface) => {
+      const entries = buildPaletteEntries(surface, {
+        hasSession: true,
+        hasKey: true,
+        turnRunning: false,
+      });
+      for (const query of ['tokens', 'budget', 'billing', 'usage & cost']) {
+        const entry = filterPaletteEntries(entries, query).find((e) => e.command.name === 'cost');
+        expect(entry?.command.label).toBe('Usage & cost');
+      }
+    },
+  );
 
   it('every command of the Home palette is the first answer to its own name, so a description never captures another command’s word', () => {
     // The palette filter matches names AND descriptions. `/pricing`'s words include `clear` and `models`, and `/import`'s include `file` and

@@ -1,3 +1,5 @@
+import { readChatBudget, seedMeter } from '../render/usage-summary.js';
+import { startDisplay } from '../render/surface-display.js';
 import { transcriptBoundFor } from '../chat/terminal-state.js';
 export { transcriptBoundFor } from '../chat/terminal-state.js';
 import { textPerspectiveTurnOptions } from '../chat/text-perspective-turn.js';
@@ -103,7 +105,12 @@ import { createOwnedSessionConsentGate } from '../chat/session-consent.js';
 import { formatDoctorReport, runDoctorChecks, type DoctorProbes } from '../chat/doctor.js';
 import type { DoctorPort } from '../popups/doctor-port.js';
 import type { Announce } from '../popups/notifications.js';
-import type { ReportMembers, ReportsPort, WorkflowsReading } from '../popups/report-port.js';
+import type {
+  OnBudgetPause,
+  ReportMembers,
+  ReportsPort,
+  WorkflowsReading,
+} from '../popups/report-port.js';
 import {
   approvalWriteNotice,
   createContextPort,
@@ -238,6 +245,7 @@ import {
   type DelegatedQuestion,
   type DelegationSessionFactory,
 } from '../delegation/host.js';
+import { delegationLimits } from '../delegation/driver-limits.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
 import {
   REQUEST_CONTEXT_FAULT_NOTICE,
@@ -318,7 +326,11 @@ import {
 } from '../render/hatches.js';
 import { nodeWaitForContinue, nodeWriteOut } from '../render/scrollback.js';
 import { resolveCopyOnSelect, resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
-import { type TranscriptEntry, type TranscriptBound } from '../render/tui/session-view-model.js';
+import {
+  type TranscriptEntry,
+  type TranscriptBound,
+  type SessionViewSeed,
+} from '../render/tui/session-view-model.js';
 import { copyToClipboard, type ClipboardWriter } from '../render/clipboard.js';
 import {
   createSuspendPort,
@@ -587,6 +599,7 @@ export interface ChatDriveContext {
     display?: string,
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
+    onPause?: OnBudgetPause,
   ) => Promise<void>;
   /** `true` once `/exit` or `/cancel` (or `/clear`, or a `/models` reseat) has run — the driver stops reading input. */
   readonly shouldStop: () => boolean;
@@ -1148,6 +1161,7 @@ async function chatCommandBody(
   const { projectConfigDir, homeDir } = loadedConfig;
   const candidates = entryModelCandidates(args, homeDir, deps.invocation);
   let { config } = loadedConfig;
+  if (interactive) deps = { ...deps, global: startDisplay(deps.io, deps.global, config) };
   // A one-shot `--mode auto` run is admitted here, before any key is read, session opened or model asked (ADR-0174 §3.5): the operator's current
   // acceptance, or this run's own `--accept-auto-risks`. It writes nothing.
   const unattendedAuto = printing && args.mode === 'auto';
@@ -1280,6 +1294,7 @@ async function chatCommandBody(
     // fail-loud exit-2 CliError, cause stripped) before the session is live.
     const prepare = async (host?: SessionHostOwner) => {
       const start = startingModes.forBuild(deps.global.cwd);
+      const driverChat = start.loaded.config.chat;
       const askPort = createAskUserPort();
       askPort.bind(store);
       // Delegation is an interactive-chat capability in this increment: a print/JSON run has no safe
@@ -1415,6 +1430,7 @@ async function chatCommandBody(
       try {
         persister = createSessionPersister(
           {
+            onUsageSnapshot: store.stageUsage,
             usageStore: createSessionUsageStore(opened.db),
             mode: 'fresh',
             ...sessionWriterFor(opened, built.sessionId),
@@ -1460,6 +1476,7 @@ async function chatCommandBody(
       const doctorProbes =
         deps.doctorProbes ??
         assembleDoctorProbes({
+          display: deps.global.display,
           noticeSurface: noticeSurfaceOf(chatSurface(interactive)),
           readConfig: () => {
             startingModes.read(built.context.workingDir);
@@ -1569,7 +1586,10 @@ async function chatCommandBody(
                     projectConfigDir,
                     homeDir,
                     providers,
-                    chat: config.chat,
+                    chat: {
+                      ...config.chat,
+                      ...chatDriverPreferenceFields(driverChat, config.chat),
+                    },
                     now,
                     uuid,
                     ...(fsPolicy === undefined ? {} : { fsPolicy }),
@@ -1579,14 +1599,10 @@ async function chatCommandBody(
                   projectConfigDir,
                   homeDir,
                   providers,
-                  parentMaxCostMicrocents: config.chat.maxCostMicrocents,
-                  maxTotalTokens: config.chat.maxTotalTokens,
-                  maxActive: config.chat.delegationMaxActive,
-                  maxDepth: config.chat.delegationMaxDepth,
-                  childMaxCostMicrocents: config.chat.delegationChildMaxCostMicrocents,
-                  childMaxTotalTokens: config.chat.delegationChildMaxTotalTokens,
+                  ...delegationLimits(driverChat),
                 },
               }),
+          driverLimits: delegationLimits(driverChat),
           startSession: () => built.session.start(),
           modelCatalog: buildChatModelsPort(
             opened,
@@ -1595,7 +1611,7 @@ async function chatCommandBody(
             homeDir,
             now,
             uuid,
-            config.chat,
+            driverChat,
             built.workOwner,
           ),
           altScreen: config.altScreen,
@@ -1695,6 +1711,11 @@ async function chatResumeCommandBody(
   );
   const { loaded: initial, pages } =
     startingConfig instanceof Promise ? await startingConfig : startingConfig;
+  if (chatIsInteractive(deps.io, deps.global))
+    deps = {
+      ...deps,
+      global: startDisplay(deps.io, deps.global, initial.config),
+    };
   const startingModes = createStartingModeRuntime(
     initial,
     chatIsInteractive(deps.io, deps.global),
@@ -1779,6 +1800,7 @@ async function chatResumeCommandBody(
     let consentGate: NonNullable<BuildChatSessionOptions['consentGate']>;
 
     let built: BuiltChatSession;
+    let driverChat: ResolvedChatConfig;
     const delegationPort = chatIsInteractive(deps.io, deps.global)
       ? createDelegationPort()
       : undefined;
@@ -1936,6 +1958,7 @@ async function chatResumeCommandBody(
         prompt: createConsentPrompter(),
       });
       const start = startingModes.forBuild(originalCwd);
+      driverChat = start.loaded.config.chat;
       const askPort = createAskUserPort();
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildResumedSession ?? buildResumedChatSession)({
@@ -2029,7 +2052,7 @@ async function chatResumeCommandBody(
         transcriptBoundFor(chatAltActive(deps, config.altScreen)),
         restored,
         loaded.session,
-        true,
+        'restore',
       ));
       askPort.bind(store);
       const turns = resumed.resumeState.turnCount;
@@ -2072,6 +2095,7 @@ async function chatResumeCommandBody(
     const doctorProbes =
       deps.doctorProbes ??
       assembleDoctorProbes({
+        display: deps.global.display,
         noticeSurface: chatNoticeSurface(deps.io, deps.global),
         readConfig: () => {
           startingModes.read(built.context.workingDir);
@@ -2181,7 +2205,7 @@ async function chatResumeCommandBody(
                   projectConfigDir,
                   homeDir,
                   providers,
-                  chat: config.chat,
+                  chat: { ...config.chat, ...chatDriverPreferenceFields(driverChat, config.chat) },
                   now,
                   uuid,
                   ...(fsPolicy === undefined ? {} : { fsPolicy }),
@@ -2191,14 +2215,10 @@ async function chatResumeCommandBody(
                 projectConfigDir,
                 homeDir,
                 providers,
-                parentMaxCostMicrocents: config.chat.maxCostMicrocents,
-                maxTotalTokens: config.chat.maxTotalTokens,
-                maxActive: config.chat.delegationMaxActive,
-                maxDepth: config.chat.delegationMaxDepth,
-                childMaxCostMicrocents: config.chat.delegationChildMaxCostMicrocents,
-                childMaxTotalTokens: config.chat.delegationChildMaxTotalTokens,
+                ...delegationLimits(driverChat),
               },
             }),
+        driverLimits: delegationLimits(driverChat),
         startSession: () => {
           if (
             !chatIsInteractive(deps.io, deps.global) ||
@@ -2237,7 +2257,7 @@ async function chatResumeCommandBody(
           homeDir,
           now,
           uuid,
-          config.chat,
+          driverChat,
           built.workOwner,
         ),
         altScreen: config.altScreen,
@@ -2292,6 +2312,7 @@ function missingKeyGuard(
 
 /** What the shared REPL loop needs: a built (fresh or resumed) session, its store/persister, and how to open it. */
 interface ReplWiring {
+  readonly driverLimits?: ReturnType<typeof delegationLimits>;
   readonly authoringServices?: {
     readonly providers: ProviderResolver;
     readonly mcpSecretResolver: McpSecretResolver;
@@ -2318,6 +2339,7 @@ interface ReplWiring {
     readonly homeDir: string;
     readonly providers: ProviderResolver;
     readonly parentMaxCostMicrocents: number | undefined;
+    readonly parentCostWarn?: boolean;
     readonly maxTotalTokens?: number | undefined;
     readonly maxActive?: number | undefined;
     readonly maxDepth?: number | undefined;
@@ -2338,8 +2360,8 @@ interface ReplWiring {
     isActive: () => boolean,
     flushNotice?: NoticeFlush,
   ) => void | Promise<void>;
-  /** The plain-driver banner override (the 2.N resume context line); fresh sessions omit it. */
-  readonly intro?: string;
+  /** Resolve a switch only after the line handler has applied the new session's mode and effort. */
+  readonly intro?: string | (() => string);
   /** `[chat].max_messages` — the default bound a bare `/trim` uses (ADR-0062); absent ⇒ `/trim` needs an inline `n`. */
   readonly chatMaxMessages?: number;
   /** The catalog port of the `/models` popup (ADR-0148 §3; the reseat of ADR-0059) — built per session (its `boundModel` is the current
@@ -2780,6 +2802,7 @@ export interface ChatLineHandler extends ChatModeControl {
     display?: string,
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
+    onPause?: OnBudgetPause,
   ) => Promise<void>;
   readonly sendLiteral: (message: string) => Promise<void>;
   /** Emit the session's sole terminal (`session:cancelled`, idempotent) — the teardown caller fires it. */
@@ -2945,6 +2968,7 @@ export function createChatLineHandler(
     | 'autoAcceptance'
     | 'authoringServices'
     | 'delegation'
+    | 'driverLimits'
   >,
   deps: ChatReplDeps,
 ): ChatLineHandler {
@@ -2999,6 +3023,7 @@ export function createChatLineHandler(
     });
   const workOwner = built.workOwner;
   store.setMemoryPolicy(built.session.memoryPolicy);
+  store.setChatTokenCap?.(wiring.driverLimits?.maxTotalTokens);
   if (Object.hasOwn(built, 'contextWindowTokens'))
     store.setContextWindow?.(built.contextWindowTokens);
   let stop = false;
@@ -3363,6 +3388,7 @@ export function createChatLineHandler(
   const hatches: Hatches = createHatches({
     ...(deps.hatchPorts ?? inertHatchPorts()),
     transcript: () => store.getSnapshot().state.transcript,
+    viewBoundary: store.getSnapshot().state.viewBoundary,
     note: emitOutput,
     ...(workOwner === undefined ? {} : { onFailure: workOwner.failure }),
   });
@@ -3416,11 +3442,40 @@ export function createChatLineHandler(
    * Clear the held estimates of THIS session by the user's decision: the durable record, then the live governor, in that order and through
    * the one function the `/cost` popup's confirmed step calls too (ADR-0074 §1).
    */
+  const readAccounting = () =>
+    opened.store.loadSessionCostBreakdown(built.sessionId, { includeSaved: true });
+  const checkBudget = (snapshot?: ReturnType<typeof readAccounting>) => {
+    const budget = readChatBudget(
+      () => readModelConfig().config.chat.maxTotalTokens,
+      () => snapshot ?? readAccounting(),
+    );
+    store.setChatTokenCap?.(
+      budget.kind === 'hold' ? 'unverified' : budget.kind === 'off' ? undefined : budget.cap,
+    );
+    return budget;
+  };
   const costPresentation = (): CostPresentation => {
     const composition = built.session.lastRequestComposition?.();
     const notesTokens = built.requestContextState?.lastSentNotesTokens();
     const reviewerLine = reviewerCostLine(modeControl.reviewer.facts());
     return {
+      ...(wiring.driverLimits === undefined
+        ? {}
+        : {
+            activeBudgets: {
+              chatCost: wiring.driverLimits.parentMaxCostMicrocents,
+              warnOnly: wiring.driverLimits.parentCostWarn,
+              strict: wiring.driverLimits.strictCostCap,
+              ...(wiring.delegation === undefined
+                ? {}
+                : {
+                    worker: {
+                      tokens: wiring.driverLimits.childMaxTotalTokens,
+                      cost: wiring.driverLimits.childMaxCostMicrocents,
+                    },
+                  }),
+            },
+          }),
       receipts: createRouteSpendStore(opened.db).reviewSessionUsdReceipts(built.sessionId),
       ...(composition === undefined ? {} : { composition }),
       ...(notesTokens === undefined ? {} : { notesTokens }),
@@ -3449,6 +3504,38 @@ export function createChatLineHandler(
     }
   };
 
+  const showSkills = async (input: string, display?: string, onPause?: OnBudgetPause) => {
+    const { signal } = userStop;
+    const actor = built.skills;
+    if (actor === undefined) {
+      emitOutput('Skills are unavailable for this chat.');
+      return;
+    }
+    if ((await built.instructions?.ready()) === false || stop || signal.aborted) return;
+    if (input === '') {
+      const listed = availableSkillLines(actor.inventory);
+      emitOutput(listed.length === 0 ? 'No available skills.' : listed.join('\n'));
+      return;
+    }
+    const name = parseSkillInvocation(input)?.name;
+    const entry = inventorySkill(actor.inventory, name ?? '');
+    if (name === undefined || entry === undefined) {
+      emitOutput(
+        name === undefined
+          ? 'Use /skills <name> [arguments]. Open /skills to see the list.'
+          : `No skill named "${name}". Open /skills to see the list.`,
+      );
+      return;
+    }
+    if (entry.status === 'not_approved') {
+      emitOutput('This skill needs approval. Open /skills to review it.');
+      return;
+    }
+    const args = input.slice(name.length).trimStart();
+    if (args === '') emitOutput(useSkillRow(entry).text);
+    else
+      await sendUserTurn(args, display ?? '/skills ' + input, undefined, name, undefined, onPause);
+  };
   const replCtx: ReplCommandContext = {
     settingsUnavailable: () =>
       announce('Settings are available between turns in an interactive terminal.'),
@@ -3468,37 +3555,7 @@ export function createChatLineHandler(
       if (interactive) built.publishContextLoaded?.();
     },
     showNotes: () => emitOutput('Open /notes in an interactive terminal to review your notes.'),
-    showSkills: async (input, display) => {
-      const { signal } = userStop;
-      const actor = built.skills;
-      if (actor === undefined) {
-        emitOutput('Skills are unavailable for this chat.');
-        return;
-      }
-      if ((await built.instructions?.ready()) === false || stop || signal.aborted) return;
-      if (input === '') {
-        const listed = availableSkillLines(actor.inventory);
-        emitOutput(listed.length === 0 ? 'No available skills.' : listed.join('\n'));
-        return;
-      }
-      const name = parseSkillInvocation(input)?.name;
-      const entry = inventorySkill(actor.inventory, name ?? '');
-      if (name === undefined || entry === undefined) {
-        emitOutput(
-          name === undefined
-            ? 'Use /skills <name> [arguments]. Open /skills to see the list.'
-            : `No skill named "${name}". Open /skills to see the list.`,
-        );
-        return;
-      }
-      if (entry.status === 'not_approved') {
-        emitOutput('This skill needs approval. Open /skills to review it.');
-        return;
-      }
-      const args = input.slice(name.length).trimStart();
-      if (args === '') emitOutput(useSkillRow(entry).text);
-      else await sendUserTurn(args, display ?? '/skills ' + input, undefined, name);
-    },
+    showSkills,
     exit: () => {
       stop = true;
     },
@@ -3650,11 +3707,12 @@ export function createChatLineHandler(
         }
         // ONE snapshot: the rows and the total they are printed under must come from the same read, or a concurrent
         // process's cost write can land between them and the panel prints rows summing to MORE than its own total.
-        const { totalCostMicrocents, rows, coverage, models } =
-          opened.store.loadSessionCostBreakdown(built.sessionId);
+        const snapshot = readAccounting();
+        const { totalCostMicrocents, rows, coverage, models } = snapshot;
         emitOutput(
           costNotice(totalCostMicrocents, rows, {
             ...costPresentation(),
+            budget: checkBudget(snapshot),
             nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
             coverage,
             models,
@@ -3902,7 +3960,10 @@ export function createChatLineHandler(
   // Parse + dispatch a `/name [args]` REPL line (extracted from processLine so each stays under the Sonar
   // cognitive-complexity ceiling). Returns after emitting any error/echo through the notice channel — an
   // interactive error belongs in-view (ink), not on stderr behind the live view.
-  const handleSlashCommand = async (line: string): Promise<void> => {
+  const handleSlashCommand = async (line: string, onPause?: OnBudgetPause): Promise<void> => {
+    const context: ReplCommandContext = onPause
+      ? { ...replCtx, showSkills: (input, display) => showSkills(input, display, onPause) }
+      : replCtx;
     const { signal } = userStop;
     // Split the post-slash string into a command name + arg tokens, so `/doctor --deep` dispatches `doctor`
     // with `['--deep']`. A zero-arg command takes no tokens (so `/exit now` is rejected), preserving the prior
@@ -3927,7 +3988,7 @@ export function createChatLineHandler(
         if ((await built.instructions?.ready()) === false || stop || signal.aborted) return;
         const skill = skillInvocationFromLine(line, built.skills?.inventory);
         if (skill !== undefined) {
-          await replCtx.showSkills?.(skill.input, skill.display);
+          await showSkills(skill.input, skill.display, onPause);
           return;
         }
       }
@@ -3967,7 +4028,7 @@ export function createChatLineHandler(
       );
       return;
     }
-    await command.run(replCtx, tokens); // may be async (/cost, /doctor); never fire-and-forget
+    await command.run(context, tokens); // may be async (/cost, /doctor); never fire-and-forget
   };
 
   async function sendUserTurn(
@@ -3976,10 +4037,11 @@ export function createChatLineHandler(
     source?: SubmittedNoteSource,
     skillName?: string,
     admit?: QueuedTurnAdmission,
+    onPause?: OnBudgetPause,
   ): Promise<void> {
     const { signal } = userStop;
     await withTurnSlot(() =>
-      sendUserTurnNow(line, display, source, skillName, admit, 'user', signal),
+      sendUserTurnNow(line, display, source, skillName, admit, 'user', signal, onPause),
     );
   }
 
@@ -4005,6 +4067,7 @@ export function createChatLineHandler(
     admit?: QueuedTurnAdmission,
     kind: 'user' | 'delegated' = 'user',
     preparing?: AbortSignal,
+    onPause?: OnBudgetPause,
   ): Promise<void> {
     if (preparing?.aborted) return;
     const refusal = wiring.sendGuard?.();
@@ -4016,21 +4079,15 @@ export function createChatLineHandler(
     // is the authority, so a resumed chat carries what it already spent. It gates the PERSON's turns only; a
     // delegated result the host already produced must still reach the model, or the work would be stranded.
     if (kind === 'user') {
-      let tokenCap: number | undefined;
-      try {
-        tokenCap = readLiveConfig().config.chat.maxTotalTokens;
-      } catch {
-        tokenCap = undefined;
-      }
-      if (tokenCap !== undefined && tokenCap > 0) {
-        const record = opened.store.loadSession(built.sessionId);
-        const used = record === undefined ? 0 : record.totalInputTokens + record.totalOutputTokens;
-        if (used >= tokenCap) {
-          emitOutput(
-            `This chat has used ${String(used)} of its ${String(tokenCap)}-token budget. Raise [chat].max_total_tokens or start a new chat.`,
-          );
-          return;
-        }
+      const checked = checkBudget();
+      if (checked.kind === 'hold' || checked.kind === 'reached') {
+        // Even a paused submit must withdraw Auto if its acceptance is gone or unreadable.
+        modeControl.beforeTurn();
+        const reason = checked.message + ' Review /settings delegation or check again with /cost.';
+        if (admit) admit.refuse(reason);
+        else if (onPause) onPause(checked);
+        else emitOutput(reason);
+        return;
       }
     }
     const cancelled = (): boolean =>
@@ -4378,6 +4435,7 @@ export function createChatLineHandler(
     display?: string,
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
+    onPause?: OnBudgetPause,
   ): Promise<void> => {
     const { signal } = userStop;
     const line = raw.trim();
@@ -4392,7 +4450,7 @@ export function createChatLineHandler(
       return;
     }
     if (isSlashCommandLine(line)) {
-      await handleSlashCommand(line);
+      await handleSlashCommand(line, onPause);
       return;
     }
     if (
@@ -4401,7 +4459,7 @@ export function createChatLineHandler(
       (await handleLiteralAuthoring(authoring, source?.text ?? raw, line))
     )
       return;
-    if (!signal.aborted) await sendUserTurn(line, display, source, undefined, admit);
+    if (!signal.aborted) await sendUserTurn(line, display, source, undefined, admit, onPause);
   };
 
   function useSkillRow(entry: SkillPopupRow): { readonly used: boolean; readonly text: string } {
@@ -4543,8 +4601,8 @@ export function createChatLineHandler(
     processLine:
       workOwner === undefined
         ? processLine
-        : (raw, display, source, admit) =>
-            workOwner.enter(() => processLine(raw, display, source, admit)),
+        : (raw, display, source, admit, onPause) =>
+            workOwner.enter(() => processLine(raw, display, source, admit, onPause)),
     sendLiteral: (message) =>
       workOwner === undefined
         ? sendUserTurn(message)
@@ -4617,11 +4675,17 @@ export function createChatLineHandler(
                 ),
               }),
           cost: {
+            checkBudget,
+            authoringRequest: (text) =>
+              authoring !== undefined &&
+              ((authoring.current() !== undefined && reviewCurrentDraftRequest(text)) ||
+                directDraftSample(text) !== undefined ||
+                directAuthoringRequest(text) !== undefined),
             // One snapshot of the rows and the total they are printed under (a concurrent process's cost write cannot land between them), and
             // what the live governor holds: read only in work the popup starts (`cost-session.ts`), never while a frame is drawn.
             read: () => {
-              const { totalCostMicrocents, rows, coverage, models } =
-                opened.store.loadSessionCostBreakdown(built.sessionId);
+              const snapshot = readAccounting();
+              const { totalCostMicrocents, rows, coverage, models } = snapshot;
               return {
                 totalCostMicrocents,
                 rows,
@@ -4629,6 +4693,7 @@ export function createChatLineHandler(
                 models,
                 presentation: {
                   ...costPresentation(),
+                  budget: checkBudget(snapshot),
                   nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
                 },
                 governor: built.governor?.conservativeState(),
@@ -4769,11 +4834,23 @@ export function createChatLineHandler(
                           }),
                     },
                   ),
+                  ...(wiring.delegation === undefined
+                    ? {}
+                    : {
+                        activeCostWarn: wiring.delegation.parentCostWarn === true,
+                        activeBudgets: {
+                          chat_max_cost_microcents: wiring.delegation.parentMaxCostMicrocents,
+                          delegation_child_max_cost_microcents:
+                            wiring.delegation.childMaxCostMicrocents,
+                          delegation_child_max_total_tokens: wiring.delegation.childMaxTotalTokens,
+                        },
+                      }),
                   activeLimits: () => ({
                     ...built.session.turnLimits,
                     ...built.webTurnLimits,
                     max_tool_corrections: built.session.maxToolCorrections,
                   }),
+                  onChatTokenCap: store.setChatTokenCap,
                   activeMode: () => store.getSnapshot().mode,
                 },
               }),
@@ -4899,6 +4976,7 @@ async function buildFreshChatWiring(
   host?: SessionHostOwner,
 ): Promise<ReplWiring> {
   const start = deps.startingModes.forBuild(deps.cwd);
+  const driverChat = start.loaded.config.chat;
   // Re-read the ADR-0065 §2 user-pricing overlay FRESH from the shared db on each `/clear` rebuild (2.5.G S10) — so
   // a `models pricing` write made in another terminal mid-session takes effect on the very next `/clear` session,
   // the SAME freshness guarantee `readEffectiveDefault()` gives the default model (and the Home already gives
@@ -4999,6 +5077,7 @@ async function buildFreshChatWiring(
   try {
     persister = createSessionPersister(
       {
+        onUsageSnapshot: store.stageUsage,
         usageStore: createSessionUsageStore(deps.opened.db),
         mode: 'fresh',
         ...sessionWriterFor(deps.opened, built.sessionId),
@@ -5044,6 +5123,7 @@ async function buildFreshChatWiring(
     throw err;
   }
   const doctorProbes = assembleDoctorProbes({
+    display: deps.global.display,
     noticeSurface: chatNoticeSurface(deps.io, deps.global),
     readConfig: () => {
       deps.startingModes.read(built.context.workingDir);
@@ -5088,7 +5168,7 @@ async function buildFreshChatWiring(
               projectConfigDir: deps.projectConfigDir,
               homeDir: deps.homeDir,
               providers: deps.providers,
-              chat: deps.chat,
+              chat: { ...deps.chat, ...chatDriverPreferenceFields(driverChat, deps.chat) },
               now: deps.now,
               uuid: deps.uuid,
               ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
@@ -5100,14 +5180,10 @@ async function buildFreshChatWiring(
             projectConfigDir: deps.projectConfigDir,
             homeDir: deps.homeDir,
             providers: deps.providers,
-            parentMaxCostMicrocents: deps.chat.maxCostMicrocents,
-            maxTotalTokens: deps.chat.maxTotalTokens,
-            maxActive: deps.chat.delegationMaxActive,
-            maxDepth: deps.chat.delegationMaxDepth,
-            childMaxCostMicrocents: deps.chat.delegationChildMaxCostMicrocents,
-            childMaxTotalTokens: deps.chat.delegationChildMaxTotalTokens,
+            ...delegationLimits(driverChat),
           },
         }),
+    driverLimits: delegationLimits(driverChat),
     startSession: () => built.session.start(),
     intro,
     modelCatalog: buildChatModelsPort(
@@ -5117,7 +5193,7 @@ async function buildFreshChatWiring(
       deps.homeDir,
       deps.now,
       deps.uuid,
-      deps.chat,
+      driverChat,
       built.workOwner,
     ),
     ...(deps.altScreen === undefined ? {} : { altScreen: deps.altScreen }),
@@ -5216,7 +5292,7 @@ function seedResumedWiring(
   transcriptBound: TranscriptBound,
   carriedTranscript: readonly TranscriptEntry[],
   observed: AgentSessionRecord,
-  initialRestore = false,
+  reason: 'restore' | NonNullable<SessionViewSeed['reseatReason']>,
 ): { store: ChatStoreController; persister: SessionPersister } {
   const costs = opened.store.loadSessionCostBreakdown(resumed.sessionId);
   const store = createChatStore(
@@ -5227,18 +5303,20 @@ function seedResumedWiring(
       // A live receipt may settle while the resumed host builds. Display money and its coverage
       // from the same SQLite snapshot, rather than pairing the older engine seed with fresh coverage.
       cumulativeCostMicrocents: costs.totalCostMicrocents,
+      meter: seedMeter(costs.rows),
       usageCoverage: costs.coverage,
       unpricedCalls: costs.rows.reduce((sum, row) => sum + row.unpricedCalls, 0),
       turnCount: resumed.resumeState.turnCount,
       // Initial restoration prints its safe bounded prefix once in either renderer.
       // Same-terminal reseats carry the full current view only on the full-screen renderer.
-      ...(initialRestore ? { initialRestore: true } : {}),
+      ...(reason === 'restore' ? { initialRestore: true } : { reseatReason: reason }),
       transcript: carriedTranscript,
     },
     transcriptBound,
   );
   const persister = createSessionPersister(
     {
+      onUsageSnapshot: store.stageUsage,
       usageStore: createSessionUsageStore(opened.db),
       mode: 'adopt',
       ...sessionWriterFor(opened, resumed.sessionId, {
@@ -5386,6 +5464,7 @@ async function buildReseatWiring(
   const delegationPort = chatIsInteractive(deps.io, deps.global)
     ? createDelegationPort()
     : undefined;
+  const driverChat = start.loaded.config.chat;
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
       ...(target === undefined || target.refreshTools !== undefined ? {} : { reseated: true }),
@@ -5473,6 +5552,11 @@ async function buildReseatWiring(
       transcriptBoundFor(chatAltActive(deps, deps.altScreen)),
       carriedTranscript,
       loaded.session,
+      target === undefined
+        ? 'session recovery'
+        : target.refreshTools === undefined
+          ? 'model switch'
+          : 'tool refresh',
     );
     // Complete adoption inside the guarded swap. The driver starts this
     // idempotent persister again only after the replacement is usable.
@@ -5492,6 +5576,7 @@ async function buildReseatWiring(
   // transcript rather than a raw `io.writeErr` the alt buffer would discard (Step-4b-3 Sonnet review).
   for (const line of mcpSkippedLines(resumed.mcpSkipped)) seeded.store.notice(line);
   const doctorProbes = assembleDoctorProbes({
+    display: deps.global.display,
     noticeSurface: chatNoticeSurface(deps.io, deps.global),
     readConfig: () => {
       deps.startingModes.read(resumed.context.workingDir);
@@ -5524,16 +5609,22 @@ async function buildReseatWiring(
         ? undefined
         : missingKeyGuard(deps.providers, resumed.missingKeyProvider);
   const fromModel = loaded.session.agentSnapshot.model;
-  const modelSwitchIntro =
-    target === undefined
-      ? 'Model switch failed. Your saved conversation is open again.'
-      : target.refreshTools !== undefined
-        ? target.recoverTools
-          ? 'Tool refresh failed. Conversation reopened with attachments paused. Check /mcp.'
-          : TOOL_REFRESH_NOTICE
-        : withGlyphForm(!deps.global.color, () =>
-            modelSwitchNotice(fromModel, target.modelId, target.reapplyConnection),
-          );
+  const modelSwitchIntro = (): string => {
+    const snapshot = seeded.store.getSnapshot();
+    const notice =
+      target === undefined
+        ? 'Model switch failed. Your saved conversation is open again.'
+        : target.refreshTools !== undefined
+          ? target.recoverTools
+            ? 'Tool refresh failed. Conversation reopened with attachments paused. Check /mcp.'
+            : TOOL_REFRESH_NOTICE
+          : withGlyphForm(!deps.global.color, () =>
+              modelSwitchNotice(fromModel, resumed.agent.model, target.reapplyConnection, snapshot),
+            );
+    return snapshot.state.viewBoundary === undefined
+      ? notice
+      : `${notice} ${snapshot.state.viewBoundary}`;
+  };
   return {
     startingModes: deps.startingModes,
     authoringServices: { providers: deps.providers, mcpSecretResolver: deps.mcpSecretResolver },
@@ -5559,7 +5650,7 @@ async function buildReseatWiring(
                 projectConfigDir: delegatedProjectConfigDir,
                 homeDir: deps.homeDir,
                 providers: deps.providers,
-                chat: deps.chat,
+                chat: { ...deps.chat, ...chatDriverPreferenceFields(driverChat, deps.chat) },
                 now: deps.now,
                 uuid: deps.uuid,
                 ...(deps.fsPolicy === undefined ? {} : { fsPolicy: deps.fsPolicy }),
@@ -5571,17 +5662,13 @@ async function buildReseatWiring(
               projectConfigDir: delegatedProjectConfigDir,
               homeDir: deps.homeDir,
               providers: deps.providers,
-              parentMaxCostMicrocents: deps.chat.maxCostMicrocents,
-              maxTotalTokens: deps.chat.maxTotalTokens,
-              maxActive: deps.chat.delegationMaxActive,
-              maxDepth: deps.chat.delegationMaxDepth,
-              childMaxCostMicrocents: deps.chat.delegationChildMaxCostMicrocents,
-              childMaxTotalTokens: deps.chat.delegationChildMaxTotalTokens,
+              ...delegationLimits(driverChat),
             },
           };
         })()),
     // A resumed session already landed at idle inside AgentSession.resume; start() would throw + re-emitting
     // session:started would double a lifecycle event. Wait for the reseated driver's live notice sink.
+    driverLimits: delegationLimits(driverChat),
     startSession: () => {
       if (
         !chatIsInteractive(deps.io, deps.global) ||
@@ -5616,7 +5703,7 @@ async function buildReseatWiring(
       deps.homeDir,
       deps.now,
       deps.uuid,
-      deps.chat,
+      driverChat,
       resumed.workOwner,
     ),
     ...(deps.altScreen === undefined ? {} : { altScreen: deps.altScreen }),
@@ -6063,7 +6150,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
       // The ink driver's second-SIGINT hard `process.exit` bypasses the finally below — give it a best-effort MCP
       // teardown to run first so a forced quit never orphans a spawned stdio child (no-op when no servers).
       ...(built.closeMcp === undefined ? {} : { onForceExit: built.closeMcp }),
-      ...(intro === undefined ? {} : { intro }),
+      ...(intro === undefined ? {} : { intro: typeof intro === 'function' ? intro() : intro }),
       onAbort,
       onModeChange,
       onSetEffort,
@@ -6145,7 +6232,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
       // The clipboard rides the SAME control-write sink as the alt-buffer toggles (Step 6). OSC 52 prints nothing and
       // moves no cursor, so writing it mid-frame cannot corrupt ink's line accounting.
       // ABSENT when `[preferences].copy_on_select = false` (or `--no-mouse`, which resolves it false): the selection
-      // still highlights, and `/copy` still copies the whole transcript.
+      // still highlights, and `/copy` still copies the transcript this view holds.
       ...(hatchPortsForClipboard === undefined
         ? {}
         : {
@@ -6395,15 +6482,16 @@ export function chatAltActive(
 ): boolean {
   return (
     chatIsInteractive(deps.io, deps.global) &&
-    resolveRenderMode({
-      outputMode: detectOutputMode({
-        stdoutIsTty: deps.io.stdoutIsTty,
-        json: deps.global.json,
-        ci: isCiEnv(deps.io.env),
-      }),
-      noAltScreenFlag: deps.global.noAltScreen === true,
-      configAltScreen,
-    }) === 'alt'
+    (deps.global.display?.snapshot().mode ??
+      resolveRenderMode({
+        outputMode: detectOutputMode({
+          stdoutIsTty: deps.io.stdoutIsTty,
+          json: deps.global.json,
+          ci: isCiEnv(deps.io.env),
+        }),
+        noAltScreenFlag: deps.global.noAltScreen === true,
+        configAltScreen,
+      })) === 'alt'
   );
 }
 
@@ -6430,11 +6518,13 @@ export async function runReplLoop(
   const altActive = interactive && chatAltActive(deps, wiring.altScreen);
   // Mouse reporting (2.6.F Step 5e, ADR-0068 §e): only inside the alt screen, and only when not opted out. Resolved
   // from the SAME signals as the render mode, so the two can never disagree.
-  const mouseEnabled = resolveMouseMode({
-    renderMode: altActive ? 'alt' : 'inline',
-    noMouseFlag: deps.global.noMouse === true,
-    configMouse: wiring.mouse,
-  });
+  const mouseEnabled =
+    deps.global.display?.snapshot().mouse ??
+    resolveMouseMode({
+      renderMode: altActive ? 'alt' : 'inline',
+      noMouseFlag: deps.global.noMouse === true,
+      configMouse: wiring.mouse,
+    });
   const terminalOwner =
     deps.chatLifetime === undefined || !interactive
       ? undefined
@@ -6646,7 +6736,10 @@ export async function runReplLoop(
             try {
               outcome = await driveOneSession(current, sessionDeps);
             } finally {
-              if (current.persister.hasSavedTurns) lastSavedSessionId = current.built.sessionId;
+              if (current.persister.durabilityFailure !== undefined) {
+                if (lastSavedSessionId === current.built.sessionId) lastSavedSessionId = undefined;
+              } else if (current.persister.hasSavedTurns)
+                lastSavedSessionId = current.built.sessionId;
             }
             printExitCode = outcome.printExitCode;
             // The end-of-session summary is LIFTED out of driveInk (ADR-0068 §c): the wrapper prints it after the single
@@ -6688,7 +6781,6 @@ export async function runReplLoop(
               const oldStore = current.store;
               const hasUndo = (oldUndo?.describe().files ?? 0) > 0;
               let nextWiring: ReplWiring;
-              let recovered = false;
               try {
                 nextWiring = await next();
               } catch (failure) {
@@ -6712,7 +6804,6 @@ export async function runReplLoop(
                   oldUndo,
                   current.built.projectConfinementObservation,
                 );
-                recovered = true;
               }
               if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
               current = nextWiring;
@@ -6725,9 +6816,7 @@ export async function runReplLoop(
                 if (outcome.kind === 'reseat' && outcome.target !== undefined) {
                   current.store.updateQueue(() => pending);
                   const destination = flowLine(
-                    recovered
-                      ? `${current.built.agent.provider} / ${current.built.agent.model}`
-                      : `${outcome.target.provider} / ${outcome.target.modelId}`,
+                    `${current.built.agent.provider} / ${current.built.agent.model}`,
                   );
                   current.store.notice(
                     `${pending.items.length} queued messages kept and paused · when sent: ${destination}`,
@@ -6744,6 +6833,15 @@ export async function runReplLoop(
                 deps.chatLifetime.surface.work.failure(err);
                 if (toUserFacing(err).exitCode === EXIT_CODES.infrastructureFailed) throw err;
               }
+              // The failure goes to stderr after restoration. It owns the sole recovery hint
+              // if a completed turn was saved. A failed reload cannot promise readable history.
+              const recovery =
+                lastSavedSessionId !== undefined &&
+                interactive &&
+                deps.chatLifetime?.surface.invocation.registry.termination === undefined
+                  ? ` ${resumeHint(lastSavedSessionId)}`
+                  : '\n';
+              lastSavedSessionId = undefined;
               const errorText =
                 // Sanitize the error text too (not just the id beside it) — a rebuild fault can rethrow an unclassified
                 // message verbatim (session-host.ts), which could carry an ANSI/OSC escape from a spawned MCP server's
@@ -6756,8 +6854,7 @@ export async function runReplLoop(
                       ? err.message
                       : String(err)
                     : toUserFacing(err).message,
-                ).replace(/\.$/u, '')}. ` +
-                `Your previous conversation is saved. ${resumeHint(oldSessionId)}`;
+                ).replace(/\.$/u, '')}.${recovery}`;
               return { summaryText, errorText };
             }
           }

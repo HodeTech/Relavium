@@ -15,13 +15,14 @@
  * - **Closed vocabulary.** The words are fixed; the only interpolated values are the run id and the notice text.
  */
 
+import { ROLE_COLOUR } from './display-colours.js';
 import type { HostedRunDisposition } from '../../home/hosted-run-terminal.js';
 import type { HostedLegEnd, RunHostSnapshot } from '../../home/run-host.js';
 import { formatElapsed } from '../notation.js';
 import { sanitizeInline } from '../sanitize.js';
 import { screenText } from './screen-text.js';
 import type { StatusColor } from './format.js';
-import { glyph, toneOf, type StatusGlyphRole } from './glyphs.js';
+import { glyph, plainFormInForce, toneOf, type StatusGlyphRole } from './glyphs.js';
 import { homeFitsTerminal, tooSmallMessage } from './home-projection.js';
 import { boundedNotice } from './home-notice.js';
 import type { HostedLegState } from './interrupt-keymap.js';
@@ -43,7 +44,7 @@ export const RUN_SCREEN_MIN_LIVE_ROWS = 4;
 
 const HEADLINE_MAX_ROWS = 2;
 const REMEDY_MAX_ROWS = 3;
-const SEPARATOR = '  ·  ';
+const separator = () => (plainFormInForce() ? '  |  ' : '  ·  ');
 const ELLIPSIS = '…';
 
 /** Where the view's run is, as the run host tells it. */
@@ -74,9 +75,9 @@ const DISPOSITION_APPEARANCE: Readonly<Record<HostedRunDisposition, Appearance>>
   failed: { role: 'failed', word: 'failed' },
   cancelled: { role: 'cancelled', word: 'cancelled' },
   paused: { role: 'paused', word: 'paused' },
-  uncertain: { role: 'warning', word: 'needs attention', tone: 'red' },
+  uncertain: { role: 'warning', word: 'needs attention', tone: ROLE_COLOUR.failure },
   taken_over: { role: 'warning', word: 'taken over' },
-  settled: { role: 'completed', word: 'already settled', tone: 'gray' },
+  settled: { role: 'completed', word: 'already settled', tone: ROLE_COLOUR.secondary },
 };
 
 const toneOfAppearance = (appearance: Appearance): StatusColor =>
@@ -238,9 +239,14 @@ function keysFor(
       return legend(
         [{ keys: 'Ctrl+C', verb: `cancel the run (${armed ? 'again' : 'twice'})` }],
         exitKey.leave('leaves it running'),
+        plainFormInForce(),
       );
     case 'cancelling':
-      return legend([{ text: 'Waiting for the run to stop' }], exitKey.leave('leaves the view'));
+      return legend(
+        [{ text: 'Waiting for the run to stop' }],
+        exitKey.leave('leaves the view'),
+        plainFormInForce(),
+      );
     case 'settled':
     case 'replaced': {
       // Below 80×24 only `Esc` and `Ctrl+C` are delivered (the Home's key route), so no other key is named there.
@@ -251,6 +257,7 @@ function keysFor(
       return legend(
         offered.openGate && offered.fits && phase === 'settled' ? [gate] : [],
         exitKey.close(['Esc', 'Ctrl+C']),
+        plainFormInForce(),
       );
     }
   }
@@ -259,7 +266,7 @@ function keysFor(
 function statusFor(phase: RunScreenPhase): string | undefined {
   switch (phase) {
     case 'cancelling':
-      return `Cancelling · the run stops at its next safe point (up to ${formatElapsed(HOSTED_RUN_EXIT_GRACE_MS)})`;
+      return `Cancelling${separator().slice(1, -1)}the run stops at its next safe point (up to ${formatElapsed(HOSTED_RUN_EXIT_GRACE_MS)})`;
     case 'replaced':
       return 'This run is no longer held by the Home. Its record is in the history.';
     case 'running':
@@ -289,9 +296,9 @@ export function runScreenModel(input: RunScreenInput): RunScreenModel {
     : { rows: [], earlier: 0 };
   const status = statusFor(phase);
   const resumed = (end?.leg ?? input.snapshot?.active?.leg) === 'resume';
-  const resumedMark = resumed ? `${SEPARATOR}resumed` : '';
+  const resumedMark = resumed ? `${separator()}resumed` : '';
   const mark = glyph(appearance.role);
-  const header = `${mark} ${appearance.word}${SEPARATOR}run ${sanitizeInline(input.runId)}${resumedMark}`;
+  const header = `${mark} ${appearance.word}${separator()}run ${sanitizeInline(input.runId)}${resumedMark}`;
   const fixed =
     1 + // the header
     (status === undefined ? 0 : 1) +

@@ -1,3 +1,4 @@
+import { ROLE_COLOUR } from './display-colours.js';
 import { Box, type DOMElement } from 'ink';
 import type { ReactElement, ReactNode, RefObject } from 'react';
 
@@ -6,7 +7,8 @@ import type { RunHostSnapshot } from '../../home/run-host.js';
 import type { EditorState } from './chat-input.js';
 import { sanitizeInline } from '../sanitize.js';
 import type { StatusColor } from './format.js';
-import { glyph, glyphOf, withGlyphForm } from './glyphs.js';
+import { legendSeparator } from './legend.js';
+import { glyph, glyphOf, withGlyphForm, plainFormInForce } from './glyphs.js';
 import {
   attentionOrder,
   parkedRunLabel,
@@ -26,7 +28,7 @@ import type { MentionState } from './mention.js';
 import {
   DOCKED_CHROME_ROWS,
   DOCKED_PLACEHOLDER,
-  WAY_BACK_LINE,
+  wayBackLine,
   workEditorRows,
   workHeadRows,
   workListRows,
@@ -53,7 +55,7 @@ import { colorProps, dimProps } from './projection.js';
 import { PromptEditor } from './prompt-view.js';
 import { SelectableText, selectionMarker, TintedSelectableText } from './selectable-text.js';
 import type { StripFocus } from './strip-focus.js';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { HOSTED_RUN_EXIT_BOUND_MS } from './tui-constants.js';
 
 /**
@@ -138,7 +140,7 @@ export function buildSections(input: SectionsInput): SectionsModel {
 /** A marker line: `▲ N more` above the window, `▼ N more` below it, and where the rest are when `↓` cannot reach them. */
 function moreLine(side: 'above' | 'below', count: number, elsewhere?: string): SectionLine {
   const mark = glyph(side === 'above' ? 'moreAbove' : 'moreBelow');
-  const where = elsewhere === undefined ? '' : ` · ${elsewhere}`;
+  const where = elsewhere === undefined ? '' : `${legendSeparator(plainFormInForce())}${elsewhere}`;
   return { kind: 'more', key: `more-${side}`, text: `${mark} ${String(count)} more${where}` };
 }
 
@@ -176,7 +178,7 @@ function attentionLine(
         id,
         selected,
         text: parkedRunLabel(item.row, room, nowMs),
-        tint: item.overdue ? 'red' : 'yellow',
+        tint: item.overdue ? ROLE_COLOUR.failure : ROLE_COLOUR.attention,
       };
     case 'failed':
       return {
@@ -185,7 +187,7 @@ function attentionLine(
         id,
         selected,
         text: failedRunLabel(item.run, nowMs, room),
-        tint: 'red',
+        tint: ROLE_COLOUR.failure,
       };
     case 'unreadable':
       return {
@@ -194,7 +196,7 @@ function attentionLine(
         id,
         selected,
         text: unreadableRunLabel(item.run, room),
-        tint: 'yellow',
+        tint: ROLE_COLOUR.attention,
       };
   }
 }
@@ -282,6 +284,7 @@ function sectionsIn(input: SectionsInput): SectionsModel {
  */
 function SectionLineView(props: Readonly<{ line: SectionLine; color: boolean }>): ReactElement {
   const { line, color } = props;
+  const plain = usePlainGlyphs(color);
   if (line.kind === 'more')
     return (
       <Text {...dimProps(color)} wrap="truncate-end">
@@ -295,7 +298,7 @@ function SectionLineView(props: Readonly<{ line: SectionLine; color: boolean }>)
   const split = splitRowId(sanitizeInline(line.text), line.selected ? undefined : line.id);
   const words = (
     <>
-      {`${selectionMarker(line.selected, color)} `}
+      {`${selectionMarker(line.selected, !plain)} `}
       {split.lead}
     </>
   );
@@ -360,7 +363,7 @@ function WorkSections(
     <Box flexDirection="column" height={Math.max(0, props.budget)} overflow="hidden" flexShrink={0}>
       {hasAttention && (
         <>
-          <Text {...colorProps(color, 'yellow')} wrap="truncate-end">
+          <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
             Attention required
           </Text>
           <Box marginLeft={2} flexDirection="column">
@@ -496,20 +499,21 @@ export interface HomeWorkPageProps {
 /** The docked prompt block: a blank row, the prompt with its invitation, the thin rule, the status line and the hint. */
 function DockedPrompt(props: Readonly<HomeWorkPageProps>): ReactElement {
   const { color, cols } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box flexDirection="column" flexShrink={0}>
       <Box height={1} />
       <PromptEditor
         editor={props.editor}
         color={color}
-        glyph={glyphOf('yourTurn', !color)}
+        glyph={glyphOf('yourTurn', plain)}
         placeholder={DOCKED_PLACEHOLDER}
         cursor={props.promptFocused && props.editor.cursor >= 0}
         maxRows={workEditorRows(props.rows)}
         columns={homeContentColumns(cols)}
       />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {thinRule(homeRailWidth(cols), !color)}
+        {thinRule(homeRailWidth(cols), plain)}
       </Text>
       <StatusRow status={props.status} cols={cols} color={color} />
       <HomeHintText hint={props.hint} color={color} />
@@ -561,6 +565,7 @@ export function workListBudget(
 
 export function HomeWorkPage(props: Readonly<HomeWorkPageProps>): ReactElement {
   const { cols, rows, color, notice } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box
       ref={props.frame}
@@ -573,7 +578,7 @@ export function HomeWorkPage(props: Readonly<HomeWorkPageProps>): ReactElement {
       {/* nothing in the head shrinks: whether the blank row under the way back is drawn is the page's own decision (`workHeadRows`, from 26 rows), not Yoga's */}
       <Box flexShrink={0}>
         <Text {...dimProps(color)} wrap="truncate-end">
-          {WAY_BACK_LINE}
+          {wayBackLine(plain)}
         </Text>
       </Box>
       {workHeadRows(rows) > 1 && <Box height={1} flexShrink={0} />}

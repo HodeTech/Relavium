@@ -145,17 +145,16 @@ export const mutations = [
     group: 7,
     path: format,
     files: renders,
-    before: "return notes.length === 0 ? amount : `${amount} known; ${notes.join('; ')}`;",
-    after: 'return amount;',
+    before: 'return notes;',
+    after: 'return [amount];',
   },
   {
     id: 'unconditional-free-zero',
     group: 7,
     path: format,
     files: renders,
-    before:
-      'return microcents === 0 &&\n    coverage !== undefined &&\n    isUsageCoverageComplete(coverage) &&\n    unpricedCalls === 0',
-    after: 'return microcents === 0',
+    before: 'else if (microcents > 0 || notes.length === 0)',
+    after: 'else if (microcents >= 0)',
   },
   {
     id: 'retain-completed-identity',

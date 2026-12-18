@@ -695,6 +695,13 @@ export class DelegationHost {
       return refusal(
         'The follow-up contains recognized credential-shaped text. Remove it and retry.',
       );
+    // Do not retire an existing answer or claim another worker slot
+    // until a follow-up can actually start. An in-flight turn can still
+    // change its usage, so queued work is checked again at dispatch.
+    if (worker.status === 'completed' && !worker.turnRunning) {
+      const reason = this.#tokenRefusal(worker);
+      if (reason !== undefined) return refusal(reason);
+    }
     worker.pending.push(renderFollowUp(control.message));
     this.#options.onProgress(
       `Follow-up queued for ${worker.name}${worker.turnRunning ? ' · it will be delivered at the next safe boundary' : ''}.`,
@@ -967,11 +974,26 @@ export class DelegationHost {
   }
 
   /** The one turn-admission token check, shared by the first turn and every descendant-delivery turn. */
-  #enforceTokenCap(worker: Worker): boolean {
+  #tokenRefusal(worker: Worker): string | undefined {
     const tokenCap = this.#options.childMaxTotalTokens ?? 0;
     const usedTokens = worker.tokens.input + worker.tokens.output;
-    if (tokenCap <= 0 || usedTokens === 0 || usedTokens < tokenCap) return false;
-    this.#fail(worker, `The worker reached its ${String(tokenCap)}-token budget.`);
+    if (tokenCap === 0) return undefined;
+    if (
+      !worker.usageComplete ||
+      ![tokenCap, worker.tokens.input, worker.tokens.output, usedTokens].every(
+        (n) => Number.isSafeInteger(n) && n >= 0,
+      )
+    ) {
+      return 'Cannot verify the token budget. Worker usage is missing, incomplete or still pending.';
+    }
+    if (usedTokens < tokenCap) return undefined;
+    return `The worker used ${usedTokens.toLocaleString('en-US')} of ${tokenCap.toLocaleString('en-US')} tokens. No follow-up sent.`;
+  }
+
+  #enforceTokenCap(worker: Worker): boolean {
+    const reason = this.#tokenRefusal(worker);
+    if (reason === undefined) return false;
+    this.#fail(worker, reason);
     return true;
   }
 

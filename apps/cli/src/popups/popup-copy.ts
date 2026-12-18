@@ -2,7 +2,7 @@
  * `[c] copy` on the popups that show a report ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §1: every report popup offers it, because a closed report leaves nothing to re-read and pasting one into a bug report is the common case):
  * the `/doctor` popup and the four report popups share one path (`attemptClipboardWrite`, OSC 52 through the host's one clipboard closure), one
- * sentence family (`Cost: sent 412 characters to the clipboard.`, `Doctor: sent …`) and nothing written anywhere but the popup host's
+ * sentence family and nothing written anywhere but the popup host's
  * notification channel.
  *
  * **What is copied is what is drawn.** A report popup's own lines, which every builder has already scrubbed with the full floor
@@ -14,6 +14,7 @@
 
 import {
   attemptClipboardWrite,
+  CLIPBOARD_SENT,
   type ClipboardOutcome,
   type ClipboardWriter,
 } from '../render/clipboard.js';
@@ -46,13 +47,13 @@ export function reportCopyText(lines: readonly string[], plainGlyphs: boolean): 
   return withGlyphForm(plainGlyphs, () => lines.map((line) => popupText(line)).join('\n'));
 }
 
-/** What a copy says, under the popup's name and short enough for the popup's legend row, where it is drawn beside the way back (`Cost: sent 412 characters to the clipboard.`). */
+/** What a copy says, under the popup's name and short enough for the popup's legend row, where it is drawn beside the way back. */
 export function popupCopyNotice(label: string, outcome: ClipboardOutcome): string | undefined {
   switch (outcome.kind) {
     case 'written':
-      return `${label}: sent ${String(outcome.characters)} characters to the clipboard.`;
+      return `${label}: ${CLIPBOARD_SENT}`;
     case 'failed':
-      return `${label}: the clipboard request failed.`;
+      return `${label}: clipboard request failed locally.`;
     case 'too-large':
       return `${label}: too large for the clipboard.`;
     case 'empty':
@@ -82,7 +83,9 @@ export function copyPopupText(
   }
   void attemptClipboardWrite(clipboard, text).then((outcome) => {
     const notice = popupCopyNotice(label, outcome);
-    if (notice !== undefined) context.notify(notice);
+    if (notice === undefined) return;
+    if (outcome.kind === 'written') context.notify(notice, 'success');
+    else context.notify(notice);
   });
 }
 
