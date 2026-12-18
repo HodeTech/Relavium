@@ -75,6 +75,10 @@ describe('title excerpts from live authored messages', () => {
       ),
     ).toBe('Fix CI');
     expect(capture('Thanks.')).toBeUndefined();
+    expect(capture('TEŞEKKÜR EDERİM')).toBeUndefined();
+    expect(capture('HAYIR.')).toBeUndefined();
+    expect(capture('HAYIR, CI testini düzelt')).toBe('HAYIR, CI testini düzelt');
+    expect(capture('x'.repeat(2042) + ' ﹟441')).toBe('x'.repeat(2042));
     expect(capture('Fix @team CI')).toBe('Fix @team CI');
   });
   it('checks the entire source before clipping or normalization', () => {

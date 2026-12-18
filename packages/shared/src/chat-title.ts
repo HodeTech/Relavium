@@ -64,7 +64,7 @@ function fit(text: string, bytes: number): string {
   let clipped = text.slice(0, end);
   // Both fitting passes can split a reference. Never authorize its prefix.
   if (end < text.length && /^\p{N}/u.test(text.slice(end).normalize('NFKC')))
-    clipped = clipped.replace(/[#＃]\s*[\p{N}]*$/u, '');
+    clipped = clipped.replace(/[#＃﹟]\s*[\p{N}]*$/u, '');
   return clipped.trimEnd();
 }
 

@@ -114,7 +114,13 @@ export function* eligibleChatTasks(
     if (remaining < 0) return;
     if (mask(text) !== text || !intactChatText(text.replace(/[\t\n\r]/gu, ' '))) continue;
     const prose = authoredText(text, source.fileMarkers ?? []);
-    if (!prose || GREETING.test(prose) || mask(prose) !== prose) continue;
+    if (
+      !prose ||
+      GREETING.test(prose) ||
+      GREETING.test(prose.toLocaleLowerCase('tr')) ||
+      mask(prose) !== prose
+    )
+      continue;
     const normalized = prose.normalize('NFKC');
     if (normalized.length > MAX_SOURCE_UNITS || mask(normalized) !== normalized) continue;
     yield prose;
