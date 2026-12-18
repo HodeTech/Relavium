@@ -3995,3 +3995,76 @@ describe the proposed activation. No change to the persistence format.
 
 These results precede independent review, further journeys and release
 qualification. No activation follows from these tests alone.
+
+### Step 7b · First cumulative review
+
+Three independent reviewers assessed `a6a79a5dc..987cb5583` as if
+enabled, including a separate generated execution and recipient review.
+All three withheld approval. The production guard stays in place.
+
+1. Tie a refused start to its initiating instruction. Reject a second
+   start, check direct imperative clauses, keep saved launches separate
+   and protect conditional English and Turkish requests. Recognize
+   additional explicit scout and synthesis wording. A reviewed proposal
+   cannot silently widen the discovery paths. Continuations inherit the
+   earlier read ceiling.
+2. On each admission, require a contributing model disclosure to have
+   a live task or chat grant for an actual role in the operation.
+   Discovery alone is insufficient. The chooser keyed withdrawals by
+   callback. Give each live role its own callback so that a later role
+   cannot displace it. Stop the root on cancellation, withdrawal or
+   expiry. Retain the connection witnesses and recheck the underlying
+   file, directory and search observations before a linked assignment.
+3. Preserve the exact lineage of a continued question and its answer.
+   Hold a blind review on clarification rather than passing a parent
+   answer from a conversation containing earlier findings. Keep a
+   single authoritative collection for manual release and ledger
+   eviction. Leave ordinary follow-up text alone with no selection.
+4. Keep uncertain, cancelled and failed scopes from returning under
+   new job IDs. Block never-sent descendants on invalidation and check
+   the exact source attempt again before reuse. Keep the approved
+   source set through synthesis failure and repair. Hold room for
+   planning, the last revision and the depth of the final step.
+5. Protect an operator pause. Wait on capacity and coalesce nearby
+   successes without delaying the last settlement or a question.
+   Activity counts provider invocations independently of preflight
+   limits. A targeted instruction uses a separate editor and full
+   review before the confirmation chord.
+6. Deliver a pending terminal observation once. Bound reports by their
+   encoded size, reserve envelope space and page a set of reports
+   before joining. A 20 KiB synthesis with a final marker reached the
+   planner in both hosts. Earlier tests used the fixture count twice.
+   Now the planner reads the delivered discovery report to choose jobs.
+7. A live completed report can reach a new draft through the existing
+   [4D review](recovery.md#workflow-handoff) and a temporary,
+   root-only audience. A modified input between preview and submission
+   stopped the send. A successful send recorded the reviewed excerpt
+   as `workflow-report` without its control ID. The ordinary turn
+   queue serializes a fixed save. An interrupted decision leaves chat
+   usable. An uncertain publication calls for inspection before retry.
+
+Five new transition cases failed against the earlier implementation.
+The current focused core set passed all 31. All seven initial CLI
+controls reproduced failures before correction. With expiry and
+guarded Activity guidance, all nine passed. The first guidance test
+attempted to advance while the typing guard was active. Wait for the
+fresh frame and quiet interval. Ten chat journeys in the two hosts
+passed, now including one portable reviewer, an interrupted approval,
+a real local fixed save and an unchanged file after another save.
+Two packaged transport cases passed. These checks used simulated
+provider responses and disposable homes. They do not establish live
+service behaviour or participant outcomes.
+
+A package coverage run overlapping edits used the earlier core with
+four newly changed assertions. Discard that run. A workspace check
+caught an incomplete Activity fixture and focused lint rejected an
+untyped test matcher. Supply the empty worker port and narrow the
+observation before matching its text.
+
+Workspace lint, type checks and tests passed 28 of 28 with 24 cached.
+Core passed 6,828 with one skip. CLI passed 37,089 with 84 skips
+across 1,442 files. Seven builds and all 177 startup controls passed.
+The bundle still has 252 outputs, 1,191 inputs and 18 externals.
+All 571 CLI usage controls and the 23 usage and 141 secrets mutation
+sites retained their expected inventories. Local documentation checks
+resolved all 4,330 path references and 236 changed anchors.

@@ -1734,10 +1734,22 @@ tasks. Planning itself can use the model and incur charges. Check which
 models receive the brief, project reads and other reviewers' evidence.
 
 Open `/activity` to inspect the live project. Pause new tasks to let
-in-flight requests finish. Resume when ready, stop a branch or stop the
-whole review. A pause keeps the original deadline. Review a proposed
+in-flight requests finish. Only the operator can release this pause.
+Resume when ready, stop a branch or stop the whole review. A pause
+keeps the original deadline. Use **Guide** on a task to request a
+checkpoint or send direction. Read the destination and message before
+confirming. The planner receives the text at the next update. The named
+task can receive it on a future attempt. Sent requests stay unchanged. Review a proposed
 repair or named omissions before agreeing. Check the final coverage
 and unknown charges even if some branches succeeded.
+
+To discuss a completed report in the same chat, choose **Use result
+in next message** on the workflow. Check the excerpt, recording notice
+and destination before attaching. Add instructions in the composer and
+send them yourself. The attachment gives no permission to run anything.
+A changed read, expired permission or restored history can make a
+report unavailable. A completed branch can remain available after
+another branch failed.
 
 In the same open chat, select an eligible reviewer in Activity and send
 `Follow up: ` with the next instruction. Use `New reviewer: ` after

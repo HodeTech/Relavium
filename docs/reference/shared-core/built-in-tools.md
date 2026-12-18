@@ -581,9 +581,16 @@ reviewer and instruction. It cannot add a team.
 Use a new operation ID for a new decision. Supply the live `run` and current
 revision as `base` on subsequent calls. Use `observe` with `after` set to
 the last sequence and optional `waitMs` up to 300000. A bounded wait needs
-no provider polling. `revise` names dependent tasks, input scopes and
+no provider polling. When `information.moreReports` is true, observe again
+before joining. The [model-facing result](../../../packages/core/src/tools/types.ts)
+limits each delivery. Leave 20 KiB for the observation and refuse an
+individual report that needs more than the remaining 30 KiB after JSON
+string encoding. `revise` names dependent tasks, input scopes and
 coverage. `answer` and `skip` target a question on a particular attempt.
-`repair` requests one replacement for a settled failure. `pause` holds new
+`repair` requests one replacement for a settled failure. A changed
+task label cannot reopen a held input scope. Admitting synthesis fixes
+its source set. A continuation names the exact earlier attempt and
+can only narrow its reads. `pause` holds new
 tasks, `resume` rechecks eligibility and `stop` targets a task or the run.
 `join` names omissions for explicit partial review or supplies an empty
 list. A successful decision can still report a failed or incomplete run.
