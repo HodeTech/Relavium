@@ -296,7 +296,8 @@ A persistent definition must be reviewed through operator-owned authoring. A mod
 - **Prompt injection → no new authority.** The specialist's role is model-authored text and can be an injection
   surface, so it is bounded (4,000 chars) and travels as labelled data in the first user message, never in the
   child's system prompt. It cannot change the child's tools, model, fs scope, approvals or delegation. The child
-  has read-only local tools and no egress; its result is framed as untrusted data to the parent.
+  has read-only local tools. It can send the assignment and tool results to its approved model.
+  The child has no general network tool. The parent receives its result as untrusted data.
 - **No secrets.** Recognized credential-shaped text in a name, role, task, context, file reference, follow-up or
   answer is refused. Child definitions never contain a key; keys stay in the host resolver.
 - **A question is not approval.** `ask_user` relays a question and its answer; it changes no permission. A child's

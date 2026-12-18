@@ -226,8 +226,8 @@ requires a separate authorized action. A report cannot trigger either.
    for planning already performed.
 5. Bound task count, depth, fan-out, revisions, evidence bytes, retries,
    idle waits, planning operations, requests per revision, wall time and concurrency
-   across the entire run. Derive concrete defaults in unit 0 from existing
-   ceilings and measured overhead. Record and test every bound at limit
+   across the entire run. Use the [selected defaults](implementation-log.md#limits-selected-for-the-implementation)
+   and existing ceilings. Record and test every bound at limit
    and limit plus one before enabling. Keep existing lower operator limits,
    the inline concurrency cap and the single wall clock across revisions.
    Stop repeated plans without progress. Never reset limits by splitting.

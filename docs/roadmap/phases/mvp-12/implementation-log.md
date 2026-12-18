@@ -2752,3 +2752,207 @@ Package coverage passed 520 files and 13,946 tests with 13 skipped.
 Coverage was 93.92% for lines, 91.36% for branches and 95.51% for functions.
 These local and synthetic checks leave participant, platform and
 production qualification separately identified in [verification](verification.md).
+
+## Step 7 · Source review and capacity measurements
+
+Three independent source reviews covered [live choices](worker-choice.md),
+[agent continuity](agent-continuity.md) and [adaptive work](dynamic-workflows.md).
+Corrected two premises before implementation. An answer already requires
+a matching question revision. A read-only specialist can still send data
+to its model. Existing grants, result acknowledgements and provider
+checks stay in force. A choice must survive each relevant check, including
+after a first send. A matching provider and model name does not identify
+the selected account.
+
+### Unit 0 · Worker and run overhead
+
+On the reference Mac I used an isolated copy of `a6c266354` and Node
+22.23.1. The [delivery fixture](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+provided real parent and delegated sessions, the CLI handler, a migrated
+temporary database and scripted streaming completions. I varied only
+the worker text length and used distinct child IDs. Each cycle opened
+a fresh parent, started 16 single-turn workers in order and waited for
+each synthesized response. Each completed worker remained resident.
+No files or external APIs were used as task inputs.
+
+To repeat, collect heap usage after two forced collections before
+launch, every four completions and 20 ms after releasing the session.
+Do not retain the request objects or a spy on the parent. My first
+harness retained a spy, which distorted the released heap. I removed
+it before these samples. Discard one warm-up cycle per reply size.
+The three measured cycles per size include live sessions, parent
+history, the scripted reply chunks and fixture instrumentation. Each response had an identifying
+prefix and either
+`short` or 10,000 copies of `xü`. The long response alone uses about
+30,000 UTF-8 bytes. The long case measures retention with a clipped
+automatic delivery. It exceeds the 24 KiB quoted frame budget. A
+synthesis call in this control cannot prove intact delivery. Every cycle ended with four
+active resources
+reported by Node and zero timeouts. The released heap moved from
+237,485,824 to 237,979,800 bytes over the six measured cycles. This
+short trace includes the runner and does not establish a leak bound.
+
+| Worker response | Heap growth at 16 idle contexts in KiB | Local acceptance in ms | First child request in ms | Parent synthesis request in ms |
+|---|---|---|---|---|
+| Short | 1,401 / 1,398 / 1,339 | 1.03 / 2.65 / 2.87 | 2.84 / 5.16 / 5.49 | 92.52 / 95.53 / 96.36 |
+| Long | 2,165 / 2,151 / 2,138 | 1.00 / 2.58 / 2.71 | 2.80 / 5.04 / 5.26 | 100.11 / 112.31 / 116.94 |
+
+Timing cells are median / nearest-rank p95 / maximum from the call to
+`delegateTask`, 48 samples per size and zero failures. The third timing
+includes inbox coalescing. It is separate from keyboard acknowledgement.
+
+For the [fixed inline control](../../../../apps/cli/src/chat/inline-workflow.test.ts)
+I replaced the single agent node with a sequential chain of distinct
+nodes sharing the same definition. Each returned a numbered checkpoint
+and 200 ASCII characters. One warm-up and 30 measured runs per size,
+rotating 1, 4, 8 and 16, gave the following local times in milliseconds.
+Every requested node completed once. This measures fixed chain size
+and excludes network latency. The fan-out, revision, retry and byte
+limits below are engineering choices to verify on the adaptive path.
+
+| Agent nodes | To first request | To settlement |
+|---:|---:|---:|
+| 1 | 0.62 / 1.12 / 1.61 | 0.81 / 1.37 / 1.99 |
+| 4 | 0.64 / 1.10 / 1.41 | 1.58 / 2.38 / 2.53 |
+| 8 | 0.79 / 1.47 / 2.33 | 2.57 / 4.01 / 4.88 |
+| 16 | 1.10 / 2.15 / 2.51 | 5.18 / 7.06 / 7.46 |
+
+### Unit 0 · Choice and continuity controls
+
+For the existing [model picker](../../../../apps/cli/src/engine/model-catalog-scale.test.ts)
+I varied the dense inventory at `a6c266354` to three and twenty synthetic
+accounts with 50 entries each. The reviewed routes used local fixtures.
+Opening took 28 statements at both sizes. With package coverage running
+on one worker, three warm-ups and 30 measured approved openings gave
+the following times. Filtering made no credential checks. These are
+controls for comparison with the new discovery operation.
+
+| Entries | Initial approved render in ms | Open in ms, median / p95 / max | Connected list in ms, median / p95 / max | Retained heap in MiB |
+|---:|---:|---:|---:|---:|
+| 150 | 10.02 | 3.65 / 4.10 / 4.12 | 0.208 / 0.238 / 0.239 | 0.35 |
+| 1,000 | 41.75 | 16.50 / 17.22 / 17.34 | 0.326 / 0.422 / 0.815 | 1.99 |
+
+I extended the delivery fixture on both hosts. Three project reads in
+one round appeared in the next physical child request. After settlement,
+synthesis and an unrelated parent turn, both a one-off and a catalog
+child saw their first assignment and report without the unrelated
+message or raw file bodies. A fresh worker with the same name saw
+neither the earlier job nor its report. At 30 input and 12 output tokens
+per physical attempt, the exact 84-token ceiling refused a follow-up
+and kept the answer available. On **both hosts** the ninth assignment
+instead returned `ok`, then failed the worker and hid the previous
+answer. Nine child requests had already run for the first eight turns.
+The failed admission sent no tenth child request.
+
+In a fixed chain with the same definition twice, the second node saw
+only its own user message. That message received the first report only
+with an explicit output reference. Neither variant inherited the first
+assignment or its file reads. Repeated with and without the three reads.
+An early fixture omitted the operator home directory and correctly
+failed the staging ownership check. Creating the private directory with
+mode 0700 resolved that fixture error. Of the twelve combined pre-change
+cases, only the two ninth-turn assertions failed.
+
+I also extended the [packaged Savant control](../../../../apps/cli/src/delegation/catalog-worker.test.ts)
+at `0b0c6bec6`. After three reads and an unrelated parent message,
+the child sent system, user, assistant and user messages with the
+original task, report and follow-up. The raw file marker and unrelated
+message were absent. Its input and output counts increased from 60
+and 24 to 90 and 36. The fresh worker used a different identity.
+Closure blocked the old call. After account rotation on the same
+route, a follow-up returned `ok` before failing and hiding the report.
+The transport saw five requests both before and after that refusal.
+This distinguishes late route rejection from local admission.
+
+Both hosts also passed two controls with a catalog worker and three
+assignments. With `memory: none` the second and third requests omitted
+prior conversation. With a one-turn window the third request contained
+the second assignment and answer but neither the first assignment nor
+its report. Both omitted raw tool data and the unrelated parent turn.
+
+To isolate local capacity, I held transport cleanup acknowledgements
+for two child and six parent requests on the same reviewed route.
+The nominally accepted follow-up failed without a ninth request, hid
+the earlier report and showed the same route, credential and policy
+message as an account change. The regression uses an explicit release
+barrier. It checks for no automatic replay and then a deliberate new
+submission after capacity returns.
+
+### Limits selected for the implementation
+
+Use the last measured point of 16 idle agents per open chat, shared
+across direct, nested and adaptive contexts. Evict eligible least
+recently used entries first. For admission estimate at
+least 192 KiB for each retained session including each nested session,
+plus the encoded retained state, with an 8 MiB shared idle budget.
+At 16 agents that reserves 3 MiB before content, above the highest warm
+16-worker measurement. Charge dependencies, assignment data, summaries,
+messages and report copies wherever retained. The byte charge is an
+admission rule. Heap, slots and handles require separate post-change
+measurements. Give review, cleanup, question and pending delivery pins
+a separate shared allowance of 32 entries and 16 MiB. This is a new reservation
+policy. The [root inbox](../../../../apps/cli/src/delegation/delivery-batch.ts)
+can already drop references above 32, including questions, and a
+nested frame queue holds eight. Reserve on each hop before promising
+a return, separately from the queues. Keep each delivery turn within
+eight frames, 24 KiB quoted in total and 24,000 characters per frame.
+A clipped preview cannot consume the full report. Pin an exact
+single-use return for at most five minutes and respect any earlier
+deadline. Review, pending delivery or cleanup cannot be displaced to
+make room. Report exhaustion when no safe release is possible.
+Check below, at and above count and bytes with restoration, saturation,
+clipping and at least three fill and release cycles. Keep existing
+execution and report ceilings separate.
+
+For one adaptive operation, the measured 16-node case leaves room
+for a scout, seven reviewers, verification, repair and synthesis.
+Use 16 task identities, dependency depth 8 and fan-out 8.
+The [worker tree](../../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md)
+retains depth three and the operator's live limit (20 by default,
+zero for unlimited). Allow 16 revisions,
+32 planning operations including rejected changes, one repair per
+task and four repairs overall. Allow 32 physical requests per revision
+and 128 total including planner, correction, tool continuations,
+compaction and synthesis. Count the first planning call, preview,
+any ordered fallback and every physical retry from the original clock.
+Permit at most one safe transient retry per request and eight across
+the operation, within the existing caller allowance. Do not add a retry
+layer. A replay of an identical operation returns the recorded decision
+without consuming another slot or sending again. Stop repeated proposals
+without progress.
+Limit evidence to 1 MiB per run and 64 KiB per task, respecting the
+lower [tool result ceiling](../../../../packages/core/src/tools/types.ts)
+where it applies. Bound an idle wait at five minutes. Preserve the
+[inline limits](../../../../apps/cli/src/chat/inline-workflow.ts) of
+four concurrent nodes, 15 minutes by default and a maximum of 30
+minutes. Keep the root planning turn independent of node slots.
+Reserve headroom for control and synthesis before admitting a branch.
+Where the two compete for one account, narrow launches or report
+capacity. All revisions share the original clock. Lower operator limits
+win. These bounds belong to the operation and leave ordinary chat
+turn policy unchanged. Verify the exact limits and one beyond before
+activation. An incomplete delivery or tool response is never evidence
+of full coverage.
+
+### Review sequence
+
+1. **7a** covers 3H, the common controls for 3J and direct child use.
+   Establish the actual deployment, effort and grant at launch and on
+   the wire. Prove local discovery, private choice review, recipient
+   withdrawal, spend checks and exact observed assignments before
+   allowing a changed receiver. Prove continuation, isolation and
+   bounded retention in the direct path. Preserve paused returns by
+   assignment and report version. An unread result stays distinct
+   until a valid replacement explicitly supersedes it.
+2. **7b** covers 3I.2–4 and the remaining workflow integration of 3J.
+   Admit the original purpose before planning or sending. Use the
+   shared chooser with an independent binding per occurrence. Keep
+   the reviewed grant and portable intent separate. Exercise live
+   control, accounting, selective repair, synthesis and linked
+   follow-ups on the shared
+   ownership path. Keep fixed executions isolated.
+
+Both steps require two independent reviews and separate security
+sittings. The second step depends on the first for consent, billing
+and retention. Defining the plan and validating the measurements do
+not activate a new model or a new execution path.
