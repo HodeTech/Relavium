@@ -3608,3 +3608,40 @@ All 28 tasks and seven builds passed on the correction. CLI passed
 Bundle closure passed at 252 outputs, 1,181 inputs and 18 dependencies.
 All 571 pinned CLI cases and the 23 usage and 141 secrets mutation
 sites matched. Links and changed anchors resolved.
+
+### Step 7a · Sixth cumulative D64 review
+
+At `0ac0982df` the general review requested one high, two medium and
+one low correction. The separate security sitting reported three
+medium findings, one overlapping the general review's high finding.
+
+- Recheck the current effort restriction when reviewing and admitting
+  a new assignment for a previously selected agent. A High assignment
+  on the chat deployment could otherwise reopen after a Low pin.
+  Check the exact connection. The control on another model continued.
+- Expose a separate operator withdrawal action for the renewed
+  assignment until the return is resolved. Do not mint a new model
+  choice. Show the five-minute maximum in the review. Exercise
+  delivery and withdrawal after both success and failure. An old
+  action has no effect on a later assignment.
+- End idle permission on literal draft submissions outside the normal
+  chat path. Both creation and sample text on each host formerly left
+  the two selected models available. All four now clear them before
+  the next model inquiry.
+- Preserve dispatch, return and retention through a favorite or a
+  timestamp change. Each stops on a tool capability change.
+- Replace the instruction to wait on a failed or stopped worker with
+  its disposition and a next action. The availability query reads
+  the same window and compaction flags without serializing session
+  contents. Keep the byte calculation at retention admission.
+
+In isolation five assignment checks, the picker check and four draft
+checks failed on the earlier behavior. The corrected paths passed.
+All 121 session engine tests and 652 CLI cases across 14 suites passed
+with one CLI skip.
+
+The 28-task lint, type and test check passed, as did all seven builds.
+CLI passed 36,989 cases with 84 skipped and core 6,795 with one
+skipped. All 177 bootstrap controls passed. Bundle closure passed at
+252 outputs, 1,181 inputs and 18 dependencies. All 571 pinned CLI
+cases and 23 usage and 141 secrets mutation sites matched.

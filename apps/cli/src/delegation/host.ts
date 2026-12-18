@@ -99,6 +99,7 @@ export interface DelegatedChildSession {
     ) => Promise<void>;
     readonly lastRequestComposition?: () => unknown;
     readonly canContinueRecipient?: () => boolean;
+    readonly conversationVisibility?: import('@relavium/core').AgentSession['conversationVisibility'];
     readonly retainedConversation?: import('@relavium/core').AgentSession['retainedConversation'];
     readonly completedTurnCount?: number;
     readonly turnLimits?: { readonly max_turns: number | undefined };
@@ -306,6 +307,7 @@ interface Worker {
   approvedRevision?: number;
   releaseFacts?: () => void;
   unlinkFacts?: () => void;
+  unlinkRenewal?: () => void;
   reviews?: Set<object>;
   tracked?: true;
   selection?: WorkerRoute;
@@ -1561,10 +1563,21 @@ export class DelegationHost {
     }
     if (renewal) {
       worker.approvedRevision = worker.revision + 1;
-      if (this.#options.choices)
+      if (this.#options.choices) {
+        worker.unlinkRenewal = this.#options.choices.reviewReturn(
+          'Assignment ' + String(worker.approvedRevision) + ' · ' + worker.displayName,
+          [
+            worker.selection?.recipient ?? this.#options.choices.recipient(),
+            worker.agent.reasoning_effort ?? 'Default effort',
+            worker.id,
+            'One assignment and its return · up to five minutes after completion',
+          ].join(' · '),
+          () => this.#revoke(worker),
+        );
         worker.unlinkFacts = this.#options.choices.watch((inspect) => {
           if (!worker.retained?.(inspect)) this.#revoke(worker);
         });
+      }
     }
     for (const fact of facts) worker.disclosures.add(fact);
     if (!reopening) worker.pending.push(followUp);
@@ -1844,10 +1857,14 @@ export class DelegationHost {
           this.#visible(worker)
             ? undefined
             : 'Report permission ended. Read locally or start an independent check.',
-        continuationRefusal: () =>
-          worker.status === 'completed' && worker.settledOnce && !this.#closed
+        continuationRefusal: () => {
+          if (this.#closed) return 'Chat closed. Start a new worker.';
+          if (worker.status === 'failed' || worker.status === 'stopped')
+            return 'Worker ' + worker.status + '. Inspect the outcome before starting new work.';
+          return worker.status === 'completed' && worker.settledOnce
             ? this.#continuationRefusal(worker, undefined, true)
-            : 'Wait for this worker to finish.',
+            : 'Wait for this worker to finish.';
+        },
         contextStatus: () =>
           worker.settledOnce && (worker.status === 'completed' || !worker.built)
             ? this.#contextStatus(worker)
@@ -2120,7 +2137,14 @@ export class DelegationHost {
     // itself chose that route under a one-assignment permission.
     if (this.#depth > 0)
       return this.#options.inheritedLimit?.(worker.agent.reasoning_effort, inspect);
-    if (worker.source === 'catalog' || (worker.selection && worker.selection.scope !== 'inherited'))
+    if (worker.source === 'catalog') return;
+    const route = worker.selection;
+    if (
+      route &&
+      (route.provider !== this.#options.parentAgent.provider ||
+        route.model !== this.#options.parentAgent.model ||
+        !isDeepStrictEqual(route.deployment, this.#options.parentDeployment))
+    )
       return;
     return this.#options.choices?.inheritedRefusal(worker.agent.reasoning_effort, inspect);
   }
@@ -2983,6 +3007,8 @@ export class DelegationHost {
     if (!worker.built) delete worker.retained;
     if (!worker.taskOnly) return;
     delete worker.approvedRevision;
+    worker.unlinkRenewal?.();
+    delete worker.unlinkRenewal;
     worker.releaseFacts?.();
     delete worker.releaseFacts;
     worker.unlinkFacts?.();
@@ -3219,7 +3245,7 @@ export class DelegationHost {
   #contextStatus(worker: Worker) {
     if (!worker.built) return 'released' as const;
     if (worker.currentDelivery) return 'pending' as const;
-    const memory = worker.built.session.retainedConversation;
+    const memory = worker.built.session.conversationVisibility;
     if (memory?.summarized) return 'summary' as const;
     if (memory?.visible === 0) return 'no-history' as const;
     return memory?.complete === false ? ('partial' as const) : ('idle' as const);

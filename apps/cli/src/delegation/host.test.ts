@@ -3810,9 +3810,26 @@ it('shares one catalog read across 16 active workers and stops dependent work an
   }
 });
 
-it.each([false, true])(
-  'retains an approved second failure through return and withdrawal %s',
-  async (withdraw) => {
+it.each(['failed', 'stopped'])('gives a terminal continuation reason once %s', async (status) => {
+  const { host, children } = rig({ hang: true });
+  try {
+    const started = await host.delegateTask({ name: 'Example', task: 'Check' });
+    if (started.status !== 'accepted') throw Error('No live worker');
+    const id = started.worker.id;
+    expect(host.operator.continuationRefusal?.(id)).toMatch(/wait/i);
+    if (status === 'failed') children[0]?.release('Unable to continue');
+    else expect(host.stop(id)).toBe(true);
+    await host.status([id], 1000);
+    await vi.waitFor(() => expect(host.operator.contextStatus?.(id)).toBe('released'));
+    expect(host.operator.continuationRefusal?.(id)).toContain(status);
+  } finally {
+    await host.close();
+  }
+});
+
+it.each([false, true].flatMap((withdraw) => [false, true].map((fails) => ({ withdraw, fails }))))(
+  'retains a renewed assignment through return (failure $fails, withdrawal $withdraw)',
+  async ({ withdraw, fails }) => {
     const choices = await taskChoices();
     const { host, children, outcomes } = rig({ choices, hangSecondTurnOnly: true });
     try {
@@ -3848,15 +3865,21 @@ it.each([false, true])(
         { reviewed, recipientSessionId: 'owner-session', maxLines: 100, stage: () => {} },
       );
       expect(retry.status).toBe('ok');
-      children[0]?.release('second turn failed');
+      const permission = choices.actions.inspect()[0];
+      expect(permission?.title).toContain('Assignment 2');
+      expect(choices.active).toBe(true);
+      children[0]?.release(fails ? 'second turn failed' : undefined);
       await host.status([id], 1000);
-      const failure = outcomes[1];
-      if (!failure) throw new Error('Expected failure');
-      expect(failure.worker.status).toBe('failed');
-      expect(host.isDeliveryPending(failure)).toBe(true);
-      if (withdraw) choices.withdraw();
-      else host.recordDelivery(failure, { state: 'sent' });
-      expect(host.isDeliveryPending(failure)).toBe(false);
+      const returned = outcomes[1];
+      if (!returned) throw new Error('Expected second outcome');
+      expect(returned.worker.status).toBe(fails ? 'failed' : 'completed');
+      expect(host.isDeliveryPending(returned)).toBe(true);
+      expect(choices.actions.inspect()).toHaveLength(1);
+      if (withdraw) expect(permission?.withdraw()).toBe(true);
+      else host.recordDelivery(returned, { state: 'sent' });
+      expect(host.isDeliveryPending(returned)).toBe(false);
+      expect(choices.actions.inspect()).toHaveLength(0);
+      expect(permission?.withdraw()).toBe(false);
     } finally {
       await host.close();
       choices.close();
@@ -3994,9 +4017,11 @@ it.each([true, false])(
   },
 );
 
-it.each(['claude-test', 'other'])(
-  'checks a new chat effort limit when a task-scoped lead delegates on %s',
-  async (modelId) => {
+it.each(
+  ['claude-test', 'other'].flatMap((modelId) => [true, false].map((renew) => ({ modelId, renew }))),
+)(
+  'checks a new chat effort limit for a task-scoped lead on $modelId (renew $renew)',
+  async ({ modelId, renew }) => {
     const { WorkerChoices } = await import('./worker-choices.js');
     let narrow = false;
     const choices = new WorkerChoices({
@@ -4027,7 +4052,12 @@ it.each(['claude-test', 'other'])(
       current: () => true,
       parentCurrent: () => true,
     });
-    const { host, built } = rig({ choices, hang: true, maxDepth: 3, onQuestion: () => {} });
+    const { host, built, outcomes, children } = rig({
+      choices,
+      hang: !renew,
+      maxDepth: 3,
+      onQuestion: () => {},
+    });
     const turn = {};
     const end = choices.beginTurn(turn);
     try {
@@ -4044,9 +4074,45 @@ it.each(['claude-test', 'other'])(
       const nested = built[0]?.options.delegation;
       if (lead.status !== 'accepted' || !nested) throw Error('Missing lead');
       expect(built[0]?.agent.reasoning_effort).toBe('high');
+      const id = lead.worker.id;
+      if (renew) {
+        await host.status([id], 1000);
+        const first = outcomes[0];
+        if (!first) throw Error('Missing initial return');
+        host.recordDelivery(first, { state: 'sent' });
+        expect(host.operator.continuationRefusal?.(id)).toBeUndefined();
+      }
       narrow = true;
       await choices.browse(inquiry, 1, turn);
       expect(choices.inheritedRefusal('high')).toContain('limited to low');
+      if (renew) {
+        const preview = host.operator.continuationRefusal?.(id);
+        const approved = await host.control(
+          { id, action: 'send', message: 'Another task', assignmentRevision: 1 },
+          {
+            reviewed: {
+              intent: 'continue',
+              id,
+              revision: 1,
+              instruction: 'Another task',
+              current: () => true,
+            },
+            recipientSessionId: 'owner-session',
+            maxLines: 100,
+            stage: () => {},
+          },
+        );
+        if (modelId === 'other') {
+          expect(preview).toBeUndefined();
+          expect(approved.status).toBe('ok');
+          expect(children[0]?.sent).toHaveLength(2);
+        } else {
+          expect(preview).toContain('limited to low');
+          expect(approved.status).toBe('refused');
+          expect(children[0]?.sent).toHaveLength(1);
+        }
+        return;
+      }
       const child = await nested.delegateTask({ name: 'Review', task: 'Check' });
       if (modelId === 'other') {
         expect(child.status).toBe('accepted');

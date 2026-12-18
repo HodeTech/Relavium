@@ -80,6 +80,23 @@ function identity(entry: ModelPickerEntry) {
 }
 type Capture = () => boolean;
 type Captures = Map<string, Capture | undefined>;
+// Ranking and observation times do not change a reviewed model. Keep
+// all other fields in the comparison, including future capabilities.
+function sameChoice(before: ModelPickerEntry, after: ModelPickerEntry) {
+  if (
+    before.favorite === after.favorite &&
+    before.lastSelectedAt === after.lastSelectedAt &&
+    before.observedAt === after.observedAt
+  )
+    return isDeepStrictEqual(before, after);
+  const effective = (entry: ModelPickerEntry) => ({
+    ...entry,
+    favorite: undefined,
+    lastSelectedAt: undefined,
+    observedAt: undefined,
+  });
+  return isDeepStrictEqual(effective(before), effective(after));
+}
 class InventoryPage {
   readonly #rows = new Map<string, ModelPickerEntry[]>();
   readonly #checked = new Map<Capture, boolean>();
@@ -105,7 +122,7 @@ class InventoryPage {
   }
   matches(entry: ModelPickerEntry, capture: Capture) {
     const rows = this.#rows.get(identity(entry));
-    return this.current(capture) && rows?.length === 1 && isDeepStrictEqual(entry, rows[0]);
+    return this.current(capture) && rows?.length === 1 && !!rows[0] && sameChoice(entry, rows[0]);
   }
 }
 type CatalogRead = Map<Inventory, InventoryPage>;
@@ -347,6 +364,12 @@ export class WorkerChoices {
     this.#pages.clear();
   }
   #turn: object | undefined;
+  // An isolated drafting action consumes a submission but has no model
+  // choice turn of its own. Never make idle choices usable in that path.
+  consumeIdle() {
+    for (const grant of this.#grants.values())
+      if (grant.scope === 'task' && !grant.turn && !grant.owner) this.#remove(grant);
+  }
   beginTurn(turn: object) {
     this.#turn = turn;
     for (const grant of this.#grants.values())
@@ -992,9 +1015,28 @@ export class WorkerChoices {
     this.#notifyWithdrawal();
     return true;
   }
+  readonly #renewals = new Set<ReturnType<ChoiceActions['inspect']>[number]>();
+  // A renewed assignment owns only a stop action. It cannot produce
+  // a discovery key or serve as permission for another assignment.
+  reviewReturn(title: string, details: string, revoke: () => void) {
+    const row = {
+      title,
+      details,
+      withdraw: (): boolean => {
+        if (!this.#renewals.delete(row)) return false;
+        revoke();
+        return true;
+      },
+    };
+    this.#renewals.add(row);
+    return () => {
+      this.#renewals.delete(row);
+    };
+  }
   readonly actions: ChoiceActions = {
-    inspect: () =>
-      [...this.#grants.values()].map((grant) => {
+    inspect: () => [
+      ...this.#renewals,
+      ...[...this.#grants.values()].map((grant) => {
         const entry = local(grant.entry, undefined);
         return {
           title: entry.title,
@@ -1012,13 +1054,14 @@ export class WorkerChoices {
           withdraw: () => this.#withdraw(grant),
         };
       }),
+    ],
     review: async (purpose) => {
       const result = await this.browse({ purpose, tools: false, review: true }, 1, undefined);
       if ('reason' in result) this.#host.notify?.(result.reason);
     },
   };
   get active() {
-    return this.#grants.size > 0;
+    return this.#grants.size > 0 || this.#renewals.size > 0;
   }
   #notifyWithdrawal() {
     const inspect = inspectRoutes();
@@ -1026,6 +1069,7 @@ export class WorkerChoices {
   }
   withdraw() {
     this.#epoch++;
+    for (const row of [...this.#renewals]) row.withdraw();
     this.#aliases.clear();
     this.#grants.clear();
     this.#pages.clear();

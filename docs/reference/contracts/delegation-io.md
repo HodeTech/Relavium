@@ -105,6 +105,8 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   Set `review` to request a local operator decision. A discovery grant
   shares model facts only. A returned opaque choice identifies one
   reviewed connection. It cannot transfer permission across roles.
+  A change to favorites, selection time or refresh time alone leaves
+  the binding intact. Recheck connection, capability and price changes.
   Keep the same filters when paging. If the approved set changes,
   restart on the first page. The review can search by model or account
   without disclosing local account names. Selecting a row for discovery
@@ -115,6 +117,8 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   marks them expired. If an inherited effort restriction expires,
   review it again or explicitly withdraw it before new assignments.
   Recheck a later restriction on queued and reviewed follow-ups.
+  This includes returning to an explicitly selected worker on the
+  same chat model and deployment.
 
   Nested workers see the contexts view. They cannot request a new
   model. A nested one-off assignment inherits the immediate parent's
@@ -141,8 +145,9 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
 A task permission covers one accepted assignment per selected choice in
 the current user turn. From idle Settings the window ends after the
 next submitted user message, including a selection through Activity,
-a queued message or a file alone. The submission may itself be ineligible
-to launch a worker. Automatic worker delivery does not use the window. An unclaimed
+a queued message or a file alone. A literal draft request, review or
+sample also ends the window without lending those permissions to the
+draft. The submission may itself be ineligible to launch a worker. Automatic worker delivery does not use the window. An unclaimed
 permission expires at that turn boundary.
 A one-assignment permission refuses additional work even while running.
 An answer can resolve the existing question. Only the automatic turn
@@ -164,8 +169,11 @@ and release expired grants when the last admitted return ends.
 The reviewed return to the immediate
 parent has at most five minutes, subject to the earlier deadline,
 cancellation and explicit consumption. A chat permission can outlive a
-turn and remains revocable. Both require a current owner, connection
-and operation. Opaque choices are absent from durable model context.
+turn and remains revocable. A reviewed continuation of a one-task
+assignment has its own withdrawal action in Activity through that
+return. Withdrawing the new assignment cannot restore a model choice
+or recall an earlier send. Both scopes require a current owner,
+connection and operation. Opaque choices are absent from durable model context.
 
 `delegation_control` requires an `id` and an `action`. Use the observed
 `assignmentRevision` to identify the assignment. The host checks the

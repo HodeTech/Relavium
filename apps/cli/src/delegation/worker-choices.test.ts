@@ -210,6 +210,27 @@ it('pins two identical provider and model pairs by deployment and never exposes 
   expect(two.valid()).toBe(true);
 });
 
+it('retains a selection across picker updates and still checks tool capability', async () => {
+  const { choices, entries } = inventory('chat');
+  try {
+    const key = await keyOf(choices);
+    const route = choices.admit({ key }, 'worker', true, {});
+    if ('reason' in route) throw Error(route.reason);
+    for (const patch of [{ favorite: true }, { lastSelectedAt: 171 }, { observedAt: 174 }]) {
+      entries[1] = { ...row(1), ...patch };
+      expect(route.valid()).toBe(true);
+      expect(route.returns()).toBe(true);
+      expect(choices.retained([key], route)()).toBe(true);
+    }
+    entries[1] = { ...row(1), toolsQualified: false };
+    expect(route.valid()).toBe(false);
+    expect(route.returns()).toBe(false);
+    expect(choices.retained([key], route)()).toBe(false);
+  } finally {
+    choices.close();
+  }
+});
+
 it('samples each distinct native connection once per review and never reuses a status page for dispatch', async () => {
   const { choices, entries, load, captureConnection } = inventory('chat');
   for (let i = entries.length; i < 800; i++) entries.push(row(i));

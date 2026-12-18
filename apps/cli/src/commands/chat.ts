@@ -4838,11 +4838,13 @@ export function createChatLineHandler(
     line: string,
   ): Promise<boolean> {
     if (port.current() !== undefined && reviewCurrentDraftRequest(line)) {
+      workerChoices?.consumeIdle();
       await runAuthoringFlow(port, 'chat', true, 'resume');
       return true;
     }
     const sample = directDraftSample(text);
     if (sample !== undefined) {
+      workerChoices?.consumeIdle();
       if (interactive && !noticesStopped()) store.appendUser(redactSourceExcerpt(text));
       const refusal = wiring.sendGuard?.();
       if (refusal !== undefined) emitOutput(refusal);
@@ -4853,6 +4855,7 @@ export function createChatLineHandler(
     }
     const direct = directAuthoringRequest(text);
     if (direct === undefined) return false;
+    workerChoices?.consumeIdle();
     await prepareLiteralDraft(port, direct);
     return true;
   }

@@ -2278,7 +2278,8 @@ describe('AgentSession — authored memory request projection (ADR-0095)', () =>
     await s.sendMessage('q2');
     await s.sendMessage('q3');
     const retained = s.retainedConversation;
-    expect(retained).toMatchObject({ visible: 1, complete: false, summarized: false });
+    expect(s.conversationVisibility).toEqual({ visible: 1, complete: false, summarized: false });
+    expect(retained).toMatchObject(s.conversationVisibility);
     expect(retained.bytes).toBeGreaterThan(empty.bytes ?? 0);
     expect(JSON.stringify(retained)).not.toContain('q3');
     expect(captured.requests[2]?.messages.map((message) => message.content)).toEqual([

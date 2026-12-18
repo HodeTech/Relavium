@@ -141,6 +141,7 @@ async function openChat(
     now: Date.now,
     uuid: () => `row-delivery-${String((row += 1))}`,
   });
+  const { createNativePromptChannel } = await import('../render/tui/native-prompt-channel.js');
   const { io } = captureIo();
   const policies = vi.spyOn(built.session, 'setTurnPolicy');
   const handler = createChatLineHandler(
@@ -175,6 +176,7 @@ async function openChat(
     {
       io: { ...io, stdoutIsTty: true, stdinIsTty: true },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
+      ...(modelCatalog ? { notesFlow: createNativePromptChannel().flow } : {}),
       surface: launches?.inline === true ? 'standalone-chat' : 'home-chat',
     },
   );
@@ -1909,6 +1911,28 @@ it.each(
       scripts.push(textTurn('Read the attachment.'));
       await handler.processLine('Attached excerpt', '@readme', { text: '', attachmentOnly: true });
       expect(tree.choices?.inspect()).toHaveLength(0);
+      await tree.choices?.review('worker');
+      expect(tree.choices?.inspect()).toHaveLength(2);
+      const before = parents.length;
+      const input = omitted
+        ? 'test draft: Sample'
+        : 'Create a workflow with one agent. Use my selected model.';
+      if (!omitted) scripts.push(textTurn('No usable draft'), textTurn('No usable draft'));
+      await handler.processLine(input);
+      if (omitted) expect(parents).toHaveLength(before);
+      expect(tree.choices?.inspect()).toHaveLength(0);
+      scripts.splice(
+        parents.length,
+        scripts.length,
+        workerToolRound([
+          'after-draft',
+          'delegation_status',
+          { view: 'models', inquiry: { purpose: 'worker', tools: false } },
+        ]),
+        textTurn('No approved choices'),
+      );
+      await handler.processLine('List the available models.');
+      expect(toolOutput(parents.at(-1), 'after-draft')).toMatchObject({ result: { models: [] } });
       expect(tree.attachment?.preview(row.id, 1, 'continue')).toHaveProperty('reason');
       expect(tree.attachment?.preview(row.id, 2, 'handoff')).toHaveProperty('reason');
     } finally {

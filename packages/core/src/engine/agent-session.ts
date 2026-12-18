@@ -1076,13 +1076,18 @@ export class AgentSession {
       this.#nextInvocationData,
       this.#invocationData,
     ]);
+    return { bytes, ...this.conversationVisibility };
+  }
+
+  /** The inspector and context list need no byte accounting or message traversal. */
+  get conversationVisibility() {
     const memory = this.#memory;
     const n = this.#completedTurnSpans.length;
     const visible =
       memory?.type === 'none' ? 0 : memory?.type === 'window' ? Math.min(memory.window_size, n) : n;
-    const summarized = !!summary && memory?.type !== 'none' && memory?.type !== 'window';
+    const summarized =
+      !!this.#compactionSummary && memory?.type !== 'none' && memory?.type !== 'window';
     return {
-      bytes,
       visible,
       summarized,
       complete: this.#turnCount > 0 && visible === this.#turnCount && !summarized,
