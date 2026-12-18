@@ -140,6 +140,7 @@ export interface DelegationHostOptions {
   readonly parentAgent: Agent;
   /** A live operator-selected effort for specialists that share the parent's route. */
   readonly parentReasoningEffort?: () => ReasoningEffort | undefined;
+  readonly parentCurrent?: () => boolean;
   readonly parentDeployment?: ReviewedModelDeployment | undefined;
   /** The tool ids the parent may actually offer this turn; every child grant is intersected with this. */
   readonly parentTools: readonly string[];
@@ -215,6 +216,22 @@ export interface DelegatedQuestion {
 export class DelegationTree {
   readonly retention = new AgentRetention();
   readonly reports = new ReportHistory(this.retention);
+  #cleanup = 0;
+  closing(owner: object, charge: number) {
+    // An already-running agent can finish while every pin is owned.
+    // Keep its resources charged and refuse admission until they join.
+    if (this.retention.hold(owner, charge, () => {}))
+      return () => {
+        this.retention.take(owner);
+      };
+    this.#cleanup++;
+    return () => {
+      this.#cleanup--;
+    };
+  }
+  get cleanupFull() {
+    return this.#cleanup > 0;
+  }
   #active = 0;
   #spendMicrocents = 0;
   readonly #maxActive: number;
@@ -224,6 +241,7 @@ export class DelegationTree {
   }
 
   admit(): boolean {
+    if (this.cleanupFull) return false;
     if (this.#maxActive > 0 && this.#active >= this.#maxActive) return false;
     this.#active += 1;
     return true;
@@ -274,6 +292,8 @@ interface ChildFrame {
 }
 
 interface Worker {
+  readonly disclosures: Set<string>;
+  reviews?: Set<object>;
   readonly selection?: WorkerRoute;
   unlinkChoice?: () => void;
   finalAttempts?: readonly { ordinal: number; purpose: string; effort: string }[];
@@ -662,24 +682,43 @@ export class DelegationHost {
     return this.#workers.get(id)?.modelRead === true;
   }
 
+  #parentEvidence: LiveEvidence | undefined;
+  #disclosures() {
+    const parent = this.#parentEvidence;
+    if (!parent || parent.work.targeted) return [];
+    return parent.grants.disclosures(parent.current());
+  }
+  #shared(ids: Iterable<string>, route?: WorkerRoute) {
+    const check = {};
+    for (const id of ids) {
+      const allowed = route
+        ? route.receivesFacts(id, check)
+        : this.#options.choices?.allowsDiscovery(id, 'delegate', 'inherit', check);
+      if (!allowed) return false;
+    }
+    return true;
+  }
   #visible(worker: Worker | undefined, inspect?: ReturnType<typeof inspectRoutes>) {
     return (
       !!worker &&
+      this.#shared(worker.disclosures, worker.selection) &&
       (!worker.selection || (inspect ? inspect(worker.selection) : worker.selection.valid()))
     );
   }
 
   bindEvidence(binding: LiveEvidence) {
-    binding.grants.bind((entry, purpose, target) => {
+    this.#parentEvidence = binding;
+    binding.grants.bind((entry, purpose, target, check) => {
       if (this.#closed) return false;
       if (entry.source === 'model-discovery') {
         if (purpose === 'continue' && target)
-          return this.#workers.get(target)?.selection?.receivesFacts(entry.id) === true;
-        return this.#options.choices?.allowsDiscovery(entry.id, purpose, target) === true;
+          return this.#workers.get(target)?.selection?.receivesFacts(entry.id, check) === true;
+        return this.#options.choices?.allowsDiscovery(entry.id, purpose, target, check) === true;
       }
       if (purpose === 'delegate') return false;
       const worker = this.#workers.get(entry.id);
       const route = worker?.selection;
+      if (worker && !this.#shared(worker.disclosures, route)) return false;
       if (purpose === 'continue')
         return (
           !!worker &&
@@ -691,6 +730,17 @@ export class DelegationHost {
       if (!route || !worker) return true;
       if (route.scope !== 'task') return route.valid();
       if (purpose === 'summary') return false;
+      if (entry.source === 'worker-question' || entry.source === 'worker-tool') {
+        for (const [source, relay] of this.#relays)
+          if (
+            relay.worker === worker &&
+            (entry.source === 'worker-question'
+              ? source.worker.questionRevision
+              : relay.revision) === entry.revision &&
+            this.#resolved(source)
+          )
+            return true;
+      }
       if (entry.source === 'worker-question')
         return worker.questionRevision === entry.revision && route.valid();
       if (worker.revision !== entry.revision) return false;
@@ -703,11 +753,49 @@ export class DelegationHost {
     });
   }
 
+  // A successful answer clears the inbox immediately. Keep the exact
+  // question admitted only for the rest of its own automatic turn.
+  readonly #relays = new Map<
+    DelegatedQuestion,
+    { worker: Worker; revision: number; resolved: boolean }
+  >();
+  trackDeliveries(sources: readonly (DelegatedOutcome | DelegatedQuestion)[]) {
+    for (const source of sources) {
+      if (!('request' in source) || !this.isDeliveryPending(source)) continue;
+      const worker = this.#workers.get(source.worker.id);
+      if (worker) this.#relays.set(source, { worker, revision: worker.revision, resolved: false });
+    }
+    return {
+      current: () =>
+        sources.every(
+          (source) =>
+            this.isDeliveryPending(source) || ('request' in source && this.#resolved(source)),
+        ),
+      end: () => {
+        for (const source of sources) if ('request' in source) this.#relays.delete(source);
+      },
+    };
+  }
+  #resolved(source: DelegatedQuestion) {
+    const relay = this.#relays.get(source);
+    if (!relay?.resolved || this.#closed) return false;
+    const { worker, revision } = relay;
+    return (
+      this.#workers.get(worker.id) === worker &&
+      worker.revision === revision &&
+      !isTerminated(worker) &&
+      worker.selection?.returns() !== false &&
+      this.#shared(worker.disclosures, worker.selection)
+    );
+  }
   /** Recheck the original callback object at the turn boundary, even if the worker reopened. */
   isDeliveryPending(delivery: DelegatedOutcome | DelegatedQuestion): boolean {
     const worker = this.#workers.get(delivery.worker.id);
     if (!worker || this.#closed) return false;
-    if (worker.selection && !worker.selection.returns()) {
+    if (
+      !this.#shared(worker.disclosures, worker.selection) ||
+      (worker.selection && !worker.selection.returns())
+    ) {
       if (!('request' in delivery))
         this.recordDelivery(delivery, { state: worker.deliveryInFlight ? 'unknown' : 'dropped' });
       return false;
@@ -1024,7 +1112,12 @@ export class DelegationHost {
     const outcome = this.#outcome(worker);
     const frame = {
       ...outcome,
-      worker: { ...outcome.worker, resultAvailable: true, endedAt: worker.endedAt ?? now },
+      worker: {
+        ...outcome.worker,
+        status: 'completed' as const,
+        resultAvailable: true,
+        endedAt: worker.endedAt ?? now,
+      },
     };
     const label = worker.deliveryReceipt ? deliveryLabel(worker.deliveryReceipt) : 'Earlier report';
     const deadline =
@@ -1088,6 +1181,9 @@ export class DelegationHost {
         scope: 'this chat and project',
         task: worker.displayTask,
         lastJob: displayText(worker.taskSummary),
+        ...(worker.successes
+          ? { freshness: 'Historical. Re-read current inputs before relying on previous findings.' }
+          : {}),
         status: worker.settling ? 'collecting' : status,
         context: done ? this.#contextStatus(worker) : worker.settledOnce ? 'released' : 'busy',
         ...(worker.question ? { questionRevision: worker.questionRevision } : {}),
@@ -1260,6 +1356,14 @@ export class DelegationHost {
       this.#options.onProgress(`Answer accepted for ${worker.name}.`);
       return this.#read(worker, true, read);
     }
+    if (worker.selection?.scope === 'task')
+      return refusal(
+        'The permission covers one assignment. Review a new task before sending more work.',
+      );
+    if (worker.agent.fallback_chain?.length)
+      return refusal(
+        'This catalog agent has multiple routes. Start a new assignment without the earlier conversation.',
+      );
     if (worker.isolated)
       return refusal(
         'This independent review cannot receive follow-ups. Submit a fresh, clean brief.',
@@ -1299,6 +1403,9 @@ export class DelegationHost {
     }
     // An idle, completed worker reopens for the follow-up: the same worker, lineage and spend are retained.
     // It re-enters the shared live-worker tree and gets a fresh wall clock before it runs again.
+    const facts = this.#disclosures();
+    if (!this.#shared(facts, worker.selection))
+      return refusal('Model sharing permission changed. Review again.');
     const reopening = worker.status === 'completed' && !worker.turnRunning;
     if (reopening && !this.#tree.admit()) {
       return refusal(
@@ -1307,13 +1414,14 @@ export class DelegationHost {
     }
     const followUp = {
       text: renderFollowUp(control.message),
-      summary: summaryOf(displayText(control.message)),
+      summary: summaryOf(this.#inert(displayText(control.message))),
       additional: control.deliverable === 'additional',
     };
     if (reopening && !this.#archive(worker, followUp.additional)) {
       this.#tree.release();
       return refusal('Report history is full. Collect pending reports before continuing.');
     }
+    for (const fact of facts) worker.disclosures.add(fact);
     if (!reopening) worker.pending.push(followUp);
     this.#projection.assignments.queue(worker.id, control.message);
     this.#options.onProgress(
@@ -1395,11 +1503,17 @@ export class DelegationHost {
     readonly requested: readonly string[] | undefined;
     readonly omitted: readonly string[];
   }): Promise<DelegationLaunch> {
+    const disclosures = new Set(this.#disclosures());
     await Promise.resolve();
     this.#options.assertAdmitting();
-    if (input.selection && !input.selection.valid())
+    if (
+      !this.#shared(disclosures, input.selection) ||
+      (input.selection && !input.selection.valid())
+    )
       return refusal('Choice expired. Review models before launching.');
     if (this.#closed) return refusal('This chat is closing; no new worker can start.');
+    if (this.#tree.cleanupFull)
+      return refusal('Worker cleanup is at capacity. Wait for it to finish.');
     for (const text of [input.task.task, input.task.context ?? '']) {
       if (redactSourceExcerpt(text) !== text || looksLikeProviderKey(text))
         return refusal('The task contains recognized credential-shaped text. Remove it and retry.');
@@ -1441,6 +1555,7 @@ export class DelegationHost {
       parent: this.#options.parentTools,
     });
     const worker: Worker = {
+      disclosures,
       ...(input.selection ? { selection: input.selection } : {}),
       ...(input.isolated ? { isolated: true as const } : {}),
       reducedGrant: input.requested?.some((id) => !grant.granted.includes(id)) === true,
@@ -1450,14 +1565,14 @@ export class DelegationHost {
       calls: 0,
       successes: 0,
       errors: 0,
-      displayTask: summaryOf(displayText(input.task.task)),
-      displayName: displayText(input.name).slice(0, 64),
+      displayTask: summaryOf(this.#inert(displayText(input.task.task))),
+      displayName: this.#inert(displayText(input.name)).slice(0, 64),
       grant,
       id,
-      name: input.name.slice(0, 64),
-      agentId: input.agent.id,
+      name: this.#inert(input.name).slice(0, 64),
+      agentId: this.#inert(input.agent.id).replaceAll('[model choice]', 'model-choice'),
       source: input.source,
-      taskSummary: summaryOf(input.task.task),
+      taskSummary: summaryOf(this.#inert(input.task.task)),
       agent: input.agent,
       depth: this.#depth + 1,
       ...(input.role === undefined ? {} : { role: input.role }),
@@ -1509,6 +1624,12 @@ export class DelegationHost {
             worker.idleMs + (worker.endedAt === undefined ? 0 : Math.max(0, now - worker.endedAt));
           return { activeMs: Math.max(0, elapsedMs - waitingMs - idle), waitingMs, elapsedMs };
         },
+        recipient: () =>
+          worker.selection?.recipient ??
+          [worker.agent.provider, worker.built?.context?.modelDeployment?.route, worker.agent.model]
+            .filter(Boolean)
+            .join(' · '),
+        holdReview: () => this.#holdReview(worker),
         forgetScope: () => this.#forgetScope(worker),
         forget: () => {
           this.#releaseContext(worker);
@@ -1590,6 +1711,7 @@ export class DelegationHost {
       const deployment = worker.selection
         ? worker.selection.deployment
         : this.#options.parentDeployment;
+      if (this.#options.parentCurrent?.() === false) throw new Error('Parent connection changed.');
       if (worker.selection && !worker.selection.valid()) throw new Error('Model choice expired.');
       const built = await this.#options.buildSession(worker.agent, {
         maxCostMicrocents: childCap,
@@ -1605,6 +1727,13 @@ export class DelegationHost {
         return;
       }
       worker.built = built;
+      const parent = this.#options.parentCurrent;
+      if (parent || this.#parentEvidence) {
+        const current = () =>
+          parent?.() !== false && this.#shared(worker.disclosures, worker.selection);
+        if (!current()) throw new Error('Parent connection changed.');
+        built.liveEvidence?.bindParent(current);
+      }
       if (worker.selection) {
         if (!built.liveEvidence || !worker.selection.valid())
           throw new Error('Model choice expired.');
@@ -1650,6 +1779,11 @@ export class DelegationHost {
       inheritedRoute: worker.selection,
       parentReasoningEffort: () => worker.agent.reasoning_effort,
       parentDeployment: built.context?.modelDeployment,
+      parentCurrent: () =>
+        this.#options.parentCurrent?.() !== false &&
+        built.session.canContinueRecipient?.() !== false &&
+        built.liveEvidence?.available() !== false &&
+        this.#visible(worker),
       parentTools: worker.wiredTools ?? worker.grant.granted,
       onSettled: (outcome) => this.#postChildFrame(worker, outcome),
       onQuestion: (question) => this.#postChildFrame(worker, question),
@@ -1744,6 +1878,9 @@ export class DelegationHost {
     worker: Worker,
     inspect?: ReturnType<typeof inspectRoutes>,
   ): string | undefined {
+    if (worker.selection?.scope === 'task') return 'One assignment only. Review a new task.';
+    if (worker.agent.fallback_chain?.length)
+      return 'Multiple routes configured. Start a new agent without earlier history.';
     if (!this.#visible(worker, inspect))
       return 'Assignment ended or permission changed. Review models before continuing.';
     if (worker.isolated) return 'Independent input only. Start with a new clean brief.';
@@ -1970,6 +2107,15 @@ export class DelegationHost {
       worker.waitingMs += Math.max(0, this.#options.now() - worker.waitingSince);
       delete worker.waitingSince;
     }
+    const source = worker.currentDelivery;
+    if (
+      source &&
+      'request' in source &&
+      (disposition === 'answered' || disposition === 'skipped')
+    ) {
+      const relay = this.#relays.get(source);
+      if (relay) relay.resolved = true;
+    }
     if (worker.currentDelivery) this.#tree.retention.take(worker.currentDelivery);
     delete worker.currentDelivery;
     pending.cleanup();
@@ -2108,7 +2254,12 @@ export class DelegationHost {
       for (const frame of frames)
         nested.recordDelivery(frame.source.delivery, { ...details, clipped: frame.clipped });
     };
-    if (built === undefined || isTerminated(worker) || this.#enforceTokenCap(worker)) {
+    if (
+      built === undefined ||
+      isTerminated(worker) ||
+      worker.agent.fallback_chain?.length ||
+      this.#enforceTokenCap(worker)
+    ) {
       record({ state: 'dropped' });
       return false;
     }
@@ -2122,6 +2273,7 @@ export class DelegationHost {
     worker.assistantText = '';
     worker.assistantEntry = undefined;
     delete worker.lastTurn;
+    const delivery = nested.trackDeliveries(frames.map(({ source }) => source.delivery));
     const finish = built.liveEvidence?.work.begin('automatic');
     try {
       if (frames.length === 0) await built.session.sendMessage(text);
@@ -2129,9 +2281,7 @@ export class DelegationHost {
         const owner = built.liveEvidence;
         if (!owner) throw new Error('This worker cannot receive reports.');
         owner.bindRevision(
-          () =>
-            built.session.canContinueRecipient?.() === true &&
-            frames.every(({ source }) => nested.isDeliveryPending(source.delivery)),
+          () => built.session.canContinueRecipient?.() === true && delivery.current(),
         );
         const evidence = owner.automatic(
           frames.map(({ source, data, clipped }) => ({ source: source.delivery, data, clipped })),
@@ -2146,6 +2296,7 @@ export class DelegationHost {
       return false;
     } finally {
       finish?.();
+      delivery.end();
       delete worker.childAttempt;
       built.liveEvidence?.bindRevision(undefined);
       // Child sessions are ephemeral. A completed response has no durable parent frame.
@@ -2362,6 +2513,8 @@ export class DelegationHost {
     worker.settling = false;
     worker.pending.length = 0;
     this.#wakeChild(worker);
+    if (worker.nested && (!this.#closed || this.#preserveReports))
+      worker.nested.#preserveReports = true;
     void worker.nested?.close();
     if (worker.timeout !== undefined) {
       clearTimeout(worker.timeout);
@@ -2415,6 +2568,8 @@ export class DelegationHost {
       this.#wakeChild(worker);
       // No further turn can drain the subtree. Cancel it and join its bounded
       // shutdown before publishing the lead, including a timeout during a drain.
+      if (worker.nested && (!this.#closed || this.#preserveReports))
+        worker.nested.#preserveReports = true;
       if (worker.nested !== undefined) await worker.nested.close();
       // A timeout and the cancelled turn can reach settlement together.
       if (worker.settledOnce) return;
@@ -2522,11 +2677,14 @@ export class DelegationHost {
       !worker.built
     )
       return;
-    const session = worker.built.session.retainedConversation;
-    const charge =
-      session && session.bytes === undefined
-        ? Number.POSITIVE_INFINITY
-        : (session?.bytes ?? 0) +
+    const charge = this.#charge(worker);
+    this.#parkCharge(worker, charge);
+  }
+  #charge(worker: Worker) {
+    const session = worker.built?.session.retainedConversation;
+    return session && session.bytes === undefined
+      ? Number.POSITIVE_INFINITY
+      : (session?.bytes ?? 0) +
           Buffer.byteLength(
             JSON.stringify([
               worker.agent,
@@ -2537,14 +2695,30 @@ export class DelegationHost {
               this.#projection.assignments.get(worker.id),
               worker.grant,
               worker.turnModels,
+              [...worker.disclosures],
             ]),
           );
+  }
+  #holdReview(worker: Worker) {
+    if (this.#closed || !worker.settledOnce || worker.status !== 'completed') return;
+    // An already released report has no live session for the LRU to evict.
+    if (!worker.built) return () => {};
+    if (!this.#tree.retention.hold(worker, this.#charge(worker), () => {})) return;
+    const token = {};
+    (worker.reviews ??= new Set()).add(token);
+    return () => {
+      if (!worker.reviews?.delete(token)) return;
+      if (!worker.reviews.size) this.#park(worker);
+    };
+  }
+  #parkCharge(worker: Worker, charge: number) {
     const dispose = () => {
       if (worker.status !== 'completed' || !worker.settledOnce) return;
       this.#releaseContext(worker);
       this.#updateActivity(worker);
     };
     const ledger = this.#tree.retention;
+    if (worker.reviews?.size) return;
     if (worker.currentDelivery) {
       if (ledger.hold(worker, charge, dispose)) return;
       // A new delivery has not been promised yet. Keep the local report and let
@@ -2565,7 +2739,8 @@ export class DelegationHost {
       worker.status !== 'completed' ||
       worker.currentDelivery ||
       worker.turnRunning ||
-      this.#tree.reports.held(worker.id)
+      this.#tree.reports.held(worker.id) ||
+      worker.reviews?.size
     )
       return;
     const scope = [{ id: worker.id, revision: worker.revision }];
@@ -2587,15 +2762,18 @@ export class DelegationHost {
   }
 
   #releaseContext(worker: Worker): void {
+    const joined = worker.built
+      ? this.#tree.closing(worker.built, this.#charge(worker))
+      : undefined;
     this.#tree.retention.take(worker);
+    worker.reviews?.clear();
     worker.unlinkChoice?.();
     delete worker.unlinkChoice;
     const unsubscribe = worker.unsubscribe;
     delete worker.unsubscribe;
     const nested = worker.nested;
     delete worker.nested;
-    if (nested && worker.status === 'completed' && (!this.#closed || this.#preserveReports))
-      nested.#preserveReports = true;
+    if (nested && (!this.#closed || this.#preserveReports)) nested.#preserveReports = true;
     void nested?.close().catch(() => undefined);
     const built = worker.built;
     if (built?.liveEvidence) worker.finalAttempts = built.liveEvidence.attempts;
@@ -2618,6 +2796,7 @@ export class DelegationHost {
       .then(() => built.whenHostSafeToClose?.())
       .then(() => this.#closeChildResources(built))
       .finally(() => unsubscribe?.())
+      .finally(() => joined?.())
       .catch(() => this.#cleanupNotice('Worker host closure could not be confirmed.'));
   }
 
@@ -2702,7 +2881,7 @@ export class DelegationHost {
     return {
       ...snapshot,
       name: worker.displayName,
-      task: worker.displayTask,
+      task: displayText(worker.taskSummary),
       agentId: displayText(worker.agentId),
       ...(snapshot.error === undefined
         ? {}

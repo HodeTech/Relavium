@@ -1,3 +1,4 @@
+import { effortMappings } from '../chat/effort-notice.js';
 import type { DelegationSnapshot } from '@relavium/shared';
 import type {
   ActivityWorker,
@@ -79,6 +80,7 @@ function facts(row: ActivityWorker, parent: string, known: boolean): string[] {
     ...block('Immediate parent', parent),
     'Level ' + String(row.depth) + ' · revision ' + String(row.revision),
     ...block('Launch model', row.provider + ' / ' + row.model),
+    ...effortMappings(row.model, row.provider).map((alias) => 'Adapter mapping · ' + alias),
     'Effort requested · ' + (row.effort ?? 'unset') + (known ? '' : ' · sent unknown'),
     ...(before > 0 ? [String(before) + ' earlier turns omitted'] : []),
     ...row.turnModels.flatMap((model, i) =>
@@ -102,6 +104,7 @@ const CONFIRM = 2;
 const REVIEW = 3;
 const ATTACH = 4;
 const FORGET = 5;
+const SCOPE = 6;
 
 /** One child popup. Loading a report never calls a model delegate or grants
  * ownership. In particular, a restored id can never become a live target. */
@@ -177,6 +180,9 @@ export function inspectWorker(
           ]
         : []),
       'Task · ' + task,
+      ...(availability && shown.status === 'completed'
+        ? ['Earlier findings are historical. Recheck current inputs.']
+        : []),
       ...(shown.question && !historical
         ? ['Awaiting relay through ' + clipLine(flowLine(parent), 20)]
         : []),
@@ -293,6 +299,7 @@ export function inspectWorker(
           ? history.flatMap((item) => [
               'Earlier report ' + String(item.revision) + ' · Historical',
               ...block('Completed', new Date(item.endedAt).toISOString()),
+              ...block('Assignment', item.task),
               ...block('Delivery', item.delivery),
               ...block(item.truncated ? 'Excerpt' : 'Report', item.result),
               '',
@@ -318,6 +325,7 @@ export function inspectWorker(
               'Earlier context unavailable. Start fresh with a new task.',
             ]
           : []),
+        ...(op?.recipient?.(id) ? block('Worker destination', op.recipient(id) ?? '') : []),
         ...block('Delivery', delivery ?? 'Delivery unknown'),
         ...(timing
           ? [
@@ -366,6 +374,20 @@ export function inspectWorker(
   function reviewForget(child: PopupContext) {
     forgetting = op?.previewForget?.(id);
     if (!forgetting) return unavailable(child);
+    const identities = forgetting.scope.map(
+      (row) => flowLine(row.id) + ' · revision ' + String(row.revision),
+    );
+    const list = identities.join(', ');
+    const paged = list.length > 120;
+    if (paged)
+      child.setContent(SCOPE, {
+        kind: 'report',
+        page: true,
+        lines: [
+          'Forget context for these agents',
+          ...identities.flatMap((text) => block('Agent', text)),
+        ],
+      });
     child.setContent(FORGET, {
       kind: 'form',
       guarded: true,
@@ -381,11 +403,16 @@ export function inspectWorker(
       },
       warning:
         'Cannot continue these agents. Reports follow retention limits. Chat history and costs remain. ' +
-        forgetting.scope
-          .map((row) => flowLine(row.id) + ' · revision ' + String(row.revision))
-          .join(', '),
+        (paged ? String(identities.length) + ' agents in the reviewed list.' : list),
     });
-    child.goToStep(FORGET);
+    child.goToStep(paged ? SCOPE : FORGET);
+  }
+  let unpin: (() => void) | undefined;
+  function releaseReview() {
+    const release = unpin;
+    unpin = undefined;
+    reviewed = undefined;
+    release?.();
   }
   let reviewed: WorkerAttachmentPreview | undefined;
   function current(review: WorkerAttachmentPreview): boolean {
@@ -393,7 +420,7 @@ export function inspectWorker(
     return idle() && completedDirectWorker(row) && row.revision === review.revision;
   }
   function unavailable(child: PopupContext, reason = 'Work or chat changed. Review again.'): void {
-    reviewed = undefined;
+    releaseReview();
     child.goToStep(SUMMARY);
     refresh(child);
     child.notify(flowLine(displayText(reason)));
@@ -407,6 +434,11 @@ export function inspectWorker(
     if (!offer?.review || !current(offer.review)) return unavailable(child);
     const content = attachmentReview(offer.name, offer.review);
     if (!content) return unavailable(child, 'An exact review is unavailable.');
+    if (op?.holdReview) {
+      unpin = op.holdReview(id, offer.review.revision);
+      if (!unpin)
+        return unavailable(child, 'Review capacity reached. Finish a pending review first.');
+    }
     reviewed = offer.review;
     child.setContent(REVIEW, content);
     child.goToStep(REVIEW);
@@ -497,10 +529,22 @@ export function inspectWorker(
         },
         { name: 'Attach', content: { kind: 'form' }, enter: 'choose', back: REVIEW },
         { name: 'Forget', content: { kind: 'form' }, enter: 'choose', back: SUMMARY },
+        {
+          name: 'Scope',
+          content: { kind: 'report', lines: [], page: true },
+          enter: 'continue',
+          back: SUMMARY,
+        },
       ],
     },
     {
       enter: (child, row) => {
+        if (child.stepIndex() === SCOPE) {
+          if (!forgetting) return unavailable(child);
+          if (!child.reportRead()) return child.notify('Read the complete list before confirming.');
+          child.goToStep(FORGET);
+          return;
+        }
         if (child.stepIndex() === REVIEW) return chooseAttachment(child);
         if (row?.id === 'continue' || row?.id === 'handoff' || row?.id === 'independent')
           return reviewResult(child, row.id);
@@ -552,8 +596,9 @@ export function inspectWorker(
         if (result === 'changed') return confirm(child, true);
         child.close(result === 'requested' ? 'Stop requested.' : 'Already finished.');
       },
+      closed: () => releaseReview(),
       stepChanged: (child, from, to) => {
-        if (from === REVIEW && to !== ATTACH) reviewed = undefined;
+        if ((from === REVIEW || from === ATTACH) && to !== ATTACH && to !== REVIEW) releaseReview();
         if (from === CONFIRM) preview = undefined;
         if (from === FORGET) forgetting = undefined;
         if (to === SUMMARY) refresh(child);

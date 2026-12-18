@@ -67,6 +67,7 @@ export interface WorkerAttachmentPreview {
   readonly excerpt: string;
   readonly clipped: boolean;
   readonly destination: string;
+  readonly workerDestination?: string;
   readonly delivery: string;
   readonly mayHaveSeen: boolean;
   readonly mode: 'ask' | 'plan';
@@ -101,6 +102,8 @@ export interface WorkerActivity {
   readonly attempts?: (
     id: string,
   ) => readonly { ordinal: number; purpose: string; effort: string }[];
+  readonly recipient?: (id: string) => string | undefined;
+  readonly holdReview?: (id: string, revision: number) => (() => void) | undefined;
   readonly previewForget?: (id: string) => ForgetPreview | undefined;
   readonly confirmForget?: (preview: ForgetPreview) => boolean;
   readonly history?: (id: string) => readonly import('./report-history.js').PreviousReport[];
@@ -127,6 +130,8 @@ export interface WorkerActivity {
 interface Owner {
   readonly time?: () => WorkerTime;
   readonly attempts?: () => readonly { ordinal: number; purpose: string; effort: string }[];
+  readonly recipient?: () => string;
+  readonly holdReview?: () => (() => void) | undefined;
   readonly forgetScope?: () => ForgetPreview['scope'] | undefined;
   readonly forget?: () => void;
   readonly shareRefusal?: () => string | undefined;
@@ -233,6 +238,12 @@ export class WorkerProjection {
     time: (id: string) => this.#entries.get(id)?.owner?.time?.(),
     attempts: (id: string) => this.#entries.get(id)?.owner?.attempts?.() ?? [],
     history: (id: string) => (this.#entries.has(id) ? (this.#history?.summaries(id) ?? []) : []),
+    recipient: (id: string) => this.#entries.get(id)?.owner?.recipient?.(),
+    holdReview: (id: string, revision: number) => {
+      const entry = this.#entries.get(id);
+      if (!entry || entry.row.revision !== revision || !entry.owner) return;
+      return entry.owner.holdReview ? entry.owner.holdReview() : () => {};
+    },
     previewForget: (id: string) => {
       const scope = this.#entries.get(id)?.owner?.forgetScope?.();
       if (!scope?.length) return;

@@ -35,6 +35,10 @@ export class LiveEvidence implements SessionOriginBinding {
   #route: import('../delegation/worker-choices.js').WorkerRoute | undefined;
   #invocations = 0;
   readonly #used: { ordinal: number; purpose: 'turn' | 'summary'; effort: string }[] = [];
+  #parent: (() => boolean) | undefined;
+  bindParent(current: () => boolean) {
+    this.#parent = current;
+  }
   bindWorker(route: import('../delegation/worker-choices.js').WorkerRoute) {
     if (this.#route) throw new Error('A worker route cannot change.');
     this.#route = route;
@@ -49,6 +53,7 @@ export class LiveEvidence implements SessionOriginBinding {
     request?: { model: string; reasoningEffort?: string | undefined },
   ) {
     const route = this.#route;
+    if (this.#parent && !this.#parent()) return false;
     if (!route) return;
     return (
       route.valid() &&

@@ -16,6 +16,7 @@ export type EvidencePolicy = (
   entry: Contribution,
   purpose: EvidencePurpose,
   target?: string,
+  check?: object,
 ) => boolean;
 const token = () => randomBytes(16).toString('hex');
 
@@ -42,6 +43,15 @@ export class EvidenceGrants {
   restricted(scope: SessionEvidenceScope) {
     return this.#entries.get(scope.audience)?.some((entry) => entry.source !== 'network') ?? true;
   }
+  disclosures(scope: SessionEvidenceScope | undefined) {
+    if (!scope) return [];
+    return (
+      this.#entries
+        .get(scope.audience)
+        ?.filter((entry) => entry.source === 'model-discovery')
+        .map((entry) => entry.id) ?? []
+    );
+  }
   has(scope: SessionEvidenceScope, source: Contribution['source']) {
     return this.#entries.get(scope.audience)?.some((entry) => entry.source === source) === true;
   }
@@ -49,9 +59,10 @@ export class EvidenceGrants {
     const parts = this.#entries.get(scope.audience);
     if (!parts) return false;
     if ((purpose === 'continue' || purpose === 'handoff') && !parts.length) return false;
+    const check = {};
     return parts.every((entry) => {
       if (entry.source === 'network') return purpose === 'turn' || purpose === 'summary';
-      if (this.#policy) return this.#policy(entry, purpose, target);
+      if (this.#policy) return this.#policy(entry, purpose, target, check);
       if (purpose === 'turn' || purpose === 'summary') return true;
       return purpose === 'continue' && entry.id === target && entry.source !== 'worker-question';
     });

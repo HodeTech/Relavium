@@ -499,3 +499,59 @@ it('an answer at the consent card is the person’s last word: what they typed b
   expect(await answer).toBe('skip');
   expect(f.store.reviewerState.window()).toEqual([]);
 });
+
+it.each([true, false])(
+  'selects the exact filtered model after measured review (alternate %s)',
+  async (alternate) => {
+    const f = mount(80, 24, alternate);
+    const decision = vi.fn();
+    const control = new AbortController();
+    const answer = f.store.requestInstructionConsent(
+      {
+        ledgerUnreadable: false,
+        questions: [],
+        modelReview: {
+          purpose: 'worker',
+          decision,
+          options: [
+            { title: 'One', connection: 'Account Alpha', facts: 'No charge' },
+            { title: 'Two', connection: 'Account Beta', facts: 'Price unknown', efforts: ['low'] },
+          ],
+        },
+      },
+      control.signal,
+    );
+    void answer.catch(() => undefined);
+    await vi.waitFor(() => expect(f.text()).toContain('Review models for this task'));
+    await f.press('/');
+    await f.press('b');
+    await f.press('e');
+    await f.press('t');
+    await f.press('a');
+    await f.press('\r');
+    await vi.waitFor(() => expect(f.store.getSnapshot().instructionConsent?.selected).toBe(1));
+    await f.press(' ');
+    await f.press('\t');
+    await f.press('e');
+    await f.press('\r');
+    await vi.waitFor(() =>
+      expect(f.store.getSnapshot().instructionConsent?.models).toMatchObject({
+        scope: 'task',
+        selected: [1],
+        effort: 'low',
+        confirming: true,
+      }),
+    );
+    expect(decision).not.toHaveBeenCalled();
+    await f.settle();
+    for (let i = 0; i < 5 && !f.text().includes('[Ctrl+Y]'); i++) await f.press('\x1b[C');
+    await f.press(CTRL_Y);
+    await vi.waitFor(() => expect(decision).toHaveBeenCalledWith([1], 'task', 'low'), {
+      timeout: 1800,
+    });
+    expect(await answer).toBe('approve');
+    expect(f.onSubmit).not.toHaveBeenCalled();
+    expect(f.onError).not.toHaveBeenCalled();
+  },
+  14000,
+);

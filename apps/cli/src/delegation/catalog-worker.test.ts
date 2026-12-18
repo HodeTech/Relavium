@@ -1377,3 +1377,47 @@ it('pins an opted-in EVREN worker under a SubQ parent and charges its root once'
     }
   });
 }, 15000);
+
+it('pins a reviewed alternate account before first transport and rejects external replacement', async () => {
+  await withPackagedChat('evren', async ({ home, opened, replaceKeyExternally }) => {
+    const cwd = join(home, 'workspace');
+    mkdirSync(cwd);
+    const providers = createProviderResolver({}, undefined, {
+      credentialSurface: 'home',
+      reviewedRoutes: { home, cwd },
+    });
+    const catalog = createModelCatalogPort({
+      db: opened.db,
+      providers,
+      now: Date.now,
+      uuid: randomUUID,
+    });
+    const choices = new WorkerChoices({
+      catalog,
+      parent: { provider, model },
+      current: () => true,
+      capped: () => false,
+      mode: () => 'ask',
+      parentCurrent: () => true,
+      review: (review) => {
+        review.decision([0], 'chat');
+        return Promise.resolve(true);
+      },
+    });
+    const offered = await choices.browse(
+      { purpose: 'worker', tools: false, review: true, query: 'glm-5.3' },
+      1,
+      {},
+    );
+    if (!('models' in offered) || !offered.models[0]) throw new Error('Expected an alternate');
+    const key = offered.models[0].choice;
+    const selected = choices.admit({ key }, 'worker', false, {});
+    if ('reason' in selected) throw new Error(selected.reason);
+    expect(selected.valid()).toBe(true);
+    replaceKeyExternally();
+    expect(selected.valid()).toBe(false);
+    expect(selected.returns()).toBe(false);
+    expect(choices.admit({ key }, 'worker', false, {})).toHaveProperty('reason');
+    choices.close();
+  });
+});

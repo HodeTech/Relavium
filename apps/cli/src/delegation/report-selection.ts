@@ -134,6 +134,9 @@ export class ReportSelection implements WorkerAttachmentPort {
       !this.#closed &&
       (report.intent === 'independent' || !this.#host.operator.shareRefusal?.(report.id)) &&
       (report.intent !== 'continue' || !this.#continuationRefusal(report.id)) &&
+      (!report.workerDestination ||
+        report.workerDestination ===
+          attachmentDisplay(this.#host.operator.recipient?.(report.id) ?? '')) &&
       row?.revision === report.revision &&
       row.status === 'completed' &&
       row.resultAvailable === true &&
@@ -210,12 +213,16 @@ export class ReportSelection implements WorkerAttachmentPort {
       delivery: delivery.label,
       mayHaveSeen: delivery.state !== 'dropped' || delivery.toolRead === true,
       destination: attachmentDisplay(this.#host.destination),
+      ...(intent === 'continue' && this.#host.operator.recipient?.(id)
+        ? { workerDestination: attachmentDisplay(this.#host.operator.recipient(id) ?? '') }
+        : {}),
       mode: mode === 'plan' ? 'plan' : 'ask',
     });
     this.#issued.set(issued, { mode, version: this.#version });
     return issued;
   };
 
+  readonly #held = new Map<string, () => void>();
   attach = (preview: WorkerAttachmentPreview) => {
     const issue = this.#issued.get(preview);
     this.#issued.delete(preview);
@@ -235,6 +242,15 @@ export class ReportSelection implements WorkerAttachmentPort {
     const next = [...this.#reports, { ...preview, title }];
     if (next.length > 8 || !fits(next.map((report) => report.excerpt).join('\n\n')))
       return { ok: false as const, reason: limit };
+    if (this.#host.operator.holdReview) {
+      const release = this.#host.operator.holdReview(preview.id, preview.revision);
+      if (!release)
+        return {
+          ok: false as const,
+          reason: 'Review capacity reached. Finish another review first.',
+        };
+      this.#held.set(preview.id, release);
+    }
     this.#reports = next;
     this.#mode = issue.mode;
     this.#publish();
@@ -256,6 +272,11 @@ export class ReportSelection implements WorkerAttachmentPort {
   }
 
   #publish(): void {
+    for (const [id, release] of this.#held) {
+      if (this.#reports.some((report) => report.id === id)) continue;
+      this.#held.delete(id);
+      release();
+    }
     const version = ++this.#version;
     const first = this.#reports[0];
     if (!first) {

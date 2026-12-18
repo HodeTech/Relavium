@@ -249,6 +249,16 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     legacy === undefined
   )
     throw new Error('Expected thirteen built-in definitions');
+  expect(
+    [beforeWired, beforeNetwork, beforeSaveGate, beforeWorkflow].map(({ systemPrompt }) =>
+      createHash('sha256').update(systemPrompt).digest('hex'),
+    ),
+  ).toEqual([
+    '200514d68a9bba5e78d718ad6876781195d25ec2c113a3555f3d8e308a1dc8ee',
+    '38777655d523a689b4da55d5ee16078d837ff2acb4084a040fadf754239bd4aa',
+    'eb56c79c8df14083db2f578d1de59cc9e27ff0630ffbbed06f952e20861ea2d3',
+    'a1909b9acd3937143d713799469a420908b41e87242da598a89e1321638c34db',
+  ]);
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );

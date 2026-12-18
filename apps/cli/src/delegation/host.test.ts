@@ -182,6 +182,7 @@ function rig(options?: {
   readonly parentCost?: number;
   readonly warn?: boolean;
   readonly childMaxTotalTokens?: number;
+  readonly choices?: import('./worker-choices.js').WorkerChoices;
   readonly childCostLimit?: number;
   readonly maxActive?: number;
   readonly maxDepth?: number;
@@ -204,6 +205,7 @@ function rig(options?: {
   let id = 0;
   const host = new DelegationHost({
     ownerSessionId: 'owner-session',
+    choices: options?.choices,
     onToolRead: reads,
     onDelivery: deliveries,
     cwd: options?.cwd ?? '/work',
@@ -1174,8 +1176,12 @@ describe('the delegation host (2.6.N)', () => {
       for (let i = 0; i < 33; i++) {
         const launch = await host.delegateTask({ name: 'worker', task: 'check' });
         if (launch.status !== 'accepted') throw new Error('missing child');
-        children[i]?.release('failed');
+        // Cleanup shares the pin allowance. The last failure must not
+        // evict a promised response. Fill its returned slot after cleanup.
+        children[i]?.release(i === 32 ? undefined : 'failed');
         await host.status([launch.worker.id], 1000);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (i === 31) expect(outcomes).toHaveLength(31);
       }
       expect(outcomes).toHaveLength(32);
       const first = outcomes[0];
@@ -1203,6 +1209,8 @@ describe('the delegation host (2.6.N)', () => {
       host.recordDelivery(first, { state: 'dropped' });
       const admitted = ask(request);
       expect(questions).toHaveLength(1);
+      const admittedTurn = host.trackDeliveries([...questions]);
+      expect(admittedTurn.current()).toBe(true);
       await host.control({
         action: 'answer',
         id: launch.worker.id,
@@ -1210,6 +1218,9 @@ describe('the delegation host (2.6.N)', () => {
         message: 'Left',
       });
       await expect(admitted).resolves.toMatchObject({ kind: 'answered' });
+      expect(admittedTurn.current()).toBe(true);
+      admittedTurn.end();
+      expect(admittedTurn.current()).toBe(false);
       children[33]?.release();
       await host.status([launch.worker.id], 1000);
       expect(outcomes).toHaveLength(33);
@@ -1314,7 +1325,8 @@ describe('the delegation host (2.6.N)', () => {
   });
 
   it('settles only the same live question on a private skip', async () => {
-    const { host, built, port } = rig({ hang: true, onQuestion: () => undefined });
+    const relays: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built, port } = rig({ hang: true, onQuestion: (q) => relays.push(q) });
     try {
       const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
       const ask = built[0]?.options.askUser;
@@ -1335,7 +1347,11 @@ describe('the delegation host (2.6.N)', () => {
       const current = ask(request);
       const owner = port.delegates.questionOwner?.(request, 'owner-session');
       if (!owner?.skip) throw new Error('missing owner');
+      const admitted = host.trackDeliveries([...relays]);
       owner.skip();
+      expect(admitted.current()).toBe(true);
+      admitted.end();
+      expect(admitted.current()).toBe(false);
       await expect(current).resolves.toEqual({ kind: 'skipped' });
       expect(host.operator.transcript(launch.worker.id)?.at(-1)?.text).toBe(
         'The question was skipped.',
@@ -3130,5 +3146,120 @@ it('ends a paused return at explicit stop without waiting for expiry', async () 
     ]);
   } finally {
     await host.close();
+  }
+});
+
+it('pins a review across idle eviction and releases it exactly once', async () => {
+  const { host, outcomes } = rig();
+  let release: (() => void) | undefined;
+  try {
+    for (let n = 0; n < 18; n++) {
+      const launch = await host.delegateTask({ name: 'Reviewer', task: 'Review ' + String(n) });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      const outcome = outcomes[n];
+      if (!outcome) throw new Error('Missing delivery');
+      host.recordDelivery(outcome, { state: 'dropped' });
+      if (n === 0) release = host.operator.holdReview?.(id, 1);
+    }
+    const id = outcomes[0]?.worker.id;
+    const old = outcomes[1]?.worker.id;
+    if (!id || !old || !release) throw new Error('Review unavailable');
+    expect(host.operator.contextStatus?.(id)).toBe('idle');
+    expect(host.operator.contextStatus?.(old)).toBe('released');
+    expect(host.operator.previewForget?.(id)).toBeUndefined();
+    release();
+    release();
+    expect(host.operator.previewForget?.(id)).toMatchObject({ id });
+  } finally {
+    await host.close();
+  }
+});
+
+it('retains a completed child report when its lead stops', async () => {
+  const { host, built } = rig({ hangFirstOnly: true, maxDepth: 2 });
+  try {
+    const lead = await host.delegateTask({ name: 'Lead', task: 'Coordinate' });
+    const nested = built[0]?.options.delegation;
+    if (lead.status !== 'accepted' || !nested) throw new Error('No lead');
+    const child = await nested.delegateTask({ name: 'Reviewer', task: 'Review' });
+    if (child.status !== 'accepted') throw new Error('No child');
+    await nested.delegationStatus([child.worker.id], 1000);
+    expect(host.stop(lead.worker.id)).toBe(true);
+    await vi.waitFor(() =>
+      expect(host.operator.history?.(child.worker.id)).toMatchObject([
+        { revision: 1, result: 'found 3 issues' },
+      ]),
+    );
+  } finally {
+    await host.close();
+  }
+});
+
+it('rechecks all model facts behind a brief at the worker request and result boundaries', async () => {
+  const { WorkerChoices } = await import('./worker-choices.js');
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => ({
+        refreshedAt: undefined,
+        entries: ['first', 'second'].map((modelId) => ({
+          modelId,
+          provider: 'anthropic',
+          displayName: modelId,
+          available: true,
+          priceKnown: false,
+          pricingSource: 'none' as const,
+          deprecated: false,
+        })),
+      }),
+      captureConnection: () => () => true,
+    },
+    parent: { provider: 'anthropic', model: 'claude-test' },
+    review: (review) => {
+      review.decision([0, 1], 'chat');
+      return Promise.resolve(true);
+    },
+    capped: () => false,
+    mode: () => 'ask',
+    current: () => true,
+    parentCurrent: () => true,
+  });
+  const { host, children, outcomes } = rig({ choices });
+  try {
+    const evidence = new LiveEvidence(
+      { model: 'claude-test', provider: 'anthropic' },
+      () => true,
+      () => {},
+    );
+    host.bindEvidence(evidence);
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[1]) throw new Error('No choice');
+    evidence.protect(
+      reply.models.map((model) => ({
+        source: 'model-discovery' as const,
+        id: model.choice,
+        revision: 1,
+      })),
+    );
+    const launch = await host.delegateTask({
+      name: 'Reviewer',
+      task: 'Compare',
+      choice: { key: reply.models[1].choice },
+    });
+    if (launch.status !== 'accepted') throw new Error(launch.reason);
+    await host.status([launch.worker.id], 1000);
+    const outcome = outcomes[0];
+    if (!outcome) throw new Error('No outcome');
+    const current = () => children[0]?.liveEvidence.boundRequest('turn', 'second', 'anthropic');
+    expect(current()).toBe(true);
+    expect(host.isDeliveryPending(outcome)).toBe(true);
+    choices.actions.inspect()[0]?.withdraw();
+    expect(current()).toBe(false);
+    expect(host.isDeliveryPending(outcome)).toBe(false);
+    expect(host.operator.shareRefusal?.(launch.worker.id)).toBeDefined();
+  } finally {
+    await host.close();
+    choices.close();
   }
 });

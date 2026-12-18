@@ -695,3 +695,46 @@ it('opens a delivery warning and marks it seen without altering the outcome or s
   expect(r.content()).toMatchObject({ lead: '1 finished' });
   expect(select(r)).toBe('delegate:worker');
 });
+
+it('pages every exact agent identity before confirming a full idle tree', async () => {
+  const { projection, owner, rig: r, open } = arrange();
+  const forget = vi.fn();
+  const scope = Array.from({ length: 16 }, (_, i) => ({
+    id: 'work-cdc6050a-4dee-4435-a87c-cb1a1f6cdf' + String(i).padStart(2, '0'),
+    revision: i + 1,
+  }));
+  projection.register(
+    { ...worker('root'), status: 'completed', resultAvailable: true, endedAt: 2 },
+    undefined,
+    {
+      ...owner,
+      canStop: () => false,
+      contextStatus: () => 'idle',
+      forgetScope: () => scope,
+      forget,
+    },
+  );
+  open();
+  await painted(r);
+  r.press('', { return: true });
+  await painted(r);
+  for (let i = 0; i < 8 && select(r) !== 'forget'; i++) r.press('', { downArrow: true });
+  r.press('', { return: true });
+  await painted(r);
+  expect(r.content()).toMatchObject({ kind: 'report' });
+  r.press('', { return: true });
+  await painted(r);
+  expect(forget).not.toHaveBeenCalled();
+  for (let i = 0; i < 12; i++) {
+    r.press('', { pageDown: true });
+    await painted(r);
+  }
+  expect(r.words()).toContain('revision 16');
+  r.press('', { return: true });
+  await painted(r);
+  expect(r.content()).toMatchObject({ kind: 'form', guarded: true });
+  r.press('', { downArrow: true });
+  await painted(r);
+  r.press('', { return: true });
+  expect(forget).toHaveBeenCalledOnce();
+});

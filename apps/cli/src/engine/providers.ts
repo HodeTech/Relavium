@@ -121,6 +121,9 @@ export interface ProviderResolver {
   readonly endpointCurrent?: (id: BuiltInProviderId) => boolean;
   readonly endpointSha256?: (id: BuiltInProviderId) => string | undefined;
   /** Bind a confirmed choice across asynchronous host teardown and replacement. */
+  readonly captureWorkerAccount?: ReturnType<
+    typeof createReviewedModelResolver
+  >['captureWorkerAccount'];
   readonly captureConnection?: (
     id: ProviderId,
     deployment?: ReviewedModelDeployment,
@@ -1191,6 +1194,7 @@ export function createProviderResolver(
       ? {}
       : {
           inspectReviewedRoute: reviewed.inspectRoute,
+          captureWorkerAccount: reviewed.captureWorkerAccount,
           inspectReviewedInventory: reviewed.inspectInventory,
           inspectReviewedDiscoveryRoute: reviewed.inspectDiscovery,
           refreshReviewedModels: reviewed.refreshReviewedModels,

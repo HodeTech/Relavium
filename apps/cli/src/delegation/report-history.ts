@@ -3,6 +3,7 @@ import { deliveryLabel, type WorkerDeliveryUpdate } from '../chat/session-activi
 import type { AgentRetention } from './agent-retention.js';
 
 export interface PreviousReport {
+  readonly task: string;
   readonly revision: number;
   readonly delivery: string;
   readonly endedAt: number;
@@ -42,6 +43,7 @@ export class ReportHistory {
   summaries(id: string): PreviousReport[] {
     return this.#owned(id).map(({ frame, revision, label, collected }) => ({
       revision,
+      task: frame.worker.task,
       delivery: label + (collected ? ' · Collected by tool' : ''),
       endedAt: frame.worker.endedAt ?? frame.worker.startedAt,
       result: frame.result ?? '',

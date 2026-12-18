@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { ProviderId } from '@relavium/llm';
-import { effortTiersFor } from '../chat/effort-notice.js';
+import { catalogPricing, type ProviderId } from '@relavium/llm';
+import { effortTiersFor, effortMappings } from '../chat/effort-notice.js';
 import {
   type WorkerChoice,
   type ModelInquiry,
@@ -43,7 +43,7 @@ interface Inventory {
   readonly notify?: (message: string) => void;
   readonly catalog: Pick<
     ModelCatalogPort,
-    'load' | 'captureConnection' | 'endpointKind' | 'endpointContext'
+    'load' | 'captureWorkerAccount' | 'captureConnection' | 'endpointKind' | 'endpointContext'
   >;
   readonly parent: {
     readonly model: string;
@@ -54,6 +54,7 @@ interface Inventory {
   readonly capped: () => boolean;
   readonly current: () => boolean;
   readonly mode: () => string;
+  readonly prepareParent?: (signal: AbortSignal) => Promise<boolean>;
   readonly parentCurrent: () => boolean;
 }
 interface Grant {
@@ -107,6 +108,7 @@ export function inspectRoutes() {
 }
 
 export interface WorkerRoute {
+  readonly recipient: string;
   readonly inspect: (pages: CatalogRead) => boolean;
   readonly model: string;
   readonly provider: ProviderId;
@@ -115,7 +117,7 @@ export interface WorkerRoute {
   readonly scope: 'inherited' | 'task' | 'chat';
   readonly valid: () => boolean;
   readonly returns: () => boolean;
-  readonly receivesFacts: (source: string) => boolean;
+  readonly receivesFacts: (source: string, check?: object) => boolean;
   readonly releaseClaim: () => void;
   readonly finish: () => void;
   readonly revoke: (stop: () => void) => () => void;
@@ -136,10 +138,10 @@ function safeLabel(text: string) {
 }
 function efforts(entry: ModelPickerEntry) {
   if (entry.connectionCapabilities?.reasoning === false) return [];
-  return (
-    entry.effortTiers ??
-    (entry.deployment ? [] : [...effortTiersFor(entry.modelId, entry.provider)])
-  );
+  const rows = entry.deployment ? [] : effortTiersFor(entry.modelId, entry.provider);
+  if (rows.length)
+    return rows.filter((tier) => !entry.effortTiers || entry.effortTiers.includes(tier));
+  return entry.effortTiers ?? [];
 }
 
 function rates(entry: ModelPickerEntry) {
@@ -228,6 +230,10 @@ function describe(entry: ModelPickerEntry) {
     provider: isBuiltInLlmProviderId(entry.provider) ? entry.provider : 'Connected model',
     model: entry.modelId,
     efforts: efforts(entry),
+    adapterAliases:
+      entry.connectionCapabilities?.reasoning === false
+        ? []
+        : effortMappings(entry.modelId, entry.provider),
     path: 'text input and text output only',
     streaming: entry.streamAttempt
       ? 'bounded attempt'
@@ -277,6 +283,7 @@ function local(entry: ModelPickerEntry, issue: string | undefined): LocalChoice 
     facts: [
       facts.tools + ' tools',
       facts.efforts.join(', ') || 'Default effort',
+      ...facts.adapterAliases,
       cost,
       'Context ' + String(facts.contextTokens),
       'Output ' + String(facts.outputTokens),
@@ -292,6 +299,17 @@ export class WorkerChoices {
   readonly #host: Inventory;
   readonly #grants = new Map<string, Grant>();
   readonly #stops = new Map<() => void, Grant | undefined>();
+  readonly #aliases = new Map<string, Grant>();
+  readonly #checks = new WeakMap<object, InventoryPage>();
+  #mode: string;
+  observeMode() {
+    const next = this.#host.mode();
+    if (this.#mode === next) return;
+    this.#mode = next;
+    this.#epoch++;
+    this.#review?.abort();
+    this.#pages.clear();
+  }
   #turn: object | undefined;
   beginTurn(turn: object) {
     this.#turn = turn;
@@ -311,6 +329,7 @@ export class WorkerChoices {
   #declined = new WeakSet<object>();
   constructor(host: Inventory) {
     this.#host = host;
+    this.#mode = host.mode();
   }
   #load() {
     return this.#host.catalog
@@ -320,8 +339,23 @@ export class WorkerChoices {
         if (!isBuiltInLlmProviderId(entry.provider)) return entry;
         const kind = this.#host.catalog.endpointKind?.(entry.provider);
         if (!kind) return entry;
+        const price =
+          entry.pricingSource === 'user'
+            ? entry.pricing
+            : kind === 'official'
+              ? catalogPricing(entry.modelId)
+              : undefined;
+        const metered = price?.provider === entry.provider;
+        const base = { ...entry };
+        delete base.pricing;
+        delete base.schedule;
         return {
-          ...entry,
+          ...base,
+          // Use the same native billing authority as the child governor.
+          ...(metered ? { pricing: price } : {}),
+          priceKnown: metered,
+          priceKind: metered ? ('metered' as const) : ('unpriced' as const),
+          verifiedUsd: metered,
           destination:
             kind === 'custom'
               ? 'Custom · ' + (this.#host.catalog.endpointContext?.(entry.provider) ?? 'Unverified')
@@ -354,6 +388,7 @@ export class WorkerChoices {
     const snapshot = structuredClone(entry);
     return (entries?: InventoryPage) => {
       try {
+        this.observeMode();
         if (this.#closed || epoch !== this.#epoch || mode !== this.#host.mode()) return false;
         const page = entries ?? new InventoryPage(this.#load());
         return page.live(this.#host) && page.matches(snapshot, capture);
@@ -369,10 +404,26 @@ export class WorkerChoices {
     turn: object | undefined,
     signal?: import('@relavium/shared').AbortSignalLike,
   ) {
-    if (this.#closed || !this.#host.current() || !this.#host.parentCurrent())
-      return refuse('Model choices unavailable. Check the active connection.');
+    this.observeMode();
     const epoch = this.#epoch;
     try {
+      if (
+        !turn &&
+        query.review &&
+        !this.#closed &&
+        this.#host.current() &&
+        !this.#host.parentCurrent()
+      ) {
+        const prepared = await this.#host.prepareParent?.(new AbortController().signal);
+        if (!prepared) return refuse('Could not verify the active model account.');
+      }
+      if (
+        this.#closed ||
+        epoch !== this.#epoch ||
+        !this.#host.current() ||
+        !this.#host.parentCurrent()
+      )
+        return refuse('Model choices unavailable. Check the active connection.');
       let entries = this.#load();
       let reviewedCount: number | undefined;
       let cancelled = false;
@@ -403,6 +454,7 @@ export class WorkerChoices {
           let decision:
             | { indices: readonly number[]; permission: ModelPermission; effort?: ReasoningEffort }
             | undefined;
+          const accounts = new Map<ModelPickerEntry, Capture>();
           let approved = false;
           try {
             approved = await this.#host.review(
@@ -420,6 +472,20 @@ export class WorkerChoices {
               },
               controller.signal,
             );
+            if (approved && decision && decision.permission !== 'discover') {
+              for (const index of decision.indices) {
+                const item = choices[index];
+                if (!item?.entry.deployment) continue;
+                if (!item.witness?.() || controller.signal.aborted)
+                  return refuse('Review expired.');
+                const observed = await this.#host.catalog.captureWorkerAccount?.(
+                  item.entry.deployment,
+                  controller.signal,
+                );
+                if (!observed?.()) return refuse('Account unavailable. Review Models.');
+                accounts.set(item.entry, observed);
+              }
+            }
           } finally {
             signal?.removeEventListener('abort', abort);
             if (this.#review === controller) this.#review = undefined;
@@ -442,7 +508,11 @@ export class WorkerChoices {
             if (pinned && selected.some((item) => !item?.local.efforts?.includes(pinned)))
               return refuse('Effort unavailable. Review again.');
             const reviewed = new InventoryPage(entries);
-            if (selected.some((item) => !item?.witness?.(reviewed)))
+            if (
+              selected.some(
+                (item) => !item?.witness?.(reviewed) || accounts.get(item.entry)?.() === false,
+              )
+            )
               return refuse('The connection changed. Review the choices again.');
             if (decision.permission === 'task' && turn && turn !== this.#turn)
               return refuse('Task review expired.');
@@ -454,24 +524,37 @@ export class WorkerChoices {
             for (const item of selected) {
               if (!item?.witness) continue;
               const previous = existing.get(identity(item.entry));
-              if (previous?.current(reviewed)) {
-                if (
-                  decision.permission === 'discover' ||
-                  (previous.scope === decision.permission && previous.effort === pinned)
-                )
-                  continue;
-                this.#withdraw(previous);
-              }
+              const equivalent = previous?.current(reviewed);
+              if (
+                equivalent &&
+                previous &&
+                (decision.permission === 'discover' ||
+                  (previous.scope === decision.permission && previous.effort === pinned))
+              )
+                continue;
               const key = opaque();
-              this.#grants.set(key, {
+              const witness = item.witness;
+              const observed = accounts.get(item.entry);
+              const next: Grant = {
                 key,
                 purpose: query.purpose,
                 scope: decision.permission,
                 ...(decision.permission === 'task' && turn ? { turn } : {}),
                 ...(pinned ? { effort: pinned } : {}),
                 entry: structuredClone(item.entry),
-                current: item.witness,
-              });
+                current: (page) => witness(page) && (!observed || observed()),
+              };
+              if (previous) {
+                // Carry disclosure of identical facts forward without ever
+                // making a superseded dispatch handle usable again.
+                if (equivalent) {
+                  for (const [alias, grant] of this.#aliases)
+                    if (grant === previous) this.#aliases.set(alias, next);
+                  this.#aliases.set(previous.key, next);
+                }
+                this.#withdraw(previous);
+              }
+              this.#grants.set(key, next);
             }
           }
         }
@@ -563,12 +646,21 @@ export class WorkerChoices {
     key: string,
     purpose: import('../chat/evidence-grants.js').EvidencePurpose,
     target?: string,
+    check?: object,
+    receiver?: object,
   ) {
-    const grant = this.#grants.get(key);
+    const grant = this.#grants.get(key) ?? this.#aliases.get(key);
+    let page = check ? this.#checks.get(check) : undefined;
+    if (check && !page) {
+      page = new InventoryPage(this.#load());
+      this.#checks.set(check, page);
+    }
     if (
       !grant ||
-      !grant.current() ||
-      (grant.scope === 'task' && (!grant.turn || this.#turn !== grant.turn))
+      !grant.current(page) ||
+      (grant.scope === 'task' &&
+        (!receiver || receiver !== grant.owner) &&
+        (!grant.turn || this.#turn !== grant.turn))
     )
       return false;
     if (purpose === 'turn' || purpose === 'summary') return true;
@@ -580,8 +672,8 @@ export class WorkerChoices {
       grant.purpose === 'worker' &&
       destination?.purpose === 'worker' &&
       destination.scope !== 'discover' &&
-      !destination.closed &&
-      destination.current()
+      (!destination.closed || (!!receiver && destination.owner === receiver)) &&
+      destination.current(page)
     );
   }
 
@@ -592,6 +684,7 @@ export class WorkerChoices {
     owner: object,
   ): WorkerRoute | { reason: string } {
     try {
+      this.observeMode();
       const inherited = choice.key === 'inherit';
       const grant = inherited ? this.inheritedLimit(purpose) : this.#grants.get(choice.key);
       const entry = inherited ? this.#load().find((item) => this.#parent(item)) : grant?.entry;
@@ -628,6 +721,7 @@ export class WorkerChoices {
       if (!returns()) return issue;
       if (grant && scope === 'task') grant.owner = owner;
       return {
+        recipient: local(entry, undefined).connection + ' · ' + entry.modelId,
         model: entry.modelId,
         provider: entry.provider,
         ...(entry.deployment ? { deployment: entry.deployment } : {}),
@@ -655,11 +749,9 @@ export class WorkerChoices {
           (!grant || grant.scope !== 'task' || grant.owner === owner) &&
           !grant?.closed &&
           !reason(entry, inquiry, this.#host.capped(), this.#parent(entry)),
-        receivesFacts: (source) =>
+        receivesFacts: (source, check) =>
           purpose === 'worker' &&
-          returns() &&
-          !grant?.closed &&
-          this.allowsDiscovery(source, 'delegate', choice.key),
+          this.allowsDiscovery(source, 'delegate', choice.key, check, owner),
         releaseClaim: () => {
           if (grant?.scope === 'task' && grant.owner === owner && !grant.closed) {
             delete grant.owner;
@@ -682,6 +774,7 @@ export class WorkerChoices {
   }
   #withdraw(grant: Grant) {
     if (!this.#grants.delete(grant.key)) return false;
+    for (const [alias, value] of this.#aliases) if (value === grant) this.#aliases.delete(alias);
     for (const [stop, item] of [...this.#stops]) {
       if (item !== grant) continue;
       this.#stops.delete(stop);
@@ -715,6 +808,7 @@ export class WorkerChoices {
   }
   withdraw() {
     this.#epoch++;
+    this.#aliases.clear();
     this.#grants.clear();
     this.#pages.clear();
     this.#review?.abort();

@@ -201,7 +201,7 @@ export function effortRowLabel(
  * Project an arbitrary tier onto the SURVIVING picker row that represents it (ADR-0066 amendment) — so an
  * opening-highlight or ✓ lands on a real row even when that tier was deduped away or collapsed to on/off. Without
  * it, `rows.indexOf(a-collapsed-tier)` is `-1` and a fresh `/models` accept on the neutral highlight silently wrote
- * `off` for a graded-collapsed model (`effortTiersFor('deepseek-v4-pro')` = ['off','high','max'], and the neutral
+ * `off` for a graded-collapsed model (`effortTiersFor('deepseek-v4-pro')` = ['off','low','high','max'], and the neutral
  * `medium` is not a row). A budget model folds any non-off tier onto the canonical-on row; a graded model folds a
  * tier onto the surviving row with the SAME wire value. `undefined` ⇒ nothing represents it (empty list, or `off`
  * on a can't-disable model) — the caller clamps to the first row.
@@ -376,4 +376,17 @@ export function unpricedModelNote(
       ? 'from the Home with /pricing'
       : `with \`relavium models pricing ${shellArg(safeModel)} --provider PROVIDER_ID ${TOKEN_PRICE_HINTS.join(' ')}\``;
   return `${safeModel} has no price, so the cost cap (${capUsd(capMicrocents)}) does not apply to it. Price it ${priceIt}, or set ${strictSetting} to refuse an unpriced model.`;
+}
+
+/** Published adapter aliases only. This describes the request mapping,
+ * never a claim about the reasoning an upstream service performed. */
+export function effortMappings(model: string, provider: string) {
+  if (!isBuiltInLlmProviderId(provider)) return [];
+  const entry = catalogModel(model, provider);
+  if (!entry || reasoningControlShape(entry.reasoning) !== 'graded') return [];
+  return [...acceptedTiers(provider, entry.reasoning)].flatMap((tier) => {
+    if (tier === 'off') return [];
+    const wire = wireValueFor(provider, tier, entry.reasoning);
+    return wire && wire !== tier ? [tier + ' → ' + wire] : [];
+  });
 }

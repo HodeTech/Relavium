@@ -3531,6 +3531,7 @@ export function createChatLineHandler(
           },
           mode: () => store.getSnapshot().mode,
           capped: () =>
+            wiring.driverLimits?.strictCostCap === true ||
             (wiring.delegation?.childMaxCostMicrocents ?? 0) > 0 ||
             (!wiring.delegation?.parentCostWarn &&
               (wiring.delegation?.parentMaxCostMicrocents ?? 0) > 0),
@@ -3541,6 +3542,14 @@ export function createChatLineHandler(
             !built.workOwner?.signal.aborted &&
             !persister.durabilityFailure &&
             reportWorkspaceCurrent(),
+          prepareParent: async (signal) => {
+            if (built.liveEvidence?.recipientState() !== 'pending') return true;
+            const deployment = built.context.modelDeployment;
+            return (
+              !!deployment &&
+              (await wiring.modelCatalog?.captureWorkerAccount?.(deployment, signal))?.() === true
+            );
+          },
           parentCurrent: () =>
             built.liveEvidence?.available() === true && built.session.canContinueRecipient(),
           review: async (modelReview, signal) =>
@@ -3555,6 +3564,11 @@ export function createChatLineHandler(
       ? undefined
       : new DelegationHost({
           choices: workerChoices,
+          parentCurrent: () =>
+            built.liveEvidence?.available() !== false &&
+            built.session.canContinueRecipient() &&
+            !stop &&
+            !cancelled,
           ownerSessionId: built.sessionId,
           cwd: built.context.workingDir,
           projectConfigDir: wiring.delegation.projectConfigDir,
@@ -4540,16 +4554,15 @@ export function createChatLineHandler(
           : admit === undefined
             ? undefined
             : built.notes?.stageSubmitted(admit.noteSources, sent);
+      const automatic = attempt
+        ? delegationHost?.trackDeliveries(attempt.frames.map(({ source }) => source))
+        : undefined;
       try {
         const owner = built.liveEvidence;
         if (attempt) {
           if (!owner) throw new Error('Worker delivery is unavailable in this session.');
           owner.bindRevision(
-            () =>
-              built.session.canContinueRecipient() &&
-              attempt.frames.every(
-                ({ source }) => delegationHost?.isDeliveryPending(source) === true,
-              ),
+            () => built.session.canContinueRecipient() && automatic?.current() === true,
           );
         }
         if (reportTurn) {
@@ -4667,6 +4680,7 @@ export function createChatLineHandler(
         }
       } finally {
         if (attempt) attempt.sent = sent();
+        automatic?.end();
         if (attempt || reportTurn) built.liveEvidence?.bindRevision(undefined);
         stopWatchingDispatch?.();
         finishQuotes?.();
@@ -5152,6 +5166,9 @@ export function createChatLineHandler(
           },
         })
       : undefined;
+  const stopModeWatch = workerChoices
+    ? store.subscribe(() => workerChoices.observeMode())
+    : undefined;
   const stopReportWatch = reports
     ? store.subscribe(() => {
         if (store.getSnapshot().resultChips?.phase === 'draft') reports.refresh();
@@ -5208,6 +5225,7 @@ export function createChatLineHandler(
     closeDelegations: () => {
       workflowSharing?.close();
       built.workflows?.queue.clear();
+      stopModeWatch?.();
       stopReportWatch?.();
       reports?.close();
       workerChoices?.close();

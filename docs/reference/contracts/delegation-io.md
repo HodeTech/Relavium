@@ -100,11 +100,23 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   Keep the same filters when paging. If the approved set changes,
   restart on the first page. The review can search by model or account
   without disclosing local account names. Selecting a row for discovery
-  leaves any existing dispatch permission intact.
+  leaves any existing dispatch permission intact. The host can replace
+  discovery with a sending permission for the same verified facts.
+  Earlier handles remain unusable for dispatch. A mode change invalidates
+  those choices even if the original mode is later restored.
+
+  The model list reports distinct supported effort settings and known
+  adapter aliases. These mappings describe the request. A provider's
+  internal reasoning remains unverified. A binding or strict cost cap
+  requires an applicable verified rate. A custom native endpoint cannot
+  borrow a price from the official endpoint.
 
 A task permission covers one accepted assignment per selected choice in
 the current user turn. From idle Settings it applies to the next user
 instruction. An unclaimed permission expires at that turn boundary.
+A one-assignment permission refuses additional work even while running.
+An answer can resolve the existing question. Only the automatic turn
+already handling that question can finish with its resolution.
 Settlement closes dispatch. The reviewed return to the immediate
 parent has at most five minutes, subject to the earlier deadline,
 cancellation and explicit consumption. A chat permission can outlive a
@@ -141,7 +153,13 @@ follow-up. A separate invocation of the same catalog definition starts
 another worker. Retention is bounded. A visible report does not mean
 that the session still fits, has turns left or is permitted to send.
 Recheck these conditions when continuing. A refusal cannot silently
-start a new specialist.
+start a new specialist. A catalog agent with a fallback chain cannot
+receive the earlier conversation on a follow-up. Start a new assignment
+on one verified connection. Prior findings are historical until
+rechecked against current inputs. The review shows both destinations
+for a continuation, including local connection labels. Each submitted
+assignment retains the restrictions of the model information used in
+its brief, through follow-ups and return.
 
 At most `DELEGATION_MAX_PENDING` follow-ups (8) may wait on one worker. A send while the worker is waiting on a
 question is refused: the model answers it first.

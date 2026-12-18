@@ -1588,10 +1588,20 @@ it.each(
       'delegation_status',
       { view: 'models', inquiry: { purpose: 'worker', tools: false, effort: 'low', review: true } },
     ]);
-    const scripts = [discovery];
+    const scripts = [
+      workerToolRound([
+        'facts',
+        'delegation_status',
+        {
+          view: 'models',
+          inquiry: { purpose: 'worker', tools: false, effort: 'low', review: true },
+        },
+      ]),
+      discovery,
+    ];
     const parent = scriptedResolver(scripts, 'openai', (request) => {
       parents.push(request);
-      if (parents.length !== 2) return;
+      if (parents.length !== 3) return;
       const item = toolOutput(request, 'choose');
       const result = item?.type === 'tool_result' ? item.result : undefined;
       const offered =
@@ -1655,11 +1665,11 @@ it.each(
       persister.start();
       built.session.start();
       const review = vi.spyOn(chat, 'requestInstructionConsent').mockImplementation((request) => {
-        request.modelReview?.decision([0], permission);
+        request.modelReview?.decision([0], parents.length === 1 ? 'discover' : permission);
         return Promise.resolve('approve');
       });
       await handler.processLine('Have a reviewer check the queue using a reviewed model.');
-      expect(review).toHaveBeenCalledOnce();
+      expect(review).toHaveBeenCalledTimes(2);
       expect(network).not.toHaveBeenCalled();
       expect(JSON.stringify(parents)).not.toContain('PRIVATE_CONNECTION');
       expect(workers).toHaveLength(1);
@@ -1683,6 +1693,10 @@ it.each(
       );
       expect(JSON.stringify(parents.at(-1)?.messages)).toContain('MODEL_REPORT');
       if (permission === 'chat') {
+        const preview = tree.attachment?.preview(row.id, 1, 'continue');
+        if (!preview || 'reason' in preview) throw new Error('Missing review');
+        expect(preview.workerDestination).toContain('PRIVATE_CONNECTION');
+        expect(preview.destination).toContain('gpt-6.1-terra');
         scripts.push(
           workerToolRound([
             'checkAgain',
@@ -1696,6 +1710,9 @@ it.each(
         await vi.waitFor(() => expect(workers).toHaveLength(2));
         expect(workers[1]).toMatchObject({ model: 'gpt-5.4', reasoningEffort: 'low' });
         expect(JSON.stringify(workers[1]?.messages)).toContain('MODEL_REPORT');
+        expect(JSON.stringify(workers[1]?.messages)).toContain('findings are historical');
+        expect(tree.worker(row.id)?.task).toContain('Check the fix');
+        expect(tree.history?.(row.id)).toMatchObject([{ revision: 1, task: 'Review queue' }]);
         return;
       }
       scripts.push(textTurn('Another subject'));

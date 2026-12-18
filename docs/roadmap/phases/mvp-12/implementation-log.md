@@ -3200,3 +3200,79 @@ skipped and DB passed 1,566. All 177 bootstrap controls and the finite
 closure passed at 252 outputs, 1,181 inputs and 18 dependencies. The
 pinned CLI count remains 571. All 23 usage and 141 secrets mutation
 targets still match exactly once.
+
+### Step 7a · Second independent review
+
+Three fresh reviews of `fc5718189..64002a81e` requested changes.
+Continuity found three high and five medium issues. Model selection
+found five high, four medium and one low. The separate defensive
+security sitting found six high and three medium. Those 27 observations
+include overlaps. No blocker was reported.
+
+- Keep a one-task grant to the original assignment even while busy.
+  Require a single route before reopening a catalog conversation or
+  sending a nested follow-up. A controlled two-provider reproduction
+  had sent the first answer to a different fallback. Check the parent
+  on every request including children that omitted a selection.
+  Recheck the sources of model facts used in an assignment and its
+  follow-ups on send, visibility and return. A two-account test
+  withdraws only the source and verifies all three decisions.
+- An automatic answer or skip clears its inbox entry. The exact
+  question can finish the turn that admitted it, including an immediate
+  tool follow-up. Its transient receipt expires when that turn ends.
+  Aborted and timed-out questions never acquire one. The same mechanism
+  covers a lead receiving a child's question.
+- Restore historical V7 bytes and pin hashes through both V10 variants.
+  Retire choice handles before shortening durable worker labels. Separate
+  original and current assignment text on previous and current reports.
+  Mark earlier findings historical, request fresh checks of relevant
+  inputs and expose the uncertainty on lookup. A prior completed report
+  keeps its own disposition while more work is queued. Keep separately
+  bounded descendant reports on a stopped or failed lead.
+- Replace an obsolete permission even if its old mode no longer matches.
+  A review of identical model facts may upgrade discovery without
+  invalidating the requesting turn. Superseded dispatch keys stay dead.
+  In both chat hosts a scripted parent first obtained discovery, then
+  approved work and received the result of the real child session.
+  A second request on chat permission preserved the earlier answer and
+  the new assignment. The task permission case stayed closed.
+- A keyed alternate now observes the actual account locally through the
+  reviewed adapter before a sending grant becomes usable. A new chat
+  with an unobserved reviewed account can prepare that check from idle
+  Settings. A packaged EVREN fixture replaced its key outside the
+  application after review and before any transport. It lost admission,
+  send and return. This uses a private temporary store and test keys.
+- Apply strict pricing even without a positive cap. Use the native
+  override or applicable official billing price. A custom endpoint
+  cannot inherit official prices. A DeepSeek V4 Pro control also checks
+  its distinct Low tier and Medium mapping to High. Show adapter mappings
+  locally and on discovery. For one synchronous disclosure check, 60
+  validations now use one catalog load. The next request checks again.
+- Name the chat and continuing worker destinations separately. Keep
+  local account details off the model surface. Announce model decisions
+  correctly in the inline host. The two controlled 80 by 24 TTY trials
+  from the previous round are now permanent. A full 16-agent Forget
+  scope pages through exact identities before confirmation.
+- Charge open reviews, drafts and asynchronous cleanup against the
+  shared retention allowance. Hold until dismissal, removal, submission
+  or cleanup. Refuse new starts while an ongoing release cannot reserve
+  space. An 18-agent trial kept the reviewed context and evicted the
+  next eligible one. The original saturation test exposed that cleanup
+  now owns the last pin alongside 31 failed returns. Verify refusal
+  there, then fill the recovered slot with a completed report and check
+  question refusal and recovery at the same ceiling.
+
+In a disposable working copy, run the two real chat hosts with scripted
+local providers. With two routes on the catalog agent, both attempts
+to continue ended before any additional child request. The first report
+stayed available. In two more cases mark the native parent's account
+as changed after its first turn, then launch with omitted selection.
+Neither run issued a child request. These four additional controls are
+local experiments. They do not contact providers or use real accounts.
+
+After correction all 28 lint, type and test tasks and seven builds
+passed. CLI passed 36,934 with 84 skipped. Core passed 6,795 with
+one skipped. DB passed 1,566. All 177 compiled bootstrap controls
+and the closure check passed with 252 outputs, 1,181 inputs and 18
+external dependencies. The pinned CLI workload remains 571. All 23
+usage and 141 secrets controls still identify a single mutation site.

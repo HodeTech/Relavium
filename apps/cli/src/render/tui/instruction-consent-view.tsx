@@ -54,7 +54,7 @@ export function InstructionConsentHost(
     props.waitClock,
     clock,
     card?.screen === 'sheet' ? card.request : undefined,
-    'Review instructions',
+    card?.request.modelReview ? 'Review models' : 'Review instructions',
     0,
     props.hasCustody,
   );

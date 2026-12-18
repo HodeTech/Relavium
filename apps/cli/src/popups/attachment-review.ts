@@ -78,7 +78,13 @@ export function attachmentReview(
     lines: [
       ...field('Source worker', name),
       ...field('Worker ID · revision ' + String(review.revision), review.id),
-      ...field('Destination model', review.destination),
+      ...field(
+        review.workerDestination ? 'Chat destination' : 'Destination model',
+        review.destination,
+      ),
+      ...(review.workerDestination
+        ? field('Continuing agent destination', review.workerDestination)
+        : []),
       ...field('Prior delivery', review.delivery),
       ...(review.mayHaveSeen ? ['This model may already have seen the result.'] : []),
       review.mode === 'plan' ? 'This message · Plan' : 'This message · Ask',

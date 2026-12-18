@@ -9,6 +9,7 @@ type Announcement =
   | 'Question from the agent'
   | 'Review answers'
   | 'Continue this turn?'
+  | 'Review models'
   | 'Review instructions'
   | 'Workflow decision needed'
   | 'Budget decision needed';

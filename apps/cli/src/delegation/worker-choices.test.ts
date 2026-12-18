@@ -23,6 +23,7 @@ function inventory(scope: ModelPermission | 'cancel' | 'rotate', pinned?: 'high'
   const entries = Array.from({ length: 14 }, (_, i) => row(i));
   let version = 0;
   let capped = false;
+  let mode = 'ask';
   const load = vi.fn(() => ({ entries, refreshedAt: undefined }));
   const captureConnection = vi.fn(() => {
     const at = version;
@@ -39,12 +40,16 @@ function inventory(scope: ModelPermission | 'cancel' | 'rotate', pinned?: 'high'
     return Promise.resolve(true);
   });
   const choices = new WorkerChoices({
-    catalog: { load, captureConnection },
+    catalog: {
+      load,
+      captureConnection,
+      captureWorkerAccount: () => Promise.resolve(captureConnection()),
+    },
     review,
     parent,
     current: () => true,
     parentCurrent: () => true,
-    mode: () => 'ask',
+    mode: () => mode,
     capped: () => capped,
   });
   return {
@@ -53,6 +58,10 @@ function inventory(scope: ModelPermission | 'cancel' | 'rotate', pinned?: 'high'
     captureConnection,
     entries,
     load,
+    mode: (next: string) => {
+      mode = next;
+      choices.observeMode();
+    },
     rotate: () => {
       version++;
     },
@@ -320,4 +329,70 @@ it('keeps the chat route alive on discovery, respects its effort restriction on 
   expect(choices.actions.inspect()[0]?.withdraw()).toBe(true);
   expect(stop).toHaveBeenCalledOnce();
   expect(choices.allowsDiscovery(key, 'turn')).toBe(false);
+});
+
+it('retires stale restrictions across ask, plan and a new approval without reviving handles', async () => {
+  const { choices, mode, review } = inventory('chat', 'high');
+  const old = await keyOf(choices);
+  mode('plan');
+  review.mockImplementationOnce((card) => {
+    card.decision([0], 'chat', 'low');
+    return Promise.resolve(true);
+  });
+  const next = await keyOf(choices);
+  expect(choices.actions.inspect()).toHaveLength(1);
+  expect(choices.admit({ key: next }, 'worker', true, {})).toMatchObject({ effort: 'low' });
+  mode('ask');
+  expect(choices.admit({ key: old }, 'worker', true, {})).toHaveProperty('reason');
+  expect(choices.admit({ key: next }, 'worker', true, {})).toHaveProperty('reason');
+});
+
+it('keeps approved facts on upgrade without reactivating a discovery key for dispatch', async () => {
+  const { choices, review, load } = inventory('discover');
+  const old = await keyOf(choices);
+  review.mockImplementationOnce((card) => {
+    card.decision([0], 'chat', 'low');
+    return Promise.resolve(true);
+  });
+  const key = await keyOf(choices);
+  expect(choices.admit({ key: old }, 'worker', true, {})).toHaveProperty('reason');
+  expect(choices.allowsDiscovery(old, 'delegate', key)).toBe(true);
+  const scope = {};
+  load.mockClear();
+  for (let n = 0; n < 60; n++)
+    expect(choices.allowsDiscovery(old, 'turn', undefined, scope)).toBe(true);
+  expect(load).toHaveBeenCalledTimes(1);
+  choices.actions.inspect()[0]?.withdraw();
+  expect(choices.allowsDiscovery(old, 'turn')).toBe(false);
+});
+
+it('uses native billing and distinct wire efforts only on the official endpoint', async () => {
+  let custom = false;
+  const entry = { ...row(1), provider: 'deepseek', modelId: 'deepseek-v4-pro' };
+  delete entry.effortTiers;
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => ({ entries: [entry], refreshedAt: undefined }),
+      captureConnection: () => () => true,
+      endpointKind: () => (custom ? 'custom' : 'official'),
+    },
+    parent: { provider: entry.provider, model: entry.modelId },
+    capped: () => true,
+    current: () => true,
+    mode: () => 'ask',
+    parentCurrent: () => true,
+    review: () => Promise.resolve(false),
+  });
+  expect(await choices.browse({ ...query, tools: false }, 1, {})).toMatchObject({
+    models: [
+      {
+        choice: 'inherit',
+        pricing: { kind: 'metered' },
+        efforts: ['off', 'low', 'high', 'max'],
+        adapterAliases: ['medium → high'],
+      },
+    ],
+  });
+  custom = true;
+  expect(await choices.browse({ ...query, tools: false }, 1, {})).toMatchObject({ models: [] });
 });
