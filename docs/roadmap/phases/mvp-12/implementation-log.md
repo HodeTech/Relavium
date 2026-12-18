@@ -4458,3 +4458,41 @@ builds. CLI passed 37,134 with 84 skips in 1,442 files. Core passed
 6,838 with one skip. Authoring passed 55. Startup passed 177 checks
 and closure passed with 252 outputs, 1,191 inputs and 18 externals.
 Verified 571 CLI controls and 23 usage and 141 secrets anchors.
+
+### Step 7b · Fifth cumulative review and corrections
+
+The two independent D64 checks held `a6a79a5dc..06e240c99`.
+The general review returned three medium findings. The separate
+defensive sitting returned two medium findings and one low.
+
+- Give each input its own line, kind and ID. Encode special characters
+  in exact read paths before the consent renderer folds whitespace,
+  compatibility forms and host glyphs. A paged card at 42 and 100
+  columns distinguishes a letter from its fullwidth form, a check
+  mark and a comma with a space. Declining dispatched nothing.
+- Record a scope or state refusal under the original operation ID
+  for replay and the shared 32-operation limit. Keep the authority
+  check and credential screen before admission. A refused join
+  cannot become a new action after a report arrives. A fresh request
+  can use the new evidence.
+- Keep unchanged blocked and queued assignments intact in mixed
+  revisions. A repeated plan alone gets a no-change refusal.
+  Preserve the running sibling. Give separate correction guidance
+  for a dependency, coverage, a read tool and a noncanonical path.
+  Two jobs can cover the same required result.
+- Skip post-turn compaction for a planner that started. A long
+  final answer keeps the earlier conversation, consumes just one
+  final answer slot and leaves compaction to the next turn's preflight.
+- Link an attempt's local name to its structural outcome in Activity.
+  Two reviews settled in reverse order. The known charge and omitted
+  effort stayed on the failed job, uncertain delivery on the other.
+  Keep names out of the stored receipt. Distinguish allowed effort
+  from observed adapter settings, missing evidence and no send.
+
+The focused CLI run passed 136 tests. All 22 project cases including
+the reverse settlement check passed on a subsequent focused run.
+Both core suites passed all 163 tests. All 28 workspace checks
+(18 cached) and seven builds passed. CLI passed 37,138 with 84
+skips in 1,442 files. Core passed 6,842 with one skip. Verified
+177 startup controls, 252 outputs, 1,191 inputs, 18 externals,
+571 CLI controls, 23 usage and 141 secrets anchors.
