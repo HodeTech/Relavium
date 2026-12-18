@@ -1,3 +1,4 @@
+import { sessionProject } from './session-visibility.js';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -201,16 +202,6 @@ export function unsettledSessions(on: Db | TxDb, ids: readonly string[]): Set<st
      AND (a.status IN ('reserved','pending_dispatch','uncertain') OR
        (a.owner_scope_sha256=c.owner AND a.unit='USD' AND a.status='settled' AND a.session_cost_acknowledged_at IS NULL)))`);
   return new Set(rows.map((row) => row.id));
-}
-
-// SQLite json_extract chooses the first duplicate key. Session reads use
-// JSON.parse, which chooses the last one. Require one unambiguous owner
-// without loading model context or other private fields into the preview.
-export function sessionProject() {
-  return sql<string | null>`CASE WHEN json_valid(${agentSessions.contextJson}) THEN
-    (SELECT CASE WHEN count(*) = 1 AND min(path.type) = 'text' THEN min(path.value) END
-      FROM json_each(${agentSessions.contextJson}) AS path WHERE path.key = 'workingDir')
-    END`;
 }
 
 function outsideDeletedChats() {

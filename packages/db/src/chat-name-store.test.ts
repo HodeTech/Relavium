@@ -1,9 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { captureChatTitle, chatName, type ChatName } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { createSessionStore } from './session-store.js';
 import { createSessionUsageStore } from './session-usage-store.js';
-import { createChatNameStore } from './chat-name-store.js';
+import { ChatNameError, createChatNameStore } from './chat-name-store.js';
 
 const createdAt = '2026-12-17T12:00:00.000Z';
 const id = 'chat';
@@ -59,6 +62,71 @@ describe('ADR-0243 · independent names and first publication', () => {
     client = createClient(':memory:');
   });
   afterEach(() => client.sqlite.close());
+  it.each(['fresh', 'generic'] as const)(
+    'rolls back %s creation if name initialization is skipped',
+    (kind) => {
+      const { store, usage, initial } = setup(client);
+      client.sqlite.exec(
+        'CREATE TEMP TRIGGER skip_name BEFORE INSERT ON session_names BEGIN SELECT RAISE(IGNORE); END',
+      );
+      const create = () =>
+        kind === 'fresh'
+          ? usage.createFreshSession({ ...seed, id: 'second' })
+          : store.createSession({ ...initial, id: 'second' });
+      expect(create).toThrow(ChatNameError);
+      expect(store.loadSession('second')).toBeUndefined();
+      expect(usage.loadCoverage('second')).toBeUndefined();
+      client.sqlite.exec('DROP TRIGGER skip_name');
+      create();
+      expect(store.loadSession('second')?.id).toBe('second');
+    },
+  );
+  it('refuses a contended rename without waiting and retains the original writer timeout', () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-rename-'));
+    const path = join(root, 'history.db');
+    const writer = createClient(path);
+    try {
+      const { read, write, target, usage } = setup(writer);
+      const before = usage.loadCoverage(id);
+      const other = createClient(path);
+      try {
+        writer.sqlite.pragma('busy_timeout = 321');
+        const timeout = () => writer.sqlite.pragma('busy_timeout', { simple: true });
+        const transaction = writer.db.transaction.bind(writer.db);
+        const admission: unknown[] = [];
+        vi.spyOn(writer.db, 'transaction').mockImplementation((body, options) => {
+          admission.push(timeout());
+          return transaction(body, options);
+        });
+        other.sqlite.exec('BEGIN IMMEDIATE');
+        // Check the real admission order, without depending on scheduler timing.
+        try {
+          write('Saved', 0);
+          expect.unreachable('Another writer owns the transaction.');
+        } catch (error) {
+          expect(error).toMatchObject({ code: 'SQLITE_BUSY' });
+        }
+        expect(admission).toEqual([0]);
+        expect(target.verify).not.toHaveBeenCalled();
+        expect(timeout()).toBe(321);
+        expect(writer.sqlite.inTransaction).toBe(false);
+        expect(read()?.revision).toBe(0);
+        other.sqlite.exec('ROLLBACK');
+        target.verify.mockImplementation(() => timeout() === 321);
+        expect(write('Saved', 0)).toBe(true);
+        expect(read()?.title).toBe('Saved');
+        expect(() => write('Stale', 0)).toThrow(ChatNameError);
+        expect(timeout()).toBe(321);
+        expect(usage.loadCoverage(id)).toEqual(before);
+        expect(admission.at(-1)).toBe(321);
+      } finally {
+        other.sqlite.close();
+      }
+    } finally {
+      writer.sqlite.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('fixes the seed only with a retained turn and leaves later naming independent', () => {
     const { turn, store, read, write, initial, usage } = setup(client);
     expect(read()).toMatchObject({ seed: 'pending', revision: 0, source: 'none' });
@@ -143,6 +211,19 @@ describe('ADR-0243 · independent names and first publication', () => {
       expect(() => write('New', origin === 'none' ? 0 : 1)).toThrow();
     },
   );
+  it('rejects duplicate project fields in the stored ownership record', () => {
+    const { store, read, write } = setup(client);
+    client.sqlite
+      .prepare('UPDATE agent_sessions SET context_json=?')
+      .run('{"workingDir":"/other","workingDir":"/work","fsScopeTier":"project"}');
+    expect(read).toThrow();
+    expect(() => write('New', 0)).toThrow();
+    expect(() => store.readExport(id)).toThrow();
+    expect(client.sqlite.prepare('SELECT seed,revision FROM session_names').get()).toEqual({
+      seed: 'pending',
+      revision: 0,
+    });
+  });
   it('uses the effective value for literal filtering and never searches the seed', () => {
     const { store, write, turn } = setup(client);
     turn('Original');

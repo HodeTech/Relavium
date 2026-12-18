@@ -14,6 +14,11 @@ import {
 } from '@relavium/shared';
 import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 
+import {
+  requireVisibleSession,
+  visibleSession,
+  SessionUnavailableError,
+} from './session-visibility.js';
 import type { Db } from './client.js';
 import { visitSessionSummaries, type SummaryVisitor } from './session-summaries.js';
 import {
@@ -239,7 +244,7 @@ export function fromAgentSessionRow(row: AgentSessionRow): AgentSessionRecord {
  * atomic `writeTurn` so the two can never disagree about what a flush is allowed to touch.
  *
  * `created_at` is frozen at creation, so it (and the `id` WHERE-key) are dropped from the SET payload —
- * an update overwrites only the mutable columns (status, title, context, exportedWorkflowPath, deletedAt,
+ * an update overwrites only the mutable columns (status, context, exportedWorkflowPath, deletedAt,
  * updatedAt, …), never the creation timestamp, regardless of what the caller passes.
  *
  * `total_cost_microcents` is ALSO dropped (ADR-0070 §2): it has exactly ONE writer, `recordSessionCost`, which
@@ -515,7 +520,7 @@ export interface SessionStore extends ReturnType<typeof createSessionExportStore
   reserveOneShotEffectTurnKey: (sessionId: string, now: number) => number;
   /** Insert a new `agent_sessions` row. */
   createSession: (record: AgentSessionRecord) => void;
-  /** Overwrite a session's mutable fields (status, totals, title, exportedWorkflowPath, …) by id. */
+  /** Overwrite a session's mutable fields by id. Reject an absent or hidden owner. */
   updateSession: (record: AgentSessionRecord) => void;
   /** Load a session record by id, or `undefined` if absent. */
   loadSession: (sessionId: string) => AgentSessionRecord | undefined;
@@ -860,7 +865,12 @@ export function createSessionStore(db: Db): SessionStore {
           ...(session === undefined ? [] : [session.id]),
         ],
         (tx) => {
+          const checked = new Set<string>();
           for (const { message, meta } of messages) {
+            if (!checked.has(message.sessionId)) {
+              requireVisibleSession(tx, message.sessionId);
+              checked.add(message.sessionId);
+            }
             tx.insert(sessionMessages).values(toSessionMessageRow(message, meta)).run();
           }
           if (session !== undefined) {
@@ -873,14 +883,16 @@ export function createSessionStore(db: Db): SessionStore {
                 throw new SessionMessageBoundaryError('metadata_invalid');
               retainChatName(tx, session.id, session.context.workingDir, localName);
             }
-            tx.update(agentSessions)
+            const written = tx
+              .update(agentSessions)
               .set(
                 selectionRevision === undefined
                   ? mutableSessionColumns(session)
                   : { ...mutableSessionColumns(session), agentSnapshot: null },
               )
-              .where(eq(agentSessions.id, session.id))
+              .where(visibleSession(session.id))
               .run();
+            if (written.changes !== 1) throw new SessionUnavailableError();
           }
           if (activeContext !== undefined) applyActiveContext(tx, activeContext);
         },
@@ -894,9 +906,14 @@ export function createSessionStore(db: Db): SessionStore {
       const sessionId = record.id;
       const columns = mutableSessionColumns(record);
       const write = (): void => {
-        withSessionUsageWrite(db, [sessionId], (tx) =>
-          tx.update(agentSessions).set(columns).where(eq(agentSessions.id, sessionId)).run(),
-        );
+        withSessionUsageWrite(db, [sessionId], (tx) => {
+          const written = tx
+            .update(agentSessions)
+            .set(columns)
+            .where(visibleSession(sessionId))
+            .run();
+          if (written.changes !== 1) throw new SessionUnavailableError();
+        });
       };
       if (hasOwnedClient(db)) withOwnedSqlite(write);
       else write();
@@ -1137,6 +1154,7 @@ export function createSessionStore(db: Db): SessionStore {
     visitSessionSummaries: (visit) => visitSessionSummaries(db, visit),
     appendMessage: (message, meta) => {
       withSessionUsageWrite(db, [message.sessionId], (tx) => {
+        requireVisibleSession(tx, message.sessionId);
         tx.insert(sessionMessages).values(toSessionMessageRow(message, meta)).run();
       });
     },

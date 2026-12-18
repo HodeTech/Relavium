@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { and, isNull, desc, eq, getTableColumns, notInArray, sql } from 'drizzle-orm';
 
+import { requireVisibleSession } from './session-visibility.js';
 import type { Db } from './client.js';
 import { agentSessions, sessionActivity } from './schema.js';
 
@@ -34,6 +35,7 @@ export function recordSessionActivity(
   if (Buffer.byteLength(record.payloadJson) > MAX_ACTIVITY_BYTES)
     throw new RangeError('Activity summary exceeds its storage limit.');
   db.transaction((tx) => {
+    requireVisibleSession(tx, record.sessionId);
     tx.insert(sessionActivity)
       .values({
         id: randomUUID(),

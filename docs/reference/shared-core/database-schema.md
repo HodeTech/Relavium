@@ -900,6 +900,12 @@ refer to `agent_sessions.id`. No transcript read is needed for the upgrade.
   its reviewed rows and tombstones. Other members retain their identities.
   A later move creates a new operation. An archive restore refuses
   mixed provenance.
+- A hidden owner refuses session updates, transcript appends, activity
+  edits, active context changes and model selection changes. These checks
+  run inside the write transaction. Settlement and reviewed restoration
+  keep their own admission rules. A manual name change tries to acquire
+  the writer once and restores the connection timeout before reading the
+  owner. If another writer holds the database the editor can offer retry.
 
 [Chat history](../cli/settings.md#chat-history) reviews a bounded explicit
 selection by ID or scans a project in groups of 100. A cancelled, stale or

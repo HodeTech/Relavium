@@ -448,7 +448,11 @@ it('maintains protected and ordinary sessions atomically without opening a trans
     });
     const { archive } = (await archives.prepare()).publish();
     expect(archive.sessionCount).toBe(2);
+    expect(() =>
+      choices.compareAndSet(session, 1, { ...selection, planRevision: 'c'.repeat(64) }),
+    ).toThrow(ModelSelectionError);
     archives.restore(archive);
+    expect(choices.read(session)).toEqual({ revision: 1, selection });
     expect(sessions.loadSession('history')).toMatchObject({
       totalCostMicrocents: 451,
       totalConservativeMicrocents: 0,

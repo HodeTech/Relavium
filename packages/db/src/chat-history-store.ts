@@ -1,3 +1,4 @@
+import { sessionProject } from './session-visibility.js';
 import { createHash } from 'node:crypto';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -11,7 +12,6 @@ import {
   databaseRevision,
   exclusive,
   HistoryArchiveError,
-  sessionProject,
   unsettledSessions,
 } from './history-archive-store.js';
 import {

@@ -1537,11 +1537,15 @@ describe('SessionStore — an update never NULLs a column its record does not ca
     store.createSession(makeSession());
     store.updateSession(makeSession({ deletedAt: '2026-06-17T09:00:00.000Z' }));
     expect(store.loadSession('sess-1')).toBeUndefined(); // the mark landed (loadSession hides deleted rows)
-    store.updateSession(makeSession({ status: 'ended', updatedAt: '2026-06-17T10:00:00.000Z' }));
-    store.writeTurn({
-      messages: [],
-      session: makeSession({ updatedAt: '2026-06-17T11:00:00.000Z' }),
-    });
+    expect(() =>
+      store.updateSession(makeSession({ status: 'ended', updatedAt: '2026-06-17T10:00:00.000Z' })),
+    ).toThrow('Session no longer available');
+    expect(() =>
+      store.writeTurn({
+        messages: [],
+        session: makeSession({ updatedAt: '2026-06-17T11:00:00.000Z' }),
+      }),
+    ).toThrow('Session no longer available');
     expect(store.loadSession('sess-1'), 'still hidden: not resurrected').toBeUndefined();
     expect(rawRow('sess-1')?.deletedAt).toBe(Date.parse('2026-06-17T09:00:00.000Z'));
   });

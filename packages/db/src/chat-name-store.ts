@@ -1,3 +1,4 @@
+import { sessionProject } from './session-visibility.js';
 import {
   AgentSessionSchema,
   RelaviumError,
@@ -50,6 +51,7 @@ function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | un
     .select({
       metadata: sessionNames,
       context: agentSessions.contextJson,
+      canonical: sessionProject(),
       seedValue: agentSessions.title,
     })
     .from(agentSessions)
@@ -64,6 +66,7 @@ function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | un
     )
     .get();
   if (!row) return undefined;
+  if (row.canonical !== workingDir) throw new ChatNameError('invalid');
   const data = row.metadata;
   if (
     !data ||
@@ -108,19 +111,50 @@ function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | un
   };
 }
 
-function guarded<T>(db: Db, owner: Owner, change: (tx: TxDb, previous: SavedChatName) => T): T {
+/** Only the synchronous BEGIN IMMEDIATE for a manual edit may skip waiting.
+ * Restore the shared connection before any owner callback, or on failed admission. */
+function tryRename<T>(db: Db, write: (tx: TxDb) => T): T {
+  const client = db.$client;
+  const timeout: unknown = client.pragma('busy_timeout', { simple: true });
+  if (typeof timeout !== 'number' || !Number.isSafeInteger(timeout) || timeout < 0)
+    throw new ChatNameError('unavailable');
+  let restored = false;
+  const restore = () => {
+    client.pragma('busy_timeout = ' + String(timeout));
+    restored = true;
+  };
+  try {
+    client.pragma('busy_timeout = 0');
+    return db.transaction(
+      (tx) => {
+        restore();
+        return write(tx);
+      },
+      { behavior: 'immediate' },
+    );
+  } finally {
+    if (!restored) restore();
+  }
+}
+
+function guarded<T>(
+  db: Db,
+  owner: Owner,
+  change: (tx: TxDb, previous: SavedChatName) => T,
+  admission: 'wait' | 'no-wait' = 'wait',
+): T {
   if (db.$client.inTransaction) throw new ChatNameError('unavailable');
-  return db.transaction(
-    (tx) => {
-      const previous = read(tx, owner.id, owner.workingDir);
-      if (!previous || !verifyDatabaseLocation(db) || !owner.verify())
-        throw new ChatNameError('unavailable');
-      const result = change(tx, previous);
-      if (!owner.verify() || !verifyDatabaseLocation(db)) throw new ChatNameError('unavailable');
-      return result;
-    },
-    { behavior: 'immediate' },
-  );
+  const write = (tx: TxDb) => {
+    const previous = read(tx, owner.id, owner.workingDir);
+    if (!previous || !verifyDatabaseLocation(db) || !owner.verify())
+      throw new ChatNameError('unavailable');
+    const result = change(tx, previous);
+    if (!owner.verify() || !verifyDatabaseLocation(db)) throw new ChatNameError('unavailable');
+    return result;
+  };
+  return admission === 'no-wait'
+    ? tryRename(db, write)
+    : db.transaction(write, { behavior: 'immediate' });
 }
 
 function update(tx: TxDb, id: string, before: SavedChatName, fields: Partial<Row>) {
@@ -145,17 +179,22 @@ export function createChatNameStore(db: Db) {
     read: (id: string, workingDir: string) => read(db, id, workingDir),
     rename: (opts: Owner & { readonly name: ChatName; readonly expectedRevision: number }) => {
       const checked = validate(opts.name.value, opts.name.comparison);
-      return guarded(db, opts, (tx, before) => {
-        if (opts.expectedRevision !== before.revision) throw new ChatNameError('stale');
-        if (before.source === 'user' && before.title === checked.value) return false;
-        update(tx, opts.id, before, {
-          ...checked,
-          source: 'user',
-          clipped: false,
-          revision: before.revision + 1,
-        });
-        return true;
-      });
+      return guarded(
+        db,
+        opts,
+        (tx, before) => {
+          if (opts.expectedRevision !== before.revision) throw new ChatNameError('stale');
+          if (before.source === 'user' && before.title === checked.value) return false;
+          update(tx, opts.id, before, {
+            ...checked,
+            source: 'user',
+            clipped: false,
+            revision: before.revision + 1,
+          });
+          return true;
+        },
+        'no-wait',
+      );
     },
     /** A preview does not call this. The reviewed export must still own its session. */
     fixFallback: (owner: Owner) =>
@@ -168,9 +207,11 @@ export function createChatNameStore(db: Db) {
 
 /** Within the same transaction as creation, prior to any retained exchange. */
 export function initializeChatName(tx: TxDb, id: string, hasSeed: boolean) {
-  tx.insert(sessionNames)
+  const inserted = tx
+    .insert(sessionNames)
     .values({ sessionId: id, seed: hasSeed ? 'legacy' : 'pending' })
     .run();
+  if (inserted.changes !== 1) throw new ChatNameError('unavailable');
 }
 
 /** Part of writeTurn. Only the first retained user exchange decides the export seed. */

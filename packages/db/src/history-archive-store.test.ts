@@ -31,6 +31,7 @@ import {
 import { createChatHistoryStore } from './chat-history-store.js';
 import { spendOwnerSha256 } from './route-spend-store.js';
 import { createRouteUnpricedStore } from './route-unpriced-store.js';
+import { recordSessionActivity, listSessionActivity } from './session-activity.js';
 import { createSessionStore } from './session-store.js';
 
 const project = '/fixture/project';
@@ -924,5 +925,58 @@ it.each(['move', 'archive'] as const)(
     if (batch) archive.restore(batch);
     else (await store.prepare('restore', 'all')).publish();
     expect(context.load(sessionId)).toEqual([original]);
+  },
+);
+
+it.each(['move', 'archive'] as const)(
+  'refuses stale flushes, appends and activity writes after %s',
+  async (action) => {
+    const sessionId = 'stale';
+    session(sessionId);
+    session('other');
+    const sessions = createSessionStore(client.db);
+    const cached = sessions.loadSession(sessionId);
+    if (!cached) throw new Error('No fixture');
+    const activity = {
+      sessionId,
+      kind: 'worker' as const,
+      refId: 'before',
+      status: 'done',
+      payloadJson: '{}',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    recordSessionActivity(client.db, activity);
+    const archive = maintenance();
+    const history = chats();
+    const batch = action === 'archive' ? (await archive.prepare()).publish().archive : undefined;
+    if (!batch) (await history.prepare('move', 'all')).publish();
+    const stale = { ...cached, status: 'active' as const };
+    const message = {
+      id: 'hidden-0',
+      sessionId,
+      role: 'user' as const,
+      sequenceNumber: 0,
+      timestamp: saved,
+      content: [{ type: 'text' as const, text: 'invisible' }],
+    };
+    expect(() => sessions.updateSession(stale)).toThrow();
+    expect(() => sessions.writeTurn({ messages: [], session: stale })).toThrow();
+    expect(() => sessions.appendMessage(message)).toThrow();
+    expect(() => sessions.writeTurn({ messages: [{ message }] })).toThrow();
+    expect(() =>
+      recordSessionActivity(
+        client.db,
+        { ...activity, refId: 'after', createdAt: 2, updatedAt: 2 },
+        1,
+      ),
+    ).toThrow();
+    if (batch) archive.restore(batch);
+    else (await history.prepare('restore', 'all')).publish();
+    expect(sessions.loadSession(sessionId)).toEqual(cached);
+    expect(sessions.loadMessages(sessionId)).toEqual([]);
+    expect(listSessionActivity(client.db, sessionId).map((entry) => entry.refId)).toEqual([
+      'before',
+    ]);
   },
 );
