@@ -41,6 +41,12 @@ export function safeChatTitle(value: string | undefined): string | undefined {
 export function isDisplayableChatTitle(value: string): boolean {
   return safeChatTitle(value) !== undefined;
 }
+// The maintenance surface verifies distinct references before review.
+// A valid name newly withheld for privacy can use that reference alone.
+export const chatHistoryTitlePolicy = Object.freeze({
+  acceptTitle: isDisplayableChatTitle,
+  withholdRejectedTitle: true,
+});
 function authored(sources: readonly (SubmittedNoteSource | undefined)[]) {
   return sources.map(
     (source): ChatTitleSource =>

@@ -914,6 +914,9 @@ revision, membership, retained work and accounting evidence are rechecked
 in the publication path. The same review cannot be replayed. The original
 costs, receipts and dependent content remain associated with the same
 owner. A maintenance write conveys no authority to dispatch work.
+An unfiltered review can identify a structurally valid but withheld
+name by reference. Filtered results and their lookahead still require
+a visible name. Damaged metadata prevents review in both cases.
 
 #### Title requests
 

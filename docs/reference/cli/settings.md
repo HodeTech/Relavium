@@ -298,6 +298,9 @@ to Home. Use **Resume** to return to a saved conversation.
   select several across pages. `n` shows older entries, `b` newer ones.
   `/` filters by name. Changing the filter or view asks whether to clear
   a selection. Cancel to keep it.
+- A name saved by an earlier version may be private under the current
+  display rules. Clear the filter and look for **Untitled** with its
+  reference, agent and date. You can restore that chat by reference.
 - Press `a` for **Select this page**, **Clear selection** or, with the
   filter empty, **Select all eligible chats in this folder**. If a review
   is too large, choose smaller groups. The limit is 2,048 eligible

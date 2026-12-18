@@ -1,4 +1,4 @@
-import { isDisplayableChatTitle } from '../chat/session-title.js';
+import { chatHistoryTitlePolicy } from '../chat/session-title.js';
 import { savedChatActions } from './saved-chat-actions.js';
 import { seedMeter } from '../render/usage-summary.js';
 import { startDisplay } from '../render/surface-display.js';
@@ -3112,7 +3112,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           },
           history: {
             chats: createChatHistoryStore(opened.db, here, {
-              acceptTitle: isDisplayableChatTitle,
+              ...chatHistoryTitlePolicy,
               now,
               uuid,
               heldSessions: () =>

@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import type { SessionStore } from '@relavium/db';
 import { ChatNameError } from '@relavium/db';
 
+import { safeChatTitle } from './session-title.js';
 import { CliError } from '../process/errors.js';
 import { looksLikeProviderKey } from '../render/provider-key-shape.js';
 import { redactSourceExcerpt, sanitizeUntrustedInline } from '../render/sanitize.js';
@@ -62,8 +63,11 @@ export function loadExportSource(
 }
 
 /** A reviewed slug must survive the same redaction as its display, including after normalization. */
-export function assertExportLabel(label: string) {
+export function assertExportLabel(label: string, origin: 'target' | 'fixed-title' = 'target') {
+  // Earlier writers may have accepted a title we now withhold. Check the
+  // locked original before slugging can remove evidence of an assignment.
   if (
+    (origin === 'fixed-title' && safeChatTitle(label) === undefined) ||
     looksLikeProviderKey(label) ||
     redactSourceExcerpt(label) !== label ||
     sanitizeUntrustedInline(label) !== label

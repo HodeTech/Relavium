@@ -15,7 +15,8 @@ import {
 } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { chatReference } from '../chat/session-title.js';
+import { chatHistoryTitlePolicy, chatReference } from '../chat/session-title.js';
+import { sameSelectedChat } from '../home/session-picker.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadResolvedConfig } from '../config/load.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
@@ -73,7 +74,11 @@ function rig(renderer: 'alt' | 'inline' = 'alt', surface: SettingsPort['surface'
   host.bindPageRows(() => 10);
   const held = new Set<string>();
   const deps = { uuid: randomUUID, now: () => Date.parse(time), heldSessions: () => held };
-  const store = createChatHistoryStore(client.db, cwd, { ...deps, writerHeld: () => false });
+  const store = createChatHistoryStore(client.db, cwd, {
+    ...deps,
+    ...chatHistoryTitlePolicy,
+    writerHeld: () => false,
+  });
   const chats = { list: vi.fn(store.list.bind(store)), prepare: vi.fn(store.prepare.bind(store)) };
   const history = {
     ...createHistoryArchiveStore(client.db, cwd, { ...deps, heldRuns: () => new Set() }),
@@ -630,6 +635,52 @@ it('does not accept an old selected revision after a title edit', async () => {
   await ui.ready();
   expect(ui.draw()).toContain('0 selected');
 });
+
+it.each(['alt', 'inline'] as const)(
+  'restores older private titles by reference without revealing them (%s)',
+  async (renderer) => {
+    seed('a', 'Review password=synthetic-fixture');
+    seed('b', 'Check queue');
+    const ui = rig(renderer);
+    (await ui.store.prepare('move', 'all')).publish();
+    await ui.open();
+    ui.actions('switch');
+    await ui.ready();
+    const shown = ui.draw();
+    expect(shown).toContain('Untitled');
+    expect(shown).toContain(chatReference('a'));
+    expect(shown).toContain('Check queue');
+    expect(shown).not.toMatch(/password|synthetic/iu);
+    ui.actions('all');
+    await ui.arm();
+    expect(ui.draw()).toContain('Restore 2 chats?');
+    expect(ui.draw()).not.toMatch(/password|synthetic/iu);
+    await ui.yes();
+    expect(ui.history.chatsChanged).toHaveBeenCalledWith('restore', ['b', 'a']);
+    expect(ui.store.list('move').rows).toHaveLength(2);
+    expect(ui.store.list('restore').rows).toHaveLength(0);
+    const store = createSessionStore(client.db);
+    const row = store
+      .listSessionPage({ workingDir: cwd, acceptTitle: chatHistoryTitlePolicy.acceptTitle })
+      .sessions.find((item) => item.id === 'a');
+    const restored = store.loadFull('a')?.session;
+    if (!row || !restored) throw new Error('Missing restored chat');
+    expect(row.title).toBeUndefined();
+    const selected = {
+      confirmed: true as const,
+      current: { page: 1, query: '', allDirectories: false, row, index: 1 },
+    };
+    expect(sameSelectedChat(selected, restored, client.db)).toBe(true);
+    createChatNameStore(client.db).rename({
+      id: 'a',
+      workingDir: cwd,
+      verify: () => true,
+      expectedRevision: row.nameRevision ?? -1,
+      name: { value: 'Queue', comparison: 'Queue' },
+    });
+    expect(sameSelectedChat(selected, restored, client.db)).toBe(false);
+  },
+);
 
 it('restores a reviewed group from Deleted chats without acquiring an archive member', async () => {
   seed('a');

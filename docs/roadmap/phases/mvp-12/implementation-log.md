@@ -2637,3 +2637,53 @@ Passed all 28 lint, type and test tasks and seven build tasks.
 CLI passed 36,838 with 84 skipped. Bootstrap passed all 177 controls.
 Closure remained at 251 outputs, 1,174 inputs and 18 declared
 external dependencies. The 571 pinned CLI cases are unchanged.
+
+### Step 6b · Sixth cumulative D64 review
+
+The general and security reviewers of `4eed79252..2e0749d04` independently
+reported the same medium export finding. Security identified a second
+medium on restoration. Neither reported any other findings. Checks
+included 340 excerpt boundaries and a twice-migrated ledger for the
+general review. The security reviewer passed 916 focused tests and
+verified the effect on real 0062-compatible seeds in disposable data.
+
+Three synthetic titles newly withheld from display were accepted for
+project export. The slug could reveal part of the original value, even
+after a rename. Check the locked text against the current title display
+policy before slug creation. Verify the same refusal on preview and
+direct write before and after a rename. The deliberate shell export
+keeps its independently checked ID, sensitive-content warning and private
+file content. All three reproductions then passed, as did all 237 tests
+in the 13-file export slice.
+
+A structurally valid name written by an older version could prevent a
+whole Deleted page from being restored. The default maintenance reader
+still refuses a rejected name. Home can present a valid but withheld
+row by its distinct reference without a label or clipping marker.
+Filtered rows and lookahead cannot reveal a hidden match. Malformed
+records and changed selections still fail. Verified the initial refusal
+and then passed all 33 archive tests. Both Home renderers restored the
+private and ordinary chats together. A first isolated fixture missed
+a newer field helper. After syncing its source and package inputs,
+the 112 name, maintenance and identity controls passed.
+
+I took the restored row through the resume handoff. Both modes refused
+it because the picker compared an omitted display label to the stored
+text. Compare the live display projection at both ends, keeping the
+exact owner, directory, update time and name revision. An intervening
+rename must still refuse. Both failures then cleared and all 36
+maintenance popup tests passed.
+
+In two temporary Homes I started the compiled CLI in 80 by 24 terminals,
+one per renderer. Both showed Untitled beside a distinct ordinary name.
+The same reference appeared before and after moving the private chat to
+Deleted. Reviewed and restored just that chat. None of the nine sampled
+frames in either session showed the credential-shaped label.
+
+The project-export run passed. A combined run that started before
+the resume correction reported the two selection failures and no
+others. Repeated the complete group after the fix. Passed all 28
+lint, type and test tasks plus seven builds. CLI passed 36,843 cases
+with 84 skipped and DB passed 1,565. The 571 pinned CLI cases remain
+unchanged. Bootstrap passed 177 controls and the closure check counted
+251 outputs, 1,174 inputs and 18 declared external dependencies.

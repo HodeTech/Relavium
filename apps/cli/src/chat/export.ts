@@ -331,7 +331,7 @@ function planProjectExport(opts: ExportToProjectOptions): ProjectExportPlan {
   )
     throw changedSource();
   if (loaded.source.seed === 'fixed' && loaded.session.title !== undefined)
-    assertExportLabel(loaded.session.title);
+    assertExportLabel(loaded.session.title, 'fixed-title');
   const scaffold = exportScaffold(loaded);
   const base = scaffold.workflow.id;
   assertExportLabel(base);

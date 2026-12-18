@@ -96,9 +96,13 @@ export function sameSelectedChat(
     row.workingDir === session.context.workingDir &&
     row.agentSlug === session.agentSlug &&
     row.updatedAt === session.updatedAt &&
+    // Match the same projection the picker showed, including a withheld
+    // name. The stored revision still fences a rename between checks.
     (db
-      ? name !== undefined && row.nameRevision === name.revision && row.title === name.title
-      : row.title === session.title)
+      ? name !== undefined &&
+        row.nameRevision === name.revision &&
+        row.title === safeChatTitle(name.title)
+      : row.title === safeChatTitle(session.title))
   );
 }
 

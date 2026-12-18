@@ -1335,6 +1335,8 @@ reproducible; snapshots satisfying current authored validation round-trip):
   choice fixed. Manual names never change this input. Review binds the
   session, project, transcript and destination. For older records the
   project writer also checks existing file ownership by session ID.
+  It checks the original fixed text against current title display rules
+  before deriving or showing a project path, even after a rename.
   Unverified text, conflicts and incomplete ownership checks prevent a
   project write. A manual rename cannot authorize it. That ownership
   scan parses the whole catalog, so a legacy scaffold must pass the same

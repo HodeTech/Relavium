@@ -57,6 +57,9 @@ interface Controls {
   readonly writerHeld: (id: string) => boolean;
   /** Bind the same terminal safety policy used by ordinary discovery. */
   readonly acceptTitle?: (value: string) => boolean;
+  /** Only for an unfiltered surface that shows a stable reference in
+   * place of a valid name withheld by current display policy. */
+  readonly withholdRejectedTitle?: true;
   readonly now: () => number;
   readonly uuid: () => string;
 }
@@ -161,7 +164,12 @@ function page(
     included.map((row) => row.id),
   );
   const rows = included.map((row): ChatHistoryRow => {
-    const title = displayName(row, deps.acceptTitle);
+    // Structural validation always precedes the live display policy. A
+    // valid earlier spelling may be private under a newer terminal policy.
+    const name = displayName(row);
+    const withheld = name !== null && deps.acceptTitle?.(name) === false;
+    if (withheld && (query || !deps.withholdRejectedTitle)) refuse();
+    const title = withheld ? null : name;
     if (
       !row.id ||
       row.id.length > 512 ||
@@ -173,7 +181,7 @@ function page(
       !Number.isSafeInteger(row.nameRevision) ||
       row.nameRevision < 0 ||
       row.nameClipped === null ||
-      (title === null && row.unnamed !== 1) ||
+      (name === null && row.unnamed !== 1) ||
       (action === 'move'
         ? row.operation !== null
         : !row.operation ||
@@ -201,7 +209,7 @@ function page(
       id: row.id,
       agentSlug: row.agentSlug,
       updatedAt: row.updatedAt,
-      clipped: row.nameClipped,
+      clipped: !withheld && row.nameClipped,
       revision: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
       ...(title === null ? {} : { title }),
       ...(blocked ? { blocked } : {}),

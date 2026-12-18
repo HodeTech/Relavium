@@ -752,6 +752,47 @@ it('rechecks selected writers and folder-wide exclusions before visibility chang
   expect(store.list('move').rows).toHaveLength(2);
 });
 
+it('restores a withheld name beside a visible one without relaxing filtered or damaged reads', async () => {
+  session('a');
+  session('b');
+  const name = client.sqlite.prepare(
+    "UPDATE session_names SET revision=1,source='user',value=?,comparison=? WHERE session_id=?",
+  );
+  const hidden = 'Check password=synthetic-fixture';
+  const ordinary = 'Check queue';
+  name.run(hidden, hidden, 'a');
+  name.run(ordinary, ordinary, 'b');
+  const previous = chats();
+  expect((await previous.prepare('move', 'all')).publish().count).toBe(2);
+  const history = createChatHistoryStore(client.db, project, {
+    heldSessions: () => new Set(),
+    uuid: randomUUID,
+    now: () => now,
+    writerHeld: () => false,
+    acceptTitle: (value) => value !== hidden,
+    withholdRejectedTitle: true,
+  });
+  const page = history.list('restore');
+  expect(page.rows).toHaveLength(2);
+  expect(page.rows.find((row) => row.id === 'a')).not.toHaveProperty('title');
+  expect(page.rows.find((row) => row.id === 'b')?.title).toBe(ordinary);
+  expect(JSON.stringify(page)).not.toContain('synthetic');
+  expect(() => history.list('restore', { query: 'password' })).toThrow(HistoryArchiveError);
+  expect(() => history.list('restore', { query: 'Check', limit: 1 })).toThrow(HistoryArchiveError);
+  const stale = await history.prepare('restore', 'all');
+  expect(JSON.stringify(stale.rows)).not.toContain('synthetic');
+  name.run(hidden, 'Different', 'a');
+  expect(() => stale.publish()).toThrow(HistoryArchiveError);
+  expect(() => history.list('restore')).toThrow(HistoryArchiveError);
+  await expect(history.prepare('restore', 'all')).rejects.toThrow(HistoryArchiveError);
+  name.run(hidden, hidden, 'a');
+  const reviewed = await history.prepare('restore', page.rows);
+  expect(reviewed.publish().count).toBe(2);
+  expect(JSON.stringify(history.list('move'))).not.toContain('synthetic');
+  expect((await history.prepare('move', 'all')).publish().count).toBe(2);
+  expect((await history.prepare('restore', 'all')).publish().count).toBe(2);
+});
+
 it('refuses an undisplayable or noncanonical name before it enters a filtered page', async () => {
   session('a');
   const name = client.sqlite.prepare(

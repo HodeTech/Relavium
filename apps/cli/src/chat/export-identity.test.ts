@@ -153,6 +153,35 @@ describe('ADR-0243 · publication, review and provenance', () => {
     expect(() => exportSessionToProject(options, preview)).toThrow(/changed/);
     expect(existsSync(path)).toBe(false);
   });
+  it.each(['password=', 'token=', 'ｓｅｃｒｅｔ＝'])(
+    'keeps a hidden fixed seed out of every project target after a rename (%s)',
+    (prefix) => {
+      const title = 'Review ' + prefix + 'synthetic-fixture';
+      const { options, read, path, rename, shell } = fixture(title);
+      // Simulate a 0062 writer that accepted an assignment as a visible local name.
+      client.sqlite
+        .prepare(
+          "UPDATE session_names SET seed='fixed', source='local', value=?, comparison=?, revision=1 WHERE session_id=?",
+        )
+        .run(title, title.normalize('NFKC'), id);
+      expect(read()?.seed).toBe('fixed');
+      for (const act of [() => undefined, rename]) {
+        act();
+        for (const publish of [
+          () => prepareSessionExport(options),
+          () => exportSessionToProject(options),
+        ]) {
+          expect(publish).toThrow(
+            /^The workflow destination cannot be shown safely\. Project export is unavailable\.$/u,
+          );
+        }
+        expect(existsSync(path)).toBe(false);
+      }
+      const captured = shell();
+      expect(captured.out() + captured.err()).not.toMatch(/synthetic|fixture/iu);
+      expect(readFileSync(join(cwd, 's1.relavium.yaml'), 'utf8')).toContain(title);
+    },
+  );
   it('never offers a hidden legacy slug to either preview or the unreviewed scripted path', () => {
     const { options, rename, path, shell } = fixture('Hidden fragment');
     for (const act of [() => undefined, rename]) {
