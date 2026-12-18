@@ -142,6 +142,24 @@ export type ToolApprovalDenyReason =
   | 'no_approval_hook' // fail-closed: the approval regime was active for a governed tool but no confirm hook was wired
   | 'approval_error'; // fail-closed: the confirm hook itself threw (a non-abort fault), so consent could not be obtained
 
+/** A related action was refused or its outcome is unresolved (ADR-0247).
+ * This call never reached preparation. Its arguments stay out of corrections. */
+export class ToolChoicePausedError extends ToolDispatchError {
+  readonly code = 'tool_denied';
+  readonly runErrorCode: ErrorCode = 'tool_denied';
+  readonly retryable = false;
+
+  constructor(toolId: ToolId) {
+    super(
+      'Commands and attached tools are paused after a refusal or uncertain result. Stop this action. Explain what is known and wait for a new instruction.',
+      toolId,
+      undefined,
+      true,
+    );
+    this.name = 'ToolChoicePausedError';
+  }
+}
+
 /** The effective argument set failed the tool's validator or the secret-taint check. Field names only. */
 export class ToolArgsInvalidError extends ToolDispatchError {
   readonly code = 'invalid_args';

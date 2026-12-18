@@ -144,6 +144,7 @@ import {
   type CatalogDraftFailureReason,
   type ChainCapabilities,
   type PreEgressHook,
+  describeOfferedCommand,
 } from './agent-turn.js';
 import { BudgetPauseError } from './budget-governor.js';
 import {
@@ -502,6 +503,9 @@ export interface SessionDeps {
   };
   /** Capture host-managed tool visibility before constructing a provider request. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
+  readonly describeCommand?: (offered: readonly string[]) => string;
+  /** Only actual sends contribute, never an estimate or a settings preview. */
+  readonly onToolsOffered?: (offered: readonly string[]) => void;
   readonly refreshToolAdvertisement?: (signal: AbortSignalLike) => Promise<void>;
   /**
    * The host's question card for `ask_user` ([ADR-0132](../../../../docs/decisions/0132-the-model-can-ask-the-user-a-structured-question.md)).
@@ -2787,6 +2791,8 @@ export class AgentSession {
         ? advertise
         : (id) => hostAdvertise(id) && (advertise?.(id) ?? true),
     );
+    if (this.#deps.describeCommand)
+      llmTools = describeOfferedCommand(llmTools, this.#deps.describeCommand);
     // ADR-0066/0071: resolve the effective reasoning-effort tier (session override → agent's authored tier) and
     // gate it on WHICH TIERS the bound model accepts. Read at turn start so a mid-session setReasoningEffort
     // applies to the NEXT turn — the no-reseat per-turn semantics (§5).
@@ -2873,6 +2879,7 @@ export class AgentSession {
       system: this.#systemPrompt(),
       messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
+      ...(this.#deps.describeCommand ? { describeCommand: this.#deps.describeCommand } : {}),
       ...(this.#deps.networkTools === undefined
         ? {}
         : {
@@ -2956,9 +2963,10 @@ export class AgentSession {
       ...(this.#requestContext?.privateContext === true || this.#invocationData !== undefined
         ? { privateContext: true }
         : {}),
-      onRequestInvoked: ({ totalTokens, cacheEnabled }) => {
+      onRequestInvoked: ({ totalTokens, cacheEnabled, offered }) => {
         // An adapter may settle after the turn ends. Its receipt belongs to its originating turn.
         if (this.#abort?.signal !== signal) return;
+        this.#deps.onToolsOffered?.(offered);
         this.#lastRequestComposition = Object.freeze({
           totalTokens,
           regionTokens,

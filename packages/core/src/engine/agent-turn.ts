@@ -104,6 +104,7 @@ import {
   ToolArgsInvalidError,
   ToolCancelledError,
   ToolCommandStoppedError,
+  ToolChoicePausedError,
   ToolDeniedByUserError,
   ToolDispatchError,
   ToolPolicyError,
@@ -304,6 +305,8 @@ export interface AgentTurnParams {
   readonly messages: readonly LlmMessage[];
   /** LLM-visible tool defs for the request (already normalized + narrowed to the node's grant). */
   readonly tools?: readonly LlmToolDef[];
+  /** Re-project the command description from the effective list before measuring each round. */
+  readonly describeCommand?: (offered: readonly string[]) => string;
   /** Recheck host-owned visibility for provider requests made after the first tool round. */
   readonly captureToolAdvertisement?: () => (toolId: string) => boolean;
   /** Required before handing off a Web call or its result, including rejected calls. */
@@ -340,6 +343,7 @@ export interface AgentTurnParams {
   readonly cache?: { readonly enabled: true };
   /** Content-free observation of the actual, selected provider request. */
   readonly onRequestInvoked?: (info: {
+    readonly offered: readonly string[];
     readonly totalTokens: number;
     readonly cacheEnabled: boolean;
   }) => undefined;
@@ -1677,6 +1681,7 @@ function toolFailureMessage(
             err.fields[0] === 'maxResults'
           ? 'Invalid result count. No search was sent. Omit maxResults.'
           : undefined;
+    const paused = err instanceof ToolChoicePausedError;
     if (feedback && !currentRecipients(params)) {
       throwIfAborted(params.signal);
       throw handoffError(completedNetworkRequest);
@@ -1685,6 +1690,7 @@ function toolFailureMessage(
     // user refusal may continue with the original arguments. A local limit
     // returns a fixed result paired with an empty argument object.
     if (
+      !paused &&
       feedback === undefined &&
       ((err instanceof ToolDeniedByUserError && err.networkStop !== undefined) ||
         (params.networkRecipientsCurrent &&
@@ -1726,7 +1732,7 @@ function toolFailureMessage(
         role: 'tool',
         content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
       },
-      withholdArguments: feedback !== undefined,
+      withholdArguments: paused || feedback !== undefined,
     };
   }
   const { code, retryable } =
@@ -3315,6 +3321,7 @@ async function driveAgentTurn(
       : {
           onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
             params.onRequestInvoked?.({
+              offered: request.tools?.map(({ name }) => name) ?? [],
               totalTokens:
                 request.system === round.request.system &&
                 request.messages === round.request.messages &&
@@ -3565,6 +3572,8 @@ async function driveAgentTurn(
           if (tools.length === 0) delete nextRequest.tools;
           else nextRequest.tools = tools;
         }
+        if (nextRequest.tools && params.describeCommand)
+          nextRequest.tools = describeOfferedCommand(nextRequest.tools, params.describeCommand);
         // A tool may be the first source of restricted evidence. Narrow
         // before measurement and scoped-spend quoting, preserving the same
         // interaction, cost ledger and cancellation signal across rounds.
@@ -3705,4 +3714,17 @@ async function driveAgentTurn(
     interaction.close();
     settleUnreportedAttemptAdmission(primaryFailure);
   }
+}
+
+/** A host may supply fixed product copy for this one tool. Tool identity,
+ * schema, ordering, grants and server provenance are never host projections. */
+export function describeOfferedCommand(
+  tools: readonly LlmToolDef[],
+  describe: (offered: readonly string[]) => string,
+): LlmToolDef[] {
+  return tools.map((tool) =>
+    tool.name === 'run_command'
+      ? { ...tool, description: describe(tools.map(({ name }) => name)) }
+      : tool,
+  );
 }
