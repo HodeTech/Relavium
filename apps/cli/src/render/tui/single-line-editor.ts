@@ -22,12 +22,17 @@ export function fieldEdit(editor: EditorState, key: ChatKey): EditorState | unde
 /** A joiner or a combining character can join the material on either side
  * of an edit. Move the caret to the next boundary of the resulting text. */
 export function insertField(editor: EditorState, chunk: string): EditorState {
-  const next = insertAtCursor(editor, chunk);
+  return alignField(insertAtCursor(editor, chunk), 'right');
+}
+
+/** Composer word actions use code-point offsets. Snap them to whole
+ * graphemes before using them in a field, including before a cut. */
+export function alignField(next: EditorState, side: 'left' | 'right'): EditorState {
   if (next.cursor === 0 || next.cursor === next.text.length) return next;
   const part = graphemes.segment(next.text).containing(next.cursor);
   return !part || part.index === next.cursor
     ? next
-    : { ...next, cursor: part.index + part.segment.length };
+    : { ...next, cursor: side === 'left' ? part.index : part.index + part.segment.length };
 }
 
 /** Keep at most 32 markers and a position relative to that window. No

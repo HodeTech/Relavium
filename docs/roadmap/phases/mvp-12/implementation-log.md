@@ -458,3 +458,11 @@ The four focused suites passed 192 checks, followed by seven legend checks.
 The first full suite caught the new hint in the consent sheet. Its producer now records the rendered line at 80 and 100 columns. The completeness check passed all 35 tests and the updated recording passed all seven legend checks.
 
 All 28 tasks passed (24 cached), including 34,877 passing CLI tests and 84 skipped. All seven builds passed (six cached). The 257-round replay took 7.85 seconds. Formatting and relative links passed.
+
+### Correcting a rejected paste
+
+The independent cumulative round over `e8e20e0bd..2e74d7b42` found two field corrections. The separate defensive sitting passed by inspection. Nine new checks failed before the fix. Backspace at the start and Delete at the end of a nonempty ordinary or masked field could release a refusal without changing the retained text. The same mistake survived a return to an ordinary draft. The gate editor could delegate modified deletion to the composer's backward code-point deletion. Its word deletion could also detach a selector from a preceding symbol.
+
+Require an actual correction when there is retained input. Keep the explicit recovery of an empty field. Ignore unsupported modified deletion and align word motion and word deletion to graphemes before changing the gate answer. Correct the [consent illustration](../../../reference/cli/surface-language.md) as well. The focused run passed 417 tests.
+
+All 28 tasks passed (24 cached), including 34,886 passing CLI tests and 84 skipped. The 257-round replay took 7.98 seconds. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.

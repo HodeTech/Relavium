@@ -16,7 +16,12 @@ import { parseWorkflow } from '@relavium/core';
 
 import type { HostedLaunch, HostedStartRequest } from '../../home/run-host.js';
 import { createRunLaunch } from '../../home/run-launch.js';
-import { createNativePromptChannel, NATIVE_PROMPT_CANCEL } from './native-prompt-channel.js';
+import {
+  createNativePromptChannel,
+  NATIVE_PROMPT_BACK,
+  NATIVE_PROMPT_CANCEL,
+  type OrdinaryDraft,
+} from './native-prompt-channel.js';
 
 const none: Key = {
   upArrow: false,
@@ -105,6 +110,60 @@ function open(kind: 'text' | 'password') {
 }
 
 describe('a value the field could not show as it is, is refused whole', () => {
+  for (const edge of ['start', 'end'] as const) {
+    const boundary = edge === 'start' ? { ...none, home: true } : { ...none, end: true };
+    const ineffective = edge === 'start' ? backspace : { ...none, delete: true };
+    const correction = edge === 'start' ? { ...none, delete: true } : backspace;
+    it.each(['text', 'password'] as const)(
+      'keeps the refusal at the ' + edge + ' of a nonempty %s field',
+      async (kind) => {
+        const f = open(kind);
+        f.ui.paste('ab');
+        f.ui.paste(PROBE_D);
+        const issue = f.ui.getSnapshot().error;
+        expect(issue).not.toBe('');
+        f.ui.input('', boundary);
+        f.ui.input('', ineffective);
+        expect(f.ui.getSnapshot().error).toBe(issue);
+        f.ui.input('', enter);
+        expect(f.ui.getSnapshot().kind).toBe(kind);
+        f.ui.input('', correction);
+        expect(f.ui.getSnapshot().error).toBe('');
+        f.ui.input('', enter);
+        expect((await f.answer) === (edge === 'start' ? 'b' : 'a')).toBe(true);
+      },
+    );
+    it('keeps a refused draft on return and an ineffective deletion at the ' + edge, async () => {
+      const { flow, ui } = createNativePromptChannel();
+      flow.begin();
+      let draft: OrdinaryDraft | undefined;
+      const first = flow.text({
+        message: 'Region',
+        escape: 'back',
+        onBack: (value) => {
+          draft = value;
+        },
+      });
+      ui.paste('ab');
+      ui.paste(PROBE_D);
+      ui.input('', { ...none, escape: true });
+      expect(await first).toBe(NATIVE_PROMPT_BACK);
+      if (!draft?.needsEdit) throw new Error('Missing refused draft');
+      const answer = flow.text({
+        message: 'Region',
+        initialValue: draft.value,
+        needsEdit: draft.needsEdit,
+      });
+      ui.input('', boundary);
+      ui.input('', ineffective);
+      ui.input('', enter);
+      expect(ui.getSnapshot().error).toContain('Previous edit refused');
+      ui.input('', correction);
+      ui.input('', enter);
+      expect(await answer).toBe(edge === 'start' ? 'b' : 'a');
+    });
+  }
+
   it.each(['text', 'password'] as const)(
     '%s: probe D pasted is refused with the field’s closed sentence, nothing of it is kept, and Enter submits nothing',
     async (kind) => {

@@ -923,6 +923,9 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     const next = fieldEdit({ text: secret, cursor }, key);
     if (next) {
       const correcting = key.backspace || key.delete;
+      // A boundary key is no correction to a retained prefix. An empty
+      // field still needs its explicit Backspace recovery after a refusal.
+      if (correcting && secret.length > 0 && next.text === secret) return;
       if (correcting && tooWide(next.text)) return;
       if (!correcting && next.cursor === cursor) return;
       cursor = next.cursor;

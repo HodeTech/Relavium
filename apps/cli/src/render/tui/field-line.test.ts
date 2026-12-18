@@ -5,6 +5,23 @@ import { fieldEditorView, fieldFits, fieldLine } from './field-line.js';
 import { editGateInput, openGateInput } from './gate-input.js';
 import { createNativePromptChannel } from './native-prompt-channel.js';
 
+it.each([
+  { ctrl: true, delete: true },
+  { ctrl: true, backspace: true },
+])('ignores a modified deletion in a durable field %o', (key) => {
+  const initial = editGateInput(openGateInput(false), 'e\u0301B', {});
+  const field = editGateInput(initial, '', { leftArrow: true });
+  expect(field.editor.cursor).toBe(2);
+  expect(editGateInput(field, '', key)).toEqual(field);
+});
+it('does not detach an emoji selector when deleting the next word', () => {
+  const initial = editGateInput(openGateInput(false), '✈️abc', {});
+  const symbol = editGateInput(initial, 'w', { ctrl: true });
+  expect(symbol.editor.text).toBe('✈️');
+  expect(editGateInput(symbol, 'w', { ctrl: true }).editor.text).toBe('');
+  expect(editGateInput(symbol, '', { ctrl: true, leftArrow: true }).editor.cursor).toBe(0);
+});
+
 describe('a long ordinary field', () => {
   it.each(['👩‍'.repeat(60) + '👩', 'क्'.repeat(100) + 'क', 'ᄀ'.repeat(100)])(
     'refuses a whole edit when one grapheme cannot fit',

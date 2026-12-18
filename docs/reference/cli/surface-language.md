@@ -353,7 +353,7 @@ Two rows join the sheet-rule table of [§4.1](#41-the-sheet-frame); no other she
 Read these instructions?
 Files give advice to this chat. They grant no permissions.
 Approving saves a fingerprint locally. Risky changes can prompt again.
-Withdraw later · /context then [t]
+Withdraw later · /context then [t] · [r] revisits skipped files
 Project · AGENTS.md · 4.2 KB · ~1,050 tokens · new
 Nested · src/api/AGENTS.md · 0.9 KB · ~230 tokens · new
 [Ctrl+Y] Approve this text
