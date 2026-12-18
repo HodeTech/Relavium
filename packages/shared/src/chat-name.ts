@@ -1,0 +1,119 @@
+import { utf8ByteLength } from './bytes.js';
+import { sanitizeModelBoundText } from './model-bound-text.js';
+
+/** ADR-0243. Comparison text is never a display value. */
+export interface ChatName {
+  readonly value: string;
+  readonly comparison: string;
+}
+export interface LocalChatName extends ChatName {
+  readonly clipped: boolean;
+}
+
+export type ChatTitleSource =
+  | { readonly origin: 'authored'; readonly text: string; readonly fileMarkers?: readonly string[] }
+  | { readonly origin: 'unavailable' };
+
+const MAX_UNITS = 256;
+const MAX_SOURCE_UNITS = 16_384;
+const COMPACT_LIMIT = 40;
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+type Projection = (value: string) => string;
+
+export function chatNameQuery(query: string): string | undefined {
+  if (query.length > MAX_UNITS || /[\p{Cs}\p{Cc}]/u.test(query)) return undefined;
+  const comparison = query.normalize('NFKC');
+  return comparison.length <= MAX_UNITS ? comparison : undefined;
+}
+
+function intact(value: string): boolean {
+  if (/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) return false;
+  const probe = sanitizeModelBoundText(value, { singleLine: true });
+  return !probe.truncated && probe.findings.length === 0;
+}
+
+/** A host supplies the same credential and display projection used at its sinks. */
+export function chatName(raw: string, project: Projection): ChatName | undefined {
+  if (raw.length > MAX_UNITS || !intact(raw)) return undefined;
+  const value = raw.trim().normalize('NFC');
+  if (!value || /^\p{M}/u.test(value) || value.length > MAX_UNITS || utf8ByteLength(value) > 512)
+    return undefined;
+  const comparison = chatNameQuery(value);
+  if (comparison === undefined || !intact(value) || !intact(comparison)) return undefined;
+  let count = 0;
+  for (const part of graphemes.segment(value)) {
+    if (++count > 80 || /^\p{M}/u.test(part.segment)) return undefined;
+  }
+  for (const text of new Set([raw, value, comparison]))
+    if (project(text) !== text) return undefined;
+  return { value, comparison };
+}
+
+function compactChatName(text: string, project: Projection): LocalChatName | undefined {
+  let count = 0;
+  let cut = text.length;
+  for (const part of graphemes.segment(text)) {
+    count++;
+    if (count === COMPACT_LIMIT) cut = part.index;
+    if (count > COMPACT_LIMIT) break;
+  }
+  const clipped = count > COMPACT_LIMIT;
+  const checked = chatName(clipped ? text.slice(0, cut).trimEnd() : text, project);
+  return checked ? { ...checked, clipped } : undefined;
+}
+
+const GREETING =
+  /^(?:hi|hello|hey|thanks|thank you|ok|okay|yes|no|selam|merhaba|teşekkürler|teşekkür ederim|tamam|evet|hayır)[\s.!,?…]*$/iu;
+
+/** Only markers attested by the editor are removable. A literal at-sign is otherwise ordinary text. */
+function authoredText(text: string, markers: readonly string[]): string | undefined {
+  if (markers.length > 64) return undefined;
+  const spans: { start: number; end: number }[] = [];
+  for (const marker of markers) {
+    if (!marker.startsWith('@') || marker.length < 2 || marker.length > text.length)
+      return undefined;
+    const start = text.indexOf(marker);
+    const end = start + marker.length;
+    if (
+      start === -1 ||
+      text.lastIndexOf(marker) !== start ||
+      !/\s/u.test(text[start - 1] ?? ' ') ||
+      !/\s/u.test(text[end] ?? ' ')
+    )
+      return undefined;
+    spans.push({ start, end });
+  }
+  let next = 0;
+  const parts: string[] = [];
+  for (const { start, end } of spans.sort((a, b) => a.start - b.start)) {
+    if (start < next) return undefined;
+    parts.push(text.slice(next, start));
+    next = end;
+  }
+  parts.push(text.slice(next));
+  return parts.join(' ').replace(/\s+/gu, ' ').trim().normalize('NFC');
+}
+
+/** Capture from a bounded submission batch before framing. No inference from an expanded message. */
+export function captureChatTitle(
+  sources: readonly ChatTitleSource[],
+  mask: Projection,
+  project: Projection,
+): LocalChatName | undefined {
+  let remaining = MAX_SOURCE_UNITS;
+  if (sources.length > 64) return undefined;
+  for (const source of sources) {
+    if (source.origin !== 'authored') continue;
+    const { text } = source;
+    remaining -= text.length;
+    if (remaining < 0) return undefined;
+    if (mask(text) !== text || !intact(text.replace(/[\t\n\r]/gu, ' '))) continue;
+    const prose = authoredText(text, source.fileMarkers ?? []);
+    if (!prose || GREETING.test(prose) || mask(prose) !== prose) continue;
+    const normalized = prose.normalize('NFKC');
+    if (normalized.length > MAX_SOURCE_UNITS || mask(normalized) !== normalized) continue;
+    const name = compactChatName(prose, project);
+    if (name) return name;
+  }
+  return undefined;
+}

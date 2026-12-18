@@ -101,3 +101,12 @@ export {
   type TextFinding,
   type TextFindingKind,
 } from './model-bound-text.js';
+
+export {
+  captureChatTitle,
+  chatName,
+  chatNameQuery,
+  type ChatName,
+  type ChatTitleSource,
+  type LocalChatName,
+} from './chat-name.js';
