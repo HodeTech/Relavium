@@ -68,9 +68,13 @@ Each recognized omission has one reason (`depth`, `no_relay`, `not_granted`,
 The operator can compare this decision to the tools actually wired after
 startup. An accepted launch alone proves neither use nor completion.
 
-A host refusal is a normal tool result, not a tool failure:
-`{ status: 'refused', reason: string }`. The model reads the reason and adapts; it is never invited to retry a
-call that cannot succeed.
+When the host refuses a chat launch or control action it returns
+`{ status: 'refused', reason: string }`. The registry marks the action
+unsuccessful (`isError: true` on the model result and `success: false`
+on the result event). The refusal does not throw or spend a tool
+correction. Use the reason to decide what to do next. A
+`delegation_status` lookup can succeed with individual refusals in
+its list.
 
 ## Status and control
 

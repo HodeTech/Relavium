@@ -53,7 +53,7 @@ export interface SaveDefinitionOptions {
   readonly assertAdmitting: () => void;
 }
 
-/** A refusal is a normal result, never a thrown tool failure. */
+/** Return the refusal as data. The registry marks the action unsuccessful. */
 export interface SaveRefusal {
   readonly reason: string;
 }

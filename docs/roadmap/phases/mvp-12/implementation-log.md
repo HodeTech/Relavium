@@ -3912,3 +3912,24 @@ with one skip and CLI passed 37,039 with 84 skipped. All 177 bootstrap
 controls passed. Bundle closure was unchanged at 252 outputs, 1,181
 inputs and 18 dependencies. The 571 pinned CLI cases and all 23 usage
 and 141 secrets mutation sites matched.
+
+### Step 7a · Acceptance on 2026-12-19
+
+Two fresh reviewers examined `fc5718189..3472800d8`. The cumulative
+general review passed with one low documentation finding. The reviewer
+also ran 291 offline tests in six files. The independent security
+sitting passed with zero findings. Both covered the latest corrections.
+The [contract](../../../reference/contracts/delegation-io.md) and
+adjacent comments now distinguish a handled refusal from a successful
+action, including the separate behavior of a status list. This
+clarification makes no runtime changes.
+
+Package coverage on `3472800d8` passed 13,952 tests in 520 files,
+13 skipped, 93.93% lines and 91.31% branches. This accepts the
+interactive specialist increment. Adaptive scheduling and workflow
+occurrence binding follow in Step 7b. Controlled providers and test
+keychains do not qualify live accounts or physical terminals.
+
+After the wording correction, all 28 workspace tasks ran without
+cache hits and passed. Seven builds, the 177 bootstrap controls and
+bundle closure also passed.

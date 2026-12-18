@@ -181,7 +181,7 @@ export const DelegatedAgentSummarySchema = z
   .strict();
 export type DelegatedAgentSummary = z.infer<typeof DelegatedAgentSummarySchema>;
 
-/** A host refusal of a delegation request. It is a normal tool result, not a tool failure. */
+/** A structured refusal. A chat launch or control action records failure without throwing. */
 export const DelegationRefusalSchema = z
   .object({
     status: z.literal('refused'),
