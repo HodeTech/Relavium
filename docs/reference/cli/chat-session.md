@@ -237,6 +237,8 @@ no extra line.
 
 A fresh session persists its canonical absolute working directory. Invocation grants and its immutable host-owned filesystem policy are process-local and never persisted. `/clear` and model reseat reuse that same policy only within the same process and canonical workspace; alias retargeting or root identity changes revoke access rather than silently authorizing replacement directories. Approval caches still reset as described below.
 
+A live chat keeps the directory spelling used to find the project's preferences across a model switch, a tool refresh, recovery and `/clear`. It verifies the original filesystem binding before using that path. A separate resume starts with the saved workspace. Chat setup refuses unresolved project configuration links so a worker cannot start with a missing budget. Repair the link and try again.
+
 Chat admission refuses a workspace whose lexical or canonical policy view is a credential/secret-store directory before creating a session. This prevents canonical persistence from erasing a known workspace-floor denial. Ordinary benign workspace aliases remain supported. Lexical grant/selector provenance belongs to the current invocation; historical alias spellings are not stored or reconstructed, and this check does not repair an already-canonical legacy row's lost provenance.
 
 Resume requires fresh [invocation grants](commands.md#global-options). It may open/read existing history to recover the original canonical absolute workspace, then discovers **current** project/workspace TOML there and validates [root selectors](../contracts/config-spec.md#chat-filesystem-root-selectors) before creating or advancing a session/turn, constructing providers, accessing keys or connecting MCP. Historical TOML is not persisted. The current `--config` remains the global preference override. Launch cwd and `--cwd` cannot replace the saved workspace. Missing, relative or ambiguous legacy workspace aliases refuse.
@@ -400,7 +402,7 @@ Who spoke is told in the margin, and **a row's mark is data the host sets, never
 - A wrapped row **hangs**: it starts at the text, with a blank margin, and never begins with the space the line broke at. A line after a newline keeps its own leading spaces, and so do the rows of a code block.
 - One blank row stands before each turn of the person and each reply, except the first entry. A tool entry and a notice hug the entry above, and an entry that draws no row (a reply with neither words nor a summary) draws no separator. A reply with no words of its own (a turn that stopped before its first token) has no body row: its summary is its first row.
 - A reply's summary line and its recovery hint are drawn at the content column, without the leading space the documents keep.
-- A reply's summary line reads `<stop reason or error> · ↑<in> ↓<out> · <time>`, and `↑` is the **net** input of the turn (the provider's cache reads and writes are not in it). When any call of the turn recorded a cache token, a `cache <N>%` segment follows the tokens: the share of the turn's recorded input (`net + read + written`) that was read from the cache, by the rule `/cost` applies to a session (`<1` for a share under one percent; a turn that only wrote the cache reads `cache 0%`). It is live-view only: a resumed transcript carries no cache fields and shows none, and the plain and `--json` surfaces are unchanged.
+- With complete usage a reply's summary line reads `<stop reason or error> · ↑<in> ↓<out> · <time>`, and `↑` is the **net** input of the turn (the provider's cache reads and writes are not in it). When any call of the turn recorded a cache token, a `cache <N>%` segment follows the tokens: the share of the turn's recorded input (`net + read + written`) that was read from the cache, by the rule `/cost` applies to a session (`<1` for a share under one percent; a turn that only wrote the cache reads `cache 0%`). It is live-view only: a resumed transcript carries no cache fields and shows none, and the plain and `--json` surfaces are unchanged.
 
 ### The chrome on the grid
 
@@ -864,6 +866,12 @@ Both data-moving affordances use a **pending-attachment (chip) model** (ADR-0061
 ## Streaming
 
 In interactive mode the REPL renders the assistant turn live: streaming token output, tool-call/tool-result lines, and a per-turn cost/duration summary — the same `agent:token` / `agent:reasoning` / `agent:tool_call` / `agent:tool_result` / `cost:updated` event shapes a workflow run renders, carried on the session envelope (see [sse-event-schema.md](../contracts/sse-event-schema.md#session-event-namespace)).
+
+The completed reply and its live `/copy` text show `token usage unconfirmed`
+when the provider omits usage. For an incomplete turn they distinguish
+partial counts from completed calls. A confirmed zero still displays as zero.
+Worker calls and later receipts affect the session totals in `/cost` without
+rewriting a completed reply.
 
 ### Reasoning & live-turn feedback (2.5.H)
 

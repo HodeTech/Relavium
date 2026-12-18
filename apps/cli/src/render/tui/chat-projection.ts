@@ -1,3 +1,4 @@
+import { tokenComponents } from '../receipt-text.js';
 import { toolOutcome } from './tool-fold.js';
 import { NETWORK_RESULT_WITHHELD, NETWORK_TOOL_UNAVAILABLE } from '@relavium/core';
 import type { ToolDisplay } from './tool-display.js';
@@ -182,8 +183,10 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
   const dash = plain ? '-' : '—';
   const rejection = providerRejectionNotice(summary.errorCode, summary.errorMessage);
   const refusal = scopedRefusalNotice(summary.errorMessage);
+  const partial = summary.incomplete && tokenComponents(summary.incomplete).replaceAll(' · ', gap);
   const unconfirmed =
     refusal !== undefined || hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
+  const incomplete = summary.incomplete !== undefined || unconfirmed || rejection !== undefined;
   let reason = '';
   if (summary.errorMessage !== undefined) {
     reason =
@@ -255,13 +258,13 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
     // The producing model (2.5.H) — present ONLY on a within-turn failover (the view-model omits it when it equals
     // the bound model), so it surfaces exactly when attribution differs from the footer. Sanitized like every id.
     summary.model === undefined ? undefined : `via ${sanitizeInline(summary.model)}`,
-    (unconfirmed || rejection !== undefined) &&
-    summary.tokensUsed.input === 0 &&
-    summary.tokensUsed.output === 0
-      ? 'token usage unconfirmed'
+    incomplete && summary.tokensUsed.input === 0 && summary.tokensUsed.output === 0
+      ? partial
+        ? undefined
+        : 'token usage unconfirmed'
       : formatTokens(summary.tokensUsed, plain),
-    (unconfirmed || rejection !== undefined) &&
-    (summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
+    partial ? 'partial ' + partial : undefined,
+    incomplete && (partial || summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
       ? 'usage incomplete'
       : undefined,
     // `↑` is net of cache, so a turn that reused a cached prefix would read as a tiny request; say what share came from it.

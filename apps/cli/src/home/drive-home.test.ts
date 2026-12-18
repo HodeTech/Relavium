@@ -4010,6 +4010,69 @@ workflow:
     expect(await drivePromise).toBe(EXIT_CODES.success);
   });
 
+  it('keeps project limits through a Home model change and clear when the workspace is an alias', async () => {
+    const parent = join(cwd, 'policy');
+    const alias = join(parent, 'workspace');
+    mkdirSync(join(parent, '.relavium'), { recursive: true });
+    mkdirSync(join(cwd, 'real'));
+    symlinkSync(join(cwd, 'real'), alias, 'junction');
+    writeFileSync(
+      join(parent, '.relavium', 'project.toml'),
+      '[chat]\nmax_total_tokens = 15\ndelegation_child_max_total_tokens = 7\n',
+    );
+    let captured: RootAppProps | undefined;
+    const limits: (number | undefined)[] = [];
+    const { deps } = makeDeps(
+      (p) => {
+        captured = p;
+      },
+      {
+        global: { ...global, cwd: alias },
+        providers: scriptedResolver([textTurn('first reply')]),
+        buildSession: (opts) => {
+          limits.push(opts.chat.delegationChildMaxTotalTokens);
+          return buildChatSession(opts);
+        },
+        buildResumedSession: (opts) => {
+          limits.push(opts.chat.delegationChildMaxTotalTokens);
+          return buildResumedChatSession(opts);
+        },
+      },
+    );
+    const done = driveHome(deps);
+    await vi.waitFor(() => expect(captured).toBeDefined(), { timeout: WAIT_MS });
+    const props = captured;
+    if (!props) throw new Error('Home failed to render');
+    const session = () => props.controller.getSnapshot().session;
+    type(props, 'first');
+    props.controller.handleKey('', ENTER);
+    await vi.waitFor(() => expect(session()?.store.getSnapshot().state.turnCount).toBe(1), {
+      timeout: WAIT_MS,
+    });
+    await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
+    await vi.waitFor(
+      () => expect(session()?.store.getSnapshot().state.model).toBe('claude-opus-5-5'),
+      { timeout: WAIT_MS },
+    );
+    const budget = session()?.reports?.cost?.checkBudget?.();
+    const old = session()?.sessionId;
+    props.controller.handlePaste('/clear');
+    props.controller.handleKey('', ENTER);
+    await vi.waitFor(() => expect(limits).toHaveLength(3), { timeout: WAIT_MS });
+    await vi.waitFor(() => expect(session()?.sessionId).toBeTruthy(), { timeout: WAIT_MS });
+    await vi.waitFor(() => expect(session()?.sessionId).not.toBe(old), { timeout: WAIT_MS });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('home'), {
+      timeout: WAIT_MS,
+    });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    expect(await done).toBe(EXIT_CODES.success);
+    expect(limits).toEqual([7, 7, 7]);
+    expect(budget).toMatchObject({ kind: 'reached', cap: 15 });
+  });
+
   it('in-Home /models reseat: the REAL reseatChat resumes the session under the switched model, carrying the transcript (ADR-0059)', async () => {
     const invocation = createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() });
     mkdirSync(join(cwd, '.relavium'), { recursive: true });

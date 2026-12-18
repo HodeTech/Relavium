@@ -111,6 +111,7 @@ export interface SessionPersisterDeps {
    * This includes inline attempts without their own chat cost event. */
   readonly onUsageSnapshot?: (
     snapshot: ReturnType<SessionStore['loadSessionCostBreakdown']>,
+    forwarded?: boolean,
   ) => void;
   readonly mode: 'fresh' | 'adopt';
   /** Acquire before adopting the stored money state, release after closing receipts. */
@@ -878,10 +879,10 @@ export function createSessionPersister(
   deps.attachUsageWriter({
     initialCoverage: () => initialUsageCoverage,
     persistCommitment: (commitment) => persister.recordConservativeCommitment(commitment),
-    readSnapshot: () => {
+    readSnapshot: (forwarded) => {
       const snapshot = deps.store.loadSessionCostBreakdown(deps.sessionId);
       totalCostMicrocents = snapshot.totalCostMicrocents;
-      deps.onUsageSnapshot?.(snapshot);
+      deps.onUsageSnapshot?.(snapshot, forwarded);
       return {
         cumulativeCostMicrocents: snapshot.totalCostMicrocents,
         cumulativeUnpricedCalls: snapshot.rows.reduce((sum, row) => sum + row.unpricedCalls, 0),

@@ -252,6 +252,7 @@ import {
   type ChatRequestContext,
 } from '../chat/request-context-port.js';
 import type { ChatUndo } from '../undo/session.js';
+import { budgetAdmissionError } from '../config/errors.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { IGNORED_DOMAINS, loadInitialChatConfig } from '../chat/chat-http.js';
@@ -1544,6 +1545,9 @@ async function chatCommandBody(
       // The `/models` reseat rebuild (ADR-0059) — a NEW-model session carrying the transcript. It reloads the
       // just-ended session from the SHARED db, so it does not close over `built.agent` (the reseat swaps the model).
       const reseatRebuild = createReseatRebuild({
+        ...(built.preferenceDirectory === undefined
+          ? {}
+          : { preferenceDirectory: built.preferenceDirectory }),
         instructionFlags: args,
         ...(deps.managedMacos === undefined ? {} : { managedMacos: deps.managedMacos }),
         onEffectAttention: effectAttention.note,
@@ -4049,11 +4053,7 @@ export function createChatLineHandler(
   // produces no turn_completed event for drivePrint to inspect.
   const sendPrintTurn = (message: string) =>
     sendUserTurn(message, undefined, undefined, undefined, undefined, (pause) => {
-      throw new CliError(
-        'config_error',
-        pause.message +
-          ' No message was sent. Check the chat budget, configuration files and saved usage before retrying.',
-      );
+      throw budgetAdmissionError(pause.message);
     });
 
   async function sendUserTurn(
@@ -4651,7 +4651,7 @@ export function createChatLineHandler(
         try {
           // A tool refresh belongs to this chat. The original launch
           // directory may contain unrelated repository preferences.
-          wiring.startingModes.refreshHttp(built.context.workingDir);
+          wiring.startingModes.refreshHttp(preferenceDirectory());
         } catch {
           store.updateQueue(pauseQueue);
           store.notice(
@@ -5000,7 +5000,10 @@ interface FreshChatWiringDeps {
   readonly altScreen?: boolean | undefined;
 }
 
-type ClearAgentBinding = Pick<BuiltChatSession, 'agent' | 'modelOrigin' | 'context'>;
+type ClearAgentBinding = Pick<
+  BuiltChatSession,
+  'agent' | 'modelOrigin' | 'context' | 'preferenceDirectory'
+>;
 
 async function buildFreshChatWiring(
   deps: FreshChatWiringDeps,
@@ -5298,12 +5301,17 @@ function createClearRebuild(params: {
     onListenerError: (note: string) => emitLiveNotice(params.io, note),
     onUnpriced: (note) => emitLiveNotice(params.io, note),
   };
-  return (binding) =>
-    params.ownership === undefined
-      ? buildFreshChatWiring(wiringDeps, binding, clearedNotice('standalone-chat'))
+  return (binding) => {
+    const deps = {
+      ...wiringDeps,
+      cwd: binding.preferenceDirectory?.() ?? binding.context.workingDir,
+    };
+    return params.ownership === undefined
+      ? buildFreshChatWiring(deps, binding, clearedNotice('standalone-chat'))
       : params.ownership.hosts.construct((host) =>
-          buildFreshChatWiring(wiringDeps, binding, clearedNotice('standalone-chat'), host),
+          buildFreshChatWiring(deps, binding, clearedNotice('standalone-chat'), host),
         );
+  };
 }
 
 /**
@@ -5392,6 +5400,7 @@ function seedResumedWiring(
  *  over the SHARED db. Mirrors {@link FreshChatWiringDeps} but RESUMES (carries the transcript) instead of starting
  *  fresh, and swaps the bound model (so it has no fixed `agent` — the agent is loaded from the just-ended record). */
 interface ReseatWiringDeps {
+  readonly preferenceDirectory?: () => string;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   readonly instructionFlags: InstructionFlags;
   readonly startingModes: StartingModeRuntime;
@@ -5457,8 +5466,10 @@ async function buildReseatWiring(
   };
   checkConnection();
   const loaded = loadSessionSpendSnapshot(deps.opened.db, deps.opened.store, oldSessionId);
+  const retainedDirectory = deps.preferenceDirectory?.();
   const initialDirectory =
-    target?.refreshTools && loaded ? loaded.session.context.workingDir : deps.global.cwd;
+    retainedDirectory ??
+    (target?.refreshTools && loaded ? loaded.session.context.workingDir : deps.global.cwd);
   let start = deps.startingModes.forBuild(initialDirectory, undefined, target?.refreshTools);
   if (loaded === undefined || loaded.session.agentSnapshot === undefined) {
     // The session we just drove is gone / has no snapshot — cannot resume it under a new model. Loud: runReplLoop
@@ -5488,7 +5499,7 @@ async function buildReseatWiring(
             fallbackDestinations: undefined,
           },
         };
-  if (record.context.workingDir !== initialDirectory)
+  if (retainedDirectory === undefined && record.context.workingDir !== initialDirectory)
     start = deps.startingModes.forBuild(record.context.workingDir, undefined, target?.refreshTools);
   // Re-read the user-pricing overlay FRESH from the shared db (mirrors buildFreshChatWiring) so a mid-session
   // `models pricing` write applies to the reseated session. Empty ⇒ omitted (unknown models degrade to allow).
@@ -5500,6 +5511,9 @@ async function buildReseatWiring(
   const driverChat = start.loaded.config.chat;
   const build = (workOwner?: SessionWorkOwner) =>
     deps.buildResumedSession({
+      ...(deps.preferenceDirectory === undefined
+        ? {}
+        : { retainedPreferenceDirectory: deps.preferenceDirectory }),
       ...(target === undefined || target.refreshTools !== undefined ? {} : { reseated: true }),
       ...(target?.recoverTools ? { pauseAttachments: true } : {}),
       ...(target?.refreshTools !== undefined
@@ -5751,6 +5765,7 @@ async function buildReseatWiring(
  * under a new-model agent over the SHARED db.
  */
 function createReseatRebuild(params: {
+  readonly preferenceDirectory?: () => string;
   readonly instructionFlags: InstructionFlags;
   readonly onEffectAttention: NonNullable<BuildChatSessionOptions['onEffectAttention']>;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
@@ -5784,6 +5799,9 @@ function createReseatRebuild(params: {
   retainedProjectConfinement?: ProjectConfinementObservation,
 ) => Promise<ReplWiring> {
   const wiringDeps: ReseatWiringDeps = {
+    ...(params.preferenceDirectory === undefined
+      ? {}
+      : { preferenceDirectory: params.preferenceDirectory }),
     instructionFlags: params.instructionFlags,
     startingModes: params.startingModes,
     ...(params.networkProfiles ? { networkProfiles: params.networkProfiles } : {}),

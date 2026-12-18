@@ -21,6 +21,18 @@ export class ConfigError extends CliError {
   }
 }
 
+export const UNREADABLE_BUDGET =
+  'Cannot verify the token budget. The current settings could not be read.';
+
+export function budgetAdmissionError(message = UNREADABLE_BUDGET): ConfigError {
+  return new ConfigError(
+    '',
+    message +
+      ' No message was sent. Check the chat budget, configuration files and saved usage before retrying.',
+    { pathFree: true },
+  );
+}
+
 /** These known operator settings use fixed copy and never retain an authored path or cause. */
 export class OperatorConfigError extends ConfigError {
   constructor(

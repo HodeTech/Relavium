@@ -1,3 +1,4 @@
+import type { TurnComponents, TurnEvent } from './turn-usage.js';
 import type { Meter } from '../usage-summary.js';
 import type { RunWorkflowResult, SessionStreamHandleEvent, ToolLiveEvent } from '@relavium/core';
 import { contextWindowForModel } from '@relavium/llm';
@@ -64,6 +65,7 @@ const NO_TURN_CACHE_USAGE: TurnCacheUsage = Object.freeze({ input: 0, read: 0, w
 
 /** The per-turn summary shown after a completed assistant turn. */
 export interface TurnSummary {
+  readonly incomplete?: TurnComponents;
   readonly memoryPolicy?: Readonly<Memory>;
   /** Observed tool-call events; absent legacy summaries use a cautious remedy. */
   readonly toolsRan?: boolean;
@@ -582,10 +584,7 @@ function trackSeq(last: number | undefined, seq: number): SeqDecision {
  * Pure: no I/O, no mutation. A token reduce is shallow (only the live buffer changes) so a high token rate
  * stays cheap. An out-of-order/duplicate event records a warning but is not applied.
  */
-export function reduceSessionEvent(
-  state: SessionViewState,
-  event: SessionStreamHandleEvent,
-): SessionViewState {
+export function reduceSessionEvent(state: SessionViewState, event: TurnEvent): SessionViewState {
   const seq = trackSeq(state.lastSequenceNumber, event.sequenceNumber);
   const base: SessionViewState = {
     ...state,
@@ -708,8 +707,8 @@ export function reduceSessionEvent(
     }
 
     case 'cost:updated':
-      // Worker receipts share the cap, but belong to a different answer and context window.
-      if (event.delegated === true)
+      // Worker and late receipts count toward the cap, but belong to another answer.
+      if (event.delegated === true || event.outsideTurn)
         return { ...base, cumulativeCostMicrocents: event.cumulativeCostMicrocents };
       // Capture the accurate per-attempt model (EA2). The completed-turn summary attributes to this ONLY when it
       // differs from the bound model (a within-turn failover). We keep the LAST cost:updated of the turn: it is the
@@ -879,7 +878,10 @@ function failedToolCounts(
   return [...counts].map(([toolId, count]) => ({ toolId, count }));
 }
 
-function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent): SessionViewState {
+function reduceTurnCompleted(
+  base: SessionViewState,
+  event: TurnCompletedEvent & Pick<TurnSummary, 'incomplete'>,
+): SessionViewState {
   // The engine uses the same code for within-turn stops. Recognize its fixed admission
   // diagnostic precisely and project only the bounded number, never the diagnostic text.
   const capMatch =
@@ -910,6 +912,7 @@ function reduceTurnCompleted(base: SessionViewState, event: TurnCompletedEvent):
       ? lastCall.webLimit
       : undefined;
   const summary: TurnSummary = {
+    ...(event.incomplete ? { incomplete: event.incomplete } : {}),
     ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
     toolsRan: base.liveToolCalls.length > 0,
     ...(failedTools.length === 0 ? {} : { failedTools }),

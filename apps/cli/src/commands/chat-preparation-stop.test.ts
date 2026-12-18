@@ -24,7 +24,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
-import { buildChatSession } from '../chat/session-host.js';
+import { buildChatSession, buildResumedChatSession } from '../chat/session-host.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadChatConfig } from '../config/load.js';
@@ -32,7 +32,7 @@ import { resolveConfig } from '../config/resolve.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { captureIo } from '../test-support.js';
-import { createChatLineHandler } from './chat.js';
+import { createChatLineHandler, chatCommand, type ChatDriver } from './chat.js';
 
 let cwd: string;
 let home: string;
@@ -327,4 +327,114 @@ it.each([
     await built.closeOutputStore?.();
     await built.closeMcp?.();
   }
+});
+
+const INERT_HOIST = {
+  writeControl: (): void => undefined,
+  lifecycle: {
+    onProcessExit: (): (() => void) => () => undefined,
+    onTerminationSignal: (): (() => void) => () => undefined,
+    onInterrupt: (): (() => void) => () => undefined,
+    setRawMode: (): void => undefined,
+    exit: (): void => undefined,
+  },
+  jobControlLifecycle: {
+    supported: false,
+    onSuspend: (): (() => void) => () => undefined,
+    onContinue: (): (() => void) => () => undefined,
+    suspendSelf: (): void => undefined,
+  },
+} as const;
+
+it.each(['switch', 'refresh', 'recovery', 'clear'] as const)(
+  'keeps the launch policy on a live %s through a workspace alias',
+  async (action) => {
+    const root = join(cwd, 'policy');
+    const alias = join(root, 'workspace');
+    mkdirSync(join(root, '.relavium'), { recursive: true });
+    mkdirSync(join(cwd, 'real'));
+    symlinkSync(join(cwd, 'real'), alias, 'junction');
+    writeFileSync(
+      join(root, '.relavium', 'project.toml'),
+      '[chat]\nmax_total_tokens = 15\ndelegation_child_max_total_tokens = 7\n',
+    );
+    let calls = 0,
+      drives = 0,
+      builds = 0,
+      id = 0;
+    const { io } = captureIo();
+    const drive: ChatDriver = async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      if (drives++ === 0) {
+        await ctx.processLine('first');
+        expect(calls).toBe(1);
+        if (action === 'clear') await ctx.processLine('/clear');
+        else
+          ctx.onReseat?.({
+            modelId: 'claude-haiku-5-5',
+            provider: 'anthropic',
+            ...(action === 'refresh' || action === 'recovery'
+              ? { refreshTools: 'ask' as const }
+              : {}),
+          });
+        return { kind: ctx.stopReason() };
+      }
+      if (action === 'clear') await ctx.processLine('first after clearing');
+      await ctx.processLine('over the ceiling');
+      expect(calls).toBe(action === 'clear' ? 2 : 1);
+      expect(ctx.settings?.operator?.load().config.chat.maxTotalTokens).toBe(15);
+      return { kind: 'exit' };
+    };
+    const limits: (number | undefined)[] = [];
+    await chatCommand(
+      { agent: undefined },
+      {
+        io: { ...io, stdoutIsTty: true, stdinIsTty: true },
+        global: {
+          json: false,
+          color: false,
+          cwd: alias,
+          configPath: undefined,
+          verbosity: 'normal',
+        },
+        providers: scriptedResolver(
+          [textTurn('one'), textTurn('two'), textTurn('three')],
+          'anthropic',
+          () => {
+            calls++;
+          },
+        ),
+        openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
+        drive,
+        ...INERT_HOIST,
+        uuid: () => 'alias-' + String(id++),
+        buildSession: (opts) => {
+          limits.push(opts.chat.delegationChildMaxTotalTokens);
+          return buildChatSession(opts);
+        },
+        buildResumedSession: async (opts) => {
+          limits.push(opts.chat.delegationChildMaxTotalTokens);
+          if (++builds === 1 && action === 'recovery') throw new Error('replacement unavailable');
+          return buildResumedChatSession(opts);
+        },
+      },
+    );
+    expect(drives).toBe(2);
+    expect(limits).toEqual(action === 'recovery' ? [7, 7, 7] : [7, 7]);
+  },
+);
+
+it('refuses to build a driver with a missing link target instead of dropping the worker budget', () => {
+  const target = join(cwd, 'policy');
+  const hidden = join(cwd, 'unavailable');
+  mkdirSync(target);
+  writeFileSync(join(target, 'project.toml'), '[chat]\ndelegation_child_max_total_tokens = 7\n');
+  symlinkSync(target, join(cwd, '.relavium'), 'junction');
+  const runtime = createStartingModeRuntime(loadChatConfig({ cwd, home }), true);
+  expect(runtime.forBuild(cwd).loaded.config.chat.delegationChildMaxTotalTokens).toBe(7);
+  renameSync(target, hidden);
+  expect(() => runtime.forBuild(cwd)).toThrow();
+  renameSync(hidden, target);
+  expect(runtime.forBuild(cwd).loaded.config.chat.delegationChildMaxTotalTokens).toBe(7);
 });

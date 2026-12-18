@@ -414,7 +414,7 @@ export interface SessionAccountingSnapshot {
 
 export interface SessionUsageWriter {
   /** Atomic durable projection; absent only on reference in-memory writers. */
-  readonly readSnapshot?: () => SessionAccountingSnapshot;
+  readonly readSnapshot?: (forwarded?: boolean) => SessionAccountingSnapshot;
   readonly initialCoverage: () => UsageCoverageSnapshot | undefined;
   readonly persistCommitment?: (commitment: SessionConservativeCommitment) => Promise<void>;
   readonly begin: (draft: PendingUsageDraft) => Promise<UsageInvocation>;
@@ -441,9 +441,13 @@ export interface DelegatedUsageWriter {
   readonly record: (draft: SettledAttemptDraft) => void | Promise<void>;
 }
 
+function preferenceReader({ cwd, fsPolicy }: Pick<BuildChatSessionOptions, 'cwd' | 'fsPolicy'>) {
+  return () => (fsPolicy === undefined ? cwd : checkedPolicyDirectory(fsPolicy, cwd));
+}
+
 export interface BuiltChatSession {
-  /** Only the fresh build knows the spelling used to discover its project.
-   * Resume and reseat use the saved workspace, never the launch directory. */
+  /** Keep the project lookup path only across replacements of a live chat.
+   * A separate resume uses its saved workspace. */
   readonly preferenceDirectory?: () => string;
   readonly webTurnLimits?: ResolvedChatConfig['webTurnLimits'];
   readonly confinement?: SessionConfinement;
@@ -1433,8 +1437,8 @@ function buildSessionRuntime(
       throw cause;
     }
   };
-  const refreshAccounting = (): void => {
-    accountingSnapshot = usageWriter?.readSnapshot?.();
+  const refreshAccounting = (forwarded = false): void => {
+    accountingSnapshot = usageWriter?.readSnapshot?.(forwarded);
     // The durable total also covers late charges that no longer have a live admission to settle.
     // updateCost is a monotonic floor, so already settled worker and inline attempts count only once.
     if (accountingSnapshot !== undefined)
@@ -1455,9 +1459,9 @@ function buildSessionRuntime(
   };
   // A committed write stays committed even if its projection/read/stamper fails. Retain that
   // distinct host failure for close/admission; never reject the actual writer's ACK as a ledger fault.
-  const publishAcknowledged = (publish: () => void): void => {
+  const publishAcknowledged = (publish: () => void, forwarded = false): void => {
     try {
-      refreshAccounting();
+      refreshAccounting(forwarded);
       publish();
     } catch (cause) {
       publicationUncertain = true;
@@ -1465,6 +1469,10 @@ function buildSessionRuntime(
       opts.workOwner?.failure(publicationFailure);
     }
   };
+  // Worker and inline requests also use the root ledger. Identify our own
+  // requests before the ACK, independently of model or agent names. This
+  // display-only distinction never crosses the event or database boundary.
+  const direct = new WeakSet<PendingUsageDraft>();
   const money = new MoneyDurability({
     beginUsageInvocation: async (draft) => {
       const invocation = await observeAccounting(() => requiredUsageWriter().begin(draft));
@@ -1477,7 +1485,7 @@ function buildSessionRuntime(
           invocation,
           ...accountingFields(),
         });
-      });
+      }, !direct.has(draft));
       return invocation;
     },
     emitUsageDisposition: async (draft) => {
@@ -1710,8 +1718,10 @@ function buildSessionRuntime(
       ...(beginUsage === undefined
         ? {}
         : {
-            beginUsageInvocation: (draft: PendingUsageDraft) =>
-              observeAccounting(() => beginUsage(draft)),
+            beginUsageInvocation: (draft: PendingUsageDraft) => {
+              direct.add(draft);
+              return observeAccounting(() => beginUsage(draft));
+            },
           }),
     },
     retainWork: (work) =>
@@ -2827,8 +2837,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
-      preferenceDirectory: () =>
-        opts.fsPolicy === undefined ? opts.cwd : checkedPolicyDirectory(opts.fsPolicy, opts.cwd),
+      preferenceDirectory: preferenceReader(opts),
       ...sessionBuildMetadata(
         opts,
         agent,
@@ -3216,6 +3225,7 @@ export interface BuildResumedChatSessionOptions extends Pick<
   readonly requestContextState?: ChatRequestContext;
   readonly recoveredRouteExposure?: number;
   readonly retainedUndo?: ChatUndo;
+  readonly retainedPreferenceDirectory?: () => string;
   readonly retainedProjectConfinement?: ProjectConfinementObservation;
   /** The resolved `[chat]` block (turn cap, cost cap) — applied to the resumed session's deps. */
   readonly chat: ResolvedChatConfig;
@@ -3660,6 +3670,9 @@ export async function buildResumedChatSession(
         );
       },
       context,
+      ...(opts.retainedPreferenceDirectory === undefined
+        ? {}
+        : { preferenceDirectory: opts.retainedPreferenceDirectory }),
       ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
       hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),

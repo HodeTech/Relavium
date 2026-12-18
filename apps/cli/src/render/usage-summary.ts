@@ -1,6 +1,7 @@
 import type { SessionCostRow } from '@relavium/db';
 import { isUsageCoverageComplete, type UsageCoverage } from '@relavium/shared';
 
+import { UNREADABLE_BUDGET } from '../config/errors.js';
 import { formatUsdExact } from './notation.js';
 
 export type UsageRow = Pick<
@@ -222,7 +223,7 @@ export function readChatBudget(
   } catch {
     return {
       kind: 'hold' as const,
-      message: 'Cannot verify the token budget. The current settings could not be read.',
+      message: UNREADABLE_BUDGET,
     };
   }
 }

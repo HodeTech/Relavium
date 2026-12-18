@@ -47,6 +47,7 @@ import {
 import { detailRows, groupToolCalls, NO_EXPANDED_GROUPS, type DetailRow } from './tool-fold.js';
 import { attemptClipboardWrite, maskedCopyNotice, type ClipboardWriter } from '../clipboard.js';
 import { addReceipt, seedMeter, type Meter, type UsageRow } from '../usage-summary.js';
+import { TurnUsage } from './turn-usage.js';
 import type { ToolDisplay } from './tool-display.js';
 import {
   initialQuestionCard,
@@ -311,8 +312,8 @@ export interface ChatStoreController extends ChatStore {
   /** Bind actual endpoint capacity; undefined deliberately clears a catalog alias. */
   setChatTokenCap?: (cap: number | 'unverified' | undefined) => void;
   setContextWindow?: (window: number | undefined) => void;
-  /** Reduce a session event; flush immediately for a lifecycle event, else mark dirty (coalesced). */
-  stageUsage: (snapshot: { readonly rows: readonly UsageRow[] }) => void;
+  /** Stage the next accounting event. A forwarded request belongs to a worker or inline call. */
+  stageUsage: (snapshot: { readonly rows: readonly UsageRow[] }, forwarded?: boolean) => void;
   apply: (event: SessionStreamHandleEvent) => void;
   /** Bind the current session's authority for a cap already reached on restore or during a turn. */
   bindSessionTurnCap: (readReachedCap: () => number | undefined) => void;
@@ -472,6 +473,8 @@ export function createChatStore(
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
   let recorded: Meter | undefined;
+  const turnUsage = new TurnUsage();
+  let forwarded = false;
   let queue = EMPTY_QUEUE;
   let readReachedCap: (() => number | undefined) | undefined;
   let turnStopRequested = false;
@@ -1843,16 +1846,23 @@ export function createChatStore(
       state = { ...state, sessionTurnCap: cap };
       flush();
     },
-    stageUsage: ({ rows }) => {
+    stageUsage: ({ rows }, otherOwner = false) => {
+      forwarded = otherOwner;
       // No independent repaint or attempt count here. The next accounting
       // event publishes this durable snapshot and its coverage together.
       recorded = seedMeter(rows);
     },
     apply: (event) => {
       observeQueuedTurn?.();
-      const next = reduceSessionEvent(state, event);
       const fresh =
         state.lastSequenceNumber === undefined || event.sequenceNumber > state.lastSequenceNumber;
+      const next = reduceSessionEvent(
+        state,
+        fresh
+          ? turnUsage.project(event, !forwarded && state.status === 'running' && !state.compacting)
+          : event,
+      );
+      if (event.type === 'cost:usage_pending') forwarded = false;
       if (fresh) {
         if (event.type === 'session:turn_started') {
           turnStopRequested = false;

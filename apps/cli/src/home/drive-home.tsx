@@ -517,6 +517,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   let lastSavedSessionId: string | undefined;
   // An ended chat can return to the landing before its asynchronous cleanup finishes.
   const retiringChats = new Map<string, number>();
+  const chatPreferences = new WeakMap<HomeChatSession, () => string>();
   const chatWriterClaims = new WeakMap<HomeChatSession, () => () => void>();
   // The Home's one prompt flow. A flow's card note is not kept as a Home notice any more (ADR-0148 §6, MVP-11 unit 6): the provider popup ends
   // in its Done step or one notification, so nothing a step said outlives it.
@@ -1833,6 +1834,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           ...(mentionReader === undefined ? {} : { mentionReader }),
           runShellCommand,
         };
+        if (built.preferenceDirectory) chatPreferences.set(chat, built.preferenceDirectory);
         if (claim !== undefined) chatWriterClaims.set(chat, claim);
         return chat;
       } catch (err) {
@@ -1865,12 +1867,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     ): Promise<HomeChatSession> =>
       ownership === undefined ? factory() : ownership.hosts.construct(factory);
     const startChat = (
-      bound?: Pick<BuiltChatSession, 'agent' | 'context' | 'fsPolicy' | 'undo' | 'modelOrigin'>,
+      bound?: Pick<
+        BuiltChatSession,
+        'agent' | 'context' | 'fsPolicy' | 'undo' | 'modelOrigin' | 'preferenceDirectory'
+      >,
       agentRequest?: HomeAgentRequest,
       clearSignal?: AbortSignal,
     ): Promise<HomeChatSession> =>
       constructPendingChat(clearSignal, async (host, refresh, check) => {
-        const cwd = bound?.context.workingDir ?? deps.global.cwd;
+        const cwd = bound?.preferenceDirectory?.() ?? bound?.context.workingDir ?? deps.global.cwd;
         const start = refresh(cwd);
         const runtime = await import('./chat-runtime.js');
         check(start);
@@ -2116,11 +2121,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       retainedUndo?: ChatUndo,
       retainedProjectConfinement?: ProjectConfinementObservation,
       retainWriterForReseat?: () => () => void,
+      preferenceDirectory?: () => string,
     ): Promise<HomeChatSession> =>
       constructPendingChat(restoreSignal, async (host, refresh, check) => {
         const loaded = preloaded ?? loadSessionSpendSnapshot(opened.db, opened.store, sessionId);
+        const retainedDirectory = preferenceDirectory?.();
         const initialDirectory =
-          target?.refreshTools && loaded ? loaded.session.context.workingDir : deps.global.cwd;
+          retainedDirectory ??
+          (target?.refreshTools && loaded ? loaded.session.context.workingDir : deps.global.cwd);
         let start = refresh(initialDirectory, target?.refreshTools);
         const runtime = await import('./chat-runtime.js');
         check(start);
@@ -2157,7 +2165,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   fallbackDestinations: undefined,
                 },
         };
-        if (record.context.workingDir !== initialDirectory)
+        if (retainedDirectory === undefined && record.context.workingDir !== initialDirectory)
           start = refresh(record.context.workingDir, target?.refreshTools);
         const resolvePrice = readUserPricingOverlay(opened.db);
         // The store's SEED comes from the build (it needs `built.resumeState`), so it cannot exist before the build —
@@ -2179,6 +2187,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           noteToStore(budgetWarningText(warning));
         const build = (workOwner?: SessionWorkOwner) =>
           (deps.buildResumedSession ?? buildResumedChatSession)({
+            ...(preferenceDirectory === undefined
+              ? {}
+              : { retainedPreferenceDirectory: preferenceDirectory }),
             reseated: target !== undefined && target.refreshTools === undefined,
             requestContext: 'chat',
             notesConfig: start.loaded.config.notes,
@@ -2367,6 +2378,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           undo,
           projectConfinementObservation,
           chatWriterClaims.get(previous),
+          chatPreferences.get(previous),
         );
         if (replacement.undo !== undo) await undo?.abandonReseat();
         return replacement;
