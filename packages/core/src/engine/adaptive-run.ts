@@ -78,6 +78,14 @@ function freeze<T>(value: T): T {
   return value;
 }
 
+// A cancellation before the first claim leaves the earlier history intact.
+// An attempt with an uncertain outcome must still own its source.
+function reservedSource(job: Job) {
+  return job.state === 'cancelled' && job.attempt === 0
+    ? undefined
+    : job.assignment.continueFrom?.id;
+}
+
 function pending(assignment: AdaptiveAssignment, revision: number, previous?: Job): Job {
   return {
     assignment: freeze(assignment),
@@ -540,7 +548,7 @@ export class AdaptiveRun {
       next.set(task.id, job);
     }
     for (const job of next.values()) {
-      const source = job.assignment.continueFrom?.id;
+      const source = reservedSource(job);
       if (source && continued.has(source)) return refuse('Continue from the latest assignment.');
       if (source) continued.add(source);
     }
@@ -753,6 +761,10 @@ export class AdaptiveRun {
     }
     this.#changed();
     return true;
+  }
+
+  continued(id: string): boolean {
+    return [...this.#jobs.values()].some((job) => reservedSource(job) === id);
   }
 
   cancel(id: string): boolean {

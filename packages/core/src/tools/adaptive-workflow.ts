@@ -146,7 +146,10 @@ const task = shape(
     id,
     role: { type: 'string', enum: ['review', 'verify'] },
     dependsOn: list(id),
-    covers: list(id),
+    covers: {
+      ...list(id),
+      description: 'Copy exact IDs from information.requiredIds. File paths belong in inputs.',
+    },
     optional: { type: 'boolean' },
     continueFrom: shape({ id, attempt: integer }),
   },
@@ -155,7 +158,11 @@ const task = shape(
 const plan = shape(
   {
     goal: text,
-    required: list(shape({ id, deliverable: text }), 14, 1),
+    required: {
+      ...list(shape({ id, deliverable: text }), 14, 1),
+      description:
+        'Review outcomes beyond discovery. Give each deliverable a short lowercase ID for task covers.',
+    },
     scout: shape(assignment),
     reviewers: list(choice, 8, 1),
     synthesis: choice,
@@ -210,7 +217,7 @@ function variant(preview: boolean, linked = false): ToolDef {
       : preview
         ? 'Preview only when requested. For quotations, pasted transcripts and examples answer directly. Never claim execution.'
         : [
-            'The project is running. No plan field. Use a fresh operation ID. Include run and base except on lookup. Use lookup with operation and page (1 to 4) to recover task IDs without reading reports.',
+            'The project is running. No plan field. Use a unique operation ID for every call, including observe. Include run and base from observation.run and observation.revision except on lookup. Use lookup with operation and page (1 to 4) to recover task IDs without reading reports.',
             'Observe with after=sequence and waitMs. If moreReports, observe again. Revise with reason and tasks only in addition to action, operation, run and base. Each task must depend on scout or an earlier job, cover required IDs and name distinct inputs. A continuation adds continueFrom and depends on that job. A new reviewer or effort needs approval.',
             'Answer or skip with id, attempt, question and, for answer, answer text. Repair a confirmed failure or stale task with id, attempt, reason and instruction. Pause, resume or stop (optional id). Join with omissions=[] or reviewed gap IDs. Report optionalOmissions separately. Costs are in microcents. Incomplete amounts are not totals. Wait for completion. Never silently rerun work.',
           ].join(' '),

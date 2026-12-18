@@ -294,6 +294,7 @@ export interface AgentTurnParams {
   /** Session-only recipient gate. The binding can tighten after a tool call. */
   readonly evidence?: {
     readonly protected: boolean;
+    verifySources?(signal: AbortSignalLike): Promise<boolean> | undefined;
     check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean;
     invoked?(effort: LlmRequest['reasoningEffort'], model: string, provider: string): void;
   };
@@ -3300,6 +3301,17 @@ async function driveAgentTurn(
     if (restricted && entries.length !== 1)
       throw new AgentTurnError('validation', 'Evidence requires its original recipient.', false);
   };
+  const verifySources = async (verification: Promise<boolean>) => {
+    const fresh = await verification;
+    throwIfAborted(params.signal);
+    if (!fresh)
+      throw new AgentTurnError(
+        'validation',
+        'Project inputs changed. Review the report again in Activity.',
+        false,
+      );
+    checkRecipient();
+  };
   const chainOptions: FallbackChainOptions = {
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
@@ -3479,6 +3491,8 @@ async function driveAgentTurn(
               // that branch, so an aborted wait reaches neither credential resolution nor provider egress.
               throwIfAborted(params.signal);
               if (preEgress === undefined) {
+                const verification = params.evidence?.verifySources?.(params.signal);
+                if (verification) await verifySources(verification);
                 slot.acquiring = false;
                 outstandingAdmissions.delete(slot);
                 return;
@@ -3518,9 +3532,13 @@ async function driveAgentTurn(
                   ? {}
                   : { mediaUnitsEstimate: params.mediaUnitsEstimate }),
               });
-              if (params.signal.aborted) {
-                nextAdmission?.release();
+              try {
                 throwIfAborted(params.signal);
+                const verification = params.evidence?.verifySources?.(params.signal);
+                if (verification) await verifySources(verification);
+              } catch (error) {
+                nextAdmission?.release();
+                throw error;
               }
               slot.acquiring = false;
               if (nextAdmission !== undefined) slot.admission = nextAdmission;

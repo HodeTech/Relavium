@@ -587,3 +587,25 @@ it('reports optional absences separately and exposes read-only lookup', () => {
     optionalOmissions: ['job:b'],
   });
 });
+
+it.each([true, false])(
+  'releases a cancelled continuation only before dispatch (claimed %s)',
+  (claimed) => {
+    const r = launch();
+    revise(r, [task('a')]);
+    success(r);
+    const next = (id: string) => ({
+      ...task(id, ['a']),
+      inputs: [{ id: 'folder', path: id, kind: 'directory' as const }],
+      optional: true,
+      continueFrom: { id: 'a', attempt: 1 },
+    });
+    expect(revise(r, [next('b')], 'next').accepted).toBe(true);
+    expect(r.continued('a')).toBe(true);
+    const token = claimed ? claim(r) : undefined;
+    expect(r.cancel('b')).toBe(true);
+    if (token) r.settle(token, { state: 'unknown', reason: 'Lost receipt' }, 0);
+    expect(r.continued('a')).toBe(claimed);
+    expect(revise(r, [next('c')], 'again').accepted).toBe(!claimed);
+  },
+);

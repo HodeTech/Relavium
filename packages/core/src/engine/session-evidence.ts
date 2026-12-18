@@ -1,5 +1,6 @@
 import type { FallbackPlanEntry, LlmMessage, LlmRequest } from '@relavium/llm';
 import {
+  type AbortSignalLike,
   SessionEvidenceInputSchema,
   type SessionDerivative,
   type SessionEvidenceInput,
@@ -18,6 +19,8 @@ type Purpose = 'turn' | 'summary';
  * its result. Losing permission must not clear the scope of an active item. */
 export interface LiveEvidence {
   current(): Scope | undefined;
+  /** Recheck source witnesses on each attempt, including retries after a budget wait. */
+  verifySources?(signal: AbortSignalLike): Promise<boolean> | undefined;
   /** A bound child must keep its receiver even before it has seen reports. */
   boundRequest?(
     purpose: Purpose,
@@ -200,6 +203,10 @@ export class EvidenceProjection {
    * observed, the restriction cannot be relaxed by another callback. */
   invoked(effort: LlmRequest['reasoningEffort'], model: string, provider: string) {
     this.archive.host.invoked?.(this.purpose, effort, model, provider);
+  }
+
+  verifySources(signal: AbortSignalLike) {
+    return this.archive.host.verifySources?.(signal);
   }
 
   check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean {
