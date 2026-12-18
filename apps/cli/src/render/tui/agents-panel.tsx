@@ -252,13 +252,21 @@ export function AgentsPanel(
         plain,
       )
     : legendItems([{ keys: '↓', verb: 'open' }], plain);
+  // Keep a long control legend separate from the label. Reserve the
+  // two side cells and a gap before deciding whether counts will fit.
+  const title =
+    props.state.open &&
+    props.columns !== undefined &&
+    header.length + hint.text.length + 3 > props.columns
+      ? 'Activity'
+      : header;
   return (
     <Box flexDirection="column" paddingLeft={1} paddingRight={1}>
       <Box>
         <EmphText emphasis="bold" wrap="truncate-end">
-          {header}
+          {title}
         </EmphText>
-        <Box flexGrow={1} />
+        <Box flexGrow={1} minWidth={1} />
         <Box flexShrink={0}>
           <DecisionLegend row={hint} color={props.color} />
         </Box>

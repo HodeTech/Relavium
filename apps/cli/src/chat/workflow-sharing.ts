@@ -214,6 +214,10 @@ export class WorkflowSharing implements WorkflowNamesPort {
     return [...this.#selected.keys()];
   }
   async select(name: string): Promise<WorkflowRunRequest['review'] | undefined> {
+    const review = await this.#select(name);
+    return review === 'changed' ? undefined : review;
+  }
+  async #select(name: string): Promise<WorkflowRunRequest['review'] | 'changed' | undefined> {
     const owner = this.#current(),
       epoch = this.#epoch;
     if (!owner?.launch) return;
@@ -231,19 +235,20 @@ export class WorkflowSharing implements WorkflowNamesPort {
       (origin?.source === 'saved' && (!item || !matches(origin.draft, item)))
     ) {
       this.#retire(owner, name);
-      return;
+      return 'changed';
     }
     if (!item) return;
     const generated = this.#isolateAll || this.#generated.has(name);
     if (origin) this.#pins.set(name, { digest: item.digest });
     return { ...item, requireSandboxed: generated };
   }
-  async recheck(request: WorkflowRunRequest) {
-    const now = await this.select(request.workflow);
-    return (
-      now !== undefined &&
+  async recheck(request: WorkflowRunRequest): Promise<'current' | 'notified' | 'unavailable'> {
+    const now = await this.#select(request.workflow);
+    if (now === 'changed') return 'notified';
+    return now !== undefined &&
       now.digest === request.review.digest &&
       now.requireSandboxed === request.review.requireSandboxed
-    );
+      ? 'current'
+      : 'unavailable';
   }
 }

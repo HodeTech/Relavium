@@ -54,6 +54,7 @@ import {
   type Frame,
 } from './delivery-batch.js';
 import { WorkerProjection, type ActivityWorker, type WorkerActivity } from './worker-activity.js';
+import { retireWorkerReferences } from './worker-references.js';
 import { displayText } from './worker-assignment.js';
 import { describeGrant, workerBoundaries } from './grant.js';
 import {
@@ -1411,6 +1412,16 @@ export class DelegationHost {
         resolve({ kind: 'skipped' });
         return;
       }
+      // The recipient must see the exact card. Replacing a quoted
+      // handle here would change its identity or an answer option.
+      const displayed = displayText(questionText);
+      if (this.#inert(displayed) !== displayed) {
+        this.#options.onProgress(
+          'Worker question skipped because it included a private worker reference.',
+        );
+        resolve({ kind: 'skipped' });
+        return;
+      }
       const revision = ++worker.questionRevision;
       const timeoutMs = this.#options.questionTimeoutMs ?? 10 * 60_000;
       const timer =
@@ -2006,7 +2017,7 @@ export class DelegationHost {
       ...(worker.agent.tools === undefined || worker.agent.tools.length === 0
         ? {}
         : { tools: [...worker.agent.tools] }),
-      ...(worker.error === undefined ? {} : { error: worker.error }),
+      ...(worker.error === undefined ? {} : { error: this.#inert(displayText(worker.error)) }),
       ...(worker.question === undefined
         ? {}
         : {
@@ -2059,9 +2070,15 @@ export class DelegationHost {
     this.#projection.update(this.#operatorRow(worker));
   }
 
+  #inert(text: string): string {
+    return retireWorkerReferences(text, (id) => this.#projection.operator.worker(id) !== undefined);
+  }
+
   #guardResult(worker: Worker): void {
+    // A lead can quote a child's handle in free text. Filter the whole
+    // message before clipping, separately from the direct routing field.
     const original = worker.assistantText;
-    const safe = displayText(original);
+    const safe = this.#inert(displayText(original));
     if (safe === original) delete worker.displayResult;
     else worker.displayResult = worker.truncated ? '[REDACTED]' : boundedResult(safe).result;
   }

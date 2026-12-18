@@ -1195,3 +1195,49 @@ journal continuation. All 28 lint, type and test tasks and seven
 builds passed. The CLI passed 36,287 tests with 84 skipped and the
 LLM package passed 3,096 with 11 skipped. Relative links, changed
 anchors, whitespace and all 164 control source locations checked.
+
+### Step 4 · Second cumulative check
+
+For `6bce2fb87..f234a4fdb` the new cumulative reviewer reported two
+Low findings and no Blocker, High or Medium. The separate security
+sitting requested one Medium correction.
+
+- **Worker references.** A lead could quote a child's live handle to
+  the next parent. A scripted lead reproduced the quotation in both
+  chat hosts. No transitive control grant was observed. Retire quoted
+  identifiers with the same rule as retained exchanges. Check the
+  whole answer before clipping and keep the direct routing field
+  intact. A question with such a handle cannot be relayed exactly.
+  Skip it before issuing a revision. The initial two deliveries and
+  question check failed. The corrected tests verify the immediate
+  parent's handle, automatic delivery, status, control and question
+  ownership. All 157 delivery, host and history tests passed.
+- **Live time.** Opening Chat flow or Result after a worker waited 30
+  seconds still showed zero. Both failures now use the same clock
+  calculation as the tree. Refresh at 45 seconds updates the read.
+  A worker completed at 47 seconds keeps that time at 58 seconds.
+  No new timer or projection mutation. All 35 Activity tests passed.
+- **Queued launch.** Replacing the workflow directory with a file
+  after a successful selection prevented a complete last check. The
+  launch was refused silently. Notify the person once while the chat
+  is active. A known identity change keeps its specific notice. All
+  22 selection and launch tests passed.
+
+Mounted the Ink dock in an isolated 80×24 tmux pane with colour off
+and twenty synthetic workers. The one-line status kept its opening
+hint both while running and after settlement with one workflow.
+Forcing the older expanded component state joined a truncated count
+to the first key. This state has no production caller in either
+chat. Retained the single Activity inspector, reserved a gap and
+omitted the extra counts in the narrow expanded test frame. Repeated
+the pane check and passed 12 dock tests. This was a component probe.
+
+On `f234a4fdb` ran the targeted usage control
+`omit-consumer-return-settlement`. All 17 passed before and after
+byte-exact restoration. The isolated mutation produced 14 expected
+semantic failures. This checks one mechanism, independently of
+the full usage control run.
+
+After the corrections all 28 verification tasks and seven builds
+passed. The CLI passed 36,291 tests and skipped 84. Formatting, links,
+whitespace and all 164 mutation locations checked.

@@ -3232,7 +3232,15 @@ export function createChatLineHandler(
             continue;
           }
           try {
-            if (!(await workflowSharing?.recheck(request)) || stop || cancelled) continue;
+            const review = await workflowSharing?.recheck(request);
+            if (stop || cancelled || store.isSealed() || workOwner?.signal.aborted) return;
+            if (review === 'notified') continue;
+            if (review !== 'current') {
+              emitOutput(
+                'The queued workflow could not be verified. Review it in /workflows and try again.',
+              );
+              continue;
+            }
             const message = await deps.launchWorkflow(request);
             if (message !== '') emitOutput(message);
           } catch (cause) {

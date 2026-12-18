@@ -1253,6 +1253,19 @@ describe('the delegation host (2.6.N)', () => {
         },
       ],
     };
+    const referenced = {
+      questions: request.questions.map((question) => ({
+        ...question,
+        options: question.options.map((option) => ({
+          ...option,
+          description: 'A quoted work-11111111-1111-1111-1111-111111111111.',
+        })),
+      })),
+    };
+    await expect(built[0]?.options.askUser?.(referenced)).resolves.toMatchObject({
+      kind: 'skipped',
+    });
+    expect(questions).toHaveLength(0);
     const asked = built[0]?.options.askUser?.(request);
     const match = () => port.delegates.questionOwner?.(request, 'owner-session');
     expect(port.delegates.questionOwner?.(request, 'wrong-session')).toBeUndefined();

@@ -14,6 +14,13 @@ import type { PopupListRow } from './frame-model.js';
 
 export const refreshControl = { key: 'r', verb: 'refresh' };
 export const stopControl = { key: 's', verb: 'review stop', firstPressOnly: true } as const;
+/** Sample only on a view read. The projection never ticks or rewrites settled time. */
+export function liveWorkerElapsed(worker: DelegationSnapshot): number {
+  return worker.status === 'running' || worker.status === 'starting'
+    ? Math.max(0, Date.now() - worker.startedAt)
+    : worker.elapsedMs;
+}
+
 export function workerStatus(worker: DelegationSnapshot): string {
   if (
     (worker.status === 'starting' || worker.status === 'running') &&
@@ -279,11 +286,7 @@ export class ActivityTree {
         condition,
         op?.alert?.(worker.id)?.reason ?? '',
         family,
-        formatElapsed(
-          worker.status === 'running' || worker.status === 'starting'
-            ? Math.max(0, Date.now() - worker.startedAt)
-            : worker.elapsedMs,
-        ),
+        formatElapsed(liveWorkerElapsed(worker)),
       ]
         .filter(Boolean)
         .join(' · ');

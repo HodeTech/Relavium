@@ -823,8 +823,11 @@ it.each([true, false])(
           stop('tool_use'),
         ]);
       } else if (latest.includes('Only this worker')) turns.push(textTurn('nested observation'));
-      else if (latest.includes('nested observation')) turns.push(textTurn('lead report'));
-      else turns.push(textTurn('waiting for the observation'));
+      else if (latest.includes('nested observation')) {
+        const id = latest.match(/work-[0-9a-f-]{36}/iu)?.[0];
+        if (!id) throw new Error('The immediate parent needs its direct worker handle');
+        turns.push(textTurn('lead report from **' + id + '**'));
+      } else turns.push(textTurn('waiting for the observation'));
     });
     const { delegation, built, persister, handler, close } = await openChat(
       providers,
@@ -887,8 +890,20 @@ it.each([true, false])(
         { status: 'refused' },
       ]);
       await vi.waitFor(() => expect(parents).toHaveLength(1), { timeout: 3000 });
-      expect(JSON.stringify(parents[0]?.messages)).toContain('lead report');
-      expect(JSON.stringify(parents[0]?.messages)).not.toContain('nested observation');
+      const automatic = JSON.stringify(parents[0]?.messages);
+      expect(automatic).toContain(lead.id);
+      expect(automatic).not.toContain(child.id);
+      expect(automatic).toContain('lead report from **[worker]**');
+      expect(automatic).not.toContain('nested observation');
+      const [status] = await delegation.delegates.delegationStatus([lead.id], 0);
+      const stopped = await delegation.delegates.delegationControl({ id: lead.id, action: 'stop' });
+      for (const read of [status, stopped]) {
+        expect(read).toMatchObject({
+          worker: { id: lead.id },
+          result: 'lead report from **[worker]**',
+        });
+        expect(JSON.stringify(read)).not.toContain(child.id);
+      }
       expect(requests).toHaveLength(count);
     } finally {
       await close();

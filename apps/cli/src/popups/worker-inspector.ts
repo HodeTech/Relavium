@@ -16,7 +16,13 @@ import {
   attachmentOffer,
   attachmentReview,
 } from './attachment-review.js';
-import { refreshControl, stopControl, workerParent, workerStatus } from './activity-tree.js';
+import {
+  liveWorkerElapsed,
+  refreshControl,
+  stopControl,
+  workerParent,
+  workerStatus,
+} from './activity-tree.js';
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { copyReport } from './popup-copy.js';
 import type { PopupContext } from './popup-host.js';
@@ -122,7 +128,9 @@ export function inspectWorker(
     const evidence = live ?? saved?.activity;
     const read = historical ? recorded : op ? op.result(id) : host?.result(id);
     const ok = read?.status === 'ok' && read.worker.id === id ? read : undefined;
-    const shown = evidence ?? ok?.worker ?? worker;
+    const shown = live
+      ? { ...live, elapsedMs: liveWorkerElapsed(live) }
+      : (saved?.activity ?? ok?.worker ?? worker);
     const result = ok?.result === undefined ? undefined : displayText(ok.result);
     const transcript = historical ? undefined : op ? op.transcript(id) : host?.transcript?.(id);
     const assignment = op?.inspect(id);

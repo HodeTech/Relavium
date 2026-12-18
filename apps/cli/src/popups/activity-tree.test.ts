@@ -75,6 +75,45 @@ function arrange() {
 }
 
 describe('Activity worker inspection', () => {
+  it.each(['chat', 'read'] as const)(
+    'samples live elapsed time on opening and refreshing %s',
+    async (section) => {
+      const { projection, owner, rig: r, open } = arrange();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(30001);
+      try {
+        const row = { ...worker('root'), question: 'Ready?' };
+        projection.register(row, undefined, owner);
+        open();
+        await painted(r);
+        r.press('', { return: true });
+        await painted(r);
+        r.press('', { downArrow: true });
+        if (section === 'read') r.press('', { downArrow: true });
+        expect(select(r)).toBe(section);
+        r.press('', { return: true });
+        await painted(r);
+        expect(r.words()).toContain('waiting · 30s');
+        clock.mockReturnValue(45001);
+        r.press('r');
+        await painted(r);
+        expect(r.words()).toContain('waiting · 45s');
+        projection.update({
+          ...worker('root'),
+          status: 'completed',
+          endedAt: 47001,
+          elapsedMs: 47000,
+        });
+        clock.mockReturnValue(58001);
+        r.press('r');
+        await painted(r);
+        expect(r.words()).toContain('completed · 47s');
+        expect(projection.operator.worker('root')?.elapsedMs).toBe(47000);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
   it('keeps a folded tree, earlier counts, attention order and the selected id across refresh', async () => {
     const { projection: p, rig: r, owner, open, list } = arrange();
     p.register(worker('solo'), undefined, owner);

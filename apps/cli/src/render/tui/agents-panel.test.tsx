@@ -189,6 +189,29 @@ describe('the delegated-agents dock', () => {
     expect(withoutStyles(open.lastFrame() ?? '')).toContain('> ~');
   });
 
+  it('keeps the streaming legend clear of the expanded title at 80 columns', () => {
+    const workers = Array.from({ length: 20 }, (_, i) => worker({ id: String(i) }));
+    const view = render(
+      createElement(
+        Box,
+        { width: 80, flexDirection: 'column' },
+        createElement(AgentsPanel, {
+          workers,
+          workflows: 2,
+          columns: 80,
+          running: true,
+          state: { open: true, selected: 5 },
+          nowMs: 100000,
+          color: false,
+        }),
+      ),
+    );
+    expect(withoutStyles(view.lastFrame() ?? '')?.split('\n')[0]).toMatch(
+      /^ +Activity +Up\/Down select.*Esc stops the turn *$/u,
+    );
+    view.unmount();
+  });
+
   it('keeps six rows plus the overflow row when more workers exist', async () => {
     const now = 1_000;
     const workers = Array.from({ length: 9 }, (_, index) =>

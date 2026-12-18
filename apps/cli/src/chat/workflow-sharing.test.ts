@@ -106,7 +106,7 @@ describe('chat-local workflow names', () => {
     if (!request) throw new Error('expected launch');
     expect(request.review.requireSandboxed).toBe(true);
     files.set('alpha', choice('changed'));
-    expect(await share.recheck(request)).toBe(false);
+    expect(await share.recheck(request)).toBe('notified');
     expect(changed).toHaveBeenCalledWith('alpha');
     files.set('alpha', item);
     expect(await share.select('alpha')).toBeUndefined();
@@ -133,7 +133,7 @@ describe('chat-local workflow names', () => {
       files.set('alpha', source === 'references' ? { ...original, digest: 'new' } : choice('new'));
       expect(await select('alpha')).toBe(true);
       expect(await share.list()).toEqual(['alpha']);
-      expect(await share.recheck(first)).toBe(false);
+      expect(await share.recheck(first)).toBe('unavailable');
       expect(await share.select('alpha')).toMatchObject({
         digest: 'new',
         requireSandboxed: source === 'saved',
@@ -142,7 +142,7 @@ describe('chat-local workflow names', () => {
       expect(await select()).toBe(true);
       expect(await share.select('alpha')).toBeUndefined();
       files.set('alpha', original);
-      expect(await share.recheck(first)).toBe(false);
+      expect(await share.recheck(first)).toBe('unavailable');
     },
   );
 

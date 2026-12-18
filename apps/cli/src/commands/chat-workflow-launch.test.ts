@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -57,7 +57,15 @@ afterEach(() => {
 });
 
 describe('a model-requested workflow run', () => {
-  it.each(['literal', 'shared', 'unavailable', 'guess', 'changed', 'withdrawn'] as const)(
+  it.each([
+    'literal',
+    'shared',
+    'unavailable',
+    'guess',
+    'changed',
+    'unreadable',
+    'withdrawn',
+  ] as const)(
     'limits launch to a reviewed or supplied name, after a completed turn (%s)',
     async (scenario) => {
       const delegation = createDelegationPort();
@@ -82,7 +90,11 @@ workflow:
         true,
       ).forBuild(cwd);
       const requests: LlmRequest[] = [];
-      const listing = scenario === 'shared' || scenario === 'withdrawn' || scenario === 'changed';
+      const listing =
+        scenario === 'shared' ||
+        scenario === 'withdrawn' ||
+        scenario === 'changed' ||
+        scenario === 'unreadable';
       const providers = scriptedResolver(
         [
           ...(listing
@@ -112,6 +124,10 @@ workflow:
           requests.push(request);
           if (scenario === 'changed' && requests.length === 3)
             writeFileSync(join(dir, 'document.yaml'), 'changed');
+          if (scenario === 'unreadable' && requests.length === 3) {
+            renameSync(dir, dir + '-hidden');
+            writeFileSync(dir, 'No complete directory scan');
+          }
         },
       );
       const built = await buildChatSession({
@@ -209,6 +225,22 @@ workflow:
           expect(JSON.stringify(requests[0])).not.toContain('review-pr');
           expect(JSON.stringify(requests[1])).toContain('review-pr');
           expect(JSON.stringify(requests[1])).not.toMatch(/Private title|document\.yaml/u);
+        }
+        if (scenario === 'changed' || scenario === 'unreadable') {
+          expect(JSON.stringify(requests[2]?.messages)).toContain('queued');
+          const notices = chat
+            .getSnapshot()
+            .state.transcript.flatMap((entry) =>
+              entry.role === 'notice' &&
+              /Workflow review-pr changed|queued workflow could not be verified/u.test(entry.text)
+                ? [entry.text]
+                : [],
+            );
+          expect(notices).toEqual([
+            scenario === 'changed'
+              ? 'Workflow review-pr changed. Review it again in /workflows.'
+              : 'The queued workflow could not be verified. Review it in /workflows and try again.',
+          ]);
         }
         if (scenario !== 'shared' && scenario !== 'literal') {
           expect(launchWorkflow).not.toHaveBeenCalled();
