@@ -290,7 +290,11 @@ export type ChainCapabilities = Pick<
 /** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
   /** Session-only recipient gate. The binding can tighten after a tool call. */
-  readonly evidence?: { readonly protected: boolean; check(): boolean };
+  readonly evidence?: {
+    readonly protected: boolean;
+    check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean;
+    invoked?(effort: LlmRequest['reasoningEffort']): void;
+  };
   readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;
   /**
    * Authored system text ONLY — and since [ADR-0081](../../../../docs/decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md)
@@ -3282,8 +3286,8 @@ async function driveAgentTurn(
   const catalogDraft = params.singleResponse === true ? undefined : params.singleResponse;
   const interaction = new ModelInteraction();
   let entries = params.planEntries;
-  const checkRecipient = () => {
-    const restricted = params.evidence?.check() === true;
+  const checkRecipient = (request?: LlmRequest) => {
+    const restricted = params.evidence?.check(request) === true;
     throwIfAborted(params.signal);
     if (restricted && entries.length !== 1)
       throw new AgentTurnError('validation', 'Evidence requires its original recipient.', false);
@@ -3346,15 +3350,16 @@ async function driveAgentTurn(
               const advertise = params.captureToolAdvertisement?.();
               if (advertise && !request.tools.every(({ name }) => advertise(name))) return false;
             }
-            if (params.evidence) checkRecipient();
+            if (params.evidence) checkRecipient(request);
             return true;
           },
         }),
     ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
-    ...(params.onRequestInvoked === undefined
+    ...(params.onRequestInvoked === undefined && !params.evidence?.invoked
       ? {}
       : {
           onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
+            params.evidence?.invoked?.(request.reasoningEffort);
             params.onRequestInvoked?.({
               offered: request.tools?.map(({ name }) => name) ?? [],
               totalTokens:

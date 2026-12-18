@@ -27,6 +27,7 @@ import type {
   ApprovalDenialClass,
   DelegatedAgentSummary,
   DelegationControl,
+  ModelInquiry,
   DelegationLaunch,
   DelegationResult,
   DelegationSaveDestination,
@@ -908,7 +909,11 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   /** Engine delegate for `delegation_status` — inspect, and optionally wait for, delegated work. */
   /** Host admission over an entire proposed response, before its first effect. */
   readonly checkToolBatch?: (calls: readonly ToolCallPart[]) => string | undefined;
-  readonly delegationLookup?: (view: 'contexts' | 'models', page: number) => Promise<unknown>;
+  readonly delegationLookup?: (
+    view: 'contexts' | 'models',
+    page: number,
+    inquiry?: ModelInquiry,
+  ) => Promise<unknown>;
   readonly delegationStatus?: (
     ids: readonly string[] | undefined,
     waitMs: number | undefined,

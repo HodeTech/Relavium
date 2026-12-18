@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { REASONING_EFFORTS } from './constants.js';
 import { ownAnswerIssue } from './ask-answer.js';
 
 /**
@@ -362,8 +363,28 @@ export const DelegationControlSchema = z
 export type DelegationControl = z.infer<typeof DelegationControlSchema>;
 
 /** What the model proposes for a one-off specialist. Every field is data; none can widen the parent's authority. */
+export const ModelInquirySchema = z
+  .object({
+    purpose: z.enum(['worker', 'workflow', 'authoring', 'synthesis']),
+    tools: z.boolean(),
+    inputTokens: z.number().int().positive().safe().optional(),
+    effort: z.enum(REASONING_EFFORTS).optional(),
+    query: z.string().trim().min(1).max(160).optional(),
+    review: z.boolean().optional(),
+  })
+  .strict();
+export type ModelInquiry = z.infer<typeof ModelInquirySchema>;
+export const WorkerChoiceSchema = z
+  .object({
+    key: z.string().regex(/^(?:inherit|[0-9a-f]{32})$/u),
+    effort: z.enum(REASONING_EFFORTS).optional(),
+  })
+  .strict();
+export type WorkerChoice = z.infer<typeof WorkerChoiceSchema>;
+
 export const EphemeralAgentSpecSchema = z
   .object({
+    choice: WorkerChoiceSchema.optional(),
     /** A short operator-facing name; the saved agent's id is derived from it. */
     name: z.string().min(1).max(DELEGATION_NAME_MAX_CHARS),
     /** The specialist’s focus, labelled as user-role data in the brief. */

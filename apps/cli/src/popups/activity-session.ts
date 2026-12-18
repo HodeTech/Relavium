@@ -1,3 +1,4 @@
+import { workerPermissions } from './worker-permissions.js';
 import { ActivityTree, refreshControl } from './activity-tree.js';
 import { inspectWorker } from './worker-inspector.js';
 import { workerCountsText } from '../delegation/worker-counts.js';
@@ -343,6 +344,12 @@ export function openHostedActivityPopup(
             : 'The model can start one with delegate_task or invoke_agent.',
         ),
       );
+    if (port.delegations?.operator?.choices)
+      rows.push({
+        id: 'worker-permissions',
+        label: 'Model permissions',
+        detail: 'Inspect or withdraw for this chat',
+      });
     rows.push({ id: 'close', label: 'Close', enterVerb: 'close' });
     return rows;
   };
@@ -621,6 +628,8 @@ export function openHostedActivityPopup(
       },
       enter: (context, row) => {
         if (row === undefined || row.id === 'close') return context.close();
+        if (row.id === 'worker-permissions' && port.delegations?.operator?.choices)
+          return workerPermissions(request, context, port.delegations.operator.choices);
         if (row.id === 'next-workers' || row.id === 'previous-workers') {
           render(context, tree.movePage(row.id === 'next-workers' ? 1 : -1));
           return;

@@ -32,6 +32,40 @@ export class LiveEvidence implements SessionOriginBinding {
   covers = (scope: SessionEvidenceScope, part: SessionEvidenceScope) =>
     this.intersect(scope, part)?.audience === scope.audience;
   readonly work = new WorkMandate();
+  #route: import('../delegation/worker-choices.js').WorkerRoute | undefined;
+  #invocations = 0;
+  readonly #used: { ordinal: number; purpose: 'turn' | 'summary'; effort: string }[] = [];
+  bindWorker(route: import('../delegation/worker-choices.js').WorkerRoute) {
+    if (this.#route) throw new Error('A worker route cannot change.');
+    this.#route = route;
+  }
+  boundRequest(
+    purpose: 'turn' | 'summary',
+    model: string,
+    provider: string,
+    request?: { model: string; reasoningEffort?: string | undefined },
+  ) {
+    const route = this.#route;
+    if (!route) return;
+    return (
+      route.valid() &&
+      route.model === model &&
+      route.provider === provider &&
+      (!request ||
+        (request.model === model &&
+          (purpose !== 'turn' ||
+            route.effort === undefined ||
+            request.reasoningEffort === route.effort)))
+    );
+  }
+  invoked(purpose: 'turn' | 'summary', effort: string | undefined) {
+    this.#used.push({ ordinal: ++this.#invocations, purpose, effort: effort ?? 'default' });
+    if (this.#used.length > 64) this.#used.shift();
+  }
+  get attempts() {
+    return this.#used.map((row) => ({ ...row }));
+  }
+
   canContinue(id: string): boolean {
     return (
       this.work.user &&

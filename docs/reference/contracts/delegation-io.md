@@ -85,11 +85,30 @@ result marks it **consumed**: the host will not deliver the same result again as
 reading it in `/activity` or the agents dock does not consume it. A live worker's snapshot carries a bounded
 `question` while it waits on an answer.
 
-`delegation_control({ action: 'send' | 'stop' | 'answer', id, message?, questionRevision? })`:
+Two paged views are available in a live host without reading report text.
+Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
+
+- `view: 'contexts'` finds owned workers, their current assignment
+  revision, retention state and available report versions. Finding a
+  worker does not reserve its context or consume its report.
+- `view: 'models'` with `inquiry` looks up connected models locally.
+  Specify `purpose` (worker, workflow, authoring or synthesis) and
+  `tools`. Optional filters include `inputTokens`, `effort` and `query`.
+  Set `review` to request a local operator decision. A discovery grant
+  shares model facts only. A returned opaque choice identifies one
+  reviewed connection. It cannot transfer permission across roles.
+
+`delegation_control` requires an `id` and an `action`. Use the observed
+`assignmentRevision` to identify the assignment. The host checks the
+live target before admitting a command.
+
+- `report` requires `reportRevision` and excludes `message`. Read a
+  particular available version without restarting the worker.
 
 - `send` queues one labelled follow-up (sender, order, delivery state). A follow-up is data; it is never approval
-  and cannot widen a grant.
-- `answer` resolves the question the worker is waiting on with the person's words. It is refused when no question
+  and cannot widen a grant. Use `deliverable: 'additional'` to keep a separate deliverable.
+  By default, request a replacement. Retain the earlier report until a usable successor exists.
+- `answer` requires the positive `questionRevision` and resolves the question the worker is waiting on with the person's words. It is refused when no question
   is pending.
 - `stop` stops the worker without spending a parent turn. A stopped worker keeps its recorded result and spend
   and is readable afterwards; it is not auto-delivered.
@@ -106,8 +125,10 @@ carry different memory and turn limits. Starting or draining
 workers must wait. Failed or actively stopped workers cannot reopen.
 A closed host releases the child. Restored Activity cannot receive a
 follow-up. A separate invocation of the same catalog definition starts
-another worker. The [MVP-12 continuity plan](../../roadmap/phases/mvp-12/agent-continuity.md)
-describes the planned discovery and dynamic workflow extensions.
+another worker. Retention is bounded. A visible report does not mean
+that the session still fits, has turns left or is permitted to send.
+Recheck these conditions when continuing. A refusal cannot silently
+start a new specialist.
 
 At most `DELEGATION_MAX_PENDING` follow-ups (8) may wait on one worker. A send while the worker is waiting on a
 question is refused: the model answers it first.
@@ -159,7 +180,7 @@ Result:
   result only after the registry returns the complete matching item.
   A cancelled, replayed, failed or truncated read cannot consume delivery.
   This includes a result queued behind a user turn. A follow-up replaces
-  the earlier result. Reading the running status cannot consume the next
+  the earlier result only after a usable replacement arrives. Reading the running status cannot consume the next
   answer. The same rules apply to nested workers.
 - A one-off specialist's frame directs reuse requests to a separately reviewed
   operator-owned authoring flow. Model-driven saves are refused without a separate gate.
@@ -201,7 +222,13 @@ answer back with `delegation_control {action:'answer'}`.
 Every launch intersects the allowed set with the parent's **offered** tools (not merely its declared grant). A
 catalog agent's authored tools are clamped the same way; its authored model/provider is kept. An ephemeral
 specialist inherits the parent's verified model and provider, along with the
-effective reasoning effort at launch, including an explicit `off`. Catalog
+effective reasoning effort at launch, including an explicit `off`.
+For an explicit one-off selection, pass `choice: { key, effort? }` to
+`delegate_task` with `inherit` or the reviewed key. Recheck the live
+choice and its permission for each attempt. Refuse a stale choice,
+an unsupported effort or an expired permission without substituting
+another connection. The operator can withdraw a grant during a run.
+Withdrawal cannot recall an earlier request. Catalog
 agents keep their authored effort. A requested tool outside the allowed set
 or the parent's grant is omitted. The launch note names omitted tools when
 they fit within 280 characters and otherwise gives their count.

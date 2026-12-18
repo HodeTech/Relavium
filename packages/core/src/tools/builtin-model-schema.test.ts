@@ -62,10 +62,14 @@ const SHAPES: readonly Shape[] = [
   { id: 'list_agents', properties: [], required: [] },
   {
     id: 'delegate_task',
-    properties: ['name', 'role', 'task', 'context', 'files', 'tools'],
+    properties: ['name', 'role', 'task', 'context', 'files', 'tools', 'choice'],
     required: ['name', 'task'],
   },
-  { id: 'delegation_status', properties: ['ids', 'wait_ms', 'view', 'page'], required: [] },
+  {
+    id: 'delegation_status',
+    properties: ['ids', 'wait_ms', 'view', 'page', 'inquiry'],
+    required: [],
+  },
   {
     id: 'delegation_control',
     properties: [

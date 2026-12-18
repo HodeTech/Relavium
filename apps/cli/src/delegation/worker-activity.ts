@@ -90,7 +90,17 @@ export interface ForgetPreview {
   readonly id: string;
   readonly scope: readonly { readonly id: string; readonly revision: number }[];
 }
+export interface WorkerTime {
+  readonly activeMs: number;
+  readonly waitingMs: number;
+  readonly elapsedMs: number;
+}
 export interface WorkerActivity {
+  readonly time?: (id: string) => WorkerTime | undefined;
+  readonly choices?: import('./worker-choices.js').ChoiceActions;
+  readonly attempts?: (
+    id: string,
+  ) => readonly { ordinal: number; purpose: string; effort: string }[];
   readonly previewForget?: (id: string) => ForgetPreview | undefined;
   readonly confirmForget?: (preview: ForgetPreview) => boolean;
   readonly history?: (id: string) => readonly import('./report-history.js').PreviousReport[];
@@ -113,6 +123,8 @@ export interface WorkerActivity {
 }
 
 interface Owner {
+  readonly time?: () => WorkerTime;
+  readonly attempts?: () => readonly { ordinal: number; purpose: string; effort: string }[];
   readonly forgetScope?: () => ForgetPreview['scope'] | undefined;
   readonly forget?: () => void;
   readonly contextStatus?: () => ContextStatus | undefined;
@@ -214,6 +226,8 @@ export class WorkerProjection {
         ? entry.delivery.label
         : undefined;
     },
+    time: (id: string) => this.#entries.get(id)?.owner?.time?.(),
+    attempts: (id: string) => this.#entries.get(id)?.owner?.attempts?.() ?? [],
     history: (id: string) => (this.#entries.has(id) ? (this.#history?.summaries(id) ?? []) : []),
     previewForget: (id: string) => {
       const scope = this.#entries.get(id)?.owner?.forgetScope?.();

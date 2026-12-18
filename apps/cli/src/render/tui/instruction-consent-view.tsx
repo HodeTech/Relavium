@@ -166,7 +166,12 @@ export function InstructionConsentHost(
     card.screen === 'sheet'
       ? withGlyphForm(
           plain,
-          () => sheetRule('Instruction files', clock ?? '', Math.min(96, cols - 2)).text,
+          () =>
+            sheetRule(
+              card.request.modelReview ? 'Review models for this task' : 'Instruction files',
+              clock ?? '',
+              Math.min(96, cols - 2),
+            ).text,
         )
       : undefined;
   return (

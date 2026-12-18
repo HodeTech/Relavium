@@ -1581,6 +1581,15 @@ export function createChatStore(
             )
           ) {
             keyHistory.lastResolvedAt = now;
+            if (instructionConsent.request.modelReview) {
+              const state = instructionConsent.models;
+              if (!state?.confirming || !state.selected.length) return 'handled';
+              instructionConsent.request.modelReview.decision(
+                state.selected,
+                state.scope,
+                state.effort,
+              );
+            }
             closeInstructionCard()?.resolve('approve');
           } else if (
             approvalGuard.lockoutMs > 0 &&

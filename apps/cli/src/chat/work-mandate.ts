@@ -13,6 +13,10 @@ export class WorkMandate {
   #origin: Origin | undefined;
   #target: WorkTarget | undefined;
   #taken = false;
+  #turn: object = {};
+  get turn() {
+    return this.#turn;
+  }
   get targeted() {
     return !!this.#target;
   }
@@ -34,6 +38,7 @@ export class WorkMandate {
     return this.#origin === 'user';
   }
   begin(origin: Origin, target?: WorkTarget) {
+    this.#turn = {};
     this.#target = target;
     this.#taken = false;
     this.#origin = origin;

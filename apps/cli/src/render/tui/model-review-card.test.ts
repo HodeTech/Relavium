@@ -1,0 +1,61 @@
+import { it, expect, vi } from 'vitest';
+import {
+  openInstructionCard,
+  projectInstructionCard,
+  reduceInstructionKey,
+} from './instruction-consent-card.js';
+import { displayWidth } from './viewport.js';
+import type { ChatKey } from './chat-input.js';
+it('defaults to discovery and requires exact visible review before granting the selected models', () => {
+  const decision = vi.fn();
+  const review = openInstructionCard({
+    questions: [],
+    ledgerUnreadable: false,
+    modelReview: {
+      purpose: 'worker',
+      options: [
+        { title: 'Not available', connection: 'Local', facts: 'None', reason: 'Unavailable' },
+        {
+          title: 'Available',
+          connection: 'Personal',
+          facts: 'Tool support · high',
+          efforts: ['high'],
+        },
+      ],
+      decision,
+    },
+  });
+  let card = review;
+  let cols = 60;
+  const paint = () => {
+    const frame = projectInstructionCard(card, { cols, rows: 16 }, false);
+    expect(frame.rows.every((row) => displayWidth(row) <= cols - 2)).toBe(true);
+    if (frame.disclosed)
+      card = { ...card, inspected: new Set([...card.inspected, frame.disclosed]) };
+    return frame;
+  };
+  const key = (input: string, detail: ChatKey = {}) => {
+    const action = reduceInstructionKey(card, paint(), input, detail);
+    if (action.kind === 'navigate') card = action.next;
+    return action.kind;
+  };
+  expect(key('y', { ctrl: true })).toBe('foreign');
+  expect(key(' ')).toBe('foreign');
+  key('', { downArrow: true });
+  key(' ');
+  expect(card.models).toMatchObject({ scope: 'discover', selected: [1] });
+  key('', { tab: true });
+  key('e');
+  expect(card.models?.effort).toBe('high');
+  key('', { return: true });
+  expect(card.models).toMatchObject({ scope: 'task', confirming: true });
+  expect(key('y', { ctrl: true })).toBe('foreign');
+  while (card.page < paint().lastPage) key('', { rightArrow: true });
+  expect(key('y', { ctrl: true, eventType: 'repeat' })).toBe('foreign');
+  expect(key('y', { ctrl: true })).toBe('approve');
+  cols = 45;
+  expect(key('y', { ctrl: true })).toBe('foreign');
+  expect(key('', { escape: true })).toBe('navigate');
+  expect(key('', { escape: true })).toBe('skip');
+  expect(decision).not.toHaveBeenCalled();
+});

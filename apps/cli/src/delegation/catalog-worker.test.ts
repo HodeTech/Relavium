@@ -18,6 +18,8 @@ import { BudgetPausedEventSchema } from '@relavium/shared';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 
+import { WorkerChoices } from './worker-choices.js';
+import { createModelCatalogPort } from '../engine/model-catalog-port.js';
 import { offlineResolution, scriptedProvider } from '../chat/test-support.js';
 import { runInlineWorkflow } from '../chat/inline-workflow.js';
 import { createSessionPersister } from '../chat/persister.js';
@@ -1249,3 +1251,103 @@ it('requires a separate approval and keychain binding for a workflow fallback', 
     }
   });
 });
+
+it('pins an opted-in EVREN worker under a SubQ parent and charges its root once', async () => {
+  await withPackagedChat(provider, async (account) => {
+    const { home, opened } = account;
+    priceSavant(account);
+    await account.addAccount('evren');
+    const { parent, store, persistence, common } = await savantSession(home, opened.db, false);
+    const catalog = createModelCatalogPort({
+      db: opened.db,
+      providers: common.providers,
+      now: Date.now,
+      uuid: randomUUID,
+    });
+    const choices = new WorkerChoices({
+      catalog,
+      parent: { provider, model },
+      current: () => true,
+      capped: () => false,
+      mode: () => 'ask',
+      parentCurrent: () => true,
+      review: (review) => {
+        const i = review.options.findIndex((entry) => entry.title === 'glm-5.3');
+        if (i < 0) throw new Error('EVREN unavailable');
+        review.decision([i], 'chat');
+        return Promise.resolve(true);
+      },
+    });
+    const host = new DelegationHost({
+      ...common,
+      homeDir: home,
+      ownerSessionId: parent.sessionId,
+      parentAgent: parent.agent,
+      parentTools: parent.wiredTools,
+      parentDeployment: parent.context.modelDeployment,
+      parentMaxCostMicrocents: undefined,
+      parentCostMicrocents: () => 0,
+      mode: () => 'ask',
+      route: () => ({ provider, model }),
+      choices,
+      assertAdmitting: () => undefined,
+      onProgress: vi.fn(),
+      onSettled: vi.fn(),
+      buildSession: createDelegationSessionFactory({
+        ...common,
+        homeDir: home,
+        buildSession: buildChatSession,
+        parentUsage: parent.delegatedUsage,
+      }),
+    });
+    const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+    const connect = vi
+      .spyOn(nodeEgressDeps, 'openConnection')
+      .mockRejectedValue(new Error('Unexpected request'))
+      .mockResolvedValueOnce(evrenReply());
+    try {
+      persistence.start();
+      parent.session.start();
+      const offered = await choices.browse(
+        { purpose: 'worker', tools: false, review: true, query: 'glm-5.3' },
+        1,
+        {},
+      );
+      if (!('models' in offered) || !offered.models[0]) throw new Error('No reviewed choice');
+      expect(connect).not.toHaveBeenCalled();
+      const launch = await host.delegateTask({
+        name: 'Reviewer',
+        task: 'Review example',
+        tools: [],
+        choice: { key: offered.models[0].choice },
+      });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const result = await host.status([launch.worker.id], 5000);
+      expect(result).toMatchObject([{ worker: { status: 'completed' } }]);
+      expect(connect.mock.calls.map(([request]) => request)).toMatchObject([
+        {
+          url: 'https://evren-llmapi.ssyz.org.tr:443/v1/chat/completions',
+          headers: { authorization: 'Bearer fixture-evren-1' },
+        },
+      ]);
+      expect(store.loadSessionCostBreakdown(parent.sessionId).rows).toMatchObject([
+        { model: 'glm-5.3', inputTokens: 30, outputTokens: 12, unpricedCalls: 1 },
+      ]);
+      choices.withdraw();
+      expect(
+        await host.control({ action: 'send', id: launch.worker.id, message: 'Again' }),
+      ).toMatchObject({ status: 'refused' });
+      expect(connect).toHaveBeenCalledOnce();
+    } finally {
+      choices.close();
+      await host.close();
+      parent.session.cancel();
+      await parent.whenHostSafeToClose();
+      await parent.closeOutputStore?.();
+      await parent.closeMcp?.();
+      persistence.close();
+      connect.mockRestore();
+      resolve.mockRestore();
+    }
+  });
+}, 15000);

@@ -1,3 +1,4 @@
+import { workerPermissions } from './worker-permissions.js';
 import { openAccess, type SettingsAnchor } from './access-navigation.js';
 import { basename, join } from 'node:path';
 
@@ -1023,6 +1024,15 @@ export function openOperatorSettings(
                     },
                   ]
                 : []),
+              ...(section === 'delegation' && request.port.workerChoices
+                ? [
+                    {
+                      id: 'worker-permissions',
+                      label: 'Model permissions',
+                      detail: 'Inspect, change or withdraw for this chat',
+                    },
+                  ]
+                : []),
               ...OPERATOR_SETTINGS.filter((row) => row.section === section).map((row) =>
                 rowView(row),
               ),
@@ -1737,6 +1747,13 @@ export function openOperatorSettings(
         context.setContent(step, sectionView('safeguards'), [SEARCH, PATH]);
       },
       enter: (context, selected, entry) => {
+        const choices = request.port.workerChoices;
+        if (selected?.id === 'worker-permissions' && choices)
+          return workerPermissions(
+            { origin: request.origin, turnInFlight: () => false },
+            context,
+            choices,
+          );
         const step = context.stepIndex();
         if (step !== undefined && selected && shortcuts.some((link) => link.id === selected.id)) {
           const target = selected.id;

@@ -27,6 +27,7 @@ import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js
 import { copyReport } from './popup-copy.js';
 import type { PopupContext } from './popup-host.js';
 import { POPUP_TEXT_COLUMNS } from './popup-text.js';
+import { formatElapsed } from '../render/notation.js';
 import { intentLabels } from '../delegation/report-selection.js';
 import type { ReportOpenRequest } from './report-port.js';
 
@@ -72,13 +73,13 @@ export function assignmentLines(assignment: WorkerAssignment): string[] {
   ];
 }
 
-function facts(row: ActivityWorker, parent: string): string[] {
+function facts(row: ActivityWorker, parent: string, known: boolean): string[] {
   const before = row.turns - row.turnModels.length;
   return [
     ...block('Immediate parent', parent),
     'Level ' + String(row.depth) + ' · revision ' + String(row.revision),
     ...block('Launch model', row.provider + ' / ' + row.model),
-    'Effort requested · ' + (row.effort ?? 'unset') + ' · sent unknown',
+    'Effort requested · ' + (row.effort ?? 'unset') + (known ? '' : ' · sent unknown'),
     ...(before > 0 ? [String(before) + ' earlier turns omitted'] : []),
     ...row.turnModels.flatMap((model, i) =>
       block('Turn ' + String(before + i + 1) + ' model', model ?? 'unknown'),
@@ -148,6 +149,8 @@ export function inspectWorker(
     const task = clipLine(flowLine(shown.task), 48);
     const source = shown.source === 'catalog' ? 'Catalog agent' : 'One-off worker';
     const history = op?.history?.(id) ?? [];
+    const timing = op?.time?.(id);
+    const attempts = op?.attempts?.(id) ?? [];
     const availability = op?.contextStatus?.(id);
     const context =
       availability &&
@@ -305,9 +308,23 @@ export function inspectWorker(
             ]
           : []),
         ...block('Delivery', delivery ?? 'Delivery unknown'),
+        ...(timing
+          ? [
+              'Active ' +
+                formatElapsed(timing.activeMs) +
+                ' · Waiting ' +
+                formatElapsed(timing.waitingMs) +
+                ' · Since launch ' +
+                formatElapsed(timing.elapsedMs),
+            ]
+          : []),
+        ...attempts.map(
+          ({ purpose, effort, ordinal }) =>
+            'Request ' + String(ordinal) + ' · ' + purpose + ' · Effort sent ' + effort,
+        ),
         ...(offer?.reason ? block('Reuse unavailable', offer.reason) : []),
         ...(evidence
-          ? facts(evidence, parent)
+          ? facts(evidence, parent, attempts.length > 0)
           : ['Parent unavailable', 'Model and effort unavailable.']),
         ...(result === undefined
           ? ['Result unavailable']

@@ -284,6 +284,7 @@ export interface PermissionsSettingsPort {
 
 /** What a chat host hands the settings popups. Built once per chat session; nothing in it is read until a popup runs. */
 export interface SettingsPort {
+  readonly workerChoices?: import('../delegation/worker-choices.js').ChoiceActions;
   readonly surface: SettingsSurface;
   /** The owner a popup's work starts on (a catalog refresh), and a fault of it goes to (`startPopupWork`). */
   readonly workOwner?: PopupWorkOwner | undefined;

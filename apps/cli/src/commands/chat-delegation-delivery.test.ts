@@ -85,6 +85,7 @@ async function openChat(
     readonly children: ReturnType<typeof scriptedResolver>;
   },
   interactiveReports = false,
+  modelCatalog?: import('./chat.js').ChatModelsPort,
 ) {
   let childSequence = 0;
   const delegation = createDelegationPort();
@@ -145,6 +146,7 @@ async function openChat(
   const handler = createChatLineHandler(
     {
       built,
+      ...(modelCatalog ? { modelCatalog } : {}),
       ...(withdrawn ? { autoAcceptance: acceptance } : {}),
       opened: { store, db: client.db, close: () => undefined },
       store: chat,
@@ -1571,3 +1573,110 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
     12000,
   );
 });
+
+it.each([true, false])(
+  'uses reviewed model and effort on the physical worker and owns its cost once (inline %s)',
+  async (inline) => {
+    const workers: LlmRequest[] = [];
+    const parents: LlmRequest[] = [];
+    const discovery = workerToolRound([
+      'choose',
+      'delegation_status',
+      { view: 'models', inquiry: { purpose: 'worker', tools: false, effort: 'low', review: true } },
+    ]);
+    const scripts = [discovery];
+    const parent = scriptedResolver(scripts, 'openai', (request) => {
+      parents.push(request);
+      if (parents.length !== 2) return;
+      const item = toolOutput(request, 'choose');
+      const result = item?.type === 'tool_result' ? item.result : undefined;
+      const offered =
+        result && typeof result === 'object' && 'models' in result && Array.isArray(result.models)
+          ? result.models
+          : undefined;
+      const option: unknown = offered?.[0];
+      const key =
+        option && typeof option === 'object' && 'choice' in option ? option.choice : 'unavailable';
+      scripts.push(
+        workerToolRound([
+          'start',
+          'delegate_task',
+          { name: 'Local check', task: 'Review queue', tools: [], choice: { key, effort: 'low' } },
+        ]),
+        textTurn('Launched'),
+        textTurn('Reviewed'),
+      );
+    });
+    const network = vi.fn(() => Promise.reject(new Error('unexpected refresh')));
+    const modelCatalog: import('./chat.js').ChatModelsPort = {
+      boundModel: 'gpt-6.1-terra',
+      refresh: network,
+      refreshIfStale: network,
+      refreshNative: network,
+      load: () => ({
+        entries: [
+          {
+            provider: 'openai',
+            modelId: 'gpt-5.4',
+            alias: 'PRIVATE_CONNECTION',
+            displayName: 'Operator model',
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+            available: true,
+            effortTiers: ['low'],
+          },
+        ],
+        refreshedAt: undefined,
+      }),
+      captureConnection: () => () => true,
+      changePreference: () => 'invalid',
+    };
+    const { built, chat, handler, persister, close } = await openChat(
+      parent,
+      false,
+      true,
+      {
+        inline,
+        children: scriptedResolver([textTurn('MODEL_REPORT')], 'openai', (request) =>
+          workers.push(request),
+        ),
+      },
+      true,
+      modelCatalog,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const review = vi.spyOn(chat, 'requestInstructionConsent').mockImplementation((request) => {
+        request.modelReview?.decision([0], 'task');
+        return Promise.resolve('approve');
+      });
+      await handler.processLine('Have a reviewer check the queue using a reviewed model.');
+      expect(review).toHaveBeenCalledOnce();
+      expect(network).not.toHaveBeenCalled();
+      expect(JSON.stringify(parents)).not.toContain('PRIVATE_CONNECTION');
+      expect(workers).toHaveLength(1);
+      expect(workers[0]).toMatchObject({ model: 'gpt-5.4', reasoningEffort: 'low' });
+      const tree = handler.reports?.activity?.delegations?.operator;
+      const row = handler.delegationHost?.list()[0];
+      if (!row || !tree) throw new Error('Missing worker');
+      await vi.waitFor(() => expect(tree.delivery?.(row.id, 1)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      expect(tree.attempts?.(row.id)).toMatchObject([{ purpose: 'turn', effort: 'low' }]);
+      const records = store.loadSessionCostBreakdown(built.sessionId).rows;
+      expect(records.reduce((total, r) => total + r.inputTokens + r.outputTokens, 0)).toBe(
+        15 * (workers.length + parents.length),
+      );
+      expect(JSON.stringify(parents.at(-1)?.messages)).toContain('MODEL_REPORT');
+      scripts.push(textTurn('Another subject'));
+      await handler.processLine('Switch to another subject');
+      expect(JSON.stringify(parents.at(-1)?.messages)).not.toContain('MODEL_REPORT');
+      expect(workers).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  },
+  12000,
+);

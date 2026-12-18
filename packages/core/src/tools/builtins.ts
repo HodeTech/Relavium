@@ -25,6 +25,8 @@ import {
   DelegationSaveDestinationSchema,
   DELEGATION_STATUS_MAX_IDS,
   EphemeralAgentSpecSchema,
+  ModelInquirySchema,
+  REASONING_EFFORTS,
 } from '@relavium/shared';
 import { z } from 'zod';
 
@@ -1600,6 +1602,21 @@ const delegateTaskTool = defineBuiltin({
   llmVisibleParams: {
     type: 'object',
     properties: {
+      choice: {
+        type: 'object',
+        description:
+          'Optional live worker selection from delegation_status view models. Omit to inherit. Do not guess or retry a refused choice on another route.',
+        properties: {
+          key: { type: 'string', description: 'Copy the live choice exactly.' },
+          effort: {
+            type: 'string',
+            enum: [...REASONING_EFFORTS],
+            description: 'Explicit supported effort. Omit for the current default.',
+          },
+        },
+        required: ['key'],
+        additionalProperties: false,
+      },
       name: {
         type: 'string',
         minLength: 1,
@@ -1668,6 +1685,7 @@ const delegationStatusTool = defineBuiltin({
   args: z
     .object({
       view: z.enum(['contexts', 'models']).optional(),
+      inquiry: ModelInquirySchema.optional(),
       page: z.number().int().positive().safe().optional(),
       ids: z.array(z.string().min(1)).max(DELEGATION_STATUS_MAX_IDS).optional(),
       wait_ms: z.number().int().nonnegative().max(30_000).optional(),
@@ -1676,6 +1694,44 @@ const delegationStatusTool = defineBuiltin({
   llmVisibleParams: {
     type: 'object',
     properties: {
+      inquiry: {
+        type: 'object',
+        description:
+          'Only with view models. List connected, permitted choices locally before delegation.',
+        properties: {
+          purpose: {
+            type: 'string',
+            enum: ['worker', 'workflow', 'authoring', 'synthesis'],
+            description: 'Role of this choice. No cross-role reuse.',
+          },
+          tools: {
+            type: 'boolean',
+            description: 'Whether the job needs tools. The actual grant is checked separately.',
+          },
+          effort: {
+            type: 'string',
+            enum: [...REASONING_EFFORTS],
+            description: 'A required effort tier.',
+          },
+          inputTokens: {
+            type: 'integer',
+            minimum: 1,
+            description: 'Estimate of input for preliminary filtering.',
+          },
+          query: {
+            type: 'string',
+            minLength: 1,
+            maxLength: 160,
+            description: 'Filter by public model label.',
+          },
+          review: {
+            type: 'boolean',
+            description: 'Ask the person to review additional models and permitted uses.',
+          },
+        },
+        required: ['purpose', 'tools'],
+        additionalProperties: false,
+      },
       view: {
         type: 'string',
         enum: ['contexts', 'models'],
@@ -1707,10 +1763,12 @@ const delegationStatusTool = defineBuiltin({
   dispatch: async (args, _host, ctx) => {
     if (ctx.delegationStatus === undefined)
       throw new ToolUnavailableError('delegation_status', 'delegationStatus');
+    if (args.inquiry && args.view !== 'models')
+      return { status: 'refused', reason: 'An inquiry needs view models.' };
     if (args.view !== undefined) {
       if (args.ids || args.wait_ms !== undefined || !ctx.delegationLookup)
         return { status: 'refused', reason: 'Use a supported view with only an optional page.' };
-      return ctx.delegationLookup(args.view, args.page ?? 1);
+      return ctx.delegationLookup(args.view, args.page ?? 1, args.inquiry);
     }
     if (args.page !== undefined) return { status: 'refused', reason: 'A page needs a view.' };
     return ctx.delegationStatus(args.ids, args.wait_ms);

@@ -1,4 +1,4 @@
-import type { FallbackPlanEntry, LlmMessage } from '@relavium/llm';
+import type { FallbackPlanEntry, LlmMessage, LlmRequest } from '@relavium/llm';
 import {
   SessionEvidenceInputSchema,
   type SessionDerivative,
@@ -18,6 +18,14 @@ type Purpose = 'turn' | 'summary';
  * its result. Losing permission must not clear the scope of an active item. */
 export interface LiveEvidence {
   current(): Scope | undefined;
+  /** A bound child must keep its receiver even before it has seen reports. */
+  boundRequest?(
+    purpose: Purpose,
+    model: string,
+    provider: string,
+    request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>,
+  ): boolean | undefined;
+  invoked?(purpose: Purpose, effort: LlmRequest['reasoningEffort']): void;
   /** The live host may intersect its own opaque restrictions. Missing
    * authority never falls back to a broader audience. */
   intersect?(left: Scope, right: Scope): Scope | undefined;
@@ -175,9 +183,20 @@ export class EvidenceProjection {
 
   /** Sample a newly protected tool result before measuring its round. Once
    * observed, the restriction cannot be relaxed by another callback. */
-  check(): boolean {
+  invoked(effort: LlmRequest['reasoningEffort']) {
+    this.archive.host.invoked?.(this.purpose, effort);
+  }
+
+  check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean {
+    const bound = this.archive.host.boundRequest?.(
+      this.purpose,
+      this.primary.model,
+      this.primary.provider.id,
+      request,
+    );
+    if (bound === false) refuse();
     const live = this.archive.host.current();
-    if (!live) return this.#scope ? refuse() : false;
+    if (!live) return this.#scope ? refuse() : bound === true;
     this.#scope = combine(this.#scope, live, this.archive.host);
     if (live.export !== this.#scope.export || !this.#allows(this.#scope)) refuse();
     return true;

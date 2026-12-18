@@ -3068,3 +3068,44 @@ bootstrap and finite closure passed with 251 outputs, 1,178 inputs and
 18 external dependencies. The pinned CLI workload remains 571 cases.
 Live choice, attempt admission and the cumulative Step 7a reviews still
 follow this checkpoint. No acceptance is inferred from these local tests.
+
+### Step 7a · Live choices and request admission
+
+The second checkpoint binds local model inquiry, per-role discovery,
+task and chat scopes, explicit effort and an exact connection to the
+interactive host. The host can inspect or withdraw a permission while
+work runs. A dedicated review in the existing visibility and key guard
+shows each local connection. The response to the model omits aliases,
+private provider IDs, prices without authority and connection metadata.
+Tests include duplicate model names, private labels, an unavailable
+effort, withdrawing one of two choices and a rotation before acceptance.
+The page, role and approved tier are independent of model proposals.
+
+A new cap initially stopped fresh admissions but left the selected
+unpriced route available. Recheck pricing at dispatch on a retained
+route too. The permission check runs alongside the existing physical
+attempt and evidence gates. The live inspector shows the effort in the
+request. A client field cannot prove how the provider reasoned. The
+parent's inherited default, existing authored agent choices, isolated
+drafting and ordinary fixed runs keep their separate paths.
+
+Both interactive host fixtures selected the reviewed model and Low,
+counted the worker's usage once in its owning session and withheld the
+task-only result on the next unrelated turn. In an additional isolated
+packaged transport experiment, a SubQ root used a separately approved
+EVREN worker. Local discovery opened no connection. The exact EVREN
+destination and fixture credential received one call with 30 input
+and 12 output tokens recorded as unpriced. Withdrawal blocked a second
+send. This is controlled local transport evidence. No external provider
+request, real credential or claim of production qualification.
+
+That transport case now runs in the permanent suite. The first integrated
+run caught an extra handwritten key hint. Keep all shortcuts in the
+common legend and use the space to explain multiple selection. After
+this correction all 28 lint, type and test tasks and seven builds passed.
+CLI passed 36,912 with 84 skipped, core passed 6,795 with one skipped
+and DB passed 1,566. The compiled bootstrap passed 177 controls. Closure
+passed with 252 outputs, 1,181 inputs and 18 external dependencies.
+The pinned CLI workload is unchanged at 571 cases. See the updated
+[delegation contract](../../../reference/contracts/delegation-io.md#status-and-control)
+and [built-in tools](../../../reference/shared-core/built-in-tools.md).

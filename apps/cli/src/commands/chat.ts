@@ -257,6 +257,7 @@ import {
   type DelegatedQuestion,
   type DelegationSessionFactory,
 } from '../delegation/host.js';
+import { WorkerChoices } from '../delegation/worker-choices.js';
 import { delegationLimits } from '../delegation/driver-limits.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
 import {
@@ -3518,10 +3519,41 @@ export function createChatLineHandler(
     } else scheduleDelegatedDelivery(500);
   }
 
+  const workerChoices =
+    interactive && wiring.modelCatalog && wiring.delegation && built.liveEvidence
+      ? new WorkerChoices({
+          catalog: wiring.modelCatalog,
+          parent: {
+            model: built.agent.model,
+            provider: built.agent.provider,
+            ...(built.context.modelDeployment ? { deployment: built.context.modelDeployment } : {}),
+          },
+          mode: () => store.getSnapshot().mode,
+          capped: () =>
+            (wiring.delegation?.childMaxCostMicrocents ?? 0) > 0 ||
+            (!wiring.delegation?.parentCostWarn &&
+              (wiring.delegation?.parentMaxCostMicrocents ?? 0) > 0),
+          current: () =>
+            !stop &&
+            !cancelled &&
+            !store.isSealed() &&
+            !built.workOwner?.signal.aborted &&
+            !persister.durabilityFailure &&
+            reportWorkspaceCurrent(),
+          parentCurrent: () =>
+            built.liveEvidence?.available() === true && built.session.canContinueRecipient(),
+          review: async (modelReview, signal) =>
+            (await store.requestInstructionConsent(
+              { modelReview, questions: [], ledgerUnreadable: false },
+              signal,
+            )) === 'approve',
+        })
+      : undefined;
   const delegationHost: DelegationHost | undefined =
     wiring.delegation === undefined
       ? undefined
       : new DelegationHost({
+          choices: workerChoices,
           ownerSessionId: built.sessionId,
           cwd: built.context.workingDir,
           projectConfigDir: wiring.delegation.projectConfigDir,
@@ -3567,6 +3599,7 @@ export function createChatLineHandler(
           onProgress: reportProgress,
           ...(built.workOwner === undefined ? {} : { signal: built.workOwner.signal }),
         });
+  if (built.liveEvidence) delegationHost?.bindEvidence(built.liveEvidence);
   wiring.delegation?.port.bind(delegationHost);
 
   // The ADR-0068 §e copy-and-search hatches. Bound HERE — the one place the standalone chat and the in-Home chat
@@ -5126,7 +5159,11 @@ export function createChatLineHandler(
       ? undefined
       : {
           operator: reports
-            ? Object.freeze({ ...delegationHost.operator, attachment: reports })
+            ? Object.freeze({
+                ...delegationHost.operator,
+                attachment: reports,
+                ...(workerChoices ? { choices: workerChoices.actions } : {}),
+              })
             : delegationHost.operator,
           list: () => delegationHost.list(),
           result: (id: string) => delegationHost.result(id),
@@ -5170,6 +5207,7 @@ export function createChatLineHandler(
       built.workflows?.queue.clear();
       stopReportWatch?.();
       reports?.close();
+      workerChoices?.close();
       return delegationHost?.close() ?? Promise.resolve();
     },
     cancelOnce,
@@ -5361,6 +5399,7 @@ export function createChatLineHandler(
     // same function its typed form does (`/effort high` and the popup's `Enter` both reach `onSetEffort`), and says so through `announce`.
     settings: interactive
       ? {
+          ...(workerChoices ? { workerChoices: workerChoices.actions } : {}),
           announce,
           ...(wiring.startingModes === undefined
             ? {}

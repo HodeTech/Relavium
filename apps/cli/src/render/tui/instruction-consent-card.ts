@@ -1,3 +1,9 @@
+import {
+  initialModels,
+  modelReviewFrame,
+  modelReviewKey,
+  type ModelReviewState,
+} from './model-review-card.js';
 import { scrubSecrets } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
 
@@ -25,6 +31,7 @@ import {
 import { displayWidth, fitColumns, wrapWords } from './viewport.js';
 
 export interface InstructionCardState {
+  readonly models?: ModelReviewState;
   readonly request: InstructionCardRequest;
   readonly screen: 'sheet' | 'disclosure' | 'text';
   readonly selected: number;
@@ -68,6 +75,7 @@ interface InstructionCardQuestion {
 }
 
 export interface InstructionCardRequest {
+  readonly modelReview?: import('../../delegation/worker-choices.js').ChoiceReview;
   readonly available?: InstructionConsentRequest['available'];
   readonly questions: readonly InstructionCardQuestion[];
   readonly ledgerUnreadable: boolean;
@@ -373,7 +381,14 @@ export function instructionApprovalDisclosure(
 }
 
 export function openInstructionCard(request: InstructionCardRequest): InstructionCardState {
-  return { request, screen: 'sheet', selected: 0, page: 0, inspected: new Set() };
+  return {
+    request,
+    ...(request.modelReview ? { models: initialModels() } : {}),
+    screen: 'sheet',
+    selected: 0,
+    page: 0,
+    inspected: new Set(),
+  };
 }
 
 function reviewRows(terminalRows: number): number {
@@ -395,6 +410,8 @@ export function projectInstructionCard(
 ): InstructionCardFrame {
   const width = Math.max(1, Math.min(96, size.cols - 2));
   const bodyRows = reviewRows(size.rows);
+  if (card.request.modelReview && card.models)
+    return modelReviewFrame(card.request.modelReview, card, card.models, width, bodyRows, locked);
   const questions = card.request.questions;
   const hasChanges = questions[card.selected]?.readChanges !== undefined;
   if (card.screen === 'text' && card.textReview !== undefined) {
@@ -631,6 +648,8 @@ export function reduceInstructionKey(
   input: string,
   key: ChatKey,
 ): InstructionKeyResult {
+  if (card.request.modelReview && card.models)
+    return modelReviewKey(card.request.modelReview, card, card.models, frame, input, key);
   if (key.ctrl === true && key.meta !== true && input === 'c') return { kind: 'interrupt' };
   if (card.screen === 'sheet') {
     if (key.escape === true || (key.ctrl === true && key.meta !== true && input === 'n'))

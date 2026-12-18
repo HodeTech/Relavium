@@ -12,6 +12,7 @@ import { parseSessionToolCallId } from '@relavium/shared';
 import type {
   DelegatedAgentSummary,
   DelegationControl,
+  ModelInquiry,
   DelegationLaunch,
   DelegationResult,
   DelegationSaveDestination,
@@ -51,6 +52,8 @@ export interface PendingToolRead {
   readonly contributing?: (id: string, revision: number) => void;
   readonly current?: () => boolean;
   readonly maxLines: number;
+  readonly modelTurn?: object;
+  readonly signal?: import('@relavium/shared').AbortSignalLike | undefined;
   readonly stage: (item: DelegationResult, consume: () => void) => void;
 }
 
@@ -79,6 +82,7 @@ export interface DelegationDelegates {
   readonly delegationLookup?: (
     view: 'contexts' | 'models',
     page: number,
+    inquiry?: ModelInquiry,
     read?: PendingToolRead,
   ) => Promise<unknown>;
   readonly delegationStatus: (
@@ -163,8 +167,8 @@ export function createDelegationPort(): DelegationPort {
           reason: 'This assignment is unavailable.',
         },
       delegateTask: (spec, callId) => hostOrThrow().delegates.delegateTask(spec, callId),
-      delegationLookup: async (view, page, read) =>
-        hostOrThrow().delegates.delegationLookup?.(view, page, boundRead(read)) ?? {
+      delegationLookup: async (view, page, inquiry, read) =>
+        hostOrThrow().delegates.delegationLookup?.(view, page, inquiry, boundRead(read)) ?? {
           status: 'refused',
           reason: 'Lookup unavailable.',
         },
@@ -229,6 +233,7 @@ export function delegationDispatch(
   const read: PendingToolRead = {
     ...(card ? { card } : {}),
     recipientSessionId,
+    ...(mandate?.user ? { modelTurn: mandate.turn, signal: ctx.signal } : {}),
     contributing: (id, revision) => contributions.push({ id, revision, source: 'worker-tool' }),
     maxLines: (ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS).maxLines,
     stage: (item, consume) => pending.set(item, consume),
@@ -268,8 +273,13 @@ export function delegationDispatch(
               delegationStatus: (ids, waitMs) => delegates.delegationStatus(ids, waitMs, read),
               ...(delegates.delegationLookup && ctx.delegationLookup === delegates.delegationLookup
                 ? {
-                    delegationLookup: (view: 'contexts' | 'models', page: number) =>
-                      delegates.delegationLookup?.(view, page, read) ?? Promise.resolve(undefined),
+                    delegationLookup: (
+                      view: 'contexts' | 'models',
+                      page: number,
+                      inquiry?: ModelInquiry,
+                    ) =>
+                      delegates.delegationLookup?.(view, page, inquiry, read) ??
+                      Promise.resolve(undefined),
                   }
                 : {}),
             }
