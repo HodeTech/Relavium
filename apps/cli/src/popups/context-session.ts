@@ -176,7 +176,11 @@ export function openContextPopup(
               result = await contextPort.approve(
                 source,
                 confirmInstructionInPopup(context, turnInFlight, (consent) =>
-                  contextApprovalSpec(consent, origin, active !== undefined),
+                  contextApprovalSpec(
+                    consent,
+                    origin,
+                    source.layer === 'skill' || source.layer === 'rule',
+                  ),
                 ),
                 context.signal,
               );

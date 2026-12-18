@@ -33,7 +33,7 @@ export const CONTEXT_LOADING: PopupContent = {
 const RELOAD = { key: 'r', verb: 'reload' } as const;
 export const CONTEXT_RETRY = [RELOAD];
 export const CONTEXT_ENVIRONMENT = 'environment';
-const COPY = { key: 'c', verb: 'copy report' } as const;
+const COPY = { key: 'c', verb: 'copy report', short: 'copy' } as const;
 const APPROVE = { key: 'a', verb: 'approve this text', short: 'approve' } as const;
 const WITHDRAW = { key: 't', verb: 'withdraw approval', short: 'withdraw' } as const;
 const LEDGER_UNREADABLE = 'Saved approvals could not be checked.';
@@ -473,8 +473,19 @@ export function contextSpec(origin: PopupOrigin): PopupSpec {
     origin,
     rail: 'path',
     steps: [
-      { name: 'Instructions', content: CONTEXT_LOADING, controls: [] },
-      { name: 'Details', content: { kind: 'report', lines: [] }, back: CONTEXT_STEP.list },
+      {
+        name: 'Instructions',
+        content: CONTEXT_LOADING,
+        controls: [],
+        legendKeep: ['Enter', 'a', 't'],
+      },
+      {
+        name: 'Details',
+        legendKeep: ['a', 't'],
+        closeGivesWay: true,
+        content: { kind: 'report', lines: [] },
+        back: CONTEXT_STEP.list,
+      },
       {
         name: 'Withdraw approval',
         content: { kind: 'report', lines: [] },

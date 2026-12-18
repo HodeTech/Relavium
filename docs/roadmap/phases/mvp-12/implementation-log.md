@@ -429,3 +429,11 @@ Keep the automatic decision by consent key, target and content digest, without r
 All 28 context tests passed, including unrelated withdrawal, activation, the review popup, changed bytes before and during review, the resulting saved approval and exclusion of the diff from the clipboard. The complete run returned to the ordinary worker count. The 257-round test took 9.40 seconds.
 
 All 28 tasks passed (24 cached), including 34,858 CLI tests passed and 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.
+
+### Automatic guidance at the terminal floor
+
+The independent defensive sitting through `c83150386` passed. Both reviewers identified the incorrect Skill label on personal approval of a nested instruction. The cumulative review also found that the active controls were available to the keyboard while the 80×24 legend hid withdrawal and sometimes approval. All four fixture journeys reproduced the missing actions on the list.
+
+Select the approval text from the instruction layer. Keep Enter, Approve and Withdraw ahead of secondary list hints and give the detail page room for both decisions, scrolling and Escape. The tests now check the fitted 80×24 rows on the list and the short and paged detail screens, and open the approval from nested instructions and their includes. All 28 context tests passed. The first combined run identified four changed legend recordings. Review both colour variants of the list and detail before accepting the new recordings.
+
+After updating only those four recordings, all 28 tasks passed (24 cached), including 34,858 CLI tests passed and 84 skipped. All seven builds passed (six cached). The 257-round replay took 9.35 seconds. Changed TypeScript formatting and relative links passed.

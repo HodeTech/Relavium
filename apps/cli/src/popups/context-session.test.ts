@@ -27,7 +27,47 @@ import type { ClipboardWriter } from '../render/clipboard.js';
 import { ChatSkills } from '../skills/session.js';
 import { createContextPort, skillWithdrawal } from './context-port.js';
 import { CONTEXT_STEP } from './context-popup.js';
+import { popupLegend } from './popup-reducer.js';
+import { popupBody, popupFrameLines } from './frame-model.js';
+import { popupGeometry } from './geometry.js';
 import { reportRig, settleWork } from './report.test-support.js';
+
+function contextKeys(rig: ReturnType<typeof reportRig>): string {
+  const frame = rig.host.getSnapshot().frame;
+  const geometry = popupGeometry({
+    columns: 80,
+    rows: 24,
+    kind: 'standard',
+    placement: 'overlay',
+    rail: true,
+    bodyRows: 24,
+  });
+  if (!frame || !geometry.fits) throw new Error('Missing context frame');
+  const body = popupBody(rig.content(), { offset: 0, selected: 0 }, geometry);
+  const painted = popupFrameLines(
+    {
+      title: frame.spec.title,
+      origin: 'chat',
+      steps: frame.spec.steps.map((step) => step.name),
+      stepIndex: frame.stepIndex,
+      legend: popupLegend(frame, geometry.bodyRows, geometry.innerWidth),
+    },
+    body,
+    geometry,
+  );
+  return painted.at(-2)?.text ?? '';
+}
+
+function inspectAutomaticFile(rig: ReturnType<typeof reportRig>) {
+  for (let step = 0; step < 8 && !rig.controls().includes('a'); step++) {
+    rig.press('', { downArrow: true });
+    rig.show();
+    rig.clock.advance(600);
+  }
+  expect(contextKeys(rig)).toMatch(/Enter.*\[a\] approve.*\[t\] withdraw.*Esc close/u);
+  rig.press('', { return: true });
+  expect(contextKeys(rig)).toMatch(/\[a\] approve.*\[t\] withdraw.*Esc back/u);
+}
 
 const ORIGINAL = 'Read fixture version A.\nKeep the example small.\nUse the regular test setup.\n';
 const UPDATED = ORIGINAL.replace('version A', 'version B');
@@ -330,8 +370,10 @@ describe('/context over the session’s real instruction and consent state', () 
     async (name) => {
       const folder = join(cwd, 'components', 'nested');
       const target = join(folder, 'index.ts');
+      const rig = reportRig();
       mkdirSync(folder, { recursive: true });
-      const write = (body: string) => {
+      const write = (text: string) => {
+        const body = text.replace('fixture', 'fixture ' + 'Named examples. '.repeat(48));
         writeFileSync(
           join(folder, 'AGENTS.md'),
           (name === 'AGENTS.md' ? body : 'Read local rules.\n') + '@include guide.md\n',
@@ -341,8 +383,8 @@ describe('/context over the session’s real instruction and consent state', () 
           name === 'guide.md' ? body : 'Local conventions.\n',
         );
       };
-      const prepare = async () => {
-        const app = start(reportRig(), () => Promise.resolve('approve'), true);
+      const prepare = async (host = reportRig()) => {
+        const app = start(host, () => Promise.resolve('approve'), true);
         await app.session.ready();
         if (!app.actor) throw new Error('Missing nested guidance actor');
         app.actor.prepareTurn();
@@ -353,7 +395,7 @@ describe('/context over the session’s real instruction and consent state', () 
       write(ORIGINAL);
       await prepare();
       write(UPDATED);
-      const app = await prepare();
+      const app = await prepare(rig);
       const read = async () =>
         (await app.port.read()).managed?.find((row) => row.source.path.endsWith('/' + name));
       const row = await read();
@@ -363,6 +405,18 @@ describe('/context over the session’s real instruction and consent state', () 
       });
       const source = row?.automatic?.entry.source;
       if (source?.kind !== 'source') throw new Error('Missing nested source');
+      await app.open();
+      inspectAutomaticFile(rig);
+      expect(contextKeys(rig)).toContain('scroll');
+      rig.show();
+      rig.clock.advance(900);
+      rig.press('a');
+      await vi.waitFor(() =>
+        expect(rig.host.getSnapshot().frame?.spec.title).toBe('Approve instructions'),
+      );
+      expect(rig.words()).toContain(name);
+      rig.press('', { escape: true });
+      await settleWork();
       const approve = () =>
         app.port.approve(source, () => Promise.resolve('approve'), new AbortController().signal);
       write(ORIGINAL);
@@ -422,13 +476,7 @@ describe('/context over the session’s real instruction and consent state', () 
       });
       await app.open();
       expect(rig.words()).toContain('auto-accepted');
-      for (let step = 0; step < 8 && !rig.controls().includes('a'); step++) {
-        rig.press('', { downArrow: true });
-        rig.show();
-        rig.clock.advance(600);
-      }
-      expect(rig.controls()).toContain('a');
-      rig.press('', { return: true });
+      inspectAutomaticFile(rig);
       expect(rig.words()).toContain(name);
       expect(rig.words()).toContain('Drift +1 −1');
       expect(rig.words()).toContain('Read fixture version B.');
