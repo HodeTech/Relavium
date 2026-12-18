@@ -4140,3 +4140,48 @@ closure passed with 252 outputs, 1,191 inputs and 18 externals.
 The inventories of 571 CLI controls, 23 usage mutations and 141
 secrets mutations stayed exact. Activation still awaits independent
 cumulative review.
+
+### Step 7b · First D64 check
+
+The independent general review and separate review of the documented
+generated execution and recipient controls both held activation on
+`a6a79a5dc..482006ada`. In the isolated package copy at that head the
+enforced coverage run passed 14,002 tests across 523 files with 13 skips,
+93.91% line coverage and 91.17% branch coverage.
+
+- Reproduced the missing named scout, lost pause on settlement and
+  narrow discovery cases before correction. Recognize a named scout
+  in a direct review instruction. Require review for a narrower start
+  before relying on discovery for project coverage. In a narrower
+  assignment, read applicable ignore rules through the host's workspace
+  policy without extending the job's read permission.
+- Keep a paused synthesis or linked reviewer paused through settlement.
+  A real resume makes the final answer available once. Make question
+  and guidance delivery distinct from a new observation. An unchanged
+  wait parks before further planner charges. Invalidate even an assembled
+  request when its file evidence changes.
+- Move a selected reviewer into held storage during continuation.
+  Account for it once through settlement even under eviction pressure.
+  Page live task IDs for the current run without consuming evidence.
+  Keep optional omissions visible in Activity and synthesis separately
+  from the required coverage used to decide partial approval.
+- Keep the inspector open across a repair. After guidance, offer
+  the settled result in the same inspector. The two real chat handlers
+  now cover 30 project journeys including independent and same-reviewer
+  requests, changed reports and repeat attachment review. The controls
+  check the absence of unreviewed sends. The focused core set passed
+  35 cases and the scoped file search set passed six.
+
+All 28 checks ran uncached. Seven builds passed. CLI passed 37,120
+with 84 skips in 1,442 files. Core passed 6,832 with one skip.
+The 177 bootstrap controls and 252-output closure passed. The pinned
+571 CLI cases and the 23 and 141 mutation anchors remained intact.
+
+A separate, disposable copy of the packaged fixture paired
+`kimi-k3.1-pro` with `grok-4.6`. An unsupported effort stopped at
+admission. With the default effort, both handlers passed the same
+one-scout, four-review, one-repair and one-synthesis checks including
+wire bodies and ledger reconciliation. The earlier attempts to use
+the packaged draft helper with OpenAI or DeepSeek did not get past
+fixture setup and do not count as qualifications. All these checks
+used simulated storage and transport. Activation remains off.

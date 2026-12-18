@@ -580,9 +580,19 @@ reviewer and instruction. It cannot add a team. The host only treats a
 complete, direct project-wide imperative as a start without further scope
 review. Embedded examples and translation requests remain previews. If the
 scope or recipient is uncertain, review the proposed plan before any work.
+A scout restricted to part of the project also requires review before
+the host can accept its findings as the basis for project coverage.
 
 Use a new operation ID for a new decision. Supply the live `run` and current
-revision as `base` on subsequent calls. Use `observe` with `after` set to
+revision as `base` on subsequent calls that address a run. In an open
+project review, `lookup` takes only the action, operation ID and a `page`
+from 1 to 4. Each page returns up to four task IDs with role, attempt,
+state, revision, coverage, question ID if present and continuation
+availability in the current project. It returns the run, sequence and
+revision without exposing paths or acknowledging a report. It cannot
+select a reviewer from another run or restore an expired permission.
+
+Use `observe` with `after` set to
 the last sequence and optional `waitMs` up to 300000. A bounded wait needs
 no provider polling. When `information.moreReports` is true, observe again
 before joining. The host pages questions, attempt usage and reports
@@ -604,7 +614,10 @@ its source set. A continuation names the exact earlier attempt and
 can only narrow its reads. `pause` holds new
 tasks, `resume` rechecks eligibility and `stop` targets a task or the run.
 `join` names omissions for explicit partial review or supplies an empty
-list. A successful decision can still report a failed or incomplete run.
+list. Report `optionalOmissions` separately from the required gaps.
+An omitted optional check alone does not require partial approval.
+Synthesis receives both sets of omissions. A successful decision can
+still report a failed or incomplete run.
 See [decision outcomes](tool-registry.md) and [Activity](../cli/chat-session.md#adaptive-project-reviews).
 
 One clock covers all revisions. The default is 15 minutes with a maximum

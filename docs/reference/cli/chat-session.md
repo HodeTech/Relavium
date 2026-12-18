@@ -1762,8 +1762,9 @@ In the same open chat, select an eligible reviewer in Activity and send
 `Follow up: ` with the next instruction. Use `New reviewer: ` after
 selecting that option for a fresh assessment without earlier answers.
 Review who will receive the assignment. A changed project or connection
-can make continuation unavailable. **Run from the brief again** returns
-editable text for a new request. If **Save a fixed workflow** is available,
+can make continuation unavailable. **Run from the brief again** shows
+the earlier brief. Copy it into the composer and edit it before sending
+a fresh request. If **Save a fixed workflow** is available,
 select it and type `Save fixed workflow` to inspect the destination and
 exact file. A fixed run uses the reviewed tasks without discovering a
 new team. Saving does not start a run.
