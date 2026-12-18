@@ -138,6 +138,7 @@ function heldRoute(
   buffered = false,
   amount?: number,
   sharedContextLimit?: number,
+  accountCurrent?: () => boolean,
 ) {
   const beforeDispatch = vi.fn();
   const finish = vi.fn(() =>
@@ -165,11 +166,33 @@ function heldRoute(
       open: () => ({ beforeDispatch, finish }),
     }),
     () => undefined,
+    undefined,
+    accountCurrent,
   );
   return { provider, beforeDispatch, finish };
 }
 
 describe('portable Chat Completions wire', () => {
+  it('checks only the session that used a reviewed account', () => {
+    const current = vi.fn(() => true);
+    const { provider } = heldRoute(
+      () => Promise.reject(new Error('Unexpected request')),
+      false,
+      undefined,
+      undefined,
+      current,
+    );
+    const lifetime = {};
+    expect(provider.recipientCurrent?.(lifetime)).toBe(true);
+    expect(current).not.toHaveBeenCalled();
+    expect(provider.credentialCurrent?.('fixture', lifetime)).toBe(true);
+    expect(provider.recipientCurrent?.(lifetime)).toBe(true);
+    current.mockReturnValue(false);
+    expect(provider.recipientCurrent?.(lifetime)).toBe(false);
+    expect(provider.recipientCurrent?.({})).toBe(true);
+    expect(current).toHaveBeenCalledTimes(2);
+  });
+
   it('uses the preferred bound only for omitted output, independently of the hard ceiling', async () => {
     const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(structuredReply)));
     const chat = adapter(send, false, false, false, { defaultChatOutput: 16, outputLimit: 32 });

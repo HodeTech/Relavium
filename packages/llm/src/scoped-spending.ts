@@ -269,6 +269,7 @@ export function protectScopedProvider(
   prepare: Preparation,
   assertDispatch: () => void,
   attemptBinding?: string,
+  accountCurrent?: () => boolean,
 ): LlmProvider {
   function begin(options: LlmInvocationOptions | undefined, request?: LlmRequest) {
     const scoped = options === undefined ? undefined : scopedCalls.get(options);
@@ -327,9 +328,25 @@ export function protectScopedProvider(
     };
     return scope;
   }
+  // Only the chain supplies the opaque lifetime at its final dispatch
+  // check. Multiple sessions can share a route. An unused fallback does
+  // not establish an account or restrict the other session's report.
+  const observed = new WeakSet<object>();
+  const compare = provider.recipientCurrent;
   const adapter = trackNativeInvocation(
     {
       ...provider,
+      ...(accountCurrent
+        ? {
+            credentialCurrent: (key: string, lifetime?: object) => {
+              if (provider.credentialCurrent?.(key, lifetime) === false) return false;
+              if (lifetime) observed.add(lifetime);
+              return true;
+            },
+            recipientCurrent: (lifetime: object) =>
+              compare?.(lifetime) !== false && (!observed.has(lifetime) || accountCurrent()),
+          }
+        : {}),
       ...(attemptBinding === undefined ? {} : { attemptBinding }),
       async generate(request, key, options) {
         const scoped = begin(options, request);
