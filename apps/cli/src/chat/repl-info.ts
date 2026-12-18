@@ -17,7 +17,7 @@ import {
   usageHeadline,
   usageQualification,
 } from '../render/usage-summary.js';
-import { blankMarkerGlyphs, glyph } from '../render/tui/glyphs.js';
+import { blankMarkerGlyphs, glyph, plainFormInForce } from '../render/tui/glyphs.js';
 
 export const SHORT_PROMPT_CACHE_LIFETIME_NOTICE =
   'Cache lifetime: 5m (the 1h setting is not priced yet)';
@@ -571,19 +571,22 @@ export function modelSwitchNotice(
 ): string {
   const from = blankMarkerGlyphs(sanitizeInline(oldModel));
   const to = blankMarkerGlyphs(sanitizeInline(newModel));
+  const plain = plainFormInForce();
+  const separator = plain ? ' | ' : ' · ';
   const change = reapplyConnection
     ? `Model connection updated for ${to}`
-    : `model changed ${from} → ${to}`;
+    : `model changed ${from} ${plain ? '->' : '→'} ${to}`;
   const effort =
     effective?.reasoningEffort === undefined
       ? effective?.effortTiers?.length === 0
         ? 'effort unavailable'
         : 'no explicit effort'
       : `${effortRowLabel(newModel, effective.reasoningEffort, effective.effortTiers).label} effort`;
-  const settings = effective === undefined ? '' : ` · ${effective.mode} mode · ${effort}`;
+  const settings =
+    effective === undefined ? '' : `${separator}${effective.mode} mode${separator}${effort}`;
   return (
     `${glyph('modelSwitch')} ${change}${settings}. Session approvals cleared. ` +
-    `The model can receive the retained transcript, including text you sent — @-attached file contents included. ` +
+    `The model can receive the retained transcript, including text you sent ${plain ? '-' : '—'} @-attached file contents included. ` +
     `It can also receive bounded content-free records of earlier tool calls (tool name and outcome), and for the question tool what you were asked and how you answered. ` +
     `Prior tool arguments and results (including files a tool read) are not carried.`
   );

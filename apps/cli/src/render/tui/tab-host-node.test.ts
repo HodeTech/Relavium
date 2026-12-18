@@ -491,6 +491,94 @@ describe('the node order follows the frozen snapshot', () => {
     ).toBe(true);
   });
 
+  it.each(['priced', 'unknown', 'mixed', 'unverified'] as const)(
+    'fits complete usage facts in the History list and details (%s)',
+    async (pricing) => {
+      const priced = pricing !== 'unknown';
+      const amount = priced ? 12_500_000 : 0;
+      const tokensUsed = pricing === 'mixed' ? { input: 161, output: 4 } : { input: 3, output: 2 };
+      const tokens = tokensUsed.input + tokensUsed.output;
+      const call = {
+        type: 'cost:attempt_settled',
+        nodeId: 'build',
+        model: 'builder',
+        attemptNumber: 1,
+        inputTokens: 3,
+        outputTokens: 2,
+        priced,
+        costMicrocents: amount,
+        cumulativeCostMicrocents: amount,
+      } as const;
+      const runId = await seedSnapshotRun(client.db, {
+        slug: 'ship-it',
+        runId: '11111111-0000-4000-8000-000000000006',
+        definitionJson: FIXTURE_SNAPSHOT,
+        events: [
+          ...(pricing === 'unverified'
+            ? []
+            : [{ type: 'cost:coverage_started', basis: 'complete' } as const]),
+          { type: 'node:started', nodeId: 'build', nodeType: 'agent' },
+          call,
+          ...(pricing === 'mixed'
+            ? [{ ...call, inputTokens: 158, priced: false, costMicrocents: 0 }]
+            : []),
+          {
+            type: 'node:completed',
+            nodeId: 'build',
+            tokensUsed,
+            output: 'ok',
+            durationMs: 3,
+          },
+          {
+            type: 'run:completed',
+            outputs: {},
+            totalTokensUsed: tokensUsed,
+            totalCostMicrocents: amount,
+            durationMs: 3,
+          },
+        ],
+      });
+      client.sqlite.prepare('UPDATE runs SET project_root = ? WHERE id = ?').run(ROOT, runId);
+      const r = rig();
+      const label =
+        pricing === 'priced'
+          ? '5 tokens'
+          : pricing === 'unverified'
+            ? 'usage unverified'
+            : 'price unknown';
+      for (const plain of [true, false]) {
+        const list = withGlyphForm(plain, r.lines);
+        const selected = list.find((line) => line.kind === 'selected')?.text;
+        expect(selected, list.map((line) => line.text).join('\n')).toContain(label);
+        expect(selected).not.toContain('$');
+        const summary = list.find(
+          (line) =>
+            line.text.includes(pricing === 'unverified' ? '5 known tokens' : tokens + ' tokens') &&
+            line.kind !== 'selected',
+        )?.text;
+        expect(summary).toBeDefined();
+        if (pricing === 'unverified') expect(summary).toContain('usage unverified');
+        if (pricing === 'mixed' || pricing === 'unknown') {
+          expect(summary).toContain('price unknown');
+          expect(summary).not.toContain('$');
+        }
+        if (pricing === 'priced') expect(summary).toContain('Est. $0.1250');
+        if (plain) expect(summary ?? '').not.toContain('·');
+      }
+      const history = r.context().history;
+      if (!history) throw new Error('missing history');
+      const step = r.press('', ENTER);
+      if (step.kind !== 'open-detail') throw new Error('expected run detail');
+      r.state = withHistoryLoad(step.state, runId, await history.loadDetail(runId));
+      const detail = withGlyphForm(true, r.text);
+      if (pricing === 'mixed' || pricing === 'unknown')
+        expect(detail).toContain('price unknown for 1 call');
+      if (priced) expect(detail).toContain('Est. $0.1250');
+      if (pricing === 'unverified') expect(detail).toContain('usage unverified');
+      expect(detail).not.toMatch(/[↑↓·]/u);
+    },
+  );
+
   it.each([
     { name: 'Q16', scale: 1 },
     { name: 'large counts', scale: 10_000_000_000_000 },
@@ -542,10 +630,11 @@ describe('the node order follows the frozen snapshot', () => {
         lines: readonly string[],
         copies: number,
         amount = 'Est. $0.00000001 recorded',
+        ascii = false,
       ) => {
         for (const fact of [
           `${count(165)} tokens`,
-          `↑${count(100)} ↓${count(40)}`,
+          ascii ? `in ${count(100)} out ${count(40)}` : `↑${count(100)} ↓${count(40)}`,
           `${count(20)} cache read`,
           `${count(5)} cache write`,
           amount,
@@ -587,7 +676,7 @@ describe('the node order follows the frozen snapshot', () => {
         expect(lines).toHaveLength(node.lines.length + 1);
         const end = lines.findIndex((line) => line.includes('Tool activity'));
         expect(end).toBeGreaterThan(0);
-        check(lines.slice(0, end), 2);
+        check(lines.slice(0, end), 2, undefined, ascii);
         expect(
           lines.some((line) => line.includes('attempt 1') && line.includes('shown below')),
         ).toBe(true);

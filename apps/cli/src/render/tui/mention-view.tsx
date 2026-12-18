@@ -6,8 +6,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { sanitizeInline } from '../sanitize.js';
 import { Emph } from './emphasis-view.js';
 import { DecisionLegend } from './decision-legend.js';
-import { exitRow } from './legend-row.js';
-import { exitKey } from './legend.js';
+import { pickerLegend } from './legend-row.js';
 import { visibleMentions, type MentionState } from './mention.js';
 import { withGlyphForm } from './glyphs.js';
 import { colorProps, dimProps } from './projection.js';
@@ -24,17 +23,6 @@ import {
 /** The most candidate rows shown at once — a directory with hundreds of entries scrolls a window around the
  *  selection rather than flooding the terminal (the palette renders all; a directory listing can be far larger). */
 export const MENTION_WINDOW = 8;
-
-/** The hint under the candidates (ADR-0145 §3): `Esc` closes the completion and the `@` comes back into the draft; nothing else changes. */
-const mentionLegend = (plain: boolean) =>
-  exitRow(
-    [
-      { keys: '↑/↓', verb: 'select' },
-      { keys: 'Enter', verb: 'open/insert' },
-    ],
-    exitKey.close(),
-    plain,
-  );
 
 /**
  * The `@`-mention completion overlay (2.5.D step 4, [ADR-0061](../../../../../docs/decisions/0061-cli-input-layer-file-injection-and-shell-escape.md))
@@ -151,7 +139,17 @@ export function MentionView(props: Readonly<MentionViewProps>): ReactElement {
         <Emph kinds="bold">{filter}</Emph>
       </Text>
       {renderBody()}
-      {framed && <DecisionLegend color={color} row={mentionLegend(plain)} />}
+      {framed && (
+        <DecisionLegend
+          color={color}
+          row={pickerLegend(
+            { keys: '↑/↓', verb: 'select' },
+            { keys: 'Enter', verb: 'open/insert' },
+            props.columns,
+            plain,
+          )}
+        />
+      )}
     </Box>
   );
 }

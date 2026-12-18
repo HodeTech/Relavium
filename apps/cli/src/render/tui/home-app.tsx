@@ -426,7 +426,7 @@ function ChatRegion(
             state={props.search}
             entries={props.historyEntries}
             color={color}
-            columns={chromeGridFor(props.cols).text}
+            columns={chromeGridFor(props.cols).content}
           />
         </ChromeColumn>
       )}
@@ -435,7 +435,7 @@ function ChatRegion(
           <MentionView
             state={props.mention}
             color={color}
-            columns={chromeGridFor(props.cols).text}
+            columns={chromeGridFor(props.cols).content}
           />
         </ChromeColumn>
       )}

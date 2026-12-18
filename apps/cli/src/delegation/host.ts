@@ -234,8 +234,7 @@ interface Worker {
   costMicrocents: number;
   unpriced: boolean;
   usageComplete: boolean;
-  tokens: { input: number; output: number };
-  /** A terminal cancellation can skip the turn event after one or more paid rounds. */
+  readonly turnTokens: { input: number; output: number };
   readonly receipts: { input: number; output: number };
   readonly pending: string[];
   assistantText: string;
@@ -382,6 +381,24 @@ function isTerminated(worker: Worker): boolean {
 
 function isCompleted(worker: Worker): boolean {
   return worker.status === 'completed';
+}
+
+/** ADR-0233. Each worker receives its own attempt receipts, including paid failed
+ * summaries and late settlements. Turns and successful compactions overlap those
+ * receipts and provide a lower bound. Show the known counts but hold capped work
+ * until the receipts cover them in both directions. */
+function workerUsage(worker: Worker) {
+  const { turnTokens, receipts } = worker;
+  const input = Math.max(turnTokens.input, receipts.input);
+  const output = Math.max(turnTokens.output, receipts.output);
+  const complete =
+    worker.usageComplete &&
+    receipts.input >= turnTokens.input &&
+    receipts.output >= turnTokens.output &&
+    [turnTokens.input, turnTokens.output, receipts.input, receipts.output, input + output].every(
+      (n) => Number.isSafeInteger(n) && n >= 0,
+    );
+  return { tokens: { input, output }, complete };
 }
 
 function refusal(reason: string): { readonly status: 'refused'; readonly reason: string } {
@@ -825,7 +842,7 @@ export class DelegationHost {
       costMicrocents: 0,
       unpriced: false,
       usageComplete: true,
-      tokens: { input: 0, output: 0 },
+      turnTokens: { input: 0, output: 0 },
       receipts: { input: 0, output: 0 },
       pending: [],
       assistantText: '',
@@ -969,7 +986,7 @@ export class DelegationHost {
     if (isCompleted(worker) && worker.pending.length > 0) {
       // The previous answer is complete. A hold before dispatch is not a
       // failed follow-up. Never let a late receipt replay queued messages.
-      const hold = !worker.usageComplete ? this.#tokenRefusal(worker) : undefined;
+      const hold = this.#tokenRefusal(worker);
       if (hold !== undefined) {
         worker.pending.length = 0;
         this.#options.onProgress(
@@ -990,16 +1007,12 @@ export class DelegationHost {
   /** The one turn-admission token check, shared by the first turn and every descendant-delivery turn. */
   #tokenRefusal(worker: Worker): string | undefined {
     const tokenCap = this.#options.childMaxTotalTokens ?? 0;
-    const usedTokens = worker.tokens.input + worker.tokens.output;
     if (tokenCap === 0) return undefined;
-    if (
-      !worker.usageComplete ||
-      ![tokenCap, worker.tokens.input, worker.tokens.output, usedTokens].every(
-        (n) => Number.isSafeInteger(n) && n >= 0,
-      )
-    ) {
+    const { tokens, complete } = workerUsage(worker);
+    if (!complete || !Number.isSafeInteger(tokenCap) || tokenCap < 0) {
       return 'Cannot verify the token budget. Worker usage is missing, incomplete or still pending.';
     }
+    const usedTokens = tokens.input + tokens.output;
     if (usedTokens < tokenCap) return undefined;
     return `The worker used ${usedTokens.toLocaleString('en-US')} of ${tokenCap.toLocaleString('en-US')} tokens. No follow-up sent.`;
   }
@@ -1340,10 +1353,8 @@ export class DelegationHost {
         return;
       case 'session:compacted':
       case 'session:turn_completed': {
-        worker.tokens = {
-          input: worker.tokens.input + event.tokensUsed.input,
-          output: worker.tokens.output + event.tokensUsed.output,
-        };
+        worker.turnTokens.input += event.tokensUsed.input;
+        worker.turnTokens.output += event.tokensUsed.output;
         if (event.type === 'session:compacted') return;
         worker.assistantEntry = undefined;
         // A timeout or operator stop already settled the worker; a completion the cancellation raced with must not
@@ -1552,7 +1563,7 @@ export class DelegationHost {
     }
   }
 
-  #snapshot(worker: Worker): DelegationSnapshot {
+  #snapshot(worker: Worker, usage = workerUsage(worker)): DelegationSnapshot {
     const now = this.#options.now();
     const endedAt = worker.endedAt;
     const elapsedMs = Math.max(0, (endedAt ?? now) - worker.startedAt);
@@ -1568,15 +1579,8 @@ export class DelegationHost {
       ...(endedAt === undefined ? {} : { endedAt }),
       elapsedMs,
       costMicrocents: worker.costMicrocents,
-      costComplete: worker.usageComplete && !worker.unpriced,
-      // Turn and receipt totals overlap. Keep the recorded floor on a terminal
-      // exit without changing the turn counter used to admit follow-ups.
-      tokens: isTerminated(worker)
-        ? {
-            input: Math.max(worker.tokens.input, worker.receipts.input),
-            output: Math.max(worker.tokens.output, worker.receipts.output),
-          }
-        : { ...worker.tokens },
+      costComplete: usage.complete && !worker.unpriced,
+      tokens: usage.tokens,
       pendingMessages: worker.pending.length,
       resultAvailable: worker.settledOnce && worker.result !== undefined,
       ...(worker.agent.tools === undefined || worker.agent.tools.length === 0
@@ -1591,10 +1595,11 @@ export class DelegationHost {
 
   /** Operator-only coverage. Keep the strict tool and journal shapes unchanged. */
   #activitySnapshot(worker: Worker) {
-    const snapshot = this.#snapshot(worker);
+    const usage = workerUsage(worker);
+    const snapshot = this.#snapshot(worker, usage);
     return {
       ...snapshot,
-      usageComplete: worker.usageComplete && worker.settledOnce,
+      usageComplete: usage.complete && worker.settledOnce,
       costComplete: snapshot.costComplete === true && worker.settledOnce,
     };
   }

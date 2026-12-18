@@ -3684,7 +3684,7 @@ describe('chatCommand', () => {
     expect(intros[0]).toBeUndefined(); // the original session has no intro
     // The marker names BOTH ends of the switch (2.6.C) — it now lands beneath a conversation the user can still see,
     // so "what changed" is the useful thing to say, not "here is your new model" to an empty screen.
-    expect(intros[1]).toContain(`${DEFAULT_CHAT_MODEL} → claude-opus-4-8`);
+    expect(intros[1]).toContain(`${DEFAULT_CHAT_MODEL} -> claude-opus-4-8`);
     // ADR-0059 BINDS this disclosure clause: tool arguments and results do not cross a reseat. ADR-0128 (Accepted
     // 2026-11-15) refines it — content-free records of tool names and outcomes DO cross — and the notice must say
     // both, so each half is asserted, not just present.

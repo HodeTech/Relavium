@@ -803,7 +803,11 @@ export function chromeGridFor(columns: number): ChatGrid {
 export function ChromeColumn(
   props: Readonly<{ columns: number; children?: ReactNode }>,
 ): ReactElement {
-  return <ContentColumn grid={chromeGridFor(props.columns)}>{props.children}</ContentColumn>;
+  return (
+    <ContentColumn grid={chromeGridFor(props.columns)} budget="content">
+      {props.children}
+    </ContentColumn>
+  );
 }
 
 /**
@@ -4407,7 +4411,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
                 state={search}
                 entries={historyRef.current.entries}
                 color={color}
-                columns={chromeGridFor(windowSize.columns).text}
+                columns={chromeGridFor(windowSize.columns).content}
               />
             </ChromeColumn>
           )}
@@ -4416,7 +4420,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
               <MentionView
                 state={mention}
                 color={color}
-                columns={chromeGridFor(windowSize.columns).text}
+                columns={chromeGridFor(windowSize.columns).content}
               />
             </ChromeColumn>
           )}

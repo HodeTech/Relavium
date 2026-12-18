@@ -8,21 +8,9 @@ import { screenText } from './screen-text.js';
 import { Emph } from './emphasis-view.js';
 import { reverseSearchMatchText, type ReverseSearchState } from './input-history.js';
 import { DecisionLegend } from './decision-legend.js';
-import { exitRow } from './legend-row.js';
-import { exitKey } from './legend.js';
+import { pickerLegend } from './legend-row.js';
 import { colorProps } from './projection.js';
 import { clipPieces } from './sheet-frame.js';
-
-/** The hint under the search line: `Esc` leaves the search, and the draft it replaced is as it was (ADR-0145 §2, close). */
-const searchLegend = (plain: boolean) =>
-  exitRow(
-    [
-      { keys: 'Ctrl+R', verb: 'older' },
-      { keys: 'Enter', verb: 'accept' },
-    ],
-    exitKey.close(),
-    plain,
-  );
 
 /**
  * A stored line (the query and the recalled history line) as the screen draws it: the inline sanitiser, then the screen's filter (unit 9, review round
@@ -54,7 +42,7 @@ export function ReverseSearchView(
   const pieces = [
     failed ? '(failed reverse-i-search) ' : '(reverse-i-search) ',
     screenName(state.query),
-    match === undefined ? '' : ` → ${screenName(match)}`,
+    match === undefined ? '' : ` ${plain ? '->' : '→'} ${screenName(match)}`,
   ];
   const [lead = '', query = '', found = ''] =
     props.columns === undefined ? pieces : clipPieces(pieces, Math.max(1, props.columns));
@@ -68,7 +56,15 @@ export function ReverseSearchView(
         <Emph kinds="bold">{query}</Emph>
         {found !== '' && <Text>{found}</Text>}
       </Text>
-      <DecisionLegend color={color} row={searchLegend(plain)} />
+      <DecisionLegend
+        color={color}
+        row={pickerLegend(
+          { keys: 'Ctrl+R', verb: 'older' },
+          { keys: 'Enter', verb: 'accept' },
+          props.columns,
+          plain,
+        )}
+      />
     </Box>
   );
 }

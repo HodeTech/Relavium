@@ -1385,6 +1385,66 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     expect(sessions.listSessions({ limit: 10 })[0]?.status).toBe('ended');
   });
 
+  it('restores the Home draft when the token limit falls after the editor check', async () => {
+    const configPath = join(testHomeDir, 'config.toml');
+    const { providers, requests } = capturingResolver([
+      textTurn('first answer'),
+      textTurn('second answer'),
+    ]);
+    let captured: RootAppProps | undefined;
+    const { deps } = makeDeps((props) => (captured = props), {
+      providers,
+      global: { ...global, configPath },
+    });
+    const running = driveHome(deps);
+    const props = captured;
+    if (!props) throw Error('Home did not mount.');
+    const snapshot = () => props.controller.getSnapshot();
+    type(props, 'first');
+    props.controller.handleKey('', ENTER);
+    await vi.waitFor(
+      () => expect(snapshot().session?.store.getSnapshot().state.turnCount).toBe(1),
+      { timeout: WAIT_MS },
+    );
+    await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false), { timeout: WAIT_MS });
+    type(props, 'second draft');
+    const before = snapshot().input;
+    props.controller.handleKey('', ENTER);
+    // The controller already checked and handed off the draft. The serialized
+    // turn yields before its authoritative read, even when it is first in line.
+    expect(snapshot().input.text).toBe('');
+    writeFileSync(configPath, '[preferences]\nchat_max_total_tokens = 15\n');
+    await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false), { timeout: WAIT_MS });
+    expect(requests).toHaveLength(1);
+    expect(snapshot().input).toEqual(before);
+    expect(await openedReport(props, 'cost')).toContain('15 of 15');
+    writeFileSync(configPath, '[preferences]\nchat_max_total_tokens = 30\n');
+    const popups = props.popups;
+    if (!popups) throw Error('Missing popup host');
+    popups.bindVisibility(() => true);
+    popups.shown(popups.getSnapshot());
+    await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
+    popups.input('c', {});
+    expect(await openedReport(props, 'cost')).toContain('Go back to your draft');
+    closeReport(props);
+    expect(snapshot().input).toEqual(before);
+    expect(requests).toHaveLength(1);
+    // The closing key cannot submit the draft. Only a fresh Enter may do that.
+    props.controller.handleKey('', { ...ENTER, eventType: 'press' });
+    await vi.waitFor(
+      () => expect(snapshot().session?.store.getSnapshot().state.turnCount).toBe(2),
+      { timeout: WAIT_MS },
+    );
+    expect(requests).toHaveLength(2);
+    await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false), { timeout: WAIT_MS });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    await vi.waitFor(() => expect(snapshot().mode).toBe('home'), { timeout: WAIT_MS });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    expect(await running).toBe(EXIT_CODES.success);
+  });
+
   it('counts an inline model request in the live Home meter and after reseating', async () => {
     const yaml = JSON.stringify({
       schema_version: '1.0',
@@ -4053,7 +4113,7 @@ workflow:
     // The MARKER, through the real Home builder — the only place the Home's argument order is pinned. `toContain` on
     // the new model alone would pass a REVERSED marker just as happily.
     const marker = carried.at(-1)?.text ?? '';
-    expect(marker).toContain(`${DEFAULT_CHAT_MODEL} → claude-opus-5-5`);
+    expect(marker).toContain(`${DEFAULT_CHAT_MODEL} -> claude-opus-5-5`);
     expect(marker).toContain('@-attached file contents included'); // ADR-0059's bound disclosure clause
     // The effort sub-step's tier bound onto the reseated agent (ADR-0066) — surfaced in the footer via the store.
     expect(reseated?.store.getSnapshot().reasoningEffort).toBe('medium');

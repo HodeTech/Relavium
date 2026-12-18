@@ -15,11 +15,14 @@
  */
 
 import {
+  exitKey,
+  fitLegend,
   legend,
   legendSpans,
   legendSeparator,
   type LegendExit,
   type LegendItem,
+  type LegendKey,
   type LegendRender,
 } from './legend.js';
 import { clipLine, type SheetRole } from './sheet-frame.js';
@@ -32,6 +35,29 @@ export function exitRow(
   plain = false,
 ): LegendRender {
   return { text: legend(items, exit, plain), spans: legendSpans(items, exit, plain) };
+}
+
+/** Reserve the close action before offering a picker's other shortcuts. */
+export function pickerLegend(
+  navigate: LegendKey,
+  accept: LegendKey,
+  columns: number | undefined,
+  plain: boolean,
+): LegendRender {
+  const exit = exitKey.close();
+  const room = columns ?? Number.POSITIVE_INFINITY;
+  const items = fitLegend(
+    [],
+    [
+      { item: navigate, priority: 1 },
+      { item: accept, priority: 2 },
+    ],
+    exit,
+    room,
+    displayWidth,
+    plain,
+  );
+  return exitRow(items, exit, plain);
 }
 
 /** A persistent notification may yield space to the action, never the other way round. */

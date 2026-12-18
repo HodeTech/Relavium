@@ -253,6 +253,16 @@ function toolLines(model: NodeDetailModel): readonly NodeLine[] {
   ];
 }
 
+/** Only host-formatted usage, never model names, identifiers or authored text. */
+export function usageText(text: string, plain = plainFormInForce()): string {
+  return plain
+    ? text.replaceAll('↑', 'in ').replaceAll('↓', 'out ').replaceAll(' · ', ' | ')
+    : text;
+}
+
+/** Keep the same physical rows for navigation and both glyph forms. */
+const usageWidth = (text: string) => displayWidth(usageText(text, true));
+
 /**
  * Both detail pages count rows before a terminal width is known. Keep the compact line when
  * it fits the floor, then break only between complete facts from the token and price formatters.
@@ -267,7 +277,7 @@ export function usageDetailLines(
   const groups = [`Tokens ${tokens}`, `cost ${cost}`];
   if (duration !== undefined) groups.push(`took ${duration}`);
   const compact = groups.join(`  ${mark}  `);
-  if (displayWidth(compact) <= NODE_WRAP_COLUMNS) return [{ kind: 'text', left: compact }];
+  if (usageWidth(compact) <= NODE_WRAP_COLUMNS) return [{ kind: 'text', left: usageText(compact) }];
 
   return groups.flatMap(wrapUsageGroup);
 }
@@ -279,13 +289,13 @@ export function wrapUsageGroup(group: string): readonly NodeLine[] {
   let left = '';
   for (const part of group.split(' · ')) {
     const next = left === '' ? part : `${left} ${mark} ${part}`;
-    if (displayWidth(next) <= NODE_WRAP_COLUMNS) left = next;
+    if (usageWidth(next) <= NODE_WRAP_COLUMNS) left = next;
     else {
-      lines.push({ kind: 'text', left });
+      lines.push({ kind: 'text', left: usageText(left) });
       left = INDENT + part;
     }
   }
-  lines.push({ kind: 'text', left });
+  lines.push({ kind: 'text', left: usageText(left) });
   return lines;
 }
 
@@ -303,10 +313,10 @@ function attemptLines(model: NodeDetailModel): readonly NodeLine[] {
       const left = INDENT + statusCell(NODE_ROW_ROLE[attempt.status]) + label;
       // Always reserve the wider plain status cell so changing the glyph form keeps the cursor's row.
       if (
-        displayWidth(INDENT + label) + statusCellWidth(true) + 2 + displayWidth(right) <=
+        displayWidth(INDENT + label) + statusCellWidth(true) + 2 + usageWidth(right) <=
         NODE_WRAP_COLUMNS
       )
-        return [{ kind: 'row', left, right }];
+        return [{ kind: 'row', left, right: usageText(right) }];
       return [
         { kind: 'row', left, right: shown },
         ...usageDetailLines(attempt.tokens.text, attempt.cost.text, duration),

@@ -487,10 +487,10 @@ describe('notices: a command’s output or a name carries no mark; the host’s 
 
   it('the plain form of the switch (`<->`) is the same lead: the role, and the words after it', () => {
     const text = withGlyphForm(true, () => modelSwitchNotice('a', 'b'));
-    expect(text.startsWith(`${GLYPHS.modelSwitch.ascii} model changed a → b`)).toBe(true);
+    expect(text.startsWith(`${GLYPHS.modelSwitch.ascii} model changed a -> b`)).toBe(true);
     const rows = wrapTranscript([switchNotice(text)], 200, false);
     expect(rows[0]?.margin).toBe('modelSwitch');
-    expect(rows[0]?.text.startsWith('model changed a → b')).toBe(true);
+    expect(rows[0]?.text.startsWith('model changed a -> b')).toBe(true);
   });
 
   // Replaces the retired `logicalLineStarts` and `guardEntryRows` context tests: the policy is one function of the host's data.

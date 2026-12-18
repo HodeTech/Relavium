@@ -458,11 +458,12 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
-  it.each(['at limit', 'pending'])(
+  it.each(['at limit', 'pending', 'settled at limit', 'settled below limit'])(
     'keeps the completed worker and its delivery when a new message is refused (%s)',
     async (reason) => {
       const { host, children, outcomes } = rig({
-        childMaxTotalTokens: reason === 'at limit' ? 17 : 18,
+        childMaxTotalTokens:
+          reason === 'at limit' ? 17 : reason === 'settled below limit' ? 19 : 18,
       });
       try {
         const launch = await host.delegateTask({ name: 'reader', task: 'first' });
@@ -471,7 +472,7 @@ describe('the delegation host (2.6.N)', () => {
         const child = children[0];
         const prior = outcomes[0];
         if (!child || !prior) throw new Error('missing result');
-        if (reason === 'pending')
+        if (reason !== 'at limit')
           child.emit({
             ...base('cost:updated', 'child-1'),
             nodeId: 'worker',
@@ -489,12 +490,13 @@ describe('the delegation host (2.6.N)', () => {
         expect(host.list()[0]).toMatchObject({ status: 'completed', resultAvailable: true });
         expect(host.isDeliveryPending(prior)).toBe(true);
         expect(child.sent).toHaveLength(1);
-        if (reason === 'pending') {
+        if (reason !== 'at limit') {
+          const extra = reason === 'pending' ? 0 : 1;
           child.emit({
             ...base('cost:updated', 'child-1'),
             nodeId: 'worker',
             model: PARENT.model,
-            inputTokens: 0,
+            inputTokens: extra,
             outputTokens: 0,
             costMicrocents: 0,
             cumulativeCostMicrocents: 34,
@@ -502,8 +504,21 @@ describe('the delegation host (2.6.N)', () => {
             usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
           });
           expect(child.sent).toHaveLength(1);
-          expect(await follow()).toMatchObject({ status: 'ok' });
-          await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+          expect(host.list()[0]).toMatchObject({
+            tokens: { input: 12 + extra, output: 5 },
+            usageComplete: true,
+            costComplete: false,
+          });
+          const retry = await follow();
+          if (reason === 'settled at limit') {
+            if (retry.status !== 'refused') throw new Error('admitted past the cap');
+            expect(retry.reason).toContain('18 of 18');
+            expect(host.isDeliveryPending(prior)).toBe(true);
+            expect(child.sent).toHaveLength(1);
+          } else {
+            expect(retry.status).toBe('ok');
+            await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+          }
         }
       } finally {
         await host.close();
@@ -584,32 +599,112 @@ describe('the delegation host (2.6.N)', () => {
     },
   );
 
-  it('charges summary tokens once before admitting a queued follow-up', async () => {
-    const { host, children } = rig({ childMaxTotalTokens: 50, hang: true });
-    try {
-      const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
-      if (launch.status !== 'accepted') throw new Error('launch refused');
-      await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
-      children[0]?.emit({
-        ...base('session:compacted', 'child-1'),
-        reason: 'pre-send',
-        tokensUsed: { input: 100, output: 100 },
-        tokensBefore: 500,
-        tokensAfter: 100,
-        keptMessageCount: 1,
-        summary: 'summary',
+  it.each([50, 217, 218])(
+    'keeps the answer when a summary holds queued follow-ups at a cap of %i',
+    async (childMaxTotalTokens) => {
+      // Even below the limit, the turn counters alone cannot verify a missing receipt.
+      const recorded = childMaxTotalTokens !== 218;
+      const { host, children, outcomes, journal, notices } = rig({
+        childMaxTotalTokens,
+        hang: true,
       });
-      expect(
-        await host.control({ action: 'send', id: launch.worker.id, message: 'next' }),
-      ).toMatchObject({ status: 'ok' });
-      children[0]?.release();
-      await host.status([launch.worker.id], 1000);
-      expect(children[0]?.sent).toHaveLength(1);
-      expect(host.list()[0]).toMatchObject({
+      try {
+        const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
+        const child = children[0];
+        if (!child) throw new Error('missing worker');
+        const id = launch.worker.id;
+        if (recorded)
+          child.emit({
+            ...base('cost:updated', 'child-1'),
+            nodeId: 'worker',
+            model: PARENT.model,
+            inputTokens: 100,
+            outputTokens: 100,
+            costMicrocents: 0,
+            cumulativeCostMicrocents: 0,
+            usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+          });
+        child.emit({
+          ...base('session:compacted', 'child-1'),
+          reason: 'pre-send',
+          tokensUsed: { input: 100, output: 100 },
+          tokensBefore: 500,
+          tokensAfter: 100,
+          keptMessageCount: 1,
+          summary: 'summary',
+        });
+        for (const message of ['next', 'later'])
+          expect(await host.control({ action: 'send', id, message })).toMatchObject({
+            status: 'ok',
+          });
+        child.release();
+        await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+        expect(child.sent).toHaveLength(1);
+        const answer = {
+          worker: {
+            status: 'completed',
+            resultAvailable: true,
+            pendingMessages: 0,
+            tokens: { input: 112, output: 105 },
+          },
+          result: 'found 3 issues',
+        };
+        expect(journal).toMatchObject([answer]);
+        expect(outcomes).toMatchObject([answer]);
+        expect(host.list()[0]).toMatchObject({ usageComplete: recorded });
+        const prior = outcomes[0];
+        if (!prior) throw new Error('missing delivery');
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        const reason = recorded ? `217 of ${childMaxTotalTokens}` : 'Cannot verify';
+        expect(notices.join(' ')).toContain(reason);
+        const retry = await host.control({ action: 'send', id, message: 'retry' });
+        if (retry.status !== 'refused') throw new Error('unexpected retry');
+        expect(retry.reason).toContain(reason);
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        expect(child.sent).toHaveLength(1);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('checks the lead’s own receipts before consuming a descendant result', async () => {
+    const { host, built, children, outcomes } = rig({
+      hangFirstOnly: true,
+      maxDepth: 2,
+      childMaxTotalTokens: 18,
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      const nested = built[0]?.options.delegation;
+      const lead = children[0];
+      if (launch.status !== 'accepted' || !nested || !lead) throw new Error('missing lead');
+      const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+      if (child.status !== 'accepted') throw new Error(child.reason);
+      await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
+      lead.emit({
+        ...base('cost:updated', 'child-1'),
+        nodeId: 'worker',
+        model: PARENT.model,
+        inputTokens: 1,
+        outputTokens: 0,
+        costMicrocents: 0,
+        cumulativeCostMicrocents: 0,
+        usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+      });
+      lead.release();
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      expect(lead.sent).toHaveLength(1);
+      expect(outcomes[0]?.worker).toMatchObject({
         status: 'failed',
         resultAvailable: false,
-        tokens: { input: 112, output: 105 },
       });
+      expect(outcomes[0]?.worker.error).toContain('18 of 18');
+      expect(await nested.delegationStatus([child.worker.id], 0)).toMatchObject([
+        { worker: { status: 'completed' }, result: 'found 3 issues' },
+      ]);
     } finally {
       await host.close();
     }

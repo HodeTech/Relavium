@@ -238,7 +238,7 @@ describe.each(HOSTS)(
             m.key(character);
             await m.settle();
           }
-          await m.until(() => m.text().includes('→'));
+          await m.until(() => m.text().includes('->'));
           await m.settle();
           expectNoTerminalWrap(m.frame(), variant.size.cols);
           expect(m.text()).toContain('recalled line');
@@ -249,6 +249,54 @@ describe.each(HOSTS)(
     );
   },
 );
+
+describe.each(['alt', 'inline'] as const)('narrow standalone editor exits in %s', (renderer) => {
+  it.each([40, 48])(
+    'keeps the whole action inside the content rail at %i columns',
+    async (cols) => {
+      const variant: Variant = { renderer, color: false, size: { cols, rows: 24 } };
+      const m = await mountIn('standalone-chat', variant, {
+        standalone: {
+          provider: 'anthropic',
+          mentionReader: {
+            list: () =>
+              Promise.resolve([{ name: 'example.md', path: 'example.md', type: 'file' as const }]),
+            read: () => Promise.resolve({ content: 'x', sizeBytes: 1 }),
+          },
+        },
+      });
+      const expectClose = (mount: ChatMount) => {
+        const line = mount.frame().findLast((row) => row.includes('Esc'));
+        expect(line?.trimEnd(), mount.text()).toMatch(/Esc close$/u);
+        const grid = chatGrid(cols);
+        expect(line?.trimEnd().length).toBeLessThanOrEqual(grid.margin + grid.content);
+      };
+      try {
+        m.key('@');
+        await m.until(() => m.text().includes('example.md'));
+        expect(m.text()).toContain('example.md');
+        expectClose(m);
+      } finally {
+        m.unmount();
+      }
+      const search = await mountIn('standalone-chat', variant);
+      try {
+        search.key('old');
+        await search.settle();
+        search.key('\r');
+        await search.settle();
+        search.key('\u0012');
+        await search.until(() => search.text().includes('reverse-i-search'));
+        search.key('o');
+        await search.settle();
+        expect(search.text()).toContain('-> old');
+        expectClose(search);
+      } finally {
+        search.unmount();
+      }
+    },
+  );
+});
 
 describe('the attachment bar and the header and status values are filtered at the chrome', () => {
   const mounted: InkMount[] = [];

@@ -683,3 +683,16 @@ Three fresh reviewers inspected `4feefe458..3c6eb062e`. They requested changes o
 An initial PTY invocation overlapped the replacement of the bundle and returned a generic CLI error. Repeat with separate complete builds for the comparison. The first integrated test run failed 13 cases. Five asserted the former notification text alone. Four exposed lost double Escape handling and four exposed clipped feedback. Keep the complete feedback when there is a free row, check the exact trailing action and preserve the original input bytes. All 27 selected cases passed on rerun.
 
 The revised workspace passed 28 tasks (24 cached). The CLI passed 35,813 tests with 84 skipped. The 257-round replay took 7.929 seconds. All seven builds passed (six cached). The isolated setup, worker, skill and viewport tests above are included in those totals.
+
+### Step 3 · First cumulative review and separate security sitting
+
+The two reviewers inspected `4feefe458..995d69d55` independently. One high and three medium findings required changes.
+
+- Home lost an unsent draft when the token ceiling changed while the session waited. Its line processor forwarded four arguments and dropped the pause callback. Forward the full typed argument list. With a real Home session, reduce the cap to 15 after a paid call and hand off a draft. Verify the exact text and cursor return without a second send. Raise the cap to 30 and check again. Only a fresh Enter submits.
+- A completed worker turn could discard a late paid receipt. Compare safe cumulative receipt and turn totals in each direction. Preserve the higher counts, gate the next call and keep an earlier queued delivery. A descendant can retain its report even when the unfinished lead fails. Seven new controls failed on the prior code. In a real scripted session with an empty paid compaction, the total had stopped at 45. Both successful and failed summaries now retain 40 input and 20 output tokens at the ceiling, and refuse a fourth message. All 82 focused checks passed.
+- In standalone chat at 40 and 48 columns, the ASCII keys pushed the close action outside the available grid. All four mounted controls failed. Fit the reverse search and model selector legends to actual content width. All 350 focused checks passed.
+- The History list clipped price and coverage warnings inside its 18-column cell. Four saved-run controls failed. Keep the warning or token count visible, use the selected summary for the full receipt and keep the qualification in Details. Check priced, mixed, unknown and unverified records in both glyph forms with SQLite at 80×24. All 375 focused checks passed.
+
+The first combined run passed 35,827 CLI checks with 84 skipped. Two tests still expected Unicode arrows on the plain model switch. Check the ASCII arrows and preserve both model names in order. The focused counts above overlap the workspace run.
+
+The repeat run passed all 28 tasks (24 cached), with 35,829 CLI tests passing and 84 skipped. The 257-round replay took 7.745 seconds. All seven builds passed (six cached). The consumed-input controls on the previous revision passed their fixed and restored cases for both run and gate. The two mutations produced two and three failures respectively.

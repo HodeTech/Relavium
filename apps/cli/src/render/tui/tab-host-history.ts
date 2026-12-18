@@ -61,6 +61,7 @@ import {
   nodeLegendItems,
   openNodeTab,
   usageDetailLines,
+  usageText,
   wrapUsageGroup,
   type NodeLoader,
   type NodeTabState,
@@ -278,7 +279,7 @@ export const HISTORY_LIST_ENTRIES_MAX = HISTORY_BODY_ROOM_MAX - LIST_CHROME_ROWS
 export const HISTORY_COST_REACH = HISTORY_LIST_ENTRIES_MAX;
 /** How far `PgUp` and `PgDn` move. */
 export const HISTORY_PAGE_STEP = 8;
-/** The widest the cost column is drawn inside a row; the whole text is on the line under the list. */
+/** Keep one whole fact in a list row. The selected row has a summary below the list. */
 const COST_COLUMN = 18;
 
 const clamp = (value: number, last: number): number => Math.max(0, Math.min(value, last));
@@ -918,7 +919,10 @@ function statusLine(read: HistoryRead): string {
  */
 function costWords(cost: CostSlot | undefined): string {
   if (cost === undefined) return plainFormInForce() ? '...' : '…';
-  if (cost.kind === 'text') return clipLine(cost.text, COST_COLUMN);
+  if (cost.kind === 'text') {
+    const label = cost.qualifications?.[0] ?? cost.tokenSummary ?? cost.text;
+    return displayWidth(label) <= COST_COLUMN ? label : 'See details';
+  }
   if (cost.kind === 'fault') return 'not read';
   return cost.kind === 'not-final' ? 'not final' : 'unreadable';
 }
@@ -974,7 +978,7 @@ function costSentence(cost: CostSlot | undefined, row: HistoryRow): string {
   }
 }
 
-/** What the selected entry says about itself, under the list: the whole id and project, and the whole cost text. */
+/** Fit complete usage facts first and put the id and project in the space left. */
 function detailLine(
   entry: HistoryEntry | undefined,
   state: HistoryTabState,
@@ -987,7 +991,28 @@ function detailLine(
       text: clipLine(`No run has this id any more; ${keyToken('p')} removes the pin.`, width),
     };
   const { row } = entry;
-  const money = costSentence(costOf(state, row), row);
+  const cost = costOf(state, row);
+  if (cost?.kind === 'text' && cost.tokenSummary !== undefined) {
+    const separator = plainFormInForce() ? ' | ' : ' · ';
+    const full = usageText(cost.text);
+    const warnings = cost.qualifications ?? [];
+    const brief = [usageText(cost.tokenSummary), ...warnings].join(separator);
+    const facts =
+      [full, brief, warnings.join(separator), costWords(cost)].find(
+        (value) => value.length > 0 && displayWidth(value) <= width,
+      ) ?? '';
+    // Never let the clipping of an identifier cut a price or a qualification.
+    const identity = [scrubbedBounded(row.id), row.projectRoot].filter(Boolean).join(separator);
+    const room = width - displayWidth(facts + separator);
+    return {
+      kind: 'text',
+      text:
+        room < 8
+          ? facts
+          : facts + separator + clipLine(identity, room, plainFormInForce() ? '...' : '…'),
+    };
+  }
+  const money = costSentence(cost, row);
   // What the run cost (or why it has no figure) comes first, so a long id or project path is the part a narrow terminal cuts.
   const parts = [money, scrubbedBounded(row.id), row.projectRoot ?? ''].filter(
     (part) => part !== '',
@@ -1111,8 +1136,8 @@ function nodeCells(row: NodeRow): readonly string[] {
     nodeAttempts(row),
     row.durationMs === undefined ? '' : formatDuration(row.durationMs),
     row.skippedReason === undefined ? '' : `${SKIPPED}: ${row.skippedReason}`,
-    row.tokens.text,
-    row.cost.text,
+    usageText(row.tokens.text),
+    usageText(row.cost.text),
   ];
 }
 
@@ -1247,7 +1272,7 @@ function nodeTableLines(read: RunDetailRead): DetailLine[] {
     const left = `    ${unattributedRow.label}`;
     const right = unattributedRow.text;
     if (displayWidth(left) + 2 + displayWidth(right) <= NODE_WRAP_COLUMNS)
-      lines.push({ kind: 'row', left, right });
+      lines.push({ kind: 'row', left, right: usageText(right) });
     else lines.push({ kind: 'row', left }, ...wrapUsageGroup(`    ${right}`));
   }
   return lines;
