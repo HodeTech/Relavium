@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   defineWorkflowDeliverable,
+  DEFAULT_TOOL_RESULT_LIMITS,
   type AdaptiveAttempt,
   type AdaptiveSettlement,
   type RunWorkflowResult,
@@ -140,6 +141,9 @@ export function assessAssignment(
   if (
     !body ||
     Buffer.byteLength(body) > ADAPTIVE_LIMITS.perTaskBytes ||
+    // Leave space for a full job and coverage observation. Count escaped
+    // report bytes inside the model-facing envelope.
+    Buffer.byteLength(JSON.stringify(body)) > DEFAULT_TOOL_RESULT_LIMITS.maxBytes - 20 * 1024 ||
     untrustedSecretMaskRanges(body).length ||
     /(?:choice|adaptive|work)-[a-f0-9]{32}|[\p{Cf}]|\\u00(?:0[0-8bcef]|1[0-9a-f]|7f)/iu.test(body)
   )

@@ -61,6 +61,7 @@ export interface WorkerStopPreview {
  * Inspection never collects or dispatches a result. */
 export type WorkerIntent = 'continue' | 'independent' | 'handoff';
 export interface WorkerAttachmentPreview {
+  readonly workflow?: string;
   readonly intent?: WorkerIntent;
   readonly id: string;
   readonly revision: number;
@@ -74,6 +75,11 @@ export interface WorkerAttachmentPreview {
 }
 
 export interface WorkerAttachmentPort {
+  readonly workflow?: (
+    id: string,
+    revision: number,
+    signal: AbortSignal,
+  ) => Promise<WorkerAttachmentPreview | { readonly reason: string }>;
   readonly preview: (
     id: string,
     revision: number,

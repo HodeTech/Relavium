@@ -4753,6 +4753,9 @@ export function createChatLineHandler(
               choices: workerChoices,
               tools: built.wiredTools,
               slots: delegationHost.workflowSlots,
+              interrupt: () => {
+                if (activeProject === project) built.session.abort();
+              },
               execute: built.runAssignment,
               requiresSynthesis: requestedSynthesis(line),
               current: () =>
@@ -5112,65 +5115,79 @@ export function createChatLineHandler(
       return;
     }
     if (projects && /^(?:save fixed workflow|sabit iş akışını kaydet)$/iu.test(line)) {
-      const chosen = isLiteralAuthoringSource(line, display, source, admit)
-        ? projects.consume(line)
-        : undefined;
-      const allowed = () =>
-        !stop &&
-        !turnInFlight &&
-        !signal.aborted &&
-        !persister.durabilityFailure &&
-        !store.isSealed() &&
-        !built.workOwner?.signal.aborted &&
-        reportWorkspaceCurrent() &&
-        store.getSnapshot().mode !== 'plan' &&
-        built.wiredTools.includes('author_workflow') &&
-        chosen?.kind === 'save' &&
-        chosen.current();
-      if (!allowed() || chosen?.kind !== 'save') {
-        emitOutput(
-          'Select an available fixed revision in Activity outside Plan mode. No file written.',
-        );
-        return;
-      }
-      const prepared = built.workflows?.prepareFixed?.({
-        slug: 'project-review',
-        yaml: chosen.yaml,
+      return withTurnSlot(async () => {
+        let publishing = false;
+        try {
+          const chosen = isLiteralAuthoringSource(line, display, source, admit)
+            ? projects.consume(line)
+            : undefined;
+          const allowed = () =>
+            !stop &&
+            !turnInFlight &&
+            !cancelled &&
+            !workflowLaunchRunning &&
+            !delegatedDeliveryRunning &&
+            !signal.aborted &&
+            !persister.durabilityFailure &&
+            !store.isSealed() &&
+            !built.workOwner?.signal.aborted &&
+            reportWorkspaceCurrent() &&
+            store.getSnapshot().mode !== 'plan' &&
+            built.wiredTools.includes('author_workflow') &&
+            chosen?.kind === 'save' &&
+            chosen.current();
+          if (!allowed() || chosen?.kind !== 'save') {
+            emitOutput(
+              'Select an available fixed revision in Activity outside Plan mode. No file written.',
+            );
+            return;
+          }
+          const prepared = built.workflows?.prepareFixed?.({
+            slug: 'project-review',
+            yaml: chosen.yaml,
+          });
+          if (!prepared || prepared.status === 'refused') {
+            emitOutput(prepared ? flowText(prepared.reason) : 'Workflow saving is unavailable.');
+            return;
+          }
+          const decision = await store.requestInstructionConsent(
+            {
+              ledgerUnreadable: false,
+              questions: [],
+              projectReview: {
+                title: 'Save a fixed workflow',
+                action: 'Create file',
+                lines: [
+                  'Fixed tasks and dependencies. No live planning, corrections or questions. Provide new instructions on launch.',
+                  prepared.review.target ?? 'Project workflow',
+                  ...prepared.review.fields.flatMap((field) => [
+                    field.name,
+                    ...field.value.split('\n').map((line) => JSON.stringify(line)),
+                  ]),
+                ],
+              },
+            },
+            signal,
+          );
+          if (decision !== 'approve' || !allowed()) {
+            emitOutput('Workflow not saved.');
+            return;
+          }
+          publishing = true;
+          const result = await prepared.publish(signal);
+          emitOutput(
+            result.status === 'saved'
+              ? 'Workflow saved · ' + flowText(result.display) + ' · /workflows'
+              : flowText(result.reason),
+          );
+        } catch {
+          emitOutput(
+            publishing
+              ? 'Saving could not be confirmed. Inspect the destination in /workflows before trying again.'
+              : 'Workflow not saved.',
+          );
+        }
       });
-      if (!prepared || prepared.status === 'refused') {
-        emitOutput(prepared ? flowText(prepared.reason) : 'Workflow saving is unavailable.');
-        return;
-      }
-      const decision = await store.requestInstructionConsent(
-        {
-          ledgerUnreadable: false,
-          questions: [],
-          projectReview: {
-            title: 'Save a fixed workflow',
-            action: 'Create file',
-            lines: [
-              'Fixed tasks and dependencies. No live planning, corrections or questions. Provide new instructions on launch.',
-              prepared.review.target ?? 'Project workflow',
-              ...prepared.review.fields.flatMap((field) => [
-                field.name,
-                ...field.value.split('\n').map((line) => JSON.stringify(line)),
-              ]),
-            ],
-          },
-        },
-        signal,
-      );
-      if (decision !== 'approve' || !allowed()) {
-        emitOutput('Workflow not saved.');
-        return;
-      }
-      const result = await prepared.publish(signal);
-      emitOutput(
-        result.status === 'saved'
-          ? 'Workflow saved · ' + flowText(result.display) + ' · /workflows'
-          : flowText(result.reason),
-      );
-      return;
     }
     if (
       !(
@@ -5319,6 +5336,7 @@ export function createChatLineHandler(
     store.showReports &&
     (interactive || deps.surface === 'home-chat')
       ? new ReportSelection({
+          ...(projects ? { projects } : {}),
           operator: delegationHost.operator,
           binding: built.liveEvidence,
           get destination() {
@@ -5360,6 +5378,14 @@ export function createChatLineHandler(
             const prepareInstruction = built.toolChoice?.prepare();
             const perform = () =>
               withTurnSlot(async () => {
+                for (const report of turn.reports)
+                  if (
+                    report.workflow &&
+                    !(await projects?.fresh(report.id, report.revision, signal))
+                  ) {
+                    emitOutput('Project inputs changed. Review the report again in Activity.');
+                    return;
+                  }
                 if (
                   !turn.current() ||
                   !input.text.trim() ||
@@ -5374,8 +5400,11 @@ export function createChatLineHandler(
                   ' · ' +
                   (turn.target
                     ? intentLabels[turn.target.intent]
-                    : String(turn.reports.length) +
-                      (turn.reports.length === 1 ? ' worker report' : ' worker reports'));
+                    : turn.reports.some((report) => !!report.workflow)
+                      ? String(turn.reports.length) +
+                        (turn.reports.length === 1 ? ' report' : ' reports')
+                      : String(turn.reports.length) +
+                        (turn.reports.length === 1 ? ' worker report' : ' worker reports'));
                 await sendUserTurnNow(
                   input.text,
                   display,

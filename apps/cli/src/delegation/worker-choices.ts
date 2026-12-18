@@ -882,6 +882,25 @@ export class WorkerChoices {
     }
     return page;
   }
+  // Discovery and assignment are different scopes. A workflow can only
+  // use a contributing model fact after the very same live grant has
+  // been admitted for that role in this operation.
+  workflowFacts(keys: readonly string[], recipients: ReadonlySet<string>, owner: object) {
+    const check = inspectRoutes();
+    return keys.every((id) => {
+      const grant = this.#grants.get(id) ?? this.#aliases.get(id);
+      return (
+        !!grant &&
+        (grant.purpose === 'workflow' || grant.purpose === 'synthesis') &&
+        grant.scope !== 'discover' &&
+        !grant.revoked &&
+        !grant.closed &&
+        recipients.has(grant.key) &&
+        (grant.scope !== 'task' || grant.owner === owner) &&
+        this.allowsDiscovery(id, 'turn', undefined, check, owner)
+      );
+    });
+  }
   allowsDiscovery(
     key: string,
     purpose: import('../chat/evidence-grants.js').EvidencePurpose,

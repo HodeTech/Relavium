@@ -1,0 +1,308 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { AdaptivePlan } from '@relavium/shared';
+import { AgentRetention } from '../delegation/agent-retention.js';
+import { WorkerChoices } from '../delegation/worker-choices.js';
+import { LiveEvidence } from './live-evidence.js';
+import { AdaptiveProject, type ProjectOptions } from './adaptive-project.js';
+import { ProjectMemory } from './adaptive-memory.js';
+
+const root = { model: 'parent', provider: 'openai' };
+const inherit = { key: 'inherit' };
+const plan: AdaptivePlan = {
+  goal: 'Assess project',
+  required: [{ id: 'quality', deliverable: 'Look for defects' }],
+  scout: {
+    instruction: 'Read this folder',
+    reason: 'Discovery',
+    choice: inherit,
+    tools: ['list_directory'],
+    inputs: [{ id: 'folder', kind: 'directory', path: 'docs' }],
+  },
+  reviewers: [inherit],
+};
+const start = { action: 'start' as const, operation: 'begin', plan };
+function setup(options: Partial<ProjectOptions> = {}, permission: 'chat' | 'discover' = 'chat') {
+  const live = new LiveEvidence(
+    root,
+    () => true,
+    () => {},
+  );
+  const choices = new WorkerChoices({
+    parent: root,
+    current: () => true,
+    parentCurrent: () => true,
+    mode: () => 'ask',
+    capped: () => false,
+    catalog: {
+      load: () => ({
+        entries: ['parent', 'one', 'two'].map((modelId) => ({
+          modelId,
+          provider: 'openai',
+          alias: modelId,
+          displayName: modelId,
+          available: true,
+          priceKnown: false,
+          pricingSource: 'none' as const,
+          deprecated: false,
+          toolsQualified: true,
+        })),
+        refreshedAt: undefined,
+      }),
+      captureConnection: () => () => true,
+      captureWorkerAccount: () => Promise.resolve(() => true),
+    },
+    review: async (card) => {
+      const selected = card.options.map((_, i) => i);
+      if (permission !== 'discover') await card.prepare?.(selected);
+      card.decision(selected, permission);
+      return true;
+    },
+  });
+  const turn = {};
+  choices.beginTurn(turn);
+  const key = async (purpose: 'workflow' | 'synthesis' | 'worker', query: string) => {
+    const answer = await choices.browse(
+      { purpose, query, review: true, tools: purpose !== 'synthesis' },
+      1,
+      turn,
+    );
+    if (!('models' in answer) || !answer.models[0]) throw new Error('No option');
+    const choice = answer.models[0].choice;
+    live.protect([{ source: 'model-discovery', id: choice, revision: 1 }]);
+    return { key: choice };
+  };
+  const admit = vi.fn(() => true);
+  const release = vi.fn();
+  const retention = new AgentRetention();
+  const abort = vi.fn();
+  const execute = vi.fn<ProjectOptions['execute']>(async (_job, signal) => {
+    if (!signal.aborted)
+      await new Promise<void>((done) =>
+        signal.addEventListener('abort', () => done(), { once: true }),
+      );
+    return { status: 'refused', reason: 'Cancelled' };
+  });
+  const project = new AdaptiveProject({
+    live,
+    root,
+    choices,
+    tools: ['list_directory', 'read_file'],
+    execute,
+    slots: { admit, release, retention },
+    current: () => true,
+    intent: 'run',
+    brief: 'Run an adaptive workflow',
+    review: () => Promise.resolve(true),
+    update: () => {},
+    interrupt: abort,
+    ...options,
+  });
+  return { project, live, choices, key, abort, execute, admit, release, retention };
+}
+describe('activity and recipient ownership', () => {
+  it.each(['one', 'two'])('stops the root and pending call on withdrawal of %s', async (name) => {
+    const { project, key, abort, choices, execute, release } = setup();
+    try {
+      const first = await key('workflow', 'one');
+      const final = await key('synthesis', 'two');
+      const reply = await project.run(
+        { ...start, plan: { ...plan, scout: { ...plan.scout, choice: first }, synthesis: final } },
+        undefined,
+      );
+      expect(reply.status, reply.reason).toBe('ok');
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+      const entry = choices.actions.inspect().find((a) => a.title.includes(name));
+      expect(entry?.withdraw()).toBe(true);
+      expect(execute.mock.calls[0]?.[1].aborted).toBe(true);
+      expect(abort).toHaveBeenCalledOnce();
+    } finally {
+      await project.close();
+    }
+    expect(release).toHaveBeenCalledOnce();
+  });
+  it.each(['workflow', 'worker'] as const)(
+    'keeps discovery-only %s details out of assignments',
+    async (purpose) => {
+      const { project, key, execute } = setup({}, 'discover');
+      try {
+        await key(purpose, 'one');
+        expect((await project.run(start, undefined)).status).toBe('refused');
+        expect(execute).not.toHaveBeenCalled();
+      } finally {
+        await project.close();
+      }
+    },
+  );
+  it('does not spend another start mandate after a refusal', async () => {
+    const { project, key, execute } = setup({ review: () => Promise.resolve(false) });
+    try {
+      const choice = await key('workflow', 'one');
+      expect(
+        (
+          await project.run(
+            { ...start, plan: { ...plan, scout: { ...plan.scout, choice } } },
+            undefined,
+          )
+        ).status,
+      ).toBe('refused');
+      expect(project.open()).toBe(false);
+      expect((await project.run({ ...start, operation: 'replace' }, undefined)).status).toBe(
+        'refused',
+      );
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      await project.close();
+    }
+  });
+  it('waits for shared capacity, protects an operator pause and drains once', async () => {
+    const { project, admit, execute, release } = setup();
+    try {
+      admit.mockReturnValue(false);
+      const initial = await project.run(start, undefined);
+      const state = initial.observation;
+      if (!state) throw new Error(initial.reason);
+      const target = { run: state.run, base: state.revision };
+      const seen = vi.fn();
+      const waiting = project
+        .run(
+          { ...target, action: 'observe', after: state.sequence, operation: 'wait', waitMs: 3000 },
+          undefined,
+        )
+        .then(seen);
+      await new Promise((r) => setTimeout(r, 25));
+      expect(seen).not.toHaveBeenCalled();
+      expect(project.pause(true)).toBe(true);
+      await waiting;
+      expect(
+        (await project.run({ ...target, action: 'resume', operation: 'override' }, undefined))
+          .status,
+      ).toBe('refused');
+      expect(project.view.observation.status).toBe('paused');
+      admit.mockReturnValue(true);
+      expect(project.pause(false)).toBe(true);
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+      const guard = execute.mock.calls[0]?.[0].adaptive.attempts;
+      expect(project.pause(true)).toBe(true);
+      expect(guard?.current()).toBe(false);
+      const boundary = vi.fn();
+      const next = guard?.ready?.().then(boundary);
+      await Promise.resolve();
+      expect(boundary).not.toHaveBeenCalled();
+      project.pause(false);
+      await next;
+      expect(boundary).toHaveBeenCalledOnce();
+      expect(guard?.current()).toBe(true);
+    } finally {
+      await project.close();
+    }
+    expect(release).toHaveBeenCalledOnce();
+  });
+  it('does not revive a sibling after manual release and eviction', () => {
+    const { choices, retention, project } = setup();
+    const route = choices.admit(inherit, 'workflow', true, {});
+    if ('reason' in route) throw new Error(route.reason);
+    const memory = new ProjectMemory(retention);
+    expect(memory.consume('Follow up: a regular chat')).toBeUndefined();
+    memory.add('entry', {
+      brief: 'Review',
+      contexts: ['a', 'b'].map((id) => ({
+        assignment: {
+          ...plan.scout,
+          id,
+          role: 'review',
+          optional: false,
+          covers: [],
+          dependsOn: [],
+        },
+        history: [],
+        sources: [],
+        route,
+        current: () => true,
+      })),
+    });
+    expect(memory.actions('entry')?.select('a', 'release')).toBe(true);
+    for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
+    expect(memory.actions('entry')?.reviewers).toEqual([]);
+    memory.close();
+    return project.close();
+  });
+});
+
+it('interrupts root ownership even during an unanswered planning call', async () => {
+  const { project, abort } = setup({ durationMs: 15 });
+  try {
+    await vi.waitFor(() => expect(abort).toHaveBeenCalledOnce());
+    expect(project.view.observation.status).toBe('interrupted');
+    expect(project.attempts.current()).toBe(false);
+  } finally {
+    await project.close();
+  }
+  expect(abort).toHaveBeenCalledOnce();
+});
+it('requires the complete guidance review on the live activity surface', async () => {
+  const { createInlineWorkflowActivity } = await import('./inline-activity.js');
+  const { createDelegationsActivityPort } = await import('../home/hosted-activity.js');
+  const { reportRig, settleWork } = await import('../popups/report.test-support.js');
+  const store = createInlineWorkflowActivity({ now: Date.now });
+  const activity = createDelegationsActivityPort(
+    {
+      list: () => [],
+      result: () => ({ status: 'refused', reason: 'Unavailable' }),
+      stop: () => false,
+    },
+    store,
+  );
+  const { project, execute } = setup({ update: () => store.project?.('live', project, false) });
+  const rig = reportRig({ turn: true });
+  const paint = async () => {
+    rig.show();
+    await settleWork();
+    rig.clock.advance(2200);
+  };
+  try {
+    store.start({
+      id: 'live',
+      workflowId: 'Project review',
+      startedAt: Date.now(),
+      stop: () => project.stop(),
+    });
+    const initial = await project.run(start, undefined);
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    rig.open({ activity }, { kind: 'activity' });
+    await paint();
+    rig.press('', { return: true });
+    await paint();
+    expect(rig.words()).toContain('scout · running');
+    rig.press('', { escape: true });
+    await paint();
+    expect(rig.words()).toContain('Guide scout');
+    rig.press('', { downArrow: true });
+    rig.press('', { downArrow: true });
+    await paint();
+    rig.press('', { return: true });
+    await paint();
+    expect(rig.words()).toContain('Guide scout');
+    rig.host.paste('Please checkpoint');
+    await paint();
+    rig.press('', { return: true });
+    await paint();
+    expect(rig.words()).toContain('Please checkpoint');
+    expect(rig.words()).toContain('parent');
+    const state = initial.observation;
+    if (!state) throw new Error('No start');
+    const read = (operation: string) =>
+      project.run(
+        { action: 'observe', run: state.run, base: state.revision, after: 0, operation, waitMs: 0 },
+        undefined,
+      );
+    expect(JSON.stringify(await read('before'))).not.toContain('Please checkpoint');
+    rig.press('', { return: true });
+    await paint();
+    rig.press('y', { ctrl: true });
+    await paint();
+    expect(JSON.stringify(await read('after'))).toContain('Please checkpoint');
+    expect(execute.mock.calls[0]?.[0].inputs['packet']).not.toContain('Please checkpoint');
+  } finally {
+    await project.close();
+  }
+});

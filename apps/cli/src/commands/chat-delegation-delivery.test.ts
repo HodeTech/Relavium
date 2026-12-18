@@ -4,7 +4,16 @@
  * person typing anything. The child is a real `AgentSession` built by the delegated factory; its lifecycle
  * is also covered by `delegation/host.test.ts`.
  */
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -2181,7 +2190,7 @@ it.each([
   15000,
 );
 
-it.each([true, false].flatMap((inline) => [0, 2, 4, 7].map((count) => ({ inline, count }))))(
+it.each([true, false].flatMap((inline) => [0, 1, 2, 4, 7].map((count) => ({ inline, count }))))(
   'coordinates a real project workflow ($count reviews, standalone $inline)',
   async ({ inline, count }) => {
     const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
@@ -2248,6 +2257,34 @@ it.each([true, false].flatMap((inline) => [0, 2, 4, 7].map((count) => ({ inline,
       ]);
       expect(summary, evidence()).toMatchObject({ status: 'completed' });
       expect(approvals).toHaveBeenCalledTimes(count === 4 ? 1 : 0);
+      if (count === 1 && summary) {
+        const path = join(cwd, '.relavium', 'workflows', 'project-review.relavium.yaml');
+        const before = requests.length;
+        const save = async () => {
+          expect(built.inlineWorkflows?.actions?.(summary.id)?.select('', 'save')).toBe(true);
+          await handler.processLine('Save fixed workflow');
+          expect(requests).toHaveLength(before);
+        };
+        approvals.mockRejectedValueOnce(new Error('Cancelled'));
+        await save();
+        expect(existsSync(path)).toBe(false);
+        await save();
+        expect(
+          existsSync(path),
+          JSON.stringify([
+            approvals.mock.calls.length,
+            built.wiredTools,
+            chat.getSnapshot().state.transcript.slice(-1),
+          ]),
+        ).toBe(true);
+        const content = readFileSync(path, 'utf8');
+        expect(content).toContain('assignment_1');
+        expect(content).not.toMatch(/adaptive-|Read the file|area0/u);
+        await save();
+        expect(readFileSync(path, 'utf8')).toBe(content);
+      }
+      if (count === 7)
+        expect(JSON.stringify(roots.at(-1)?.messages.at(-1))).toContain('END_OF_LARGE_REPORT');
       if (count === 2 && summary) {
         const actions = built.inlineWorkflows?.actions?.(summary.id);
         expect(actions?.reviewers).toHaveLength(2);
@@ -2286,6 +2323,49 @@ it.each([true, false].flatMap((inline) => [0, 2, 4, 7].map((count) => ({ inline,
             ['run_workflow', 'ask_user', 'delegation_status'].includes(t.name),
           ) ?? true,
         ).toBe(true);
+      if (count === 4 && summary) {
+        const actions = built.inlineWorkflows?.actions?.(summary.id);
+        const report = actions?.results.find((item) => item.job === 'area0');
+        const picker = handler.reports?.activity?.delegations?.operator?.attachment;
+        if (!report || !picker?.workflow) throw new Error('No workflow attachment control');
+        expect(report.attempt).toBe(2);
+        const before = requests.length;
+        const view = await picker.workflow(
+          report.id,
+          report.revision,
+          new AbortController().signal,
+        );
+        if ('reason' in view) throw new Error(view.reason);
+        expect(view.excerpt).toContain('Read the file.');
+        expect(picker.attach({ ...view }).ok).toBe(false);
+        expect(picker.attach(view).ok).toBe(true);
+        expect(picker.attach(view).ok).toBe(false);
+        const chips = chat.getSnapshot().resultChips;
+        if (!chips) throw new Error('Missing report chip');
+        expect(requests).toHaveLength(before);
+        if (inline) writeFileSync(join(cwd, 'area0.txt'), 'Changed after review');
+        const text = 'Check this report.';
+        const sent = vi.fn();
+        await chips.submit({ text, display: text, source: { text }, sent, pause: vi.fn() });
+        expect(sent).toHaveBeenCalledTimes(inline ? 0 : 1);
+        expect(requests).toHaveLength(before + (inline ? 0 : 1));
+        if (!inline) {
+          const parts = requests.at(-1)?.messages.at(-1)?.content;
+          expect(parts).toHaveLength(2);
+          expect(parts?.[0]).toEqual({ type: 'text', text: text + '\n\n' + view.excerpt });
+          const observation = parts?.[1];
+          expect(observation?.type === 'text' && observation.text).toContain('Mode: ask.');
+          const saved = store
+            .loadMessages(built.sessionId)
+            .filter((message) => message.role === 'user')
+            .at(-1);
+          expect(saved?.content[0]).toMatchObject({
+            purpose: 'attachment',
+            frames: [{ source: 'workflow-report', excerpt: view.excerpt }],
+          });
+          expect(JSON.stringify(saved)).not.toContain(report.id);
+        }
+      }
     } finally {
       gate.mockRestore();
       await close();

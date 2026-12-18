@@ -9,7 +9,10 @@ import {
 import { requestedRecipient, matchesRecipient } from './adaptive-intent.js';
 import { feasibleRead } from './adaptive-evidence.js';
 
-export type ChoiceHost = Pick<WorkerChoices, 'admit' | 'retained' | 'reviewReturn'>;
+export type ChoiceHost = Pick<
+  WorkerChoices,
+  'admit' | 'retained' | 'reviewReturn' | 'workflowFacts' | 'inheritedLimit'
+>;
 const routeId = (choice: WorkerChoice, synthesis: boolean) =>
   JSON.stringify([synthesis, choice.key, choice.effort]);
 export function documentFor(assignment: AdaptiveAssignment, route: WorkerRoute) {
@@ -25,6 +28,8 @@ export function documentFor(assignment: AdaptiveAssignment, route: WorkerRoute) 
  * gets its own resolver. No positional lookup or portable account name. */
 export class AdaptiveRoutes {
   readonly #routes = new Map<string, WorkerRoute>();
+  readonly #approved = new Set<string>();
+  readonly #facts = new Set<string>();
   readonly #releases: (() => void)[] = [];
   constructor(
     readonly choices: ChoiceHost,
@@ -35,10 +40,31 @@ export class AdaptiveRoutes {
     this.#routes.set(routeId(job.choice, false), route);
     this.#linked = current;
   }
+  admitContributions(keys: readonly string[]) {
+    if (!keys.length) return true;
+    if (this.#linked || !this.choices.workflowFacts(keys, this.#approved, this)) return false;
+    for (const key of keys) this.#facts.add(key);
+    return true;
+  }
   witnesses() {
-    const tests = [...this.#routes.values()].map((route) => this.choices.retained([], route));
+    const choices = this.choices;
+    const routes = [...this.#routes.values()];
+    const tests = routes.map((route) => choices.retained(this.#facts, route));
     const linked = this.#linked;
-    return linked ?? (() => tests.every((check) => check()));
+    return (
+      linked ??
+      (() => {
+        const inspect = inspectRoutes();
+        return (
+          tests.every((check) => check(inspect)) &&
+          routes.every((route) => {
+            if (route.scope !== 'inherited') return true;
+            const limit = choices.inheritedLimit('workflow');
+            return !limit || (!limit.expired && limit.effort === route.effort);
+          })
+        );
+      })
+    );
   }
   get recipients() {
     return [...this.#routes.values()].map(
@@ -63,6 +89,7 @@ export class AdaptiveRoutes {
       );
       if ('reason' in selected) return selected.reason;
       this.#routes.set(id, selected);
+      this.#approved.add(choice.key);
       return;
     };
     for (const choice of [plan.scout.choice, ...plan.reviewers]) {
@@ -97,13 +124,16 @@ export class AdaptiveRoutes {
   watch(stop: () => void) {
     if (this.#linked)
       this.#releases.push(
-        this.choices.reviewReturn('Workflow follow-up', this.recipients.join(' · '), stop),
+        this.choices.reviewReturn('Workflow follow-up', this.recipients.join(' · '), () => stop()),
       );
-    for (const route of this.#routes.values()) this.#releases.push(route.revoke(stop));
+    for (const route of this.#routes.values()) this.#releases.push(route.revoke(() => stop()));
   }
   current() {
     try {
-      return this.#linked ? this.#linked() : [...this.#routes.values()].every(inspectRoutes());
+      return this.#linked
+        ? this.#linked()
+        : [...this.#routes.values()].every(inspectRoutes()) &&
+            this.choices.workflowFacts([...this.#facts], this.#approved, this);
     } catch {
       return false;
     }
@@ -116,5 +146,7 @@ export class AdaptiveRoutes {
         else route.releaseClaim();
       }
     this.#routes.clear();
+    this.#approved.clear();
+    this.#facts.clear();
   }
 }

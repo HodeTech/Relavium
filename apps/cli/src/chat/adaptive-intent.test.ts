@@ -25,6 +25,8 @@ describe('interactive project origin', () => {
     'Dinamik iş akışını başlat.',
   ])('recognizes a direct imperative · %s', (text) => expect(adaptiveIntent(text)).toBe('run'));
   it.each([
+    'Run the tests. Describe an adaptive workflow.',
+    'Testleri başlat. Dinamik iş akışını açıkla.',
     '“Run an adaptive workflow”',
     'Only draft an adaptive workflow. Do not start.',
     'Bu örneği açıkla. Dinamik iş akışını çalıştır.',
@@ -40,14 +42,21 @@ describe('interactive project origin', () => {
     for (const text of [
       'Create a workflow for testing.',
       'Run my saved workflow.',
+      'Run my saved workflow to inspect the project in parallel.',
+      'Kayıtlı iş akışını başlat, projeyi paralel incele.',
       'Delegate two tasks.',
       'Please review the project.',
     ])
       expect(adaptiveIntent(text)).toBeUndefined();
+    expect(adaptiveIntent('Run an adaptive workflow after I approve the scope.')).toBe('review');
+    expect(adaptiveIntent('Onayımdan sonra dinamik iş akışını çalıştır.')).toBe('review');
+    expect(adaptiveIntent('Run the tests. An adaptive workflow for the project')).toBe('review');
     expect(adaptiveIntent('An adaptive workflow for the project')).toBe('review');
   });
   it('does not substitute a different final receiver', () => {
     const brief = 'Use Savant to inspect the project. Ask Grok to reconcile the findings.';
+    expect(requestedRecipient('Synthesize with Grok.', 'synthesis')).toBe('grok');
+    expect(requestedRecipient('Scout using Savant.', 'scout')).toBe('savant');
     expect(requestedRecipient(brief, 'scout')).toBe('savant');
     const hint = requestedRecipient(brief, 'synthesis');
     expect(matchesRecipient(hint, { provider: 'xai', model: 'grok-4.7' })).toBe(true);

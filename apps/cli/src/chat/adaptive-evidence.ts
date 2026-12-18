@@ -43,6 +43,10 @@ export class AdaptiveEvidence {
   readonly #inspections: Inspection[] = [];
   readonly #raw = new WeakMap<object, Inspection>();
   #reads = 0;
+  #retained = 0;
+  get retainedBytes() {
+    return this.#retained;
+  }
   constructor(readonly assignment: AdaptiveAssignment) {
     if (!feasibleRead(assignment)) refused();
   }
@@ -89,6 +93,7 @@ export class AdaptiveEvidence {
         empty: empty?.(value) === true,
         ...(item ? { input: item.id } : {}),
       };
+      this.#retained += 512 + Buffer.byteLength(JSON.stringify([tool, path]));
       this.#raw.set(value, receipt);
       this.#inspections.push(receipt);
       return value;

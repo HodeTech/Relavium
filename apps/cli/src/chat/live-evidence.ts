@@ -222,8 +222,8 @@ export class LiveEvidence implements SessionOriginBinding {
       version: 1,
       purpose: 'attachment',
       instruction,
-      frames: reports.map(({ id, revision, excerpt, clipped, intent }) => ({
-        source: 'worker-result',
+      frames: reports.map(({ id, revision, excerpt, clipped, intent, workflow }) => ({
+        source: workflow ? 'workflow-report' : 'worker-result',
         assignment: this.#identity(id, revision),
         revision,
         excerpt,
@@ -233,7 +233,9 @@ export class LiveEvidence implements SessionOriginBinding {
         scope:
           intent === 'independent' || intent === 'continue'
             ? this.#scope
-            : this.grants.issue([{ id, revision, source: 'worker-result' }]),
+            : this.grants.issue([
+                { id, revision, source: workflow ? 'workflow-report' : 'worker-result' },
+              ]),
       })),
     });
   }

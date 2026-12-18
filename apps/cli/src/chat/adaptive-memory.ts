@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { AdaptiveAssignment, AdaptiveAttemptGuard } from '@relavium/core';
 import type { AgentRetention } from '../delegation/agent-retention.js';
 import type { WorkerRoute } from '../delegation/worker-choices.js';
@@ -8,8 +9,18 @@ export interface ProjectContext {
   readonly history: NonNullable<AdaptiveAttemptGuard['history']>;
   readonly route: WorkerRoute;
   readonly current: () => boolean;
+  readonly sources: readonly import('./adaptive-evidence.js').AdaptiveEvidence[];
+}
+export interface ProjectResult {
+  readonly job: string;
+  readonly revision: number;
+  readonly attempt: number;
+  readonly text: string;
+  readonly sources: ProjectContext['sources'];
+  readonly current: () => boolean;
 }
 export interface ProjectRecord {
+  readonly results?: readonly ProjectResult[];
   readonly brief: string;
   readonly contexts: readonly ProjectContext[];
   readonly fixed?: { readonly yaml: string; readonly current: () => boolean };
@@ -21,12 +32,14 @@ export type ProjectSelection =
 
 export interface ProjectActions {
   readonly brief: string;
+  readonly results: readonly { job: string; id: string; revision: number; attempt: number }[];
   readonly reviewers: readonly { id: string; recipient: string; available: boolean }[];
   readonly fixed: boolean;
   readonly select: (id: string, mode: 'follow' | 'independent' | 'release' | 'save') => boolean;
 }
 export class ProjectMemory {
-  readonly #rows = new Map<string, ProjectRecord>();
+  readonly #rows = new Map<string, ProjectRecord & { contexts: ProjectContext[] }>();
+  readonly #results = new Map<string, { run: string; result: ProjectResult; bytes: number }>();
   readonly #idle = new Set<ProjectContext>();
   #selection:
     | { row: ProjectRecord; context?: ProjectContext; mode: 'follow' | 'independent' | 'save' }
@@ -39,14 +52,34 @@ export class ProjectMemory {
       if (first) this.#drop(first);
     }
     const contexts: ProjectContext[] = [];
-    const row = { ...record, contexts };
+    const { results, ...rest } = record;
+    const row = { ...rest, contexts };
+    if (results?.length) {
+      const keys: string[] = [];
+      for (const result of results) {
+        const key = 'report-' + randomBytes(16).toString('hex');
+        const bytes =
+          Buffer.byteLength(result.text) + result.sources.reduce((n, s) => n + s.retainedBytes, 0);
+        this.#results.set(key, { run: id, result, bytes });
+        keys.push(key);
+      }
+      const bytes = keys.reduce(
+        (n, k) => n + (this.#results.get(k)?.bytes ?? 0),
+        Buffer.byteLength(row.brief) + Buffer.byteLength(row.fixed?.yaml ?? ''),
+      );
+      const rows = this.#results;
+      this.ledger.park(row, bytes, () => {
+        for (const key of keys) rows.delete(key);
+      });
+    }
     this.#rows.set(id, row);
     for (const context of record.contexts) {
       contexts.push(context);
       this.#idle.add(context);
       this.ledger.park(
         context,
-        Buffer.byteLength(JSON.stringify([context.history, context.assignment])),
+        Buffer.byteLength(JSON.stringify([context.history, context.assignment])) +
+          context.sources.reduce((bytes, s) => bytes + s.retainedBytes, 0),
         () => {
           this.#idle.delete(context);
           const index = contexts.indexOf(context);
@@ -59,16 +92,39 @@ export class ProjectMemory {
   #release(context: ProjectContext) {
     this.ledger.take(context);
     this.#idle.delete(context);
-    for (const [id, row] of this.#rows) {
-      if (row.contexts.includes(context)) {
-        this.#rows.set(id, { ...row, contexts: row.contexts.filter((item) => item !== context) });
+    for (const row of this.#rows.values()) {
+      const index = row.contexts.indexOf(context);
+      if (index >= 0) {
+        row.contexts.splice(index, 1);
         if (this.#selection?.row === row) this.#selection = undefined;
       }
     }
   }
+  result(id: string, revision: number) {
+    const item = this.#results.get(id)?.result;
+    return item?.revision === revision && item.current() ? item : undefined;
+  }
+  async fresh(id: string, revision: number, signal?: AbortSignal) {
+    const result = this.result(id, revision);
+    if (!result) return false;
+    for (const reader of result.sources)
+      if (!result.current() || !(await reader.current(signal))) return false;
+    return !signal?.aborted && this.result(id, revision) === result;
+  }
+  pin(id: string, revision: number) {
+    const entry = this.#results.get(id);
+    if (!entry || !this.result(id, revision)) return;
+    const pin = {};
+    if (!this.ledger.hold(pin, entry.bytes, () => {})) return;
+    return () => {
+      this.ledger.take(pin);
+    };
+  }
   #drop(id: string) {
     const row = this.#rows.get(id);
     this.#rows.delete(id);
+    if (row) this.ledger.take(row);
+    for (const [key, entry] of this.#results) if (entry.run === id) this.#results.delete(key);
     if (row) for (const context of row.contexts) this.#release(context);
   }
   close() {
@@ -80,6 +136,11 @@ export class ProjectMemory {
     if (!row) return;
     return {
       brief: row.brief,
+      results: [...this.#results].flatMap(([key, { run, result }]) =>
+        run === id && result.current()
+          ? [{ job: result.job, id: key, revision: result.revision, attempt: result.attempt }]
+          : [],
+      ),
       fixed: !!row.fixed?.current(),
       reviewers: row.contexts.map((c) => ({
         id: c.assignment.id,
@@ -113,9 +174,9 @@ export class ProjectMemory {
     this.#selection = undefined;
     const match = /^(?:follow up|devam|new reviewer|yeni incelemeci)\s*:\s*(.+)$/isu.exec(text);
     const save = /^(?:save fixed workflow|sabit iş akışını kaydet)$/iu.test(text);
-    if (!match && !save) return;
+    if (!item || (!match && !save)) return;
     const expired = { kind: 'expired' } as const;
-    if (!item || ![...this.#rows.values()].includes(item.row)) return expired;
+    if (![...this.#rows.values()].some((row) => row === item.row)) return expired;
     if (save)
       return item.mode === 'save' && item.row.fixed?.current()
         ? { kind: 'save', ...item.row.fixed }

@@ -1,3 +1,5 @@
+import { attachmentReview } from './attachment-review.js';
+import type { WorkerAttachmentPreview } from '../delegation/worker-activity.js';
 import { workerPermissions } from './worker-permissions.js';
 import { ActivityTree, refreshControl } from './activity-tree.js';
 import { inspectWorker } from './worker-inspector.js';
@@ -168,6 +170,9 @@ function openInline(
     return;
   }
   const later = () => (historical ? undefined : port.inline?.actions?.(run.id));
+  const attachment = port.delegations?.operator?.attachment;
+  let preview: WorkerAttachmentPreview | undefined;
+  let opening = false;
   const actions = () => {
     const group = later();
     if (!group) return [];
@@ -189,6 +194,13 @@ function openInline(
               detail: 'Prepare a separate review. No existing file will be replaced.',
             },
           ]
+        : []),
+      ...(attachment?.workflow
+        ? group.results.map((report) => ({
+            id: 'result/' + report.id,
+            label: 'Use result in next message · ' + report.job,
+            detail: 'Review the excerpt and destination. Attaching sends nothing.',
+          }))
         : []),
       ...group.reviewers.flatMap((item) => [
         ...(item.available
@@ -221,6 +233,8 @@ function openInline(
     return historical ? [INLINE_HISTORY_NOTE, '', ...report] : report;
   };
   let detailLines = linesOf(current);
+  let selected: import('../chat/adaptive-project.js').ProjectGuidance | undefined;
+  let pending: string | undefined;
   const menu = (snapshot: InlineWorkflowSnapshot): PopupContent => ({
     kind: 'list',
     lead: historical ? inlineDetail(snapshot) + ' · recorded earlier' : inlineDetail(snapshot),
@@ -243,6 +257,19 @@ function openInline(
                     detail: 'Sent calls can still finish. The deadline continues.',
                   },
                 ]),
+            ...snapshot.project.view.observation.jobs.flatMap((job) =>
+              ['queued', 'running', 'blocked', 'question'].includes(job.state) &&
+              snapshot.project?.guidance(job.id)
+                ? [
+                    {
+                      id: 'guide/' + job.id,
+                      label: 'Guide ' + job.id,
+                      detail:
+                        'Ask for a checkpoint or direct the next step. Review before sending.',
+                    },
+                  ]
+                : [],
+            ),
             ...snapshot.project.view.observation.jobs
               .filter((job) => ['queued', 'running', 'blocked', 'question'].includes(job.state))
               .map((job) => ({
@@ -275,6 +302,43 @@ function openInline(
         back: 0,
         controls: copyControlsFor({ kind: 'report' }),
       },
+      ...(current.project && !historical
+        ? [
+            {
+              name: 'Guidance',
+              back: 0,
+              content: { kind: 'report' as const, lines: [] },
+              filter: true as const,
+              textEntry: true as const,
+              entryLabel: 'Guidance',
+              entryDisplay: flowLine,
+              deliberateEnter: true as const,
+              enter: 'review',
+            },
+            {
+              name: 'Review',
+              back: 0,
+              content: { kind: 'report' as const, lines: [] },
+              holds: 'chord' as const,
+              chordOnDemand: true as const,
+              chord: { verb: 'send', deny: 'cancel' },
+              enter: 'confirm',
+            },
+          ]
+        : []),
+      ...(!current.project && !historical && later()?.results.length
+        ? [
+            {
+              name: 'Review result',
+              back: 0,
+              content: { kind: 'report' as const, lines: [] },
+              holds: 'chord' as const,
+              chordOnDemand: true as const,
+              chord: { verb: 'attach', deny: 'cancel' },
+              enter: 'confirm',
+            },
+          ]
+        : []),
     ],
   };
   const read = (child: PopupContext) => {
@@ -299,7 +363,101 @@ function openInline(
     return true;
   };
   const result = context.openChild(spec, {
-    enter: (child, row) => {
+    chord: (child) => {
+      if (child.stepIndex() === 2 && !current.project && preview && attachment) {
+        if (!read(child) || child.activityIdle?.() === false) {
+          child.close('Review this result in an idle chat.');
+          return;
+        }
+        const added = attachment.attach(preview);
+        preview = undefined;
+        child.close(
+          added.ok
+            ? 'Result attached. Add instructions in chat before sending.'
+            : flowLine(added.reason),
+        );
+        if (added.ok) context.close();
+        return;
+      }
+      if (child.stepIndex() !== 3 || !selected || !pending) return;
+      const ok = !!read(child)?.project && selected.submit(pending);
+      pending = undefined;
+      child.close(
+        ok
+          ? 'Guidance queued. Sent requests are unchanged.'
+          : 'Guidance not queued. Check the task and input in Activity.',
+      );
+    },
+    enter: (child, row, entry) => {
+      if (child.stepIndex() === 3) {
+        if (!pending || !child.reportRead()) {
+          child.notify('Read all guidance before confirming.');
+          return;
+        }
+        child.discardNotices();
+        child.setContent(3, { kind: 'report', lines: ['Send this guidance?'] }, [], false);
+        if (!child.armReviewedChord()) child.close('Guidance not sent.');
+        return;
+      }
+      if (child.stepIndex() === 2 && !current.project) {
+        if (!preview || !child.reportRead()) {
+          child.notify('Read the entire excerpt before confirming.');
+          return;
+        }
+        child.discardNotices();
+        child.setContent(
+          2,
+          { kind: 'report', lines: ['Attach this result to the draft?'] },
+          [],
+          false,
+        );
+        if (!child.armReviewedChord()) child.close('Nothing attached.');
+        return;
+      }
+      if (child.stepIndex() === 2) {
+        const text = entry?.trim();
+        if (!selected || !text || text.length > 2000 || flowLine(text) !== text) {
+          child.notify('Use one plain line of up to 2,000 characters.');
+          return;
+        }
+        pending = text;
+        child.setContent(
+          3,
+          {
+            kind: 'report',
+            page: true,
+            lines: [
+              'Task · ' + selected.job,
+              'Planner at the next update. A new attempt on this task can also receive the text.',
+              'Recipient · ' + flowLine(selected.recipient),
+              'This does not start another call or change sent content.',
+              '',
+              text,
+            ],
+          },
+          [],
+          'confirm',
+        );
+        child.goToStep(3);
+        return;
+      }
+      if (!historical && row?.id.startsWith('guide/')) {
+        selected = read(child)?.project?.guidance(row.id.slice(6));
+        pending = undefined;
+        if (!selected) {
+          child.close('This task changed. Reopen Activity.');
+          return;
+        }
+        child.setContent(2, {
+          kind: 'report',
+          lines: [
+            'Guide ' + selected.job + ' · ' + flowLine(selected.recipient),
+            'Ask for a checkpoint or guide the next assignment. No secrets.',
+          ],
+        });
+        child.goToStep(2);
+        return;
+      }
       if (child.stepIndex() === 1) {
         child.close();
         return;
@@ -322,6 +480,44 @@ function openInline(
           return;
         }
         const [action, id] = row.id.split('/');
+        if (action === 'result') {
+          const report = choices.results.find((item) => item.id === id);
+          const prepare = attachment?.workflow;
+          if (!prepare || !report || opening) return;
+          opening = true;
+          preview = undefined;
+          startPopupWork(
+            request.port.workOwner,
+            async () => {
+              const reviewed = await prepare(report.id, report.revision, child.signal);
+              opening = false;
+              if (
+                child.signal.aborted ||
+                child.stepIndex() !== 0 ||
+                child.selectedRow?.()?.id !== row.id ||
+                !read(child)
+              )
+                return;
+              if ('reason' in reviewed) {
+                child.notify(flowLine(reviewed.reason));
+                return;
+              }
+              const content = attachmentReview(report.job, reviewed);
+              if (!content) {
+                child.notify('An exact review is unavailable.');
+                return;
+              }
+              preview = reviewed;
+              child.setContent(2, content, [], 'confirm');
+              child.goToStep(2);
+            },
+            () => {
+              opening = false;
+              child.notify('Result unavailable. Reopen Activity.');
+            },
+          );
+          return;
+        }
         const mode = action === 'fixed' ? 'save' : action;
         if (mode !== 'save' && mode !== 'follow' && mode !== 'independent' && mode !== 'release')
           return;

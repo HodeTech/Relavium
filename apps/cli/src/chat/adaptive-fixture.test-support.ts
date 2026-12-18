@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
 
 const receipt = z.object({
+  information: z.object({ reports: z.array(z.object({ id: z.string(), report: z.string() })) }),
+
   observation: z.object({
     run: z.string(),
     revision: z.number(),
@@ -71,7 +73,10 @@ export function projectFixture(
             JSON.stringify({
               observations: sources.map((source) => ({
                 source: source.job,
-                detail: 'Reconciled.',
+                detail:
+                  sources.length === 7
+                    ? 'Reconciled. ' + 'x '.repeat(1450) + 'END_OF_LARGE_REPORT'
+                    : 'Reconciled.',
               })),
               hypotheses: [],
               disagreements: [],
@@ -82,7 +87,7 @@ export function projectFixture(
         );
       } else if (last?.type !== 'tool_result') {
         jobs.push(jobId);
-        if (role === 'scout') tool('list_directory', { path: '.' });
+        if (role === 'scout' || count === 1) tool('list_directory', { path: '.' });
         else tool('read_file', { path: jobId + '.txt' });
       } else {
         if (role === 'scout')
@@ -147,19 +152,28 @@ export function projectFixture(
       action({ ...base, action: 'observe', after: o.sequence, waitMs: 2000 });
       return;
     }
-    if (o.jobs.length === 1 && count && o.jobs[0]?.state === 'usable') {
+    const scout = result.data.information.reports.find((r) => r.id === 'scout');
+    const areas = scout
+      ? z
+          .object({ areas: z.array(z.object({ detail: z.string().regex(/^area[0-9]+$/u) })) })
+          .parse(JSON.parse(scout.report)).areas
+      : [];
+    if (o.jobs.length === 1 && areas.length && o.jobs[0]?.state === 'usable') {
       action({
         ...base,
         action: 'revise',
         reason: 'Discovered review areas.',
-        tasks: Array.from({ length: count }, (_, i) => ({
-          id: 'area' + String(i),
+        tasks: areas.map(({ detail }) => ({
+          id: detail,
           role: 'review',
           choice,
-          tools: ['read_file'],
-          instruction: 'Review area ' + String(i),
+          tools: count === 1 ? ['list_directory'] : ['read_file'],
+          instruction: 'Review ' + detail,
           reason: 'Identified by scout.',
-          inputs: [{ id: 'file', kind: 'file', path: 'area' + String(i) + '.txt' }],
+          inputs:
+            count === 1
+              ? [{ id: 'file', kind: 'directory', path: '.' }]
+              : [{ id: 'file', kind: 'file', path: detail + '.txt' }],
           dependsOn: ['scout'],
           covers: ['quality'],
         })),

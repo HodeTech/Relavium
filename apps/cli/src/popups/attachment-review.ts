@@ -76,8 +76,10 @@ export function attachmentReview(
     kind: 'report',
     page: true,
     lines: [
-      ...field('Source worker', name),
-      ...field('Worker ID · revision ' + String(review.revision), review.id),
+      ...field(review.workflow ? 'Workflow task' : 'Source worker', name),
+      ...(review.workflow
+        ? ['Workflow revision ' + String(review.revision)]
+        : field('Worker ID · revision ' + String(review.revision), review.id)),
       ...field(
         review.workerDestination ? 'Chat destination' : 'Destination model',
         review.destination,
