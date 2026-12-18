@@ -761,7 +761,7 @@ model reseat. A policy refusal is shown before any progress indicator or `/trim`
   never trims. Ordinary after-turn summarization failure may use the configured
   deterministic fallback. The [engine contract](../contracts/agent-session-spec.md#measured-compaction-and-one-shot-recovery)
   owns threshold measurement, bounded passes, accounting and failure outcomes.
-  Last-turn input usage on the status line (`ctx 18% used`) is observability, not this trigger.
+  Last-turn input usage on the status line (`Window used 18%`) is observability, not this trigger.
 
 ### Where the summary goes, and why it is not an instruction
 
@@ -830,7 +830,7 @@ never use a guessed window. The [engine contract](../contracts/agent-session-spe
 owns measurement, four-pass atomic installation, one-shot recovery and idle/active budget outcomes.
 A budget refusal preserves history and recommends no automatic trim.
 
-The status line's fullness indicator (`ctx <p>% used`) remains last-turn input usage divided by the bound provider's
+The status line's fullness indicator (`Window used <p>%`) remains last-turn input usage divided by the bound provider's
 authoritative window. It is observability, not the automatic trigger. The host clears its denominator
 for unknown/custom endpoints even when a model id matches the catalog, including resume and model
 reseat. No soft input bound is displayed as model capacity, and no fullness appears before a turn.

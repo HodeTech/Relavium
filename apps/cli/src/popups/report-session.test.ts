@@ -11,6 +11,7 @@ import type { DelegationSnapshot } from '@relavium/shared';
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 
 import { boundAgentView } from '../chat/bound-agent-view.js';
+import { withGlyphForm } from '../render/tui/glyphs.js';
 import { popupBody } from './frame-model.js';
 import { openReportPopup } from './report-session.js';
 import type { ReportKind, ReportsPort } from './report-port.js';
@@ -25,6 +26,92 @@ import {
 const KINDS = ['agent', 'cost', 'workflows', 'help'] as const satisfies readonly ReportKind[];
 
 describe('delegated work in the Home /activity popup (2.6.N)', () => {
+  it.each(['worker', 'inline'] as const)(
+    'keeps the full %s estimate or omits it at a frame boundary',
+    async (kind) => {
+      for (const costComplete of [false, true]) {
+        const shared = {
+          id: 'work-1',
+          status: 'completed' as const,
+          startedAt: 1,
+          endedAt: 1001,
+          elapsedMs: 1000,
+          costMicrocents: 1,
+          costComplete,
+          usageComplete: true,
+          tokens: { input: 1000, output: 1000 },
+        };
+        const worker: DelegationSnapshot = {
+          ...shared,
+          name: 'reviewer',
+          task: 'Compare documents.',
+          source: 'catalog',
+          agentId: 'reviewer',
+          resultAvailable: true,
+          pendingMessages: 0,
+        };
+        const run: InlineWorkflowSnapshot = {
+          ...shared,
+          workflowId: 'compare-releases',
+          summary: [{ nodeId: 'start', status: 'completed' }],
+        };
+        const r = reportRig();
+        r.open(
+          {
+            activity: {
+              snapshot: () => ({ launching: false, active: undefined, last: undefined }),
+              watch: () => Promise.resolve(),
+              stop: () => Promise.resolve(),
+              ...(kind === 'worker'
+                ? {
+                    delegations: {
+                      list: () => [worker],
+                      result: () => ({ status: 'ok' as const, worker, result: 'done' }),
+                      stop: () => false,
+                    },
+                  }
+                : { inline: { list: () => [run], detail: () => run, stop: () => false } }),
+            },
+          },
+          { kind: 'activity' },
+        );
+        const check = (step: number, root: boolean) => {
+          const page = r.content(step);
+          if (page.kind !== 'list') throw new Error('missing list');
+          for (const plain of [true, false]) {
+            for (const innerWidth of [66, 67, 68, 69, 70, 71, 72, 73, 74, 82, 108]) {
+              const body = withGlyphForm(plain, () =>
+                popupBody(
+                  page,
+                  { selected: 1, offset: 0 },
+                  { bodyRows: 12, listRows: 12, innerWidth },
+                ),
+              );
+              const words = body.lines.map((line) => line.text);
+              for (const line of words) {
+                if (line.includes('Est.') || line.includes('$'))
+                  expect(line).toContain('Est. $0.00000001');
+              }
+              if (!root || innerWidth === 108)
+                expect(words.join(' ')).toContain('Est. $0.00000001');
+              if (!costComplete) expect(words.join(' ')).toContain('total unverified');
+            }
+          }
+        };
+        check(0, true);
+        r.show();
+        await settleWork();
+        r.clock.advance(600);
+        r.press('', { return: true });
+        r.show();
+        await settleWork();
+        r.clock.advance(600);
+        if (r.step() !== 0) r.press('', { escape: true });
+        check(0, false);
+      }
+    },
+  );
+
   it('lists a delegated worker beside the hosted workflow state', () => {
     const r = reportRig();
     const worker = {
@@ -522,7 +609,8 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     if (content.kind !== 'list') return;
     const row = content.rows.find((candidate) => candidate.id === 'inline:run-1');
     expect(row?.label).toBe('inline-review');
-    expect(row?.detail).toBe('2/2 nodes · Est. $0.1000 known');
+    expect(row?.detail).toBe('2/2 nodes');
+    expect(row?.estimate).toBe('Est. $0.1000 known');
     expect(row?.tag).toBe('total unverified');
     expect(row?.tail?.words).toBe('completed');
   });

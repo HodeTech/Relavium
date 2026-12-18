@@ -806,3 +806,15 @@ The cumulative review of `4feefe458..9a67df5fd` approved with one low finding. T
 - **Legacy mouse input.** With a previous UTF-8 owner, column 96 and row 5 left a replacement character and a percent sign before the next command. Reproduced this with the stream reader. In the decoded fallback only, count a single replacement character in an X10 coordinate as one byte. Preserve ordinary Unicode and bracketed paste. Check either coordinate, both, a valid two-byte combination, Return, replacement text and a local command on both stream types. All six tests passed. Document the byte-stream requirement for exact boundaries when a prior reader has already lost multiple bytes.
 
 All 28 integrated tasks passed (24 cached) and seven builds passed (six cached). The CLI passed 35,919 tests with 84 skipped. The 257-round replay took 8.194 seconds. Formatting, relative paths and changed anchors passed.
+
+### Step 3 · Eleventh cumulative review and separate security sitting
+
+On `4feefe458..32ca201f1` the cumulative reviewer requested one medium correction and two documentation updates. The separate defensive review approved with one low wording issue.
+
+- The precise estimate on an Activity row could lose its last digits. In the child's menu the estimate label could land on a different line from the price. The two frame controls reproduced the cuts for one microcent. Reserve the coverage tag first, include the entire qualified amount only when it fits and use the same wrapping rule in menu leads and reports. Exercise complete and partial receipts for workers and inline workflows, both glyph profiles and 11 widths including the 80×24 floor. Check the frame's output, including the exact price in details.
+- Match the print footer example to the aggregate token meter. Include cache reads and writes, with reasoning counted once. Correct both window indicator examples and the status line commentary.
+- Tell people which settings reload on start, resume, model switch and Refresh tools. Distinguish the current charge limit from its saved replacement and the chat token limit that applies before the next message. Four mounted Home and standalone controls at 80×24 first reproduced the stale wording. The initial clarification wrapped the action name. The shorter version keeps it together on the review screen in both renderers.
+
+Five targeted suites passed 172 tests.
+
+All 28 integrated tasks passed (24 cached). The CLI passed 35,921 tests with 84 skipped. The 257-round replay took 7.951 seconds. Seven builds passed (six cached). Formatting and documentation checks passed.

@@ -22,7 +22,7 @@ import { displayWidth, fitColumns } from './viewport.js';
  *   NEXT chat and says no more than a chat's own line does (the maintainer, 2026-11-26: the label `next chat:` was dropped, the line reads as the
  *   chat's will); the gap says the directory is not one of those defaults. With neither a provider nor a model the line says nothing about a
  *   model it does not have.
- * - **A chat:** `<provider> · <model> · <mode> mode[ · effort <e>] · <n> turn(s) · <cost>[ · ctx <p>% used]`.
+ * - **A chat:** `<provider> · <model> · <mode> mode[ · effort <e>] · <n> turn(s) · <cost>[ · Window used <p>%]`.
  * - **The budget** is `columns − homeMargin(columns)` (74 at 80 columns, the hint line's), or `columns − leftMargin` when the caller names the
  *   margin it draws at. **What goes first**, stopping as soon as the line
  *   fits. On the Home: the directory (its leading names become `…`, the last name stays whole, down to `…/<last>`), then the model id cut
@@ -30,7 +30,7 @@ import { displayWidth, fitColumns } from './viewport.js';
  *   only then, for a last name wider than everything else can spare, the directory by characters (gone altogether below
  *   {@link DIRECTORY_FRAGMENT_MIN} columns). In a chat: the turns, then the context, then the cost switches to its short form, then the
  *   model and the provider as above (the ADR's refinement of OD-9: cost is the signal a person watches against a budget, and
- *   `ctx 18% used` says which way it counts). **The mode word and the effort are NEVER cut or dropped**: they are words the host
+ *   `Window used 18%` says which way it counts). **The mode word and the effort are NEVER cut or dropped**: they are words the host
  *   enumerates, not free text, so a Home line is wider than its budget only when they alone, with the two floors and the
  *   separators, are (48 columns on the Home with an effort set: a terminal the Home does not draw, it needs 80).
  * - **A chat takes back what the ladder dropped while it fits** (OB7-L3): the ladder gives the turns and then the context up until the line fits and

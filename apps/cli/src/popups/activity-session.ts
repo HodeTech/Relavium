@@ -201,19 +201,16 @@ function openInline(
 function agentRow(worker: DelegationSnapshot): PopupListRow {
   const cost = formatWorkerCost(worker);
   const task = worker.question ?? worker.task;
-  const after =
-    worker.costMicrocents > 0 && worker.costComplete === true
-      ? `${formatElapsed(worker.elapsedMs)} · ${cost.full}`
-      : formatElapsed(worker.elapsedMs);
   return {
     id: `delegate:${worker.id}`,
     label: worker.name,
-    detail: cost.subtotal === undefined ? task : cost.subtotal + ' · ' + task,
+    detail: task,
+    estimate: worker.costMicrocents > 0 ? (cost.subtotal ?? cost.full) : undefined,
     tag: cost.tag,
     tail: {
       status: statusRole(worker),
       words: worker.question === undefined ? statusWord(worker) : 'waiting',
-      after,
+      after: formatElapsed(worker.elapsedMs),
     },
     enterVerb: 'open',
     ...(worker.status === 'running' || worker.status === 'starting'
@@ -396,15 +393,15 @@ function openWorker(
 function inlineRow(run: InlineWorkflowSnapshot): PopupListRow {
   const done = run.summary.filter((node) => node.status === 'completed').length;
   const { full, subtotal, tag } = formatWorkerCost(run);
-  const cost = run.costMicrocents > 0 ? ' · ' + (subtotal ?? full) : '';
   return {
     id: `inline:${run.id}`,
     label: run.workflowId,
+    estimate: run.costMicrocents > 0 && run.status !== 'running' ? (subtotal ?? full) : undefined,
     tag: run.status === 'running' ? undefined : tag,
     detail:
       run.summary.length === 0
         ? 'waiting for its first node'
-        : `${String(done)}/${String(run.summary.length)} nodes${cost}`,
+        : `${String(done)}/${String(run.summary.length)} nodes`,
     tail: {
       status: inlineRole(run),
       words: inlineStatusWord(run),

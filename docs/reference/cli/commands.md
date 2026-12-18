@@ -1976,9 +1976,10 @@ line per tool call with its tool name, and adds the sanitized model label to the
 tool results and raw provider errors.
 
 After a settled turn, successful or failed, the text driver writes one cost footer to stderr unless `-q` is set.
-For verified and fully priced usage it reads `cost $0.0031 · 1,204 in / 96 out · session <full session id>`. The cost uses the
-same coverage and pricing qualifiers as `/cost`, including unverified, pending or unknown usage and unknown prices. Token counts
-reflect reported usage. The full id works with `relavium chat resume <id>`.
+For example, 1,204 input tokens and 96 output tokens with no cache usage and a fully priced estimate of $0.0031 give
+`1,300 tokens · Est. $0.0031 · session <full session id>`. The total includes net input, output, cache reads and cache writes.
+Reasoning tokens already counted in output count once. The footer uses the same coverage and pricing qualifiers as `/cost`,
+including unverified, pending or unknown usage and unknown prices. The full id works with `relavium chat resume <id>`.
 
 With `-p --json`, stdout carries the existing [`SessionEvent`](../contracts/sse-event-schema.md#session-event-namespace) NDJSON stream
 for one turn, ending with one `session:cancelled` when the driver ends the session. The stream includes the content-free

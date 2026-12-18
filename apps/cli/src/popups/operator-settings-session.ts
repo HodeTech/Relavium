@@ -180,7 +180,7 @@ function valueLabel(row: OperatorSetting, value: SettingValue | undefined): stri
 
 function timing(row: OperatorSetting): string {
   if (row.timing === 'user-turn') return 'Before each user turn, including queued messages.';
-  if (isBudgetKey(row.name)) return 'Applies on start or resume.';
+  if (isBudgetKey(row.name)) return 'On start, resume, model switch or Refresh tools.';
   if (row.kind === 'count' && row.webLimit)
     return 'Applies on chat start, resume, model switch or Refresh tools.';
   if (row.timing === 'display') return 'Applies now and on restart.';
@@ -417,7 +417,7 @@ export function openOperatorSettings(
       workspace,
       loaded.globalConfig,
     );
-    const next = row.timing === 'user-turn' ? 'Next user turn' : 'Start or resume';
+    const next = row.timing === 'user-turn' ? 'Next user turn' : 'On reload';
     const money = row.name === 'chat_max_cost_microcents';
     const warning = warnOnly ? ' · warn only' : '';
     const lines = [`${next}: ${valueLabel(row, value)} (${source})${warning}`];

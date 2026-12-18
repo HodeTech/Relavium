@@ -1,3 +1,4 @@
+import { wrapEstimate } from './wrap-estimate.js';
 /**
  * The text of every popup that shows a project's, a provider's or a catalog's words ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §8,
  * [ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §5): the ONE scrub every untrusted string passes before a popup
@@ -110,9 +111,7 @@ export function fitNotice(...forms: readonly string[]): string {
 /** An estimate is a single word for layout. Restore the ordinary space
  * before display and copy. Approval amounts never take this path. */
 export function wrapUsage(text: string, columns = POPUP_TEXT_COLUMNS, hang = 0): string[] {
-  const grouped = text.replace(/Est\. \$[0-9]{1,8}\.[0-9]{4,8}/gu, (pair) =>
-    pair.length > columns - hang ? '' : pair.replace(' ', '\ue000'),
+  return wrapEstimate(text, columns - hang, (grouped) =>
+    hang === 0 ? wrapPopupText(grouped, columns) : wrapHanging(grouped, columns, hang),
   );
-  const rows = hang === 0 ? wrapPopupText(grouped, columns) : wrapHanging(grouped, columns, hang);
-  return rows.map((row) => row.replaceAll('Est.\ue000$', 'Est. $'));
 }

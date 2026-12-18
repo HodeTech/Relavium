@@ -1,3 +1,4 @@
+import { wrapEstimate } from './wrap-estimate.js';
 /**
  * The popup's frame, as rows of text ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §1, §4 and §5): the ONE pure model of what a popup draws, whichever driver feeds its body (the popup host's reducer, or the native prompt
@@ -116,6 +117,8 @@ export interface PopupRowControl {
 
 /** One row of a list the body draws. */
 export interface PopupListRow {
+  /** Host-formatted estimate. Drop the whole field before clipping a digit. */
+  readonly estimate?: string | undefined;
   readonly exactMatch?: string;
   /** Inert replacement for a focused row that disappeared during a refresh. */
   readonly withdrawn?: true;
@@ -688,7 +691,9 @@ export function wrapRows(text: string, width: number): readonly string[] {
 }
 
 function listLeadRows(lead: string | undefined, width: number): readonly string[] {
-  return lead === undefined ? [] : wrapRows(popupText(lead), width);
+  return lead === undefined
+    ? []
+    : wrapEstimate(popupText(lead), width, (grouped) => wrapRows(grouped, width));
 }
 
 /**
@@ -883,11 +888,22 @@ function listRowText(row: PopupListRow, selected: boolean, width: number, caret 
     return caret && selected
       ? `${marker(true)} ${popupText(row.label)}`
       : `  ${popupText(row.label)}`;
-  return withTag(
-    `${marker(selected)} ${statusText(row)}${popupText(row.label)}${detailText(row)}${tailText(row)}`,
-    row,
-    width,
-  );
+  const start = marker(selected) + ' ' + statusText(row) + popupText(row.label);
+  const rest = detailText(row) + tailText(row);
+  if (row.estimate !== undefined && row.enabled !== false) {
+    // Reserve the coverage tag before deciding whether the amount fits.
+    // Put a known subtotal before variable prose and the exact total after it.
+    const price = popupText(row.estimate);
+    if (row.tag !== undefined) {
+      const prefix = start + '  ' + price;
+      const room = width - displayWidth(popupText(row.tag)) - TAG_GAP;
+      if (displayWidth(prefix) <= room) return withTag(prefix + rest, row, width);
+    } else {
+      const full = start + rest + ' · ' + price;
+      if (displayWidth(full) <= width) return full;
+    }
+  }
+  return withTag(start + rest, row, width);
 }
 
 /** `caret`: the highlight is drawn on any line it stands on (a page of lines that overflows: the arrows walk every line). */
