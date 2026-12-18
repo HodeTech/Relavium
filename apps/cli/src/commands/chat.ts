@@ -4700,7 +4700,13 @@ export function createChatLineHandler(
                 ),
               }),
           cost: {
-            checkBudget,
+            checkBudget: () => {
+              const budget = checkBudget();
+              // The composer can pause before processLine. Reflect any
+              // withdrawal here, including on a subsequent Check again.
+              modeControl.beforeTurn();
+              return budget;
+            },
             authoringRequest: (text) =>
               authoring !== undefined &&
               ((authoring.current() !== undefined && reviewCurrentDraftRequest(text)) ||

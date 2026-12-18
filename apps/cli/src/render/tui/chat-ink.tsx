@@ -717,8 +717,8 @@ function idleHintRow(
   columns: number,
   plain = false,
 ): LegendRender {
-  const exitRow = inProfile(plain);
-  if (interruptArmed) return exitRow([], leavesAgain(host));
+  const exitRow = editorActions(plain, columns);
+  if (interruptArmed) return exitRow([], armedExit(host, columns, plain));
   return emptyDraft
     ? exitRow(
         [
@@ -747,10 +747,33 @@ export function runningHint(interruptArmed: boolean, host: ChatHost = 'standalon
 }
 const inProfile = (plain: boolean) => (items: readonly LegendItem[], exit: LegendExit) =>
   renderExit(items, exit, plain);
-function runningHintRow(interruptArmed: boolean, host: ChatHost, plain = false): LegendRender {
-  const exitRow = inProfile(plain);
+
+// A key and its verb leave together. Keep the primary action (first when idle,
+// Ctrl+C while running) until only the exit fits. Zero means an unbounded hint.
+function editorActions(plain: boolean, columns: number, running = false) {
+  return (items: readonly LegendItem[], exit: LegendExit) => {
+    const optional = items.map((item, index) => ({ item, priority: running ? index : -index }));
+    return renderExit(
+      fitLegend([], optional, exit, columns || Infinity, displayWidth, plain),
+      exit,
+      plain,
+    );
+  };
+}
+function armedExit(host: ChatHost, columns: number, plain: boolean): LegendExit {
+  const full = leavesAgain(host);
+  if (!columns || displayWidth(legend([], full, plain)) <= columns) return full;
+  return exitKey.leave(host === 'home-chat' ? 'Home (again)' : 'end (again)', 'Ctrl+C');
+}
+function runningHintRow(
+  interruptArmed: boolean,
+  host: ChatHost,
+  plain = false,
+  columns = 0,
+): LegendRender {
+  const exitRow = editorActions(plain, columns, true);
   return interruptArmed
-    ? exitRow([], leavesAgain(host))
+    ? exitRow([], armedExit(host, columns, plain))
     : exitRow(
         [
           { keys: 'Enter', verb: 'queue' },
@@ -1084,9 +1107,17 @@ function hintFor(
     const draft = props.editor.text !== '' || props.attachments.length > 0;
     if (draft) {
       const waiting = hasQueue ? ' + ' + String(props.queueCount) + ' waiting' : '';
-      return exitRow([{ text: 'Lose draft' + waiting }], leavesAgain(props.host));
+      const warning = 'Lose draft' + waiting;
+      const full = exitRow([{ text: warning }], leavesAgain(props.host));
+      if (displayWidth(full.text) <= props.grid.content) return full;
+      if (props.state.warnings.length === 0 && !props.copied)
+        return { lead: warning, ...exitRow([], armedExit(props.host, props.grid.content, plain)) };
+      return exitRow(
+        [{ text: hasQueue ? 'Lose all' : 'Lose draft' }],
+        exitKey.leave(props.host === 'home-chat' ? 'Home' : 'end', 'Ctrl+C'),
+      );
     }
-    if (!hasQueue) return runningHintRow(true, props.host, plain);
+    if (!hasQueue) return runningHintRow(true, props.host, plain, props.grid.content);
     const warning = {
       text: `${props.queueCount} queued message${props.queueCount === 1 ? '' : 's'} will be discarded`,
     };
@@ -1119,12 +1150,20 @@ function hintFor(
     );
   }
   if (props.running && !hasQueue && !props.notification)
-    return runningHintRow(false, props.host, plain);
+    return runningHintRow(false, props.host, plain, props.grid.content);
   if (!props.running && props.state.sessionTurnCap !== undefined) {
     const cap = { text: `Turn limit ${props.state.sessionTurnCap} reached` };
+    const capped = (exit: LegendExit) => {
+      const row = exitRow([cap], exit);
+      if (displayWidth(row.text) <= props.grid.content) return row;
+      if (!props.copied && props.state.warnings.length === 0)
+        return { lead: cap.text, ...exitRow([], exit) };
+      return exitRow([], exit);
+    };
     if (empty && props.canTakeBack) {
       const exit = exitKey.close('Ctrl+C', 'review queue');
       const required = [cap, { keys: '↑', verb: 'take back' }];
+      if (displayWidth(legend(required, exit, plain)) > props.grid.content) return capped(exit);
       const optional = props.queueActions
         ? [{ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 1 }]
         : [];
@@ -1134,7 +1173,7 @@ function hintFor(
       );
     }
     const exit = empty ? exitKey.close('/', 'commands') : exitKey.close('Ctrl+C', 'review draft');
-    return exitRow([cap], exit);
+    return capped(exit);
   }
   if (props.running || (hasQueue && (empty || props.queueActions))) {
     const exit = props.running
@@ -1168,7 +1207,7 @@ function hintFor(
             [{ text: clipLine(inertLegendText(notice), space, plain ? '...' : '…') }, compact],
             shortExit,
           )
-        : exitHint;
+        : editorActions(plain, props.grid.content)([compact], shortExit);
     }
     const required = [
       { keys: 'Enter', verb: props.running ? 'queue' : empty ? 'send waiting' : 'send draft' },
@@ -1553,6 +1592,13 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           : props.markdown.plainTail(answerColumns, answerRows)
       ).map(screenStreamRow);
       const showFooter = !hideLiveStopHint || props.markdown.elided || lines.length === 0;
+      // The prompt repeats the stop action. Keep the omission disclosure intact
+      // when the live footer cannot hold the whole action beside it.
+      const omission = props.markdown.elided ? dots + ' earlier text omitted' : '';
+      const stop = hideLiveStopHint ? '' : legend([], STOP_THE_TURN);
+      const footer = [omission, stop].filter(Boolean).join(plain ? ' | ' : ' · ');
+      const fitted =
+        displayWidth(spinner + ' ' + footer) <= chromeGrid.content ? footer : omission || stop;
       // Each row stands on the grid with the reply's own role: `agent` on the first row of the stream and on a row that starts with a margin
       // word, drawn only as the inline renderer's word (the full-screen margin of a reply is blank), so a streamed `you   …` row is read as the
       // agent's WHILE it streams, as the finished reply's row will be (review round 2, S2-3).
@@ -1581,13 +1627,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
             {showFooter && (
               <ContentColumn grid={chromeGrid} budget="content">
                 <Text {...dimProps(color)} wrap="truncate-end">
-                  {spinner}{' '}
-                  {props.markdown.elided
-                    ? plain
-                      ? '... earlier text omitted | '
-                      : '… earlier text omitted · '
-                    : ''}
-                  {hideLiveStopHint ? '' : legend([], STOP_THE_TURN)}
+                  {spinner} {fitted}
                 </Text>
               </ContentColumn>
             )}

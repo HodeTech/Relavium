@@ -720,3 +720,12 @@ Both reviewers requested changes on `4feefe458..a338681c6`. They reproduced the 
 The overlapping integrated slice passed 108 tests including the additional input owner and literal command cases. Replace an untyped matcher and discard the return value of JSON parsing in the print assertions. Targeted lint, formatting and type checks passed.
 
 The combined run passed all 28 tasks (24 cached), with 35,867 CLI tests passed and 84 skipped. The 257-round replay took 7.995 seconds. All seven builds passed (six cached). Test isolation covered 1,907 files on the preceding revision. Lint fences, engine dependency checks, tool type checking and six usage control inventory tests passed there.
+
+### Step 3 · Fourth cumulative review
+
+The independent review of `4feefe458..cfa2b15f6` requested changes on two medium findings.
+
+- **Budget pause and Auto withdrawal.** The interactive composer can pause before the line handler runs. Withdrawing permission and submitting at the saved ceiling left the mode at Auto. One of nine tests failed before the fix. Refresh the mode at the interactive check, including a retry. Verify one withdrawal notice, an unchanged accepted mode as a control and no model dispatch. The targeted run passed 138 tests. With this change the combined run passed 28 tasks, including 35,869 CLI tests with 84 skipped, and seven builds.
+- **Narrow editor actions.** The new content width cut through the exit chord or its explanation. An answer with a long tail could also hide Esc in both places. Fit optional keys with their verbs, keep an armed draft warning and the exit destination, and show the omission notice without a partial duplicate stop key. Mount both renderers at 40, 48, 60, 68 and 80 columns, including an in-flight draft interrupted during a long answer. The normal width keeps the full hints. The five targeted files passed 157 tests.
+
+Both corrections together passed 28 tasks (24 cached). The CLI passed 35,879 tests with 84 skipped, including the 257-round replay in 7.916 seconds. All seven builds passed (six cached).

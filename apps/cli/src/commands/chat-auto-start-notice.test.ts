@@ -226,9 +226,14 @@ describe('a chat in `auto` whose operator file changes while it runs', () => {
   });
 });
 
-it.each([true, false])(
-  'keeps the budget pause and independently samples Auto acceptance (accepted=%s)',
-  async (accepted) => {
+it.each([
+  { accepted: true, preflight: false },
+  { accepted: false, preflight: false },
+  { accepted: true, preflight: true },
+  { accepted: false, preflight: true },
+])(
+  'keeps the budget pause and independently samples Auto acceptance (accepted=$accepted, preflight=$preflight)',
+  async ({ accepted, preflight }) => {
     writeGlobal({ mode: 'ask', accepted: true });
     const paused = vi.fn();
     const { deps, policy } = chatDeps(async (ctx) => {
@@ -242,10 +247,17 @@ it.each([true, false])(
         '[preferences]\nchat_max_total_tokens = 15\n' +
           (accepted ? 'auto_risks_accepted = ' + String(AUTO_RISKS_VERSION) + '\n' : ''),
       );
-      await ctx.processLine('held', undefined, undefined, undefined, paused);
-      expect(paused).toHaveBeenCalledWith(
-        expect.objectContaining({ kind: 'reached', used: 15, cap: 15 }),
-      );
+      const reached = { kind: 'reached', used: 15, cap: 15 };
+      if (preflight) {
+        // The composer returns before processLine. Rechecking from the
+        // budget popup should not duplicate the withdrawal record.
+        expect(ctx.reports?.cost?.checkBudget?.()).toMatchObject(reached);
+        expect(ctx.store.getSnapshot().mode).toBe(accepted ? 'auto' : 'ask');
+        expect(ctx.reports?.cost?.checkBudget?.()).toMatchObject(reached);
+      } else {
+        await ctx.processLine('held', undefined, undefined, undefined, paused);
+        expect(paused).toHaveBeenCalledWith(expect.objectContaining(reached));
+      }
       expect(ctx.store.getSnapshot().mode).toBe(accepted ? 'auto' : 'ask');
       expect(noticesOf(ctx.store).filter((text) => text === AUTO_WITHDRAWN_NOTICE)).toHaveLength(
         accepted ? 0 : 1,

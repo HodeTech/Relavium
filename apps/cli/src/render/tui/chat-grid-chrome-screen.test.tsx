@@ -397,3 +397,63 @@ describe('the attachment bar and the header and status values are filtered at th
     },
   );
 });
+
+describe.each(['alt', 'inline'] as const)('editor actions in %s', (renderer) => {
+  it.each([40, 48, 60, 68, 80])(
+    'retains each exit and its consequences at %i columns',
+    async (cols) => {
+      const variant: Variant = { renderer, color: false, size: { cols, rows: 24 } };
+      const m = await mountIn('standalone-chat', variant);
+      const expectHint = (mount: ChatMount, pattern: RegExp) => {
+        const line = mount
+          .frame()
+          .findLast((row) => row.trim() !== '')
+          ?.trimEnd();
+        expect(line, mount.text()).toMatch(pattern);
+        const grid = chatGrid(cols);
+        expect(line?.length).toBeLessThanOrEqual(grid.margin + grid.content);
+      };
+      try {
+        expectHint(m, /\[Ctrl\+C\] end \(twice\)$/u);
+        if (cols === 80) expect(m.text()).toContain('[/] commands | Shift+Tab mode');
+        m.key('draft');
+        await m.settle();
+        expectHint(m, /\[Ctrl\+C\] review draft$/u);
+      } finally {
+        m.unmount();
+      }
+      const live = await mountIn('standalone-chat', variant);
+      try {
+        live.store.apply({
+          sessionId: 's',
+          timestamp: '2026-11-09T00:00:00Z',
+          type: 'session:turn_started',
+          sequenceNumber: 1,
+        });
+        live.store.apply({
+          sessionId: 's',
+          timestamp: '2026-11-09T00:00:00Z',
+          nodeId: 'n',
+          type: 'agent:token',
+          sequenceNumber: 2,
+          model: 'm',
+          token: 'answer '.repeat(360),
+        });
+        live.store.flush();
+        await live.settle();
+        expectHint(live, /Esc stops the turn$/u);
+        expect(live.text()).toContain('earlier text omitted');
+        expect(live.text()).not.toMatch(/earlier text omitted \| (?!Esc stops the turn)/u);
+        if (cols === 80) expect(live.text()).toContain('Enter queue | [Ctrl+C] stop & arm exit');
+        live.key('draft');
+        await live.settle();
+        live.key('\u0003');
+        await live.settle();
+        expect(live.text()).toMatch(/Lose draft|drop draft/u);
+        expectHint(live, /\[Ctrl\+C\] end(?: the session)? \(again\)$/u);
+      } finally {
+        live.unmount();
+      }
+    },
+  );
+});
