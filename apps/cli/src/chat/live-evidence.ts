@@ -106,8 +106,8 @@ export class LiveEvidence implements SessionOriginBinding {
   readonly #assignments = new Map<string, Map<number, string>>();
   #selected: SessionEvidenceScope | undefined;
   #notified = false;
-  #pending: (() => boolean) | undefined;
-  bindRevision(verify: (() => boolean) | undefined): void {
+  #pending: ((check: object) => boolean) | undefined;
+  bindRevision(verify: ((check: object) => boolean) | undefined): void {
     this.#pending = verify;
   }
 
@@ -157,6 +157,7 @@ export class LiveEvidence implements SessionOriginBinding {
     purpose: 'turn' | 'summary',
     model: string,
     provider: string,
+    check: object = {},
   ): boolean {
     if (
       !this.grants.known(scope) ||
@@ -168,9 +169,9 @@ export class LiveEvidence implements SessionOriginBinding {
       return false;
     try {
       return (
-        (this.#pending?.() ?? true) &&
+        (this.#pending?.(check) ?? true) &&
         this.#recipientCurrent() === true &&
-        this.grants.allows(scope, purpose)
+        this.grants.allows(scope, purpose, undefined, check)
       );
     } catch {
       return false;
@@ -229,10 +230,11 @@ export class LiveEvidence implements SessionOriginBinding {
 
   automatic(
     deliveries: readonly DeliveryRecord[],
-    revision: (delivery: WorkerDelivery) => number | undefined,
+    revision: (delivery: WorkerDelivery, check: object) => number | undefined,
   ): SessionEvidenceInput {
+    const check = {};
     const frames = deliveries.map(({ source, data, clipped }): SessionEvidenceFrame => {
-      const current = revision(source);
+      const current = revision(source, check);
       const version = 'request' in source ? source.worker.questionRevision : current;
       if (!current || !version) throw new Error('This worker message is no longer current.');
       const assignment = this.#identity(source.worker.id, current);
@@ -256,17 +258,21 @@ export class LiveEvidence implements SessionOriginBinding {
         clipped,
       };
     });
-    return this.#stage({ type: 'session_evidence', version: 1, purpose: 'automatic', frames });
+    return this.#stage(
+      { type: 'session_evidence', version: 1, purpose: 'automatic', frames },
+      check,
+    );
   }
 
-  #stage(source: SessionEvidenceInput): SessionEvidenceInput {
+  #stage(source: SessionEvidenceInput, check: object = {}): SessionEvidenceInput {
     let staged = this.#scope;
     for (const frame of source.frames) {
       const next = this.intersect(staged, frame.scope);
-      if (!next || !this.allows(next, 'turn', this.#primary.model, this.#primary.provider))
-        throw new Error('Worker evidence no longer available.');
+      if (!next) throw new Error('Worker evidence no longer available.');
       staged = next;
     }
+    if (!this.allows(staged, 'turn', this.#primary.model, this.#primary.provider, check))
+      throw new Error('Worker evidence no longer available.');
     // Every frame in one input has one audience. Use the intersection
     // for the entire batch, preserving the existing strict wire schema.
     const validated = SessionEvidenceInputSchema.safeParse({

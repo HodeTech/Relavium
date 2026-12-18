@@ -1556,6 +1556,14 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
         await chips.submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
         expect(sent).toHaveBeenCalledOnce();
         expect(requests.length).toBeGreaterThanOrEqual(2);
+        const label = {
+          continue: 'Continue with this agent',
+          independent: 'Start independently',
+          handoff: 'New agent with handoff',
+        }[intent];
+        expect(chat.getSnapshot().state.transcript).toContainEqual(
+          expect.objectContaining({ role: 'user', text: text + ' · ' + label }),
+        );
         if (scenario === 'mixed' || scenario === 'wrong-agent') {
           expect(children).toHaveLength(1);
           expect(handler.delegationHost?.list()).toHaveLength(1);
@@ -1784,6 +1792,8 @@ it.each(
         textTurn('Resumed'),
         textTurn('Another review'),
       );
+      await tree.choices?.review('worker');
+      expect(tree.choices?.inspect()).toHaveLength(2);
       const text = 'Review the fix with the prior analysis.';
       const sent = vi.fn();
       await reviewOnce().submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
@@ -1797,6 +1807,23 @@ it.each(
         timeout: 3000,
       });
       await refuse(2);
+      expect(tree.choices?.inspect()).toHaveLength(0);
+      scripts.push(
+        workerToolRound([
+          'later',
+          'delegation_status',
+          { view: 'models', inquiry: { purpose: 'worker', tools: false } },
+        ]),
+        textTurn('Nothing shared'),
+      );
+      await handler.processLine('Check which models are available without reviewing more.');
+      expect(toolOutput(parents.at(-1), 'later')).toMatchObject({ result: { models: [] } });
+      expect(workers).toHaveLength(2);
+      await tree.choices?.review('worker');
+      expect(tree.choices?.inspect()).toHaveLength(2);
+      scripts.push(textTurn('Read the attachment.'));
+      await handler.processLine('Attached excerpt', '@readme', { text: '', attachmentOnly: true });
+      expect(tree.choices?.inspect()).toHaveLength(0);
       expect(tree.attachment?.preview(row.id, 1, 'continue')).toHaveProperty('reason');
       expect(tree.attachment?.preview(row.id, 2, 'handoff')).toHaveProperty('reason');
     } finally {

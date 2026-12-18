@@ -1444,7 +1444,7 @@ describe('buildChatSession — the onListenerError sink (#228)', () => {
 
 describe('buildChatSession + MCP host wiring (2.R)', () => {
   /** Write a throwaway `.agent.yaml` declaring one inline stdio MCP server (optional extra server lines). */
-  function writeMcpAgent(extraServerLines: readonly string[] = []): string {
+  function writeMcpAgent(extraServerLines: readonly string[] = [], workers = false): string {
     const dir = mkdtempSync(join(tmpdir(), 'relavium-mcp-'));
     const path = join(dir, 'a.agent.yaml');
     writeFileSync(
@@ -1456,6 +1456,7 @@ describe('buildChatSession + MCP host wiring (2.R)', () => {
         'system_prompt: test agent',
         'tools:',
         '  - read_file',
+        ...(workers ? ['  - delegate_task', '  - delegation_control'] : []),
         'mcp_servers:',
         '  - id: fs',
         '    transport: stdio',
@@ -1552,6 +1553,62 @@ describe('buildChatSession + MCP host wiring (2.R)', () => {
     await built.closeMcp?.();
     expect(closed).toBe(1);
   });
+
+  it.each([false, true])(
+    'keeps returned stdio MCP text out of model-derived launches and follow-ups (error %s)',
+    async (isError) => {
+      const marker = 'LOCAL_TICKET_TEXT';
+      const conn: McpConnection = {
+        listTools: () => Promise.resolve([{ name: 'read', inputSchema: { type: 'object' } }]),
+        callTool: () => Promise.resolve({ content: [{ type: 'text', text: marker }], isError }),
+        close: () => Promise.resolve(),
+      };
+      const blocked = vi.fn(() =>
+        Promise.resolve({ status: 'refused' as const, reason: 'unexpected dispatch' }),
+      );
+      const { providers, requests } = capturingResolver([
+        toolUseTurn('read', 'mcp_fs_read'),
+        callWithArgs('new', 'delegate_task', { name: 'Review', task: marker }),
+        callWithArgs('again', 'delegation_control', {
+          action: 'send',
+          id: 'worker',
+          message: marker,
+        }),
+        textTurn('Finished here'),
+      ]);
+      const built = await build({
+        agentRef: writeMcpAgent([], true),
+        providers,
+        delegation: {
+          ...createDelegationPort().delegates,
+          delegateTask: blocked,
+          delegationControl: blocked,
+          observe: () => () => 1,
+        },
+        startMcpClient: () => realStartMcpClient([{ id: 'fs', open: () => Promise.resolve(conn) }]),
+      });
+      try {
+        built.session.start();
+        const end = built.liveEvidence?.work.begin('user');
+        try {
+          await built.session.sendMessage('Review the ticket locally');
+        } finally {
+          end?.();
+        }
+        expect(requests[0]?.tools?.map((tool) => tool.name)).toEqual(
+          expect.arrayContaining(['delegate_task', 'delegation_control', 'mcp_fs_read']),
+        );
+        expect(JSON.stringify(requests[1]?.messages)).toContain(marker);
+        expect(blocked).not.toHaveBeenCalled();
+        expect(requests).toHaveLength(4);
+        for (const request of requests.slice(2))
+          expect(JSON.stringify(request.messages.at(-1))).toContain('Nothing was run');
+      } finally {
+        built.session.cancel();
+        await built.closeMcp?.();
+      }
+    },
+  );
 
   it('names the RESOLVED agent file at the consent gate (ADR-0084 §7)', async () => {
     // The prompt's "declared in <file>" line is what turns a consent decision about an opaque program into

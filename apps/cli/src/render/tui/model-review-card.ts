@@ -45,7 +45,7 @@ export function modelReviewFrame(
   const summary =
     (state.scope === 'task'
       ? review.idle
-        ? 'One assignment per choice on your next instruction'
+        ? 'One assignment per choice on your next message'
         : 'One assignment per choice this turn'
       : scopeLabels[state.scope]) +
     ' · ' +

@@ -107,8 +107,16 @@ class InventoryPage {
 }
 type CatalogRead = Map<Inventory, InventoryPage>;
 const projections = new WeakMap<object, CatalogRead>();
-export function inspectRoutes() {
+function snapshot(check: object) {
+  const cached = projections.get(check);
+  if (cached) return cached;
   const pages: CatalogRead = new Map();
+  projections.set(check, pages);
+  projections.set(pages, pages);
+  return pages;
+}
+export function inspectRoutes(check: object = {}) {
+  const pages = snapshot(check);
   const inspect = (route: WorkerRoute) => route.inspect(pages);
   projections.set(inspect, pages);
   return inspect;
@@ -123,7 +131,7 @@ export interface WorkerRoute {
   readonly effort?: ReasoningEffort;
   readonly scope: 'inherited' | 'task' | 'chat';
   readonly valid: () => boolean;
-  readonly returns: () => boolean;
+  readonly returns: (check?: object) => boolean;
   readonly unchanged: (page: InventoryPage) => boolean;
   readonly owner: object;
   readonly releaseReturn: () => void;
@@ -324,7 +332,7 @@ export class WorkerChoices {
   readonly #stops = new Map<() => void, Grant | undefined>();
   readonly #aliases = new Map<string, Grant>();
   readonly #watchers = new Set<(inspect: ReturnType<typeof inspectRoutes>) => void>();
-  readonly #checks = new WeakMap<object, InventoryPage>();
+
   #mode: string;
   observeMode() {
     const next = this.#host.mode();
@@ -484,6 +492,9 @@ export class WorkerChoices {
             | undefined;
           const accounts = new Map<ModelPickerEntry, Capture>();
           let approved = false;
+          const preparation = new AbortController();
+          const cancelPreparation = () => preparation.abort();
+          controller.signal.addEventListener('abort', cancelPreparation, { once: true });
           try {
             approved = await this.#host.review(
               {
@@ -498,15 +509,15 @@ export class WorkerChoices {
                           for (const index of indices) {
                             const item = choices[index];
                             if (!item?.entry.deployment) continue;
-                            if (!item.witness?.() || controller.signal.aborted) return false;
+                            if (preparation.signal.aborted || !item.witness?.()) return false;
                             const observed = await this.#host.catalog.captureWorkerAccount?.(
                               item.entry.deployment,
-                              controller.signal,
+                              preparation.signal,
                             );
-                            if (!observed?.()) return false;
+                            if (preparation.signal.aborted || !observed?.()) return false;
                             accounts.set(item.entry, observed);
                           }
-                          return !controller.signal.aborted;
+                          return !preparation.signal.aborted;
                         } catch {
                           return false;
                         }
@@ -524,6 +535,8 @@ export class WorkerChoices {
               controller.signal,
             );
           } finally {
+            cancelPreparation();
+            controller.signal.removeEventListener('abort', cancelPreparation);
             signal?.removeEventListener('abort', abort);
             if (this.#review === controller) this.#review = undefined;
           }
@@ -702,9 +715,7 @@ export class WorkerChoices {
     return (inspect = inspectRoutes()) => {
       try {
         if (epoch !== this.#epoch || this.#closed) return false;
-        const pages = projections.get(inspect);
-        const page = pages?.get(this.#host) ?? new InventoryPage(this.#load());
-        pages?.set(this.#host, page);
+        const page = this.#page(inspect);
         return (
           page.live(this.#host) &&
           (!route || route.unchanged(page)) &&
@@ -783,6 +794,15 @@ export class WorkerChoices {
         this.#parent(grant.entry),
     );
   }
+  #page(check: object) {
+    const pages = snapshot(check);
+    let page = pages.get(this.#host);
+    if (!page) {
+      page = new InventoryPage(this.#load());
+      pages.set(this.#host, page);
+    }
+    return page;
+  }
   allowsDiscovery(
     key: string,
     purpose: import('../chat/evidence-grants.js').EvidencePurpose,
@@ -791,16 +811,11 @@ export class WorkerChoices {
     receiver?: object,
   ) {
     const grant = this.#grants.get(key) ?? this.#aliases.get(key);
-    const projection = check ? projections.get(check) : undefined;
-    let page = check ? (projection?.get(this.#host) ?? this.#checks.get(check)) : undefined;
-    if (check && !page) {
-      try {
-        page = new InventoryPage(this.#load());
-      } catch {
-        return false;
-      }
-      projection?.set(this.#host, page);
-      this.#checks.set(check, page);
+    let page: InventoryPage | undefined;
+    try {
+      if (check) page = this.#page(check);
+    } catch {
+      return false;
     }
     if (
       !grant ||
@@ -875,7 +890,13 @@ export class WorkerChoices {
         ...(entry.deployment ? { deployment: entry.deployment } : {}),
         ...(effort ? { effort } : {}),
         scope,
-        returns: () => returns(),
+        returns: (check) => {
+          try {
+            return returns(check ? this.#page(check) : undefined);
+          } catch {
+            return false;
+          }
+        },
         inspect: (pages) => {
           try {
             let entries = pages.get(this.#host);
@@ -885,6 +906,7 @@ export class WorkerChoices {
             }
             return (
               returns(entries) &&
+              (!grant || grant.scope !== 'task' || grant.owner === owner) &&
               !grant?.closed &&
               !reason(entry, inquiry, this.#host.capped(), this.#parent(entry))
             );

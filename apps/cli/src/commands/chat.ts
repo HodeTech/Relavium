@@ -265,7 +265,7 @@ import {
   type ChatRequestContext,
 } from '../chat/request-context-port.js';
 import type { ChatUndo } from '../undo/session.js';
-import { ReportSelection, type ReportTurn } from '../delegation/report-selection.js';
+import { intentLabels, ReportSelection, type ReportTurn } from '../delegation/report-selection.js';
 import { WorkerInbox } from '../delegation/delivery-batch.js';
 import { workerNotices } from '../delegation/worker-notices.js';
 import { budgetAdmissionError } from '../config/errors.js';
@@ -3331,7 +3331,7 @@ export function createChatLineHandler(
   }
   const reportProgress = interactive ? workerNotices(emitOutput) : emitOutput;
   const inbox: WorkerInbox = new WorkerInbox(
-    (source) => delegationHost?.isDeliveryPending(source) === true,
+    (source, check) => delegationHost?.isDeliveryPending(source, check) === true,
     (source) => {
       delegationHost?.recordDelivery(source, { state: 'dropped' });
       store.launchAttention(source.worker.id);
@@ -4566,7 +4566,7 @@ export function createChatLineHandler(
         if (attempt) {
           if (!owner) throw new Error('Worker delivery is unavailable in this session.');
           owner.bindRevision(
-            () => built.session.canContinueRecipient() && automatic?.current() === true,
+            (check) => built.session.canContinueRecipient() && automatic?.current(check) === true,
           );
         }
         if (reportTurn) {
@@ -4584,10 +4584,8 @@ export function createChatLineHandler(
         const evidence = reportTurn
           ? owner?.attachment(line, reportTurn.reports)
           : attempt
-            ? owner?.automatic(attempt.frames, (source) =>
-                delegationHost?.isDeliveryPending(source)
-                  ? delegationHost.deliveryRevision(source)
-                  : undefined,
+            ? owner?.automatic(attempt.frames, (source, check) =>
+                delegationHost?.deliveryRevision(source, check),
               )
             : undefined;
         const receipt: TurnReceipt = { saved: false };
@@ -4662,7 +4660,10 @@ export function createChatLineHandler(
                 : 'derived',
           reportTurn?.target,
         );
-        const endChoices = owner?.work.user ? workerChoices?.beginTurn(owner.work.turn) : undefined;
+        // End the idle permission window on the next user message, including
+        // selections and file-only turns. Only WorkMandate grants launch rights.
+        const endChoices =
+          owner && kind === 'user' ? workerChoices?.beginTurn(owner.work.turn) : undefined;
         try {
           if (reportTurn && evidence) {
             const wire = [line, ...evidence.frames.map((frame) => frame.excerpt)].join('\n\n');
@@ -5152,8 +5153,10 @@ export function createChatLineHandler(
                 const display =
                   input.display +
                   ' · ' +
-                  String(turn.reports.length) +
-                  (turn.reports.length === 1 ? ' worker report' : ' worker reports');
+                  (turn.target
+                    ? intentLabels[turn.target.intent]
+                    : String(turn.reports.length) +
+                      (turn.reports.length === 1 ? ' worker report' : ' worker reports'));
                 await sendUserTurnNow(
                   input.text,
                   display,

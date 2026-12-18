@@ -3475,3 +3475,94 @@ All 28 lint, type and test tasks and seven builds passed. CLI passed
 All 177 bootstrap controls and the finite bundle check passed with
 252 outputs, 1,181 inputs and 18 dependencies. The pinned CLI count
 remained 571 and all 23 usage and 141 secrets mutation sites matched.
+
+In a separate copy of `e568c6552` the 19-agent stress fixture passed
+eight cycles. Each ended with four resources and zero timers. Across
+three measured cycles per response size after warmup, the heap changes
+at 16 agents in KiB were 1,208 / 1,170 / 1,079 for short responses and
+2,214 / 2,151 / 2,099 for long responses. At 19 agents the changes were
+1,361 / 1,359 / 1,248 and 2,513 / 2,526 / 2,447. The p95 from local
+launch to the parent request over 57 observations per response size
+was 97.37 / 115.42 ms.
+
+### Step 7a · Fourth cumulative D64 review
+
+The general review of `fc5718189..e568c6552` requested one high,
+three medium and three low corrections. The separate security
+sitting requested one high, one medium and one low correction.
+
+- An idle permission survived a submitted Activity instruction. In the
+  review fixture an unrelated later instruction could launch a third
+  worker on either chat layout with either inherited or explicit
+  selection. Expire the unused choices on submission even when the
+  selected action cannot use them. The four combinations keep the
+  two intended calls and reveal no unused task choice. Show the
+  chosen intent alongside the instruction in the transcript.
+- Bind local MCP responses to their recipient, including tool errors
+  over stdio. Both synthetic results reached the root and previously
+  allowed a new assignment and a follow-up in an isolated copy. Both
+  transfers now stop. The original chat can continue.
+- Recheck the chat effort pin on inherited nested dispatch, including
+  a queued follow-up. Both forms of inheritance formerly allowed a
+  second nested assignment at High after the Low restriction. Only the
+  first assignment remains. Cancelling account review also cancels
+  preparation before a second capture.
+- Eight settled workers with two choices and an 800-entry catalog
+  cost 216 catalog reads to stage one batch. Intersect the witnesses
+  before validating the batch and reuse the projection only during
+  each synchronous check. The maintained control counts one read
+  each for staging, checking pending evidence and rechecking use.
+  Withdrawal remains effective between checks.
+- Propagate caller cancellation independently of tool authority.
+  Release the status waiter, clock and listeners without consuming
+  a result or stopping the worker. Exercise both direct and nested
+  callers. Give an actionable refusal if the selected connection
+  changes during session construction.
+- Clarify default inheritance and exercise the inquiry, choice, report
+  revision and deliverable schemas directly. The eleven affected
+  suites passed 576 cases with one skipped. After the transcript
+  correction all 65 delivery cases passed. Shared passed all 22
+  delegation cases.
+
+In the same fixture on a private copy, take, stage, pending and later
+checks led to 16 / 216 / 32 / 16 catalog reads on `e568c6552` and
+1 / 1 / 1 / 1 after correction. During a concurrent monorepo test run,
+with four warmups and 36 observations on each version, the median
+and p95 of staging in milliseconds were 64.86 / 73.25 before and
+1.02 / 2.82 after. The runs were sequential under varying load.
+
+An additional check by the author found a related case after the
+Activity correction. A message consisting solely of an attachment left
+both unused choices available in all four host and selection pairs.
+Tie the idle window to the next submitted user message, including a
+skill, a file alone or a queued message. Keep automatic worker delivery
+separate. The four previous failures now pass. The card names the
+message boundary and does not grant a launch to a derived turn.
+
+In a separate copy with synthetic inventories and a local decision
+selecting all eligible rows for discovery, each reply after review
+held six entries in 2,383 bytes. Five warmups and 36 reads followed
+the first lookup and review. This isolates the chooser, excluding
+rendering, network and human delay. Each scope used a new inventory
+in the same process. Memory includes test spies after forced GC.
+The four runs used zero planner calls or provider tokens.
+
+| Purpose | Entries | First lookup ms | Review ms | Warm median / p95 / max ms | Heap change KiB |
+|---|---:|---:|---:|---:|---:|
+| Worker | 150 | 2.88 | 16.75 | 3.36 / 3.56 / 3.92 | 615 |
+| Workflow | 150 | 0.26 | 13.16 | 3.31 / 3.47 / 3.54 | 237 |
+| Worker | 1,000 | 0.43 | 87.52 | 21.74 / 23.07 / 23.17 | 1,624 |
+| Workflow | 1,000 | 0.46 | 93.28 | 21.64 / 21.94 / 22.42 | 1,538 |
+
+Under concurrent suite load the respective p95 times were 4.83,
+4.30, 28.15 and 26.62 ms. Review of all 1,000 took 102 and 106 ms.
+These observations do not qualify workflow node dispatch.
+
+All 28 tasks and seven builds passed again after the message fix.
+CLI passed 36,972 cases with 84 skipped, shared 2,066 with one
+skipped, core 6,795 with one skipped and DB 1,566. I overlapped an
+earlier bootstrap check with a rebuild and the entry load witness
+failed as the output directory was cleaned. With the final build
+complete all 177 controls passed. Bundle closure passed at 252
+outputs, 1,181 inputs and 18 dependencies. The 571 pinned CLI cases
+and the 23 usage and 141 secrets mutation sites matched.

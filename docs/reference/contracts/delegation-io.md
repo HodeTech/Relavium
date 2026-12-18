@@ -8,8 +8,9 @@
 > [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md).
 
 [ADR-0240](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md)
-supersedes ADR-0201 for the [planned MVP-12 selection work](../../roadmap/phases/mvp-12/worker-choice.md).
-The current one-off path still inherits the verified parent selection.
+supersedes ADR-0201 for [live worker selection](../../roadmap/phases/mvp-12/worker-choice.md).
+A one-off worker inherits the verified parent selection by default. An explicit
+choice binds the worker to the reviewed model and connection.
 
 ## What it is
 
@@ -80,8 +81,9 @@ call that cannot succeed.
 | { status: 'refused'; reason: string }
 ```
 
-`wait_ms` is bounded to 30,000 ms and the id list to `DELEGATION_STATUS_MAX_IDS`. A model read of a completed
-result marks it **consumed**: the host will not deliver the same result again as a new parent turn. An operator
+`wait_ms` is bounded to 30,000 ms and the id list to `DELEGATION_STATUS_MAX_IDS`. Cancelling
+the caller ends its wait without reading the result or stopping that worker.
+A model read of a completed result marks it **consumed**: the host will not deliver the same result again as a new parent turn. An operator
 reading it in `/activity` or the agents dock does not consume it. A live worker's snapshot carries a bounded
 `question` while it waits on an answer. A read of that text
 inherits the question revision as well as the assignment restriction.
@@ -131,8 +133,11 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   the account check nor the local account label.
 
 A task permission covers one accepted assignment per selected choice in
-the current user turn. From idle Settings it applies to the next user
-instruction. An unclaimed permission expires at that turn boundary.
+the current user turn. From idle Settings the window ends after the
+next submitted user message, including a selection through Activity,
+a queued message or a file alone. The submission may itself be ineligible
+to launch a worker. Automatic worker delivery does not use the window. An unclaimed
+permission expires at that turn boundary.
 A one-assignment permission refuses additional work even while running.
 An answer can resolve the existing question. Only the automatic turn
 already handling that question can finish with its resolution.
@@ -141,7 +146,10 @@ assignment even when a sibling choice is unused. A separate withdrawal
 still applies to these facts. A model-derived brief needs a worker
 permission on every contributing choice, including when it goes to the
 inherited connection. Discovery or a different purpose cannot authorize
-that transfer. Withdrawing one choice stops active assignments that
+that transfer. Results and returned errors from a chat MCP server
+stay with the approved chat recipient, including when the server uses
+local stdio. A worker selection alone cannot convey that material.
+Withdrawing one choice stops active assignments that
 depend on its facts, including a pending question. Settlement closes
 dispatch at each hop. Retire unclaimed choices at the turn boundary
 and release expired grants when the last admitted return ends.
@@ -304,14 +312,16 @@ answer back with `delegation_control {action:'answer'}`.
 
 Every launch intersects the allowed set with the parent's **offered** tools (not merely its declared grant). A
 catalog agent's authored tools are clamped the same way; its authored model/provider is kept. An ephemeral
-specialist inherits the parent's verified model and provider, along with the
+specialist by default inherits the parent's verified model and provider, along with the
 effective reasoning effort at launch, including an explicit `off`.
 For an explicit one-off selection, pass `choice: { key, effort? }` to
 `delegate_task` with `inherit` or the reviewed key. Recheck the live
 choice and its permission for each attempt. Refuse a stale choice,
 an unsupported effort or an expired permission without substituting
 another connection. A chat effort restriction on the
-current model also covers new inherited assignments. A pinned effort
+current model also covers new inherited assignments and follow-ups
+to nested workers. A conflicting pin blocks dispatch even when the
+child inherits a previously approved tier. A pinned effort
 applies to automatic conversation summaries. The client request alone
 cannot establish what a provider did. The operator can withdraw a
 grant during a run.

@@ -1,5 +1,5 @@
 import { EvidenceTools } from '../chat/evidence-tools.js';
-import { workerBatch, workerData } from './delivery-batch.js';
+import { workerBatch, workerData, WorkerInbox } from './delivery-batch.js';
 import { LiveEvidence } from '../chat/live-evidence.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -173,6 +173,7 @@ class FakeChild implements DelegatedChildSession {
 function rig(options?: {
   readonly uuid?: () => string;
   readonly failStart?: boolean;
+  readonly onBuild?: () => void;
   readonly parentDeployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   readonly parentReasoningEffort?: () => import('@relavium/shared').ReasoningEffort | undefined;
   readonly hang?: boolean;
@@ -275,6 +276,7 @@ function rig(options?: {
           throw new Error('Build fault');
         });
       children.push(child);
+      options?.onBuild?.();
       return Promise.resolve(child);
     },
     onSettledActivity: (outcome) => journal.push(outcome),
@@ -3444,7 +3446,12 @@ it('withholds a handoff derivative on source withdrawal, including a later reque
   }
 });
 
-async function taskChoices(modelId = 'other', pinned?: 'low', scope: 'task' | 'chat' = 'task') {
+async function taskChoices(
+  modelId = 'other',
+  pinned?: 'low',
+  scope: 'task' | 'chat' = 'task',
+  current = () => true,
+) {
   const { WorkerChoices } = await import('./worker-choices.js');
   const choices = new WorkerChoices({
     catalog: {
@@ -3463,7 +3470,7 @@ async function taskChoices(modelId = 'other', pinned?: 'low', scope: 'task' | 'c
         ],
         refreshedAt: undefined,
       }),
-      captureConnection: () => () => true,
+      captureConnection: () => current,
     },
     parent: { provider: 'anthropic', model: 'claude-test' },
     review: (r) => {
@@ -3597,13 +3604,13 @@ it.each(['skip', 'answer', 'timeout'])(
   },
 );
 
-it('shares one catalog read across 16 active workers and stops dependent work and questions on withdrawal', async () => {
+async function largeChoices(onLoad: () => void) {
   const { WorkerChoices } = await import('./worker-choices.js');
-  let loads = 0;
+
   const choices = new WorkerChoices({
     catalog: {
       load: () => {
-        loads++;
+        onLoad();
         return {
           refreshedAt: undefined,
           entries: [
@@ -3633,6 +3640,79 @@ it('shares one catalog read across 16 active workers and stops dependent work an
     current: () => true,
     parentCurrent: () => true,
   });
+  return choices;
+}
+it('validates eight automatic results in one synchronous catalog snapshot per use', async () => {
+  let loads = 0;
+  const choices = await largeChoices(() => {
+    loads++;
+  });
+
+  const { host, outcomes } = rig({ choices });
+  try {
+    const evidence = new LiveEvidence(
+      { model: 'claude-test', provider: 'anthropic' },
+      () => true,
+      () => {},
+    );
+    host.bindEvidence(evidence);
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[1]) throw new Error('No choice');
+    evidence.protect(
+      reply.models.map((m) => ({ id: m.choice, source: 'model-discovery' as const, revision: 1 })),
+    );
+    for (let i = 0; i < 8; i++) {
+      const launch = await host.delegateTask({
+        name: 'Reviewer',
+        task: 'Review',
+        tools: [],
+        choice: { key: reply.models[1].choice },
+      });
+      expect(launch.status).toBe('accepted');
+    }
+    await host.status(undefined, 1000);
+    const inbox = new WorkerInbox(
+      (item, check) => host.isDeliveryPending(item, check),
+      () => {
+        throw new Error('No drop expected');
+      },
+    );
+    for (const item of outcomes) inbox.enqueue(item);
+    loads = 0;
+    const batch = inbox.take();
+    expect(batch.frames).toHaveLength(8);
+    expect(loads).toBe(1);
+    const delivery = host.trackDeliveries(outcomes);
+    evidence.bindRevision(delivery.current);
+    loads = 0;
+    const staged = evidence.automatic(batch.frames, (source, check) =>
+      host.deliveryRevision(source, check),
+    );
+    expect(loads).toBe(1);
+    const scope = staged.frames[0]?.scope;
+    if (!scope) throw new Error('No scope');
+    const allows = () => evidence.allows(scope, 'turn', 'claude-test', 'anthropic');
+    loads = 0;
+    expect(allows()).toBe(true);
+    expect(loads).toBe(1);
+    delivery.end();
+    evidence.bindRevision(undefined);
+    loads = 0;
+    expect(allows()).toBe(true);
+    expect(loads).toBe(1);
+    choices.actions.inspect()[0]?.withdraw();
+    expect(allows()).toBe(false);
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+it('shares one catalog read across 16 active workers and stops dependent work and questions on withdrawal', async () => {
+  let loads = 0;
+  const choices = await largeChoices(() => {
+    loads++;
+  });
+
   const { host, children, built } = rig({
     choices,
     hang: true,
@@ -3842,3 +3922,129 @@ it.each(['off', 'high', 'pinned'] as const)(
     }
   },
 );
+
+it.each([true, false])(
+  'applies a later root limit to nested inherited work without exposing discovery (implicit %s)',
+  async (implicit) => {
+    const choices = await taskChoices('claude-test', 'low', 'chat');
+    const { host, children, built } = rig({
+      choices,
+      parentReasoningEffort: () => 'high',
+      maxDepth: 3,
+      hang: true,
+      onQuestion: () => {},
+    });
+    try {
+      const lead = await host.delegateTask({
+        name: 'Lead',
+        task: 'First',
+        ...(implicit ? {} : { choice: { key: 'inherit' } }),
+      });
+      if (lead.status !== 'accepted') throw new Error(lead.reason);
+      const nested = built[0]?.options.delegation;
+      if (!nested) throw new Error('No nested delegation');
+      const leaf = await nested.delegateTask({ name: 'Leaf', task: 'Review' });
+      if (leaf.status !== 'accepted') throw new Error(leaf.reason);
+      const id = leaf.worker.id;
+      expect(
+        (await nested.delegationControl({ action: 'send', id, message: 'Queue' })).status,
+      ).toBe('ok');
+      await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+      children[1]?.release();
+      await nested.delegationStatus([id], 1000);
+      expect(children[1]?.sent).toHaveLength(1);
+      expect(
+        (await nested.delegationControl({ action: 'send', id, message: 'Second' })).status,
+      ).toBe('refused');
+      expect((await nested.delegateTask({ name: 'Another', task: 'More' })).status).toBe('refused');
+      expect(built).toHaveLength(2);
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it.each([true, false])(
+  'cancels status waits at the dispatch boundary without consuming a report (nested %s)',
+  async (nested) => {
+    const { host, port, built } = rig({ hang: true, maxDepth: 2, onQuestion: () => {} });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Review' });
+      if (lead.status !== 'accepted') throw new Error(lead.reason);
+      const delegates = nested ? built[0]?.options.delegation : port.delegates;
+      if (!delegates) throw new Error('Missing delegates');
+      const target = nested
+        ? await delegates.delegateTask({ name: 'Child', task: 'Inspect' })
+        : lead;
+      if (target.status !== 'accepted') throw new Error(target.reason);
+      const abort = new AbortController();
+      const ctx: ToolDispatchContext = {
+        ...delegates,
+        signal: abort.signal,
+        nodeId: 'parent',
+        grantedToolIds: new Set(['delegation_status']),
+        config: {},
+        toolPolicy: {},
+        fsScope: 'sandboxed',
+        gateApproved: false,
+        effects: unwiredEffectJournal(),
+        effectSlot: 0,
+      };
+      const call = {
+        type: 'tool_call' as const,
+        id: 'wait',
+        name: 'delegation_status',
+        args: { ids: [target.worker.id], wait_ms: 30000 },
+      };
+      const mediation = delegationDispatch(
+        call,
+        ctx,
+        delegates,
+        nested ? 'child-1' : 'owner-session',
+      );
+      if (!mediation?.context.delegationStatus) throw new Error('Missing status');
+      const added = vi.spyOn(abort.signal, 'addEventListener'),
+        removed = vi.spyOn(abort.signal, 'removeEventListener');
+      const status = mediation.context.delegationStatus(call.args.ids, 30000);
+      await Promise.resolve();
+      abort.abort();
+      expect(await status).toEqual([{ status: 'refused', reason: 'Worker session unavailable.' }]);
+      expect(added).toHaveBeenCalledOnce();
+      expect(removed).toHaveBeenCalledOnce();
+      expect(mediation.contributions).toEqual([]);
+      expect(host.operator.worker(target.worker.id)?.status).toBe('running');
+    } finally {
+      await host.close();
+    }
+  },
+);
+it('shows an actionable connection change after asynchronous worker construction', async () => {
+  let connected = true;
+  const choices = await taskChoices('other', undefined, 'task', () => connected);
+  const { host, children } = rig({
+    choices,
+    onBuild: () => {
+      connected = false;
+    },
+  });
+  try {
+    const turn = {};
+    choices.beginTurn(turn);
+    const offer = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, turn);
+    if (!('models' in offer) || !offer.models[0]) throw new Error('No choice');
+    const launch = await host.delegateTask({
+      name: 'Reviewer',
+      task: 'Review',
+      tools: [],
+      choice: { key: offer.models[0].choice },
+    });
+    if (launch.status !== 'accepted') throw new Error(launch.reason);
+    await host.status([launch.worker.id], 1000);
+    expect(children[0]?.sent).toHaveLength(0);
+    expect(host.operator.worker(launch.worker.id)?.error).toMatch(/Models|Activity/);
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});

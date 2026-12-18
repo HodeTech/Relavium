@@ -1079,6 +1079,7 @@ function buildSessionRuntime(
       });
   };
   const innerRegistry = createToolRegistry({ tools, host });
+  const mcpIds = new Set(tools.filter((tool) => tool.source === 'mcp').map((tool) => tool.id));
   const governed = governedToolIds(tools);
   const evidenceTools = new EvidenceTools(governed, opts.delegation, sessionId);
   const dispatch: ToolRegistry['dispatch'] = async (call, context) => {
@@ -1194,13 +1195,15 @@ function buildSessionRuntime(
         if (!ctx.signal?.aborted) contextFault?.('capture');
       }
     }
-    // Do not lose a network recipient boundary when the root paraphrases
-    // a tool result or compacts it before starting a different worker.
+    // An MCP result is addressed to this chat even over local stdio.
+    // Successful dispatch includes a server's returned diagnostic text.
+    // Network profiles additionally distinguish a sent error from a local refusal.
     if (
       opts.delegation &&
-      pending &&
-      (outcome.events.result.success ||
-        ('networkReceipt' in pending.context && pending.context.networkReceipt().sent))
+      (pending
+        ? outcome.events.result.success ||
+          ('networkReceipt' in pending.context && pending.context.networkReceipt().sent)
+        : mcpIds.has(call.name) || call.name === 'mcp_call')
     )
       liveEvidence.protect([{ id: 'network', revision: 1, source: 'network' }]);
     mediation?.returned(outcome, () => {
@@ -1227,7 +1230,7 @@ function buildSessionRuntime(
   const toolChoice =
     opts.builtInChat && opts.noticeSurface === 'tui'
       ? new ToolChoice(
-          new Set(tools.filter((tool) => tool.source === 'mcp').map((tool) => tool.id)),
+          mcpIds,
           (name) =>
             (name === 'web_search' && !!keyed) ||
             (name === 'http_request' && !!pages) ||

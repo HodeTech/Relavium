@@ -55,11 +55,15 @@ export class EvidenceGrants {
   has(scope: SessionEvidenceScope, source: Contribution['source']) {
     return this.#entries.get(scope.audience)?.some((entry) => entry.source === source) === true;
   }
-  allows(scope: SessionEvidenceScope, purpose: EvidencePurpose, target?: string) {
+  allows(
+    scope: SessionEvidenceScope,
+    purpose: EvidencePurpose,
+    target?: string,
+    check: object = {},
+  ) {
     const parts = this.#entries.get(scope.audience);
     if (!parts) return false;
     if ((purpose === 'continue' || purpose === 'handoff') && !parts.length) return false;
-    const check = {};
     return parts.every((entry) => {
       if (entry.source === 'network') return purpose === 'turn' || purpose === 'summary';
       if (this.#policy) return this.#policy(entry, purpose, target, check);

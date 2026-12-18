@@ -522,3 +522,57 @@ it('keeps a stale inherited cap visible and closed until review or explicit with
     effort: 'low',
   });
 });
+
+it('stops grouped account preparation when the operator skips a pending review', async () => {
+  const entries: ModelPickerEntry[] = [];
+  entries.length = 0;
+  for (const route of ['one', 'two'])
+    entries.push({
+      ...row(1),
+      provider: 'local-pair',
+      deployment: {
+        provider: 'local-pair',
+        model: 'm-01',
+        route,
+        routeKey: (route === 'one' ? 'a' : 'b').repeat(64),
+      },
+      routeId: route,
+    });
+
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let preparation: Promise<boolean> | undefined;
+  const capture = vi.fn(async () => {
+    await held;
+    return () => true;
+  });
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => ({ entries, refreshedAt: undefined }),
+      captureConnection: () => () => true,
+      captureWorkerAccount: capture,
+    },
+    parent,
+    current: () => true,
+    parentCurrent: () => true,
+    mode: () => 'ask',
+    capped: () => false,
+    review: (review) => {
+      preparation = review.prepare?.([0, 1]);
+      return Promise.resolve(false);
+    },
+  });
+  try {
+    await choices.browse({ ...query, review: true }, 1, {});
+    expect(capture).toHaveBeenCalledOnce();
+    release();
+    expect(await preparation).toBe(false);
+    expect(capture).toHaveBeenCalledOnce();
+    expect(choices.actions.inspect()).toEqual([]);
+  } finally {
+    release();
+    choices.close();
+  }
+});

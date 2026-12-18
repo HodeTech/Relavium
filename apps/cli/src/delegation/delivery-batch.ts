@@ -144,10 +144,10 @@ export function workerData(item: WorkerDelivery, nested = false): WorkerData {
 const ROOT_CAPACITY = 4 * MAX_WORKER_FRAMES;
 export class WorkerInbox {
   #pending: WorkerDelivery[] = [];
-  readonly #current: (source: WorkerDelivery) => boolean;
+  readonly #current: (source: WorkerDelivery, check: object) => boolean;
   readonly #dropped: (source: WorkerDelivery) => void;
   constructor(
-    current: (source: WorkerDelivery) => boolean,
+    current: (source: WorkerDelivery, check: object) => boolean,
     dropped: (source: WorkerDelivery) => void,
   ) {
     this.#current = current;
@@ -157,13 +157,15 @@ export class WorkerInbox {
     return this.#pending.length;
   }
   enqueue(item: WorkerDelivery): void {
-    this.#pending = this.#pending.filter((other) => other !== item && this.#current(other));
-    if (!this.#current(item)) return;
+    const check = {};
+    this.#pending = this.#pending.filter((other) => other !== item && this.#current(other, check));
+    if (!this.#current(item, check)) return;
     this.#pending.push(item);
     this.#bound();
   }
   take() {
-    this.#pending = this.#pending.filter(this.#current);
+    const check = {};
+    this.#pending = this.#pending.filter((item) => this.#current(item, check));
     const pending = this.#pending;
     // A question can be holding a live child. Preserve FIFO order within each class.
     const ordered = [
@@ -176,7 +178,10 @@ export class WorkerInbox {
     return batch;
   }
   restore(sources: readonly WorkerDelivery[]) {
-    this.#pending = [...new Set([...sources, ...this.#pending])].filter(this.#current);
+    const check = {};
+    this.#pending = [...new Set([...sources, ...this.#pending])].filter((item) =>
+      this.#current(item, check),
+    );
     this.#bound();
   }
   #bound() {
