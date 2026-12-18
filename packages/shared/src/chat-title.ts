@@ -31,6 +31,23 @@ export type ChatTitleActivation = z.infer<typeof ChatTitleActivationSchema>;
 export const ChatTitlePurposeSchema = z.enum(['automatic', 'suggestion']);
 export type ChatTitlePurpose = z.infer<typeof ChatTitlePurposeSchema>;
 
+const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const TitleClaimSchema = z
+  .object({
+    operator: digest,
+    process: z.string().uuid(),
+    connection: digest,
+    generation: z.string().uuid().nullable(),
+    purpose: ChatTitlePurposeSchema,
+    attemptId: z.string().uuid(),
+    expectedRevision: count,
+    workingDir: z.string().min(1).max(32768),
+    limits: z.object({ tokens: count, usd: count }).strict(),
+    startedAt: z.string().datetime(),
+  })
+  .strict();
+export type TitleClaim = Readonly<z.infer<typeof TitleClaimSchema>>;
+
 export const CHAT_TITLE_BYTES = 2048;
 export const CHAT_TITLE_OUTPUT_TOKENS = 128;
 export const CHAT_TITLE_DEADLINE_MS = 5000;
@@ -44,7 +61,11 @@ function fit(text: string, bytes: number): string {
     if (bytes < 0) break;
     end += segment.length;
   }
-  return text.slice(0, end).trimEnd();
+  let clipped = text.slice(0, end);
+  // Both fitting passes can split a reference. Never authorize its prefix.
+  if (end < text.length && /^\p{N}/u.test(text.slice(end).normalize('NFKC')))
+    clipped = clipped.replace(/[#＃]\s*[\p{N}]*$/u, '');
+  return clipped.trimEnd();
 }
 
 /** Check each entire submission before making a bounded excerpt. */
@@ -79,11 +100,12 @@ export function modelChatName(raw: string, excerpt: string, project: Check): Cha
   if (
     !checked ||
     !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(checked.value) ||
-    /<[^>]*>/u.test(checked.comparison)
+    /<[^>]*>|^(?:```|~~~)|^!?\[[^\]]*\]\(.*\)$/u.test(checked.comparison)
   )
     return undefined;
-  const issues = new Set(excerpt.normalize('NFKC').match(/#\p{N}+/gu));
-  for (const issue of checked.comparison.match(/#\p{N}+/gu) ?? [])
-    if (!issues.has(issue)) return undefined;
+  const references = (s: string) =>
+    [...s.matchAll(/#[^\S\n]*([\p{N}]+)/gu)].map((match) => match[1]);
+  const issues = new Set(references(excerpt.normalize('NFKC')));
+  for (const issue of references(checked.comparison)) if (!issues.has(issue)) return undefined;
   return checked;
 }

@@ -116,6 +116,8 @@ export {
   CHAT_TITLE_DEADLINE_MS,
   ChatTitleActivationSchema,
   ChatTitlePurposeSchema,
+  TitleClaimSchema,
+  type TitleClaim,
   combineTitleExcerpts,
   titleExcerpt,
   modelChatName,

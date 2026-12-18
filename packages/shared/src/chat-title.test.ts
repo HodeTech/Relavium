@@ -89,6 +89,21 @@ describe('title excerpts from live authored messages', () => {
     expect(capture('a'.repeat(2045) + '👩‍💻')).toBe('a'.repeat(2045));
     expect(capture('ş'.repeat(1200))).toBe('ş'.repeat(1024));
   });
+  it('never turns a ticket into a different one at either byte boundary', () => {
+    for (const [prefix, ref] of [
+      [2044, '#441'],
+      [2043, '# 441'],
+      [2041, '＃４４１'],
+    ] as const) {
+      const base = 'x'.repeat(prefix);
+      expect(capture(base + ' ' + ref)).toBe(base);
+    }
+    const clipped = combineTitleExcerpts(['x'.repeat(2041) + ' #441', 'CI'], mask);
+    expect(clipped).toBe('x'.repeat(2041) + '\nCI');
+    expect(modelChatName('Fix #44', clipped ?? '', literal)).toBeUndefined();
+    expect(modelChatName('Fix # 441', '#441', literal)?.value).toBe('Fix # 441');
+    expect(capture('x'.repeat(2043) + ' #441a')).toContain('#441');
+  });
   it('packs the newest three first in chronological order and checks the combined text', () => {
     expect(combineTitleExcerpts(['one', 'two', 'three', 'four'], mask)).toBe('two\nthree\nfour');
     expect(combineTitleExcerpts(['x'.repeat(2048), 'new'], mask)).toBe('x'.repeat(2044) + '\nnew');
@@ -112,6 +127,10 @@ describe('plain model names', () => {
     for (const raw of [
       '#11 Wrong',
       '#115 Unknown',
+      '# 115 Unknown',
+      '```markdown',
+      '~~~yaml',
+      '![](icon.png)',
       '＃１１５ Unknown',
       '**',
       '---',
