@@ -260,10 +260,29 @@ describe('instruction build and reload decisions', () => {
     ask.mockResolvedValue('skip');
     const snapshot = await loader().load(option, signal);
     const request = ask.mock.lastCall?.[0];
-    expect(request?.available).toEqual({ owned: 1, approved: 1 });
+    expect(request?.available).toEqual({ owned: 1, approved: 1, autoAccepted: 0 });
     expect(request?.questions.map((q) => q.source.path)).toEqual(['AGENTS.local.md']);
     expect(snapshot.entries.filter((entry) => entry.status === 'loaded')).toHaveLength(2);
   });
+
+  it.each(['AGENTS.md', 'guide.md'])(
+    'keeps auto-accepted edits to %s distinct from exact approvals',
+    async (changed) => {
+      const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+      const option = instructionsOptionFor(CONFIG, {}, ask, SKILLS);
+      const child = changed === 'guide.md';
+      writeFileSync(file, child ? 'Read the guide.\n@include guide.md\n' : 'Read the guide.\n');
+      writeFileSync(join(project, 'guide.md'), 'General advice.\n');
+      await loader().load(option, signal);
+      writeFileSync(join(project, changed), child ? 'Team advice.\n' : 'See the guide.\n');
+      writeFileSync(join(project, 'AGENTS.local.md'), 'More guidance.\n');
+      ask.mockResolvedValue('skip');
+      await loader().load(option, signal);
+      const request = ask.mock.lastCall?.[0];
+      expect(request?.questions.map((q) => q.source.path)).toEqual(['AGENTS.local.md']);
+      expect(request?.available).toEqual({ owned: 0, approved: child ? 1 : 0, autoAccepted: 1 });
+    },
+  );
 
   it('removes a withdrawn project file immediately and still loads a withdrawn global file interactively', async () => {
     const global = join(state, 'AGENTS.md');

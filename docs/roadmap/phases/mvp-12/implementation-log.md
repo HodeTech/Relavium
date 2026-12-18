@@ -399,3 +399,12 @@ The corrected tree passed 28 of 28 lint, typecheck and test tasks (24 cached) wi
 Two new reviewers inspected the cumulative change through `fd8e73f1d`, one in a separate defensive sitting. Both called out the reverse order of consent changes. A withdrawal in one chat could obscure later approval elsewhere. Three new cases reproduced the stale report. Keep the local withdrawal visible, state whether approval has been given again and avoid inferring a decision from an unreadable log. Keep a skill's load decision separate.
 
 The general review also found that reducing the terminal to 60×20 while focused on Skip or writing an answer advertised stopping the turn when Escape would go back. Four new cases failed across the two hosts. Use the same state-dependent exit wording in the narrow view. The focused run passed all 12 tests. All 28 tasks passed (24 cached) with 34,848 CLI tests passed and 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative link checks passed.
+
+### Mixed approvals and the local program counter
+
+The fresh cumulative review through `a8f65ec3a` found two medium issues and a documentation inconsistency.
+
+- Approve a file, make a small prose change and add a pending local file. The sheet counted the automatic acceptance as personal approval. A second case changed an included file. Both failed. Track automatic acceptance separately on both paths, with the original headless and interactive decisions unchanged. Align the manual with the current withdrawal and `/init` outcomes.
+- At 80×24, a second pending local program caused the two 520-character paths to exceed the measured card. The host correctly withheld the card. Put the program position beside its server and test the complete rendering with one and two programs. Keep refusal on an oversized card.
+
+All 104 focused tests passed. The complete run passed 28 of 28 tasks (24 cached) with 34,851 CLI tests passed and 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative link checks passed.

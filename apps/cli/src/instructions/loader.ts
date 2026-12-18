@@ -62,7 +62,11 @@ export interface InstructionQuestion {
 
 export interface InstructionConsentRequest {
   /** Already eligible for this load, independent of the answer and before context limits. */
-  readonly available?: { readonly owned: number; readonly approved: number };
+  readonly available?: {
+    readonly owned: number;
+    readonly approved: number;
+    readonly autoAccepted: number;
+  };
   readonly questions: readonly InstructionQuestion[];
   readonly purpose: 'load' | 'approve_current';
   readonly ledgerUnreadable: boolean;
@@ -359,6 +363,7 @@ export class InstructionLoader {
     allowQuestion = true,
   ) {
     const allowed = new Set<InstructionSource>();
+    let autoAccepted = 0;
     const questions: InstructionQuestion[] = [];
     for (const source of sources) {
       signal.throwIfAborted();
@@ -388,9 +393,12 @@ export class InstructionLoader {
             verdict,
             tokensRead: Math.min(source.tokens, option.config.maxFileTokens),
           });
-      } else if (verdict.kind !== 'skipped') allowed.add(source);
+      } else if (verdict.kind !== 'skipped') {
+        if (verdict.kind === 'auto_accepted') autoAccepted++;
+        allowed.add(source);
+      }
     }
-    return { allowed, questions };
+    return { allowed, questions, autoAccepted };
   }
 
   canRestoreAdditional(source: InstructionSource, option: InstructionsOption): boolean {
@@ -786,10 +794,15 @@ export class InstructionLoader {
         shed?.has(index) === true ? 0 : part.bodyTokens,
       ]),
     );
-    const available = { owned: 0, approved: included.allowed.size };
+    const available = {
+      owned: 0,
+      approved: included.allowed.size - included.autoAccepted,
+      autoAccepted: included.autoAccepted,
+    };
     for (const slot of slots) {
       if (!('status' in slot) || slot.status !== 'loaded') continue;
       if (slot.verdict.kind === 'notify_only') available.owned++;
+      else if (slot.verdict.kind === 'auto_accepted') available.autoAccepted++;
       else available.approved++;
     }
     const choice =

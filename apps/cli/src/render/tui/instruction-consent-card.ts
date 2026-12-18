@@ -485,9 +485,9 @@ export function projectInstructionCard(
     'Withdraw later · /context then [t]',
   ];
   const available = card.request.available;
-  if (available && available.owned + available.approved > 0)
+  if (available && available.owned + available.approved + available.autoAccepted > 0)
     rows.push(
-      `${COUNT.format(questions.length)} pending · ${COUNT.format(available.approved)} already approved · ${COUNT.format(available.owned)} global by ownership`,
+      `${COUNT.format(questions.length)} pending · ${COUNT.format(available.approved)} approved · ${COUNT.format(available.autoAccepted)} auto-accepted · ${COUNT.format(available.owned)} global by ownership`,
     );
   // Reserve the legend, omitted count and mandatory review instruction even
   // when every source needs disclosure. The detail pages preserve full names.

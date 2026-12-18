@@ -128,7 +128,7 @@ describe('the card says what Ctrl+Y does', () => {
     );
     const rows = text.details;
     const has = (needle: string): boolean => rows.some((row) => row.includes(needle));
-    expect(rows[0]).toBe('Program 2 of 3');
+    expect(rows[1]).toContain('Program 2 of 3 · server');
     for (const needle of [
       'db (registration-name)',
       '/w/flow.yaml',
@@ -484,17 +484,21 @@ describe('a path at the gate`s bound is painted whole at 80x24, and a longer one
     }
   }
 
-  it('the executable and its directory, both at 520 characters (the gate`s MAX_PATH_CHARS), are drawn whole: every character of both', async () => {
-    const executable = pathOf(520);
-    const directory = `${pathOf(519)}d`;
-    const { outcome, painted } = await paintAt80x24({
-      resolvedCommand: executable,
-      cwd: directory,
-    });
-    expect(outcome).toBe('whole');
-    expect(painted).toContain(executable);
-    expect(painted).toContain(directory);
-  });
+  it.each([1, 2])(
+    'of %i programs, the executable and its directory, both at 520 characters (the gate`s MAX_PATH_CHARS), are drawn whole: every character of both',
+    async (total) => {
+      const executable = pathOf(520);
+      const directory = `${pathOf(519)}d`;
+      const { outcome, painted } = await paintAt80x24({
+        resolvedCommand: executable,
+        cwd: directory,
+        total,
+      });
+      expect(outcome).toBe('whole');
+      expect(painted).toContain(executable);
+      expect(painted).toContain(directory);
+    },
+  );
 
   it('a card too tall for the terminal is not drawn at all, so no path is ever drawn cut', async () => {
     const { outcome, painted } = await paintAt80x24({

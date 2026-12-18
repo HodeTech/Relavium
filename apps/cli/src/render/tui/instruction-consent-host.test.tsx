@@ -377,7 +377,7 @@ it('distinguishes a scheduled renewal from a content change and counts existing 
     prepareInstructionCard({
       purpose: 'load',
       ledgerUnreadable: false,
-      available: { owned: 1, approved: 2 },
+      available: { owned: 1, approved: 2, autoAccepted: 3 },
       questions: [
         {
           ...question('Read the fixture.'),
@@ -388,7 +388,8 @@ it('distinguishes a scheduled renewal from a content change and counts existing 
   );
   const sheet = projectInstructionCard(card, { cols: 80, rows: 24 }, false);
   expect(sheet.rows.join(' ')).toContain('1 global by ownership');
-  expect(sheet.rows.join(' ')).toContain('2 already approved');
+  expect(sheet.rows.join(' ')).toContain('2 approved');
+  expect(sheet.rows.join(' ')).toContain('3 auto-accepted');
   expect(sheet.rows.join(' ')).toContain('1 pending');
   expect(sheet.rows.join(' ')).not.toContain('File changed');
   expect(sheet.keys.join(' ')).toContain('Renew approval');
