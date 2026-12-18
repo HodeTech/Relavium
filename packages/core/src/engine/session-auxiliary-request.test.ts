@@ -595,9 +595,10 @@ function catalogRig(
   provider: LlmProvider,
   overrides: Partial<SessionDeps> = {},
   registry: ToolRegistry = noToolRegistry,
+  selected = CATALOG_AGENT,
 ) {
   const resolveProvider = vi.fn(() => provider);
-  const result = rig([], { resolveProvider, ...overrides }, registry, CATALOG_AGENT);
+  const result = rig([], { resolveProvider, ...overrides }, registry, selected);
   return { ...result, resolveProvider };
 }
 
@@ -1213,6 +1214,7 @@ describe('ADR-0244 · independent title purpose', () => {
     beforeResponse?: () => Promise<void>,
     missing = false,
     amount = 0,
+    maximum?: number,
   ) {
     const deployment = {
       provider: CATALOG_AGENT.provider,
@@ -1298,11 +1300,21 @@ describe('ADR-0244 · independent title purpose', () => {
       record: vi.fn(),
       join: vi.fn(() => Promise.resolve()),
     };
-    const { session, events } = catalogRig(provider, {
-      keyFor,
-      preEgress,
-      scopedRootChatDeployment: deployment,
-    });
+    const { session, events } = catalogRig(
+      provider,
+      {
+        keyFor,
+        preEgress,
+        scopedRootChatDeployment: deployment,
+        setTimer: (ms, fire) => {
+          const timer = setTimeout(fire, ms);
+          return () => clearTimeout(timer);
+        },
+        retainWork: (factory) => factory(),
+      },
+      noToolRegistry,
+      maximum === undefined ? CATALOG_AGENT : { ...CATALOG_AGENT, max_tokens: maximum },
+    );
     session.start();
     const current = vi.fn(() => true);
     const request = {
@@ -1334,6 +1346,18 @@ describe('ADR-0244 · independent title purpose', () => {
       binding,
     };
   }
+  it.each(['automatic', 'suggestion'] as const)(
+    'honours a tighter agent output limit for %s',
+    async (purpose) => {
+      const h = setup(task, 'stop', undefined, false, 0, 6);
+      const reply = await h.session.runAuxiliaryRequest({
+        ...h.request,
+        title: { ...h.request.title, purpose },
+      });
+      expect(h.wire[0]).toMatchObject({ max_tokens: 6 });
+      expect(reply.kind).toBe('completed');
+    },
+  );
   it('sends one tool-free user excerpt and the engine prompt, binding the matching usage owner', async () => {
     const h = setup(task);
     const before = h.events.length;
@@ -1487,6 +1511,7 @@ describe('ADR-0244 · independent title purpose', () => {
     const pending = h.session.runAuxiliaryRequest(h.request);
     await started;
     const review = await h.session.runAuxiliaryRequest({ ...input(), model: CATALOG_AGENT.model });
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
     release();
     expect(review.kind).toBe('completed');
     expect(h.wire).toHaveLength(2);

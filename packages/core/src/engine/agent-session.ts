@@ -23,6 +23,7 @@
  * `session:turn_completed` carrying `error.code: 'turn_limit'` — never a silent stop.
  */
 
+import { HostWorkRegistry } from './host-work-registry.js';
 import { LedgerDurabilityError } from './money-durability.js';
 import {
   CHAT_TITLE_BYTES,
@@ -2229,7 +2230,36 @@ export class AgentSession {
         this.#statusIs('idle') &&
         current.call(title);
       if (!active()) return { kind: 'cancelled' };
-      const params = this.#auxiliaryParams(captured, admission.provider, controller.signal);
+      const params = this.#auxiliaryParams(
+        {
+          ...captured,
+          maxOutputTokens: Math.min(
+            captured.maxOutputTokens,
+            this.#agent.max_tokens ?? CHAT_TITLE_OUTPUT_TOKENS,
+          ),
+        },
+        admission.provider,
+        controller.signal,
+      );
+      const pending = new HostWorkRegistry(this.sessionId);
+      const timer = this.#deps.setTimer;
+      const retain = params.retainWork;
+      // A cancelled chain may return provisional evidence ahead of its
+      // provider and final receipt. Retain both in the host as well as this
+      // one request. Never extend eligibility or join any foreground work.
+      const drain = async () => {
+        if (pending.isIdle) return;
+        if (!timer) return pending.join();
+        let cancel = () => {};
+        try {
+          const timeout = new Promise<void>((resolve) => {
+            cancel = timer(3000, resolve);
+          });
+          await Promise.race([pending.join(), timeout]);
+        } finally {
+          cancel();
+        }
+      };
       // The turn drains its money owner even on cancellation. A failed join
       // reports only once, so retain the failure across that drain.
       let failed: LedgerDurabilityError | undefined;
@@ -2244,6 +2274,8 @@ export class AgentSession {
       };
       const outcome = await captureAgentTurnOutcome({
         ...params,
+        retainWork: <T>(factory: () => Promise<T>) =>
+          pending.invoke(() => (retain ? retain(factory) : factory())),
         chainCapabilities: { ...params.chainCapabilities, keyFor: () => '' },
         scopedSpendOwner: {
           ...this.#scopedSpendOwner(),
@@ -2266,7 +2298,7 @@ export class AgentSession {
           join: () => observe(() => money.join()),
         },
         emit: () => {},
-      });
+      }).finally(drain);
       await observe(() => money.join());
       if (failed) throw failed;
       if (outcome.kind !== 'succeeded' && outcome.failureOrigin === 'observer') throw outcome.error;
