@@ -2205,3 +2205,39 @@ All 28 workspace tasks ran without cache and passed. Seven builds passed.
 Shared reported 2,060 passed, LLM 3,100 and core 6,785. The CLI reported
 36,785 passed and 84 skipped. The compiled closure remained at 249
 runtime files. This stage alone enables no live requests.
+
+**Additional B1 review and B2.** The early foundation reviewer reproduced
+the lost late receipt and the caller-owned address and input changes.
+The review process stopped before a final verdict. It does not count as
+either full acceptance round. Captured the approved values and preserved
+write failures across cancellation, including those already consumed by a
+turn drain. The delayed response now reports its 24 input and four output
+tokens after the reviewer took priority. The late response reader bounds
+bytes, chunks and time. A broken listener cannot keep the next title busy.
+A cut through a ticket no longer approves a different issue number.
+
+Migration 0063 stores private activation and two bounded purpose counters.
+The same transaction controls session coverage, price and token totals.
+A forecast cannot publish a name. Both authoritative ledgers must agree.
+A historical chat without proof of coverage cannot spend under a token
+cap. Fixed the historical registry rewind fixture after two failures.
+Replayed the new migration twice after injecting a late DDL failure and
+checking the rollback. The committed schema sync check passed.
+
+The CLI now has a private accounting child in its existing executable.
+The first process test exposed an indefinite wait for a stdio close
+notification on an IPC-only exit. Join the actual process exit and cover
+a failed spawn as well. Five protocol checks passed both against source
+and the compiled entry, which also refused the private flag without a
+parent. The source suite then passed all eleven cases. They include an
+approved local loopback chat, a Stop after preparation, unavailable
+policy, a missing receipt, real competing SQLite writers, and a lost IPC
+connection. The 25 ms timer ran within the 220 ms test bound during
+both delayed and failed settlement. This checks the parent event loop.
+Terminal latency still requires a separate measurement.
+
+The full workspace passed 28 tasks and seven builds. The CLI reported
+36,797 passed and 84 skipped. The package closure has 250 outputs and
+18 declared external dependencies. The private candidate passed 177
+compiled bootstrap checks. Recheck on the integrated head. No UI can
+yet activate an automatic request at this boundary.

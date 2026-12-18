@@ -6,8 +6,9 @@ import { createClient } from '@relavium/db';
 
 import { CliError } from '../process/errors.js';
 
+class HeldWriter extends CliError {}
 function heldSession(): CliError {
-  return new CliError(
+  return new HeldWriter(
     'invalid_invocation',
     'This conversation is open in another Relavium host. Close that host before resuming it.',
   );
@@ -38,7 +39,15 @@ export function retainSessionWriter(acquire: () => () => void): () => () => void
 export function claimSessionWriter(root: string, sessionId: string): () => void {
   const release = takeWriter(root, sessionId, true);
   if (!release) throw heldSession();
-  return release;
+  try {
+    // Takeover is safe only when an accounting child of a previous host
+    // has also stopped writing. Keep the primary lock across this probe.
+    takeWriter(root, sessionId, false, true)?.();
+    return release;
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 
 /** Maintenance already owns admission to the history DB at publication.
@@ -47,16 +56,32 @@ export function claimSessionWriter(root: string, sessionId: string): () => void 
 export function sessionWriterHeld(root: string, sessionId: string): boolean {
   try {
     takeWriter(root, sessionId, false)?.();
+    takeWriter(root, sessionId, false, true)?.();
     return false;
   } catch {
     return true;
   }
 }
 
-function takeWriter(root: string, sessionId: string, create: boolean) {
+/** Held by one accounting child until its last database connection closes. */
+export function claimTitleWriter(root: string, sessionId: string) {
+  // Only an already-running host can delegate. An uncontended probe
+  // proves there is no original owner, even after the child has started.
+  try {
+    takeWriter(root, sessionId, false)?.();
+    throw new Error('No session writer.');
+  } catch (error) {
+    if (!(error instanceof HeldWriter)) throw error;
+  }
+  const release = takeWriter(root, sessionId, true, true);
+  if (!release) throw heldSession();
+  return release;
+}
+
+function takeWriter(root: string, sessionId: string, create: boolean, title = false) {
   const directory = join(root, 'session-writers');
   const name = createHash('sha256').update(sessionId, 'utf8').digest('hex');
-  const path = join(directory, name + '.db');
+  const path = join(directory, name + (title ? '.titles.db' : '.db'));
   let close: (() => void) | undefined;
   try {
     if (create) mkdirSync(directory, { mode: 0o700, recursive: true });

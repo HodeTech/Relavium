@@ -1,3 +1,4 @@
+export { runTitleAccountant } from './commands/lazy-dispatch.js';
 import { CommanderError } from 'commander';
 
 import { executeLazyCommand } from './commands/lazy-dispatch.js';

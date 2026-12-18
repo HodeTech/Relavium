@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { claimSessionWriter, sessionWriterHeld } from './session-writer.js';
+import { claimTitleWriter, claimSessionWriter, sessionWriterHeld } from './session-writer.js';
 
 describe('conversation writer ownership', () => {
   it('refuses a second writer for the same session while unrelated conversations remain available', () => {
@@ -28,6 +28,26 @@ describe('conversation writer ownership', () => {
       expect(sessionWriterHeld(root, 'session-a')).toBe(false);
       const after = claimSessionWriter(root, 'session-a');
       after();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it('keeps takeover and maintenance fenced if a host exits before its accounting child', () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-title-writer-'));
+    try {
+      const parent = claimSessionWriter(root, 'a');
+      const child = claimTitleWriter(root, 'a');
+      parent();
+      try {
+        expect(sessionWriterHeld(root, 'a')).toBe(true);
+        expect(() => claimSessionWriter(root, 'a')).toThrow();
+        expect(() => claimTitleWriter(root, 'a')).toThrow();
+        claimSessionWriter(root, 'b')();
+      } finally {
+        child();
+      }
+      expect(sessionWriterHeld(root, 'a')).toBe(false);
+      claimSessionWriter(root, 'a')();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -261,8 +261,8 @@ function withPublishedToolQualification(
         ) ?? [],
     },
     startConnection: (signal, start, assertDeployment) =>
-      connection.startConnection(signal, start, (transaction) => {
-        assertDeployment?.(transaction);
+      connection.startConnection(signal, start, (transaction, writer) => {
+        assertDeployment?.(transaction, writer);
         if (tools)
           assertPublishedTools(transaction, connection, directory, model, signal, catalogAttempt);
       }),

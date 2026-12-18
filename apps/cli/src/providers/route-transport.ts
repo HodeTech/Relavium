@@ -85,6 +85,18 @@ export class ProviderRouteDiagnosticsError extends SafeEgressError {
   }
 }
 
+// Optional naming must leave room for a foreground review or turn.
+// The final check runs after this attempt has acquired its own slot.
+export function titleCapacity(
+  provider: string,
+  route: string,
+  maximum: number | undefined,
+  acquired = false,
+) {
+  const active = activeRoutes.get(JSON.stringify([provider, route])) ?? 0;
+  return active + (acquired ? 0 : 1) < withinLimit(MAX_ROUTE_CONCURRENCY, maximum);
+}
+
 function routeCapacity(key: string, maximum: number): () => () => void {
   return () => {
     const active = activeRoutes.get(key) ?? 0;

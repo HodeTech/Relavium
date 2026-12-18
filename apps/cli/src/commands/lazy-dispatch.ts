@@ -16,6 +16,9 @@ import { admitScreen } from '../process/terminal-display.js';
 
 /** Fixed module edges only; command/model/user strings never become import paths. */
 const loadRuntime = () => import('./dispatch.js');
+export async function runTitleAccountant() {
+  return (await loadRuntime()).runTitleAccountant();
+}
 const RUNTIME_IDS = Object.freeze([
   'init',
   'run',

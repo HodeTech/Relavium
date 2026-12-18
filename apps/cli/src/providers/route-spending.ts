@@ -1,4 +1,11 @@
-import { DEFAULT_OUTPUT_TOKENS_ESTIMATE, estimateRequestTokens } from '@relavium/llm';
+import { titleCapacity } from './route-transport.js';
+import { titleSpendOwner } from '../chat/title-accounting.js';
+import { prepareProviderRouteReview } from './route-preview.js';
+import {
+  supportsChatTitle,
+  DEFAULT_OUTPUT_TOKENS_ESTIMATE,
+  estimateRequestTokens,
+} from '@relavium/llm';
 import type { RoutePriceRecord } from '@relavium/shared/route-price';
 import type { RoutePricingFacts } from './route-pricing.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,6 +15,7 @@ import {
   createModelDiagnosticStore,
   createRoutePriceOverrideStore,
   createRouteSpendStore,
+  nonMeteredTitleBasis,
   createRouteUnpricedStore,
   createSignedCatalogStore,
   openExistingRegistryWriter,
@@ -145,6 +153,21 @@ export function readRouteAccountLimits(
 // A new adapter can have identical registry revisions but a different
 // credential witness. Keep the live connection identity in this process.
 export type ChatConnectionCheck = () => boolean | 'pending';
+export interface TitleRecipient {
+  readonly address: string;
+  readonly connection: string;
+  readonly deployment: { provider: string; model: string; route: string; routeKey: string };
+  readonly connectionId: string;
+}
+const titleRecipients = new WeakMap<LlmProvider, () => TitleRecipient | undefined>();
+export function chatTitleRecipient(provider: LlmProvider): TitleRecipient | undefined {
+  try {
+    return titleRecipients.get(provider)?.();
+  } catch {
+    return undefined;
+  }
+}
+
 const chatConnections = new WeakMap<LlmProvider, { id: string; current: ChatConnectionCheck }>();
 
 export function chatConnectionCurrent(adapter: LlmProvider): ChatConnectionCheck | undefined {
@@ -222,27 +245,45 @@ export function createGovernedRouteAdapter(
   if (account.excluded) return undefined;
   const accountCurrent = (db: Db | TxDb) =>
     isDeepStrictEqual(readRouteAccountLimits(db, connection, model, catalogModel), account);
+  // This is a synchronous stack slot scoped to this exact adapter. The
+  // dispatch callback may use the original transaction only before start returns.
+  let dispatch: { tx: TxDb; writer: Db } | undefined;
   const guarded: AdmittedProviderRoute = {
     ...connection,
-    startConnection: (signal, start, assertDeployment) =>
-      connection.startConnection(signal, start, (tx) => {
-        if (
-          signedCatalogBlocksRoute(
-            connection,
-            model,
-            tx,
-            runtime.directory,
-            clock(),
-            true,
-            catalogProfile,
-            uptimeMs,
-            runtime.facts !== undefined,
+    startConnection: (signal, start, assertDeployment) => {
+      let frame: typeof dispatch;
+      return connection.startConnection(
+        signal,
+        () => {
+          const prior = dispatch;
+          try {
+            dispatch = frame;
+            return start();
+          } finally {
+            dispatch = prior;
+          }
+        },
+        (tx, writer) => {
+          if (
+            signedCatalogBlocksRoute(
+              connection,
+              model,
+              tx,
+              runtime.directory,
+              clock(),
+              true,
+              catalogProfile,
+              uptimeMs,
+              runtime.facts !== undefined,
+            )
           )
-        )
-          throw new ProviderRouteAdmissionError('route_withdrawn');
-        if (!accountCurrent(tx)) throw new ProviderRouteAdmissionError('route_changed');
-        assertDeployment?.(tx);
-      }),
+            throw new ProviderRouteAdmissionError('route_withdrawn');
+          if (!accountCurrent(tx)) throw new ProviderRouteAdmissionError('route_changed');
+          assertDeployment?.(tx, writer);
+          if (writer) frame = { tx, writer };
+        },
+      );
+    },
   };
   // Discovery can narrow only the context (e.g. EVREN). The wire bounds,
   // quote, reservation and settlement must all use that same account limit.
@@ -337,6 +378,26 @@ export function createGovernedRouteAdapter(
       if (workflowNode(owner)) return;
       if (runtime.workflowOnly && attemptRequired)
         refuse('This model needs an approved workflow agent node for this request.');
+      if (owner?.chatTitle) {
+        const root = owner.rootChatDeployment;
+        if (
+          owner.kind !== 'session' ||
+          owner.inlineSessionId !== undefined ||
+          owner.chatTurn ||
+          owner.reviewer ||
+          root?.provider !== provider ||
+          root.model !== model ||
+          root.route !== route ||
+          root.routeKey !== connection.routeKey ||
+          root.connectionId !== connectionId ||
+          grant !== undefined ||
+          !eligibleTitle ||
+          media ||
+          !request.exactOneShot
+        )
+          return refuse();
+        return;
+      }
       if (owner?.reviewer === true) {
         const root = owner.rootChatDeployment;
         if (
@@ -383,7 +444,11 @@ export function createGovernedRouteAdapter(
           'Use the main chat’s selected model and connection for this worker, or choose a model qualified for independent use.',
         );
     };
-    if (preparingOwner?.reviewer === true || (media && preparingOwner?.kind === 'run'))
+    if (
+      preparingOwner?.chatTitle ||
+      preparingOwner?.reviewer === true ||
+      (media && preparingOwner?.kind === 'run')
+    )
       checkTurn(preparingOwner);
     const now = clock();
     const requestedOutput = plan.effectiveCap ?? declaredOutputLimit;
@@ -415,6 +480,7 @@ export function createGovernedRouteAdapter(
     )
       return refuse();
     const current = readPrice(now);
+    if (preparingOwner?.chatTitle && (!current || !freeTitlePrice(current))) return refuse();
     if (media && current !== undefined) return refuse();
     const blockedNow = (observed: number, preparedOnly: boolean) =>
       readRegistry((db) =>
@@ -582,6 +648,7 @@ export function createGovernedRouteAdapter(
       },
       window: { from: now, to: now + ROUTE_QUOTE_ADMISSION_WINDOW_MS + deadline },
     };
+    if (preparingOwner?.chatTitle && !nonMeteredTitleBasis(basis)) return refuse();
     const reserved = reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window);
     if (reserved === undefined) return providerManagedQuote();
     return {
@@ -627,53 +694,64 @@ export function createGovernedRouteAdapter(
           basis.price.unit === 'USD' && owner?.inlineSessionId !== undefined
             ? { kind: 'session' as const, id: owner.inlineSessionId }
             : owner;
-        const invocationId = randomUUID();
+        if (owner?.chatTitle?.attemptId !== preparingOwner?.chatTitle?.attemptId) return refuse();
+        const title = owner?.chatTitle
+          ? titleSpendOwner(
+              owner.chatTitle.attemptId,
+              owner.id,
+              owner.chatTitle.purpose,
+              titleConnection,
+            )
+          : undefined;
+        const invocationId = owner?.chatTitle?.attemptId ?? randomUUID();
         const startedAt = clock();
         try {
           registryWork(runtime.directory, (db) => {
-            const store = createRouteSpendStore(db);
-            store.reserve({
-              invocationId,
-              ownerScopeSha256:
-                receiptOwner === undefined
-                  ? runtime.ownerScopeSha256
-                  : spendOwnerSha256(receiptOwner),
-              ...(owner?.runNodeId === undefined ? {} : { runNodeId: owner.runNodeId }),
-              ...(owner?.inlineSessionId === undefined
-                ? {}
-                : {
-                    parentSessionScopeSha256: spendOwnerSha256({
-                      kind: 'session',
-                      id: owner.inlineSessionId,
+            const reservation: Parameters<ReturnType<typeof createRouteSpendStore>['reserve']>[0] =
+              {
+                invocationId,
+                ownerScopeSha256:
+                  receiptOwner === undefined
+                    ? runtime.ownerScopeSha256
+                    : spendOwnerSha256(receiptOwner),
+                ...(owner?.runNodeId === undefined ? {} : { runNodeId: owner.runNodeId }),
+                ...(owner?.inlineSessionId === undefined
+                  ? {}
+                  : {
+                      parentSessionScopeSha256: spendOwnerSha256({
+                        kind: 'session',
+                        id: owner.inlineSessionId,
+                      }),
                     }),
-                  }),
-              ...(invocation === undefined ? {} : { usageSha256: spendUsageSha256(invocation) }),
-              ...(accountLimit === undefined ? {} : { cap: accountLimit }),
-              ...(runLimit === undefined ? {} : { ownerCreditMaximum: runLimit.max_minor_units }),
-              basis,
-              now: startedAt,
-              dispatchIntent: true,
-              ...(basis.price.unit !== 'USD' ||
-              owner?.sessionUsdMaximum === undefined ||
-              receiptOwner?.kind !== 'session'
-                ? {}
-                : { sessionUsdCap: { id: receiptOwner.id, maximum: owner.sessionUsdMaximum } }),
-              ...(viewScope === undefined
-                ? {}
-                : {
-                    view: {
-                      scopeSha256: viewScope,
-                      routeKey: connection.routeKey,
-                      sha256: admittedPriceSha256,
-                      ...(previousView === undefined
-                        ? {}
-                        : { expectedSha256: previousView.sha256 }),
-                      ...(preparingOwner?.sessionTurn === undefined
-                        ? {}
-                        : { sessionTurn: preparingOwner.sessionTurn }),
-                    },
-                  }),
-            });
+                ...(invocation === undefined ? {} : { usageSha256: spendUsageSha256(invocation) }),
+                ...(accountLimit === undefined ? {} : { cap: accountLimit }),
+                ...(runLimit === undefined ? {} : { ownerCreditMaximum: runLimit.max_minor_units }),
+                basis,
+                now: startedAt,
+                dispatchIntent: true,
+                ...(basis.price.unit !== 'USD' ||
+                owner?.sessionUsdMaximum === undefined ||
+                receiptOwner?.kind !== 'session'
+                  ? {}
+                  : { sessionUsdCap: { id: receiptOwner.id, maximum: owner.sessionUsdMaximum } }),
+                ...(viewScope === undefined
+                  ? {}
+                  : {
+                      view: {
+                        scopeSha256: viewScope,
+                        routeKey: connection.routeKey,
+                        sha256: admittedPriceSha256,
+                        ...(previousView === undefined
+                          ? {}
+                          : { expectedSha256: previousView.sha256 }),
+                        ...(preparingOwner?.sessionTurn === undefined
+                          ? {}
+                          : { sessionTurn: preparingOwner.sessionTurn }),
+                      },
+                    }),
+              };
+            if (title) title.reserve(db, reservation, invocation);
+            else createRouteSpendStore(db).reserve(reservation);
           });
         } catch (error) {
           if (error instanceof RouteSpendStateError && error.reason === 'session_cap_exhausted')
@@ -711,9 +789,32 @@ export function createGovernedRouteAdapter(
                 ? undefined
                 : selectPriceView(connection, live, readView(), preparingOwner, dispatchAt);
             if (admitted === undefined || fingerprint(admitted) !== admittedPriceSha256) refuse();
+            if (title) {
+              if (
+                !dispatch ||
+                !admitted ||
+                !freeTitlePrice(admitted) ||
+                isProviderModelRetired(declaredModel, clock())
+              )
+                return refuse();
+              if (!titleCapacity(provider, route, connection.limits?.max_concurrency, true))
+                return refuse();
+              title.beforeDispatch(dispatch.tx, dispatch.writer);
+            }
           },
           finish: (outcome) => {
             const finishedAt = clock();
+            if (title) {
+              const final = title.finish(
+                outcome.kind === 'measured'
+                  ? { ...outcome, from: startedAt, to: finishedAt }
+                  : { kind: outcome.kind },
+                finishedAt,
+              );
+              return final.status === 'settled' && final.realized === 0
+                ? { kind: 'settled', amount: 0 }
+                : { kind: final.status === 'released' ? 'unsent' : 'uncertain' };
+            }
             const row = registryWork(runtime.directory, (db) =>
               createRouteSpendStore(db).settle(
                 invocationId,
@@ -762,6 +863,21 @@ export function createGovernedRouteAdapter(
     connection.keyBindingRevision,
     ...(connection.credentialSource === 'none' ? [] : [connectionId]),
   ]);
+  const titleConnection = fingerprint([attemptBinding, model, connectionId]);
+  const eligibleTitle =
+    connection.route.loopback &&
+    connection.route.authMode === 'none' &&
+    connection.credentialSource === 'none' &&
+    declaredModel.local_execution === true &&
+    profile.protocol === 'openai-chat' &&
+    grant === undefined;
+  const freeTitlePrice = (price: EffectiveRoutePrice) =>
+    price.authority.kind === 'operator' &&
+    price.price.unit === 'USD' &&
+    price.price.scale === 8 &&
+    price.price.evidenceRef === NON_METERED_ROUTE_EVIDENCE &&
+    price.price.contextTiers.length === 0 &&
+    price.price.rates.every((item) => item.amount === '0');
   const adapter = protectScopedProvider(
     raw,
     prepare,
@@ -803,6 +919,25 @@ export function createGovernedRouteAdapter(
       }
     },
   });
+  if (eligibleTitle && supportsChatTitle(adapter, model)) {
+    const review = prepareProviderRouteReview(connection.definition, route);
+    if (review?.routeKey === connection.routeKey)
+      titleRecipients.set(adapter, () => {
+        if (
+          !titleCapacity(provider, route, connection.limits?.max_concurrency) ||
+          chatConnectionCurrent(adapter)?.() !== true
+        )
+          return undefined;
+        const current = readPrice(clock(), true);
+        if (!current || !freeTitlePrice(current)) return undefined;
+        return {
+          address: review.target,
+          connection: titleConnection,
+          connectionId,
+          deployment: { provider, model, route, routeKey: connection.routeKey },
+        };
+      });
+  }
   return adapter;
 }
 

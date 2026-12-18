@@ -1,3 +1,4 @@
+export { runTitleAccountant } from '../chat/title-accountant.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
