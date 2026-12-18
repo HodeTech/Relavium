@@ -1078,6 +1078,33 @@ async function generateOneTurn(
   }
 }
 
+// Display-only facts. Neither provider text nor a matching error code can
+// establish that the local quote or reservation refused this chat turn.
+const ROUTE_STOPS = new Map([
+  ['route_credit_cap', 'The native credit limit blocked this model route.'],
+  ['route_session_usd_cap', 'The chat USD limit blocked this model route.'],
+  ['route_price_changed', 'The model route price changed.'],
+  ['route_admission_limit', 'The model route could not admit this request.'],
+  ['route_request_limit', 'The request exceeds the approved route limit.'],
+]);
+const CHARGE_HELD = 'The model route charge remains unconfirmed.';
+const RESERVED_NOTICES = new Set([...ROUTE_STOPS.values(), CHARGE_HELD]);
+
+function rootRouteNotice(params: AgentTurnParams, error: LlmError): string | undefined {
+  const owner = params.scopedSpendOwner;
+  // A multi-provider plan can omit chatTurn. It governs privileges, never diagnosis.
+  if (owner?.kind !== 'session' || owner.inlineSessionId !== undefined || !params.sessionToolCallId)
+    return undefined;
+  if (scopedChargeUncertainty(error)) return CHARGE_HELD;
+  if (error.cause === owner && error.code !== undefined) {
+    const notice = ROUTE_STOPS.get(error.code);
+    if (notice !== undefined) return notice;
+  }
+  return RESERVED_NOTICES.has(error.message)
+    ? 'The model provider could not complete this request.'
+    : undefined;
+}
+
 /** Map a chain failure — a streamed `error` chunk or a thrown `generate()` error — into the turn taxonomy. */
 function throwMappedChainError(
   error: LlmError,
@@ -1187,8 +1214,11 @@ function throwMappedChainError(
     );
   let message = error.message;
   const declined = scopedChargeUncertainty(error)?.refusalStatus;
+  const routeNotice = code === 'validation' ? rootRouteNotice(params, error) : undefined;
   if (declined !== undefined) {
     message = SCOPED_REFUSAL_NOTICE[declined];
+  } else if (routeNotice !== undefined) {
+    message = routeNotice;
   } else if (code === 'provider_rate_limit') {
     if (error.code === 'outcome_unknown')
       message =

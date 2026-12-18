@@ -642,6 +642,61 @@ it.each(['root', 'worker', 'other-model'])(
   },
 );
 
+it.each([
+  ['route_credit_cap', 'The native credit limit blocked this model route.'],
+  ['route_session_usd_cap', 'The chat USD limit blocked this model route.'],
+  ['route_admission_limit', 'The model route could not admit this request.'],
+  ['route_request_limit', 'The request exceeds the approved route limit.'],
+  ['route_price_changed', 'The model route price changed.'],
+] as const)('uses a fixed diagnostic only for the root chat’s own %s', async (code, message) => {
+  for (const origin of ['root', 'copy', 'worker'] as const) {
+    const provider = catalogProvider(() => streamOf([]));
+    const scoped = protectScopedProvider(
+      provider,
+      (_request, _plan, quoteOwner) => {
+        const refuse = (owner: unknown): never => {
+          throw new LlmProviderError(
+            makeLlmError({
+              provider: provider.id,
+              kind: 'bad_request',
+              code,
+              message: origin === 'copy' ? message : 'fixture detail',
+              cause: owner,
+            }),
+          );
+        };
+        if (!code.endsWith('_cap'))
+          return refuse(origin === 'copy' ? { ...quoteOwner } : quoteOwner);
+        return {
+          estimate: {
+            unit: 'USD',
+            scale: 8,
+            reserved: 10,
+            routeKey: 'route',
+            priceSha256: 'price',
+            inputLimit: 200,
+            outputLimit: 500,
+          },
+          open: ({ owner }) => refuse(origin === 'copy' ? { ...owner } : owner),
+        };
+      },
+      () => undefined,
+    );
+    const { session, events } = catalogRig(
+      scoped,
+      origin === 'worker' ? { scopedParentSessionId: 'root' } : {},
+    );
+    session.start();
+    await session.sendMessage('hello');
+    const stop = events.find((e) => e.type === 'session:turn_completed');
+    if (stop?.type !== 'session:turn_completed') throw new Error('missing turn');
+    expect(stop.error).toMatchObject({ code: 'validation', retryable: false });
+    if (origin === 'root') expect(stop.error?.message).toBe(message);
+    else expect(stop.error?.message).not.toBe(message);
+    expect(provider.stream).not.toHaveBeenCalled();
+  }
+});
+
 it.each(['route_credit_cap', 'route_session_usd_cap'])(
   'recognizes only a refusal bound to this auxiliary reservation (%s)',
   async (code) => {
@@ -982,7 +1037,6 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
       expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: 'uncertain' });
       expect(result).toMatchObject({ kind: 'failed', reason, chargeUnconfirmed: true });
       expect(JSON.stringify(result)).not.toContain('private refusal detail');
-      if (status === 429) return;
       const chat = rig(
         [],
         { resolveProvider: () => scoped, newAbortController: () => new AbortController() },
@@ -1003,7 +1057,9 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
         [404, 'model ID'],
       ]);
       if (terminal?.type !== 'session:turn_completed') throw new Error('missing terminal');
-      expect(terminal.error?.message).toContain(hints.get(status) ?? 'missing status');
+      if (status === 429)
+        expect(terminal.error?.message).toBe('The model route charge remains unconfirmed.');
+      else expect(terminal.error?.message).toContain(hints.get(status) ?? 'missing status');
       expect(terminal.error?.message).toContain('charge remains unconfirmed');
       expect(JSON.stringify(terminal)).not.toContain('private refusal detail');
       expect(send).toHaveBeenCalledTimes(2);
