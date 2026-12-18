@@ -70,6 +70,7 @@ export function pressesOnly<Key extends { readonly eventType?: ChordKey['eventTy
  */
 export function reduceChordKey(input: string, key: ChordKey): ChordAnswer | undefined {
   if (key.eventType === 'repeat' || key.eventType === 'release') return undefined;
+  if (key.shift || key.super || key.hyper) return undefined;
   return chordOf(input, key);
 }
 

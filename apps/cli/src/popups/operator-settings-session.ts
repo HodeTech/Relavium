@@ -47,7 +47,7 @@ import { displayWidth } from '../render/tui/viewport.js';
 import { CLI_VERSION } from '../version.js';
 
 import type { CurrentProjectConfinementStatus } from '../engine/tool-host/confinement/macos-current-project.js';
-import { titleDestination, reviewableTitleLine } from '../chat/title-review.js';
+import { titleDestination } from '../chat/title-review.js';
 import type { TitleOperator } from '../chat/title-operator.js';
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { INLINE_LIST_MAX_ROWS } from './geometry.js';
@@ -459,12 +459,13 @@ export function openOperatorSettings(
       titles.change(before, enable);
       message = enable
         ? 'On for new chats in this CLI.'
-        : 'Off. Saved names stay the same. A sent request may still count.';
+        : 'Off. Names kept. Sent requests may still count.';
     } catch {
       message = enable
-        ? 'Could not confirm the change. Review the current permission again.'
-        : 'Stop unconfirmed. Close other CLIs and retry Reset title permission.';
+        ? 'Change unconfirmed. Review permission again.'
+        : 'Stop unconfirmed. Close other CLIs and retry.';
     }
+    paintSections(context);
     context.setContent(titleList, sectionView('requests', 'titles-automatic'));
     context.goToStep(titleList);
     context.notify(message);
@@ -473,7 +474,7 @@ export function openOperatorSettings(
     if (!titles || !titleSeen || !titleSeen.target) return;
     const recipient = titleDestination(titleSeen.target);
     const file = port.target;
-    if (!recipient || !reviewableTitleLine(file)) {
+    if (!recipient) {
       context.notify('Cannot display the complete destination. Titles stay off.');
       return;
     }
@@ -485,7 +486,7 @@ export function openOperatorSettings(
         ...report([
           'Enable automatic chat titles?',
           'For this operator file across all projects',
-          file,
+          ...pathLines(file),
           'Only new chats in this CLI on this connection.',
           ...recipient,
           'Send up to 2 KiB of your first saved task with the title instruction. No attachments or replies.',

@@ -98,8 +98,21 @@ function createTitleAccount(
     if (!id || id !== invocation) return fail();
     return id;
   };
+  let ready: (() => void) | undefined;
   const joinRoute = async () => {
-    if (reserved && !settled) return fail();
+    if (reserved && !settled) {
+      // Cancellation can retire the chain before the adapter acknowledges
+      // non-delivery. Never guess the outcome or release a live reservation.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 3000);
+        ready = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      ready = undefined;
+      if (!settled) return fail();
+    }
     await settled;
   };
   const writer = new MoneyDurability({
@@ -190,8 +203,11 @@ function createTitleAccount(
     },
     beforeDispatch(tx: TxDb, db: Db) {
       if (!reserved || handoff || closed) return refuse();
-      checkTitleHandoff(tx, identity(), check(db));
-      if (!input.current()) return refuse();
+      const checked = check(db);
+      const { tokens, usd } = checked.limits;
+      checkTitleHandoff(tx, identity(), checked);
+      const final = input.current();
+      if (!final || final.tokens !== tokens || final.usd !== usd) return refuse();
       handoff = true;
     },
     finish(outcome: RouteSpendOutcome, at: number) {
@@ -202,6 +218,7 @@ function createTitleAccount(
         .then((reply) => {
           if (reply.kind !== 'route' || reply.status !== projected.status) return fail();
         });
+      ready?.();
       void settled.catch(() => {
         if (!broken) {
           broken = true;

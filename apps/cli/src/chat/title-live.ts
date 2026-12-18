@@ -127,80 +127,107 @@ export function liveTitles(options: Options) {
       };
       const watch = setInterval(() => {
         try {
-          if (!eligible() || !operator.matches(initial.generation)) stop();
+          if (!eligible() || !operator.matches(initial.generation, initial.operator)) stop();
         } catch {
           stop();
         }
       }, 250);
-      try {
-        if (!stillCurrent()) return;
-        const claim = {
-          ...approval,
-          startedAt: new Date().toISOString(),
-          limits: options.limits(),
-        };
-        const owner = await openTitleAccount({
-          db,
-          sessionId,
-          model: target.deployment.model,
-          claim,
-          current: () => {
-            if (!eligible()) return;
-            const limits = options.limits();
-            return eligible() ? limits : undefined;
-          },
-          publish: (event) => titleBilling.publish(event),
-          failure: () => titleBilling.failure(),
-        });
-        if (!owner) return;
-        try {
-          if (!stillCurrent()) return;
-          const result = await built.session.runAuxiliaryRequest({
-            prompt: 'chat-title',
-            model: target.deployment.model,
-            temperature: 0,
-            maxOutputTokens: CHAT_TITLE_OUTPUT_TOKENS,
-            user: excerpt,
-            signal: combined,
-            title: {
-              purpose,
-              attemptId: approval.attemptId,
-              money: owner.money,
-              current: eligible,
-              project,
-            },
-          });
-          await owner.close();
-          if (result.kind !== 'completed' || !stillCurrent()) return;
-          const identity = owner.verified();
-          const name = editableChatName(result.text);
-          if (!identity || !name || !eligible()) return;
-          if (purpose === 'suggestion') return name.value;
-          const writer = openTitleDatabase(titleDatabase(db));
-          try {
-            createChatNameStore(writer.db).publishTitle({
-              identity,
-              id: sessionId,
-              workingDir,
-              verify: eligible,
-              name,
-              claim,
-              excerpt,
-            });
-          } finally {
-            writer.sqlite.close();
-          }
-          options.refresh();
-          return name.value;
-        } finally {
-          await owner.close();
-        }
-      } catch {
-        return undefined;
-      } finally {
+      const release = () => {
         clearTimeout(timer);
         clearInterval(watch);
         if (active === controller) active = undefined;
+      };
+      const attempt = async () => {
+        try {
+          if (!stillCurrent()) return;
+          const claim = {
+            ...approval,
+            startedAt: new Date().toISOString(),
+            limits: options.limits(),
+          };
+          const owner = await openTitleAccount({
+            db,
+            sessionId,
+            model: target.deployment.model,
+            claim,
+            current: () => {
+              if (!eligible() || !operator.matches(initial.generation, initial.operator)) return;
+              const limits = options.limits();
+              return eligible() ? limits : undefined;
+            },
+            publish: (event) => titleBilling.publish(event),
+            failure: () => titleBilling.failure(),
+          });
+          if (!owner) return;
+          try {
+            if (!stillCurrent()) return;
+            const result = await built.session.runAuxiliaryRequest({
+              prompt: 'chat-title',
+              model: target.deployment.model,
+              temperature: 0,
+              maxOutputTokens: CHAT_TITLE_OUTPUT_TOKENS,
+              user: excerpt,
+              signal: combined,
+              title: {
+                purpose,
+                attemptId: approval.attemptId,
+                money: owner.money,
+                current: eligible,
+                project,
+              },
+            });
+            await owner.close();
+            if (result.kind !== 'completed' || !stillCurrent()) return;
+            const identity = owner.verified();
+            const name = editableChatName(result.text);
+            if (!identity || !name || !eligible()) return;
+            if (purpose === 'suggestion') return name.value;
+            const writer = openTitleDatabase(titleDatabase(db));
+            try {
+              createChatNameStore(writer.db).publishTitle({
+                identity,
+                id: sessionId,
+                workingDir,
+                verify: stillCurrent,
+                name,
+                claim,
+                excerpt,
+              });
+            } finally {
+              writer.sqlite.close();
+            }
+            options.refresh();
+            return name.value;
+          } finally {
+            await owner.close();
+          }
+        } catch {
+          return undefined;
+        } finally {
+          release();
+        }
+      };
+      // The automatic path already has an owner. A suggestion needs its own
+      // retained job so Esc can release the editor before the bill settles.
+      if (purpose === 'automatic') return attempt();
+      let job: Promise<string | undefined>;
+      try {
+        job = workOwner.enter(attempt);
+      } catch {
+        release();
+        return;
+      }
+      if (combined.aborted) return;
+      let detach = () => {};
+      const cancelled = new Promise<undefined>((resolve) => {
+        const abort = () => resolve(undefined);
+        combined.addEventListener('abort', abort, { once: true });
+        detach = () => combined.removeEventListener('abort', abort);
+      });
+      try {
+        return await Promise.race([job, cancelled]);
+      } finally {
+        detach();
       }
     };
     return { kind: 'ready' as const, target, excerpt, current, run };

@@ -35,6 +35,7 @@ import {
   routePriceEconomicFacts,
 } from '@relavium/shared/route-price-admission';
 import { accountModelListing, resolveProviderProfile } from '@relavium/shared/provider-definition';
+import { nativeHttpDiagnosticsEnabled } from '../engine/native-http-diagnostics.js';
 import { deploymentIndex } from '../engine/deployment-index.js';
 import { catalogDeploymentId } from '@relavium/shared/signed-catalog';
 import {
@@ -391,7 +392,7 @@ export function createGovernedRouteAdapter(
           root.routeKey !== connection.routeKey ||
           root.connectionId !== connectionId ||
           grant !== undefined ||
-          !eligibleTitle ||
+          !eligibleTitle() ||
           media ||
           !request.exactOneShot
         )
@@ -797,7 +798,10 @@ export function createGovernedRouteAdapter(
                 isProviderModelRetired(declaredModel, clock())
               )
                 return refuse();
-              if (!titleCapacity(provider, route, connection.limits?.max_concurrency, true))
+              if (
+                !eligibleTitle() ||
+                !titleCapacity(provider, route, connection.limits?.max_concurrency, true)
+              )
                 return refuse();
               title.beforeDispatch(dispatch.tx, dispatch.writer);
             }
@@ -867,7 +871,10 @@ export function createGovernedRouteAdapter(
   // process. Bind the grant to its durable route identity and each send to its
   // own live connectionId. The activation carries the process identity.
   const titleConnection = fingerprint([attemptBinding, model]);
-  const eligibleTitle =
+  // Even a keyless request can expose private title bytes to native HTTP
+  // or stream diagnostics before response validation.
+  const eligibleTitle = () =>
+    !nativeHttpDiagnosticsEnabled() &&
     connection.route.loopback &&
     connection.route.authMode === 'none' &&
     connection.credentialSource === 'none' &&
@@ -922,11 +929,12 @@ export function createGovernedRouteAdapter(
       }
     },
   });
-  if (eligibleTitle && supportsChatTitle(adapter, model)) {
+  if (eligibleTitle() && supportsChatTitle(adapter, model)) {
     const review = prepareProviderRouteReview(connection.definition, route);
     if (review?.routeKey === connection.routeKey)
       titleRecipients.set(adapter, () => {
         if (
+          !eligibleTitle() ||
           !titleCapacity(provider, route, connection.limits?.max_concurrency) ||
           chatConnectionCurrent(adapter)?.() !== true
         )

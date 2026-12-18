@@ -357,6 +357,8 @@ function selectLayout(
 ): NativeBodyLayout {
   const width = geometry.innerWidth;
   const above = aboveRows(snapshot, width);
+  if (snapshot.chatNameField && above.some((line) => displayWidth(line.text) > width))
+    return OFF_PAGE;
   const below = errorRows(snapshot, width);
   const options = snapshot.options.map((_, index) => selectOptionRows(snapshot, index, width));
   const budget = Math.min(geometry.listRows, geometry.bodyRows - above.length - below.length);
@@ -426,7 +428,12 @@ function chordLayout(
   snapshot: NativePromptSnapshot,
   geometry: NativeBodyGeometry,
 ): NativeBodyLayout {
-  const layout = whole(aboveRows(snapshot, geometry.innerWidth), geometry);
+  const rows = aboveRows(snapshot, geometry.innerWidth);
+  // A single grapheme can be wider than the body. Hard wrapping preserves
+  // it intact, but the final frame would replace it with an ellipsis.
+  if (snapshot.chatNameField && rows.some((line) => displayWidth(line.text) > geometry.innerWidth))
+    return OFF_PAGE;
+  const layout = whole(rows, geometry);
   return layout.fits && chordAnswerNamed(snapshot, geometry.innerWidth) ? layout : OFF_PAGE;
 }
 

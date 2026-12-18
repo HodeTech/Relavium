@@ -3,7 +3,7 @@ import { costNotice } from './repl-info.js';
 
 it('includes each title subset exactly once and qualifies both token checkpoints', () => {
   const tally = { input: 24, output: 4, calls: 1, costMicrocents: 0, pending: 0, unknown: 0 };
-  const notice = (unknown: number) =>
+  const notice = (unknown: number, input = 24, output = 4) =>
     costNotice(
       0,
       [
@@ -25,7 +25,7 @@ it('includes each title subset exactly once and qualifies both token checkpoints
         budget: { kind: 'off' },
         coverage: { unverified: false, pendingInvocations: 0, unknownCalls: unknown },
         titleUsage: {
-          saved: { input: 24, output: 4 },
+          saved: { input, output },
           titles: { fromCreation: true, automatic: tally, suggestion: { ...tally, unknown } },
         },
       },
@@ -33,5 +33,7 @@ it('includes each title subset exactly once and qualifies both token checkpoints
   expect(notice(0)).toContain('Automatic titles · 1 settled · 24 in · 4 out');
   expect(notice(0)).toContain('Name suggestions · 1 settled · 24 in · 4 out');
   expect(notice(0)).toContain('Saved chat · 28 tokens · Title check · 84 tokens including names');
+  expect(notice(0, 25, 3)).toContain('Title check · incomplete');
+  expect(notice(0, 23, 5)).toContain('Title check · incomplete');
   expect(notice(1)).toContain('coverage incomplete · Title check · incomplete');
 });

@@ -20,6 +20,12 @@ describe('reduceChordKey answers only a press', () => {
     expect(reduceChordKey(letter, { ...CTRL, eventType: 'press' })).toBe(answer);
   });
 
+  it.each([{ shift: true }, { super: true }, { hyper: true }])(
+    'refuses a modified affirmative (%j)',
+    (extra) => {
+      expect(reduceChordKey('y', { ...CTRL, ...extra })).toBeUndefined();
+    },
+  );
   it.each(['repeat', 'release'] as const)(
     'a %s of Ctrl+Y or Ctrl+N answers nothing',
     (eventType) => {

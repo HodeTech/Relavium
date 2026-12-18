@@ -875,6 +875,7 @@ export interface ChatResumeCommandDeps {
 
 /** The subset the shared {@link runReplLoop} needs — satisfied by both {@link ChatCommandDeps} and {@link ChatResumeCommandDeps}. */
 interface ChatReplDeps {
+  readonly inlineTitleNotices?: boolean;
   readonly interactive?: boolean;
   readonly printPrompt?: string;
   /** What a one-shot run says on stderr when it starts (the flag notice of `--accept-auto-risks`). */
@@ -3278,7 +3279,11 @@ export function createChatLineHandler(
           operator: titleControl,
           built,
           generation: persister.titleGeneration,
-          refresh: refreshName,
+          refresh: () => {
+            const current = refreshName();
+            if (deps.inlineTitleNotices && current?.source === 'model')
+              announce('Chat name updated. Use /rename to review.');
+          },
           idle: () => {
             const view = store.getSnapshot();
             return (
@@ -6459,6 +6464,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
   };
   const modeDeps: ChatReplDeps = {
     ...deps,
+    inlineTitleNotices: !chatAltActive(deps, wiring.altScreen),
     ...(native === undefined || runtime === undefined
       ? {}
       : {

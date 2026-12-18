@@ -165,12 +165,18 @@ describe('operator Settings', () => {
       }));
       const test = rig('requests', {
         surface,
-        titles: { read: () => grant, change, matches: () => true },
+        configPath: join(home, 'Operator  file.toml'),
+        titles: {
+          read: () => ({ ...grant, enabled: change.mock.calls.length > 0 }),
+          change,
+          matches: () => true,
+        },
       });
       test.host.bindPageRows(() => 4);
       test.key('', ENTER);
       expect(test.lines().join(' ')).toContain('devstral:24b');
       expect(test.lines().join('')).toContain(grant.target.address);
+      expect(test.lines().join('')).toContain('Operator<U+0020><U+0020>file.toml');
       test.answer();
       test.key('', ENTER);
       expect(change).not.toHaveBeenCalled();
@@ -182,6 +188,8 @@ describe('operator Settings', () => {
       expect(change).not.toHaveBeenCalled();
       test.answer();
       expect(change).toHaveBeenCalledExactlyOnceWith(grant, true);
+      test.key('/');
+      expect(test.rows().all.find((row) => row.includes('Automatic chat titles'))).toContain('On');
       expect(existsSync(test.port.target)).toBe(false);
     },
   );

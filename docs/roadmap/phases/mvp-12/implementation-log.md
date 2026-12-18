@@ -2364,3 +2364,62 @@ has 251 modules and 18 external dependencies. My first bootstrap check
 overlapped a rebuild of the same output directory and missed a runtime
 chunk in the load-failure fixture. On the stable build all 177 records
 passed, including the two load failures in both output modes.
+
+### Step 6b · First independent review
+
+Three reviewers covered the live controls, the provider and engine,
+and the ledger from `4eed79252` through `a6c266354`. Several findings
+overlapped at cancellation, consent and accounting boundaries.
+
+- With the production timer and work owner a synthetic 10 ms cancellation
+  followed by a native result at 150 ms closed with unknown usage. Without
+  the timer the same transport reported 24 input and four output tokens.
+  Join the retained title operation independently of the editor, with a
+  bounded drain. Both variants now close with that single result. Cancel
+  before transport and both variants release the reservation with no call,
+  failure or unknown usage. Respect a lower agent output cap, including
+  the six-token regression case.
+- At admission and dispatch compare bounded totals on each binding axis,
+  including independently recorded foreground and title usage. A managed
+  session with 12 input and three output tokens absent from the observed
+  totals previously passed. Repeat the policy comparison at actual handoff.
+  Changes to either ceiling, a changed generation, an ineligible connection
+  or enabled native HTTP diagnostics now close the path. Use the same
+  comparison in the report. Keep unknown cost distinct from missing tokens.
+- On this case-insensitive volume two processes addressed an existing
+  operator file by different case spellings. Checked canonical target and
+  file identity again, including at dispatch. Stopping the first process's
+  pending request from the second kept the local name. The dispatched
+  request closed once with incomplete usage. Re-enabling, failing Stop
+  under writer contention and retrying Stop preserved the source bytes.
+- With a 5.3 s writer lock, Esc on an approved suggestion previously left
+  the busy screen at 480 ms and dropped the letters typed next. The editor
+  now accepts `draft kept` during settlement and keeps it after release.
+  The ledger settled once. The local name stayed intact. The work owner
+  still covers the outstanding request. A discarded answer cannot apply.
+- Check the full prompt fits even if a single grapheme exceeds its column.
+  Rejected clipped selector and approval fixtures. Reject modified
+  confirmation chords, preserve the exact operator target, refresh a
+  filtered Settings view and shorten Stop feedback for 80 columns.
+  With the alternate screen disabled on Home and standalone, a successful
+  automatic name change now announces the way to review it. Checked both
+  directly and behind the existing export tip at 80 by 24 without color.
+  The tip remains readable until the next input, then the queued notice
+  appears. Each case produced one settled request.
+- Preserve Turkish acknowledgement matching and avoid cutting a small
+  number sign and its digits into a plausible different issue number.
+  The shared, core, database and CLI cases include the observed failures.
+
+Additional terminal checks on the first implementation covered a greeting,
+the first eligible task and a change of subject. With automatic naming Off,
+cancelling a review cost nothing. Approving one suggestion, using it and
+saving made the name user-owned through the next turn. With automatic
+naming On, a new foreground turn or a 5.3 s model delay retained the
+prior name, recorded one incomplete request and caused no replay. The
+next ordinary turn succeeded. All terminal runs used temporary homes
+and a controlled local endpoint.
+
+After corrections the combined gate passed 28 of 28 tasks and all seven
+builds. The CLI ran 36,817 passing tests with 84 skipped. The permanent
+CLI usage controls still account for 571 tests. The secret mutation
+inventory matches the run.

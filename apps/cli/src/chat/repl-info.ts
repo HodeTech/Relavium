@@ -265,7 +265,14 @@ export function costParts(
           !suggestion.unknown &&
           all !== undefined &&
           Number.isSafeInteger(all) &&
-          all <= usage.input + usage.output;
+          saved !== undefined &&
+          Number.isSafeInteger(saved.input) &&
+          saved.input >= 0 &&
+          Number.isSafeInteger(saved.output) &&
+          saved.output >= 0 &&
+          automatic.calls + suggestion.calls <= usage.calls &&
+          saved.input + automatic.input + suggestion.input <= usage.input &&
+          saved.output + automatic.output + suggestion.output <= usage.output;
         notes.push({
           head:
             'Saved chat · ' +

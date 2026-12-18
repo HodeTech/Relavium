@@ -119,6 +119,12 @@ describe('which prompts a popup frame draws', () => {
   });
 });
 
+it.each(['chord', 'select'] as const)('cannot acknowledge a clipped chat name %s', (kind) => {
+  const snapshot = { ...BASE, kind, chatNameField: true, details: ['क्'.repeat(80) + 'क'] };
+  expect(plain({ ...snapshot, details: ['Fix VAT'] }).fits).toBe(true);
+  expect(plain(snapshot).fits).toBe(false);
+});
+
 describe('a select', () => {
   it('keeps section headings out of the selection and drops them if a short popup needs the space', () => {
     const snapshot = {

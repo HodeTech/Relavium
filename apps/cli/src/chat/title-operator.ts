@@ -15,10 +15,23 @@ function identity(file: string) {
   const directory = realpathSync.native(dirname(path));
   const current = lstatSync(path, { throwIfNoEntry: false });
   if (current && (!current.isFile() || current.nlink !== 1)) return unavailable();
+  // Resolve the leaf too. Case and normalization aliases of one existing
+  // operator file must see and withdraw exactly the same grant.
+  const canonical = current ? realpathSync.native(path) : join(directory, basename(path));
+  if (current) {
+    const verified = lstatSync(canonical);
+    if (
+      !verified.isFile() ||
+      verified.nlink !== 1 ||
+      verified.dev !== current.dev ||
+      verified.ino !== current.ino
+    )
+      return unavailable();
+  }
   // Config saves replace the inode. Its canonical operator target, independent
   // of the project and recovery copies, remains constant across such saves.
   return createHash('sha256')
-    .update(canonicalJson(['title-operator-v1', join(directory, basename(path))]))
+    .update(canonicalJson(['title-operator-v1', canonical]))
     .digest('hex');
 }
 
@@ -89,10 +102,12 @@ export function titleOperator(db: Db, path: string, recipient: () => TitleRecipi
       return authority.replace(before.generation, { operator, grant });
     });
   }
-  function matches(generation: string | null) {
+  function matches(generation: string | null, expected?: string) {
     try {
       return use(
-        (authority, operator) => (authority.read(operator)?.generation ?? null) === generation,
+        (authority, operator) =>
+          (expected === undefined || operator === expected) &&
+          (authority.read(operator)?.generation ?? null) === generation,
       );
     } catch {
       return false;

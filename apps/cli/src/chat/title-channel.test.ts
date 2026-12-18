@@ -14,7 +14,7 @@ import { chatTitleRecipient } from '../providers/route-spending.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, writeFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +26,8 @@ import {
   runMigrations,
   titleDatabase,
 } from '@relavium/db';
-import { describe, afterEach, beforeEach, expect, it } from 'vitest';
+import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as diagnostics from '../engine/native-http-diagnostics.js';
 import { claimSessionWriter, sessionWriterHeld } from '../history/session-writer.js';
 import { registerTitleEntry } from '../process/title-entry.js';
 import { freshTitleGeneration, titleOperator } from './title-operator.js';
@@ -101,7 +102,10 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
   beforeEach(() => {
     h = setup();
   });
-  afterEach(async () => h.close());
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await h.close();
+  });
   function operatorFixture() {
     const file = join(h.root, 'config.toml');
     const target = {
@@ -115,6 +119,85 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     const operator = titleOperator(db, file, recipient);
     return { db, file, target, operator, recipient };
   }
+  it('withdraws through an alias of the same operator file, leaving distinct names isolated', () => {
+    const { db, file, operator, recipient } = operatorFixture();
+    writeFileSync(file, '[preferences]\n', { mode: 0o600 });
+    const path = join(h.root, 'CONFIG.TOML');
+    const alias = titleOperator(db, path, recipient);
+    const same = existsSync(path);
+    if (!same) writeFileSync(path, '', { mode: 0o600 });
+    const generation = operator.change(operator.read(), true).generation;
+    expect(alias.read().enabled).toBe(same);
+    alias.change(alias.read(), false);
+    expect(operator.matches(generation)).toBe(!same);
+    expect(operator.read().enabled).toBe(!same);
+  });
+  it('releases the editor on cancellation but retains the request until its own job finishes', async () => {
+    const { db, operator } = operatorFixture();
+    const owner = new AbortController();
+    const jobs: Promise<unknown>[] = [];
+    let began = () => {},
+      release = () => {};
+    const started = new Promise<void>((resolve) => {
+      began = resolve;
+    });
+    const lock = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const titles = liveTitles({
+      db,
+      operator,
+      generation: undefined,
+      idle: () => true,
+      limits: () => h.open.claim.limits,
+      refresh: () => {},
+      built: {
+        sessionId: h.sessionId,
+        context: { workingDir: '/work' },
+        workOwner: {
+          signal: owner.signal,
+          enter(operation) {
+            const job = operation();
+            jobs.push(job);
+            return job;
+          },
+        },
+        titleBilling: { failure: () => {}, publish: () => {} },
+        session: {
+          runAuxiliaryRequest: async () => {
+            began();
+            await lock;
+            return { kind: 'cancelled' };
+          },
+        },
+      },
+    });
+    titles.begin([{ text: 'Fix CI' }])?.(true);
+    const review = () => titles.review(0, () => true);
+    const plan = review();
+    if (plan.kind !== 'ready') throw new Error(plan.reason);
+    const back = new AbortController();
+    const ui = plan.run(back.signal);
+    try {
+      await started;
+      back.abort();
+      const outcome = await Promise.race([
+        ui,
+        new Promise<string>((resolve) => setTimeout(() => resolve('still waiting'), 75)),
+      ]);
+      expect(outcome).toBeUndefined();
+      expect(jobs).toHaveLength(1);
+      expect(review()).toMatchObject({
+        kind: 'unavailable',
+        reason: 'A previous request is settling.',
+      });
+    } finally {
+      release();
+      await ui;
+      await Promise.all(jobs);
+    }
+    expect(review().kind).toBe('ready');
+  });
   it('binds a fresh grant across adapters and stops it without the earlier recipient', () => {
     const { db, file, target, operator, recipient } = operatorFixture();
     const generation = () => freshTitleGeneration(db, file, recipient);
@@ -264,18 +347,19 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     expect(h.totals().coverage.pendingInvocations).toBe(0);
   });
 
-  it.each(['released', 'after deadline', 'lost'] as const)(
-    'keeps the keyboard responsive through a real settlement lock (%s)',
+  it.each(['released', 'after deadline', 'lost', 'tokens', 'usd', 'unsent'] as const)(
+    'checks both sides of a locked handoff and preserves keyboard response (%s)',
     async (mode) => {
       const events: TitleAccountingEvent[] = [];
       let failures = 0;
       const { sessionId, claim } = h.open;
+      let readLimit: () => { tokens: number; usd: number } = () => claim.limits;
       const owner = await openTitleAccount({
         db: h.client.db,
         claim,
         sessionId,
         model,
-        current: () => claim.limits,
+        current: () => readLimit(),
         publish: (event) => events.push(event),
         failure: () => {
           failures++;
@@ -334,6 +418,37 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
           },
           invocation,
         );
+        if (mode === 'unsent') {
+          expect(owner.money.claimUsage(invocation, 'released')).toBe(true);
+          owner.money.usageDisposition({
+            invocation,
+            nodeId: 'chat',
+            model,
+            disposition: { kind: 'not_invoked', reason: 'cancelled' },
+          });
+          const joined = owner.money.join();
+          await new Promise<void>((resolve) => setTimeout(resolve, 35));
+          expect(owner.finish({ kind: 'unsent' }, now + 35).status).toBe('released');
+          await joined;
+          await owner.close();
+          expect(h.totals().coverage.pendingInvocations).toBe(0);
+          expect(failures).toBe(0);
+          return;
+        }
+        if (mode === 'tokens' || mode === 'usd') {
+          let reads = 0;
+          readLimit = () => (++reads === 1 ? claim.limits : { ...claim.limits, [mode]: 1 });
+          expect(() =>
+            writer.db.transaction((tx) => owner.beforeDispatch(tx, writer.db), {
+              behavior: 'immediate',
+            }),
+          ).toThrow();
+          expect(reads).toBe(2);
+          await owner.close();
+          expect(h.totals().coverage.pendingInvocations).toBe(0);
+          expect(failures).toBe(0);
+          return;
+        }
         writer.db.transaction((tx) => owner.beforeDispatch(tx, writer.db), {
           behavior: 'immediate',
         });
@@ -405,7 +520,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     17000,
   );
 
-  it.each(['approved', 'stopped', 'unavailable', 'broken'] as const)(
+  it.each(['approved', 'stopped', 'unavailable', 'broken', 'native debug', 'late debug'] as const)(
     'uses the reviewed loopback recipient only with current permission (%s)',
     async (mode) => {
       const requests: string[] = [];
@@ -494,6 +609,12 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
           routeKey,
         });
         if (!adapter) throw new Error('No approved adapter');
+        if (mode === 'native debug') {
+          vi.spyOn(diagnostics, 'nativeHttpDiagnosticsEnabled').mockReturnValue(true);
+          expect(chatTitleRecipient(adapter)).toBeUndefined();
+          expect(requests).toHaveLength(0);
+          return;
+        }
         const recipient = chatTitleRecipient(adapter);
         if (!recipient) throw new Error('Missing title recipient');
         const { sessionId } = h;
@@ -530,6 +651,8 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
           current: () => (mode === 'unavailable' && events.length ? undefined : claim.limits),
           publish: (event) => {
             events.push(event);
+            if (mode === 'late debug' && event.type === 'cost:usage_pending')
+              vi.spyOn(diagnostics, 'nativeHttpDiagnosticsEnabled').mockReturnValue(true);
             if (mode === 'stopped' && event.type === 'cost:usage_pending') {
               const fresh = openTitleDatabase(h.open);
               try {
@@ -568,6 +691,11 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
               },
               sleep: () => Promise.resolve(),
               newAbortController: () => new AbortController(),
+              setTimer: (ms, fire) => {
+                const timer = setTimeout(fire, ms);
+                return () => clearTimeout(timer);
+              },
+              retainWork: (factory) => factory(),
               emit: () => {},
               scopedRootChatDeployment: {
                 ...recipient.deployment,
@@ -597,7 +725,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
             type: 'cost:usage_pending',
             invocation: { ordinal: 2 },
           });
-          if (mode === 'stopped' || mode === 'unavailable') {
+          if (mode === 'stopped' || mode === 'unavailable' || mode === 'late debug') {
             expect(requests).toHaveLength(0);
             expect(events.map((e) => e.type)).toEqual([
               'cost:usage_pending',
