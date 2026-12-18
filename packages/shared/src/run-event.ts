@@ -1,3 +1,4 @@
+import { ChatTitlePurposeSchema } from './chat-title.js';
 import { z } from 'zod';
 import { MAX_MODEL_FALLBACKS, ProviderSchema } from './agent.js';
 import {
@@ -459,6 +460,7 @@ export const AgentFilePatchProposedEventSchema = z.object({
 
 export const CostUpdatedEventSchema = z.object({
   type: z.literal('cost:updated'),
+  titlePurpose: ChatTitlePurposeSchema.optional(),
   delegated: z.literal(true).optional(),
   invocation: UsageInvocationSchema.optional(),
   ...dualBase,
@@ -1033,6 +1035,7 @@ export const CostCoverageStartedEventSchema = UsageCoverageStartedPayloadSchema.
 }).strict();
 export const CostUsagePendingEventSchema = UsagePendingPayloadSchema.extend({
   type: z.literal('cost:usage_pending'),
+  titlePurpose: ChatTitlePurposeSchema.optional(),
   mediaSubmission: z.literal(true).optional(),
   ...dualBase,
   nodeId: nonEmptyString,
@@ -1040,6 +1043,7 @@ export const CostUsagePendingEventSchema = UsagePendingPayloadSchema.extend({
 const CostUsageDispositionEventObjectSchema = UsageDispositionPayloadSchema.innerType()
   .extend({
     type: z.literal('cost:usage_disposition'),
+    titlePurpose: ChatTitlePurposeSchema.optional(),
     ...dualBase,
     nodeId: nonEmptyString,
   })

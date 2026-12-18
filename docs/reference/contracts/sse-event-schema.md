@@ -128,6 +128,16 @@ and event type. Strict checkpoint reconstruction refuses that history; Home/stat
 marks only the affected run unavailable/unverified and preserves healthy neighbors. Unrelated
 runtime, database and observer failures retain their original classification and identity.
 
+For [chat titles](../cli/chat-session.md#chat-names), session events
+`cost:usage_pending`, `cost:usage_disposition` and `cost:updated` may carry
+`titlePurpose` (`automatic` or `suggestion`). The host stamps its ordinary
+session sequence after the accounting owner acknowledges each transition.
+Attribute amounts to the root session once. Exclude both purposes from
+the active turn's model, cache, token summary and transcript, even during a
+later turn on the same model. Absence of the field cannot establish a
+title request. The [durable association](../shared-core/database-schema.md#title-requests)
+governs attribution after a restart. No event includes an excerpt or name.
+
 Persisted session hosts publish one `cost:updated` after the direct actual writer acknowledges.
 Its amount, unpriced-call count and coverage come from one atomic durable breakdown, including
 historical receipts settled since construction or resume. Pending/disposition and session lifecycle

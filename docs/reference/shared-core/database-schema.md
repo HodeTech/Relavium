@@ -880,7 +880,7 @@ refer to `agent_sessions.id`. No transcript read is needed for the upgrade.
 - `session_names` is keyed by `session_id`. The display `source` begins
   at `none` with null `value` and `comparison` and revision zero. A
   validated `local` or `user` name has a positive `revision`, NFC `value`
-  and its NFKC `comparison`. The schema also reserves `model`. Only a
+  and its NFKC `comparison`. The same holds for a validated `model` name. Only a
   local name may carry the `clipped` bit. A user save compares the
   revision inside the session writer claim, checks the stored project,
   visibility and database identity, and updates the metadata alone.
@@ -914,6 +914,36 @@ revision, membership, retained work and accounting evidence are rechecked
 in the publication path. The same review cannot be replayed. The original
 costs, receipts and dependent content remain associated with the same
 owner. A maintenance write conveys no authority to dispatch work.
+
+#### Title requests
+
+[Migration 0063](../../../packages/db/drizzle/0063_chat_title_authority_and_usage.sql)
+adds three pieces of state for [ADR-0244](../../decisions/0244-generate-chat-titles-on-the-selected-connection.md).
+
+- `title_activations` keeps the [versioned permission](../contracts/config-spec.md#chat-title-authority)
+  under the operator identity. Replacement compares the generation inside
+  an immediate transaction. Withdrawal installs a new generation without
+  a grant. Neither an old preference file nor a restart activates a grant.
+- `session_names.title_generation` is immutable. A null marks an older
+  chat without coverage from creation, an empty string marks a new chat
+  without automatic permission and a UUID binds the original grant.
+  Automatic publication compares the revision, grant, attempt and owner
+  and changes only the display fields. User ownership takes precedence.
+- `session_title_usage` holds at most two rows per session, one per
+  purpose. It links the current attempt to its root usage invocation and
+  keeps cumulative calls, input, output, cost and unresolved counts.
+  Preparation records the association and the pending receipt together.
+  Settlement or retirement updates the matching row and root coverage
+  together. These are subsets of the session totals. Updates preserve
+  activity order. The [CLI accounting owner](../../decisions/0249-use-one-cli-child-per-title-attempt-for-accounting.md)
+  retains the original receipt until settlement. A pending or uncertain
+  result cannot publish a name.
+
+For a downgrade, first retire the grant on the newer CLI, confirm the
+withdrawal, stop all writers and reconcile outstanding usage. Keep the
+newer recovery path available if any of those steps fail. Older readers
+have no authority to change these records. Reopening a chat after upgrade
+does not repeat an automatic attempt.
 
 ### Agent-session tables
 
