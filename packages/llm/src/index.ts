@@ -208,6 +208,7 @@ export {
 export {
   hasScopedSpending,
   supportsChatTitle,
+  chatTitleOutputLimit,
   quoteScopedSpend,
   scopedChargeUncertainty,
 } from './scoped-spending.js';

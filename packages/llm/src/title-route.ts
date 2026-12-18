@@ -4,8 +4,12 @@ import { CHAT_TITLE_BYTES, CHAT_TITLE_OUTPUT_TOKENS, utf8ByteLength } from '@rel
 
 // Transport evidence only. The host must independently prove local execution,
 // operator choice and current billing at reservation and native handoff.
-const localChat = new WeakMap<LlmProvider, string>();
-const governed = new WeakMap<LlmProvider, string>();
+interface TitleTransport {
+  readonly model: string;
+  readonly output: number;
+}
+const localChat = new WeakMap<LlmProvider, TitleTransport>();
+const governed = new WeakMap<LlmProvider, TitleTransport>();
 
 export function noteTitleTransport(provider: LlmProvider, binding: ProfiledRouteBinding): void {
   if (
@@ -14,16 +18,31 @@ export function noteTitleTransport(provider: LlmProvider, binding: ProfiledRoute
     binding.profile.protocol === 'openai-chat' &&
     /^https?:\/\/(?:127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?(?:\/[^?#\\]*)?$/u.test(binding.baseUrl)
   )
-    localChat.set(provider, binding.model);
+    localChat.set(provider, {
+      model: binding.model,
+      output: Math.min(
+        CHAT_TITLE_OUTPUT_TOKENS,
+        binding.outputLimit ?? CHAT_TITLE_OUTPUT_TOKENS,
+        binding.accountOutputLimit ?? CHAT_TITLE_OUTPUT_TOKENS,
+      ),
+    });
 }
 
 export function noteGovernedTitleRoute(raw: LlmProvider, adapter: LlmProvider): void {
-  const model = localChat.get(raw);
-  if (model !== undefined) governed.set(adapter, model);
+  const facts = localChat.get(raw);
+  if (facts !== undefined) governed.set(adapter, facts);
 }
 
 export function supportsChatTitle(provider: LlmProvider, model: string): boolean {
-  return governed.get(provider) === model;
+  return chatTitleOutputLimit(provider, model) !== undefined;
+}
+
+/** A positive ceiling only on the exact qualified deployment, before any quote. */
+export function chatTitleOutputLimit(provider: LlmProvider, model: string): number | undefined {
+  const facts = governed.get(provider);
+  if (facts?.model === model && Number.isSafeInteger(facts.output) && facts.output > 0)
+    return facts.output;
+  return undefined;
 }
 
 export function validTitleWire(provider: LlmProvider, req: LlmRequest): boolean {
@@ -43,7 +62,7 @@ export function validTitleWire(provider: LlmProvider, req: LlmRequest): boolean 
     utf8ByteLength(part.text) <= CHAT_TITLE_BYTES &&
     req.maxTokens !== undefined &&
     req.maxTokens > 0 &&
-    req.maxTokens <= CHAT_TITLE_OUTPUT_TOKENS &&
+    req.maxTokens <= (chatTitleOutputLimit(provider, req.model) ?? 0) &&
     !req.tools?.length &&
     req.toolChoice === undefined &&
     req.outputModalities === undefined &&

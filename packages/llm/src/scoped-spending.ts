@@ -1,5 +1,5 @@
 import { noteGovernedTitleRoute, validTitleWire } from './title-route.js';
-export { supportsChatTitle } from './title-route.js';
+export { supportsChatTitle, chatTitleOutputLimit } from './title-route.js';
 import type { ChatTitlePurpose, SCOPED_REFUSAL_NOTICE, UsageInvocation } from '@relavium/shared';
 import type {
   ProviderCreditCap,

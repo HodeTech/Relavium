@@ -323,7 +323,10 @@ reviewer validates the normalized response and its frame independently.
 For [chat titles](../contracts/agent-session-spec.md#optional-chat-title-requests),
 require an independently scoped, keyless Chat Completions adapter on
 a literal loopback route with a transport that checks final dispatch.
-The adapter identity and model are checked before quoting. A copied
+The adapter identity and model are checked before quoting. The host
+uses `chatTitleOutputLimit` on that exact adapter. The quote and wire
+both respect the lowest of the requested, agent, deployment, account
+and title output limits. A copied
 provider object conveys no qualification. The title purpose is local
 accounting data. It never becomes a wire option. Only a single
 non-streaming, tool-free text request with an explicit output cap and
