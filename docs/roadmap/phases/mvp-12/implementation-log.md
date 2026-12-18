@@ -3760,3 +3760,36 @@ All 28 workspace tasks and seven builds passed. CLI passed 37,018
 with 84 skipped. The 177 bootstrap checks passed. Bundle closure
 remained 252 outputs, 1,181 inputs and 18 dependencies. All 571 pinned
 CLI cases and all 23 usage and 141 secrets mutation sites matched.
+
+### Step 7a · Tenth cumulative D64 review
+
+Two fresh reviewers examined `fc5718189..7308037f7`. General review
+reported one high and two medium findings. The independent security
+sitting passed with one low display finding.
+
+- A busy parent could close with an additional report pending. Both
+  stop and failure then erased the child's two completed reports.
+  Close the automatic return and keep the revisions in bounded
+  local history. Both cases now show dropped delivery. A third case
+  stops the parent after the delivery started. Both reports remain
+  visible with unknown delivery.
+- A nested read under a selected lead discarded the catalog snapshot
+  on each ancestor check. With 800 entries and 16 children the test
+  reproduced 17 loads for a context page, 33 for status and 34 with
+  a wait. Passing the snapshot through synchronous ancestor and
+  frame checks reduced these to one, one and two. A wait still starts
+  a fresh check.
+- With the real catalog port and an in-memory database the first
+  favorite write invalidated dispatch and return. Compare default
+  visibility consistently when a preference record first appears.
+  The same check rejects an explicitly hidden model.
+- Both implicit and catalog launches lacked endpoint information
+  in Activity. The official `o3` case now reports required reasoning
+  and the custom one reports unknown. Neither label changes dispatch.
+
+The nine focused suites passed all 339 cases.
+
+All 28 tasks and seven builds passed. CLI passed 37,025 with 84 skipped.
+The 177 bootstrap controls passed. Bundle closure remained 252 outputs,
+1,181 inputs and 18 dependencies. The 571 pinned CLI cases matched.
+Usage and secrets mutation sites matched, 23 and 141 respectively.

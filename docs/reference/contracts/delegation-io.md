@@ -143,9 +143,12 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   adapter aliases. `reasoning` is `required`, `optional` or `unknown`.
   Where a model requires a documented minimum reasoning budget, the
   list includes `minimumReasoningTokens`. Neither an empty effort
-  list nor an omitted setting means thinking is off. The catalog and
-  client settings do not verify what the provider actually did. A binding or strict cost cap
-  requires an applicable verified rate. A custom native endpoint cannot
+  list nor an omitted setting means thinking is off. Check the actual
+  endpoint, including implicit inheritance and catalog launches.
+  A custom endpoint does not inherit the official minimum by name.
+  The catalog and client settings do not verify what the provider
+  actually did. A binding or strict cost cap requires an applicable
+  verified rate. A custom native endpoint cannot
   borrow a price from the official endpoint. Conditional schedules show
   base rates with applicable conditions such as time multipliers. The
   billing owner computes the charge for the actual request.
@@ -250,7 +253,10 @@ The shared live history holds up to eight earlier versions per worker.
 Released worker details share the overall limit of 64 records and 4 MiB
 with those versions. An open review or pending return keeps its own
 reservation. Older eligible details can expire while the small Activity
-row and recorded charges remain visible.
+row and recorded charges remain visible. When a parent stops or fails,
+its completed child reports remain available in that bounded local
+history. A waiting return is dropped. A return already in flight has
+unknown delivery unless it settled before the parent closed.
 
 At most `DELEGATION_MAX_PENDING` follow-ups (8) may wait on one worker. A send while the worker is waiting on a
 question is refused: the model answers it first.

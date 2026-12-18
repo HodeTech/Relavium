@@ -181,6 +181,11 @@ export class ReportHistory {
       this.#finish(row, 'Automatic return cancelled');
     return true;
   }
+  /** Losing an immediate parent ends automatic delivery. Keep the
+   * reports for local history. #finish preserves in-flight uncertainty. */
+  releaseReturns(id: string) {
+    for (const row of this.#owned(id)) this.#finish(row, 'Delivery dropped');
+  }
   held(id: string) {
     return this.#owned(id).some((row) => row.promise !== undefined);
   }

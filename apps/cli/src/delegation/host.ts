@@ -45,6 +45,7 @@ import type {
 } from '@relavium/core';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ProviderResolver } from '../engine/providers.js';
+import { reasoningFacts, type ReasoningFacts } from '../chat/effort-notice.js';
 import { hasRelayTools } from '../chat/assignment-support.js';
 import type { LiveEvidence } from '../chat/live-evidence.js';
 import type { ChatMode } from '../chat/chat-mode.js';
@@ -143,7 +144,7 @@ export interface DelegationHostOptions {
   readonly parentAgent: Agent;
   /** A live operator-selected effort for specialists that share the parent's route. */
   readonly parentReasoningEffort?: () => ReasoningEffort | undefined;
-  readonly parentCurrent?: () => boolean;
+  readonly parentCurrent?: (inspect?: ReturnType<typeof inspectRoutes>) => boolean;
   readonly parentDeployment?: ReviewedModelDeployment | undefined;
   /** The tool ids the parent may actually offer this turn; every child grant is intersected with this. */
   readonly parentTools: readonly string[];
@@ -769,21 +770,21 @@ export class DelegationHost {
         : this.#shared(worker.disclosures, worker.selection, inspect, worker.access))
     );
   }
-  #visible(worker: Worker | undefined, inspect?: ReturnType<typeof inspectRoutes>) {
+  #visible(worker: Worker | undefined, inspect = inspectRoutes()) {
     return (
       !!worker &&
-      this.#options.parentCurrent?.() !== false &&
+      this.#options.parentCurrent?.(inspect) !== false &&
       !(worker.settledOnce && worker.taskOnly) &&
       this.#authorized(worker, inspect) &&
-      (!worker.selection || (inspect ? inspect(worker.selection) : worker.selection.valid()))
+      (!worker.selection || inspect(worker.selection))
     );
   }
 
   bindEvidence(binding: LiveEvidence) {
     this.#parentEvidence = binding;
     binding.grants.bind((entry, purpose, target, check) => {
-      if (this.#closed || this.#options.parentCurrent?.() === false) return false;
       const inspect = inspectRoutes(check);
+      if (this.#closed || this.#options.parentCurrent?.(inspect) === false) return false;
       if (entry.source === 'model-discovery') {
         if (purpose === 'continue' && target) {
           const receiver = this.#workers.get(target);
@@ -882,7 +883,7 @@ export class DelegationHost {
     const worker = this.#workers.get(delivery.worker.id);
     if (!worker || this.#closed) return false;
     if (
-      this.#options.parentCurrent?.() === false ||
+      this.#options.parentCurrent?.(inspect) === false ||
       !this.#authorized(worker, inspect) ||
       (worker.selection && !worker.selection.returns(inspect))
     ) {
@@ -1010,7 +1011,8 @@ export class DelegationHost {
       }
       if (worker.nested !== undefined) runs.push(worker.nested.close());
       if (worker.run !== undefined) runs.push(worker.run);
-      if (this.#preserveReports && !this.#tree.reports.held(worker.id)) {
+      if (this.#preserveReports) {
+        this.#tree.reports.releaseReturns(worker.id);
         if (this.#usableReport(worker)) this.#archive(worker, false);
       } else this.#tree.reports.close(worker.id);
       this.#dispose(worker);
@@ -1646,6 +1648,16 @@ export class DelegationHost {
     }
   }
 
+  #launchReasoning(agent: AgentDefinition): ReasoningFacts | undefined {
+    try {
+      const nativeEndpoint = this.#options.providers?.endpointKind?.(agent.provider);
+      if (nativeEndpoint) return reasoningFacts(agent.model, agent.provider, { nativeEndpoint });
+    } catch {
+      return { reasoning: 'unknown' };
+    }
+    return;
+  }
+
   async #launch(input: {
     readonly requestedEffort?: ReasoningEffort;
     readonly handoff?: HandoffSource;
@@ -1707,6 +1719,7 @@ export class DelegationHost {
         'The delegation tree has reached its live-worker ceiling. Wait for one to finish or stop one.',
       );
     const id = `work-${this.#options.uuid()}`;
+    const reasoning = input.selection?.reasoningFacts ?? this.#launchReasoning(input.agent);
     const grant = describeGrant({
       selection:
         input.source === 'catalog'
@@ -1822,7 +1835,7 @@ export class DelegationHost {
         },
         launchEffort: () => ({
           source: worker.effortSource,
-          ...(worker.selection ? { reasoningFacts: worker.selection.reasoningFacts } : {}),
+          ...(reasoning ? { reasoningFacts: reasoning } : {}),
           ...(worker.requestedEffort ? { requested: worker.requestedEffort } : {}),
         }),
         attempts: () => worker.built?.liveEvidence?.attempts ?? worker.finalAttempts ?? [],
@@ -2031,11 +2044,12 @@ export class DelegationHost {
       inheritedRoute: worker.selection,
       parentReasoningEffort: () => worker.agent.reasoning_effort,
       parentDeployment: built.context?.modelDeployment,
-      parentCurrent: () =>
-        this.#options.parentCurrent?.() !== false &&
+      // Visibility already verifies every ancestor. Carry one catalog
+      // snapshot through this synchronous walk, never through a wait.
+      parentCurrent: (inspect) =>
+        this.#visible(worker, inspect) &&
         built.session.canContinueRecipient?.() !== false &&
-        built.liveEvidence?.available() !== false &&
-        this.#visible(worker),
+        built.liveEvidence?.available() !== false,
       parentTools: worker.wiredTools ?? worker.grant.granted,
       onSettled: (outcome) => this.#postChildFrame(worker, outcome),
       onQuestion: (question) => this.#postChildFrame(worker, question),
@@ -2451,10 +2465,11 @@ export class DelegationHost {
 
   #postChildFrame(worker: Worker, delivery: DelegatedOutcome | DelegatedQuestion): void {
     const nested = worker.nested;
-    if (nested === undefined || !nested.isDeliveryPending(delivery)) return;
+    const check = {};
+    if (nested === undefined || !nested.isDeliveryPending(delivery, check)) return;
     // A consumed result or answered question must not evict an unread sibling.
     worker.childFrames = worker.childFrames.filter((frame) =>
-      nested.isDeliveryPending(frame.delivery),
+      nested.isDeliveryPending(frame.delivery, check),
     );
     // A worker's descendant frames are a delivery queue, not a transcript. Bound it so a long-lived lead
     // cannot grow the parent's memory without limit; the full dispositions stay readable via its nested host.
@@ -2519,8 +2534,9 @@ export class DelegationHost {
       const dropped = worker.childFramesDropped;
       worker.childFramesDropped = 0;
       // A delegation_status call waiting on settlement can consume the result after it was posted.
+      const check = {};
       worker.childFrames = worker.childFrames.filter((frame) =>
-        nested.isDeliveryPending(frame.delivery),
+        nested.isDeliveryPending(frame.delivery, check),
       );
       const { frames, text } = workerBatch(
         worker.childFrames,

@@ -187,6 +187,7 @@ function rig(options?: {
   readonly childCostLimit?: number;
   readonly maxActive?: number;
   readonly maxDepth?: number;
+  readonly endpoint?: 'official' | 'custom';
   readonly onQuestion?: (question: import('./host.js').DelegatedQuestion) => void;
   readonly questionTimeoutMs?: number;
   readonly hangFirstOnly?: boolean;
@@ -212,7 +213,18 @@ function rig(options?: {
     cwd: options?.cwd ?? '/work',
     projectConfigDir: options?.projectConfigDir,
     homeDir: '/home',
-    parentAgent: PARENT,
+    parentAgent: options?.endpoint ? { ...PARENT, provider: 'openai', model: 'o3' } : PARENT,
+    ...(options?.endpoint
+      ? {
+          providers: {
+            resolveProvider: () => undefined,
+            keyFor: () => {
+              throw new Error('No transport');
+            },
+            endpointKind: () => options.endpoint ?? 'official',
+          },
+        }
+      : {}),
     ...(options?.parentReasoningEffort === undefined
       ? {}
       : { parentReasoningEffort: options.parentReasoningEffort }),
@@ -4319,3 +4331,127 @@ it('names the workers of concurrent one-task grants on one model before withdraw
     choices.close();
   }
 });
+
+it.each(['stopped', 'failed', 'in flight'] as const)(
+  'retains each pending nested report when its busy lead is %s',
+  async (state) => {
+    const { host, children, built } = rig({
+      hangFirstOnly: true,
+      maxDepth: 2,
+      onQuestion: () => {},
+    });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Wait' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw new Error('Missing lead');
+      const leaf = await nested.delegateTask({ name: 'Leaf', task: 'First' });
+      if (leaf.status !== 'accepted' || !children[1]) throw new Error('Missing leaf');
+      const { id } = leaf.worker;
+      await nested.delegationStatus([id], 1000);
+      children[1].reply = 'Second report';
+      expect(
+        (
+          await nested.delegationControl({
+            action: 'send',
+            id,
+            message: 'Second',
+            deliverable: 'additional',
+          })
+        ).status,
+      ).toBe('ok');
+      await nested.delegationStatus([id], 1000);
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Ready for parent' },
+      ]);
+      expect(host.operator.result(id)).toMatchObject({ result: 'Second report' });
+      if (state === 'in flight') {
+        children[0]?.release();
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+      }
+      if (state !== 'failed') expect(host.stop(lead.worker.id)).toBe(true);
+      else children[0]?.release('Unavailable');
+      await host.status([lead.worker.id], 1000);
+      const delivery = state === 'in flight' ? 'Delivery unknown' : 'Delivery dropped';
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery, result: 'found 3 issues' },
+        { revision: 2, delivery, result: 'Second report' },
+      ]);
+      expect(children[0]?.sent).toHaveLength(state === 'in flight' ? 2 : 1);
+      expect(host.operator.contextStatus?.(id)).toBe('released');
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it('uses one catalog projection for nested reads and starts fresh after a status wait', async () => {
+  let loads = 0;
+  const choices = await largeChoices(() => loads++);
+  const { host, built } = rig({
+    choices,
+    hang: true,
+    maxDepth: 3,
+    maxActive: 18,
+    onQuestion: () => {},
+  });
+  try {
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[1]) throw new Error('No choice');
+    const lead = await host.delegateTask({
+      name: 'Lead',
+      task: 'Wait',
+      choice: { key: reply.models[1].choice },
+    });
+    const nested = built[0]?.options.delegation;
+    if (lead.status !== 'accepted' || !nested?.delegationLookup) throw new Error('Missing lead');
+    for (let i = 0; i < 16; i++) {
+      const result = await nested.delegateTask({ name: 'Child', task: 'Check' });
+      expect(result.status).toBe('accepted');
+    }
+    const read = { recipientSessionId: 'child-1', maxLines: 100, stage: () => {} };
+    loads = 0;
+    const contexts = await nested.delegationLookup('contexts', 1, undefined, read);
+    const listing = loads;
+    loads = 0;
+    const rows = await nested.delegationStatus(undefined, 0, read);
+    const status = loads;
+    loads = 0;
+    const later = await nested.delegationStatus(undefined, 1, read);
+    expect(contexts).toHaveProperty('contexts');
+    expect(rows).toHaveLength(16);
+    expect(later).toHaveLength(16);
+    expect({ listing, status, wait: loads }).toEqual({ listing: 1, status: 1, wait: 2 });
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+it.each(['official', 'custom'] as const)(
+  'records %s reasoning evidence for implicit and catalog workers at launch',
+  async (endpoint) => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-reasoning-'));
+    const projectConfigDir = join(root, '.relavium');
+    const { host } = rig({ endpoint, projectConfigDir, cwd: root });
+    try {
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reader.agent.yaml'),
+        ['id: reader', 'model: o3', 'provider: openai', 'system_prompt: Review the notes.'].join(
+          '\n',
+        ),
+      );
+      const fresh = await host.delegateTask({ name: 'Check', task: 'Read' });
+      const catalog = await host.invokeCatalog('reader', { task: 'Read' });
+      for (const launch of [fresh, catalog]) {
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        expect(host.operator.launchEffort?.(launch.worker.id)?.reasoningFacts).toEqual({
+          reasoning: endpoint === 'custom' ? 'unknown' : 'required',
+        });
+      }
+    } finally {
+      await host.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

@@ -6,6 +6,7 @@ import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { SessionHomeLifetime } from '../home/session-home-lifetime.js';
 import { CliError } from '../process/cli-error.js';
 
+import { WorkerChoices } from '../delegation/worker-choices.js';
 import { createModelCatalogPort } from './model-catalog-port.js';
 import type { ProviderResolver } from './providers.js';
 
@@ -34,6 +35,51 @@ describe('createModelCatalogPort', () => {
     hasKey: () => hasKey,
   });
 
+  it('keeps a reviewed worker on its first favorite write but refuses a hidden model', async () => {
+    const port = createModelCatalogPort({
+      db: client.db,
+      providers: {
+        ...resolver(true),
+        hasKey: (id) => id === 'openai',
+        captureConnection: () => () => true,
+      },
+      now: () => 0,
+      uuid: () => 'first-favorite',
+    });
+    const choices = new WorkerChoices({
+      catalog: port,
+      parent: { provider: 'openai', model: 'gpt-5.4' },
+      review: (request) => {
+        request.decision([0], 'chat');
+        return Promise.resolve(true);
+      },
+      current: () => true,
+      parentCurrent: () => true,
+      capped: () => false,
+      mode: () => 'ask',
+    });
+    try {
+      const modelId = 'gpt-5.4-mini';
+      const entry = port.load('connected').entries.find((item) => item.modelId === modelId);
+      if (!entry) throw new Error('Missing model');
+      const list = await choices.browse(
+        { purpose: 'worker', tools: false, review: true, query: modelId },
+        1,
+        {},
+      );
+      if (!('models' in list) || !list.models[0]) throw new Error('Missing model choice');
+      const route = choices.admit({ key: list.models[0].choice }, 'worker', false, {});
+      if ('reason' in route) throw new Error(route.reason);
+      expect(route.model).toBe(modelId);
+      expect([route.valid(), route.returns()]).toEqual([true, true]);
+      expect(port.changePreference(entry, { favorite: true })).toBe('saved');
+      expect([route.valid(), route.returns()]).toEqual([true, true]);
+      expect(port.changePreference(entry, { hidden: true })).toBe('saved');
+      expect([route.valid(), route.returns()]).toEqual([false, false]);
+    } finally {
+      choices.close();
+    }
+  });
   it('scopes the chat picker to providers with keys and retains the full catalog for management', () => {
     let hasOpenAI = true;
     const port = createModelCatalogPort({

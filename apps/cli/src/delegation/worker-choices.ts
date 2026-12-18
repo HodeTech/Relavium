@@ -90,6 +90,7 @@ type Captures = Map<string, Capture | undefined>;
 // all other fields in the comparison, including future capabilities.
 function sameChoice(before: ModelPickerEntry, after: ModelPickerEntry) {
   if (
+    before.hidden === after.hidden &&
     before.favorite === after.favorite &&
     before.lastSelectedAt === after.lastSelectedAt &&
     before.observedAt === after.observedAt
@@ -97,6 +98,8 @@ function sameChoice(before: ModelPickerEntry, after: ModelPickerEntry) {
     return isDeepStrictEqual(before, after);
   const effective = (entry: ModelPickerEntry) => ({
     ...entry,
+    // A first preference write materializes the default visibility.
+    hidden: entry.hidden === true,
     favorite: undefined,
     lastSelectedAt: undefined,
     observedAt: undefined,
