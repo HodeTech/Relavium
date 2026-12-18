@@ -76,7 +76,10 @@ export interface CostRelease {
  */
 export type ChatBudget = NonNullable<CostPresentation['budget']>;
 export type BudgetPause = Extract<ChatBudget, { kind: 'hold' | 'reached' }>;
-export type OnBudgetPause = (reason: BudgetPause) => void;
+export type OnBudgetPause = ((reason: BudgetPause) => void) & {
+  /** The live check passed. Stop reserving capacity for an unsent draft. */
+  readonly admitted?: () => void;
+};
 export interface CostPort {
   /** Native draft preparation and review have their own accounting owners. */
   readonly authoringRequest?: (text: string) => boolean;

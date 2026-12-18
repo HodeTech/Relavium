@@ -203,7 +203,7 @@ describe.each([true, false])('rows of a reply, a tool call and a notice (colour 
       color,
     );
     expect(rows.map((row) => row.margin)).toEqual([
-      undefined,
+      'notice',
       'notice',
       'notice',
       'modelSwitch',
@@ -243,10 +243,10 @@ describe.each([true, false])('rows of a reply, a tool call and a notice (colour 
     expect(rows.map((row) => row.margin)).toEqual(['yourTurn', undefined]);
   });
 
-  it('full-screen, the words draw nothing: `agent` and `notice` have no glyph', () => {
+  it('full-screen, replies leave the margin blank and notices keep their word', () => {
     for (const form of ['glyph', 'ascii'] as const) {
       expect(marginCell('agent', GRID, form).trim()).toBe('');
-      expect(marginCell('notice', GRID, form).trim()).toBe('');
+      expect(marginCell('notice', GRID, form).trim()).toBe('note');
     }
   });
 });

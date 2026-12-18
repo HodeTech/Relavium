@@ -1030,10 +1030,10 @@ describe('chat-projection', () => {
       ]);
     });
 
-    it('flattens a notice entry to dim lines, splitting on embedded newlines', () => {
+    it('marks the first row of a notice and splits on embedded newlines', () => {
       const entries: TranscriptEntry[] = [{ role: 'notice', text: 'line one\nline two' }];
       expect(wrapTranscript(entries, 80)).toEqual([
-        { text: 'line one', style: 'notice' },
+        { text: 'line one', style: 'notice', margin: 'notice' },
         { text: 'line two', style: 'notice' },
       ]);
     });

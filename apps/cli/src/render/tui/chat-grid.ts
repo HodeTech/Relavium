@@ -73,8 +73,8 @@ export function chatGrid(columns: number): ChatGrid {
 /**
  * What the margin of a row can say, closed on purpose: only the host sets one, from a fixed set, so no string of a model or a person can be one.
  * `yourTurn` is the first row of the person's turn (and the host's question record), `toolCall` a row of a tool call, `modelSwitch` the host's
- * model-switch notice, `agent` the first row of a reply, and `notice` a row of a notice. `agent` and `notice` have no glyph: they are drawn only
- * as the inline renderer's word (the full-screen reply and notice have no marker), which is also how a row of a reply or a notice that starts
+ * model-switch notice, `agent` the first row of a reply, and `notice` a row of a notice. `notice` uses its word in both renderers. The reply uses
+ * a word only inline, which is also how a row of a reply or a notice that starts
  * with one of the words says whose it is there (review round 1, S-2).
  */
 export type MarginRole = 'yourTurn' | 'toolCall' | 'modelSwitch' | 'agent' | 'notice';
@@ -93,6 +93,11 @@ export const MARGIN_WORDS: Readonly<Record<MarginRole, string>> = Object.freeze(
   agent: 'agent',
   notice: 'note',
 });
+
+/** The longest role word determines when inline scrollback can safely advance. */
+export const INLINE_ROLE_COLUMNS = Math.max(
+  ...Object.values(MARGIN_WORDS).map((word) => word.length),
+);
 
 /** The words of {@link MARGIN_WORDS}, once each. */
 const WORDS: readonly string[] = [...new Set(Object.values(MARGIN_WORDS))];
@@ -165,8 +170,8 @@ const GLYPH_OF_ROLE: Readonly<Partial<Record<MarginRole, GlyphRole>>> = {
  * The margin cell of a row: exactly {@link ChatGrid.margin} columns of ASCII spaces and the role's mark, composed from product constants alone.
  * No row text goes in, so a margin cannot be made to say anything the table and the word list do not.
  *
- * - `glyph` and `ascii`: the table's mark, right-aligned so that it ends at {@link ChatGrid.markerEnd}; blank when the role has no glyph
- *   (a reply) or the mark does not fit.
+ * - `glyph` and `ascii`: the table's mark, right-aligned so that it ends at {@link ChatGrid.markerEnd}; blank for a reply or if it does
+ *   not fit. A notice uses the same word as inline.
  * - `word`: the role's word, left-aligned at column 0 with at least one blank column before the content; blank when it does not fit.
  * - no role (`undefined`): blank.
  */
@@ -174,7 +179,7 @@ export function marginCell(role: MarginRole | undefined, grid: ChatGrid, form: M
   if (grid.margin <= 0) return '';
   const blank = ' '.repeat(grid.margin);
   if (role === undefined) return blank;
-  if (form === 'word') {
+  if (form === 'word' || role === 'notice') {
     const word = MARGIN_WORDS[role];
     return word.length + 1 <= grid.margin ? word.padEnd(grid.margin) : blank;
   }

@@ -107,6 +107,12 @@ In the **Chat token budget** popup, press `c` to check again, `b` to
 review the budget when offered or `Esc` to return to your draft. Checking
 or editing the limit leaves the message for you to send.
 
+If a link to your configuration file or project directory stops working,
+restore it and check the limit again. While the chat checks a message it
+may reserve room in the waiting list. If the message pauses after you
+have started another draft, look for the earlier message in the
+[waiting list](chat-session.md#7-type-ahead-queue-messages-while-a-turn-runs). Your new edits stay in the composer.
+
 To change a budget, press `Enter` on the row. Type a whole number of
 tokens without separators, or an amount in USD such as `1.50` with up to
 eight decimal places. Relavium stores USD as integer micro-cents. Enter

@@ -383,7 +383,7 @@ Your sent messages and the agent's replies wrap at **84 cells** or the available
 whichever is smaller. On a wide terminal, the prompt, tool rows and notices can use the
 full content column. See [ADR-0220](../../decisions/0220-use-shared-terminal-roles-and-a-readable-content-grid.md).
 
-A terminal too narrow for a margin and sixteen columns of text gives the margin up first: it is `floor((columns − 16) / 2)` below 28 columns (5 at 26 and 27, 4 at 24 and 25, 3 at 22 and 23, 2 at 20 and 21, 1 at 18 and 19, none at 17 and below). A mark or a word is drawn only where the margin has room for it (`›` and `>` from 22 columns, the longest inline word from 28); otherwise the margin is blank. A width that is not a usable number (a suspended terminal reports 0) has no grid: the transcript draws no rows until the terminal reports a width, and the chrome keeps an 80-column grid meanwhile.
+Below 28 columns the grid first narrows the margin to keep sixteen columns available for text. Each margin takes `floor((columns − 16) / 2)` columns, with a minimum of zero. A full-screen mark needs room in the margin. The `›` and `>` marks fit from 22 columns and `note` fits from 26. Inline places the word above the text when the margin cannot fit the word and a space. Below five columns new inline entries wait for enough width to show the longest role. While a suspended terminal reports zero or an invalid width, the transcript waits and the controls keep an 80-column grid.
 
 ### The speaker marker
 
@@ -392,7 +392,7 @@ Who spoke is told in the margin, and **a row's mark is data the host sets, never
 - **Your message** starts with a bold `›` in the full-screen margin (`>` without colour), followed by two spaces. Only the first visual row is bold. Continuation rows use normal weight.
 - **A reply** is plain and unmarked: its margin is blank (the inline renderer's word is below).
 - **Tool calls** use `▸` (`->` without colour) in the margin. The text gives the tool name, outcome and any available target or change count. Long rows wrap under the first line. Omitted calls have their own count. See [tool groups](#selection-copy-and-the-documents).
-- **A notice** is dim and has no mark. Two notices the host builds have one, named by the host when it builds them and never read from the text: the question record's `›` (dim, not bold) and the model switch's `⇄` (`<->` without colour), each on the first row of every line of the notice that starts with it.
+- **An ordinary notice** starts with `note` in the margin and uses normal foreground for its text. The host gives the question record its own `›` and the model switch its own `⇄` (`<->` in plain form) on the first row of each line that carries that lead.
 
 ### Wrapping and blank rows
 
@@ -417,7 +417,7 @@ A sheet's rule and key rows and a popup keep their own geometry ([ADR-0147](../.
 
 ### The inline renderer's words
 
-The inline renderer, the accessible mode, draws the same rows with the margin in its **word** form. It shows `you` on the first row of the person's turn (and of the question record), `agent` on the first row of a reply, `tool` on each call's row and `note` on the model-switch notice. An ordinary notice has none. The words are a closed set of plain ASCII, so they read the same in every terminal and locale. They stand at the margin's first column with at least one blank column before the content, and `you` is bold in the accent as the glyph is. A wrapped row hangs under the text.
+The inline renderer, the accessible mode, draws the same rows with the margin in its **word** form. It shows `you` on the first row of the person's turn (and of the question record), `agent` on the first row of a reply, `tool` on each call's row and `note` on ordinary notices and model switches. The words are a closed set of plain ASCII, so they read the same in every terminal and locale. They stand at the margin's first column with at least one blank column before the content or on their own line. The person's `you` is bold in the accent. A wrapped row hangs under the text.
 
 ```text
 you   Add the VAT to total() and keep the rounding as it is
@@ -427,7 +427,7 @@ agent total() now multiplies the net amount by the rate and adds the
       result to the amount, rounded as before.
 ```
 
-**A row that begins with a role word gets its entry's word.** A screen reader does not announce indentation, so a wrapped row of a reply that begins `you …` would be heard as the person's turn. A row of a reply, a tool call or a notice whose text begins with one of the four words (any case, a whole word, after white space, zero-width or format characters, combining marks or box-drawing gutters) carries its own entry's word instead: `agent` for a reply or a tool row, `note` for a notice, so the row reads `agent you should rerun …`. The person's own turn is excluded: its words are theirs. In the full-screen renderer these two roles have no glyph, so the margin of such a row is blank. [accessibility.md](accessibility.md#the-escape-hatch--the-inline-renderer) says what this reads like.
+**A row that begins with a role word gets its entry's word.** Indentation alone can be inaudible to a screen reader. For example, if an answer wraps before `you should rerun …`, inline displays `agent you should rerun …`. The check looks for a whole role word regardless of case, skipping leading whitespace, zero-width and format characters, combining marks and box-drawing gutters. It adds `agent` for a reply or a tool row and `note` for a notice. It leaves the person's own words alone. Full-screen keeps `note` on such a notice row and leaves the margin blank for a reply. See the [inline accessibility guide](accessibility.md#the-escape-hatch--the-inline-renderer).
 
 ### What the screen does with the words of a person and a model
 

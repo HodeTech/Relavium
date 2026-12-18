@@ -702,7 +702,9 @@ describe('RootApp — mouse selection in the in-Home chat', () => {
       m.harness.stdin.write('\x1b[<64;5;5M'); // wheel up: leave the tail
       await settleFrames();
     }
-    const thirdRow = (m.harness.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2]?.trim();
+    const drawn = (m.harness.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2];
+    expect(drawn?.slice(0, chatGrid(100).margin)).toBe('note    ');
+    const thirdRow = drawn?.slice(chatGrid(100).margin).trimEnd();
     expect(thirdRow).toMatch(/^row-\d\d$/);
     expect(thirdRow).not.toBe('row-02');
 
@@ -740,7 +742,9 @@ describe('RootApp — mouse selection in the in-Home chat', () => {
     m.harness.stdin.write(`\x1b[<0;99;${viewportRow(3)}m`);
     await settleFrames();
 
-    const thirdRow = (m.harness.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2]?.trim();
+    const drawn = (m.harness.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2];
+    expect(drawn?.slice(0, chatGrid(100).margin)).toBe('note    ');
+    const thirdRow = drawn?.slice(chatGrid(100).margin).trimEnd();
     expect(copied).toEqual([thirdRow]); // the row the append pushed there, not the one that was there before
   });
 
@@ -763,7 +767,7 @@ describe('RootApp — mouse selection in the in-Home chat', () => {
     const frame = (m.harness.lastFrame() ?? '').split('\n');
     // both rows of the notice stand at EXACTLY the content column (8 columns in at 100): a hanging wrap, no stray indent
     const atContent = `${' '.repeat(chatGrid(100).margin)}AAAA`;
-    const firstRow = frame.findIndex((l) => l.startsWith(atContent));
+    const firstRow = frame.findIndex((l) => l.startsWith('note    AAAA'));
     expect(firstRow).toBeGreaterThanOrEqual(0);
     expect(frame[firstRow + 1]?.startsWith(atContent)).toBe(true); // it really wrapped
 

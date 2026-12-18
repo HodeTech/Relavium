@@ -79,9 +79,11 @@ The flag overrides the config key. Plain output, `--json` and one-shot chat use
 
 **The inline renderer says who spoke in words** ([the transcript grid](chat-session.md#the-inline-renderers-words)). Each row
 of the chat is a margin (6 columns from 80 to 99 columns, 8 from 100) and the content: `you` on the first row of the person's turn,
-`agent` on the first row of a reply, `tool` on each tool-call row and `note` on the model-switch notice, so a line reads
+`agent` on the first row of a reply, `tool` on each tool-call row and `note` on ordinary notices and model switches, so a line reads
 `you Add the VAT …` and `agent total() now multiplies …`. These four words stay the
-same in every locale and colour setting. Wrapped text starts under the first row's text,
+same in every locale and colour setting. If the word and a space cannot fit in the margin, the word
+appears on its own line before the text. Below five columns new entries wait for more room.
+Wrapped text starts under the first row's text,
 with a blank margin. One blank row separates
 the person's turns and the replies. A native selection in the terminal copies the margin with the content, so the words
 come with it.

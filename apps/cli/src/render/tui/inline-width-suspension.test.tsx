@@ -73,7 +73,7 @@ function completeAnswer(store: ChatStoreController): void {
 }
 
 describe.each([false, true])('inline transcript suspension (color %s)', (color) => {
-  it.each([0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
+  it.each([0, -1, 0.5, 1, 4, Number.NaN, Number.POSITIVE_INFINITY])(
     'retains pending entries without reprinting the admitted prefix at width %s',
     async (columns) => {
       const store = createChatStore(color, undefined, INLINE_TRANSCRIPT_BOUND);

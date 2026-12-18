@@ -1,3 +1,4 @@
+import { isSlashCommandLine } from '../../commands/slash-line.js';
 import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 import {
   buildOutbound,
@@ -39,6 +40,78 @@ export interface QueuedTurnAdmission {
   readonly refuse: (notice: string) => void;
 }
 
+/**
+ * The host can be waiting for the turn slot after preflight (ADR-0233). A
+ * later Enter must leave space for the earlier unsent draft. This is a
+ * capacity reservation only. It is never visible to release or recall.
+ */
+const reservations = new WeakMap<ChatStoreController, QueuedMessage | 'editor'>();
+
+export type BudgetRestorer = (() => void) & {
+  readonly reserve?: () => (admitted: boolean) => void;
+};
+
+export function budgetRestorerFor(
+  store: ChatStoreController,
+  draft: {
+    readonly text: string;
+    readonly files: readonly PendingAttachment[];
+    readonly noteEligible: boolean;
+    readonly reviewerBulk: boolean;
+    readonly busy: () => boolean;
+    readonly restore: () => void;
+    readonly clearUnchanged: () => void;
+  },
+): BudgetRestorer {
+  const earlier = new Set(store.getSnapshot().queue.items);
+  let reserved: QueuedMessage | 'editor' | undefined;
+  const reserve = () => {
+    const before = store.getSnapshot().queue;
+    const accepted = enqueueDraft(
+      before,
+      draft.text,
+      draft.files,
+      draft.noteEligible,
+      draft.reviewerBulk ? false : undefined,
+    );
+    if (typeof accepted !== 'string' && accepted !== before) reserved = accepted.items.at(-1);
+    // A slash never consumes the command attachments. A large plain
+    // message may exceed queue bounds. Keep that one in the editor
+    // until admission rather than setting its attachments aside.
+    if (!reserved && !isSlashCommandLine(draft.text.trim()) && !draft.busy()) {
+      reserved = 'editor';
+      draft.restore();
+    }
+    if (reserved) reservations.set(store, reserved);
+    return (admitted: boolean) => {
+      if (!reserved || reservations.get(store) !== reserved) return;
+      reservations.delete(store);
+      if (reserved === 'editor' && admitted) draft.clearUnchanged();
+    };
+  };
+  const restore = () => {
+    if (reserved === 'editor') return;
+    const { items } = store.getSnapshot().queue;
+    if (!draft.busy() && !items.some((item) => !earlier.has(item))) {
+      draft.restore();
+      return;
+    }
+    if (!reserved) {
+      store.note('Message paused. Recall your earlier command with Up.');
+      return;
+    }
+    const held = reserved;
+    store.updateQueue((state) => {
+      const next = state.items.slice();
+      const firstNew = next.findIndex((item) => !earlier.has(item));
+      next.splice(firstNew < 0 ? next.length : firstNew, 0, held);
+      return pauseQueue({ ...state, items: next });
+    });
+    store.note('Message paused. Take it back from the queue to edit.');
+  };
+  return Object.assign(restore, { reserve });
+}
+
 export function queueDraft(
   store: ChatStoreController,
   text: string,
@@ -48,13 +121,21 @@ export function queueDraft(
 ): boolean {
   store.noteClaimedEnter();
   const before = store.getSnapshot().queue;
-  const next = enqueueDraft(before, text, attachments, noteEligible, reviewerEligible);
+  const pending = reservations.get(store);
+  if (pending === 'editor') {
+    store.note(QUEUE_NOTICE['opening-turn']);
+    return false;
+  }
+  const capacity = pending ? { ...before, items: [...before.items, pending] } : before;
+  const next = enqueueDraft(capacity, text, attachments, noteEligible, reviewerEligible);
   if (typeof next === 'string') {
     store.note(QUEUE_NOTICE[next]);
     return false;
   }
-  if (next === before) return false;
-  store.updateQueue(() => next);
+  if (next === capacity) return false;
+  store.updateQueue(() =>
+    pending ? { ...next, items: next.items.filter((item) => item !== pending) } : next,
+  );
   return true;
 }
 

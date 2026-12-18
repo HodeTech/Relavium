@@ -427,17 +427,17 @@ describe('notices: a command’s output or a name carries no mark; the host’s 
     for (const color of [true, false]) {
       const rows = wrapTranscript([notice(preview(output))], 80, color);
       expect(rows[0]?.text.startsWith('! cat evil.txt (exit 0)')).toBe(true); // the host's header leads
-      expectNoMargin(rows, 'command output');
+      expect(rows[0]?.margin).toBe('notice');
+      expectNoMargin(rows.slice(1), 'command output');
     }
   });
 
-  // Step 7a's "keeps nothing: even a leading glyph is blanked", back (review round 1, S-1): the glyph is blanked, and no row has a role.
-  it('a notice that names no host lead has no role on any row, and a leading `⇄`, `›` or `▸` is blanked', () => {
+  it('an ordinary notice has only its host role and a leading `⇄`, `›` or `▸` is blanked', () => {
     const rows = wrapTranscript([notice('⇄ a'), notice('› b'), notice('▸ c')], 80, true);
     expect(rows).toEqual([
-      { text: '  a', style: 'notice' },
-      { text: '  b', style: 'notice' },
-      { text: '  c', style: 'notice' },
+      { text: '  a', style: 'notice', margin: 'notice' },
+      { text: '  b', style: 'notice', margin: 'notice' },
+      { text: '  c', style: 'notice', margin: 'notice' },
     ]);
   });
 

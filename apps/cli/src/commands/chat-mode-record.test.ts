@@ -197,6 +197,50 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     expect(savedText).toContain(quote);
   });
 
+  it.each(['/skills release', '/release'])(
+    'returns a held %s submission to the host without sending the skill',
+    async (command) => {
+      const folder = join(cwd, '.agents', 'skills', 'release');
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(
+        join(folder, 'SKILL.md'),
+        '---\nname: release\ndescription: Review before release.\n---\nReview the release notes.\n',
+      );
+      writeGlobal('ask');
+      const paused = vi.fn();
+      const run = deps(
+        async (ctx) => {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          await ctx.processLine('first');
+          writeFileSync(
+            join(home, '.relavium', 'config.toml'),
+            '[preferences]\nchat_max_total_tokens = 15\n',
+          );
+          await ctx.processLine(
+            command + '  Review staging.',
+            undefined,
+            undefined,
+            undefined,
+            paused,
+          );
+          return { kind: 'exit' };
+        },
+        true,
+        1,
+      );
+      await chatCommand({ agent: undefined, trustInstructions: true }, run);
+      expect(paused).toHaveBeenCalledTimes(1);
+      expect(paused).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'reached', used: 15, cap: 15 }),
+      );
+      expect(store.loadMessages('mode-record-0').map(({ role }) => role)).toEqual([
+        'user',
+        'assistant',
+      ]);
+    },
+  );
+
   it('sends explicit skill arguments with a private context frame and commits only its version', async () => {
     const folder = join(cwd, '.agents', 'skills', 'release');
     mkdirSync(folder, { recursive: true });

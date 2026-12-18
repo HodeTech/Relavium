@@ -1,7 +1,14 @@
 import { Box } from 'ink';
 import type { ReactElement, ReactNode } from 'react';
 
-import { marginCell, type ChatGrid, type MarginForm, type MarginRole } from './chat-grid.js';
+import {
+  INLINE_ROLE_COLUMNS,
+  MARGIN_WORDS,
+  marginCell,
+  type ChatGrid,
+  type MarginForm,
+  type MarginRole,
+} from './chat-grid.js';
 import type { EmphasisSet } from './emphasis.js';
 import { Emph } from './emphasis-view.js';
 import { Text, type TextProps } from './text.js';
@@ -14,8 +21,8 @@ import { Text, type TextProps } from './text.js';
  * tool id or a target a model named can never stand where the mark does.
  *
  * `children` is the content cell: it is laid out inside the content column and cannot reach the margin, however long its text or whatever it
- * starts with. A content that wraps hangs under its own first row (the margin of the later rows is blank). With no margin on the grid (a terminal
- * too narrow to give one) the row is the content cell alone.
+ * starts with. A content that wraps hangs under its own first row (the margin of the later rows is blank). Inline, a word wider than the available margin
+ * goes on its own line before the content. The inline chat waits for enough columns to show the longest word.
  */
 export function MarginRow(
   props: Readonly<{
@@ -32,7 +39,10 @@ export function MarginRow(
   }>,
 ): ReactElement {
   const { grid } = props;
-  return (
+  const word = props.form === 'word' && props.role ? MARGIN_WORDS[props.role] : undefined;
+  const separate =
+    word !== undefined && grid.columns >= INLINE_ROLE_COLUMNS && word.length >= grid.margin;
+  const row = (
     <Box flexDirection="row" flexShrink={0}>
       {grid.margin > 0 && (
         <Box width={grid.margin} flexShrink={0}>
@@ -44,6 +54,16 @@ export function MarginRow(
       <Box width={grid.content} flexShrink={0} flexDirection="column">
         {props.children}
       </Box>
+    </Box>
+  );
+  if (!separate) return row;
+  // The host word must not run into the content when the margin shrinks.
+  return (
+    <Box flexDirection="column" flexShrink={0}>
+      <Text {...props.mark}>
+        <Emph kinds={props.markEmphasis}>{word}</Emph>
+      </Text>
+      {row}
     </Box>
   );
 }

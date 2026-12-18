@@ -255,7 +255,12 @@ import type { ChatUndo } from '../undo/session.js';
 import { faultForTranscript } from '../config/config-error-text.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { IGNORED_DOMAINS, loadInitialChatConfig } from '../chat/chat-http.js';
-import { loadResolvedConfig, resolveHomeDir, type LoadedConfig } from '../config/load.js';
+import {
+  loadChatBudgetConfig,
+  loadResolvedConfig,
+  resolveHomeDir,
+  type LoadedConfig,
+} from '../config/load.js';
 import {
   chatDriverPreferenceFields,
   requiresVerifiedChatPricing,
@@ -3446,7 +3451,15 @@ export function createChatLineHandler(
     opened.store.loadSessionCostBreakdown(built.sessionId, { includeSaved: true });
   const checkBudget = (snapshot?: ReturnType<typeof readAccounting>) => {
     const budget = readChatBudget(
-      () => readModelConfig().config.chat.maxTotalTokens,
+      () =>
+        (
+          wiring.startingModes?.read(modelSettingsCwd, 'budget') ??
+          loadChatBudgetConfig({
+            cwd: modelSettingsCwd,
+            configPath: deps.global.configPath,
+            home: built.operatorHomeDir,
+          })
+        ).config.chat.maxTotalTokens,
       () => snapshot ?? readAccounting(),
     );
     store.setChatTokenCap?.(
@@ -4012,7 +4025,7 @@ export function createChatLineHandler(
       const flag = command.args?.[0]?.flag;
       const first = /^\S+(?=\s|$)/u.exec(raw)?.[0];
       const hasFlag = flag !== undefined && first === flag;
-      await command.run(replCtx, hasFlag ? [raw.slice(flag.length).trimStart(), flag] : [raw]);
+      await command.run(context, hasFlag ? [raw.slice(flag.length).trimStart(), flag] : [raw]);
       return;
     }
     const rejection = validateSlashTokens(command, tokens);
@@ -4089,6 +4102,7 @@ export function createChatLineHandler(
         else emitOutput(reason);
         return;
       }
+      onPause?.admitted?.();
     }
     const cancelled = (): boolean =>
       stop ||

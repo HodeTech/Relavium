@@ -52,7 +52,7 @@ describe('a row’s mark is a role of a closed set, never a text', () => {
     expect(marginCell('modelSwitch', grid, 'ascii').trim()).toBe(GLYPHS.modelSwitch.ascii);
     expect(marginCell('agent', grid, 'glyph').trim()).toBe(''); // a reply has no glyph
     expect(marginCell('agent', grid, 'word').trim()).toBe('agent');
-    expect(marginCell('notice', grid, 'glyph').trim()).toBe(''); // a notice has no glyph either
+    expect(marginCell('notice', grid, 'glyph').trim()).toBe('note');
     expect(marginCell('notice', grid, 'word').trim()).toBe('note');
   });
 });

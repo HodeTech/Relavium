@@ -129,7 +129,7 @@ Long ordinary lines mark hidden ends and show the cursor position among insertio
 [`glyphs.ts`](../../../apps/cli/src/render/tui/glyphs.ts) holds **30 roles**: 16 statuses and 14 shapes ([ADR-0145 §5](../../decisions/0145-the-cli-has-one-surface-language.md#5-the-visual-language)). Every status table, selection marker, scroll marker and tool marker reads it, and `glyph-table-only.test.ts` holds the rest of the non-test source to a reasoned allow-list of symbol characters.
 
 - **A status carries a word.** The glyph is never the only carrier of a state (`wordOf`); a shape carries none. A surface with a more exact word keeps it and takes only the glyph.
-- **Two forms.** The Unicode glyph is the default; the plain ASCII form is drawn exactly when **colour is off** (`NO_COLOR`, `--no-color`, `FORCE_COLOR=0`). Nothing reads a locale (Phase 2.6.L). A view picks the form with its `color` prop (`glyphOf(role, ascii)`), or runs a pure model inside `withGlyphForm(!color, …)` so the layout is measured on the form drawn. The mapping is by role, never by text.
+- **Two forms.** Controls use plain ASCII when colour is off or the first nonempty value among `LC_ALL`, `LC_CTYPE` and `LANG` identifies a non-UTF-8 locale. See [colour, shape and motion](accessibility.md#colour-shape-and-motion). Measure and draw each control in the same form. The mapping follows the role and leaves user text intact.
 - **Plain forms** are printable ASCII, at most three columns, distinct from each other except the declared sharing groups, and never a key label (the legend brackets keys). A status list gives its glyph one column, or two in the plain form (`statusCell`).
 
 ### 3.1 Statuses
@@ -174,7 +174,7 @@ Long ordinary lines mark hidden ends and show the cursor position among insertio
 | `media` | `◆` | `&` | The lead of a produced media deliverable's line | author text |
 | `pencil` | `✎` | `e` | The question card's own-answer row, a proposed patch's line | author text |
 
-**Not in the table**: the Braille spinner and seven lead-in glyphs (`📎 ✨ ⟳ ✂ ✻ ✎ ⧗`, each beside its own sentence) are allow-listed with a reason and have no plain form until Phase 2.6.L. The pencil's plain form is in the table, but the surfaces that draw `✎` still write it themselves. Retired and still blanked: `⏸` (now `‖`), the Home's `▶` (now `◐`), the native prompt's `❯` (now `›`).
+**Progress and sentence leads.** The Braille spinner has a still alternative. Plain controls can use words such as `Attached:` and `Waiting:` or a shape such as `* Reasoning`. The pencil uses the table’s plain `e`. Stored text and some sentences can still include Unicode. Leave the retired shapes blank. The pause mark changed from `⏸` to `‖`, the Home mark from `▶` to `◐` and the native prompt from `❯` to `›`.
 
 ### 3.3 Host glyphs
 
@@ -248,7 +248,7 @@ The one screen the Home keeps for browsing runs: two tabs, **Active** and **Hist
 
 ## 5. The chat grid
 
-The interactive chat draws on the Home's grid: a **margin** on the left that belongs to the host, and a **content column** that holds every word a person or a model wrote. The margin is 6 columns from 80 to 99 and 8 from 100; the content column is `min(96, columns − 2 × margin)` wide, so 68 at 80. Prose wraps at 84 columns even on a wider grid ([`chat-grid.ts`](../../../apps/cli/src/render/tui/chat-grid.ts)). A row's mark is data the host sets from a closed set (`MarginRole`: `yourTurn`, `toolCall`, `modelSwitch`, `agent`, `notice`), never a character of its text, so nothing a model or a person wrote can stand where the host's mark does. In the full-screen renderer the person's turn has `›` (`>` without colour) and a tool call has `▸` (`->`); the inline renderer writes the words `you`, `agent`, `tool` and `note` instead.
+Interactive chat uses the Home grid. The host owns a **margin** on the left. A separate **content column** holds every word a person or a model wrote. The margin is 6 columns from 80 to 99 and 8 from 100. The content width is `min(96, columns − 2 × margin)`, giving 68 columns at 80. Prose wraps at 84 columns even on a wider [grid](../../../apps/cli/src/render/tui/chat-grid.ts). The host chooses the mark from the closed `MarginRole` set of `yourTurn`, `toolCall`, `modelSwitch`, `agent` and `notice`. Text cannot supply a mark. Full-screen uses `›` for the person's turn and `▸` for a tool call, with `>` and `->` in plain form. An ordinary notice starts with `note` in both colour settings. Inline uses the [four role words](chat-session.md#the-inline-renderers-words), placing a word on its own line if the margin is too narrow.
 
 Because a terminal can draw a character wider than the layout counted, the text of a person and a model is changed on its way to the screen, before the layout, and a full-screen cell clips to one row; the three marker glyphs are blanked in those rows (§3.3). The widths, the wrapping, the blank rows, the screen's treatment of text and the copy documents are [chat-session.md, "The transcript grid"](chat-session.md#the-transcript-grid-mvp-11-unit-9-2026-11-27); the decision and its accepted limits are [ADR-0145 §6](../../decisions/0145-the-cli-has-one-surface-language.md#6-the-speaker-marker) and its note of 2026-11-27.
 

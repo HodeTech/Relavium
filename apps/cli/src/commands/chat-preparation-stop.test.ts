@@ -1,4 +1,12 @@
-import { mkdirSync, writeFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import {
+  mkdirSync,
+  writeFileSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +25,8 @@ import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { loadChatConfig } from '../config/load.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
@@ -67,12 +77,40 @@ it.each([
   'pending',
   'policy read',
   'different launch directory',
+  'global link',
+  'project link',
+  ...(process.platform === 'win32' ? [] : ['file link']),
   'known',
   'unpriced',
 ])('user turn admission and explicit retry (%s)', async (phase) => {
+  const linked = phase.endsWith(' link');
+  const project = phase === 'project link';
+  const target = join(home, 'budget-source');
+  const offline = join(home, 'temporarily-unavailable');
+  const file = project ? 'project.toml' : 'config.toml';
+  const selected = project ? join(cwd, '.relavium') : join(home, 'selection');
+  const configPath = linked && !project ? join(selected, file) : undefined;
+  const writeBudget = (cap: number) =>
+    writeFileSync(
+      join(target, file),
+      (project ? '[chat]\nmax_total_tokens' : '[preferences]\nchat_max_total_tokens') +
+        ' = ' +
+        String(cap) +
+        '\n',
+    );
+  if (linked) {
+    mkdirSync(target);
+    writeBudget(15);
+    if (phase === 'file link') {
+      mkdirSync(selected);
+      symlinkSync(join(target, file), join(selected, file));
+    } else symlinkSync(target, selected, 'junction');
+  }
   const requests: LlmRequest[] = [];
-  const providers = scriptedResolver([textTurn('deliberate only')], 'openai', (req) =>
-    requests.push(req),
+  const providers = scriptedResolver(
+    [textTurn('deliberate only'), textTurn('after checking')],
+    'openai',
+    (req) => requests.push(req),
   );
   const built = await buildChatSession({
     operatorHomeDir: home,
@@ -114,6 +152,14 @@ it.each([
   const handler = createChatLineHandler(
     {
       built,
+      ...(linked
+        ? {
+            startingModes: createStartingModeRuntime(
+              loadChatConfig({ cwd, home, configPath }),
+              true,
+            ),
+          }
+        : {}),
       opened: { store, db: client.db, close: () => undefined },
       store: chat,
       persister,
@@ -125,7 +171,7 @@ it.each([
         cwd: phase === 'different launch directory' ? home : cwd,
         json: false,
         color: false,
-        configPath: undefined,
+        configPath,
         verbosity: 'normal',
       },
       surface: 'home-chat',
@@ -161,6 +207,27 @@ it.each([
       return;
     }
     const notices = vi.spyOn(chat, 'notice');
+    if (linked) {
+      await handler.processLine('first');
+      expect(requests).toHaveLength(1);
+      await handler.processLine('/cost');
+      expect(notices.mock.calls.at(-1)?.[0]).toContain('Next message paused');
+      renameSync(target, offline);
+      const paused = vi.fn();
+      await handler.processLine('keep this draft', undefined, undefined, undefined, paused);
+      expect(paused).toHaveBeenCalledWith(expect.objectContaining({ kind: 'hold' }));
+      expect(requests).toHaveLength(1);
+      await handler.processLine('/cost');
+      expect(notices.mock.calls.at(-1)?.[0]).toContain('Cannot verify the token budget');
+      renameSync(offline, target);
+      writeBudget(30);
+      await handler.processLine('/cost');
+      expect(notices.mock.calls.at(-1)?.[0]).toContain('15 of 30 tokens used');
+      expect(requests).toHaveLength(1);
+      await handler.processLine('keep this draft');
+      expect(requests).toHaveLength(2);
+      return;
+    }
     const dir = join(cwd, '.relavium');
     mkdirSync(dir, { recursive: true });
     const path = join(dir, 'project.toml');

@@ -988,7 +988,9 @@ describe('ChatApp — mouse selection (ADR-0068 §e Step 6)', () => {
       h.stdin.write('\x1b[<64;5;5M'); // wheel up: leave the tail
       await settleFrames();
     }
-    const thirdRow = (h.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2]?.trim();
+    const drawn = (h.lastFrame() ?? '').split('\n')[CHAT_HEADER_ROWS + 2];
+    expect(drawn?.slice(0, chatGrid(100).margin)).toBe('note    ');
+    const thirdRow = drawn?.slice(chatGrid(100).margin).trimEnd();
     expect(thirdRow).toMatch(/^row-\d\d$/);
     expect(thirdRow).not.toBe('row-02'); // we really did scroll away from the head
 

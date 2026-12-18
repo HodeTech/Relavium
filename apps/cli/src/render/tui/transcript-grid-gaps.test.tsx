@@ -350,7 +350,7 @@ describe('the inline scrollback on the grid: where the header and the width come
 });
 
 describe('the content of a row keeps the style of its kind', () => {
-  it('a notice is dim, a failed outcome red, a hint yellow, a reply and a turn have no colour; colour off writes none', async () => {
+  it('a notice has normal contrast, a failed outcome red, a hint yellow, a reply and a turn have no colour; colour off writes none', async () => {
     const entries: TranscriptEntry[] = [
       { role: 'user', text: 'turn' },
       {
@@ -395,7 +395,7 @@ describe('the content of a row keeps the style of its kind', () => {
       expect(styleOf('reply')?.dim, where).toBe(false);
       expect(styleOf('turn')?.bold, where).toBe(true);
       if (color) {
-        expect(styleOf('notice')?.dim, where).toBe(true);
+        expect(styleOf('notice')?.dim, where).toBe(false);
         expect(styleOf('provider_auth')?.fg, where).toBe('31');
         expect(styleOf('Provider authentication')?.fg, where).toBeDefined(); // the hint: yellow
         expect(styleOf('Provider authentication')?.fg, where).not.toBe(
@@ -965,10 +965,10 @@ describe('the inline intro', () => {
     ]);
   });
 
-  it('a terminal with no room for the word keeps the glyph where it was: the lead is never lost', () => {
+  it('a terminal with a narrow margin prints the role on its own line', () => {
     const written: string[] = [];
     emitIntro('⇄ model changed a → b', false, { ...ports(written), columns: 24 });
-    expect(written.join('')).toContain('⇄ model changed');
+    expect(written.join('')).toBe('note\n    model changed a\n    → b\n');
   });
 });
 

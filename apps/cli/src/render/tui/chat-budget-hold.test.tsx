@@ -134,6 +134,10 @@ for (const renderer of ['inline', 'alt'] as const) {
         try {
           await m.settle();
           await m.typeLine('first draft');
+          m.key('second draft');
+          await m.settle();
+          m.key('\r');
+          await m.until(() => m.store.getSnapshot().queue.items.length === 1, 5000);
           m.key('later');
           await m.settle();
           finish();
@@ -141,7 +145,7 @@ for (const renderer of ['inline', 'alt'] as const) {
           expect(delivered).toEqual([]);
           expect(m.store.getSnapshot().queue).toMatchObject({
             paused: true,
-            items: [{ text: 'first draft' }],
+            items: [{ text: 'first draft' }, { text: 'second draft' }],
           });
           m.key('\x1b');
           await m.until(() => !m.popups.getSnapshot().open && m.text().includes('later'), 5000);

@@ -289,6 +289,12 @@ export function loadChatConfig(
   return resolveLayers(options, observer ?? 'initial');
 }
 
+// Preserve the pinned operator selection and chat's distinction between
+// absence and broken links. Apply it to project discovery as well (ADR-0233).
+export function loadChatBudgetConfig(options: LoadConfigOptions): LoadedConfig {
+  return resolveLayers(options, 'initial', 'verify-budget');
+}
+
 export function unreadableChatPolicy(): ConfigError {
   return new ConfigError(
     '',
@@ -424,6 +430,7 @@ function readChatGlobal(
 function resolveLayers(
   options: LoadConfigOptions,
   chat?: ChatGlobalObserver | 'initial',
+  policy?: 'verify-budget',
 ): LoadedConfig {
   const home = resolveHomeDir(options);
   const standard = resolve(globalConfigDir(home), 'config.toml');
@@ -441,7 +448,7 @@ function resolveLayers(
         })
       : readChatGlobal(globalFile, options.configPath === undefined, chat, globalFile === standard);
 
-  const { projectConfigDir, workspace, project } = loadRepositoryConfig(options.cwd, home);
+  const { projectConfigDir, workspace, project } = loadRepositoryConfig(options.cwd, home, policy);
 
   return {
     cwd: options.cwd,
@@ -458,8 +465,8 @@ function resolveLayers(
 }
 
 /** Read repository layers for config resolution and prospective preference writes. */
-export function loadRepositoryConfig(cwd: string, home: string) {
-  const projectConfigDir = findProjectConfigDir(cwd, home);
+export function loadRepositoryConfig(cwd: string, home: string, policy?: 'verify-budget') {
+  const projectConfigDir = findProjectConfigDir(cwd, home, Number.POSITIVE_INFINITY, policy);
   if (projectConfigDir === undefined)
     return { projectConfigDir, workspace: undefined, project: undefined };
   const read = (name: string): ProjectConfig | undefined =>

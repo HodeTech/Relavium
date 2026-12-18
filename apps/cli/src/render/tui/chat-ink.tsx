@@ -86,6 +86,8 @@ import {
   discardQueuedDrafts,
   discardedQueueNotice,
   QUEUE_FILE_REFUSED,
+  budgetRestorerFor,
+  type BudgetRestorer,
   queueDraft,
   releaseQueuedDrafts,
   restoreQueuedDraft,
@@ -229,6 +231,8 @@ import {
 import { WORDMARK, thinRule } from './home-layout.js';
 import {
   chatGrid,
+  INLINE_ROLE_COLUMNS,
+  MARGIN_WORDS,
   marginCell,
   startsWithMarginWord,
   type ChatGrid,
@@ -916,7 +920,8 @@ export function InlineScrollback(
   // admitted prefix during width suspension, then deliver pending entries once
   // geometry is valid. Passing [] would reset Ink's cursor and reprint history.
   const inlineWidthReady =
-    props.columns === undefined || (Number.isFinite(props.columns) && props.columns >= 1);
+    props.columns === undefined ||
+    (Number.isFinite(props.columns) && props.columns >= INLINE_ROLE_COLUMNS);
   const admittedInlineCount = useRef(0);
   useLayoutEffect(() => {
     if (inlineWidthReady) admittedInlineCount.current = props.entries.length;
@@ -1455,12 +1460,16 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           ),
     [editor, editorRows, chromeGrid],
   );
-  const frameBudget = liveAnswerRowBudget(
+  const frameRoom = liveAnswerRowBudget(
     viewportRows,
     (props.accessoryRows ?? 0) +
       (showPrompt ? promptExtra + draftRows : 0) +
       (props.interruptArmed === true ? 1 : 0),
   );
+  // An inline speaker can need a separate line at narrow widths. Reserve
+  // room for it even if every live row starts with a role word.
+  const narrowInline = marginForm === 'word' && grid.margin <= INLINE_ROLE_COLUMNS;
+  const frameBudget = narrowInline ? Math.max(1, Math.floor(frameRoom / 2)) : frameRoom;
   const toolReserve =
     state.liveToolCalls.length === 0 ? 0 : Math.min(2, state.liveToolCalls.length);
   const overhead = toolReserve + (reasoningPanel === undefined ? 0 : 1);
@@ -1489,7 +1498,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // and the reasoning panel above it have left.
   const waitingForApproval = awaitingApprovalMs !== undefined;
   const busy = useMemo((): { readonly node: ReactElement; readonly rows: number } | undefined => {
-    if (!running) return undefined;
+    if (!running || (marginForm === 'word' && grid.columns < INLINE_ROLE_COLUMNS)) return undefined;
     const spinner = plain ? glyphOf('running', true) : spinnerFrame(tick);
     const dots = plain ? '...' : '…';
     if (
@@ -1640,6 +1649,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     };
   }, [
     running,
+    grid.columns,
     plain,
     props.displaySuspended,
     props.markdown,
@@ -2918,7 +2928,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
    * The chat's one open adapter (ADR-0148 §2): the popup `route` names, on this chat's popup host with this chat's port. The popup's code is
    * loaded on first use, and a load that fails is a fault of the chat (`onError`), never swallowed.
    */
-  const openPopupRoute = (host: PopupHost, route: PopupRoute, restore?: () => void): void => {
+  const openPopupRoute = (host: PopupHost, route: PopupRoute, restore?: BudgetRestorer): void => {
     let opening: Promise<void> | undefined;
     if (route.kind === 'doctor') {
       if (props.doctor !== undefined)
@@ -2988,7 +2998,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
     reviewed = false,
-    restore?: () => void,
+    restore?: BudgetRestorer,
   ): Promise<void> | undefined => {
     if (!acceptsInput()) return;
     const action = navigationAction(message);
@@ -3027,9 +3037,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // onError so the driver always unblocks + tears down (else `exited` never settles and the REPL hangs). The
     // trailing .catch is defensive: a throw inside either callback still routes to onError, never silently lost.
     let held: BudgetPause | undefined;
-    const onPause: OnBudgetPause = (reason) => {
-      held = reason;
-    };
+    const release = props.reports?.cost?.checkBudget ? restore?.reserve?.() : undefined;
+    const onPause: OnBudgetPause = Object.assign(
+      (reason: BudgetPause) => {
+        held = reason;
+      },
+      { admitted: () => release?.(true) },
+    );
     const submitted =
       restore && props.reports?.cost?.checkBudget
         ? props.onSubmit(
@@ -3047,6 +3061,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     return submitted
       .then(
         () => {
+          release?.(!held);
           props.store.updateQueue(settleQueueHostWork);
           applySubmitBusy(false);
           if (
@@ -3062,6 +3077,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           else if (action && !admit) closing.current = false;
         },
         (err: unknown) => {
+          release?.(false);
           props.store.updateQueue(pauseQueue);
           applySubmitBusy(false);
           props.onError(err);
@@ -3156,30 +3172,29 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       literal: literalEvidenceIneligible.current,
       bulk: reviewerBulkInput.current,
     };
-    return () => {
-      if (
-        editorRef.current.text ||
+    return budgetRestorerFor(props.store, {
+      text: editor.text,
+      files,
+      noteEligible: !flags.note,
+      reviewerBulk: flags.bulk,
+      busy: () =>
+        editorRef.current.text !== '' ||
         attachmentsRef.current.some((item) => !files.includes(item)) ||
-        overlayOwnsKeyboard(liveOverlays())
-      ) {
-        if (
-          queueDraft(props.store, editor.text, files, !flags.note, flags.bulk ? false : undefined)
-        ) {
-          props.store.updateQueue(pauseQueue);
-          props.store.note('Message paused. Take it back from the queue to edit.');
-        } else
-          props.store.note(
-            'Message paused. Recall your earlier line with ↑ and review attachments.',
-          );
-        return;
-      }
-      applyEditor(() => editor);
-      applyAttachments(files);
-      noteEvidenceIneligible.current = flags.note;
-      literalEvidenceIneligible.current = flags.literal;
-      reviewerBulkInput.current = flags.bulk;
-      discard.restored();
-    };
+        overlayOwnsKeyboard(liveOverlays()),
+      restore: () => {
+        applyEditor(() => editor);
+        applyAttachments(files);
+        noteEvidenceIneligible.current = flags.note;
+        literalEvidenceIneligible.current = flags.literal;
+        reviewerBulkInput.current = flags.bulk;
+        discard.restored();
+      },
+      clearUnchanged: () => {
+        if (editorRef.current !== editor || attachmentsRef.current !== files) return;
+        applyAttachments([]);
+        applyEditor(() => emptyEditor());
+      },
+    });
   };
 
   const keepBudgetDraft = (retain?: () => void, refused?: BudgetPause): boolean =>
@@ -4479,7 +4494,7 @@ function modelSwitchLeadLength(intro: string): number {
  * the row ends (`…to continue it, star|t Relavium…`); the transcript's own notices are word-wrapped by the transcript layout, and so is this. Explicit
  * newlines of the intro are kept. The margin is the grid's (unit 9): blank, except on the first row of the model-switch notice, which the inline
  * renderer marks with the host's role word `note` as it marks the same notice in the transcript (the word is drawn from the closed list and the
- * glyph that led the sentence leaves it; with no room for the word the glyph stays where it was).
+ * glyph that led the sentence leaves it). A narrow margin moves the word above the sentence. Below five columns the original lead stays.
  */
 function wrapIntro(sentence: string, columns: number | undefined): string {
   const grid = preMountGrid(columns);
@@ -4490,7 +4505,8 @@ function wrapIntro(sentence: string, columns: number | undefined): string {
   const intro = screenText(sentence);
   const lead = modelSwitchLeadLength(intro);
   const word = lead === 0 ? '' : marginCell('modelSwitch', grid, 'word');
-  const marked = word.trim() !== '';
+  const separate = lead > 0 && word.trim() === '' && grid.columns >= INLINE_ROLE_COLUMNS;
+  const marked = separate || word.trim() !== '';
   // `wrapWords` keeps the whitespace a break fell on: a row does not end in it, and the next row does not begin with it
   const rows = (marked ? intro.slice(lead) : intro)
     .split('\n')
@@ -4500,9 +4516,12 @@ function wrapIntro(sentence: string, columns: number | undefined): string {
   if (rows.length === 0) return intro;
   const blank = ' '.repeat(grid.margin);
   // a blank row is written as nothing (no trailing spaces), and only the first row can carry the word
-  return rows
-    .map((row, index) => (row === '' ? '' : `${marked && index === 0 ? word : blank}${row}`))
-    .join('\n');
+  return (
+    (separate ? MARGIN_WORDS.modelSwitch + '\n' : '') +
+    rows
+      .map((row, index) => (row === '' ? '' : `${marked && index === 0 ? word : blank}${row}`))
+      .join('\n')
+  );
 }
 
 /**

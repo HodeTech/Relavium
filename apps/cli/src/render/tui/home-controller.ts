@@ -153,6 +153,8 @@ import {
   discardQueuedDrafts,
   discardedQueueNotice,
   QUEUE_FILE_REFUSED,
+  budgetRestorerFor,
+  type BudgetRestorer,
   queueDraft,
   releaseQueuedDrafts,
   restoreQueuedDraft,
@@ -3071,7 +3073,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     display?: string,
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
-    restore?: () => void,
+    restore?: BudgetRestorer,
   ): Promise<void> | undefined => {
     // Gate input for the WHOLE submit — streaming AND any after-turn auto-compaction (ADR-0062), which runs
     // inside processLine AFTER session:turn_completed flipped the view idle. Without this a message typed then
@@ -3089,9 +3091,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!clearing) set({ submitBusy: true });
     if (admit === undefined) active.store.updateQueue(startQueueWork);
     let held: BudgetPause | undefined;
-    const onPause: OnBudgetPause = (reason) => {
-      held = reason;
-    };
+    const release = active.reports?.cost?.checkBudget ? restore?.reserve?.() : undefined;
+    const onPause: OnBudgetPause = Object.assign(
+      (reason: BudgetPause) => {
+        held = reason;
+      },
+      { admitted: () => release?.(true) },
+    );
     const submitted =
       restore && active.reports?.cost?.checkBudget
         ? active.processLine(
@@ -3109,6 +3115,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     return submitted
       .then(
         () => {
+          release?.(!held);
           // Settlement may pause the same group. Check for a changed selection
           // before that host-owned transition.
           const changed = clearing !== undefined && !sameWork(original, pendingWork());
@@ -3134,6 +3141,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           }
         },
         (err: unknown) => {
+          release?.(false);
           if (clearing) finishSwap(clearing);
           active.store.updateQueue(pauseQueue);
           if (!exiting && state.session === active) set({ submitBusy: false });
@@ -5480,7 +5488,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const overlayCommandFor = (
     active: HomeChatSession,
     trimmed: string,
-    restore?: () => void,
+    restore?: BudgetRestorer,
   ): (() => void) | undefined => {
     // `/doctor` (and `--deep`) and the reports open their popup over this chat (ADR-0148 §8, §10) before the line is a submit, so the open gate
     // never sees it as a turn; any other form goes to the chat's dispatch, which says what is wrong with it.
@@ -5499,7 +5507,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const openPopupOverChat = (
     active: HomeChatSession,
     route: PopupRoute,
-    restore?: () => void,
+    restore?: BudgetRestorer,
   ): void => {
     if (route.kind === 'doctor') {
       if (active.doctor !== undefined) deps.openDoctor?.({ deep: route.deep, chat: active.doctor });
@@ -5593,37 +5601,28 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       literal: literalEvidenceIneligible,
       bulk: reviewerBulkInput,
     };
-    const restore = () => {
-      if (
-        state.input.text ||
-        fileReads ||
+    const restore = budgetRestorerFor(active.store, {
+      text: line,
+      files: before.files,
+      noteEligible: !before.note,
+      reviewerBulk: before.bulk,
+      busy: () =>
+        state.input.text !== '' ||
+        Boolean(fileReads) ||
         state.attachments.some((item) => !before.files.includes(item)) ||
-        overlayOwnsKeyboard(overlayFlags())
-      ) {
-        if (
-          queueDraft(
-            active.store,
-            line,
-            before.files,
-            !before.note,
-            before.bulk ? false : undefined,
-          )
-        ) {
-          active.store.updateQueue(pauseQueue);
-          active.store.note('Message paused. Take it back from the queue to edit.');
-        } else {
-          active.store.note(
-            `Message paused. Recall your earlier line with ${plain ? 'Up' : '↑'} and review attachments.`,
-          );
-        }
-        return;
-      }
-      set({ input: before.editor, attachments: before.files });
-      noteEvidenceIneligible = before.note;
-      literalEvidenceIneligible = before.literal;
-      reviewerBulkInput = before.bulk;
-      promptRestored();
-    };
+        overlayOwnsKeyboard(overlayFlags()),
+      restore: () => {
+        set({ input: before.editor, attachments: before.files });
+        noteEvidenceIneligible = before.note;
+        literalEvidenceIneligible = before.literal;
+        reviewerBulkInput = before.bulk;
+        promptRestored();
+      },
+      clearUnchanged: () => {
+        if (state.input !== before.editor || state.attachments !== before.files) return;
+        set({ input: emptyEditor(), attachments: [] });
+      },
+    });
     if (trimmed === '/resume' && managementCommand(trimmed)) return;
     if (navigation) {
       // A palette action can race a late file selection. Keep that editor

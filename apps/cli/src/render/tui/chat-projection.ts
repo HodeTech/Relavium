@@ -675,8 +675,8 @@ function entryRows(
       'yourTurn',
     );
   if (entry.role === 'notice')
-    return noticeLines(first, entry.hostLead).flatMap((line) =>
-      hangingRows(line.text, 'notice', cols, line.margin),
+    return noticeLines(first, entry.hostLead).flatMap((line, index) =>
+      hangingRows(line.text, 'notice', cols, line.margin ?? (index === 0 ? 'notice' : undefined)),
     );
   // A reply with no words of its own (a turn stopped or failed before its first token, a restored empty final) draws no body row: its summary is
   // its first row, and an entry with neither draws nothing (review round 1, C-2). Judged on the text as drawn: a reply of only the host's marker
@@ -747,7 +747,7 @@ export function screenStreamRow<
 
 /**
  * The entry's own role on a row that starts with a margin word ({@link startsWithMarginWord}) and has no role of its own: `agent` for a reply and
- * for a tool call's words, `notice` for a notice. They have no glyph, so the full-screen margin stays blank; the inline renderer writes the word,
+ * for a tool call's words, `notice` for a notice. Full-screen notices keep their word. Inline writes both roles,
  * so a screen reader hears `agent you …` where the row would have read as the person's turn (review round 1, S-2). The person's own turn is not
  * given one: its words are theirs.
  */
@@ -767,8 +767,8 @@ function speakerOf(kind: TranscriptEntry['role']): MarginRole | undefined {
  * Wrap ONE transcript entry to its rows on the grid ([ADR-0145](../../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §6,
  * MVP-11 unit 9): every row's text is CONTENT at most `cols` (the content column) wide, and the host's mark is the row's `margin`, a role of the
  * closed set, set here and nowhere else. The person's turn is the document's line without its text-form prefix, `yourTurn` on its first row; a
- * reply's first row is `agent` (drawn only as the inline renderer's word); a tool entry is one call per row with `toolCall`; a notice line the host
- * leads ({@link noticeLines}) carries the lead's role. A wrapped row hangs. Every row then goes through the screen's filter ({@link screenRow}),
+ * reply's first row is `agent` (drawn only as the inline renderer's word); a tool entry is one call per row with `toolCall`; an ordinary notice starts with `notice`.
+ * A host lead ({@link noticeLines}) keeps its own role. A wrapped row hangs. Every row then goes through the screen's filter ({@link screenRow}),
  * and a row of a reply, a tool call or a notice that starts with a margin word gets its entry's word ({@link speakerWord}). Built in the form the
  * mounted surface asks for (ADR-0145 §5). The per-entry unit {@link wrapTranscript} caches.
  */

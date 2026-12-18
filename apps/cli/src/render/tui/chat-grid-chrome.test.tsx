@@ -222,7 +222,7 @@ describe.each(HOSTS)('the idle chat on the grid, in the %s host', (host) => {
 
 describe.each(HOSTS)('the margin of the chat is the host’s, in the %s host', (host) => {
   it.each(VARIANTS.map((variant) => [name(variant), variant] as const))(
-    'a running turn of hostile words has a blank margin on every row but its tool calls’ own: one mark per call, none from the text (%s)',
+    'a running turn of hostile words keeps the host’s notice and tool marks (%s)',
     async (_label, variant) => {
       const { grid, toolCell } = gridOf(variant);
       const m = await mountIn(host, variant, { prepare: (store) => store.notice('A notice.') });
@@ -242,8 +242,8 @@ describe.each(HOSTS)('the margin of the chat is the host’s, in the %s host', (
         const answer = variant.renderer === 'inline' ? [marginCell('agent', grid, 'word')] : [];
         expect(
           marked.map((row) => row.cell),
-          `only the tool calls' rows are marked, each with the table's mark in the margin\n${shown}`,
-        ).toEqual([...tools.map(() => toolCell), ...answer]);
+          `the notice and tool calls carry the host’s marks\n${shown}`,
+        ).toEqual([marginCell('notice', grid, 'word'), ...tools.map(() => toolCell), ...answer]);
         // the call's words stand in the content column, right after the mark's cell, and a glyph the model named was blanked from them
         for (const { row, cell } of marked)
           if (cell === toolCell)
@@ -267,7 +267,11 @@ describe.each(HOSTS)('the margin of the chat is the host’s, in the %s host', (
         m.key(HOSTILE);
         await m.until(() => m.text().includes('agent'));
         const draft = m.frame();
-        expect(markedRows(draft, grid), draft.join('\n')).toEqual([]);
+        const notice = marginCell('notice', grid, 'word') + 'A notice.';
+        expect(
+          markedRows(draft, grid).map(({ row }) => row.trimEnd()),
+          draft.join('\n'),
+        ).toEqual([notice]);
         // Delete the line with the editor, then open the palette.
         m.key('\u0015');
         expect(await m.until(() => !m.text().includes('agent'))).toBe(true);
@@ -276,7 +280,10 @@ describe.each(HOSTS)('the margin of the chat is the host’s, in the %s host', (
         m.key(`${CHEVRON}${TRIANGLE}`);
         await m.settle();
         const palette = m.frame();
-        expect(markedRows(palette, grid), palette.join('\n')).toEqual([]);
+        expect(
+          markedRows(palette, grid).map(({ row }) => row.trimEnd()),
+          palette.join('\n'),
+        ).toEqual([notice]);
       } finally {
         m.unmount();
       }
@@ -706,14 +713,15 @@ describe.each(HOSTS)(
           const sheet = frame.findIndex((row) => /^(?:==|━━) Approval needed/u.test(row));
           expect(sheet, shown).toBeGreaterThan(2);
           const above = frame.slice(0, sheet);
-          // the turn's rows above the sheet: the tool calls' marks, and nothing else in the margin
+          const notice = marginCell('notice', grid, 'word');
           expect(
             markedRows(above, grid).map((row) => row.cell),
             shown,
-          ).toEqual(tools.map(() => toolCell));
+          ).toEqual([notice, ...tools.map(() => toolCell)]);
           for (const row of above) {
             expect(displayWidth(row), shown).toBeLessThanOrEqual(variant.size.cols);
-            if (!row.startsWith(toolCell) || toolCell.trim() === '')
+            if (row.startsWith(notice)) expect(row.slice(grid.margin).trimEnd()).toBe('A notice.');
+            else if (!row.startsWith(toolCell) || toolCell.trim() === '')
               expect(row.slice(0, grid.margin).trim(), `${row}\n${shown}`).toBe('');
           }
           // the rows are the content column's: the warning, the reasoning and the interrupt note are there, none wider than the column

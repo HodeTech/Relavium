@@ -8,8 +8,7 @@ import { mountStandaloneChat, type ChatMount } from './surface-matrix/chat-host.
  * The inline renderer on the grid (MVP-11 unit 9, plan §3.3 and §4 invariant 6, OQ7): each row it prints through `<Static>` is the margin in its
  * WORD form and the content, a wrapped row hangs, and one blank row separates the turns exactly as the full-screen viewport does (the inline
  * renderer prints one entry at a time, so each entry is handed the one before it). The words are a closed, ASCII set: `you` on the first row of
- * the person's turn and of the question record, `agent` on the first row of a reply, `tool` on each tool row, `model` on the model-switch
- * notice, none on an ordinary notice.
+ * the person's turn and of the question record, `agent` on the first row of a reply, `tool` on each tool row, `note` on ordinary notices and model switches.
  */
 
 const mounts: ChatMount[] = [];
@@ -54,7 +53,7 @@ describe.each([true, false])('the inline transcript, colour %s', (color) => {
         '',
         word('agent', 'two'),
         word('toolCall', tool),
-        `${' '.repeat(margin)}an ordinary notice`,
+        word('notice', 'an ordinary notice'),
         word('yourTurn', 'Asked: Scope — which?'),
         `${' '.repeat(margin)}  └ alpha`,
         word('modelSwitch', 'model changed a → b'),
