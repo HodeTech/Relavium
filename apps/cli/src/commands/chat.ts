@@ -1,3 +1,6 @@
+import { savedChatActions } from '../home/saved-chat-actions.js';
+import { renameArgument } from './slash-line.js';
+import { editChatName } from '../chat/rename.js';
 import { readChatBudget, seedMeter } from '../render/usage-summary.js';
 import { keyToken } from '../render/tui/legend.js';
 import { startDisplay } from '../render/surface-display.js';
@@ -77,7 +80,12 @@ import {
   type SessionStreamHandleEvent,
   type UserCommandOutcome,
 } from '@relavium/core';
-import { createActiveContextStore, createApprovalDecisionStore } from '@relavium/db';
+import { authoredChatName, safeChatTitle } from '../chat/session-title.js';
+import {
+  createChatNameStore,
+  createActiveContextStore,
+  createApprovalDecisionStore,
+} from '@relavium/db';
 import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
 import { catalogModel, type ProviderId } from '@relavium/llm';
 import {
@@ -1793,6 +1801,13 @@ async function chatResumeCommandBody(
             ({ flow }) =>
               runSessionPicker({
                 memory: bookmark,
+                actions: savedChatActions({
+                  flow,
+                  opened,
+                  cwd,
+                  homeDir,
+                  assertAdmitting: ownership.surface.work.assertAdmitting,
+                }),
                 flow,
                 store: opened.store,
                 cwd,
@@ -1850,7 +1865,9 @@ async function chatResumeCommandBody(
       const loaded = loadSessionSpendSnapshot(opened.db, opened.store, selectedSessionId);
       if (
         pick &&
-        (!loaded || !loaded.session.agentSnapshot || !sameSelectedChat(bookmark, loaded.session))
+        (!loaded ||
+          !loaded.session.agentSnapshot ||
+          !sameSelectedChat(bookmark, loaded.session, opened.db))
       ) {
         bookmark.notice = 'Saved chat changed or cannot be restored. Choose again.';
         return undefined;
@@ -1986,7 +2003,7 @@ async function chatResumeCommandBody(
       // Recheck after a history retry or interactive setup before the actual build.
       if (pick) {
         const current = opened.store.loadSession(selectedSessionId);
-        if (!current?.agentSnapshot || !sameSelectedChat(bookmark, current)) {
+        if (!current?.agentSnapshot || !sameSelectedChat(bookmark, current, opened.db)) {
           bookmark.notice = 'Saved chat changed. Choose again.';
           return undefined;
         }
@@ -3048,6 +3065,25 @@ export function createChatLineHandler(
   // The live hosts are process-local; the journal is what a resumed `/activity` can still name. A display
   // record is best-effort: a failed write must not fail the chat or the worker/run that just settled.
   const restoredActivity = loadSessionActivitySafe(opened.db, built.sessionId);
+  const names = createChatNameStore(opened.db);
+  const refreshName = () => {
+    try {
+      const current = names.read(built.sessionId, built.context.workingDir);
+      const label = safeChatTitle(current?.title);
+      store.setChatTitle(
+        label
+          ? label + (current?.clipped ? '…' : '')
+          : current?.hidden || persister.hasSavedTurns
+            ? 'Untitled'
+            : '',
+      );
+      return current;
+    } catch {
+      store.setChatTitle('Untitled');
+      return undefined;
+    }
+  };
+  refreshName();
   store.bindSessionTurnCap(() => {
     const cap = built.session.turnLimits.max_turns;
     return cap !== undefined && built.session.completedTurnCount >= cap ? cap : undefined;
@@ -3524,6 +3560,9 @@ export function createChatLineHandler(
     const { projectConfigDir, homeDir } = readLiveConfig();
     return {
       store: opened.store,
+      ownsWriter: () =>
+        persister.ownsWriter?.() === true &&
+        (opened.claimSessionWriter !== undefined || opened.db.$client.memory),
       sessionId: built.sessionId,
       cwd: deps.global.cwd,
       projectConfigDir,
@@ -4285,6 +4324,17 @@ export function createChatLineHandler(
     // Whether the person has been shown this turn (and with it any notice that a source was left out): a turn withdrawn before it
     // began showed nothing, so there is no promise of an offer to take back.
     let userShown = false;
+    const localName =
+      kind === 'user' && !skillName && !reportTurn
+        ? authoredChatName(
+            admit?.typedSources ?? [
+              source ??
+                (!interactive && (display === undefined || display.trim() === line)
+                  ? { text: line }
+                  : undefined),
+            ],
+          )
+        : undefined;
     try {
       if (skillName !== undefined) {
         const result = built.skills?.requireSkill(skillName);
@@ -4340,6 +4390,11 @@ export function createChatLineHandler(
           return;
         }
         userShown = true;
+        if (localName) {
+          const current = refreshName();
+          if (current?.source === 'none' && current.seed !== 'legacy')
+            store.setChatTitle(localName.value + (localName.clipped ? '…' : ''));
+        }
         for (const notice of pendingNotices) emitOutput(notice);
         if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
           emitOutput(`Workspace sources skipped without approval: ${skippedContext} · /context`);
@@ -4410,7 +4465,7 @@ export function createChatLineHandler(
               )
             : undefined;
         const receipt: TurnReceipt = { saved: false };
-        persister.beginUserTurn(line, display, owner, evidence, receipt);
+        persister.beginUserTurn(line, display, owner, evidence, receipt, localName);
         built.undo?.preparePromptLabel(display ?? line);
         modeControl.beforeTurn();
         if (interactive)
@@ -4520,6 +4575,7 @@ export function createChatLineHandler(
       }
     } finally {
       turnInFlight = false;
+      if (userShown) refreshName();
       if (deliveryGuard) modeControl.applyTurnPolicy(store.getSnapshot().mode);
       built.skills?.discardTurn();
       // What the turn left unasked is offered above, and the offer clears it; a turn that threw, was stopped or never sent
@@ -4677,6 +4733,50 @@ export function createChatLineHandler(
       emitOutput('Undo is still applying file changes.');
       return;
     }
+    const initialName = renameArgument(raw);
+    if (initialName !== undefined) {
+      if (!interactive || !deps.notesFlow) {
+        emitOutput('Rename a chat in an interactive terminal or from Resume.');
+        return;
+      }
+      const current = () => {
+        const snap = store.getSnapshot();
+        return (
+          !turnInFlight &&
+          !stop &&
+          !cancelled &&
+          !store.isSealed() &&
+          !snap.approval &&
+          !snap.question &&
+          !snap.state.compacting &&
+          snap.state.status !== 'running' &&
+          persister.ownsWriter?.() === true &&
+          (opened.claimSessionWriter !== undefined || opened.db.$client.memory)
+        );
+      };
+      if (!current()) {
+        store.note('Rename is available in an idle saved chat.', 'session');
+        return;
+      }
+      const flow = deps.notesFlow;
+      const active = flow.begin();
+      try {
+        const result = await editChatName({
+          flow,
+          db: opened.db,
+          id: built.sessionId,
+          cwd: built.context.workingDir,
+          signal: active,
+          initial: initialName,
+          current,
+        });
+        refreshName();
+        if (result.notice) store.note(result.notice, 'session');
+      } finally {
+        await flow.end();
+      }
+      return;
+    }
     // A key after a stray slash still receives the fixed notice before any echo or model request.
     if (line.startsWith('/') && looksLikeProviderKey(line)) {
       emitOutput(KEY_SHAPED_COMMAND_NOTICE);
@@ -4694,6 +4794,16 @@ export function createChatLineHandler(
       return;
     if (!signal.aborted) await sendUserTurn(line, display, source, undefined, admit, onPause);
   };
+
+  if (interactive && deps.notesFlow)
+    store.bindRenameChat((raw) => {
+      if (renameArgument(raw) === undefined) return;
+      const open = () => processLine(raw);
+      void (workOwner ? workOwner.enter(open) : open()).catch(() => {
+        if (!store.isSealed())
+          store.note('Could not open the name editor. Reopen Resume to check.', 'session');
+      });
+    });
 
   function useSkillRow(entry: SkillPopupRow): { readonly used: boolean; readonly text: string } {
     const actor = built.skills;

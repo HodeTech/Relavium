@@ -22,6 +22,7 @@ import {
 /** Every field of a snapshot, the optional ones too: a field added to the type without a value here does not compile. */
 const FULL: Required<NativePromptSnapshot> = {
   active: true,
+  chatNameField: false,
   fieldCursor: 0,
   kind: 'select',
   picker: {
@@ -76,6 +77,7 @@ function changed(key: keyof NativePromptSnapshot): NativePromptSnapshot {
     readonly [K in keyof Required<NativePromptSnapshot>]: NativePromptSnapshot[K];
   } = {
     active: false,
+    chatNameField: true,
     kind: 'text',
     picker: { ...FULL.picker },
     message: 'Pick another',

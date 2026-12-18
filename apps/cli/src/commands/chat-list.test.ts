@@ -1,3 +1,4 @@
+import { nameFixture } from '../chat/name-test-support.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,15 +75,35 @@ describe('chatListCommand (2.O)', () => {
 
   it('sanitizes a crafted session title (no ANSI/control injection, no row break)', () => {
     // A persisted title with an OSC/CSI escape + a newline must not break the one-row layout or inject a
-    // terminal control sequence; the bytes are stripped and the newline collapsed to a space.
+    // terminal control sequence. No verified origin exists for this legacy title.
     opened.store.createSession(makeSession({ id: 'sess-x', title: '\x1b]0;pwn\x07evil\nrow2' }));
     const { io, out } = captureIo();
     expect(chatListCommand(deps(io))).toBe(EXIT_CODES.success);
     const text = out();
     expect(text).not.toContain('\x1b'); // the escape introducer is gone
     expect(text).not.toContain('\x07'); // and its BEL terminator
-    expect(text).toContain('"evil row2"'); // the visible text survives, the newline collapsed to a space
+    expect(text).not.toMatch(/evil|row2|pwn/u);
     expect(text.trimEnd().split('\n')).toHaveLength(2); // heading + ONE session row (no smuggled extra line)
+  });
+
+  it('marks a clipped label only on the human line and preserves a typed ellipsis', () => {
+    const title = 'x'.repeat(38) + '…';
+    opened.store.createSession(makeSession({ id: 'clip' }));
+    nameFixture(opened.db, 'clip', CTX.workingDir, title);
+    client.sqlite
+      .prepare(
+        "UPDATE session_names SET seed='fixed',source='local',clipped=1 WHERE session_id='clip'",
+      )
+      .run();
+    for (const capture of [captureIo(), terminal()]) {
+      expect(chatListCommand(deps(capture.io))).toBe(EXIT_CODES.success);
+      expect(capture.out()).toContain('"' + title + '…"');
+    }
+    const machine = captureIo();
+    expect(chatListCommand(deps(machine.io, true))).toBe(EXIT_CODES.success);
+    const row = parseNdjson<{ title: string }>(machine.out())[0];
+    expect(row?.title).toBe(title);
+    expect(row).not.toHaveProperty('titleClipped');
   });
 
   it('emits a pure-empty stdout for an empty history under --json and closes the store', () => {
@@ -102,13 +123,14 @@ describe('chatListCommand (2.O)', () => {
     opened.store.createSession(
       makeSession({ id: 'sess-old', updatedAt: '2026-06-17T08:00:00.000Z', title: 'First' }),
     );
+    nameFixture(opened.db, 'sess-old', CTX.workingDir, 'First');
     opened.store.createSession(
       makeSession({ id: 'sess-new', updatedAt: '2026-06-17T10:00:00.000Z', agentSlug: 'coder' }),
     );
 
     const plain =
       'Agent sessions (2):\n' +
-      '  sess-new  coder  [active]  2026-06-17T10:00:00.000Z\n' +
+      '  sess-new  coder  [active]  2026-06-17T10:00:00.000Z  "Untitled"\n' +
       '  sess-old  chatter  [active]  2026-06-17T08:00:00.000Z  "First"\n';
     for (const signals of [
       { stdoutIsTty: false },
@@ -125,10 +147,10 @@ describe('chatListCommand (2.O)', () => {
     expect(chatListCommand(deps(io))).toBe(EXIT_CODES.success);
     const text = out();
     expect(text).toContain('Agent sessions (2):');
-    // Title-ABSENT line asserted exactly (incl. trailing newline) so a stray title suffix would fail; the
+    // An absent title uses the same placeholder in both renderers. The
     // status is bracketed (`[active]`) like `relavium list`'s `[last: …]` column.
     expect(text).toContain(
-      '  sess-new  coder  [active]  2026-06-17T10:00:00.000Z  Usage unavailable · usage unverified\n',
+      '  sess-new  coder  [active]  2026-06-17T10:00:00.000Z  "Untitled"  Usage unavailable · usage unverified\n',
     );
     expect(text).toContain(
       '  sess-old  chatter  [active]  2026-06-17T08:00:00.000Z  "First"  Usage unavailable · usage unverified\n',
@@ -145,6 +167,7 @@ describe('chatListCommand (2.O)', () => {
     // No modelId set: model_id FK-references model_catalog, which this in-memory store doesn't seed; the
     // null-for-absent mapping is what `toJson` exercises (the passthrough is a trivial `?? null`).
     opened.store.createSession(makeSession({ id: 'sess-1', title: 'Titled', status: 'ended' }));
+    nameFixture(opened.db, 'sess-1', CTX.workingDir, 'Titled');
     opened.store.createSession(
       makeSession({ id: 'sess-2', updatedAt: '2026-06-17T09:00:00.000Z' }),
     );
@@ -248,7 +271,7 @@ describe('chatListCommand (2.O)', () => {
       'Agent sessions (600):',
       ...records.map(
         ({ sessionId }) =>
-          `  ${sessionId}  paged  [active]  2026-10-11T00:00:00.000Z  No recorded usage`,
+          `  ${sessionId}  paged  [active]  2026-10-11T00:00:00.000Z  "Untitled"  No recorded usage`,
       ),
       '',
     ]);

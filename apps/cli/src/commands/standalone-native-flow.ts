@@ -21,6 +21,7 @@ import {
 import {
   createNativePromptChannel,
   type NativePromptFlow,
+  type NativeChordPort,
   type NativePromptUi,
 } from '../render/tui/native-prompt-channel.js';
 import { NativePromptHost } from '../render/tui/native-prompt-host.js';
@@ -35,7 +36,7 @@ export async function runStandaloneNativeFlow<T>(
     readonly jobControlLifecycle?: JobControlLifecycle;
   },
   run: (context: {
-    readonly flow: NativePromptFlow;
+    readonly flow: NativePromptFlow & NativeChordPort;
     readonly ui: NativePromptUi;
     readonly flushVisible: NoticeFlush;
   }) => Promise<T>,

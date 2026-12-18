@@ -1,3 +1,4 @@
+import { claimSessionWriter } from '../history/session-writer.js';
 import { queueDraft } from '../render/tui/queue-host.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { noInstructions } from '../instructions/options.js';
@@ -305,7 +306,14 @@ describe('chatCommand', () => {
       io,
       global: globalOptions(cwd),
       providers: scriptedResolver(scripts),
-      openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
+      openSessionStore: () => ({
+        store,
+        db: client.db,
+        ...(client.sqlite.memory
+          ? {}
+          : { claimSessionWriter: (id: string) => claimSessionWriter(home, id) }),
+        close: () => undefined,
+      }),
       drive: linesDriver(lines),
       now: () => tick++,
       uuid: () => `id-${id++}`,
@@ -2952,7 +2960,9 @@ describe('chatCommand', () => {
               },
             );
             await app.waitUntilRenderFlush();
-            await ctx.processLine('PRIVATE_USER_SENTINEL');
+            await ctx.processLine('PRIVATE_USER_SENTINEL', undefined, {
+              text: 'PRIVATE_USER_SENTINEL',
+            });
             await ctx.processLine('/export');
             ctx.store.notice('EXPORT_RENDER_POSITIVE_CONTROL');
             await app.waitUntilRenderFlush();
@@ -3026,10 +3036,10 @@ describe('chatCommand', () => {
     };
     await chatCommand({ agent: undefined }, { ...d, drive: probingDrive });
 
-    expect(existsSync(exportedAt(cwd, 'hello'))).toBe(true);
+    expect(existsSync(exportedAt(cwd, 'exported-session-id-0'))).toBe(true);
     // The plain driver keeps the shell hint (scripted output, ADR-0122 §6); the interactive chat's notice is the path alone (OD-20).
     expect(err()).toContain(
-      `exported session to ${join('.relavium', 'workflows', 'hello.relavium.yaml')} — run it with \`relavium run hello\``,
+      `exported session to ${join('.relavium', 'workflows', 'exported-session-id-0.relavium.yaml')} — run it with \`relavium run exported-session-id-0\``,
     );
     expect(statusAfterExport).toBe('active'); // /export left the live row untouched (NOT 'exported')
     expect(store.loadFull(sessionId)?.messages).toHaveLength(4); // both turns persisted — REPL continued
@@ -3045,14 +3055,14 @@ describe('chatCommand', () => {
       ctx.startSession();
       void ctx.onActivated?.(() => !ctx.shouldStop());
       await ctx.processLine('hello');
-      await ctx.processLine('/export'); // creates .relavium/workflows/hello.relavium.yaml
-      await ctx.processLine('/export'); // must rewrite it in place, not error and not add hello-2
+      await ctx.processLine('/export'); // creates .relavium/workflows/exported-session-id-0.relavium.yaml
+      await ctx.processLine('/export'); // must rewrite it in place, not error and not add a second scaffold
       await ctx.processLine('/exit');
       return { kind: ctx.stopReason() };
     };
     await chatCommand({ agent: undefined }, { ...d, drive: twiceDrive });
-    expect(existsSync(exportedAt(cwd, 'hello'))).toBe(true);
-    expect(existsSync(exportedAt(cwd, 'hello-2'))).toBe(false);
+    expect(existsSync(exportedAt(cwd, 'exported-session-id-0'))).toBe(true);
+    expect(existsSync(exportedAt(cwd, 'exported-session-id-0-2'))).toBe(false);
     expect(err()).not.toContain('export failed:');
   });
 
@@ -4308,7 +4318,7 @@ describe('chatCommand', () => {
       (e) => e.type === 'session:exported',
     );
     expect(exported).toBeDefined(); // /export emits the event on the --json stream, not just a stderr line
-    expect(exported?.workflowPath).toBe(exportedAt(cwd, 'hello'));
+    expect(exported?.workflowPath).toBe(exportedAt(cwd, 'exported-session-id-0'));
   });
 
   it('answers an unknown slash line without echoing any text or control bytes', async () => {

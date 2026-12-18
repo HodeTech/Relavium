@@ -1,3 +1,4 @@
+import { nameFixture } from '../chat/name-test-support.js';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -86,6 +87,7 @@ describe.each([false, true])(
           createdAt: iso,
           updatedAt: iso,
         });
+        nameFixture(client.db, 'target', root, 'target saved');
         const saved = store.loadSession('target');
         if (saved === undefined) throw new Error('Missing seeded session');
         store.writeTurn({

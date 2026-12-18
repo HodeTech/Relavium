@@ -11,7 +11,7 @@ describe('keyless Home view', () => {
     (keyless) => {
       const sessions = Array.from({ length: 8 }, (_, n) => ({
         sessionId: `session-${n}`,
-        title: `Conversation ${n} ${'long title '.repeat(30)}`,
+        title: `Conversation ${n} ${'会話'.repeat(30)}`,
         workingDir: `/workspace/${'long directory/'.repeat(30)}`,
         agentSlug: 'chat',
         modelId: 'model',

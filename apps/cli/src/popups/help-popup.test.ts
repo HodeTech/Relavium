@@ -216,6 +216,7 @@ const STANDALONE_COMMANDS = [
   'context',
   'remember',
   'notes',
+  'rename',
   'trim',
   'compact',
   'cost',

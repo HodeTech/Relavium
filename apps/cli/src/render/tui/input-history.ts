@@ -6,6 +6,7 @@
  * follow-up, see docs/roadmap/deferred-tasks.md).
  */
 
+import { renameArgument } from '../../commands/slash-line.js';
 import { looksLikeProviderKey } from '../provider-key-shape.js';
 import { dropLastCodePoint } from './chat-input.js';
 
@@ -29,7 +30,8 @@ export const EMPTY_HISTORY: InputHistory = { entries: [], navIndex: null, draft:
  * unencrypted `history.db`, is a different thing, and the Home's landing refuses a key-shaped draft before it is sent).
  */
 export function recordHistory(history: InputHistory, line: string): InputHistory {
-  if (line.length === 0 || looksLikeProviderKey(line)) return resetHistoryNav(history);
+  if (line.length === 0 || renameArgument(line) !== undefined || looksLikeProviderKey(line))
+    return resetHistoryNav(history);
   const last = history.entries.at(-1);
   const entries = last === line ? history.entries : [...history.entries, line];
   return { entries, navIndex: null, draft: '' };
@@ -44,7 +46,8 @@ export function historyPrev(
   history: InputHistory,
   currentText: string,
 ): { readonly history: InputHistory; readonly text: string } | null {
-  if (history.entries.length === 0) return null;
+  // A live command draft cannot become a navigation bookmark either.
+  if (history.entries.length === 0 || renameArgument(currentText) !== undefined) return null;
   const index = history.navIndex === null ? history.entries.length - 1 : history.navIndex - 1;
   if (index < 0) return null; // already at the oldest entry
   const text = history.entries[index];

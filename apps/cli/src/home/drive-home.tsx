@@ -1,3 +1,5 @@
+import { isDisplayableChatTitle } from '../chat/session-title.js';
+import { savedChatActions } from './saved-chat-actions.js';
 import { seedMeter } from '../render/usage-summary.js';
 import { startDisplay } from '../render/surface-display.js';
 import { paintRoot } from '../render/tui/text.js';
@@ -70,6 +72,7 @@ import {
   createEffectJournalPort,
   createEffectJournalStore,
   createHistoryArchiveStore,
+  createChatHistoryStore,
   createSessionUsageStore,
   createProviderStore,
   createRunHistoryReader,
@@ -188,7 +191,7 @@ import {
   type OpenedSessionStore,
   type SessionWriterResume,
 } from '../history/session-open.js';
-import { retainSessionWriter } from '../history/session-writer.js';
+import { retainSessionWriter, sessionWriterHeld } from '../history/session-writer.js';
 import { CliError, toCliError } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -2512,7 +2515,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // Discovery scope never grants authority. Check the canonical context, not the indexed picker column.
         if (loaded.session.context.workingDir !== fsPolicyWorkspace(fsPolicy))
           return { notice: RESUME_ANOTHER_DIRECTORY };
-        if (resumeMemory.confirmed && !sameSelectedChat(resumeMemory, loaded.session))
+        if (resumeMemory.confirmed && !sameSelectedChat(resumeMemory, loaded.session, opened.db))
           return { notice: 'Saved chat changed. Choose again in /resume.' };
         // The restore is the `/resume` popup's second step (MVP-11 unit 6): inside the one frame the controller holds from the picker to here
         // (`resumeFrame`), or a frame of its own when it is asked directly. Its wait and its retry question are drawn there, `Esc` cancels it.
@@ -2538,7 +2541,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           // A retry can keep the prompt open while another process changes the target.
           if (resumeMemory.confirmed) {
             const current = opened.store.loadSession(sessionId);
-            if (!current?.agentSnapshot || !sameSelectedChat(resumeMemory, current))
+            if (!current?.agentSnapshot || !sameSelectedChat(resumeMemory, current, opened.db))
               return { notice: 'Saved chat changed. Choose again in /resume.' };
           }
           const built = await restoreChat(sessionId, undefined, transcript, true, loaded, signal);
@@ -3086,10 +3089,28 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               );
           },
           history: {
+            chats: createChatHistoryStore(opened.db, here, {
+              acceptTitle: isDisplayableChatTitle,
+              now,
+              uuid,
+              heldSessions: () =>
+                new Set([...retiringChats.keys(), ...(controller?.heldChatIds?.() ?? [])]),
+              writerHeld: (id) => sessionWriterHeld(globalConfigDir(homeDir), id),
+            }),
+            chatsChanged(action, ids) {
+              if (action === 'move' && lastSavedSessionId && ids.includes(lastSavedSessionId))
+                lastSavedSessionId = undefined;
+              if (resumeMemory.current && ids.includes(resumeMemory.current.row.id)) {
+                delete resumeMemory.current;
+                delete resumeMemory.confirmed;
+                delete resumeMemory.notice;
+              }
+            },
             ...createHistoryArchiveStore(opened.db, here, {
               uuid,
               now,
-              heldSessions: () => new Set(retiringChats.keys()),
+              heldSessions: () =>
+                new Set([...retiringChats.keys(), ...(controller?.heldChatIds?.() ?? [])]),
               heldRuns: () => {
                 const held = new Set(readHeldTerminalRunIds(terminalOutboxPath(homeDir)));
                 const active = hostedRuns.snapshot().active?.runId;
@@ -3099,7 +3120,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             }),
             projectRoot: here,
             database: opened.db.$client.name,
-            changed: changeProbe.bump,
+            changed: () => {
+              changeProbe.bump();
+              controller?.refreshChatHistory?.();
+            },
           },
         },
         openSettings: ({ command, section, risksFirst, chat, closed }) => {
@@ -3295,6 +3319,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         pickSession: () =>
           runSessionPicker({
             memory: resumeMemory,
+            actions: savedChatActions({
+              flow: { ...(resumeFlow ?? promptFlow), chord: promptFlow.chord },
+              opened,
+              cwd: fsPolicyWorkspace(fsPolicy),
+              homeDir,
+              assertAdmitting: assertHomeAdmitting,
+              held: (id) => retiringChats.has(id) || !!controller?.heldChatIds?.().includes(id),
+            }),
             flow: resumeFlow ?? promptFlow,
             store: opened.store,
             cwd: fsPolicyWorkspace(fsPolicy),

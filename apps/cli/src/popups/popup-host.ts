@@ -1565,6 +1565,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       beginLine(record);
       lock.sync();
       if (fitsTerminal) {
+        if (currentStep(record.frame).spec.chord?.disarmOnResize) {
+          disarm(record);
+          tellRefused(record, 'cut');
+          return;
+        }
         syncHold();
         return;
       }

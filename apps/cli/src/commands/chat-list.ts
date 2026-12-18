@@ -1,3 +1,4 @@
+import { safeChatTitle } from '../chat/session-title.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import { closeQuietly } from '../process/close-quietly.js';
@@ -89,7 +90,9 @@ function heading(count: number): string {
  * and the title (if any).
  */
 function renderLine(
-  session: Pick<AgentSessionRecord, 'id' | 'agentSlug' | 'title' | 'status' | 'updatedAt'>,
+  session: Pick<AgentSessionRecord, 'id' | 'agentSlug' | 'title' | 'status' | 'updatedAt'> & {
+    readonly titleClipped?: true;
+  },
   usage?: string,
 ): string {
   // The title is user/model-supplied persisted text, and `id` is only schema-constrained to a non-empty
@@ -97,7 +100,11 @@ function renderLine(
   // strip ANSI/OSC/control bytes + collapse tab/newline so neither can break the one-row layout or inject a
   // terminal escape. The remaining fields are byte-constrained (agentSlug a kebab id, status an enum,
   // updatedAt an ISO timestamp).
-  const title = session.title === undefined ? '' : `  "${sanitizeInline(session.title)}"`;
+  const label = safeChatTitle(session.title);
+  const title =
+    label === undefined
+      ? '  "Untitled"'
+      : `  "${sanitizeInline(label)}${session.titleClipped ? '…' : ''}"`;
   return `  ${sanitizeInline(session.id)}  ${session.agentSlug}  [${session.status}]  ${session.updatedAt}${title}${usage === undefined ? '' : '  ' + usage}\n`;
 }
 
@@ -121,7 +128,7 @@ function toJson(
   return {
     sessionId: session.id,
     agentSlug: session.agentSlug,
-    title: session.title ?? null,
+    title: safeChatTitle(session.title) ?? null,
     status: session.status,
     modelId: session.modelId ?? null,
     createdAt: session.createdAt,

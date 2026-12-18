@@ -540,6 +540,12 @@ describe('Skills popup on the real host', () => {
 
   it('inserts effective skill names and reserves built-ins across interactive surfaces', () => {
     manifest('Review the prepared checklist.');
+    const colliding = join(cwd, '.agents', 'skills', 'rename');
+    mkdirSync(colliding);
+    writeFileSync(
+      join(colliding, 'SKILL.md'),
+      '---\nname: rename\ndescription: Rename a project file.\n---\n',
+    );
     const reserved = join(cwd, '.agents', 'skills', 'settings');
     mkdirSync(reserved);
     writeFileSync(
@@ -551,6 +557,7 @@ describe('Skills popup on the real host', () => {
       const entries = buildPaletteEntries(surface, {}, current);
       expect(entries.filter(({ skill }) => skill !== undefined).map(paletteEntryName)).toEqual([
         'release',
+        'skills rename',
         'skills settings',
       ]);
       const opened = openPalette(entries, 'up');
@@ -566,6 +573,8 @@ describe('Skills popup on the real host', () => {
       input: 'release staging',
       display: '/release staging',
     });
+    expect(skillInvocationFromLine('/rename local title', current)).toBeUndefined();
+    expect(skillInvocationFromLine('/skills rename target', current)?.name).toBe('rename');
     expect(skillInvocationFromLine('/settings context', current)).toBeUndefined();
     expect(skillInvocationFromLine('/skills settings check deployment', current)?.name).toBe(
       'settings',

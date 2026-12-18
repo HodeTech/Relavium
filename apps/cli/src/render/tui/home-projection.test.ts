@@ -109,17 +109,30 @@ describe('row labels', () => {
     ...over,
   });
 
-  it('sessionLabel: title · agent · when · cost; falls back to the agent slug when untitled', () => {
+  it('sessionLabel: title · agent · when · cost; distinguishes an untitled chat by id', () => {
     // MVP-11 unit 7: the work page's rows are joined by the legend's own ` · ` (the maintainer's simplified rows).
     expect(sessionLabel(sessionRow(), NOW)).toBe(
       'Plan the launch · planner · 5m ago · Est. $1.2000',
     );
-    // Untitled ⇒ the agent slug is the label, shown ONCE (not doubled as title-fallback + trailing field).
-    expect(sessionLabel(sessionRow({ title: undefined }), NOW)).toBe(
-      'planner · 5m ago · Est. $1.2000',
+    expect(sessionLabel(sessionRow({ title: undefined }), NOW)).toMatch(
+      /^Untitled #[a-f0-9]{12} · planner · 5m ago · Est\. \$1\.2000$/u,
     );
   });
 
+  it('keeps literal dots, compatibility spelling, double spaces and a contextual emoji intact', () => {
+    const title = 'Ａ  Ödeme… 👩‍💻';
+    expect(sessionLabel(sessionRow({ title }), NOW)).toContain(title + ' · planner');
+    expect(sessionLabel(sessionRow({ title, titleClipped: true }), NOW)).toContain(
+      title + '… · planner',
+    );
+  });
+  it('distinguishes missing names by a stable reference without the raw id', () => {
+    const row = sessionRow({ title: undefined, sessionId: 'SECRET-ID' });
+    const label = sessionLabel(row, NOW, 66);
+    expect(label).toMatch(/^Untitled #[a-f0-9]{12} · planner · 5m ago/u);
+    expect(label).not.toContain('SECRET-ID');
+    expect(sessionLabel({ ...row, sessionId: 'SECRET-ID-2' }, NOW, 66)).not.toBe(label);
+  });
   it.each([0, 120_000_000])('qualifies both Home monetary leaves at %i microcents', (amount) => {
     const cases = [
       {
@@ -170,12 +183,12 @@ describe('row labels', () => {
     }
   });
 
-  it('sessionLabel sanitizes a title — strips a control seq AND collapses a newline/tab (no forged rows)', () => {
-    expect(sessionLabel(sessionRow({ title: 'hi\x1b[31mthere' }), NOW)).toContain('hithere');
+  it('sessionLabel hides a title with a control sequence or multiple lines (no forged rows)', () => {
+    expect(sessionLabel(sessionRow({ title: 'hi\x1b[31mthere' }), NOW)).toContain('Untitled #');
     const multi = sessionLabel(sessionRow({ title: 'Plan\nthe\tlaunch' }), NOW);
     expect(multi).not.toMatch(/[\n\t]/); // one physical line — a newline/tab cannot spoof an extra strip row
     expect(multi).not.toContain('\x1b');
-    expect(multi).toContain('Plan the launch');
+    expect(multi).toContain('Untitled #');
   });
 
   it('runLabel: completed anchors on completedAt; falls back to a short id with no slug', () => {

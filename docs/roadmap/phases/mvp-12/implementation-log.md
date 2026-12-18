@@ -1703,3 +1703,175 @@ implementation acceptance in the [verification record](verification.md).
 After the low correction, 28 workspace checks and seven builds passed.
 The CLI recorded 36,583 passes and 84 skips. Pinned case counts matched.
 Checked the 164 control locations, local links and changed anchors.
+
+## Step 6 · Saved chats and titles
+
+### Pre-implementation review and sequence
+
+Three independent readings compared units 10.5 and 10.7a–b with
+[ADR-0232](../../../decisions/0232-delete-selected-chats-with-a-recoverable-record.md),
+[ADR-0243](../../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md)
+and [ADR-0244](../../../decisions/0244-generate-chat-titles-on-the-selected-connection.md).
+The first-use and withdrawal amendments are part of the accepted decisions.
+Use the existing authorities. Keep the following cases in the implementation
+and review.
+
+1. **Stored names and first use.** Reproduce the legacy cut, turn flush and
+   file races before changing persistence. Validate complete user text before
+   clipping. Keep the candidate separate from the expanded request, the
+   rendered transcript and Notes quoting. Test both ordinary creation and
+   the session usage writer. A migrated null fixes the ID fallback. A new
+   null may still be undecided. A preview locks neither. Check the reviewed
+   source and complete project ownership before publication. A later rename
+   cannot change the export mapping. Guard the shell's narrow write under
+   the existing usage and model selection checks.
+2. **Recoverable removal.** Use the same effective label in the review,
+   recheck the canonical working directory against its index, and bind
+   each member to its current removal. Verify no archive, stale restore or
+   old grant can recover access. Cover independent writer claims, closing
+   sessions, retained drafts, paused queues, unacknowledged charges and
+   unsettled effects. Recheck changes outside the history database too.
+   Measure the bulk path, perform no selection scan on each keystroke,
+   and invalidate stale Home rows and exit hints after commit. Check the
+   supported older reader on an isolated copy. Keep accounting available.
+3. **Local journeys.** Resolve the same safe name before paging, filtering,
+   showing JSON and rechecking a Resume selection. Use stable references
+   for collisions even across pages. Verify the editor and review routes
+   in both chat hosts and the standalone picker with no provider. Preserve
+   drafts, queues, attachments and input ownership. Exercise Q15, Q30 and
+   Q31 before connecting the optional request.
+4. **Optional requests.** Qualify a concrete connection and host with the
+   independent purpose, exact recipient, bounded input and raw and
+   normalized credential checks. Prove foreground priority at both the
+   engine slot and transport capacity. Separate proven unsent contention
+   from durable failure, including at the budget boundary. Test a late
+   charge between a fallback reply and its commit. It may update the root
+   cost but cannot become the reply's model or move the session in history.
+5. **Control and withdrawal.** Use process-limited account proof, a private
+   activation generation and a separate one-use suggestion review. Off
+   permits a fresh suggestion. A later explicit stop or title reset
+   invalidates prior authorization. Serialize the last send and publication
+   checks against withdrawal, outside blocking keychain work. Test both
+   orders, restarts, pending usage, cancellation, contention, unsupported
+   routes and rollback under Q32 and Q33.
+
+### Step 6a · Reproduction
+
+In a private copy at `c2ebde7c4`, used the actual persister with scripted
+turns and a migrated in-memory database. A general update changed a
+greeting to an edit. The next successful task restored the greeting.
+Usage revisions advanced together from 6 to 7 to 12. A direct SQL title
+update advanced only the mutation revision to 13. The coverage reader
+reported unverified usage. The same session serialized with two names
+produced different workflow IDs. Two equal-prefix tasks collapsed to the
+same label and a family emoji lost its join sequence at the cut.
+Two calls to the attachment builder with the same file and prompt
+included different frame IDs in the derived name.
+
+Built the database and shared packages from the `v0.1.1` tag with local
+workspace dependencies. On its original three-chat fixture, both the
+list and full lookup worked. Ran current migrations twice and set the
+pre-existing deletion timestamp for one chat on a disposable database.
+The old reader omitted that chat from its list, direct lookup and full
+lookup, used by resume and export. Its full lookup for *visible* rows
+already fails because [migration 0009](../../../../packages/db/drizzle/0009_lonely_marauders.sql)
+removed message-level counters. The immediate predecessor reader could
+load both retained chats. This is a visibility control, not support for
+downgrading a live operator home. Repeat with an actual reviewed removal
+and restoration before acceptance.
+
+### Step 6a · Local names and recoverable removal
+
+**Scope.** [10.5](chat-history.md#105--manage-chat-history-from-settings)
+and [10.7a](chat-titles.md#107a--local-and-editable-names) share saved
+identity, selection and publication. This is one review boundary with
+separate shared, database and CLI commits. Model requests have their own
+review boundary in 6b. No external title service ran here.
+
+**Corrections before the first committed review.** In private copies,
+six export regressions reproduced across visible identity, first-use
+locking and ownership. The picker, the live command and shell paths now
+bind source, reviewed target and writer through publication. The
+project path checks migrated ownership before exposing any proposed
+destination. The explicit shell path preserves its sensitive-content
+warning. The original title remains separate from the
+[effective name](../../../reference/shared-core/database-schema.md#saved-names-and-deleted-chats).
+
+Split input that began with `/re` and continued with a pasted
+`name …` could run `/remember`. Sixteen composer checks failed initially.
+The local route now owns the literal argument before skills, fuzzy matches,
+attachment handling or recall. Nine display checks caught altered Unicode,
+missing identity cues and an inconsistent comparison. Filtered discovery
+validates its bounded matches and lookahead. A damaged candidate cannot
+reveal a hidden spelling through a result or cursor. An unfiltered list
+can still show Untitled. Native card and popup use one editor and a
+separate measured save action.
+
+Seven maintenance checks caught excess scans, nested transactions,
+ambiguous project evidence, unsettled grants, mixed archive provenance,
+deleted cursor order and changes during review. A real child exited by
+SIGKILL after publication. Reopening and restoring only one member kept
+the remaining members hidden. After migration, both the published
+0.1.1 reader and its immediate pre-step counterpart saw three entries,
+then one after a reviewed move of two, then two after partial restoration.
+Neither reader loaded the hidden chat by ID. The previously noted
+0.1.1 visible transcript incompatibility remains.
+
+**Measurement.** On the development Mac, a disposable file-backed
+project contained 1,001 settled chats with equal timestamps. The table
+reports elapsed milliseconds, prepare calls on the history connection
+and the peak sampled heap increase in KiB. The last column repeats the
+timing with 1,001 existing private writer databases. Concurrent test load
+makes these individual observations unsuitable as timing limits.
+
+| Operation | ms with no prior writer files | Prepares | Heap KiB | ms with prior writer files |
+|---|---:|---:|---:|---:|
+| List twelve | 3.2 | 3 | 623 | 18.5 |
+| Cancel during preview | 5.1 | 5 | 2,217 | 123.2 |
+| Preview all | 32.7 | 37 | 2,060 | 1,125.7 |
+| Publish move | 238.2 | 5,054 | 16,401 | 1,251.8 |
+| Preview restore | 26.3 | 37 | 2,078 | 1,044.0 |
+| Publish restore | 237.8 | 5,054 | 16,384 | 3,356.4 |
+
+Peak sampled resident increase reached 19,040 KiB with no prior files.
+Reading never creates a missing writer claim. The folder scan yields
+between batches of 100. Final publication still pays the per-owner
+coverage checks and a second writer check. Two alternate SQLite open
+modes gave inconsistent results and were discarded. A separate 20,001-row
+fixture with synthetic writer probes needed seven prepares and two probes
+to review two explicit IDs. Its query plan used primary-key lookups.
+
+**Terminal observations.** At 80×24 with NO_COLOR, on both Home and
+`chat resume`, alternate and inline, type `fix`, cross two pages to
+row 13 and use Ctrl+X, Down and Enter. An early Enter during the visible
+wait did not act. After admission the editor preserved two internal
+spaces. All four saves returned to page three, the same filtered row
+and short reference. Reopening the databases confirmed revision two.
+Six more controlled channel cases cover Actions and Ctrl+R on Home,
+in hosted chat and in the standalone picker, including a rename out
+of the search and no resume on a subsequent Enter. Both mounted chat
+hosts preserve a mixed-width cursor and waiting work on Ctrl+X then r.
+The two terminal renderers also moved and restored a chat from Home
+Settings. An initial stale count behind the receipt led to an immediate
+Home refresh. The repeat showed 1,001 → 1,000 → 1,001 and zero runs.
+These are controlled observations. They do not establish independent
+participant results or qualify other terminals.
+
+**Controls.** The first whole-workspace run failed one pinned list of
+Help keys. Its mounted behavior and the updated report fixture passed
+on focused replay. Three new permanent list and Home cases raise the
+usage inventory to 648 with the same 71 joined children. All 23 usage
+and 141 secret mutations still have exactly one source site.
+
+A further 80×24 replay used the production interactive driver with a
+scripted provider in a disposable bundle. In alternate and inline modes
+`/rename` saved a name with two internal spaces before any turn.
+Ctrl+X then r opened that same spelling. Esc restored the current draft.
+Each database had one user-owned name at revision one, zero messages and
+no recorded usage. The first launcher selected a plain driver and the
+next TSX harness lacked the JSX runtime. Only the subsequent packaged
+interactive replay counts as this evidence.
+
+The repeat passed 28 workspace tasks and seven builds. The CLI reported
+36,734 passed and 84 skipped. The database suite passed 1,533. The
+permanent workload lists 571 CLI and 77 shared or database cases.

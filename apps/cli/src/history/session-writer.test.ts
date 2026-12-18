@@ -1,18 +1,22 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { claimSessionWriter } from './session-writer.js';
+import { claimSessionWriter, sessionWriterHeld } from './session-writer.js';
 
 describe('conversation writer ownership', () => {
   it('refuses a second writer for the same session while unrelated conversations remain available', () => {
     const root = mkdtempSync(join(tmpdir(), 'relavium-session-writer-'));
     try {
+      expect(sessionWriterHeld(root, 'session-a')).toBe(false);
+      expect(existsSync(join(root, 'session-writers'))).toBe(false);
       const releaseA = claimSessionWriter(root, 'session-a');
       try {
+        expect(sessionWriterHeld(root, 'session-a')).toBe(true);
+        expect(sessionWriterHeld(root, 'session-b')).toBe(false);
         expect(() => claimSessionWriter(root, 'session-a')).toThrow(
           'open in another Relavium host',
         );
@@ -21,6 +25,7 @@ describe('conversation writer ownership', () => {
       } finally {
         releaseA();
       }
+      expect(sessionWriterHeld(root, 'session-a')).toBe(false);
       const after = claimSessionWriter(root, 'session-a');
       after();
     } finally {

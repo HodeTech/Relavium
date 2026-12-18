@@ -54,6 +54,13 @@ title, agent, age and short reference. All folders adds a folder reference
 and location. To resume a chat from another folder, open Home there.
 Inspecting it leaves the current workspace unchanged.
 
+To [rename a saved chat](chat-session.md#chat-names), select a row in this
+folder and press `Ctrl+R`. `Ctrl+X` opens **Actions**, including **Review
+export**. Use the short reference to distinguish similar chats. If you
+cannot tell which is yours, press `Esc` without choosing. In the filter
+an ordinary `x` still types a letter. For [recoverable removal or
+restoration](settings.md#chat-history) use Home Settings.
+
 `Enter` rechecks a selection in this folder before restoring it. If the row changed
 or disappeared, choose again. Home can restore the filter, folder scope,
 page and selection on reopening the picker. This bookmark lives in memory
@@ -643,7 +650,7 @@ available and blocks actions on stale history. An unreadable run’s read-only
 popup remains available. A failed initial snapshot does not establish that
 the folder is empty. A database open or ownership failure still stops Home.
 
-A **session title** is derived from the first user message (~40 chars, truncated by code point so an emoji never splits) so the *Sessions* list is readable; an LLM-summarised title is a later phase.
+The list uses the same [local names](chat-session.md#chat-names) as Resume. An unavailable name appears as **Untitled** with a short reference.
 
 ## Web access on Home
 

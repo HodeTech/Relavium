@@ -75,6 +75,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'context',
       'remember',
       'notes',
+      'rename',
       'trim',
       'compact',
       'cost',
@@ -184,6 +185,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       ['context', 'showContext'],
       ['remember', 'remember'],
       ['notes', 'showNotes'],
+      ['rename', 'help'],
       ['doctor', 'runDoctor'],
       ['mode', 'setMode'],
       ['effort', 'setReasoningEffort'],
@@ -239,7 +241,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /settings, /mcp, /context, /remember, /notes, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /activity, /doctor, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /settings, /mcp, /context, /remember, /notes, /rename, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /activity, /doctor, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -281,6 +283,8 @@ Manage conversation context
   /remember  Save a project note, or use --global to save it for every project.
       /remember [--global] <text>
   /notes  Interactive only · Review pending, project and global notes.
+  /rename  Interactive only · Edit this chat’s local name. The workflow name stays the same.
+      /rename [name]
   /trim  Drop older messages without a model call. Default [chat].max_messages.
       /trim [n]
   /compact  Summarise the conversation so far to reclaim context (spends tokens).
@@ -341,6 +345,7 @@ End or start over
   it('declares the write effects of export, compact and operator settings', () => {
     expect(REPL_COMMANDS_BY_NAME.get('export')?.effect).toBe('write');
     expect(REPL_COMMANDS_BY_NAME.get('compact')?.effect).toBe('write'); // /compact spends tokens (ADR-0062)
+    expect(REPL_COMMANDS_BY_NAME.get('rename')?.effect).toBe('write');
     expect(REPL_COMMANDS_BY_NAME.get('settings')?.effect).toBe('write');
     expect(REPL_COMMANDS_BY_NAME.get('clear')?.effect).toBe('destructive'); // /clear ends the session (ADR-0062 §7)
     for (const name of [
@@ -387,6 +392,7 @@ End or start over
       'context',
       'remember',
       'notes',
+      'rename',
       'trim',
       'compact',
       'cost',

@@ -1,3 +1,53 @@
+import { createHash } from 'node:crypto';
+import { captureChatTitle, chatName, type ChatTitleSource } from '@relavium/shared';
+
+import type { SubmittedNoteSource } from '../notes/quote-sources.js';
+import { INVISIBLE_CHARS } from '../render/invisible-chars.js';
+import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
+import { flowLine } from '../render/tui/flow-text.js';
+import { blankMarkerLookalikes, inertHomeField } from '../render/tui/home-row-text.js';
+import { screenText } from '../render/tui/screen-text.js';
+
+/** A comparison may fold compatibility forms. The editor must keep the
+ * literal, validated spelling, including contextual emoji and punctuation. */
+function project(text: string): string {
+  const comparison = text.normalize('NFKC').replace(INVISIBLE_CHARS, '');
+  return sanitizeUntrustedInline(text) === text &&
+    screenText(text) === text &&
+    inertHomeField(blankMarkerLookalikes(text)) === text &&
+    flowLine(text) === comparison
+    ? text
+    : '';
+}
+export function editableChatName(input: string) {
+  return chatName(input, project);
+}
+export function safeChatTitle(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  return editableChatName(value)?.value === value ? value : undefined;
+}
+export function isDisplayableChatTitle(value: string): boolean {
+  return safeChatTitle(value) !== undefined;
+}
+export function authoredChatName(sources: readonly (SubmittedNoteSource | undefined)[]) {
+  const candidates = sources.map(
+    (source): ChatTitleSource =>
+      !source || source.attachmentOnly || (source.noteEligible === false && !source.literalEligible)
+        ? { origin: 'unavailable' }
+        : {
+            origin: 'authored',
+            text: source.text,
+            ...(source.fileMarkers ? { fileMarkers: source.fileMarkers } : {}),
+          },
+  );
+  return captureChatTitle(candidates, sanitizeUntrusted, project);
+}
+
+/** Display only. Selection and writes always use the original bound ID. */
+export function chatReference(id: string) {
+  return createHash('sha256').update('chat-reference-v1\0').update(id).digest('hex').slice(0, 12);
+}
+
 /**
  * Derive a readable session title from the FIRST user message (2.5.B) so the Home list shows a glance-able label
  * instead of a bare session id. Pure + framework-free; the persister sets it on the first turn of every chat

@@ -183,6 +183,7 @@ export interface PendingApproval {
 /** The immutable snapshot the ink component reads each frame (a stable reference between flushes). */
 import type { ResultChips } from '../../delegation/report-selection.js';
 export interface ChatStoreSnapshot {
+  readonly chatTitle?: string | undefined;
   readonly resultChips?: ResultChips | undefined;
   readonly queue: QueueState;
   readonly queueControls: QueueControls | undefined;
@@ -358,6 +359,9 @@ export interface ChatStoreController extends ChatStore {
   summaryText: () => string;
   /** Set the active chat mode (Shift+Tab / `/mode`) — updates the footer; the caller also re-applies the turn
    *  policy via `applyChatMode`. Flushes immediately (a mode switch feels instant). */
+  bindRenameChat: (open: (raw: string) => void) => void;
+  renameChat: (raw: string) => boolean;
+  setChatTitle: (value: string) => void;
   setMode: (mode: ChatMode) => void;
   /** Set the active reasoning-effort tier for the footer + the `/models`/`/effort` reads (ADR-0066) — `undefined`
    *  clears it (a non-reasoning model / no tier). The caller also pushes the session override via
@@ -513,8 +517,8 @@ export function createChatStore(
   const claimedQueueInput = createPickEnterLock();
   let reportedQueueEscapeClaimed = false;
   let reportedQueueInterruptClaimed = false;
-  const reportedQueueLetters = new Set<'q' | 'd'>();
-  let claimedQueueLetter: 'q' | 'd' | undefined;
+  const reportedQueueLetters = new Set<'q' | 'd' | 'r'>();
+  let claimedQueueLetter: 'q' | 'd' | 'r' | undefined;
   let claimedQueueLetterIsStale = false;
   const claimQueueEscape = (at: number): void => {
     reportedQueueEscapeClaimed = true;
@@ -529,6 +533,8 @@ export function createChatStore(
   const claimedEnter = createPickEnterLock();
   const sheetEnter = createPickEnterLock();
   let reportedSheetEnter = false;
+  let chatTitle: string | undefined;
+  let rename: ((raw: string) => void) | undefined;
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
   let effortTiers: readonly ReasoningEffort[] | undefined;
@@ -809,6 +815,9 @@ export function createChatStore(
     if (
       queueControls !== undefined &&
       (queueControls.head !== queue.items[0] ||
+        (queueControls.kind === 'prefix' &&
+          queueControls.rename &&
+          (state.status === 'running' || state.compacting)) ||
         queue.release !== undefined ||
         queue.opening !== undefined ||
         waitingOnPerson() ||
@@ -818,6 +827,7 @@ export function createChatStore(
       queueControls = undefined;
     }
     snapshot = {
+      chatTitle,
       resultChips: reports,
       queue,
       queueControls,
@@ -855,6 +865,20 @@ export function createChatStore(
     dirty = false;
   };
 
+  const canRename = () =>
+    rename !== undefined &&
+    !sealed &&
+    !waitingOnPerson() &&
+    !review &&
+    !state.compacting &&
+    state.status !== 'running' &&
+    !queue.opening &&
+    !queue.release;
+  const renameChat = (raw: string) => {
+    if (!canRename()) return false;
+    rename?.(raw);
+    return true;
+  };
   const invalidateQueueFrame = (): void => {
     if (queueControls === undefined) return;
     claimQueueLetter(queueControls.kind, true);
@@ -1082,14 +1106,16 @@ export function createChatStore(
     // Reported repeats keep their originating owner even across other keystrokes. The terminal's
     // release reports are already filtered, so a fresh press is the next gesture for that key.
     const reportedLetter =
-      key.eventType !== undefined && (input === 'q' || input === 'd') && plainQueueKey(key)
+      key.eventType !== undefined &&
+      (input === 'q' || input === 'd' || input === 'r') &&
+      plainQueueKey(key)
         ? input
         : undefined;
     const heldQueueLetter =
       claimedQueueLetter !== undefined &&
       (key.eventType !== 'press' || claimedQueueLetterIsStale) &&
       input[0] === claimedQueueLetter &&
-      (claimedQueueLetter === 'd' ? /^d+$/u.test(input) : /^q+$/u.test(input)) &&
+      input === claimedQueueLetter.repeat(input.length) &&
       plainQueueKey(key) &&
       claimedQueueInput.holds(now);
     if (reportedLetter !== undefined && key.eventType === 'press') {
@@ -1166,10 +1192,32 @@ export function createChatStore(
     handleQueueInput: (input, key, composerOwnsInput, onRemoved) => {
       const controls = queueControls;
       const open = input === COALESCED_QUEUE_OPEN;
-      const bundled = coalescedQueueAction(input);
+      const renameNow = input === '\x18r';
+      const bundled = coalescedQueueAction(input) || input.startsWith('\x18r');
       if (controls === undefined && !open && !bundled && !queuePrefixKey(input, key)) return false;
       if (!composerOwnsInput() || waitingOnPerson() || review !== undefined) return false;
-      if (bundled) return true;
+      const launchRename = () => {
+        queueControls = undefined;
+        claimedQueueLetter = 'r';
+        claimedQueueLetterIsStale = false;
+        reportedQueueLetters.add('r');
+        claimedQueueInput.chosen(performance.now());
+        flush();
+        renameChat('/rename');
+      };
+      if (bundled) {
+        if (
+          renameNow &&
+          plainQueueKey(key) &&
+          !key.return &&
+          key.eventType !== 'repeat' &&
+          key.eventType !== 'release' &&
+          controls === undefined &&
+          canRename()
+        )
+          launchRename();
+        return true;
+      }
       const head =
         queue.release === undefined && queue.opening === undefined ? queue.items[0] : undefined;
       const frameMatches =
@@ -1177,9 +1225,13 @@ export function createChatStore(
       const plain = plainQueueKey(key);
       const press = key.eventType !== 'repeat' && key.eventType !== 'release';
       if (controls === undefined) {
-        if (press && frameMatches) {
+        const editing = !open && canRename();
+        if (press && (frameMatches || editing)) {
           if (open && plain) reportedQueueLetters.add('q');
-          queueControls = { kind: open && plain ? 'remove' : 'prefix', head };
+          queueControls =
+            open && plain && head
+              ? { kind: 'remove', head }
+              : { kind: 'prefix', head, ...(editing ? { rename: true } : {}) };
           flush();
         }
         return true;
@@ -1193,7 +1245,16 @@ export function createChatStore(
         if (interrupt) reportedQueueInterruptClaimed = true;
         queueControls = undefined;
         flush();
-      } else if (plain && press && controls.kind === 'prefix' && input === 'q') {
+      } else if (plain && press && controls.kind === 'prefix' && controls.rename && input === 'r') {
+        launchRename();
+      } else if (
+        plain &&
+        press &&
+        controls.kind === 'prefix' &&
+        input === 'q' &&
+        controls.head &&
+        frameMatches
+      ) {
         claimQueueLetter('prefix');
         queueControls = { kind: 'remove', head: controls.head };
         flush();
@@ -2104,6 +2165,15 @@ export function createChatStore(
     },
     flush,
     summaryText: () => formatSessionFooter(state),
+    bindRenameChat: (open) => {
+      rename = open;
+    },
+    renameChat,
+    setChatTitle: (next) => {
+      if (chatTitle === next) return;
+      chatTitle = next;
+      flush();
+    },
     setMode: (next) => {
       mode = next;
       flush();

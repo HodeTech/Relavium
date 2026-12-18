@@ -64,6 +64,7 @@ import {
   openAutoRisksWithdrawal,
 } from './auto-risks-settings.js';
 import { openCatalogSettings } from './catalog-settings-session.js';
+import { openChatHistory } from './chat-history-session.js';
 import { openHistoryMaintenance } from './history-maintenance-session.js';
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -823,6 +824,19 @@ export function openOperatorSettings(
               'Preview the defaults, then clear saved editable preferences. A private copy keeps the previous file available for recovery.',
             enterVerb: 'review',
           },
+          ...(port.history?.chats && port.history.chatsChanged
+            ? [
+                {
+                  id: 'chat-history',
+                  label: 'Chat history',
+                  match: 'delete remove restore deleted chats recover conversations',
+                  detail: 'This folder',
+                  effect:
+                    'Move selected chats to Deleted chats or restore them. Chats stay on disk. Runs stay where they are.',
+                  enterVerb: 'open',
+                },
+              ]
+            : []),
           ...(port.history === undefined
             ? []
             : [
@@ -932,6 +946,21 @@ export function openOperatorSettings(
         });
         searchSections.set(row.id, id);
       }
+    }
+    if (!atHome) {
+      rows.push(
+        explainUnavailableSetting({
+          id: 'chat-history-help',
+          label: 'Chat history',
+          match: 'maintenance delete remove restore deleted recover conversations',
+          enabled: false,
+          reason: 'Open Chat history in /settings maintenance on Home.',
+          effect:
+            request.port.surface === 'home-chat'
+              ? 'Use /exit to return to Home when ready. Use /resume in this folder to return to a saved chat.'
+              : 'Start Relavium without arguments for Home. Use /resume in this folder to return to a saved chat.',
+        }),
+      );
     }
     context.setContent(1, { kind: 'list', lead: header, rows, initialRow: anchor?.selection });
   };
@@ -1659,6 +1688,13 @@ export function openOperatorSettings(
             port.catalogBase,
           );
         else if (step === maintenance && selected?.id === 'restore') openRestore(context);
+        else if (atHome && step === maintenance && selected?.id === 'chat-history' && port.history)
+          openChatHistory(
+            context,
+            port.history,
+            () => assertMaintenanceAdmitting(context),
+            request.port.workOwner,
+          );
         else if (
           step === maintenance &&
           port.history !== undefined &&

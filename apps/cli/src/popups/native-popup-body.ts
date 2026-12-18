@@ -25,6 +25,7 @@
  *   full scrub), as the doctor does: this module cannot tell a product sentence from a name inside it.
  */
 
+import { hardWrap } from '../render/tui/question-card.js';
 import {
   exitKey,
   inertLegendText,
@@ -176,7 +177,9 @@ function aboveRows(snapshot: NativePromptSnapshot, width: number): SheetLine[] {
   if (snapshot.kind === 'chord' || snapshot.kind === 'select')
     for (const detail of snapshot.details)
       rows.push(
-        ...wrapRows(scrub(detail), width).map((text): SheetLine => ({ kind: 'row', text })),
+        ...(snapshot.chatNameField ? hardWrap : wrapRows)(scrub(detail), width).map(
+          (text): SheetLine => ({ kind: 'row', text }),
+        ),
       );
   return rows;
 }
@@ -689,6 +692,8 @@ export function nativeLegendParts(
     case 'text':
     case 'password': {
       const { before, exit } = nativeLeave(back);
+      if (snapshot.chatNameField)
+        return { items: [{ keys: 'Tab', verb: 'select save action' }, ...before], exit };
       return { items: [{ keys: 'Enter', verb: enterVerbOf(snapshot) }, ...before], exit };
     }
     case 'chord': {

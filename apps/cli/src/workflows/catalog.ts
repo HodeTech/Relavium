@@ -23,6 +23,7 @@ import {
   MAX_YAML_TOKENS,
   WorkflowParseError,
   countYamlTokens,
+  readSessionExportMarker,
   parseAgent,
   parseWorkflow,
   serializeWorkflow,
@@ -226,6 +227,98 @@ export async function readWorkflowNames(
   }
 }
 
+/**
+ * An old ID-based export and a later text-named file can both exist. Check the
+ * whole bounded directory, including names outside the current candidate set.
+ * Refuse uncertain reads and duplicate owners before returning any target.
+ */
+export function legacyExportCatalog(
+  dir: string,
+  root: string,
+  cwd: string,
+  homeDir: string,
+  sessionId: string,
+) {
+  const uncertain = () =>
+    new CliError(
+      'invalid_invocation',
+      'Cannot verify this chat’s earlier workflow. Check the project catalog and reconcile any conflicting exports before trying again.',
+    );
+  const taken = new Set<string>();
+  let owner: string | undefined;
+  const guards: ((target?: string) => boolean)[] = [];
+  function inspect(path: string, kind: CatalogKind) {
+    assertProjectArtifactPath(path, homeDir);
+    const exists = lstatSync(path, { throwIfNoEntry: false });
+    const directory = exists ? referenceDirectoryIdentity(path) : undefined;
+    const owners = new Map<string, string | undefined>();
+    const files = directory ? boundedWorkflowFiles(path, owners, true) : [];
+    if (files.length > MAX_CATALOG_FILES) throw uncertain();
+    const checks: (() => boolean)[] = [];
+    const budget = newScanBudget(kind, checks);
+    for (const name of files) {
+      if (!directory) throw uncertain();
+      // Both catalogs require exact regular files. No linked names or external reference resolution.
+      const text = readCatalogText(join(path, name), cwd, path, budget, homeDir, {
+        kind: 'workflow',
+        root: directory,
+      });
+      if (!text.ok) throw uncertain();
+      if (kind === 'agents') {
+        const agent = parseAgent(text.yaml);
+        claimWorkflowName(owners, agent.id.toLowerCase(), name);
+        continue;
+      }
+      const definition = parseWorkflow(text.yaml);
+      const slug = definition.workflow.id;
+      claimWorkflowName(owners, slug.toLowerCase(), name);
+      if (
+        definition.workflow.metadata?.['relaviumExport'] === undefined ||
+        readSessionExportMarker(text.yaml) !== sessionId
+      )
+        continue;
+      if (owner !== undefined || name !== `${slug}.relavium.yaml`) throw uncertain();
+      owner = slug;
+    }
+    if (
+      owner !== undefined &&
+      (kind === 'agents' ? owners.has(owner) : owners.get(owner) !== owner + '.relavium.yaml')
+    )
+      throw uncertain();
+    for (const name of owners.keys()) taken.add(name);
+    guards.push((target) => {
+      if (directory && !referenceDirectoryMatches(directory)) return false;
+      if (!directory && !lstatSync(path, { throwIfNoEntry: false })) return true;
+      if (!directory) referenceDirectoryIdentity(path);
+      const names = boundedWorkflowFiles(path, new Map(), true);
+      // Placement is allowed to change only the reviewed target. Its identity
+      // is pinned and checked separately by the exclusive or replacement write.
+      const skip = kind === 'workflows' ? target : undefined;
+      const present = new Set(names.filter((name) => name !== skip));
+      return (
+        files.every(
+          (name, index) => name === skip || (present.delete(name) && checks[index]?.()),
+        ) && present.size === 0
+      );
+    });
+  }
+  try {
+    inspect(dir, 'workflows');
+    inspect(join(root, 'agents'), 'agents');
+    const verify = (target?: string) => {
+      try {
+        if (!guards.every((guard) => guard(target))) throw uncertain();
+      } catch {
+        throw uncertain();
+      }
+    };
+    verify();
+    return { owner, taken, verify };
+  } catch {
+    throw uncertain();
+  }
+}
+
 function collectWorkflowNames(context: {
   readonly workspace: ReturnType<typeof observePathIdentity>;
   readonly project: ReturnType<typeof observePathIdentity>;
@@ -322,7 +415,11 @@ function shareableSlug(slug: string, scrub: (text: string) => string): boolean {
 }
 
 /** Streaming limit for chat discovery, including unrelated entries that readdir would allocate. */
-function boundedWorkflowFiles(dir: string, owners: Map<string, string | undefined>): string[] {
+function boundedWorkflowFiles(
+  dir: string,
+  owners: Map<string, string | undefined>,
+  strict = false,
+): string[] {
   const files: string[] = [];
   const stream = opendirSync(dir);
   try {
@@ -336,6 +433,8 @@ function boundedWorkflowFiles(dir: string, owners: Map<string, string | undefine
         throw new CliError('invalid_invocation', 'Could not distinguish workflow filenames.');
       // Reserve possible bare selectors even for case-insensitive or non-file shadows.
       claimWorkflowName(owners, fileStem(entry.name.toLowerCase()), entry.name);
+      if (strict && (!entry.isFile() || !/\.ya?ml$/u.test(entry.name)))
+        throw new CliError('invalid_invocation', 'A catalog file is ambiguous.');
       if (!/\.ya?ml$/u.test(entry.name)) continue;
       if (entry.isFile() || entry.isSymbolicLink()) files.push(entry.name);
       if (files.length > MAX_CATALOG_FILES) return files;

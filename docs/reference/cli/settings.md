@@ -256,6 +256,37 @@ The result shows where Relavium kept the original configuration bytes under
 review it against the current operator file, and restore the desired values in that file. These
 copies are retained on disk. See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
 
+### Chat history
+
+On Home use `/settings maintenance` → **Chat history** in the folder that
+owns the chats. In a chat, finish or save pending work before returning
+to Home. Use **Resume** to return to a saved conversation.
+
+- To review one chat, highlight it and press `Enter`. Use `Space` to
+  select several across pages. `n` shows older entries, `b` newer ones.
+  `/` filters by name. Changing the filter or view asks whether to clear
+  a selection. Cancel to keep it.
+- Press `a` for **Select this page**, **Clear selection** or, with the
+  filter empty, **Select all eligible chats in this folder**. If a review
+  is too large, choose smaller groups. The limit is 2,048 eligible
+  chats per operation and 20,000 inspected for a whole-folder review.
+- Read the selection through the last page. Press `Enter` to see both
+  choices. Use `Ctrl+Y` to **Move to Deleted chats**, `Ctrl+N` to keep
+  them or `Esc` to go back. An open chat, a retained draft or unresolved
+  spending can keep a chat out of the review. Changed membership requires
+  a fresh review.
+- Choose **Open Deleted chats** and review **Restore chats** the same
+  way. You can restore just some of a group. Nothing resumes automatically.
+  A receipt confirms how many changed. If a refresh fails, reread history
+  before deciding what to do next.
+
+Removed chats remain on disk. They disappear from normal lists, direct
+resume and export. Their spending, pins, files, notes and media remain.
+The action affects no workflow runs. For the storage rules see
+[Saved names and deleted chats](../shared-core/database-schema.md#saved-names-and-deleted-chats).
+
+### Project archives
+
 **Archive local history** previews the settled conversations and workflow runs in the current
 project. Scroll through the preview, press `Enter`, and confirm with `Ctrl+Y`. The entries are
 hidden from History and Resume. They remain on disk with their saved costs, pins, and media

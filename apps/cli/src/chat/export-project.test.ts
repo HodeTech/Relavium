@@ -12,6 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { seedProjectExport } from './export-fixture.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -101,12 +102,13 @@ describe('exportSessionToProject (MVP-A3)', () => {
     client = createClient(':memory:');
     runMigrations(client.db);
     store = createSessionStore(client.db);
+    cwd = mkdtempSync(join(tmpdir(), 'relavium-export-project-'));
+
     for (const id of ['s1', 's2']) {
-      store.createSession(record(id));
+      seedProjectExport(client, store, cwd, record(id));
       store.appendMessage(message(id, 0, 'user'));
       store.appendMessage(message(id, 1, 'assistant'));
     }
-    cwd = mkdtempSync(join(tmpdir(), 'relavium-export-project-'));
     homeDir = mkdtempSync(join(tmpdir(), 'relavium-export-project-home-'));
   });
   afterEach(() => {
@@ -226,7 +228,7 @@ describe('exportSessionToProject (MVP-A3)', () => {
     writeFileSync(join(workflows(), 'My-Session-2.yaml'), workflowYaml('deploy-prod'));
     expect(exportS1().workflowId).toBe('my-session-3');
 
-    store.createSession({ ...record('s3'), title: 'aux' });
+    seedProjectExport(client, store, cwd, { ...record('s3'), title: 'aux' });
     store.appendMessage(message('s3', 0, 'user'));
     expect(
       exportSessionToProject({

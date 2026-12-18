@@ -141,7 +141,7 @@ describe('chatExportCommand (2.P)', () => {
 
   it('preserves the written artifact but does not swallow a native invalid-timestamp fault as provenance refusal', () => {
     const { io, out, err } = captureIo();
-    const update = vi.spyOn(opened.store, 'updateSession');
+    const update = vi.spyOn(opened.store, 'markExported');
     expect(() =>
       chatExportCommand({ sessionId: 's1', force: false }, { ...deps(io), now: () => Number.NaN }),
     ).toThrow(RangeError);
@@ -256,7 +256,7 @@ describe('chatExportCommand (2.P)', () => {
       ...opened,
       store: {
         ...opened.store,
-        updateSession: () => {
+        markExported: () => {
           throw primary;
         },
       },

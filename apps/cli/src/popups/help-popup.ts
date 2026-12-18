@@ -83,6 +83,22 @@ export function helpLines(
     ...commandLines(surface, availability),
     '',
     'Elsewhere',
+    ...paragraph(
+      'In Resume use ' +
+        keyToken('Ctrl+X') +
+        ' for Actions or ' +
+        keyToken('Ctrl+R') +
+        ' to rename the selected chat.',
+    ),
+    ...(!home
+      ? paragraph(
+          'Use /rename or ' +
+            keyToken('Ctrl+X') +
+            ' then ' +
+            keyToken('r') +
+            ' to edit the chat name without sending a message.',
+        )
+      : []),
     ...(home
       ? [
           'Resume · Down crosses six-row pages. Up returns.',
@@ -96,6 +112,9 @@ export function helpLines(
             `Open /workflows on Home for ${keyToken('h')} Runs and history. Home also has /agents, /providers and /import.`,
           ),
           ...paragraph('This install and Maintenance are in Home Settings only.'),
+          ...paragraph(
+            'Manage Chat history in /settings maintenance on Home. Choose Resume on Home in this folder to return to a saved chat.',
+          ),
           ...(surface === 'standalone-chat'
             ? ['Start Relavium without arguments for Home.']
             : ['/exit goes back to Home.']),

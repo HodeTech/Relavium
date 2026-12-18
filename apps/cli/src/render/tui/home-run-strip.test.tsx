@@ -23,7 +23,7 @@ const running = (cancelling = false): RunHostSnapshot => ({
 
 const session = (n: number) => ({
   sessionId: `session-${String(n)}`,
-  title: `Conversation ${String(n)} ${'long title '.repeat(30)}`,
+  title: `Conversation ${String(n)} ${'会話'.repeat(30)}`,
   workingDir: `/workspace/${'long directory/'.repeat(30)}`,
   agentSlug: 'chat',
   modelId: 'model',

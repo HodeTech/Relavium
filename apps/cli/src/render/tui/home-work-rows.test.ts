@@ -132,9 +132,9 @@ describe('a session', () => {
     expect(sessionLabel(short, NOW, 30)).toBe('Conversation 1 · coder');
   }); // prettier-ignore
 
-  it('an untitled session is named by its agent, once', () => {
+  it('an untitled session shows its reference alongside the agent', () => {
     expect(sessionLabel(session({ title: undefined }), NOW, AT_80)).toBe(
-      'coder · 1h ago · Est. $0.1200',
+      'Untitled #5acf0241d02c · coder · 1h ago · Est. $0.1200',
     );
   });
 });

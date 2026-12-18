@@ -5,6 +5,7 @@
  * Every platform decides it the same way (the rule is the name, not the file system).
  */
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { seedProjectExport } from './export-fixture.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -82,7 +83,7 @@ describe('the preview skips a reserved device name as the write does', () => {
   it.each(['con', 'prn', 'aux', 'nul', 'com1', 'lpt9'])(
     'a session titled %s: the preview names %s-2, writes nothing, and the write goes to that very file',
     (name) => {
-      store.createSession(record('s1', name));
+      seedProjectExport(client, store, cwd, record('s1', name));
       store.appendMessage(message('s1', 0, 'user'));
       store.appendMessage(message('s1', 1, 'assistant'));
       const preview = prepareSessionExport(options('s1'));
@@ -99,7 +100,7 @@ describe('the preview skips a reserved device name as the write does', () => {
   );
 
   it('a name that only contains one is no device name', () => {
-    store.createSession(record('s2', 'console'));
+    seedProjectExport(client, store, cwd, record('s2', 'console'));
     store.appendMessage(message('s2', 0, 'user'));
     expect(prepareSessionExport(options('s2')).workflowId).toBe('console');
   });

@@ -71,6 +71,7 @@ export const ATTENTION_FAILED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export interface HomeSessionRow {
   readonly sessionId: string;
   readonly title: string | undefined;
+  readonly titleClipped?: true;
   readonly agentSlug: string;
   readonly modelId: string | undefined;
   readonly status: AgentSessionRecord['status'];
@@ -516,10 +517,13 @@ function toRunRow(run: RunRecord, workflowSlug: string | undefined): HomeRunRow 
   };
 }
 
-function toSessionRow(session: AgentSessionRecord): HomeSessionRow {
+function toSessionRow(
+  session: AgentSessionRecord & { readonly titleClipped?: true },
+): HomeSessionRow {
   return {
     sessionId: session.id,
     title: session.title,
+    ...(session.titleClipped ? { titleClipped: true } : {}),
     agentSlug: session.agentSlug,
     modelId: session.modelId,
     status: session.status,

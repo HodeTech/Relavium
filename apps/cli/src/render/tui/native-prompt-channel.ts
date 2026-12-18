@@ -1,4 +1,5 @@
 import type { Key } from 'ink';
+import { isBareEnter } from './chat-input.js';
 import { fieldFits } from './field-line.js';
 import { fieldEdit, insertField, maskedField } from './single-line-editor.js';
 import type { PopupOrigin } from '../../popups/frame-model.js';
@@ -239,6 +240,7 @@ export interface NativePromptSnapshot {
   readonly display: string;
   /** Index in display only, relative to the mask when private. */
   readonly fieldCursor?: number | undefined;
+  readonly chatNameField?: boolean;
   readonly error: string;
   /** What `Esc` does at the open prompt; `cancel` whenever none is open. */
   readonly escape: NativePromptEscape;
@@ -333,6 +335,8 @@ export interface NativePromptFlow {
     message: string;
     options: readonly NativePromptOption[];
     initialValue?: string;
+    /** Guard a full literal name review. Any attempted edit returns to the field. */
+    chatNameReview?: boolean;
     onBack?: (draft: OrdinaryDraft) => void;
     escape?: NativePromptEscape;
     /** Use this heading unless a fresh result is waiting to be shown on the next prompt. */
@@ -349,6 +353,8 @@ export interface NativePromptFlow {
   ) => Promise<boolean | symbol>;
   readonly text: (options: {
     message: string;
+    /** This field hands a validated name to a separate guarded review on Tab. */
+    chatNameField?: boolean;
     /** Ordinary form text only. A password always starts empty. */
     initialValue?: string | undefined;
     needsEdit?: boolean;
@@ -449,7 +455,8 @@ function withoutPopup(snapshot: NativePromptSnapshot): NativePromptSnapshot {
 
 /** The snapshot as the next prompt starts from it: every field but the last step's mark, which belongs to the select that set it. */
 function withoutFinal(snapshot: NativePromptSnapshot): NativePromptSnapshot {
-  const { final, ...rest } = snapshot;
+  const { final, chatNameField, ...rest } = snapshot;
+  void chatNameField;
   void final;
   return rest;
 }
@@ -728,6 +735,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       readonly escape?: NativePromptEscape;
       readonly onBack?: ((draft: OrdinaryDraft) => void) | undefined;
       readonly needsEdit?: boolean | undefined;
+      readonly chatNameField?: boolean | undefined;
       readonly details?: readonly string[];
       readonly fallbackNote?: string;
       readonly final?: NativeFinalTone;
@@ -776,8 +784,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         ...(option.guarded === true ? { guarded: true as const } : {}),
       })),
       selected,
-      display: kind === 'text' ? secret : '',
-      fieldCursor: cursor,
+      ...(extras?.chatNameField ? { chatNameField: true } : {}),
+      ...(kind === 'text' && extras?.chatNameField && secret.trim() && check?.(secret)
+        ? { display: '[Name hidden]', fieldCursor: 0 }
+        : { display: kind === 'text' ? secret : '', fieldCursor: cursor }),
       error: invalid
         ? 'Previous edit refused. Press ' + keyLabel(correctionKeys) + ' to edit.'
         : '',
@@ -791,9 +801,11 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
   };
   /** What a text or password prompt shows of what is typed: bullets (at most 32) for a secret, the sanitized text otherwise. */
   const shownField = () =>
-    snapshot.kind === 'password'
-      ? maskedField({ text: secret, cursor })
-      : { display: sanitizeInline(secret), fieldCursor: cursor };
+    snapshot.chatNameField && secret.trim() && validate?.(secret)
+      ? { display: '[Name hidden]', fieldCursor: 0 }
+      : snapshot.kind === 'password'
+        ? maskedField({ text: secret, cursor })
+        : { display: sanitizeInline(secret), fieldCursor: cursor };
   /**
    * The one character a held opener key typed before its second repeat showed it was held (`held-opener.ts`) taken back, when it is the whole of
    * an open text or masked field (a masked one then shows no bullet: its bullets are only what the person typed). A field with anything else in
@@ -828,6 +840,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       picker?.paste(text);
       return;
     }
+    if (snapshot.chatNameField && snapshot.kind === 'select') {
+      finish('edit');
+      return;
+    }
     if (snapshot.kind !== 'text' && snapshot.kind !== 'password') return;
     // Rejected bytes must not be silently omitted from a later submission.
     // Keep the rejection visible until the user explicitly edits or cancels.
@@ -837,7 +853,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       const { before, exit } = nativeLeave(snapshot.escape === 'back');
       return legend([{ text: reason }, { keys: correctionKeys, verb: 'edit' }, ...before], exit);
     };
-    if (secret.length + text.length > fieldLimit) {
+    if (secret.length + text.length > (snapshot.chatNameField ? 256 : fieldLimit)) {
       invalid = true;
       publish({ ...snapshot, error: refused('Input is too long') });
       return;
@@ -989,7 +1005,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     if (snapshot.kind === 'picker') {
       if (
         snapshot.picker?.purpose !== 'choose' &&
-        submitted &&
+        (submitted || (key.ctrl && /^[xr]$/iu.test(input))) &&
         ((boundary >= 0 && input !== '\r') || visibility?.(snapshot) !== true)
       )
         return;
@@ -997,8 +1013,35 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       picker?.input(boundary >= 0 ? '' : input, submitted ? { ...key, return: true } : key);
       // Only an edit or navigation the picker acted on ends the hold.
       if (!submitted && previous !== snapshot) resumeEnterUntil = Number.NEGATIVE_INFINITY;
-    } else if (snapshot.kind === 'select') routeSelect(key, submitted, stamp);
-    else routeEditor(input, key, submitted);
+    } else if (snapshot.kind === 'select') {
+      if (snapshot.chatNameField) {
+        if (submitted && !isBareEnter(input, key)) {
+          guarded.refuse(stamp);
+          return;
+        }
+        if (!submitted && !navigates(key) && (input || key.tab || key.delete || key.backspace)) {
+          finish('edit');
+          return;
+        }
+      }
+      routeSelect(key, submitted, stamp);
+    } else if (snapshot.chatNameField) {
+      if (
+        key.tab &&
+        !key.shift &&
+        !key.ctrl &&
+        !key.meta &&
+        !key.super &&
+        !key.hyper &&
+        !submitted &&
+        (!input || input === '\t') &&
+        key.eventType !== 'repeat' &&
+        key.eventType !== 'release' &&
+        visibility?.(snapshot) === true
+      )
+        submitEditor();
+      else if (!submitted && !key.tab) routeEditor(input, key, false);
+    } else routeEditor(input, key, submitted);
   };
   /**
    * Whether a key on the open prompt is typing as the guards count it. Every key is, as it always was, but on a select that carries a guarded
@@ -1156,6 +1199,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     },
     resized: () => {
       skipShownAt = Number.POSITIVE_INFINITY;
+      if (snapshot.chatNameField && snapshot.kind === 'select' && settle) {
+        finish('edit');
+        return;
+      }
       if (snapshot.kind !== 'password' || settle === undefined) return;
       if (secret.length === 0 && !invalid) return;
       secret = '';
@@ -1285,6 +1332,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     select: (options) =>
       prompt('select', options.message, options.options, options.initialValue, undefined, {
         onBack: options.onBack,
+        chatNameField: options.chatNameReview,
         escape: options.escape ?? 'cancel',
         ...(options.details === undefined ? {} : { details: options.details }),
         ...(options.fallbackNote === undefined ? {} : { fallbackNote: options.fallbackNote }),
@@ -1307,6 +1355,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     text: (options) =>
       prompt('text', options.message, [], options.initialValue, options.validate, {
         onBack: options.onBack,
+        chatNameField: options.chatNameField,
         needsEdit: options.needsEdit,
         escape: options.escape ?? 'cancel',
       }),

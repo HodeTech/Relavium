@@ -283,6 +283,7 @@ function ChatRegion(
   }
   const {
     state,
+    chatTitle,
     queue,
     resultChips,
     queueControls,
@@ -327,6 +328,7 @@ function ChatRegion(
       {...(boundedRows === undefined ? {} : { height: boundedRows, overflowY: 'hidden' })}
     >
       <ChatView
+        chatTitle={chatTitle}
         hidden={!props.inspectionOverlay && review !== undefined && review.screen !== 'card'}
         toolDisplays={toolDisplays}
         markdown={markdown}

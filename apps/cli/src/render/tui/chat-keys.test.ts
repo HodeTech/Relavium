@@ -1185,6 +1185,38 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       m.unmount();
     }
   },
+  rename: async (host) => {
+    for (const waiting of [true, false]) {
+      const { m } = await mount(host, { ...ALT, size: { cols: 80, rows: 24 } });
+      try {
+        const launch = vi.fn();
+        m.store.bindRenameChat(launch);
+        if (waiting) {
+          queueDraft(m.store, 'still waiting', [], true);
+          m.store.updateQueue(pauseQueue);
+        }
+        const previous = m.store.getSnapshot().queue;
+        m.key('review 仕様');
+        m.key('\x1b[D');
+        await m.settle();
+        pressAll(m, 'rename', 0);
+        await vi.waitFor(() => expect(m.text()).toContain('[r] Rename chat'));
+        pressAll(m, 'rename', 1);
+        await m.settle();
+        expect(launch).toHaveBeenCalledExactlyOnceWith('/rename');
+        await m.settle();
+        m.key('A');
+        await vi.waitFor(() => expect(m.text()).toContain('review 仕A様'));
+        m.key('\x18r');
+        await m.settle();
+        expect(launch).toHaveBeenCalledTimes(2);
+        expect(m.store.getSnapshot().queue).toBe(previous);
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    }
+  },
   queueManage: async (host) => {
     const { m, onAbort } = await mount(host, { ...ALT, size: { cols: 80, rows: 24 } });
     try {
@@ -1575,6 +1607,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
         'queue a plain draft during work. When idle, send the draft, run the command, or send waiting messages together from an empty prompt',
       ],
       ['queueRecall', '↑', 'from an empty draft, take the last queued message back to edit it'],
+      ['rename', 'Ctrl+X then r', 'rename this chat while idle and keep your draft'],
       [
         'queueManage',
         'Ctrl+X then q',

@@ -134,6 +134,8 @@ if (typeof queued === 'string') throw new Error(queued);
 
 const CHAT_CASES: readonly ChatCase[] = [
   { state: 'idle, empty draft' },
+  { state: 'idle rename shortcut', queueControls: 'prefix' },
+  { state: 'idle rename or queue shortcut', queueControls: 'prefix', queue: queued },
   { state: 'draft with selected report', reports: true, text: 'Compare' },
   { state: 'idle, a draft', text: 'hello' },
   { state: 'idle, armed', armed: true },
@@ -234,7 +236,9 @@ function streamOf(characters: number): MarkdownStream {
 const chatView = (item: ChatCase, color: boolean) => {
   const head = item.queue?.items[0];
   const store =
-    head === undefined ? undefined : createChatStore(color, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    head === undefined && item.queueControls === undefined
+      ? undefined
+      : createChatStore(color, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
   return (
     <ChatView
       state={{ ...base(), ...item.patch }}
@@ -260,9 +264,11 @@ const chatView = (item: ChatCase, color: boolean) => {
       }
       queueStore={store}
       queueControls={
-        head === undefined || item.queueControls === undefined
-          ? undefined
-          : { kind: item.queueControls, head }
+        item.queueControls === 'prefix' && !item.running
+          ? { kind: 'prefix', head, rename: true }
+          : head === undefined || item.queueControls === undefined
+            ? undefined
+            : { kind: item.queueControls, head }
       }
       mode="ask"
       reasoningVisible={item.reasoningVisible === true}

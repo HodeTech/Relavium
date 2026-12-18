@@ -22,23 +22,25 @@ const session = (title: string | undefined, agentSlug = 'chatter'): HomeSessionR
   totalCostMicrocents: 0,
 });
 
-describe('a session is known by its title, else by its agent', () => {
+describe('a session is known by its title or a reference and agent', () => {
   it('a title of one character is the row’s name, and the agent follows it', () => {
     expect(sessionLabel(session('x'), NOW, 80)).toMatch(/^x · chatter/u);
   });
 
-  it('no title and a title of blanks: the agent is the name, and it is named once', () => {
-    expect(sessionLabel(session(undefined), NOW, 80)).toMatch(/^chatter · /u);
-    expect(sessionLabel(session('   '), NOW, 80)).toMatch(/^chatter · /u);
+  it('empty names get a stable reference and name the agent once', () => {
+    expect(sessionLabel(session(undefined), NOW, 80)).toMatch(
+      /^Untitled #[a-f0-9]{12} · chatter · /u,
+    );
+    expect(sessionLabel(session('   '), NOW, 80)).toMatch(/^Untitled #[a-f0-9]{12} · chatter · /u);
     expect(sessionLabel(session(undefined), NOW, 80).split('chatter')).toHaveLength(2);
   });
 
-  it('the built-in chat agent is not named beside a title, and is the name of an untitled session', () => {
+  it('the built-in chat agent is not named beside a title, and accompanies the reference of an untitled session', () => {
     const titled = sessionLabel(session('Fix the login bug', DEFAULT_CHAT_AGENT_ID), NOW, 80);
     expect(titled).toMatch(/^Fix the login bug · 1h ago · /u);
     expect(titled).not.toContain(DEFAULT_CHAT_AGENT_ID);
     expect(sessionLabel(session(undefined, DEFAULT_CHAT_AGENT_ID), NOW, 80)).toMatch(
-      new RegExp(`^${DEFAULT_CHAT_AGENT_ID} · `, 'u'),
+      new RegExp(`^Untitled #[a-f0-9]{12} · ${DEFAULT_CHAT_AGENT_ID} · `, 'u'),
     );
   });
 });

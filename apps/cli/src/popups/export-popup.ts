@@ -69,11 +69,14 @@ export const EXPORT_DONE = 'Exported this chat as a workflow';
 
 /** The confirmation's lines: its question, the file, whether it is new, then the review notice's sentence, each wrapped to the popup's width. */
 export function exportReviewContent(view: SessionExportView, review: string): PopupContent {
+  // Confirm the actual path only. A masked or transformed spelling cannot authorize a write.
+  if (!view.target || scrubPopupText(view.target) !== view.target)
+    return exportPrepareFailedContent('The workflow destination cannot be shown safely.');
   return {
     kind: 'report',
     lines: [
       ...wrapPopupText(EXPORT_QUESTION),
-      ...wrapPopupText(scrubPopupText(view.target)),
+      ...wrapPopupText(view.target),
       ...wrapPopupText(view.overwrites ? EXPORT_OVERWRITES : EXPORT_NEW_FILE),
       '',
       ...wrapPopupText(review),

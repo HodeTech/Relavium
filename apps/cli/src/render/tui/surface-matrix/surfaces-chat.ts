@@ -1,3 +1,4 @@
+import { requestChatName } from '../../../chat/rename.js';
 import type { AskUserRequest, ToolApprovalRequest, ToolPreview } from '@relavium/core';
 
 import type { CommandCardFacts } from '../../../chat/command-facts.js';
@@ -809,6 +810,24 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     'Startup default: plan',
     'done',
   ),
+  {
+    name: 'rename',
+    title: 'The local chat name editor',
+    exitKey: 'Esc',
+    landmark: 'Rename chat',
+    setup: { nativePrompt: true },
+    open: async (m) => {
+      const flow = m.channel?.flow;
+      if (!flow) throw new Error('Expected native prompt channel');
+      m.store.bindRenameChat(() => {
+        flow.begin();
+        void requestChatName(flow, 'matrix-session', 'Review the home page').finally(flow.end);
+      });
+      m.key('\x18');
+      m.key('r');
+      await m.until(() => m.text().includes('Rename chat'));
+    },
+  },
   {
     name: 'mode-prompt',
     title: 'The /mode flow’s native card (the startup default)',

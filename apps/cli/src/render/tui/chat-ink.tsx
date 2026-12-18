@@ -1,6 +1,7 @@
 import { launchText } from './launch-summary.js';
 import { ROLE_COLOUR } from './display-colours.js';
-import { sanitizeInline } from '../sanitize.js';
+import { sanitizeInline, sanitizeUntrustedInline } from '../sanitize.js';
+import { looksLikeProviderKey } from '../provider-key-shape.js';
 import { wrappedRowCount } from './prompt-window.js';
 import { toolOutcome } from './tool-fold.js';
 import { paintRoot } from './text.js';
@@ -61,7 +62,7 @@ import {
 } from './transcript-acknowledgement.js';
 import type { ChatDriveContext, ChatDriveOutcome, ReseatTarget } from '../../commands/chat.js';
 import { unavailableNotice } from '../../commands/repl-commands.js';
-import { isSlashCommandLine } from '../../commands/slash-line.js';
+import { isSlashCommandLine, renameArgument } from '../../commands/slash-line.js';
 import { EXIT_CODES } from '../../process/exit-codes.js';
 import { detectOutputMode, isCiEnv } from '../../process/output-mode.js';
 import { resolveRenderMode } from '../render-mode.js';
@@ -513,6 +514,7 @@ interface ChatAppProps {
 }
 
 interface ChatViewProps {
+  readonly chatTitle?: string | undefined;
   readonly toolDisplays?: ReadonlyMap<string, ToolDisplay> | undefined;
   readonly hidden?: boolean;
   readonly markdown?:
@@ -1118,7 +1120,8 @@ function hintFor(
   plain: boolean,
 ): LegendRender & { readonly lead?: string } {
   const exitRow = inProfile(plain);
-  if (props.queueControls?.kind === 'prefix') return queuePrefixHint(plain);
+  if (props.queueControls?.kind === 'prefix')
+    return queuePrefixHint(plain, !!props.queueControls.head, props.queueControls.rename);
   if (props.queueControls?.kind === 'remove')
     return props.queueRemovalVisible ? queueRemoveHint(plain) : queueBackHint(plain);
   const hasQueue = props.queueCount > 0;
@@ -1403,7 +1406,6 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     state,
     tick,
     color,
-    editor,
     running: workRunning,
     mode,
     reasoningEffort,
@@ -1411,6 +1413,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     reasoningVisible,
     paletteOpen,
   } = props;
+  const editor = useMemo(() => nameDraftDisplay(props.editor), [props.editor]);
   const attachments = props.attachments ?? [];
   const workers = props.workers ?? [];
   const agentsPanel = props.agentsPanel ?? { open: false, selected: 0 };
@@ -1484,9 +1487,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     (props.terminalRows ?? 24) >= 24;
   const queueHead = queueActions ? queue.items[0] : undefined;
   const queueControls =
-    queueHead !== undefined && props.queueControls?.head === queueHead
-      ? props.queueControls
-      : undefined;
+    queueActions && props.queueControls?.head === queueHead ? props.queueControls : undefined;
 
   const queueRemovalVisible =
     queueControls?.kind === 'remove' &&
@@ -1780,9 +1781,13 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     // `grid` is rebuilt every render; its content width is what the rows depend on.
     [fullScreen, grid.content, presentedTranscript, color, props.toolDisplays, plain],
   );
-  // The header's title: the first user line, derived again only when that line changes (a pasted log dump is not scanned on every frame).
-  const firstLine = firstUserLine(state.transcript);
-  const title = useMemo(() => chatSessionTitle(firstLine), [firstLine]);
+  // A durable host always supplies its own verified label. A transcript
+  // preview without a host has no editable or persisted name.
+  const firstLine = props.chatTitle === undefined ? firstUserLine(state.transcript) : undefined;
+  const title = useMemo(
+    () => props.chatTitle ?? chatSessionTitle(firstLine),
+    [firstLine, props.chatTitle],
+  );
   // The in-flight turn: tool annotations + the streaming assistant text + a spinner. A `!`-shell command in
   // flight (busyCommand set) emits no session tokens, so it shows a distinct LABELED line — what is running +
   // the honest Esc-to-cancel affordance (Esc or the first Ctrl+C aborts the command, keeping the session; a second Ctrl+C
@@ -2304,7 +2309,24 @@ const noNotificationSnapshot = (): NotificationSnapshot => NO_NOTIFICATION;
  * before the text places it on none. The Home's body takes its composer this way; the chat says the same thing with `ChatView`'s `composerCursor`.
  */
 export function composerEditor(editor: EditorState, drawing: SlotDrawing | undefined): EditorState {
-  return drawing === undefined ? editor : { text: editor.text, cursor: -1 };
+  const display = nameDraftDisplay(editor);
+  return drawing === undefined ? display : { text: display.text, cursor: -1 };
+}
+
+// The live input may include a pasted credential. Project the whole
+// bounded suffix before wrapping, clipping or splitting at the cursor.
+function nameDraftDisplay(editor: EditorState): EditorState {
+  const name = renameArgument(editor.text);
+  if (
+    name === undefined ||
+    (name.length <= 256 &&
+      !looksLikeProviderKey(name) &&
+      sanitizeUntrustedInline(name) === name &&
+      sanitizeUntrustedInline(name.normalize('NFKC')) === name.normalize('NFKC'))
+  )
+    return editor;
+  const text = '/rename [name hidden]';
+  return { text, cursor: editor.cursor < 0 ? -1 : text.length };
 }
 
 /**
@@ -2461,6 +2483,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const [acknowledgement] = useState(() => createTranscriptAcknowledgement(() => storeRef.current));
   const {
     state,
+    chatTitle,
     queue,
     resultChips,
     queueControls,
@@ -3094,6 +3117,21 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       applyAttachments([]);
       props.store.note('Draft discarded.');
     });
+  };
+  // A local editor owns the command. Normal submission starts queue
+  // work, can expand a draft and admits a line to history.
+  const rename = (line: string, consumeDraft = false): void => {
+    const changed = consumeDraft && literalEvidenceIneligible.current;
+    if (changed) props.store.note('The draft changed during input. Type /rename again.');
+    else if (!activationReady.current || !props.store.renameChat(line)) {
+      props.store.note('Wait for this chat to be idle, then try /rename.');
+      return;
+    }
+    if (consumeDraft && !attachmentsRef.current.some((item) => item.kind === 'file')) {
+      submitGenRef.current += 1;
+      historyRef.current = resetHistoryNav(historyRef.current);
+      applyEditor(() => emptyEditor());
+    }
   };
   const submit = (
     message: string,
@@ -3968,6 +4006,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       }
       if (step.kind === 'run') {
         applyPalette(undefined);
+        if (
+          step.command?.name === 'rename' ||
+          (step.command === undefined && renameArgument('/' + paletteNow.state.query) !== undefined)
+        ) {
+          pickEnter.chosen(performance.now());
+          rename('/rename');
+          return;
+        }
         if (step.command !== undefined) {
           void submit(`/${step.command.name}`); // reuse the S3a slash dispatch
         } else {
@@ -4066,6 +4112,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       key.ctrl !== true &&
       key.meta !== true &&
       props.mentionReader !== undefined &&
+      renameArgument(editorRef.current.text) === undefined &&
       mentionOpensAt(editorRef.current.text, editorRef.current.cursor)
     ) {
       openMention();
@@ -4197,6 +4244,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         // before its first repeat, leaving a paused group on an empty prompt.
         if (pickEnter.holds(performance.now())) return;
         pickEnter.chosen(performance.now());
+        if (renameArgument(action.line) !== undefined) {
+          rename(action.line, true);
+          return;
+        }
         if (action.line === '' && attachmentsRef.current.length === 0 && pumpQueue(true)) return;
         // A leading `!` (with a runner wired + a non-empty command) runs the shell escape instead of sending a
         // message; a bare `!` or an absent runner falls through to a normal message send.
@@ -4525,6 +4576,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           {...(viewport === undefined ? {} : { height: viewport.rows })}
         >
           <ChatView
+            chatTitle={chatTitle}
             hidden={!inspectionOverlay && review !== undefined && review.screen !== 'card'}
             toolDisplays={toolDisplays}
             markdown={markdown}

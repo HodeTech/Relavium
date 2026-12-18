@@ -165,7 +165,10 @@ describe('the confirmation says where the scaffold goes before anything is writt
 
   it('every untrusted fragment of the target and of a fault passes the full scrub (the fault of the look and of the write: MU-1 R2-27, R2-28)', async () => {
     const hostile = `.relavium/workflows/\u001b]52;c;cGF5bG9hZA==\u0007x\u202e[Ctrl+Y]\u200by${'z'.repeat(200)} · Esc close.relavium.yaml`;
-    const { r } = await opened(fakeExport({ target: hostile, overwrites: false }));
+    const { r, fake } = await opened(fakeExport({ target: hostile, overwrites: false }));
+    expect(r.content().kind).toBe('error');
+    ctrlY(r);
+    expect(fake.commit).not.toHaveBeenCalled();
     const words = r.words();
     for (const bad of ['\u001b', '\u0007', '\u202e', '\u200b', '[Ctrl+Y]', ' · Esc close'])
       expect(words, JSON.stringify(bad)).not.toContain(bad);
@@ -287,7 +290,7 @@ describe('the result says it in the Defined export’s words, with the file on a
 
   it('the file of a write that was made is its own row, through the full scrub (the Done step draws no hostile text)', async () => {
     const hostile = `.relavium/workflows/\u001b]52;c;cGF5bG9hZA==\u0007x\u202e[Ctrl+Y]\u200by ${'z'.repeat(150)}.relavium.yaml`;
-    const { r } = await opened(fakeExport({ target: hostile, overwrites: false }));
+    const { r } = await opened(fakeExport(undefined, { commit: () => ({ target: hostile }) }));
     ctrlY(r);
     expect(r.step()).toBe(EXPORT_STEP.done);
     const rows = r.words().split('\n');

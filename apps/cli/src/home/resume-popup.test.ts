@@ -5,6 +5,10 @@
  * the controller's side: the whole resume inside the host's frame, and everything it has to say on the Home's notification channel, never in
  * the Home's notice or the conversation. The restore itself (`resumeChat`) is `drive-home.test.ts`'s and `home-resume-cancellation.test.ts`'s.
  */
+import { editChatName } from '../chat/rename.js';
+import { createChatNameStore } from '@relavium/db';
+import { savedChatActions } from './saved-chat-actions.js';
+import { nameFixture } from '../chat/name-test-support.js';
 import {
   createClient,
   createSessionStore,
@@ -565,13 +569,14 @@ describe('bounded resume navigation and stale selection', () => {
     r.channel.ui.dispose();
   });
   function seedRows(
+    db: import('@relavium/db').Db,
     store: ReturnType<typeof createSessionStore>,
     cwd: string,
     id: (n: number) => string,
     count: number,
   ) {
     const iso = new Date(NOW - 1000).toISOString();
-    for (let n = 1; n <= count; n++)
+    for (let n = 1; n <= count; n++) {
       store.createSession({
         id: id(n),
         agentSlug: 'reviewer',
@@ -585,8 +590,186 @@ describe('bounded resume navigation and stale selection', () => {
         createdAt: iso,
         updatedAt: iso,
       });
+      nameFixture(db, id(n), cwd, 'x%_ review');
+    }
   }
 
+  it.each(['resize', 'paste', 'edit', 'stale', 'busy', 'keep'] as const)(
+    'reviews a visible name and rechecks ownership on %s',
+    async (mode) => {
+      const client = createClient(':memory:');
+      const r = rig();
+      const { flow, ui } = r.channel;
+      try {
+        runMigrations(client.db);
+        const store = createSessionStore(client.db);
+        const id = 'item-1';
+        const cwd = r.picker.cwd;
+        seedRows(client.db, store, cwd, () => id, 1);
+        if (mode === 'keep')
+          client.sqlite
+            .prepare("UPDATE session_names SET source='local' WHERE session_id=?")
+            .run(id);
+        const names = createChatNameStore(client.db);
+        const close = vi.fn();
+        const claim = vi.fn(() => {
+          if (mode === 'busy') throw new Error('fixture path');
+          return close;
+        });
+        const show = () => {
+          r.show();
+          r.advance(3000);
+        };
+        const signal = flow.begin();
+        const edit = editChatName({
+          flow,
+          db: client.db,
+          id,
+          cwd,
+          signal,
+          claim,
+          current: () => true,
+          ...(mode === 'keep' ? {} : { initial: 'Changed   name' }),
+        });
+        show();
+        r.key(ENTER);
+        r.key(ENTER);
+        expect(r.snapshot().kind).toBe('text');
+        r.key({ ...none, tab: true });
+        await until(r, (s) => s.kind === 'select');
+        expect(r.snapshot().options[0]?.label).toBe(
+          mode === 'keep' ? 'Keep this name' : 'Save name',
+        );
+        expect(claim).not.toHaveBeenCalled();
+        show();
+        if (mode === 'resize') ui.resized();
+        else if (mode === 'paste') ui.paste('save\r');
+        else if (mode === 'edit') ui.input('p', none);
+        else {
+          if (mode === 'stale') nameFixture(client.db, id, cwd, 'Other', 1);
+          r.key(ENTER);
+        }
+        if (mode === 'keep') {
+          expect((await edit).notice).toBe('Name kept');
+          expect(names.read(id, cwd)).toMatchObject({
+            revision: 2,
+            source: 'user',
+            title: 'x%_ review',
+          });
+          expect(close).toHaveBeenCalledTimes(1);
+        } else {
+          if (mode === 'stale' || mode === 'busy') {
+            await until(
+              r,
+              (s) =>
+                s.kind === 'select' &&
+                s.message.startsWith(mode === 'busy' ? 'Name not saved' : 'Name changed elsewhere'),
+            );
+            expect(claim).toHaveBeenCalledTimes(1);
+            expect(JSON.stringify(r.published)).not.toContain('fixture path');
+            show();
+            r.key(DOWN);
+            show();
+            r.key(ENTER);
+            if (mode === 'stale') {
+              await until(r, (s) => s.message === 'Current name');
+              show();
+              r.key(ENTER);
+            }
+          } else expect(claim).not.toHaveBeenCalled();
+          await until(r, (s) => s.kind === 'text');
+          expect(r.snapshot().display).toBe('Changed   name');
+          show();
+          r.key(ESC);
+          expect(await edit).toEqual({});
+          expect(names.read(id, cwd)?.title).toBe(mode === 'stale' ? 'Other' : 'x%_ review');
+        }
+        await flow.end();
+      } finally {
+        ui.dispose();
+        client.sqlite.close();
+      }
+    },
+  );
+
+  describe.each(['standalone', 'home', 'chat'] as const)('%s saved chat controls', (origin) => {
+    it.each(['x', 'r'])(
+      'renames from Ctrl+%s without resuming, preserves the query and disarms the next row',
+      async (shortcut) => {
+        const client = createClient(':memory:');
+        const r = rig();
+        const { ui } = r.channel;
+        try {
+          runMigrations(client.db);
+          const store = createSessionStore(client.db);
+          seedRows(client.db, store, r.picker.cwd, (n) => 'item-' + String(n), 2);
+          const flow =
+            origin === 'standalone' ? r.channel.flow : resumePopup(r.channel.flow, origin);
+          const memory: SessionPickerMemory = {};
+          const opened = { db: client.db, store, close: () => {} };
+          const read = vi.spyOn(store, 'loadFull');
+          const actions = savedChatActions({
+            ...r.picker,
+            flow: { ...flow, chord: r.channel.flow.chord },
+            opened,
+            homeDir: '/home/test',
+          });
+          const result = runSessionPicker({ ...r.picker, store, flow, memory, actions });
+          const show = () => {
+            r.show();
+            r.advance(2000);
+          };
+          await until(r, loaded);
+          show();
+          ui.paste('review');
+          await until(r, (s) => loaded(s) && s.display === 'review');
+          show();
+          ui.input(shortcut, { ...none, ctrl: true, eventType: 'repeat' });
+          expect(r.snapshot().kind).toBe('picker');
+          ui.input(shortcut, { ...none, ctrl: true });
+          if (shortcut === 'x') {
+            await until(r, (s) => s.kind === 'select');
+            show();
+            r.key(DOWN);
+            show();
+            r.key(ENTER);
+          }
+          await until(r, (s) => s.kind === 'text');
+          expect(r.snapshot().display).toBe('x%_ review');
+          show();
+          for (let i = 0; i < 10; i++) r.key({ ...none, backspace: true });
+          ui.paste('Cafe\u0301  👩‍💻');
+          r.key(ENTER);
+          expect(r.snapshot().kind).toBe('text');
+          show();
+          r.key({ ...none, tab: true });
+          await until(r, (s) => s.kind === 'select');
+          expect(r.snapshot().details).toContain('Name  Café  👩‍💻');
+          r.key(ENTER);
+          expect(r.snapshot().kind).toBe('select');
+          show();
+          r.key(ENTER);
+          await until(r, loaded);
+          expect(r.snapshot().display).toBe('review');
+          expect(r.snapshot().note).toContain('Chat renamed');
+          expect(r.snapshot().options).toHaveLength(1);
+          expect(createChatNameStore(client.db).read('item-2', r.picker.cwd)?.title).toBe(
+            'Café  👩‍💻',
+          );
+          show();
+          r.key(ENTER);
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect(r.snapshot().kind).toBe('picker');
+          r.key(ESC);
+          expect(await result).toBeUndefined();
+          expect(read).not.toHaveBeenCalled();
+        } finally {
+          ui.dispose();
+          client.sqlite.close();
+        }
+      },
+    );
+  });
   describe.each(['standalone', 'home', 'chat'] as const)('%s page boundaries', (origin) => {
     it.each([0, 1, 6, 7, 12, 13, 1_001])(
       'uses one bounded page read per six rows to the last of %i and back',
@@ -597,7 +780,7 @@ describe('bounded resume navigation and stale selection', () => {
           runMigrations(client.db);
           const store = createSessionStore(client.db);
           const id = (n: number) => 'equal-' + String(count + 1 - n).padStart(4, '0');
-          seedRows(store, r.picker.cwd, id, count);
+          seedRows(client.db, store, r.picker.cwd, id, count);
           const statements = vi.spyOn(client.sqlite, 'prepare');
           const read = vi.spyOn(store, 'listSessionPage');
           const load = vi.spyOn(store, 'loadSession');
@@ -660,7 +843,7 @@ describe('bounded resume navigation and stale selection', () => {
         const store = createSessionStore(client.db);
         const flow = origin === 'standalone' ? r.channel.flow : resumePopup(r.channel.flow, origin);
         const id = (n: number) => 'saved-' + String(14 - n).padStart(2, '0');
-        seedRows(store, r.picker.cwd, id, 13);
+        seedRows(client.db, store, r.picker.cwd, id, 13);
         const load = vi.spyOn(store, 'loadSession');
         const read = vi.spyOn(store, 'listSessionPage');
         const open = () => runSessionPicker({ ...r.picker, store, flow, memory });
@@ -710,7 +893,7 @@ describe('bounded resume navigation and stale selection', () => {
         expect(load).not.toHaveBeenCalled();
         const target = store.loadSession(id(8));
         if (!target) throw new Error('missing saved chat');
-        store.updateSession({ ...target, title: 'x%_ revised' });
+        nameFixture(client.db, target.id, target.context.workingDir, 'x%_ revised', 1);
         r.advance(APPROVAL_LOCKOUT_MS);
         r.key(ENTER);
         await ready(8);

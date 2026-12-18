@@ -36,20 +36,44 @@ export function retainSessionWriter(acquire: () => () => void): () => () => void
 
 /** SQLite holds the operator's per-session writer lock until close or process exit. */
 export function claimSessionWriter(root: string, sessionId: string): () => void {
+  const release = takeWriter(root, sessionId, true);
+  if (!release) throw heldSession();
+  return release;
+}
+
+/** Maintenance already owns admission to the history DB at publication.
+ * Probe existing claims only. Missing claims must not create lock files
+ * for every historical session during a read-only preview. Fail closed. */
+export function sessionWriterHeld(root: string, sessionId: string): boolean {
+  try {
+    takeWriter(root, sessionId, false)?.();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function takeWriter(root: string, sessionId: string, create: boolean) {
   const directory = join(root, 'session-writers');
   const name = createHash('sha256').update(sessionId, 'utf8').digest('hex');
   const path = join(directory, name + '.db');
   let close: (() => void) | undefined;
   try {
-    mkdirSync(directory, { mode: 0o700, recursive: true });
-    const parent = lstatSync(directory, { bigint: true });
+    if (create) mkdirSync(directory, { mode: 0o700, recursive: true });
+    const parent = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
+    if (parent === undefined) return undefined;
     const uid = process.getuid?.();
     if (
       !parent.isDirectory() ||
       (uid !== undefined && (parent.uid !== BigInt(uid) || (parent.mode & 0o077n) !== 0n))
     )
       throw new Error('Private session writer directory is unavailable.');
-    const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+    if (!create && !lstatSync(path, { throwIfNoEntry: false })) return undefined;
+    const fd = openSync(
+      path,
+      constants.O_RDWR | (create ? constants.O_CREAT : 0) | constants.O_NOFOLLOW,
+      0o600,
+    );
     const file = (() => {
       try {
         return fstatSync(fd, { bigint: true });

@@ -1,3 +1,4 @@
+import { nameFixture } from '../chat/name-test-support.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -363,6 +364,7 @@ describe('buildHomeSnapshot (2.5.B Home aggregation; MVP-11 unit 7: this directo
     createSessionStore(client.db).createSession(
       session({ id: 's1', title: 'Plan the launch', agentSlug: 'planner' }),
     );
+    nameFixture(client.db, 's1', HERE, 'Plan the launch');
     const [row] = buildHomeSnapshot(deps).recentSessions;
     // No directory: every session listed is this directory's, and a session row draws none.
     expect(row).toEqual({
@@ -379,6 +381,19 @@ describe('buildHomeSnapshot (2.5.B Home aggregation; MVP-11 unit 7: this directo
     });
   });
 
+  it('carries the host clipping flag separately from a local label', () => {
+    createSessionStore(client.db).createSession(session({ id: 'clip' }));
+    nameFixture(client.db, 'clip', HERE, 'Retry…');
+    client.sqlite
+      .prepare(
+        "UPDATE session_names SET seed='fixed',source='local',clipped=1 WHERE session_id='clip'",
+      )
+      .run();
+    expect(buildHomeSnapshot(deps).recentSessions[0]).toMatchObject({
+      title: 'Retry…',
+      titleClipped: true,
+    });
+  });
   it('carries the session cost on the row (parity with run rows — the agent-first primary glances with cost)', () => {
     createSessionStore(client.db).createSession(session({ id: 's1', totalCostMicrocents: 4_200 }));
     expect(buildHomeSnapshot(deps).recentSessions[0]?.totalCostMicrocents).toBe(4_200);

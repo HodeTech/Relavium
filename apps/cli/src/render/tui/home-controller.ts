@@ -33,7 +33,7 @@ import {
   type ReplCommandContext,
 } from '../../commands/repl-commands.js';
 import type { ResultChips } from '../../delegation/report-selection.js';
-import { isSlashCommandLine } from '../../commands/slash-line.js';
+import { isSlashCommandLine, renameArgument } from '../../commands/slash-line.js';
 import { directAuthoringRequest } from '../../authoring/direct-request.js';
 import type { ModelCatalogPort } from '../../engine/model-catalog-port.js';
 import { providerDisplayName } from '../../engine/providers.js';
@@ -1107,6 +1107,9 @@ type QueuedInput =
   | { readonly kind: 'paste'; readonly text: string };
 
 export interface HomeController {
+  readonly refreshChatHistory?: () => void;
+  /** Includes work that is no longer visible but still belongs to this host. */
+  readonly heldChatIds?: () => readonly string[];
   readonly afterAuthoredLaunch: (before: RunHostSnapshot | undefined) => void;
   // Declared as function PROPERTIES (not methods) so a `useSyncExternalStore(c.subscribe, c.getSnapshot)`
   // unbound reference is sound (no `this`) — matching the chat store's read surface.
@@ -4443,8 +4446,35 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ notice: 'No chat model is ready. Open /models to review availability.' });
   };
 
+  // Keep this route outside sendChatLine. Changing a name must leave
+  // queued work and chips with the composer that owns them.
+  const rename = (
+    active: HomeChatSession | undefined,
+    line: string,
+    consumeDraft = false,
+  ): void => {
+    if (active && consumeDraft && literalEvidenceIneligible)
+      active.store.note('The draft changed during input. Type /rename again.');
+    else if (active && !active.store.renameChat(line)) {
+      active.store.note('Wait for this chat to be idle, then try /rename.');
+      return;
+    }
+    if (consumeDraft && !state.attachments.some((item) => item.kind === 'file')) {
+      submitEpoch += 1;
+      history = resetHistoryNav(history);
+      set({ input: emptyEditor() });
+    }
+    if (!active)
+      set({
+        notice: 'Open /resume, choose a chat and press ' + keyToken('Ctrl+R') + ' to rename it.',
+      });
+  };
   const submit = (): void => {
     if (exiting) return;
+    if (renameArgument(state.input.text) !== undefined) {
+      rename(undefined, state.input.text, true);
+      return;
+    }
     if (state.input.text.trim() === '/exit' && discard.open('exit', readUnsent, requestExit))
       return;
     const trimmed = state.input.text.trim();
@@ -5202,6 +5232,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // the bare Home (no session ⇒ run the command over the Home's own context). The rows are the surface's, built when the palette opened.
     const active = state.session;
     const step = foldPresentedPaletteKey(input, key, open);
+    if (
+      step.kind === 'run' &&
+      (step.command?.name === 'rename' ||
+        (step.command === undefined && renameArgument('/' + open.state.query) !== undefined))
+    ) {
+      set({ palette: undefined });
+      pickEnter.chosen(interruptNow());
+      rename(active, '/rename');
+      return;
+    }
     // A selected Exit or Resume already reviews or keeps the draft. A
     // free-form line can also be answered locally in a hosted chat.
     if (
@@ -5551,6 +5591,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     input === '@' &&
     key.ctrl !== true &&
     key.meta !== true &&
+    renameArgument(state.input.text) === undefined &&
     mentionOpensAt(state.input.text, state.input.cursor);
 
   // A vertical Up/Down move within a multi-line buffer; at the top/bottom edge (a no-op) recall history.
@@ -5675,6 +5716,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // One Enter owns one submission. Even a plain message may settle
     // before its first repeat, leaving a paused group on an empty prompt.
     pickEnter.chosen(interruptNow());
+    if (renameArgument(line) !== undefined) {
+      rename(active, line, true);
+      return;
+    }
     if (line === '' && state.attachments.length === 0 && pumpQueue(active, true)) return;
     const source = notesSource(line);
     const reports = active.store.getSnapshot().resultChips;
@@ -6726,6 +6771,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   syncWordsTick();
 
   return {
+    refreshChatHistory: () => {
+      if (exiting || state.mode !== 'home') return;
+      applyStripRead({ snapshot: deps.homeStore.read(), parked: state.parkedRuns });
+    },
+    heldChatIds: () => [...recovered.keys(), ...(state.session ? [state.session.sessionId] : [])],
     afterAuthoredLaunch: (before) => {
       if (exiting) return;
       set({ ...parkedPatch() });

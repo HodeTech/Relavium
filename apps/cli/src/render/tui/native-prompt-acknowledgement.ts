@@ -35,6 +35,7 @@ export function sameNativePromptFrame(a: NativePromptSnapshot, b: NativePromptSn
   return (
     a.active === b.active &&
     a.kind === b.kind &&
+    a.chatNameField === b.chatNameField &&
     a.picker === b.picker &&
     a.message === b.message &&
     a.note === b.note &&

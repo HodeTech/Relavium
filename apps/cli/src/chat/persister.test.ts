@@ -5,6 +5,7 @@ import type { PreEgressInfo, SessionStreamHandleEvent } from '@relavium/core';
 import { reconstructSessionState, unwrapUntrusted } from '@relavium/core';
 import type { StreamChunk } from '@relavium/llm';
 import {
+  createChatNameStore,
   createClient,
   createModelCatalogStore,
   createProviderStore,
@@ -18,6 +19,7 @@ import type { AgentSessionRecord, SessionContentPart, SessionMessage } from '@re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
+import { authoredChatName } from './session-title.js';
 import { buildDefaultChatAgent } from './default-agent.js';
 import { createSessionPersister, makeCatalogIdResolver } from './persister.js';
 import { buildChatSession, buildGovernorWiring, buildResumedChatSession } from './session-host.js';
@@ -206,10 +208,21 @@ describe('createSessionPersister', () => {
       ]);
       expect(first?.session.title).toBeUndefined();
       const typed = '[Delegated worker result] I typed';
-      persister.beginUserTurn(typed, undefined, binding);
+      persister.beginUserTurn(
+        typed,
+        undefined,
+        binding,
+        undefined,
+        undefined,
+        authoredChatName([{ text: typed }]),
+      );
       await built.session.sendMessage(typed);
       const saved = store.loadFull(built.sessionId);
-      expect(saved?.session.title).toBe(typed);
+      // The retained delivery fixed an ID seed. The later authored task supplies a display name only.
+      expect(saved?.session.title).toBeUndefined();
+      expect(
+        createChatNameStore(client.db).read(built.sessionId, built.context.workingDir)?.title,
+      ).toBe(typed);
       expect(saved?.messages[2]?.content).toEqual([
         { type: 'session_instruction', version: 1, instruction: typed },
       ]);
@@ -262,6 +275,8 @@ describe('createSessionPersister', () => {
         'Compare',
         { current: () => scope, inert: (value) => value },
         evidence,
+        undefined,
+        authoredChatName([{ text: 'Compare' }]),
       );
       await built.session.sendMessage('combined wrapper');
       const saved = store.loadFull(built.sessionId);
@@ -1220,9 +1235,23 @@ describe('createSessionPersister', () => {
     const { built, persister } = await setup(scriptedResolver([textTurn('a'), textTurn('b')]));
     persister.start();
     built.session.start();
-    persister.beginUserTurn('Plan the launch for next week');
+    persister.beginUserTurn(
+      'Plan the launch for next week',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      authoredChatName([{ text: 'Plan the launch for next week' }]),
+    );
     await built.session.sendMessage('Plan the launch for next week');
-    persister.beginUserTurn('and a follow-up question');
+    persister.beginUserTurn(
+      'and a follow-up question',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      authoredChatName([{ text: 'and a follow-up question' }]),
+    );
     await built.session.sendMessage('and a follow-up question');
 
     // The title is the (trimmed, ~40-char) FIRST message — the second turn must not re-title the session.
@@ -1295,14 +1324,28 @@ describe('createSessionPersister', () => {
     const { built, persister } = await setup(scriptedResolver([textTurn('kept-reply')]));
     persister.start();
     built.session.start();
-    persister.beginUserTurn('abort me');
+    persister.beginUserTurn(
+      'abort me',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      authoredChatName([{ text: 'abort me' }]),
+    );
     const p = built.session.sendMessage('abort me');
     built.session.abort(); // mid-turn abort (pre-egress → the turn settles 'aborted', no provider script used)
     await p;
     expect(store.loadFull('sess-1')?.messages).toHaveLength(0); // the aborted turn left no rows
 
     // pendingUserText was reset by the aborted turn, so the next successful turn persists cleanly.
-    persister.beginUserTurn('kept');
+    persister.beginUserTurn(
+      'kept',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      authoredChatName([{ text: 'kept' }]),
+    );
     await built.session.sendMessage('kept');
     const full = store.loadFull('sess-1');
     expect(full?.messages).toHaveLength(2); // ONLY the kept turn's user + assistant

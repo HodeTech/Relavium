@@ -239,6 +239,49 @@ fresh replacement has no completed turn. Untrusted IDs that are not safe shell
 arguments use the picker remedy. Plain/JSON and empty fresh conversations emit
 no extra line.
 
+### Chat names
+
+After a greeting, **Untitled** stays in the header until the first usable
+task. Relavium takes up to 40 graphemes from your own words locally. An
+ellipsis added for a shortened label is separate from the name. The label
+is provisional until the turn is saved. It excludes expanded files, skill
+instructions, tool output and messages from other agents. A name you
+choose takes precedence. [ADR-0243](../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md)
+
+- In an idle chat, use `/rename` or `/rename Review launch checklist`.
+  To keep an existing draft in place press `Ctrl+X` then `r`. `Ctrl+X`
+  then `q` still manages the visible waiting message.
+- In [Resume](#finding-a-saved-session), including `relavium chat resume`,
+  select the saved chat in its own folder. Use `Ctrl+R` or `Ctrl+X`
+  → **Rename**. This works offline without opening the conversation.
+  Elsewhere in the composer `Ctrl+R` still searches input history.
+- Edit one line of 1–80 graphemes. The limits are 512 UTF-8 bytes and
+  256 UTF-16 units, including a 256-unit limit on the search spelling.
+  Internal spaces and punctuation count. Enter alone writes nothing.
+  Press `Tab`, check the entire proposed name, then press a fresh `Enter`
+  on **Save name**. **Keep this name** makes an unchanged automatic label
+  yours. `Esc` cancels. If another writer changed the name, reload and
+  compare your draft before saving again.
+- Paste the name into the filter to find it again. Search treats `%`,
+  `_` and backslash literally. When a row leaves the results the filter
+  stays. Use the arrows to select again.
+
+Older labels may have been cut before masking. When their origin cannot
+be verified they stay hidden, even in search. You can still give the chat
+a fresh name. This does not erase earlier plaintext, files or exports.
+
+**Review export** in Actions shows the destination and whether the file
+already exists. Review the sensitive transcript and scaffold warning
+before agreeing. Renaming keeps the [workflow identity](../contracts/agent-session-spec.md#export-to-workflow)
+unchanged. If the old filename could expose unverified text, or the
+project has conflicting exports, Relavium refuses a project write. Review
+the existing files privately. A shell export to a safe, separate destination
+still requires the same care with its contents.
+
+`/rename` in a plain or JSON conversation reports that an interactive
+terminal is needed. A prompt passed explicitly with `-p` or `--print` is
+literal model input. Use `/skills rename` to select a skill of that name.
+
 ## Filesystem authority and resume
 
 A fresh session persists its canonical absolute working directory. Invocation grants and its immutable host-owned filesystem policy are process-local and never persisted. `/clear` and model reseat reuse that same policy only within the same process and canonical workspace; alias retargeting or root identity changes revoke access rather than silently authorizing replacement directories. Approval caches still reset as described below.
@@ -374,6 +417,7 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 | `/edit` | Open the current view read-only in `$EDITOR`. Chat ignores edits. |
 | `/copy` | Send the current view's unwrapped text to the terminal using OSC 52. Paste to check the result. |
 | `/copy-last` | Send the latest nonempty assistant text in this view, including Markdown and line breaks. A tool-only turn can leave earlier commentary as the latest text. With no answer, the command reports `No assistant answer in this view.` and leaves the clipboard alone. |
+| `/rename [name]` | [Review a local name](#chat-names) for this idle conversation. The text after the command prefills the editor. |
 | `/clear` | Start a fresh chat after one [departure review](../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md). Keep the bound agent grant, resolve the configured starting mode and start new turn, usage and cost totals. Saved messages and totals remain with the previous chat in history. Use `/resume` on Home to find it. Unavailable on the bare Home and in plain and JSON streams. |
 
 An unrecognized `/…` command — or an **undeclared argument** on a known one (`/exit now`) — prints a one-line, secret-free notice and the prompt returns. A command may accept flags (`/doctor --deep`) or a single positional value (`/mode plan`); the `/` palette runs the bare form, so a flag/value is opt-in by typing it. The idle footer surfaces `/ for commands` at an empty prompt (2.5.C S6). In a TTY, **Ctrl+C** is the interrupt keymap's, not `/cancel`'s: the `ink` REPL runs in raw mode, so the kernel does not raise SIGINT and the REPL handles the key itself — the first press interrupts, clears or arms, and only a second press inside the arming window ends the session ([the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115)).
@@ -2033,7 +2077,7 @@ The queue accepts eight items, up to 64 KiB per item and 256 KiB in total, with 
 
 **Stop and resume.** In the active composer `Esc stop & continue` ends the answer and advances waiting messages after settlement. While the group is preparing to send, `Esc pauses the queue` keeps it available for review. An unsent draft stays in the composer. During work, `Ctrl+C` stops the turn, pauses the queue and arms exit for two seconds. Leaving in that window loses the draft, attachments and waiting messages. A forced exit also loses them. A stop owned by a shell, approval, question or checkpoint also pauses. When a card stops work, the pause is set before settlement and the existing rejection ordering applies. A question's own-answer field close and full-view navigation still step back. A refusal that returns to the same model turn remains a card answer. The armed second `Ctrl+C` ends the session even if the first interrupt already settled. The [queue key table](surface-language.md#8-glyphs-and-keys) covers the unarmed idle ladder and the count in the exit hint.
 
-**Manage waiting messages.** With a visible pending message, `Ctrl+X` shows `[q] Queue · Esc back`. Press `q` to see the first waiting message and `[d] Remove message · Esc back`. Use `d` once a readable preview is drawn to remove just that message and return to the composer. When a preview is unavailable, the view offers `Esc back`. The active answer and the remaining messages keep their ordinary schedule. An empty-draft `↑` takes back the most recent waiting message for editing. [Keys](surface-language.md#8-glyphs-and-keys)
+**Manage waiting messages.** With a visible pending message, `Ctrl+X` offers `q` for Queue. When idle it also offers `r` for Rename chat. Press `q` to see the first waiting message and `[d] Remove message · Esc back`. Use `d` once a readable preview is drawn to remove just that message and return to the composer. When a preview is unavailable, the view offers `Esc back`. The active answer and the remaining messages keep their ordinary schedule. An empty-draft `↑` takes back the most recent waiting message for editing. [Keys](surface-language.md#8-glyphs-and-keys)
 
 **Keyboard ownership.** A docked approval, question, checkpoint, consent or other keyboard owner hides the strip and receives input ahead of the composer. The draft and queue keep their contents. Input that the owner drops goes to neither. Queue keys do not answer cards or confirm a second step. Each key and paste reaches the chat's existing input-evidence path before routing, including while input is blocked, in both hosts. A release is a host action and cannot affect an input guard. If a terminal separately delivers `Esc` and `Enter` at a card, `Esc` performs the card's normal action and the next event follows the remaining owner and work state.
 

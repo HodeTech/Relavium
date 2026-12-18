@@ -1,8 +1,7 @@
 /**
  * The work page's rows, polished (MVP-11 unit 7, round 2: observation F10): the id of a row that cannot be read comes last like every other
  * row's; a session row does not repeat the built-in chat agent; the one qualifier every unverified run carries is shorter and keeps its
- * words; a cut is always the one ellipsis glyph and a stored `…` is always three dots, so the two are never mistaken for each other on one
- * screen; and without colour (where `||` is two columns and `x` and `!` are one) the names of the three Attention kinds start in one column.
+ * words. Editable chat names preserve their spelling, while other labels keep their compatibility fold. Without colour the names of the three Attention kinds start in one column.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -118,12 +117,12 @@ describe('a session row does not repeat the built-in chat agent', () => {
     expect(sessionLabel(session(), NOW, WIDE)).toBe('Refactor the billing module · coder · 1h ago · Est. $0.1200');
   }); // prettier-ignore
 
-  it('an UNTITLED session shows its agent once, as its name, built-in or not: it is all the row has to be known by', () => {
+  it('an untitled session shows a stable reference and its agent once', () => {
     expect(sessionLabel(session({ title: undefined, agentSlug: DEFAULT_CHAT_AGENT_ID }), NOW, WIDE)).toBe(
-      'relavium-chat · 1h ago · Est. $0.1200',
+      'Untitled #5acf0241d02c · relavium-chat · 1h ago · Est. $0.1200',
     );
     expect(sessionLabel(session({ title: '   ', agentSlug: 'coder' }), NOW, WIDE)).toBe(
-      'coder · 1h ago · Est. $0.1200',
+      'Untitled #5acf0241d02c · coder · 1h ago · Est. $0.1200',
     );
   }); // prettier-ignore
 
@@ -204,15 +203,15 @@ describe('the Home shows estimates with their coverage', () => {
   });
 });
 
-describe('a cut is `…` and a stored `…` is `...`: the two are never the same text on one screen', () => {
-  it('a title that brought its own ellipsis is drawn with three dots (the scrub’s compatibility fold), whole', () => {
+describe('ADR-0243 preserves literal punctuation only in validated chat names', () => {
+  it('a title keeps its own ellipsis', () => {
     const label = sessionLabel(
       session({ title: 'rec…', agentSlug: DEFAULT_CHAT_AGENT_ID }),
       NOW,
       WIDE,
     );
-    expect(label.startsWith('rec... · ')).toBe(true);
-    expect(label).not.toContain('…');
+    expect(label.startsWith('rec… · ')).toBe(true);
+    expect(label).not.toContain('...');
   });
 
   it('a name the row cuts ends in the single glyph, and a stored one beside it still has three dots', () => {
@@ -224,10 +223,10 @@ describe('a cut is `…` and a stored `…` is `...`: the two are never the same
     expect(stored).not.toContain('…');
   }); // prettier-ignore
 
-  it('every stored field of every row is folded: no stored `…` reaches a row, whatever the row', () => {
+  it('stored agent names and workflow fields still fold ellipses', () => {
     const dots = 'a…b';
     const rows = [
-      sessionLabel(session({ title: dots, agentSlug: `x${dots}` }), NOW, WIDE),
+      sessionLabel(session({ title: 'T', agentSlug: `x${dots}` }), NOW, WIDE),
       runLabel(run({ workflowSlug: dots }), NOW, WIDE),
       failedRunLabel(run({ workflowSlug: dots }), NOW, WIDE),
       unreadableRunLabel({ ...broken, workflowSlug: dots }, WIDE),

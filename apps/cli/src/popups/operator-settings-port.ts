@@ -1,5 +1,10 @@
 import type { ChatLimitKey, ChatMode, WebTurnLimits } from '@relavium/shared';
-import type { EgressWorkOptions, HistoryArchiveStore } from '@relavium/db';
+import type {
+  ChatHistoryAction,
+  ChatHistoryStore,
+  EgressWorkOptions,
+  HistoryArchiveStore,
+} from '@relavium/db';
 
 import { withdrawAutoRisks } from '../chat/auto-risks-store.js';
 import { startingModeConfigObserver, type StartingModeRuntime } from '../chat/starting-mode.js';
@@ -45,6 +50,8 @@ import {
 export type { SettingsSection };
 
 export interface HistoryMaintenancePort extends HistoryArchiveStore {
+  readonly chats?: ChatHistoryStore;
+  chatsChanged?(action: ChatHistoryAction, ids: readonly string[]): void;
   readonly projectRoot: string;
   readonly database: string;
   changed(): void;

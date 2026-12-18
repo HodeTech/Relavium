@@ -138,6 +138,8 @@ export interface PopupStep {
         /** For an Enter line, the specific control that arms it when the report has other controls. */
         readonly armedBy?: string | readonly string[] | undefined;
         readonly deny?: string | undefined;
+        /** Require a fresh review if the terminal changes size while this line is armed. */
+        readonly disarmOnResize?: true;
       }
     | undefined;
   /** A report is reviewed on this step before its confirmation is armed. */

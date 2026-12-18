@@ -1,0 +1,440 @@
+import {
+  symlinkSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  createChatNameStore,
+  createClient,
+  createSessionStore,
+  runMigrations,
+  type DbClient,
+} from '@relavium/db';
+import { captureChatTitle, chatName, type AgentSessionRecord } from '@relavium/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chatExportCommand } from '../commands/chat-export.js';
+import { captureIo } from '../test-support.js';
+import { claimSessionWriter } from '../history/session-writer.js';
+import { toUserFacing } from '../process/errors.js';
+import { reportRig, settleWork } from '../popups/report.test-support.js';
+import { CTRL, ESC } from '../popups/doctor.test-support.js';
+import {
+  savedChatExportPort,
+  exportSession,
+  exportSessionToProject,
+  prepareSessionExport,
+} from './export.js';
+
+const createdAt = '2026-12-17T00:00:00.000Z';
+const id = 's1';
+let client: DbClient;
+let root: string;
+let cwd: string;
+let homeDir: string;
+const project = (s: string) => s;
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-export-identity-')));
+  cwd = join(root, 'work');
+  homeDir = join(root, 'home');
+  mkdirSync(cwd);
+  mkdirSync(homeDir);
+  vi.stubEnv('HOME', homeDir);
+  vi.stubEnv('USERPROFILE', homeDir);
+  client = createClient(':memory:');
+  runMigrations(client.db);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  client.sqlite.close();
+  rmSync(root, { recursive: true, force: true });
+});
+function fixture(title?: string, legacy = false) {
+  const store = createSessionStore(client.db);
+  const session: AgentSessionRecord = {
+    id,
+    agentSlug: 'coder',
+    context: { workingDir: cwd, fsScopeTier: 'project' },
+    status: 'active',
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalCostMicrocents: 0,
+    totalConservativeMicrocents: 0,
+    createdAt,
+    updatedAt: createdAt,
+    ...(title === undefined ? {} : { title }),
+  };
+  store.createSession(session);
+  if (legacy) client.sqlite.exec("UPDATE session_names SET seed='legacy'");
+  const names = createChatNameStore(client.db);
+  const read = () => names.read(id, cwd);
+  const rename = () => {
+    const name = chatName('Manual choice', project);
+    if (!name) throw new Error('Invalid fixture');
+    names.rename({
+      id,
+      workingDir: cwd,
+      verify: () => true,
+      expectedRevision: read()?.revision ?? -1,
+      name,
+    });
+  };
+  const turn = (text: string, seq = 0) => {
+    const localName = captureChatTitle([{ origin: 'authored', text }], project, project);
+    store.writeTurn({
+      session,
+      ...(localName ? { localName } : {}),
+      messages: (['user', 'assistant'] as const).map((role, i) => ({
+        message: {
+          id: 'm' + String(seq + i),
+          role,
+          sessionId: id,
+          timestamp: createdAt,
+          sequenceNumber: seq + i,
+          content: [{ type: 'text', text: i === 0 ? text : 'done' }],
+        },
+      })),
+    });
+  };
+  const projectConfigDir = join(cwd, '.relavium');
+  const options = { store, sessionId: id, cwd, homeDir, projectConfigDir, ownsWriter: () => true };
+  const path = join(projectConfigDir, 'workflows');
+  const shell = (claim?: (sessionId: string) => () => void) => {
+    const captured = captureIo();
+    chatExportCommand(
+      { sessionId: id, force: false },
+      {
+        global: { json: true, cwd, color: false, configPath: undefined, verbosity: 'normal' },
+        io: captured.io,
+        openSessionStore: () => ({
+          db: client.db,
+          store,
+          close: () => undefined,
+          ...(claim ? { claimSessionWriter: claim } : {}),
+        }),
+      },
+    );
+    return captured;
+  };
+  return { store, options, session, path, read, rename, turn, shell };
+}
+describe('ADR-0243 · publication, review and provenance', () => {
+  it('does not lock on preview. First publication fixes the ID even after a later turn and rename', () => {
+    const { options, turn, read, rename } = fixture();
+    const preview = prepareSessionExport(options);
+    expect(read()?.seed).toBe('pending');
+    const first = exportSessionToProject(options, preview);
+    expect(read()?.seed).toBe('fixed');
+    turn('New task');
+    rename();
+    const second = exportSessionToProject(options);
+    expect(second.path).toBe(first.path);
+    expect(second.workflowId).toBe('exported-session-s1');
+    expect(readFileSync(second.path, 'utf8')).not.toContain('Manual choice');
+  });
+  it('invalidates a reviewed snapshot even if the path is identical', () => {
+    const { options, turn, path } = fixture();
+    turn('New task');
+    const preview = prepareSessionExport(options);
+    turn('Another task', 2);
+    expect(() => exportSessionToProject(options, preview)).toThrow(/changed/);
+    expect(existsSync(path)).toBe(false);
+  });
+  it('never offers a hidden legacy slug to either preview or the unreviewed scripted path', () => {
+    const { options, rename, path, shell } = fixture('Hidden fragment');
+    for (const act of [() => undefined, rename]) {
+      act();
+      expect(() => prepareSessionExport(options)).toThrow(/legacy|historical/i);
+      expect(() => exportSessionToProject(options)).toThrow(/legacy|historical/i);
+    }
+    expect(existsSync(path)).toBe(false);
+    const captured = shell();
+    expect(captured.err() + captured.out()).not.toMatch(/hidden/i);
+    expect(readFileSync(join(cwd, 's1.relavium.yaml'), 'utf8')).toContain('Hidden fragment');
+  });
+  it('refuses a stale null title snapshot with an existing text-named legacy file', () => {
+    const { options, path } = fixture(undefined, true);
+    mkdirSync(path, { recursive: true });
+    const snapshot = exportSession({ ...options, outPath: 'source.yaml', force: false });
+    const text = readFileSync(snapshot.path, 'utf8').replaceAll('exported-session-s1', 'earlier');
+    writeFileSync(join(path, 'earlier.relavium.yaml'), text);
+    expect(() => prepareSessionExport(options)).toThrow();
+    expect(() => exportSessionToProject(options)).toThrow();
+    expect(readdirSync(path)).toEqual(['earlier.relavium.yaml']);
+  });
+  it('locks shell publication before any file, keeping the decision even after a failed write', () => {
+    const { options, read } = fixture();
+    writeFileSync(join(cwd, 'blocked'), 'file');
+    expect(() =>
+      exportSession({ ...options, force: false, outPath: 'blocked/out.yaml' }),
+    ).toThrow();
+    expect(read()?.seed).toBe('fixed');
+  });
+  it('does not launch a shell publication without the session writer', () => {
+    const { shell, read } = fixture();
+    const claim = vi.fn(() => {
+      throw new Error('busy');
+    });
+    expect(() => shell(claim)).toThrow();
+    expect(claim).toHaveBeenCalledWith(id);
+    expect(read()?.seed).toBe('pending');
+    expect(readdirSync(cwd)).toEqual([]);
+  });
+});
+
+describe('Q31 · saved, scripted and historical exports', () => {
+  it('preserves the first task and ignores a manual rename between review and write', () => {
+    const { turn, rename, options } = fixture();
+    turn('New task');
+    const first = exportSessionToProject(options);
+    const bytes = readFileSync(first.path);
+    const shown = prepareSessionExport(options);
+    rename();
+    expect(prepareSessionExport(options)).toEqual(shown);
+    expect(exportSessionToProject(options, shown).workflowId).toBe('new-task');
+    expect(readFileSync(first.path)).toEqual(bytes);
+  });
+  it('keeps the ID on a first shell export, even if a late provenance check fails', () => {
+    const { shell, read, turn, store, options } = fixture();
+    const mark = store.markExported;
+    const spy = vi.spyOn(store, 'markExported').mockImplementationOnce((input) => {
+      turn('New task');
+      mark(input);
+    });
+    const captured = shell();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(captured.err()).toContain('could not mark the session exported');
+    expect(captured.out().trim().split('\n')).toHaveLength(1);
+    expect(store.loadSession(id)?.status).toBe('active');
+    expect(read()?.seed).toBe('fixed');
+    expect(read()?.title).toBe('New task');
+    expect(readFileSync(join(cwd, 's1.relavium.yaml'), 'utf8')).not.toContain('New task');
+    expect(exportSessionToProject(options).workflowId).toBe('exported-session-s1');
+  });
+  it('refuses to mark or write after a between-read source change even on the shell path', () => {
+    const { store, shell, turn } = fixture();
+    const read = store.loadFull;
+    vi.spyOn(store, 'loadFull').mockImplementationOnce((sessionId) => {
+      const old = read(sessionId);
+      turn('Turn took the writer');
+      return old;
+    });
+    expect(() => shell()).toThrow(/changed/);
+    expect(store.loadSession(id)?.status).toBe('active');
+    expect(readdirSync(cwd)).toEqual([]);
+  });
+  it('invalidates a saved review at writer acquisition and consumes the original view', () => {
+    const { turn, options, path } = fixture();
+    turn('New task');
+    const release = vi.fn();
+    const claim = vi.fn(() => {
+      turn('Follow-up', 2);
+      return release;
+    });
+    const port = savedChatExportPort(
+      () => ({ ...options, claimSessionWriter: claim }),
+      (cause) => toUserFacing(cause).message,
+    );
+    const shown = port.prepare();
+    expect(claim).not.toHaveBeenCalled();
+    expect(() => port.commit(shown)).toThrow(/changed/);
+    expect(() => port.commit(shown)).toThrow(/changed/);
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(existsSync(path)).toBe(false);
+  });
+  it('blocks a second real writer and permits a new review after release', () => {
+    const { options, path, read } = fixture();
+    const claim = () => claimSessionWriter(homeDir, id);
+    const port = savedChatExportPort(
+      () => ({ ...options, claimSessionWriter: claim }),
+      (cause) => toUserFacing(cause).message,
+    );
+    const shown = port.prepare();
+    const release = claim();
+    try {
+      expect(() => port.commit(shown)).toThrow(/another/);
+      expect(existsSync(path)).toBe(false);
+      expect(read()?.seed).toBe('pending');
+    } finally {
+      release();
+    }
+    expect(() => port.commit(shown)).toThrow(/changed/);
+    expect(port.commit(port.prepare()).target).toBe(shown.target);
+    expect(read()?.seed).toBe('fixed');
+  });
+  it('checks workspace and active live ownership before publishing', () => {
+    const { options, path, read } = fixture();
+    const other = join(root, 'other');
+    mkdirSync(other);
+    expect(() => prepareSessionExport({ ...options, cwd: other })).toThrow(/changed/);
+    expect(() =>
+      prepareSessionExport({ ...options, projectConfigDir: join(other, '.relavium') }),
+    ).toThrow(/changed/);
+    const shown = prepareSessionExport(options);
+    expect(() => exportSessionToProject({ ...options, ownsWriter: () => false }, shown)).toThrow(
+      /changed/,
+    );
+    expect(read()?.seed).toBe('pending');
+    expect(existsSync(path)).toBe(false);
+  });
+  it('consumes a cancelled saved popup without a writer or lock, and requires a fresh confirmation', async () => {
+    const { options, path, read } = fixture();
+    const claim = vi.fn(() => () => undefined);
+    const port = savedChatExportPort(
+      () => ({ ...options, claimSessionWriter: claim }),
+      (cause) => toUserFacing(cause).message,
+    );
+    const open = async () => {
+      const rig = reportRig();
+      rig.open({ export: port }, { kind: 'export' });
+      rig.show();
+      await settleWork();
+      rig.show();
+      rig.clock.advance(2100);
+      return rig;
+    };
+    const cancelled = await open();
+    expect(cancelled.words()).toContain('exported-session-s1');
+    cancelled.press('', ESC);
+    expect(read()?.seed).toBe('pending');
+    expect(claim).not.toHaveBeenCalled();
+    expect(existsSync(path)).toBe(false);
+    const approved = await open();
+    approved.press('y', CTRL);
+    expect(approved.words()).toContain('Exported this chat');
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(read()?.seed).toBe('fixed');
+  });
+  it('recognizes a migrated ID-based export and rejects multiple owners on the next review', () => {
+    const { options, path } = fixture(undefined, true);
+    const first = exportSessionToProject(options);
+    const shown = prepareSessionExport(options);
+    expect(shown.overwrites).toBe(true);
+    expect(exportSessionToProject(options, shown).path).toBe(first.path);
+    const second = first.workflowId + '-2';
+    writeFileSync(
+      join(path, second + '.relavium.yaml'),
+      readFileSync(first.path, 'utf8').replaceAll(first.workflowId, second),
+    );
+    expect(() => prepareSessionExport(options)).toThrow(/verify/);
+    expect(() => exportSessionToProject(options)).toThrow(/verify/);
+    expect(readdirSync(path)).toHaveLength(2);
+  });
+  it('refuses an ID file predating a hidden text title without revealing either path', () => {
+    const { options, path, rename } = fixture('Hidden fragment');
+    mkdirSync(path, { recursive: true });
+    const snapshot = exportSession({ ...options, outPath: 'source.yaml', force: false });
+    const text = readFileSync(snapshot.path, 'utf8').replaceAll(
+      'hidden-fragment',
+      'exported-session-s1',
+    );
+    writeFileSync(join(path, 'exported-session-s1.relavium.yaml'), text);
+    rename();
+    const port = savedChatExportPort(
+      () => options,
+      (cause) => toUserFacing(cause).message,
+    );
+    const failure = () => {
+      try {
+        port.prepare();
+      } catch (cause) {
+        return port.failure(cause);
+      }
+      throw new Error('unexpected preview');
+    };
+    expect(failure()).not.toMatch(/hidden|fragment|\.yaml/iu);
+    expect(() => exportSessionToProject(options)).toThrow(/historical/);
+    expect(readdirSync(path)).toEqual(['exported-session-s1.relavium.yaml']);
+  });
+  it.each(['invalid', 'oversized', 'budget', 'nonregular'])(
+    'stops incomplete legacy discovery for %s catalog input',
+    (mode) => {
+      const { options, path } = fixture(undefined, true);
+      mkdirSync(path, { recursive: true });
+      const file = join(path, 'private-marker.yaml');
+      if (mode === 'nonregular') mkdirSync(file);
+      else if (mode === 'oversized') writeFileSync(file, Buffer.alloc(9 * 1024 * 1024));
+      else if (mode === 'budget')
+        for (let i = 0; i < 501; i++) writeFileSync(join(path, String(i) + '.yaml'), '');
+      else writeFileSync(file, Buffer.from([0xff]));
+      expect(() => prepareSessionExport(options)).toThrow(/verify/);
+      expect(() => exportSessionToProject(options)).toThrow(/verify/);
+      expect(existsSync(join(path, 'exported-session-s1.relavium.yaml'))).toBe(false);
+    },
+  );
+  it.skipIf(process.platform === 'win32')(
+    'never follows a legacy catalog alias outside the project',
+    () => {
+      const { options, path } = fixture(undefined, true);
+      mkdirSync(path, { recursive: true });
+      const other = join(root, 'elsewhere');
+      writeFileSync(other, 'original');
+      symlinkSync(other, join(path, 'elsewhere.yaml'));
+      expect(() => prepareSessionExport(options)).toThrow(/verify/);
+      expect(readFileSync(other, 'utf8')).toBe('original');
+    },
+  );
+  it('rejects duplicate ownership on a fixed project export from review or a script', () => {
+    const { options, path, turn } = fixture();
+    turn('New task');
+    const first = exportSessionToProject(options);
+    const second = first.workflowId + '-2';
+    writeFileSync(
+      join(path, second + '.relavium.yaml'),
+      readFileSync(first.path, 'utf8').replaceAll(first.workflowId, second),
+    );
+    expect(() => prepareSessionExport(options)).toThrow(/changed/);
+    expect(() => exportSessionToProject(options)).toThrow(/changed/);
+    expect(readdirSync(path)).toHaveLength(2);
+  });
+  it('requires a new review after a configuration read failed before writer acquisition', () => {
+    const { options, read } = fixture();
+    let available = true;
+    const port = savedChatExportPort(
+      () => {
+        if (!available) throw new Error('unavailable');
+        return options;
+      },
+      (cause) => toUserFacing(cause).message,
+    );
+    const shown = port.prepare();
+    available = false;
+    expect(() => port.commit(shown)).toThrow(/unavailable/);
+    available = true;
+    expect(() => port.commit(shown)).toThrow(/changed/);
+    expect(read()?.seed).toBe('pending');
+  });
+  it('rejects a stale legacy ownership scan when another matching file arrives before publication', () => {
+    const { options, path, store } = fixture(undefined, true);
+    const first = exportSessionToProject(options);
+    const shown = prepareSessionExport(options);
+    const before = readFileSync(first.path, 'utf8');
+    const authorize = store.authorizeExport;
+    vi.spyOn(store, 'authorizeExport').mockImplementationOnce((input) => {
+      const locked = authorize(input);
+      writeFileSync(
+        join(path, 'new-file.relavium.yaml'),
+        before.replaceAll(first.workflowId, 'new-file'),
+      );
+      return locked;
+    });
+    expect(() => exportSessionToProject(options, shown)).toThrow(/verify/);
+    expect(readFileSync(first.path, 'utf8')).toBe(before);
+  });
+  it('refuses an unsafe shell filename before creating anything', () => {
+    const { options, read } = fixture();
+    expect(() => exportSession({ ...options, sessionId: '../escape', force: false })).toThrow(
+      /safe/,
+    );
+    expect(read()?.seed).toBe('pending');
+    expect(existsSync(join(root, 'escape.relavium.yaml'))).toBe(false);
+  });
+});

@@ -78,7 +78,7 @@ export const SETTINGS_SECTIONS = [
     id: 'maintenance',
     homeOnly: true,
     label: 'Maintenance',
-    effect: 'Restore editable defaults or manage archived history for this project.',
+    effect: 'Manage chat history, archive chats and runs, or restore editable defaults.',
   },
 ] as const;
 
@@ -91,11 +91,12 @@ export const homeOnlySettingsSection = (id: SettingsSection): boolean =>
 export const settingsSectionsFor = (atHome: boolean) =>
   SETTINGS_SECTIONS.filter(({ id }) => atHome || !homeOnlySettingsSection(id));
 
-export const settingsHomeHint = `Home only: ${SETTINGS_SECTIONS.filter(({ id }) =>
-  homeOnlySettingsSection(id),
-)
+const homeSections = SETTINGS_SECTIONS.filter(({ id }) => homeOnlySettingsSection(id))
   .map(({ id }) => id)
-  .join(', ')}.`;
+  .join(', ');
+
+export const settingsHomeSummary = `Home only: ${homeSections}.`;
+export const settingsHomeHint = `${settingsHomeSummary} Open Chat history in Maintenance. Choose Resume on Home to return to a saved chat.`;
 
 export type SettingValue = boolean | number | string;
 export type SettingsTiming = 'user-turn' | 'chat' | 'restart' | 'model-list' | 'display';

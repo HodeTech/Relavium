@@ -1,5 +1,5 @@
 import { homeOnlyPointer, type ReplCommand } from '../../commands/repl-commands.js';
-import { isAbsolutePathPrompt } from '../../commands/slash-line.js';
+import { isAbsolutePathPrompt, renameArgument } from '../../commands/slash-line.js';
 import { isUnmarkedBulkInput } from '../../notes/quote-sources.js';
 import { dropLastCodePoint, isBareEnter } from './chat-input.js';
 import {
@@ -192,7 +192,8 @@ export function foldPaletteKey(char: string, key: PaletteKey, palette: OpenPalet
   return stepPalette(palette, reducePaletteKey(char, key, palette.list.layout));
 }
 
-/** A pasted absolute path leaves the picker in the editable prompt. Other pastes keep the picker open. */
+/** Preserve a local name, including a command split across typing and
+ * paste, as an editable draft. Pasting never runs a command. */
 export function pathPastedInPalette(
   palette: OpenPalette | undefined,
   paste: string,
@@ -200,7 +201,11 @@ export function pathPastedInPalette(
   if (palette === undefined) return;
   const query = palette.state.query;
   const text = query === '' && paste.startsWith('/') ? paste : `/${query}${paste}`;
-  return isAbsolutePathPrompt(text) ? text : undefined;
+  return isAbsolutePathPrompt(text) ||
+    renameArgument(text) !== undefined ||
+    (text.length > 1 && '/rename'.startsWith(text))
+    ? text
+    : undefined;
 }
 
 /** The next row from `from` in `direction` that can act, or `from` itself when there is none (no wrap-around). */
@@ -223,6 +228,14 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
     case 'cancel':
       return { kind: 'close' };
     case 'select': {
+      // An exact typed /rename at Home has no entry there. Keep it
+      // literal even when another row's description happens to match.
+      if (
+        !state.navigated &&
+        state.query === 'rename' &&
+        list.rows[state.index]?.command.name !== 'rename'
+      )
+        return { kind: 'run', command: undefined };
       const typed = state.query.trim();
       if (
         list.entries.some(
@@ -294,7 +307,8 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
 function edited(list: PaletteList, query: string, unmarkedBulk: boolean): PaletteStep {
   const text = `/${query}`;
   const provenance = unmarkedBulk && query.length > 0 ? { unmarkedBulk: true as const } : {};
-  if (isAbsolutePathPrompt(text)) return { kind: 'draft', text, ...provenance };
+  if (isAbsolutePathPrompt(text) || (text !== '/rename' && renameArgument(text) !== undefined))
+    return { kind: 'draft', text, ...provenance };
   const rows = filterPaletteEntries(list.entries, query);
   return {
     kind: 'state',

@@ -42,6 +42,7 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
     'the /mode popup’s `[s]` over the chat: the confirmation of the startup default, the Ctrl+Y chord step',
   ],
   ['mode-done', 'the /mode popup’s `[s]` over the chat: its Done step (the startup default saved)'],
+  ['rename', 'The chat name editor before review'],
   ['mode-prompt', 'the /mode flow’s native card (the startup default)'],
   ['approval-file-edit', 'the approval card of a file edit'],
   ['web-review', 'review of a Web request at use'],
@@ -303,6 +304,7 @@ export const homeEntry = {
   help: 'help',
 };
 export const chatEntry = {
+  rename: 'rename',
   models: 'settings-models',
   mode: 'settings-mode',
   effort: 'settings-effort',

@@ -331,12 +331,14 @@ describe('a word that is a chat’s is not the Home’s (the table has no entry 
     expect(CHAT_ONLY.filter((name) => !REPL_COMMANDS_BY_NAME.has(name))).toEqual([]);
   });
 
-  it.each(CHAT_ONLY)('/%s at the landing says it works in a chat, and opens nothing', (name) => {
+  it.each(CHAT_ONLY)('/%s at the landing gives guidance and opens nothing', (name) => {
     const m = mount({ sessions: 1 });
     paste(m.controller, `/${name}`);
     const snapshot = m.controller.getSnapshot();
     expect(snapshot.notice).toBe(
-      `/${name} works in a chat. Start one, then type it. /help lists the commands.`,
+      name === 'rename'
+        ? 'Open /resume, choose a chat and press [Ctrl+R] to rename it.'
+        : `/${name} works in a chat. Start one, then type it. /help lists the commands.`,
     );
     expect(snapshot.screen).toBeUndefined();
     expect(snapshot.nativeActionBusy).toBe(false);

@@ -1,4 +1,5 @@
 import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { seedProjectExport } from './export-fixture.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -71,7 +72,7 @@ describe('own-export descriptor growth', () => {
       provider: 'anthropic',
       system_prompt: 'Be concise.',
     });
-    store.createSession({
+    seedProjectExport(client, store, cwd, {
       id: 's1',
       agentSlug: agent.id,
       agentSnapshot: agent,

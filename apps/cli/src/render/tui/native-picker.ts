@@ -1,3 +1,4 @@
+import { chatNameQuery } from '@relavium/shared';
 import { sanitizeInline } from '../sanitize.js';
 import {
   applyEditorAction,
@@ -8,7 +9,7 @@ import {
   type EditorState,
   type ChatKey,
 } from './chat-input.js';
-import { exitKey, legend } from './legend.js';
+import { exitKey, legend, legendItems } from './legend.js';
 import type { NativePromptEscape, NativePromptOption } from './native-prompt-channel.js';
 
 export const NATIVE_PICKER_PAGE_SIZE = 6;
@@ -20,6 +21,7 @@ export const PICKER_READ_FAILED = legend(
 );
 export interface NativePickerPage {
   /** Session rows are re-read before activation. A retry always paints the result first. */
+  readonly chooseAgain?: boolean;
   readonly onLeave?: (index: number) => void;
   readonly verify?: (id: string) => Promise<NativePickerResult>;
   readonly verified?: { readonly id: string; readonly remember: () => void };
@@ -34,6 +36,7 @@ export type NativePickerResult = NativePickerPage | { readonly unavailable: true
 export interface NativePickerOptions {
   readonly message: string;
   readonly purpose?: 'choose';
+  readonly onAction?: (action: 'actions' | 'rename') => void;
   readonly initialQuery?: string;
   readonly initialAllDirectories?: boolean;
   readonly escape?: NativePromptEscape;
@@ -92,7 +95,16 @@ export function createNativePicker(
   const publish = (): void => {
     if (!active()) return;
     const notice = [
-      current?.notice,
+      current?.notice ??
+        (options.onAction && current?.options[selected] && !current.options[selected]?.otherFolder
+          ? legendItems(
+              [
+                { keys: 'Ctrl+X', verb: 'Actions' },
+                { keys: 'Ctrl+R', verb: 'Rename' },
+              ],
+              true,
+            ).text
+          : undefined),
       current?.options[selected]?.otherFolder
         ? 'Open Home in that folder to resume this chat.'
         : undefined,
@@ -114,10 +126,12 @@ export function createNativePicker(
       error,
     });
   };
+  let chooseAgain = false;
   const load = (
     read: () => Promise<NativePickerResult>,
     landAtEnd = false,
     verifyId?: string,
+    action?: 'actions' | 'rename',
   ): void => {
     if (!active() || invalid) return;
     const identity = ++generation;
@@ -154,9 +168,11 @@ export function createNativePicker(
         result.options.some((option) => option.value === verifyId && !option.otherFolder)
       ) {
         result.verified.remember();
+        if (action) options.onAction?.(action);
         options.onChoose(verifyId);
         return;
       }
+      chooseAgain = result.chooseAgain === true;
       current = {
         ...result,
         options: result.options.map((option) => ({
@@ -203,8 +219,7 @@ export function createNativePicker(
   };
   const edit = (next: EditorState, clearRejected = false): void => {
     if (!active()) return;
-    // eslint-disable-next-line no-control-regex -- Reject control-bearing search input as a whole before publication.
-    if (next.text.length > NATIVE_PICKER_QUERY_LIMIT || /[\x00-\x1f\x7f]/u.test(next.text)) {
+    if (next.text.length > NATIVE_PICKER_QUERY_LIMIT || chatNameQuery(next.text) === undefined) {
       view?.abort();
       invalid = true;
       error = legend(
@@ -232,9 +247,14 @@ export function createNativePicker(
     },
     input: (input, key) => {
       if (!active()) return;
+      let action: 'actions' | 'rename' | undefined;
       if (options.purpose !== 'choose') {
         // Ctrl+X belongs to list actions. An ordinary x still edits the filter.
-        if (key.ctrl && input.toLowerCase() === 'x') return;
+        if (key.ctrl && /^[xr]$/iu.test(input)) {
+          if (!options.onAction || key.shift || key.meta || key.super || key.hyper || key.return)
+            return;
+          action = input.toLowerCase() === 'x' ? 'actions' : 'rename';
+        }
         if (key.eventType === 'release' || key.eventType === 'repeat') return;
         if (key.return && !isBareEnter(input, key)) return;
         if (
@@ -248,17 +268,17 @@ export function createNativePicker(
         reload();
         return;
       }
-      if (key.return) {
-        if (invalid || loading) return;
+      if (key.return || action) {
+        if (invalid || loading || chooseAgain) return;
         if (error !== '') {
-          retry?.();
+          if (!action) retry?.();
           return;
         }
         const choice = current?.options[selected];
         if (choice === undefined || choice.otherFolder) return;
         const verify = current?.verify;
-        if (verify) load(() => verify(choice.value), false, choice.value);
-        else options.onChoose(choice.value);
+        if (verify) load(() => verify(choice.value), false, choice.value, action);
+        else if (!action) options.onChoose(choice.value);
         return;
       }
       if (key.pageDown || key.pageUp) {
@@ -273,6 +293,12 @@ export function createNativePicker(
       if (key.upArrow || key.downArrow) {
         const count = current?.options.length ?? 0;
         if (loading || count === 0) return;
+        if (chooseAgain) {
+          chooseAgain = false;
+          selected = key.upArrow ? count - 1 : 0;
+          publish();
+          return;
+        }
         const direction = key.upArrow ? -1 : 1;
         const index = selected + direction;
         if (index < 0 || index >= count) {
@@ -286,11 +312,11 @@ export function createNativePicker(
         publish();
         return;
       }
-      const action = reduceEditorMotion(input, key);
-      if (action !== undefined)
+      const motion = reduceEditorMotion(input, key);
+      if (motion !== undefined)
         edit(
-          applyEditorAction(editor, action),
-          action.kind === 'backspace' || action.kind === 'kill',
+          applyEditorAction(editor, motion),
+          motion.kind === 'backspace' || motion.kind === 'kill',
         );
     },
     paste: (text) => edit(insertAtCursor(editor, text)),

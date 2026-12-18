@@ -94,10 +94,10 @@ describe('a row that is cut fills the width of the page', () => {
   ] as const)(
     'at %i×%i: a session titled longer than any row ends at the last column',
     (cols, rows) => {
-      // a session's title is bounded by the row alone (a run's workflow is bounded to 40 columns on any row), so the cut row is the room exactly
+      // A valid name within 80 graphemes can exceed either terminal width. Keep the cut on the boundary of a double-width cell.
       const page = pageOf(
         snapshotOf({
-          recentSessions: [session(1, 'S'.repeat(150))],
+          recentSessions: [session(1, 'SSSSSS' + '界'.repeat(70))],
           totals: { attention: 0, sessions: 1, runs: 0 },
         }),
         [],

@@ -8,6 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { seedProjectExport } from './export-fixture.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -105,7 +106,7 @@ describe('exportSession (2.P)', () => {
   });
 
   it('refuses to publish or preview a conversation that exceeds the workflow node ceiling', () => {
-    store.createSession(record());
+    seedProjectExport(client, store, cwd, record());
     for (let turn = 0; turn < ADMISSION_CEILINGS.nodes - 1; turn += 1) {
       store.appendMessage(message(turn * 2, 'user', 'hello'));
       store.appendMessage(message(turn * 2 + 1, 'assistant', 'hi'));

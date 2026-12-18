@@ -1,3 +1,6 @@
+import type { NameResult } from '../chat/rename.js';
+import { createChatNameStore, type Db } from '@relavium/db';
+import { chatReference, safeChatTitle, isDisplayableChatTitle } from '../chat/session-title.js';
 import { createHash } from 'node:crypto';
 import type {
   SessionPageRow,
@@ -76,8 +79,15 @@ export function sameSelectedChat(
     readonly agentSlug: string;
     readonly context: { readonly workingDir: string };
   },
+  db?: Db,
 ): boolean {
   const row = memory.current?.row;
+  let name;
+  try {
+    name = db && createChatNameStore(db).read(session.id, session.context.workingDir);
+  } catch {
+    return false;
+  }
   return (
     memory.confirmed === true &&
     row !== undefined &&
@@ -85,11 +95,18 @@ export function sameSelectedChat(
     row.workingDir === session.context.workingDir &&
     row.agentSlug === session.agentSlug &&
     row.updatedAt === session.updatedAt &&
-    row.title === session.title
+    (db
+      ? name !== undefined && row.nameRevision === name.revision && row.title === name.title
+      : row.title === session.title)
   );
 }
 
 export interface SessionPickerDeps {
+  readonly actions?: (
+    action: 'actions' | 'rename',
+    row: SessionPageRow,
+    signal: AbortSignal,
+  ) => Promise<NameResult>;
   readonly memory?: SessionPickerMemory;
   readonly store: Pick<SessionStore, 'listSessionPage'>;
   readonly cwd: string;
@@ -126,14 +143,15 @@ function sessionRows(
   allDirectories: boolean,
 ): readonly NativePromptOption[] {
   const now = deps.now();
-  const ids = references(sessions.map((s) => s.id));
+
   const folders = references(sessions.map((s) => s.workingDir));
   return sessions.map((session) => {
-    const title = flowLine(session.title ?? '').trim();
+    const label = safeChatTitle(session.title);
+    const title = label && label + (session.clipped ? '…' : '');
     const agent = clipLine(flowLine(session.agentSlug), 14);
     const age = formatAgeOfIso(session.updatedAt, now);
     const folder = allDirectories ? ' / ' + (folders.get(session.workingDir) ?? '') : '';
-    const suffix = ' · ' + age + '  #' + (ids.get(session.id) ?? '') + folder;
+    const suffix = ' · ' + age + '  #' + chatReference(session.id) + folder;
     const room = PICKER_PLACE_COLUMNS - displayWidth(suffix + ' — ' + agent);
     const named = clipLine(title || 'Untitled', room);
     return {
@@ -153,6 +171,7 @@ function sameRow(a: SessionPageRow, b: SessionPageRow | undefined): boolean {
     a.workingDir === b.workingDir &&
     a.updatedAt === b.updatedAt &&
     a.title === b.title &&
+    a.nameRevision === b.nameRevision &&
     a.agentSlug === b.agentSlug
   );
 }
@@ -169,6 +188,7 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
       const result = deps.store.listSessionPage({
         limit: NATIVE_PICKER_PAGE_SIZE,
         title: query,
+        acceptTitle: isDisplayableChatTitle,
         ...(allDirectories ? {} : { workingDir: deps.cwd }),
         ...(address.cursor === undefined ? {} : { cursor: address.cursor }),
         ...(address.direction === undefined ? {} : { direction: address.direction }),
@@ -198,13 +218,16 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
             const matched =
               target !== undefined && !stale && sameRow(target.row, sessions[target.index]);
             const changed = target !== undefined && !matched;
-            const notice = changed
-              ? sessions.some((row) => row.id === target.row.id)
-                ? 'Chat changed. Choose again.'
-                : 'This chat is no longer listed. Choose again.'
-              : stale
-                ? 'No more chats there. Results refreshed.'
-                : restoredNotice;
+            const notice =
+              changed && restoredNotice
+                ? restoredNotice + ' Results changed. Use arrows to choose again.'
+                : changed
+                  ? sessions.some((row) => row.id === target.row.id)
+                    ? 'Chat changed. Choose again.'
+                    : 'This chat is no longer listed. Choose again.'
+                  : stale
+                    ? 'No more chats there. Results refreshed.'
+                    : restoredNotice;
             const position = (index: number, row: SessionPageRow): SessionPosition => ({
               ...address,
               query,
@@ -214,6 +237,7 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
             });
             return {
               options: sessionRows(sessions, deps, allDirectories),
+              ...(changed && restoredNotice ? { chooseAgain: true } : {}),
               ...(notice ? { notice } : {}),
               ...(target || stale
                 ? { position: { page, value: target?.row.id ?? requested.cursor?.id ?? '' } }
@@ -285,19 +309,48 @@ export async function runSessionPicker(
   deps.assertAdmitting();
   const signal = deps.flow.begin();
   try {
-    const choice = await deps.flow.pick({
-      message: 'Resume a session',
-      ...(deps.memory?.current
-        ? {
-            initialQuery: deps.memory.current.query,
-            initialAllDirectories: deps.memory.current.allDirectories,
-          }
-        : {}),
-      load: createSessionPickerSource(deps),
-    });
-    if (typeof choice !== 'string' || signal.aborted) return undefined;
-    deps.assertAdmitting();
-    return choice;
+    const memory = deps.memory ?? {};
+    for (;;) {
+      let action: 'rename' | 'actions' | undefined;
+      const choice = await deps.flow.pick({
+        message: 'Resume a session',
+        ...(deps.actions
+          ? {
+              onAction: (value) => {
+                action = value;
+              },
+            }
+          : {}),
+        ...(memory.current
+          ? {
+              initialQuery: memory.current.query,
+              initialAllDirectories: memory.current.allDirectories,
+            }
+          : {}),
+        load: createSessionPickerSource({ ...deps, memory }),
+      });
+      if (typeof choice !== 'string' || signal.aborted) return undefined;
+      deps.assertAdmitting();
+      if (!action) return choice;
+      const current = memory.current;
+      if (!current || !memory.confirmed || current.row.id !== choice || !deps.actions)
+        return undefined;
+      delete memory.confirmed;
+      const result = await deps.actions(action, current.row, signal);
+      if (signal.aborted) return undefined;
+      deps.assertAdmitting();
+      if (result.notice) memory.notice = result.notice;
+      if (result.updated?.title !== undefined)
+        memory.current = {
+          ...current,
+          row: {
+            ...current.row,
+            title: result.updated.title,
+            nameRevision: result.updated.revision,
+            clipped: false,
+          },
+        };
+    }
   } finally {
     await deps.flow.end();
   }

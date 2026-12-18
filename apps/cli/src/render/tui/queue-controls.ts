@@ -5,8 +5,15 @@ import { exitKey, keyToken } from './legend.js';
 export const QUEUE_KEYS = `${keyToken('Ctrl+X')} ${keyToken('q')}`;
 export const QUEUE_ACTIONS_MIN_COLUMNS = 72;
 export const QUEUE_REMOVED_NOTICE = 'Removed the waiting message';
-export const queuePrefixHint = (plain: boolean) =>
-  exitRow([{ keys: 'q', verb: 'Queue' }], exitKey.close('Esc', 'back'), plain);
+export const queuePrefixHint = (plain: boolean, hasHead = true, rename = false) =>
+  exitRow(
+    [
+      ...(hasHead ? [{ keys: 'q', verb: 'Queue' }] : []),
+      ...(rename ? [{ keys: 'r', verb: 'Rename chat' }] : []),
+    ],
+    exitKey.close('Esc', 'back'),
+    plain,
+  );
 export const queueRemoveHint = (plain: boolean) =>
   exitRow([{ keys: 'd', verb: 'Remove message' }], exitKey.close('Esc', 'back'), plain);
 export const queueBackHint = (plain: boolean) => exitRow([], exitKey.close('Esc', 'back'), plain);

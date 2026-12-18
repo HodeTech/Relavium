@@ -58,6 +58,11 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
   },
   {
     file: 'render/tui/chat-keys.ts',
+    contains: 'Ctrl+X then r',
+    reason: 'the shortcut label in the /help table, tested on both mounted chat hosts',
+  },
+  {
+    file: 'render/tui/chat-keys.ts',
     contains: 'Ctrl+X then q',
     reason: 'the key sequence label in the /help table, with its description in the next column',
   },

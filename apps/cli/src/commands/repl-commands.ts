@@ -20,7 +20,11 @@
  */
 
 import { CHAT_MODES, REASONING_EFFORTS } from '@relavium/shared';
-import { settingsHomeHint, settingsSectionsFor } from '../config/operator-settings.js';
+import {
+  settingsHomeSummary,
+  settingsHomeHint,
+  settingsSectionsFor,
+} from '../config/operator-settings.js';
 
 import type { Surface } from '../render/surface.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -660,7 +664,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       ...inChats({
         group: 'model',
         rank: 60,
-        description: `Edit preferences. ${settingsHomeHint}`,
+        description: `Edit preferences. ${settingsHomeSummary}`,
         positional: { name: 'section', values: settingsSectionsFor(false).map(({ id }) => id) },
         surface: 'popup',
         available: ({ turnRunning }) =>
@@ -753,6 +757,21 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
         surface: 'popup',
       }),
     },
+  },
+  {
+    name: 'rename',
+    label: 'Rename chat',
+    effect: 'write',
+    rest: true,
+    // Both hosts claim the literal line before parsing. An unexpected
+    // dispatch has no authority to write and never echoes the arguments.
+    run: (ctx) => ctx.help(),
+    placements: inChats({
+      group: 'context',
+      rank: 7,
+      description: 'Edit this chat’s local name. The workflow name stays the same.',
+      surface: 'popup',
+    }),
   },
   {
     name: 'compact',
@@ -1213,6 +1232,7 @@ export const commandHeadings: Readonly<Record<CommandGroup, string>> = {
 /** Syntax is derived from the same arguments and scoped choices used at dispatch. */
 export function commandExamples(command: ReplCommand): string[] {
   const prefix = '/' + command.name;
+  if (command.name === 'rename') return [prefix + ' [name]'];
   if (command.rest) {
     const flag = command.args?.[0]?.flag;
     return [
@@ -1234,6 +1254,7 @@ export function commandExamples(command: ReplCommand): string[] {
 const interactiveOnly = new Set([
   'mcp',
   'notes',
+  'rename',
   'details',
   'undo',
   'activity',

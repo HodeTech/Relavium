@@ -24,10 +24,9 @@ export interface QueuedDraft {
 export interface QueuedMessage extends QueuedDraft {
   readonly bytes: number;
 }
-export interface QueueControls {
-  readonly kind: 'prefix' | 'remove';
-  readonly head: QueuedMessage;
-}
+export type QueueControls =
+  | { readonly kind: 'prefix'; readonly head: QueuedMessage | undefined; readonly rename?: true }
+  | { readonly kind: 'remove'; readonly head: QueuedMessage };
 interface Release {
   readonly messages: readonly QueuedMessage[];
 }

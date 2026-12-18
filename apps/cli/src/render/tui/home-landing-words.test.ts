@@ -140,6 +140,11 @@ const WORKS_IN_A_CHAT = (word: string): string =>
  * The test fails for a registry name that is not here, so a new command has to be given its answer.
  */
 const ANSWERS: Readonly<Record<string, (home: Home) => void | Promise<void>>> = {
+  rename: (home) => {
+    expect(home.controller.getSnapshot().notice).toBe(
+      'Open /resume, choose a chat and press [Ctrl+R] to rename it.',
+    );
+  },
   help: (home) => {
     // A popup `driveHome` always wires; with none, the one line every word with no port says.
     expect(home.controller.getSnapshot().notice).toBe('/help is not available here.');

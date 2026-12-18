@@ -700,6 +700,12 @@ A protected run with an active dispatch hold is not offered for a gate decision,
 
 ### `relavium chat-list`
 
+Both list spellings use the [saved chat name](chat-session.md#chat-names).
+An unavailable title appears as **Untitled** in human output and `null` in
+JSON. A host-added clipping mark is absent from JSON. Deleted and archived
+chats stay out of lists, resume and chat export until restored through
+their [own maintenance action](settings.md#chat-history).
+
 Lists past [agent sessions](../contracts/agent-session-spec.md) from `history.db`, most recently
 updated first. Soft-deleted sessions are excluded. An empty history exits successfully.
 

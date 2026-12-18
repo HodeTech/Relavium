@@ -65,6 +65,14 @@ export const CHAT_KEYS = {
     verb: 'from an empty draft, take the last queued message back to edit it',
     presses: [{ input: '', key: { upArrow: true } }],
   },
+  rename: {
+    keys: 'Ctrl+X then r',
+    verb: 'rename this chat while idle and keep your draft',
+    presses: [
+      { input: 'x', key: { ctrl: true } },
+      { input: 'r', key: {} },
+    ],
+  },
   queueManage: {
     keys: 'Ctrl+X then q',
     verb: 'open the waiting message controls to remove the shown message',

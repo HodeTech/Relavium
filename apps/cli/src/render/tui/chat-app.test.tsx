@@ -292,6 +292,54 @@ describe('ChatApp — raw Ctrl-Z job-control routing (G0)', () => {
 });
 
 describe('ChatApp bracketed paste — ink-7 usePaste channel (ADR-0068)', () => {
+  it.each(['typed', 'pasted', 'split', 'suffix'] as const)(
+    'keeps a %s /rename argument out of recall and display text',
+    async (mode) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      queueDraft(store, 'held', [], false);
+      store.updateQueue(pauseQueue);
+      const edits: string[] = [];
+      store.bindRenameChat((raw) => {
+        edits.push(raw);
+      });
+      const submitted: { line: string; display: string | undefined }[] = [];
+      const { lastFrame, stdin } = mountChat(store, {
+        onSubmit: (line, display) => {
+          submitted.push({ line, display });
+          return Promise.resolve();
+        },
+      });
+      await waitFor(() => !!lastFrame());
+      const before = store.getSnapshot().queue;
+      const line = '/rename PrivateDraft  @literal';
+      const at = mode === 'pasted' ? 0 : mode === 'typed' ? line.length : mode === 'split' ? 3 : 7;
+      for (const char of line.slice(0, at)) stdin.write(char);
+      if (at < line.length) stdin.write(bracketed(line.slice(at)));
+      await settleFrames();
+      expect(submitted).toEqual([]);
+      expect(edits).toEqual([]);
+      stdin.write('\r');
+      await settleFrames();
+      expect(submitted).toEqual([]);
+      expect(edits).toEqual([line]);
+      expect(store.getSnapshot().queue).toBe(before);
+      stdin.write('\x1b[A');
+      await settleFrames();
+      expect(lastFrame()).not.toContain('PrivateDraft');
+    },
+  );
+
+  it('hides a credential-shaped name before opening the editor', async () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const { lastFrame, stdin } = mountChat(store);
+    await waitFor(() => !!lastFrame());
+    const credential = 'sk-proj-' + 'aB93'.repeat(13);
+    stdin.write(bracketed('/rename ' + credential));
+    await settleFrames();
+    expect(lastFrame()).not.toContain('aB93');
+    expect(lastFrame()).toContain('[name hidden]');
+  });
+
   it('inserts an idle paste into the compose buffer', async () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const { lastFrame, stdin } = mountChat(store);

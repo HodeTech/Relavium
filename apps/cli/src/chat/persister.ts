@@ -44,7 +44,7 @@ import {
   durableToolResult,
   type SessionOriginBinding,
 } from './persisted-origin.js';
-import { deriveSessionTitle } from './session-title.js';
+import type { LocalChatName } from '@relavium/shared';
 
 /**
  * A model-string → `model_catalog.id` resolver ([ADR-0059]) — the FK target of `session_messages.model_id` /
@@ -179,6 +179,7 @@ export interface TurnReceipt {
 }
 
 export interface SessionPersister {
+  ownsWriter?(): boolean;
   /** Insert the session row and subscribe the stream. Call once, before the first turn. Idempotent-guarded. */
   start(): void;
   /**
@@ -204,6 +205,7 @@ export interface SessionPersister {
     binding?: SessionOriginBinding,
     evidence?: SessionEvidenceInput,
     receipt?: TurnReceipt,
+    localName?: LocalChatName,
   ): void;
   /**
    * Persist ONE conservative budget commitment (ADR-0074 §2/§4) — the estimate twin of the `cost:updated` write.
@@ -268,6 +270,7 @@ export function createSessionPersister(
   let pendingUser: ReturnType<typeof stageInstruction> | undefined;
   let origin: SessionOriginBinding | undefined;
   let pendingReceipt: TurnReceipt | undefined;
+  let pendingName: LocalChatName | undefined;
   let pendingUserDisplayText: string | undefined;
   let hasSavedTurns = false;
   let flushApprovalDecisions: (() => void) | undefined;
@@ -367,15 +370,11 @@ export function createSessionPersister(
   const adoptRecordSlot = (slot: SessionRecordSlot): void => {
     sequenceNumber = Math.max(sequenceNumber, slot.sequenceNumber + 1);
   };
-  // Derived from the FIRST user message so the Home list shows a readable label (2.5.B). Set once; a resumed
-  // session hydrates the existing title in start() so a later message never overwrites it.
-  let title: string | undefined;
-
   /** Build the session row. `staged` supplies the values a not-yet-committed turn is ABOUT to adopt, so the
    *  row written inside `writeTurn`'s transaction matches exactly what this process commits on success. */
   const record = (
     status: SessionStatus,
-    staged: { title?: string | undefined; input?: number; output?: number } = {},
+    staged: { input?: number; output?: number } = {},
   ): AgentSessionRecord => ({
     id: deps.sessionId,
     agentSlug: deps.agent.id,
@@ -391,7 +390,6 @@ export function createSessionPersister(
     totalCostMicrocents,
     createdAt,
     updatedAt: iso(),
-    ...((staged.title ?? title) === undefined ? {} : { title: staged.title ?? title }),
     // The session's coarse primary model (ADR-0059) — the bound model's `model_catalog.id` (the FK target), so a
     // reseat's new persister records the switched model. Omitted (NULL) when the model is not cataloged. Per-turn
     // attribution rides each assistant `SessionMessage.modelId`; this is the row-level label.
@@ -430,13 +428,6 @@ export function createSessionPersister(
   ): void => {
     const direct = instruction.type === 'session_evidence' ? instruction : undefined;
     const scope = protection(origin, direct);
-    const titleSource =
-      instruction.type === 'text'
-        ? instruction.text
-        : instruction.type === 'session_instruction' || instruction.purpose === 'attachment'
-          ? instruction.instruction
-          : '';
-    const nextTitle = title ?? deriveSessionTitle(titleSource);
     // STAGE the whole turn against provisional sequence numbers, then write it in ONE transaction (#228).
     // Nothing in-memory moves until that write succeeds, so a failure leaves neither a half-written turn
     // in the transcript nor a phantom sequence in this process.
@@ -490,7 +481,8 @@ export function createSessionPersister(
         message,
         ...(message === user && userDisplayText !== undefined ? { meta: { userDisplayText } } : {}),
       })),
-      session: record('active', { title: nextTitle, input: nextInput, output: nextOutput }),
+      session: record('active', { input: nextInput, output: nextOutput }),
+      ...(pendingName ? { localName: pendingName } : {}),
       ...(activeContext === undefined ? {} : { activeContext }),
     });
     if (activeContext !== undefined) skills?.acknowledge(activeContext);
@@ -499,7 +491,6 @@ export function createSessionPersister(
     // a turn whose messages did not persist (the same rule the comment above states for an errored or
     // aborted turn), so advancing them ahead of the write made a failed turn's tokens leak into the next
     // turn's row — the session then claimed two turns' tokens for one visible exchange.
-    title = nextTitle;
     hasSavedTurns = true;
     sequenceNumber += staged.length;
     realMessageSeqs.push(user.sequenceNumber);
@@ -598,10 +589,8 @@ export function createSessionPersister(
             (event.error === undefined && event.stopReason !== 'aborted')) &&
           pendingUser !== undefined
         ) {
-          // Derive the title HERE (not in beginUserTurn) — from the FIRST user message of an exchange that PERSISTS (a
-          // completed one, or a turn retained as interrupted, ADR-0119) of a titleless session, so a rolled-back turn
-          // never labels the row. A blank message yields
-          // undefined, so the next non-blank completed message becomes the title; a resumed session keeps its own.
+          // Only a retained exchange commits its staged name. Ordinary session
+          // flushes cannot rewrite either the name or the export seed.
           // A failed write already skipped the reset below by throwing, so `pendingUser` survived — but
           // only by ACCIDENT, and the next `beginUserTurn` overwrote it anyway, losing an exchange the
           // in-memory session still showed (#W15-4). The failure is now latched as well, which is what makes
@@ -633,6 +622,7 @@ export function createSessionPersister(
         skills?.discardTurn();
         pendingUser = undefined;
         pendingReceipt = undefined;
+        pendingName = undefined;
         pendingUserDisplayText = undefined;
         assistantText = '';
         turnModelCatalogId = undefined;
@@ -723,6 +713,10 @@ export function createSessionPersister(
 
   let releaseSessionWriter: (() => void) | undefined;
   const persister: SessionPersister = {
+    ownsWriter: () =>
+      started &&
+      !closed &&
+      (releaseSessionWriter !== undefined || deps.claimSessionWriter === undefined),
     start(): void {
       if (closed) throw new Error('session persistence is closed');
       if (started) return;
@@ -745,7 +739,6 @@ export function createSessionPersister(
             context: fresh.context,
             createdAt: fresh.createdAt,
             ...(fresh.agentId === undefined ? {} : { agentId: fresh.agentId }),
-            ...(fresh.title === undefined ? {} : { title: fresh.title }),
             ...(fresh.modelId === undefined ? {} : { modelId: fresh.modelId }),
           });
         } else {
@@ -757,7 +750,6 @@ export function createSessionPersister(
           totalInputTokens = existing.totalInputTokens;
           totalOutputTokens = existing.totalOutputTokens;
           totalCostMicrocents = existing.totalCostMicrocents;
-          title = existing.title; // a resumed session keeps its original title — never re-derived from a new message
           // ADR-0062: seed the real-message sequences from the SAME projection the engine resumes from
           // (`resumableMessageSequences` — past the compaction boundary, completed-turn projected, trailing-unanswered-
           // `user` rolled back), NOT a bare role filter. A role-only seed would include a rolled-back trailing
@@ -813,21 +805,19 @@ export function createSessionPersister(
       binding?: SessionOriginBinding,
       evidence?: SessionEvidenceInput,
       receipt?: TurnReceipt,
+      localName?: LocalChatName,
     ): void {
       // A staged turn that is still pending because its write FAILED must never be overwritten (#W15-4) —
       // that overwrite is how the durable transcript lost an exchange the in-memory session still had. The
       // host refuses new egress once `durabilityFailure` is set, so this is the backstop rather than the
       // gate; on the healthy path `pendingUser` is always cleared by the turn terminal above.
       if (durabilityFailure !== undefined) return;
-      // Only STAGE the user text; the title is derived when (and if) the exchange COMPLETES + persists (see
-      // `session:turn_completed`). Deriving it here would stamp the session row with a title from an ABORTED /
-      // errored first turn whose message rows are rolled back (a turn the engine does not retain) — a label with no
-      // transcript behind it.
       if (binding && origin && origin !== binding)
         throw new Error('Cannot change the live conversation owner.');
       origin ??= binding;
       pendingUser = stageInstruction(text, origin, evidence);
       pendingReceipt = receipt;
+      pendingName = localName;
       if (receipt) receipt.earlier = hasSavedTurns;
       pendingUserDisplayText = userDisplayText;
       assistantText = '';
