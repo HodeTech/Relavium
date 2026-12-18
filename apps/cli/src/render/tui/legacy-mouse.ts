@@ -1,3 +1,5 @@
+import { StringDecoder } from 'node:string_decoder';
+
 /**
  * Ink breaks X10 into an ordinary "[M" key followed by text (which may
  * include typing after the coordinates). At that point the ESC is gone.
@@ -77,12 +79,17 @@ export function legacyMouseFilter() {
  * on the native stream so suspension and the final owner can detach it. */
 export function withoutLegacyMouse(input: NodeJS.ReadStream): NodeJS.ReadStream {
   const filter = legacyMouseFilter();
+  // X10's offset coordinates are individual bytes. Decoding first can
+  // combine them into one character and consume the next key as a coordinate.
+  // Keep the native stream byte-oriented. This reader alone owns UTF-8 state.
+  let decoder = new StringDecoder('utf8');
   let wake: unknown;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let ready = '';
   const detach = () => {
     clearTimeout(timeout);
     filter.reset();
+    decoder = new StringDecoder('utf8');
     ready = '';
     wake = undefined;
   };
@@ -91,7 +98,7 @@ export function withoutLegacyMouse(input: NodeJS.ReadStream): NodeJS.ReadStream 
       return;
     // Preserve raw legacy keys. Converting Escape to CSI-u would invent a
     // fresh press and bypass the held-key guards on queues and notices.
-    ready = filter.flush();
+    ready = decoder.end(Buffer.from(filter.flush(), 'latin1'));
     if (ready) Reflect.apply(wake, input, []);
   }
   function read(): unknown {
@@ -102,16 +109,24 @@ export function withoutLegacyMouse(input: NodeJS.ReadStream): NodeJS.ReadStream 
     }
     for (;;) {
       const next: unknown = input.read();
-      if (typeof next !== 'string' || !next) return next;
+      if (!Buffer.isBuffer(next) && typeof next !== 'string') return next;
+      if (!next.length) return next;
       clearTimeout(timeout);
-      const text = filter.push(next);
+      // Latin-1 is a reversible one-code-unit-per-byte view for the scanner.
+      // An earlier owner may have selected UTF-8. Recover the encoded length
+      // of valid text without changing the shared stream's decoder.
+      const bytes = typeof next === 'string' ? Buffer.from(next, 'utf8') : next;
+      const text = decoder.write(Buffer.from(filter.push(bytes.toString('latin1')), 'latin1'));
       const delay = filter.flushDelay();
       if (delay !== undefined) timeout = setTimeout(flush, delay);
       if (text) return text;
     }
   }
   return new Proxy(input, {
-    get(target, property): unknown {
+    get(target, property, receiver: unknown): unknown {
+      // Ink asks for UTF-8 on every raw-mode transition. Provide it in read()
+      // without changing the shared stream on mount, suspension or teardown.
+      if (property === 'setEncoding') return () => receiver;
       if (property === 'read') return read;
       const value: unknown = Reflect.get(target, property, target);
       if (typeof value !== 'function') return value;

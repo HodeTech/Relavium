@@ -93,6 +93,46 @@ it.each([true, false])(
   },
 );
 
+it.each([
+  { locale: 'C', color: true },
+  { locale: 'C.UTF-8', color: false },
+  { locale: 'C.UTF-8', color: true },
+])(
+  'keeps the title cut in the selected form ($locale, colour $color)',
+  async ({ locale, color }) => {
+    const display = createSurfaceDisplay(captureIo({ TERM: 'xterm', LC_ALL: locale }).io, {
+      color,
+    });
+    display.start({ altScreen: true, mouse: false, copyOnSelect: false });
+    const store = createChatStore(color, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    const first = 'a'.repeat(41);
+    const transcript: TranscriptEntry[] = [{ role: 'user', text: first }];
+    const capture = render(
+      paintRoot(
+        <Box flexDirection="column" height={24}>
+          <ChatView
+            state={{ ...store.getSnapshot().state, transcript }}
+            tick={0}
+            nowMs={0}
+            color={color}
+            editor={emptyEditor()}
+            running={false}
+            mode="ask"
+            reasoningVisible={false}
+            columns={80}
+            viewport={{ rows: 24, cols: 80, scroll: INITIAL_SCROLL, onMeasure: () => {} }}
+          />
+        </Box>,
+        display,
+      ),
+    );
+    const lines = () => stripTerminalControls(capture.lastFrame() ?? '').split('\n');
+    await waitFor(() => lines().some((line) => line.includes(first)));
+    const mark = color && locale !== 'C' ? '…' : '...';
+    expect(lines()[0]).toContain('a'.repeat(39) + mark);
+  },
+);
+
 it('uses plain rules and key separators on a colour-capable checkpoint in the C locale', async () => {
   const store = createChatStore(true, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
   const answer = store.requestCheckpoint({ rounds: 32, interval: 32 });

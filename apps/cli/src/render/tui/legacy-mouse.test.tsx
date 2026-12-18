@@ -1,6 +1,7 @@
 import { useInput, usePaste } from 'ink';
 import { expect, it, vi } from 'vitest';
-import { legacyMouseFilter } from './legacy-mouse.js';
+import { OwnedTtyInput } from '../../test-support.js';
+import { legacyMouseFilter, withoutLegacyMouse } from './legacy-mouse.js';
 import { mountInk } from './surface-matrix/mount.js';
 
 const REPORT = '\x1b[M #!';
@@ -73,5 +74,119 @@ it('does not create a key or a selection for legacy coordinates on a mounted ter
   } finally {
     vi.useRealTimers();
     m.unmount();
+  }
+});
+
+it('consumes byte coordinates before decoding Unicode and preserves adjacent input', async () => {
+  const keys: string[] = [];
+  const pastes: string[] = [];
+  function Read() {
+    useInput((input, key) => {
+      keys.push(key.escape ? 'escape' : key.return ? 'enter' : input);
+    });
+    usePaste((text) => {
+      pastes.push(text);
+    });
+    return null;
+  }
+  const m = mountInk(<Read />, {
+    size: { cols: 220, rows: 110 },
+    color: false,
+    renderer: 'alt',
+  });
+  try {
+    await m.settle();
+    // X10 is byte-oriented. Coordinates (162, 96) encode one UTF-8 code point.
+    // The second pair looks like the beginning of a three-byte code point.
+    const pair = Buffer.from([27, 91, 77, 32, 194, 128]);
+    const prefix = Buffer.from([27, 91, 77, 32, 225, 128]);
+    m.stdin.push(Buffer.concat([pair, Buffer.from('hello')]));
+    await vi.waitFor(() => expect(keys).toEqual(['hello']));
+    keys.length = 0;
+    const paste = '\x1b[200~' + REPORT + '🪴' + '\x1b[201~';
+    const text = Buffer.concat([
+      prefix,
+      Buffer.from('界'),
+      pair,
+      Buffer.from(paste),
+      pair,
+      Buffer.from('\x1b'),
+    ]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    for (const byte of text) {
+      m.stdin.push(Buffer.from([byte]));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    await vi.advanceTimersByTimeAsync(41);
+    expect(keys).toEqual(['界', 'escape']);
+    expect(pastes).toEqual([REPORT + '🪴']);
+    expect(m.stdin.readableEncoding).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    m.unmount();
+  }
+  expect(m.stdin.isRaw).toBe(false);
+  expect(m.stdin.listenerCount('readable')).toBe(0);
+});
+
+it.each([false, true])(
+  'preserves a local command and Return immediately after a wide X10 report (prior UTF-8 owner %s)',
+  (encoded) => {
+    const tty = new OwnedTtyInput();
+    if (encoded) tty.setEncoding('utf8');
+    const input = withoutLegacyMouse(tty);
+    try {
+      const report = Buffer.from([27, 91, 77, 32, 194, 128]);
+      input.setEncoding('utf8');
+      for (const key of ['/cost\r', '\r']) {
+        tty.push(Buffer.concat([report, Buffer.from(key)]));
+        expect(input.read()).toBe(key);
+      }
+      expect(tty.readableEncoding).toBe(encoded ? 'utf8' : null);
+    } finally {
+      input.setRawMode(false);
+      tty.destroy();
+    }
+  },
+);
+
+it('retires delayed reports and partial UTF-8 with the raw input owner', async () => {
+  const tty = new OwnedTtyInput();
+  const input = withoutLegacyMouse(tty);
+  const keys: unknown[] = [];
+  const read = () => {
+    const key: unknown = input.read();
+    if (key !== null) keys.push(key);
+  };
+  const write = async (bytes: Buffer) => {
+    tty.push(bytes);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    expect(input.setEncoding('utf8')).toBe(input);
+    input.setRawMode(true);
+    input.addListener('readable', read);
+    const head = Buffer.from([27, 91, 77, 32, 194]);
+    await write(head);
+    await vi.advanceTimersByTimeAsync(190);
+    await write(Buffer.from([128, 65]));
+    expect(keys).toEqual(['A']);
+    await write(Buffer.from([240, 159]));
+    await write(head);
+    input.setRawMode(false);
+    input.removeListener('readable', read);
+    expect(tty.listenerCount('readable')).toBe(0);
+    expect(tty.readableEncoding).toBeNull();
+    input.setRawMode(true);
+    input.addListener('readable', read);
+    await vi.advanceTimersByTimeAsync(300);
+    await write(Buffer.from('again'));
+    expect(keys).toEqual(['A', 'again']);
+  } finally {
+    input.removeListener('readable', read);
+    input.setRawMode(false);
+    tty.destroy();
+    vi.useRealTimers();
   }
 });

@@ -1913,6 +1913,11 @@ selected by `--agent`), the chat's cost cap, the effective [optional turn limits
 session appears in `relavium chat-list` and can be resumed. A stopped turn retains its interruption marker under the chat's usual
 persistence rules. Reaching the within-turn tool limit ends the turn with `turn_limit`.
 
+If the [token budget](settings.md#agents--budgets) prevents the initial message,
+print mode exits with configuration error `2` before sending it. Check the
+configuration files and their links, the active limit and saved usage before
+trying again. This also applies to `--json`.
+
 ```text
 $ relavium chat -p "summarise what this repository does"
 ```

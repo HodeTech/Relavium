@@ -219,7 +219,9 @@ export function createOperatorSettingsPort(
     display: global.display,
     noAltScreen: global.noAltScreen === true,
     noMouse: global.noMouse === true,
-    load: () => runtime.read(cwd),
+    // Every page refresh also publishes the live chat budget to the footer.
+    // A broken link cannot clear a hold observed by the send path.
+    load: () => runtime.read(cwd, 'budget'),
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     web: {

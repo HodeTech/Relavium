@@ -4,6 +4,8 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
+  symlinkSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -63,6 +65,7 @@ describe('operator Settings', () => {
     section?: SettingsSection,
     options: {
       configPath?: string;
+      beforeOpen?: () => void;
       display?: OperatorSettingsPort['display'];
       surface?: SettingsPort['surface'];
       openDoctor?: () => Promise<void>;
@@ -85,6 +88,7 @@ describe('operator Settings', () => {
       ...(options.activeLimits ? { activeLimits: options.activeLimits } : {}),
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
     };
+    options.beforeOpen?.();
     const opened = openOperatorSettings(
       {
         host: state.host,
@@ -652,6 +656,55 @@ describe('operator Settings', () => {
     test.answer();
     expect(existsSync(test.port.target)).toBe(false);
   });
+
+  it.each(['project', 'operator'])(
+    'keeps an unavailable %s budget unverified on the settings page and in the footer',
+    (source) => {
+      const target = join(home, 'source');
+      const offline = join(home, 'offline');
+      const project = source === 'project';
+      const link = project ? join(cwd, '.relavium') : join(home, 'operator');
+      mkdirSync(target);
+      writeFileSync(
+        join(target, project ? 'project.toml' : 'config.toml'),
+        project ? '[chat]\nmax_total_tokens = 15\n' : '[preferences]\nchat_max_total_tokens = 15\n',
+      );
+      symlinkSync(target, link, 'junction');
+      const test = rig('delegation', {
+        surface: 'standalone-chat',
+        ...(project ? {} : { configPath: join(link, 'config.toml') }),
+        beforeOpen: () => renameSync(target, offline),
+      });
+      expect(test.port.onChatTokenCap).toHaveBeenLastCalledWith('unverified');
+      expect(test.step().state.content).toMatchObject({
+        kind: 'error',
+        what: 'Configuration could not be read.',
+      });
+      renameSync(offline, target);
+      test.key('r');
+      expect(test.port.onChatTokenCap).toHaveBeenLastCalledWith(15);
+    },
+  );
+
+  it.each(['edit', 'restore'])(
+    'stops a budget %s if the project link breaks before confirmation',
+    (action) => {
+      const target = join(cwd, 'source');
+      const configPath = join(home, 'operator.toml');
+      const original = '[preferences]\nchat_max_total_tokens = 15\n';
+      mkdirSync(target);
+      symlinkSync(target, join(cwd, '.relavium'), 'junction');
+      writeFileSync(configPath, original);
+      const test = rig('delegation', { configPath });
+      const change =
+        action === 'edit'
+          ? test.port.prepare('preferences.chat_max_total_tokens', 30)
+          : test.port.prepareRestore();
+      renameSync(target, join(cwd, 'unavailable'));
+      expect(() => change.publish()).toThrow();
+      expect(test.bytes()).toBe(original);
+    },
+  );
 
   it('keeps the reviewed project cap after Off and refuses a changed repository on reset', () => {
     const project = join(cwd, '.relavium', 'project.toml');

@@ -216,7 +216,7 @@ function cleanDirectory(label: string): string {
   return `${cutMark()}${clean(label.slice(PATH_ELLIPSIS.length))}`;
 }
 
-const cutMark = (): string => (plainFormInForce() ? '...' : PATH_ELLIPSIS);
+export const cutMark = (): string => (plainFormInForce() ? '...' : PATH_ELLIPSIS);
 function cutDirectory(
   label: string,
   room: number,

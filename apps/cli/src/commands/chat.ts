@@ -4044,6 +4044,17 @@ export function createChatLineHandler(
     await command.run(context, tokens); // may be async (/cost, /doctor); never fire-and-forget
   };
 
+  // Print mode has no popup and no later message. A refused admission
+  // produces no turn_completed event for drivePrint to inspect.
+  const sendPrintTurn = (message: string) =>
+    sendUserTurn(message, undefined, undefined, undefined, undefined, (pause) => {
+      throw new CliError(
+        'config_error',
+        pause.message +
+          ' No message was sent. Check the chat budget, configuration files and saved usage before retrying.',
+      );
+    });
+
   async function sendUserTurn(
     line: string,
     display?: string,
@@ -4619,8 +4630,8 @@ export function createChatLineHandler(
             workOwner.enter(() => processLine(raw, display, source, admit, onPause)),
     sendLiteral: (message) =>
       workOwner === undefined
-        ? sendUserTurn(message)
-        : workOwner.enter(() => sendUserTurn(message)),
+        ? sendPrintTurn(message)
+        : workOwner.enter(() => sendPrintTurn(message)),
     delegationHost,
     closeDelegations: () => delegationHost?.close() ?? Promise.resolve(),
     cancelOnce,

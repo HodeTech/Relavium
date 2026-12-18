@@ -1,9 +1,8 @@
 import { deriveSessionTitle } from '../../chat/session-title.js';
-import { PATH_ELLIPSIS } from '../notation.js';
 import { flowLine } from './flow-text.js';
 import { frameRows, WORDMARK } from './home-layout.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
-import { keepStart } from './status-line.js';
+import { cutMark, keepStart } from './status-line.js';
 import { displayWidth } from './viewport.js';
 
 /**
@@ -162,7 +161,7 @@ export interface HeaderRow {
  * (the persister's own cut, or a title stored by an older session), and a header that cut the same title again would then show two styles of cut in
  * one row (OB7-L6). Only the END is mapped: three dots inside a title are the person's own words.
  */
-const trailingEllipsis = (title: string): string => title.replace(/\.{3}$/u, PATH_ELLIPSIS);
+const trailingEllipsis = (title: string): string => title.replace(/\.{3}$/u, cutMark());
 
 /**
  * The header row for `columns` columns: the wordmark at the left edge and the title ENDING at the last column, so the row is exactly

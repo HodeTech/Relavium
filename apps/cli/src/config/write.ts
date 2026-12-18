@@ -558,7 +558,13 @@ export function preparePreferenceRestore(
     options.configPath,
     options.observer,
     (existing, candidate) => {
-      const { project, workspace } = validateSettingContext(options, existing, candidate, []);
+      const { project, workspace } = validateSettingContext(
+        options,
+        existing,
+        candidate,
+        [],
+        fields.some(({ row }) => isBudgetKey(row.name)) ? 'verify-budget' : undefined,
+      );
       const next = fields.map(({ row, previous }): PreferenceRemoval => {
         let policy;
         if (isBudgetKey(row.name))
@@ -635,6 +641,7 @@ export function prepareOperatorSetting(
         existing,
         candidate,
         row.kind === 'count' && row.chatLimit !== undefined ? [row.chatLimit] : [],
+        isBudgetKey(row.name) ? 'verify-budget' : undefined,
       );
       if (!isBudgetKey(row.name)) return;
       const next = describeBudget(row.name, project?.chat, workspace?.chat, candidate);
@@ -691,10 +698,11 @@ function validateSettingContext(
   existing: GlobalConfig,
   candidate: GlobalConfig,
   keys: readonly ChatLimitKey[],
+  policy?: 'verify-budget',
 ): ReturnType<typeof loadRepositoryConfig> {
   let repository: ReturnType<typeof loadRepositoryConfig>;
   try {
-    repository = loadRepositoryConfig(options.cwd, options.home ?? homedir());
+    repository = loadRepositoryConfig(options.cwd, options.home ?? homedir(), policy);
   } catch (cause) {
     options.observer?.failed();
     throw cause;
