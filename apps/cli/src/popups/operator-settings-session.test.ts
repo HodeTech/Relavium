@@ -136,6 +136,60 @@ describe('operator Settings', () => {
     };
   };
 
+  it('keeps a failed Stop unconfirmed until a new read succeeds and allows a deliberate retry', () => {
+    let readable = true;
+    let enabled = true;
+    const change = vi.fn(() => {
+      if (change.mock.calls.length === 1) {
+        readable = false;
+        throw new Error('Operator store unavailable');
+      }
+      enabled = false;
+      return { version: 1 as const, operator: 'a'.repeat(64), generation: 'next', grant: null };
+    });
+    const test = rig('requests', {
+      titles: {
+        read: () => {
+          if (!readable) throw new Error('Permission status unavailable');
+          return {
+            operator: 'a'.repeat(64),
+            process: '00000000-0000-4000-8000-000000000000',
+            generation: 'current',
+            active: enabled,
+            enabled,
+            target: {
+              address: 'http://127.0.0.1:11434/v1',
+              connection: 'b'.repeat(64),
+              connectionId: 'test',
+              deployment: {
+                provider: 'local-chat',
+                route: 'default',
+                model: 'devstral:24b',
+                routeKey: 'c'.repeat(64),
+              },
+            },
+          };
+        },
+        change,
+        matches: () => true,
+      },
+    });
+    const row = () => test.rows().all.find((line) => line.includes('Automatic chat titles'));
+    expect(row()).toContain('On');
+    test.key('', ENTER);
+    expect(row()).toContain('Unconfirmed');
+    expect(row()).not.toContain('Off');
+    test.key('', ENTER);
+    expect(row()).toContain('Unconfirmed');
+    readable = true;
+    test.key('', ENTER);
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(row()).toContain('On');
+    test.key('', ENTER);
+    expect(change).toHaveBeenCalledTimes(2);
+    expect(row()).toContain('Off');
+  });
+
   it.each(['home', 'home-chat', 'standalone-chat'] as const)(
     'requires a fully displayed title grant and fresh chord on %s',
     (surface) => {

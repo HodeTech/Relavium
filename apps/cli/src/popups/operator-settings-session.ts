@@ -418,14 +418,26 @@ export function openOperatorSettings(
       titleSeen = undefined;
     }
     const seen = titleSeen;
+    if (!seen)
+      return [
+        {
+          id: 'titles-read',
+          label: 'Automatic chat titles',
+          detail: 'Unconfirmed',
+          deliberateEnter: true,
+          enterVerb: 'check again',
+          effect:
+            'Cannot read permission. Earlier access may still apply. Check again before changing it.',
+        },
+      ];
     const exactTarget = exactReviewPath(port.target);
-    const canReview = exactTarget && seen?.target && titleDestination(seen.target);
+    const canReview = exactTarget && seen.target && titleDestination(seen.target);
     const effect =
       'New chats on this connection across projects. One extra request uses part of your first task. Edit locally with /rename.';
     const reset: PopupListRow = {
       id: 'titles-reset',
       label:
-        seen?.active && !seen.enabled ? 'Stop earlier title permission' : 'Reset title permission',
+        seen.active && !seen.enabled ? 'Stop earlier title permission' : 'Reset title permission',
       detail: 'Keep saved names',
       deliberateEnter: true,
       enterVerb: 'stop',
@@ -436,21 +448,19 @@ export function openOperatorSettings(
       {
         id: 'titles-automatic',
         label: 'Automatic chat titles',
-        detail: seen?.enabled ? 'On · this CLI' : 'Off',
-        enterVerb: seen?.enabled ? 'turn off' : 'review',
+        detail: seen.enabled ? 'On · this CLI' : seen.active ? 'Earlier permission' : 'Off',
+        enterVerb: seen.enabled ? 'turn off' : 'review',
         deliberateEnter: true,
-        enabled: !!canReview || !!seen?.enabled,
+        enabled: !!canReview || seen.enabled,
         ...(canReview
           ? { effect }
           : {
               reason: !exactTarget
                 ? 'Cannot display the complete operator file. Choose another target.'
-                : seen
-                  ? 'Requires a reviewed keyless local chat model with a verified zero price and spare request capacity.'
-                  : 'Private title settings unavailable.',
+                : 'Requires a reviewed keyless local chat model with a verified zero price and spare request capacity.',
             }),
       },
-      ...(seen ? [reset] : []),
+      reset,
     ];
   }
   function finishTitleSetting(
@@ -1751,6 +1761,11 @@ export function openOperatorSettings(
             false,
           );
           titleArmed = context.armReviewedChord();
+          return;
+        }
+        if (step === titleList && titles && selected?.id === 'titles-read') {
+          // A retry can only refresh the view. Never replay a failed change.
+          paintSections(context);
           return;
         }
         if (step === titleList && titles && titleSeen) {

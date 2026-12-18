@@ -74,12 +74,14 @@ export function requestChatName(
   draft: string,
   needsEdit = false,
   suggest?: (state: OrdinaryDraft) => void,
+  initialCursor?: number,
 ) {
   return flow.text({
     message: 'Rename chat  #' + chatReference(id) + '  ·  This folder',
     chatNameField: true,
     ...(suggest ? { titleSuggestion: true, onBack: suggest } : {}),
     initialValue: draft,
+    initialCursor,
     needsEdit,
     escape: 'back',
     validate: invalid,
@@ -156,6 +158,7 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
   let draft = opts.initial || safeChatTitle(before.title) || '';
   let needsEdit = !!draft && (draft.length > 256 || fieldRefuses(draft) || !fieldFits(draft));
   if (needsEdit) draft = '';
+  let cursor: number | undefined;
   while (active()) {
     const answer = await requestChatName(
       flow,
@@ -165,14 +168,17 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
       opts.titles && flow.chord
         ? (saved) => {
             draft = saved.value;
+            cursor = saved.cursor;
             needsEdit = saved.needsEdit;
           }
         : undefined,
+      cursor,
     );
     if (answer === NATIVE_TITLE_SUGGEST && active()) {
       try {
         const suggestion = await suggestName(opts, before.revision);
         if (suggestion) {
+          if (suggestion !== draft) cursor = undefined;
           draft = suggestion;
           needsEdit = false;
         }
@@ -183,6 +189,7 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
     }
     if (typeof answer !== 'string' || !active()) return {};
     needsEdit = false;
+    if (answer !== draft) cursor = undefined;
     draft = answer;
     const name = editableChatName(answer);
     if (!name) continue;

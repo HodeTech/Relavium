@@ -1,7 +1,7 @@
 import type { Key } from 'ink';
 import { isBareEnter } from './chat-input.js';
 import { fieldFits } from './field-line.js';
-import { fieldEdit, insertField, maskedField } from './single-line-editor.js';
+import { alignField, fieldEdit, insertField, maskedField } from './single-line-editor.js';
 import type { PopupOrigin } from '../../popups/frame-model.js';
 import type { Schedule } from '../../popups/notifications.js';
 import { sanitizeInline } from '../sanitize.js';
@@ -53,6 +53,7 @@ export type NativePromptEscape = 'cancel' | 'back';
 /** In-memory draft passed to the owner of an ordinary field on a deliberate
  * step back. A refused paste stays refused until the person edits again. */
 export interface OrdinaryDraft {
+  readonly cursor?: number;
   readonly value: string;
   readonly needsEdit: boolean;
 }
@@ -358,6 +359,7 @@ export interface NativePromptFlow {
     /** This field hands a validated name to a separate guarded review on Tab. */
     chatNameField?: boolean;
     titleSuggestion?: boolean;
+    initialCursor?: number | undefined;
     /** Ordinary form text only. A password always starts empty. */
     initialValue?: string | undefined;
     needsEdit?: boolean;
@@ -742,6 +744,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       readonly needsEdit?: boolean | undefined;
       readonly chatNameField?: boolean | undefined;
       readonly titleSuggestion?: boolean | undefined;
+      readonly initialCursor?: number | undefined;
       readonly details?: readonly string[];
       readonly fallbackNote?: string;
       readonly final?: NativeFinalTone;
@@ -768,7 +771,15 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       )
         throw new Error('The previous field value cannot be restored.');
       secret = initialValue;
-      cursor = initialValue.length;
+      const position = extras?.initialCursor;
+      cursor =
+        extras?.chatNameField &&
+        position !== undefined &&
+        Number.isSafeInteger(position) &&
+        position >= 0 &&
+        position <= secret.length
+          ? alignField({ text: secret, cursor: position }, 'right').cursor
+          : initialValue.length;
     }
     const selected = Math.max(
       0,
@@ -1048,7 +1059,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         key.eventType !== 'release' &&
         visibility?.(snapshot) === true
       ) {
-        saveDraft?.({ value: secret, needsEdit: invalid });
+        saveDraft?.({ value: secret, needsEdit: invalid, cursor });
         finish(NATIVE_TITLE_SUGGEST);
         return;
       }
@@ -1389,6 +1400,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         onBack: options.onBack,
         chatNameField: options.chatNameField,
         titleSuggestion: options.titleSuggestion,
+        initialCursor: options.initialCursor,
         needsEdit: options.needsEdit,
         escape: options.escape ?? 'cancel',
       }),

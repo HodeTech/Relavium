@@ -2484,3 +2484,30 @@ callback signature and reran. All 28 checks and seven builds passed,
 including 36,823 passing CLI tests and 84 skipped. The built CLI has
 251 outputs, 1,174 source inputs and 18 external dependencies. Both
 mutation inventories still resolve at their intended source sites.
+
+### Step 6b · First cumulative D64 review
+
+The independent general review of `4eed79252..9c7d09a3a` found one
+medium and one low. The separate security review found no blocking,
+high, medium or low issues. Its checks included the attempt ceiling,
+private process boundary, spending receipts and terminal controls.
+The package coverage run at that head passed 520 files with 13,943
+tests passing and 13 skipped, 93.91% lines and 91.34% branches.
+All 177 compiled CLI bootstrap checks passed.
+
+- In Settings a failed Stop and a failed subsequent read used to
+  show Off. Reproduced with an active grant. The new state reads
+  Unconfirmed and offers a read-only retry. Recovery shows On until
+  a separate deliberate Stop succeeds. A different active account
+  has an earlier permission to stop. Four focused checks passed.
+- In Rename, moving left and cancelling a suggestion used to move
+  the insertion point to the end. Four failing examples now pass in
+  the 286-test field and channel run. On the built CLI in an 80 by 24
+  terminal I entered `A B`, `İş B`, `👩‍💻B` and `ÖB` (combining mark),
+  pressed Left, Ctrl+G and Escape and typed `x`. It landed immediately
+  before `B` each time. There was one original chat request, zero
+  title requests and no title receipts.
+
+After both corrections all 28 checks and seven builds passed. The CLI
+ran 36,828 passing tests with 84 skipped. The observed inventory still
+matches the 571 permanent CLI usage tests and the secret control counts.

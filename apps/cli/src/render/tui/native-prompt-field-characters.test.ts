@@ -20,6 +20,7 @@ import {
   createNativePromptChannel,
   NATIVE_PROMPT_BACK,
   NATIVE_PROMPT_CANCEL,
+  NATIVE_TITLE_SUGGEST,
   type OrdinaryDraft,
 } from './native-prompt-channel.js';
 
@@ -108,6 +109,48 @@ function open(kind: 'text' | 'password') {
       : channel.flow.password({ message: 'Token' });
   return { ...channel, answer };
 }
+
+it.each(['A ', 'İş ', '👩‍💻', 'O\u0308'])(
+  'restores the caret after a title suggestion following %s',
+  async (prefix) => {
+    const { flow, ui } = createNativePromptChannel();
+    const value = prefix + 'B';
+    let saved: OrdinaryDraft | undefined;
+    flow.begin();
+    ui.bindVisibility(() => true);
+    try {
+      const opening = flow.text({
+        message: 'Name',
+        initialValue: value,
+        chatNameField: true,
+        titleSuggestion: true,
+        onBack: (draft) => {
+          saved = draft;
+        },
+      });
+      ui.input('', { ...none, leftArrow: true });
+      expect(ui.getSnapshot().fieldCursor).toBe(prefix.length);
+      ui.input('g', { ...none, ctrl: true });
+      expect(await opening).toBe(NATIVE_TITLE_SUGGEST);
+      if (!saved) throw new Error('Missing draft');
+      const resumed = flow.text({
+        message: 'Name',
+        initialValue: saved.value,
+        chatNameField: true,
+        initialCursor: saved.cursor,
+      });
+      expect(ui.getSnapshot().fieldCursor).toBe(prefix.length);
+      ui.input('x', none);
+      expect(ui.getSnapshot().display).toBe(prefix + 'xB');
+      flow.cancel();
+      await resumed;
+    } finally {
+      flow.cancel();
+      await flow.end();
+      ui.dispose();
+    }
+  },
+);
 
 describe('a value the field could not show as it is, is refused whole', () => {
   for (const edge of ['start', 'end'] as const) {
