@@ -2170,3 +2170,16 @@ stopped normally, at most 54 characters and 18 output tokens. The first
 16 warm calls took a median of 490.5 ms, maximum 776 ms. The held-out
 six took a median of 518 ms, maximum 693 ms. Direct observations on this
 machine do not qualify CLI cancellation, deadline or participant results.
+
+**Packaging prerequisite.** Both dispatchers now load the same three
+command groups after selection. Kept key and account operations apart
+from route checks. A wider trial pulled keychain and MCP modules into
+provider checks. Rejected it. The chosen grouping kept the bootstrap
+at 67 KiB of statically reachable JS and kept the offline definition
+commands separate. MCP secret management now loads the shared management
+code, including the child process import, without running a server.
+The main build has 249 runtime files against the unchanged ceiling of
+256 and 18 declared external dependencies. All 28 workspace tasks and
+seven builds passed with 36,785 CLI tests passing and 84 skipped. The
+compiled CLI passed 177 bootstrap controls and both package suites
+passed 129 checks. Repeat on the final bundle with title accounting.

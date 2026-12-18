@@ -351,6 +351,11 @@ describes the implemented mechanism; independent acceptance is recorded in the
   refuses any map a build outside prepack leaves in `dist`. The ordinary
   closure check also applies the finalizer's 256 runtime module limit.
   Each runtime module needs exactly one private map in a candidate.
+  Both dispatchers use the same lazy entries for MCP management,
+  provider accounts and provider route operations. Keep these groups
+  behind command selection. Offline definition and file commands have
+  their own guarded entries. Verify the emitted dependency graph and
+  bootstrap checks after changing a group.
 - **Finalizer.** Before any write it accounts for every emitted file (each runtime JS
   output paired with exactly one map, plus the metafile, nothing else). It validates every
   consumed upstream tsc map: exact terminal map link, version 3, matching `file`, empty

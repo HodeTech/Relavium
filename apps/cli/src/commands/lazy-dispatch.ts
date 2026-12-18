@@ -80,7 +80,7 @@ routes.set('models.explain', async (_id, input, ctx) => {
   return modelExplainCommand(input, ctx);
 });
 routes.set('models.add', async (_id, input, ctx) => {
-  const { addManualModelCommand } = await import('./provider-manual.js');
+  const { addManualModelCommand } = await import('./provider-commands.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return addManualModelCommand(input, ctx);
 });
@@ -92,27 +92,27 @@ for (const { action } of MODEL_PREFERENCE_COMMANDS) {
   });
 }
 routes.set('mcp.test', async (_id, input, ctx) => {
-  const { mcpTestCommand } = await import('./mcp-test.js');
+  const { mcpTestCommand } = await import('./mcp-commands.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return mcpTestCommand(input, ctx);
 });
 for (const action of MCP_ATTACHMENT_ACTIONS) {
   routes.set('mcp.' + action, async (_id, input, ctx) => {
-    const { mcpAttachmentCommand } = await import('./mcp-attachment.js');
+    const { mcpAttachmentCommand } = await import('./mcp-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return mcpAttachmentCommand(action, input, ctx);
   });
 }
 for (const action of MCP_SECRET_ACTIONS) {
   routes.set('mcp.' + action, async (_id, input, ctx) => {
-    const { mcpSecretCommand } = await import('./mcp-secret.js');
+    const { mcpSecretCommand } = await import('./mcp-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return mcpSecretCommand(action, input, ctx);
   });
 }
 for (const { action } of MCP_REGISTRATION_ACTIONS) {
   routes.set('mcp.' + action, async (_id, input, ctx) => {
-    const { mcpRegistrationCommand } = await import('./mcp-registration.js');
+    const { mcpRegistrationCommand } = await import('./mcp-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return mcpRegistrationCommand(action, input, ctx);
   });
@@ -126,13 +126,13 @@ for (const { action } of CATALOG_COMMANDS) {
 }
 for (const operation of PROVIDER_LIFECYCLE_COMMANDS) {
   routes.set('provider.' + operation.action, async (_id, input, ctx) => {
-    const { providerLifecycleCommand } = await import('./provider-lifecycle.js');
+    const { providerLifecycleCommand } = await import('./provider-account-commands.js');
     if (ctx.invocation?.registry.termination !== undefined) return 0;
     return providerLifecycleCommand(operation, input, ctx);
   });
 }
 routes.set('provider.checks', async (_id, input, ctx) => {
-  const { providerChecksCommand } = await import('./provider-checks.js');
+  const { providerChecksCommand } = await import('./provider-commands.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return providerChecksCommand(input, ctx);
 });
@@ -162,7 +162,7 @@ routes.set('provider.export', async (_id, input, ctx) => {
   return providerExportDraftCommand(input, ctx);
 });
 routes.set('provider.rebind', async (_id, input, ctx) => {
-  const { providerRebindCommand } = await import('./provider-rebind.js');
+  const { providerRebindCommand } = await import('./provider-account-commands.js');
   if (ctx.invocation?.registry.termination !== undefined) return 0;
   return providerRebindCommand(input, ctx);
 });
