@@ -935,7 +935,10 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
       | {
           readonly status: 'ready';
           readonly review: ToolPreview;
-          readonly publish: (signal?: AbortSignalLike) => Promise<AuthorWorkflowResult>;
+          readonly publish: (
+            signal?: AbortSignalLike,
+            current?: () => boolean,
+          ) => Promise<AuthorWorkflowResult>;
         };
   };
   /** Engine delegate for `run_workflow` — run generated YAML inline, or queue a saved workflow's launch. */

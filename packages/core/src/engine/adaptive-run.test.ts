@@ -144,6 +144,24 @@ describe('interactive workflow ordering', () => {
     expect(r.revision).toBe(1);
     expect(r.claim(0)).toBeUndefined();
   });
+  it('adds a reviewer choice after discovery only through a confirmed revision', () => {
+    const r = launch();
+    const next = { ...task('a'), choice: { key: 'inherit', effort: 'high' as const } };
+    expect(revise(r, [next]).accepted).toBe(false);
+    const op = {
+      action: 'revise' as const,
+      run,
+      base: r.revision,
+      operation: 'confirm',
+      reason: 'Needs a deeper pass',
+      tasks: [next],
+    };
+    expect(r.proposal(op)).toMatchObject([next]);
+    expect(r.plan?.reviewers).toEqual([choice]);
+    expect(r.decide(op, 0, { ...admission, reviewedChoices: true }).accepted).toBe(true);
+    expect(success(r).assignment.choice).toEqual(next.choice);
+    expect(r.plan?.reviewers).toEqual([choice, next.choice]);
+  });
   it('requires review of an exact repair and runs only the failed job again', () => {
     const r = launch();
     revise(
@@ -266,7 +284,7 @@ describe('interactive workflow ordering', () => {
     expect(r.observe(0).jobs.map((j) => j.state)).toEqual(['usable', 'usable', 'usable']);
   });
 
-  it('counts all physical attempts, including the planner, and keeps one safe retry and a planner and two closing slots', () => {
+  it('counts all physical attempts, including the planner, and keeps one safe retry and a planner and three closing slots', () => {
     const r = new AdaptiveRun(run, 0);
     const request = {};
     expect(r.request(0, request, 'planner')).toBe(true);
@@ -282,7 +300,7 @@ describe('interactive workflow ordering', () => {
     const last = {};
     expect(r.request(0, last, scout)).toBe(true);
     expect(r.request(0, last, scout)).toBe(false);
-    for (let i = 17; i < 29; i++) expect(r.request(0, {}, scout)).toBe(true);
+    for (let i = 17; i < 28; i++) expect(r.request(0, {}, scout)).toBe(true);
     expect(r.request(0, {}, scout)).toBe(false);
     expect(r.request(0, {}, 'reply')).toBe(false);
     success(r, scout);
@@ -299,7 +317,7 @@ describe('interactive workflow ordering', () => {
     // All eight retries have already been used, including the planner.
     expect(r.request(0, final, 'reply')).toBe(false);
     expect(r.request(0, {}, 'reply')).toBe(false);
-    expect(r.observe(0).requests).toBe(cap.perRevision - 1);
+    expect(r.observe(0).requests).toBe(cap.perRevision - 2);
   });
   it('checks deadline, concurrency, operation count and evidence boundaries', () => {
     expect(() => new AdaptiveRun(run, 0, { concurrency: 5 })).toThrow();
@@ -363,14 +381,19 @@ describe('shared limits across revisions', () => {
         expect(join(r).accepted).toBe(true);
         expect(revise(r, [entry], 'extra').accepted).toBe(false);
       }
-      for (let i = 0; i < (n === cap.revisions ? 6 : 8); i++)
+      for (let i = 0; i < (n === cap.revisions ? 5 : 8); i++)
         expect(r.request(0, {}, 'planner')).toBe(true);
     }
     expect(r.request(0, {}, 'planner')).toBe(false);
     const final = claim(r);
     expect(r.request(0, {}, final)).toBe(true);
     success(r, final);
+    const pending = {};
+    expect(r.request(0, pending, 'observation')).toBe(true);
+    expect(r.request(0, {}, 'observation')).toBe(false);
+    expect(r.request(0, pending, 'reply')).toBe(false);
     expect(r.request(0, {}, 'reply')).toBe(true);
+    expect(r.request(0, pending, 'observation')).toBe(false);
     expect(r.request(0, {}, 'reply')).toBe(false);
     expect(r.observe(0)).toMatchObject({ requests: 128, revision: 16 });
   });
@@ -513,4 +536,16 @@ it('keeps continued reviews inside their prior inputs', () => {
   expect(
     revise(r, [{ ...task('b', ['a']), continueFrom: { id: 'a', attempt: 1 } }], 'widen').accepted,
   ).toBe(false);
+});
+it('reserves an outgoing edge from every reviewer that can feed synthesis', () => {
+  const r = launch();
+  expect(revise(r, [task('parent')]).accepted).toBe(true);
+  success(r);
+  const tasks = Array.from({ length: cap.fanOut }, (_, i) => task('child' + String(i), ['parent']));
+  expect(revise(r, tasks, 'full').accepted).toBe(false);
+  expect(r.claim(0)).toBeUndefined();
+  expect(revise(r, tasks.slice(1), 'room').accepted).toBe(true);
+  for (let i = 1; i < cap.fanOut; i++) success(r);
+  expect(join(r).accepted).toBe(true);
+  expect(success(r).assignment.dependsOn).toHaveLength(cap.fanOut);
 });

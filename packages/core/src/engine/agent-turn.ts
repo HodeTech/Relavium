@@ -3729,6 +3729,18 @@ async function driveAgentTurn(
       // stray completed result (mirrors the registry's post-await re-check).
       throwIfAborted(params.signal);
 
+      const confirmed = params.dispatchContext.adaptive?.attempts.confirmed;
+      if (
+        !params.adaptiveAttempt &&
+        confirmed &&
+        (turn.stopReason === 'stop' || turn.stopReason === 'tool_use')
+      ) {
+        confirmed(
+          request.messages.flatMap((message) =>
+            message.content.flatMap((part) => (part.type === 'tool_result' ? [part.result] : [])),
+          ),
+        );
+      }
       if (turn.stopReason !== 'tool_use') {
         return {
           content: turn.content,

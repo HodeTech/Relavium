@@ -44,6 +44,7 @@ export interface AdaptiveAdmission {
   /** The caller rechecks the whole affected set synchronously at commit. */
   readonly authorize: (operation: Pending, assignments: readonly AdaptiveAssignment[]) => boolean;
   readonly reviewedRepair?: boolean;
+  readonly reviewedChoices?: boolean;
   readonly reviewedOmissions?: readonly string[];
   readonly verifiedEmpty?: boolean;
 }
@@ -132,7 +133,9 @@ function validGraph(jobs: ReadonlyMap<string, Job>, reserveJoin: boolean): boole
   for (const { assignment } of jobs.values()) {
     for (const dep of assignment.dependsOn) {
       const count = (fanOut.get(dep) ?? 0) + 1;
-      if (!jobs.has(dep) || count > cap.fanOut) return false;
+      // Synthesis consumes every usable review, including intermediates.
+      const reserved = reserveJoin && dep !== 'scout';
+      if (!jobs.has(dep) || count + Number(reserved) > cap.fanOut) return false;
       fanOut.set(dep, count);
     }
   }
@@ -167,6 +170,7 @@ export class AdaptiveRun {
   #revision = 0;
   #sequence = 0;
   #now: number;
+  #observation: object | undefined;
   #reply: object | undefined;
   #total = 0;
   #retries = 0;
@@ -222,21 +226,29 @@ export class AdaptiveRun {
   }
 
   // Physical retries reuse the same request identity. The outer chain
-  // owns retry classification and timing. Reserve a final synthesis and
-  // root reply before spending a branch's last slot.
+  // owns retry classification and timing. Reserve synthesis, a pending observation
+  // and the root reply before spending a branch's last slot.
   readonly #sent = new WeakMap<object, number>();
-  request(now: number, logical: object, owner: 'planner' | 'reply' | AdaptiveAttempt): boolean {
+  request(
+    now: number,
+    logical: object,
+    owner: 'planner' | 'observation' | 'reply' | AdaptiveAttempt,
+  ): boolean {
     const active = this.#tick(now);
-    if (owner === 'reply') {
+    if (owner === 'reply' || owner === 'observation') {
       if (
         (this.#phase !== 'complete' && this.#phase !== 'partial') ||
         now >= this.#deadline ||
         !Number.isFinite(now) ||
         now !== this.#now ||
-        (this.#reply && this.#reply !== logical)
+        (owner === 'observation' &&
+          (this.#reply || (this.#observation && this.#observation !== logical))) ||
+        (owner === 'reply' &&
+          (logical === this.#observation || (this.#reply && this.#reply !== logical)))
       )
         return false;
-      this.#reply = logical;
+      if (owner === 'observation') this.#observation = logical;
+      else this.#reply = logical;
     } else if (!active) return false;
     const task = typeof owner === 'string' ? undefined : owner;
     if (task && !this.current(task)) return false;
@@ -244,7 +256,15 @@ export class AdaptiveRun {
     const count = this.#requests.get(revision) ?? 0;
     const sent = this.#sent.get(logical) ?? 0;
     const reserve =
-      owner === 'reply' ? 0 : task?.assignment.role === 'synthesis' ? 1 : task ? 3 : 2;
+      owner === 'reply'
+        ? 0
+        : owner === 'observation'
+          ? 1
+          : task?.assignment.role === 'synthesis'
+            ? 2
+            : task
+              ? 4
+              : 3;
     if (
       count + reserve >= cap.perRevision ||
       this.#total + reserve >= cap.requests ||
@@ -282,6 +302,7 @@ export class AdaptiveRun {
     let proposal: readonly AdaptiveAssignment[] | undefined;
     this.#apply(freeze(parsed.data), {
       reviewedRepair: true,
+      reviewedChoices: true,
       verifiedEmpty,
       ...(op.action === 'join' ? { reviewedOmissions: op.omissions } : {}),
       authorize: (_op, assignments) => {
@@ -395,6 +416,7 @@ export class AdaptiveRun {
       if (this.#jobs.has('synthesis')) return refuse('Synthesis has already been admitted.');
       const ids = new Set<string>();
       const incoming: AdaptiveAssignment[] = [];
+      const reviewers = [...plan.reviewers];
       for (const task of op.tasks) {
         const prior = this.#jobs.get(task.id);
         if (
@@ -426,8 +448,11 @@ export class AdaptiveRun {
           )
         )
           return refuse('Resolve the held assignment before proposing overlapping work.');
-        if (!plan.reviewers.some((choice) => matches(choice, task.choice)))
-          return refuse('Review a compatible recipient and effort first.');
+        if (!reviewers.some((choice) => matches(choice, task.choice))) {
+          if (!host.reviewedChoices || reviewers.length >= 8)
+            return refuse('Review a compatible recipient and effort first.');
+          reviewers.push(task.choice);
+        }
         if (
           prior &&
           !prior.assignment.optional &&
@@ -454,7 +479,10 @@ export class AdaptiveRun {
         cap.tasks - (plan.synthesis ? 1 : 0)
       )
         return refuse('Keep room for the final result.');
-      return this.#commit(op, incoming, host);
+      const change = this.#commit(op, incoming, host);
+      if (change.accepted && reviewers.length !== plan.reviewers.length)
+        this.#plan = freeze({ ...plan, reviewers });
+      return change;
     }
     const job = this.#jobs.get(op.id);
     if (!job || job.attempt !== op.attempt) return refuse('Refresh the task and attempt.');
