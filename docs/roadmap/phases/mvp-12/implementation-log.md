@@ -2730,3 +2730,25 @@ No sample included a private fragment. Passed 28 lint, type and test
 tasks, seven build tasks and the 177 compiled bootstrap controls.
 The CLI passed 36,844 cases with 84 skipped and DB passed 1,566.
 The package closure and 571 pinned CLI cases are unchanged.
+
+### Step 6b · Final cumulative and security reviews
+
+Both independent reviewers accepted `4eed79252..2a85505ea` with zero
+blockers, high, medium or low findings. The general reviewer compared
+3,741 forward and backward page reads against an independent reference
+for 501 chats, including 423 withheld names. All 80 SQLite accounting
+cases, 1,172 Unicode and reference checks and the native cancellation
+controls passed. The cases covered both purposes, exact caps, receipt
+ownership, late usage alongside a foreground request, manual precedence,
+withdrawal and reactivation.
+
+The separate defensive security sitting passed 1,296 targeted tests in
+18 files. Its two-project exercise included 405 chats, 394 withheld
+names, 245 search traversals and 368 moves and restores. It confirmed
+private child refusal without IPC, keyless loopback and verified price,
+operator consent, dispatch, cancellation, publication and usage custody.
+
+Package coverage passed 520 files and 13,946 tests with 13 skipped.
+Coverage was 93.92% for lines, 91.36% for branches and 95.51% for functions.
+These local and synthetic checks leave participant, platform and
+production qualification separately identified in [verification](verification.md).
