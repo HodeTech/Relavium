@@ -1,6 +1,7 @@
 import type { RunDetailRecord, StepSummaryRecord } from '@relavium/db';
 import {
   isCorruptRunEventError,
+  UsageCoverageFold,
   type CostAttemptSettledEvent,
   type NodeCompletedEvent,
   type NodeFailedEvent,
@@ -289,10 +290,12 @@ export function indexNodeEvents(events: readonly RunEvent[]): ReadonlyMap<string
 // Usage coverage — the qualification every cost figure carries.
 // ---------------------------------------------------------------------------------------------------------
 
+type PartialUsage = Meter & { readonly pending?: boolean };
+
 /** The accounting facts a cost figure is qualified with (ADR-0104). */
 export interface UsageFacts {
-  /** Known components without a matching settlement. Never charge them as money. */
-  readonly partial?: (node?: string, attempt?: number) => Meter | undefined;
+  /** Unresolved usage. A zero call count means no units were observed. */
+  readonly partial?: (node?: string, attempt?: number) => PartialUsage | undefined;
   readonly run: UsageCoverage;
   readonly nodes: ReadonlyMap<string, UsageCoverage>;
   /** Calls whose price was unknown, as the run-level counter and the ledger rows agree on. */
@@ -317,17 +320,22 @@ function receiptOwners<T>() {
   };
 }
 
-/** Feed the same provisional receipts as the Runs list to each affected owner.
- * Only an incomplete disposition needs this extra state. A matching settlement
- * can arrive after a retry, when the latest node start belongs to another attempt. */
-function partialUsage(ordered: readonly RunEvent[]): UsageFacts['partial'] {
-  if (
-    !ordered.some((e) => e.type === 'cost:usage_disposition' && e.disposition.kind === 'incomplete')
-  )
-    return;
+interface AttemptReceipts {
+  readonly receipts: RunReceiptText;
+  readonly coverage: UsageCoverageFold;
+}
+
+/** Reuse the run and node folds. Only unresolved nodes need a separate fold
+ * per attempt. A later receipt still belongs to the original dispatch. */
+function partialUsage(
+  ordered: readonly RunEvent[],
+  coverage: UsageCoverage,
+  byNode: ReadonlyMap<string, UsageCoverage>,
+): UsageFacts['partial'] {
+  if (!coverage.pendingInvocations && !coverage.unknownCalls) return;
   const run = new RunReceiptText();
   const nodes = new Map<string, RunReceiptText>();
-  const attempts = new Map<string, Map<number, RunReceiptText>>();
+  const attempts = new Map<string, Map<number, AttemptReceipts>>();
   const current = new Map<string, number>();
   const receiptOwner = receiptOwners<number>();
   for (const event of ordered) {
@@ -335,35 +343,42 @@ function partialUsage(ordered: readonly RunEvent[]): UsageFacts['partial'] {
     if (
       event.type !== 'cost:usage_pending' &&
       event.type !== 'cost:usage_disposition' &&
-      event.type !== 'cost:attempt_settled'
+      event.type !== 'cost:attempt_settled' &&
+      event.type !== 'media_job:submitted' &&
+      event.type !== 'node:completed'
     )
       continue;
-    const { nodeId, invocation } = event;
-    if (!invocation || event.usageCoverage !== undefined) continue;
-    const index = receiptOwner(event, current.get(nodeId));
-    if (event.type === 'cost:usage_pending') continue;
-    if (event.type === 'cost:usage_disposition' && event.disposition.kind === 'incomplete') {
-      if (!nodes.has(nodeId)) nodes.set(nodeId, new RunReceiptText());
-      if (index !== undefined) {
-        const byAttempt = attempts.get(nodeId) ?? new Map<number, RunReceiptText>();
-        attempts.set(nodeId, byAttempt);
-        const owner = byAttempt.get(index) ?? new RunReceiptText();
-        byAttempt.set(index, owner);
-      }
+    const { nodeId } = event;
+    const node = byNode.get(nodeId);
+    if (!node?.pendingInvocations && !node?.unknownCalls) continue;
+    let index = current.get(nodeId);
+    if (event.type !== 'media_job:submitted' && event.type !== 'node:completed') {
+      if (!event.invocation || event.usageCoverage !== undefined) continue;
+      index = receiptOwner(event, index);
     }
+    if (!nodes.has(nodeId)) nodes.set(nodeId, new RunReceiptText());
     run.apply(event);
     nodes.get(nodeId)?.apply(event);
-    if (index !== undefined) attempts.get(nodeId)?.get(index)?.apply(event);
+    if (index === undefined) continue;
+    const byAttempt = attempts.get(nodeId) ?? new Map<number, AttemptReceipts>();
+    attempts.set(nodeId, byAttempt);
+    const owner = byAttempt.get(index) ?? {
+      receipts: new RunReceiptText(),
+      coverage: new UsageCoverageFold(),
+    };
+    byAttempt.set(index, owner);
+    owner.receipts.apply(event);
+    owner.coverage.apply(event);
+  }
+  function unresolved(receipts?: RunReceiptText, scope?: UsageCoverage): PartialUsage | undefined {
+    if (!receipts || (!scope?.pendingInvocations && !scope?.unknownCalls)) return;
+    return { ...receipts.snapshot().partial, pending: scope.pendingInvocations > 0 };
   }
   return (node, attempt) => {
-    const owner =
-      node === undefined
-        ? run
-        : attempt === undefined
-          ? nodes.get(node)
-          : attempts.get(node)?.get(attempt);
-    const meter = owner?.snapshot().partial;
-    return meter?.calls ? meter : undefined;
+    if (node === undefined) return unresolved(run, coverage);
+    if (attempt === undefined) return unresolved(nodes.get(node), byNode.get(node));
+    const owner = attempts.get(node)?.get(attempt);
+    return unresolved(owner?.receipts, owner?.coverage.snapshot().coverage);
   };
 }
 
@@ -385,10 +400,12 @@ export function foldUsageFacts(events: readonly RunEvent[]): UsageFacts {
     }
     throw cause;
   }
-  const partial = partialUsage(ordered);
+  const run = facts.coverage();
+  const nodes = facts.nodes();
+  const partial = partialUsage(ordered, run, nodes);
   return {
-    run: facts.coverage(),
-    nodes: facts.nodes(),
+    run,
+    nodes,
     unpricedCalls: facts.unpricedCalls(),
     ...(partial ? { partial } : {}),
   };
@@ -489,7 +506,7 @@ export type NodeTokens =
 function attemptTokens(
   sum: { input: number; output: number },
   rows: readonly CostAttemptSettledEvent[],
-  partial?: Meter,
+  partial?: PartialUsage,
 ): string {
   const read = rows.reduce((n, row) => n + (row.cacheReadTokens ?? 0), 0);
   const written = rows.reduce((n, row) => n + (row.cacheWriteTokens ?? 0), 0);
@@ -498,6 +515,8 @@ function attemptTokens(
   const count = (n: number) => n.toLocaleString('en-US');
   const io = '↑' + count(sum.input) + ' ↓' + count(sum.output);
   const lead = partial ? count(total) + ' known tokens · incomplete' : '';
+  if (!rows.length && !partial?.calls)
+    return partial?.pending ? 'Usage pending' : 'Usage unavailable';
   if (!rows.length) return lead;
   const detail = partial ? lead + ' · settled · ' + io : io;
   return read + written === 0
@@ -551,7 +570,7 @@ export function completedStepTokens(
  * what `absence` says ({@link absenceText}; `not recorded` by default).
  */
 export function buildNodeTokens(input: {
-  readonly partial?: Meter | undefined;
+  readonly partial?: PartialUsage | undefined;
   readonly settled: readonly CostAttemptSettledEvent[];
   readonly completedStep: { readonly input: number; readonly output: number } | undefined;
   readonly absence?: AbsenceText;
@@ -1023,7 +1042,7 @@ function runTokens(
   run: RunDetailRecord,
   events: readonly RunEvent[],
   finished: boolean,
-  partial?: Meter,
+  partial?: PartialUsage,
 ): { readonly input: number; readonly output: number; readonly text: string } {
   const settledRows = events.filter(
     (event): event is CostAttemptSettledEvent =>

@@ -580,10 +580,16 @@ describe('the node order follows the frozen snapshot', () => {
   );
 
   it.each([
+    { kind: 'missing', count: 'Usage unavailable', settled: false, late: false },
+    { kind: 'missing-open', count: 'Usage unavailable', settled: false, late: false },
+    { kind: 'zero', count: '0 known tokens', settled: false, late: false },
+    { kind: 'missing-mixed', count: '165 known tokens', settled: true, late: false },
+    { kind: 'missing-late', count: '330 tokens', settled: true, late: true },
     { kind: 'partial', count: '115 known tokens', settled: false, late: false },
     { kind: 'mixed', count: '280 known tokens', settled: true, late: false },
     { kind: 'late', count: '330 tokens', settled: true, late: true },
-  ])('keeps $kind usage consistent from Runs to the node', async ({ count, settled, late }) => {
+  ])('keeps $kind usage consistent from Runs to the node', async (sample) => {
+    const { kind, count, settled, late } = sample;
     const first = {
       nodeId: 'build',
       model: 'builder',
@@ -620,14 +626,17 @@ describe('the node order follows the frozen snapshot', () => {
         {
           type: 'cost:usage_disposition',
           ...first,
-          ...(late ? { receiptPending: true as const } : {}),
+          ...(late || kind === 'missing-open' ? { receiptPending: true as const } : {}),
           disposition: {
             kind: 'incomplete',
-            evidence: {
-              kind: 'partial',
-              known: { inputTokens: 95, cacheReadTokens: 20 },
-              reason: 'interrupted',
-            },
+            evidence: kind.startsWith('missing')
+              ? { kind: 'missing', reason: 'not_reported' }
+              : {
+                  kind: 'partial',
+                  known:
+                    kind === 'zero' ? { inputTokens: 0 } : { inputTokens: 95, cacheReadTokens: 20 },
+                  reason: 'interrupted',
+                },
           },
         },
         ...(settled
@@ -657,7 +666,8 @@ describe('the node order follows the frozen snapshot', () => {
     for (const plain of [true, false]) {
       const text = withGlyphForm(plain, r.text);
       expect(text).toContain(count);
-      if (!late) expect(text).toContain('incomplete');
+      if (count === 'Usage unavailable') expect(text).not.toMatch(/↑0 ↓0|in 0 out 0/u);
+      else if (!late) expect(text).toContain('incomplete');
       if (plain) expect(text).not.toMatch(/[↑↓·]/u);
     }
     r.moveTo('build');
@@ -667,6 +677,9 @@ describe('the node order follows the frozen snapshot', () => {
     for (const plain of [true, false]) {
       const lines = withGlyphForm(plain, () => nodeBody(node, usableColumns(80), 100));
       expect(lines.filter((line) => line.text.includes(count))).toHaveLength(2);
+      if (count === 'Usage unavailable') {
+        expect(lines.map((line) => line.text).join('\n')).not.toMatch(/↑0 ↓0|in 0 out 0/u);
+      }
       for (const line of lines)
         expect(displayWidth(line.text)).toBeLessThanOrEqual(usableColumns(80));
     }

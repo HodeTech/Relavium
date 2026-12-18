@@ -154,6 +154,7 @@ import {
   discardedQueueNotice,
   QUEUE_FILE_REFUSED,
   budgetRestorerFor,
+  recallAfterAdmission,
   type BudgetRestorer,
   queueDraft,
   releaseQueuedDrafts,
@@ -4490,6 +4491,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             built.store.note('First message not sent. Draft kept.');
           }
         };
+        const withRecall = () =>
+          recallAfterAdmission(restore, built.reports, trimmed, () => {
+            if (!isCurrentChat(built)) return;
+            history = recordHistory(history, trimmed);
+            set({ historyEntries: history.entries });
+          });
         waitingFirst.set(built, () => {
           if (waitingFirst.delete(built)) restore();
         });
@@ -4513,9 +4520,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             )
               return;
             if (!waitingFirst.delete(built)) return finishWithoutTurn(built);
-            history = recordHistory(history, trimmed);
-            set({ historyEntries: history.entries });
-            return sendChatLine(built, submitted, display, source, undefined, restore);
+            return sendChatLine(built, submitted, display, source, undefined, withRecall());
           };
           const catalog = startSkill ? built.reports?.skills : undefined;
           if (catalog === undefined) {
@@ -4526,7 +4531,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             .then(async () => {
               if (!isCurrentChat(built)) return;
               if (!waitingFirst.has(built)) return finishWithoutTurn(built);
-              const open = overlayCommandFor(built, message, restore);
+              const open = overlayCommandFor(built, message, withRecall());
               if (open === undefined) {
                 await send();
                 return;
@@ -5609,7 +5614,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       literal: literalEvidenceIneligible,
       bulk: reviewerBulkInput,
     };
-    const restore = budgetRestorerFor(active.store, {
+    const restoreDraft = budgetRestorerFor(active.store, {
       text: line,
       files: before.files,
       noteEligible: !before.note,
@@ -5628,9 +5633,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       },
       clearUnchanged: () => {
         if (state.input !== before.editor || state.attachments !== before.files) return;
-        set({ input: emptyEditor(), attachments: [] });
+        set({ input: emptyEditor(), attachments: isSlashCommandLine(trimmed) ? before.files : [] });
       },
     });
+    const withRecall = () =>
+      recallAfterAdmission(restoreDraft, active.reports, line, () => {
+        if (!isCurrentChat(active)) return;
+        history = recordHistory(history, line);
+        set({ historyEntries: history.entries });
+      });
     if (trimmed === '/resume' && managementCommand(trimmed)) return;
     if (navigation) {
       // A palette action can race a late file selection. Keep that editor
@@ -5673,8 +5684,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           if (keepBudgetDraft(active, () => active.store.updateQueue(settleQueueHostWork))) return;
           submitEpoch += 1;
           const { message, display, consumed } = buildOutbound(line, prepared);
-          history = recordHistory(history, line);
-          set({ input: emptyEditor(), historyEntries: history.entries, attachments: [] });
+          const restore = withRecall();
+          set({ input: emptyEditor(), attachments: [] });
           return sendChatLine(
             active,
             message,
@@ -5695,16 +5706,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       runShell(active, parsed); // a `!command` → the shell escape (carried outputs stay pending; a file goes with the line)
       return;
     }
+    const restore = withRecall();
     const open = overlayCommandFor(active, trimmed, restore);
     if (open !== undefined) {
-      history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });
       open();
       return;
     }
     if (isSlashCommandLine(trimmed) || state.attachments.length === 0) {
       // a slash command, or a plain message with no attachments — the simple path
-      history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });
       void sendChatLine(active, line, line, source, undefined, restore);
       return;
@@ -5715,7 +5725,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       set({ input: emptyEditor() }); // nothing to send (empty prose + no consumable attachment)
       return;
     }
-    history = recordHistory(history, line); // history recalls the PROSE the user typed, not the framed message
     set({ input: emptyEditor(), historyEntries: history.entries, attachments: remaining });
     void sendChatLine(
       active,

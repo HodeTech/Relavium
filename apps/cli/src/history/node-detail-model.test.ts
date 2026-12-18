@@ -796,6 +796,42 @@ describe('buildNodeDetailModel', () => {
     expect(model.attempts[0]?.tokens).toEqual(model.tokens);
   });
 
+  it('qualifies a saved prefix only where the next invocation is still pending', () => {
+    const first = {
+      nodeId: 'x',
+      model: 'model-a',
+      invocation: { producerId: 'owner', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 },
+    };
+    const second = { ...first, invocation: { ...first.invocation, ordinal: 2, round: 1 } };
+    const call = settled(3, 'x', 3, { inputTokens: 5, outputTokens: 3 });
+    if (call.type !== 'cost:attempt_settled') throw new Error('expected settlement');
+    const events = [
+      coverageStarted(0),
+      started(1, 'x', 1),
+      { type: 'cost:usage_pending', ...base(2), ...first },
+      { ...call, ...first },
+      { type: 'cost:usage_pending', ...base(4), ...second },
+    ] satisfies RunEvent[];
+    const detail = stepDetail({ status: 'running', attemptNumber: 1 });
+    const current = buildNodeDetailModel({ detail, attempts: [], events });
+    expect(current.tokens.text).toBe('8 known tokens · incomplete · settled · ↑5 ↓3');
+    expect(current.attempts[0]?.tokens.text).toBe(current.tokens.text);
+    const retry = buildNodeDetailModel({
+      detail: stepDetail({ status: 'running', attemptNumber: 2 }),
+      attempts: [
+        stepSummary({ attemptNumber: 1, status: 'failed' }),
+        stepSummary({ attemptNumber: 2, status: 'running' }),
+      ],
+      events: [
+        ...events.slice(0, 4),
+        retrying(4, 'x', 1),
+        started(5, 'x', 2),
+        { type: 'cost:usage_pending', ...base(6), ...second },
+      ],
+    });
+    expect(retry.attempts.map((row) => row.tokens.text)).toEqual(['↑5 ↓3', 'Usage pending']);
+  });
+
   it('keeps provisional usage with its own node and retry, excluding reasoning already in output', () => {
     const first = {
       nodeId: 'x',

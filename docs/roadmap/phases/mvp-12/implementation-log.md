@@ -761,3 +761,20 @@ In the integrated suite both one-shot refusal tests failed. Early discovery now 
 The next full run passed both refusals. One installed-Ink test failed while sending `/exit`. The captured screen still showed the effort popup. The announcement can be visible before the terminal treats Escape as a separate key. Wait for the host's actual popup-close signal, then verify the announcement, the visible draft and the dispatched command. This retained all original assertions and changed no runtime timeout. The test passed in isolation and in six fresh processes.
 
 The final integrated check passed all 28 tasks (24 cached) and seven builds (six cached). The CLI passed 35,900 tests with 84 skipped. The 257-round replay took 8.179 seconds. The isolation checks passed with 1,908 files. Formatting and documentation links passed.
+
+### Step 3 · Seventh cumulative review and separate security sitting
+
+The independent reviews of `4feefe458..af608b383` each identified one Medium finding.
+
+### Step 3 · Seventh cumulative review and separate security sitting
+
+Both independent reviews requested changes on `4feefe458..af608b383`. Each reported one medium finding.
+
+- **Delayed budget refusals and recall.** During a late check the person can keep typing. The first item then moves to the paused queue. Ctrl+R found it before release in all eight mounted cases across Home and standalone, with both renderers. Defer recall until admission and let a queued group enter history only on confirmed dispatch. Check removal as well as release. Preserve the editable skill command while waiting for admission and keep pending command attachments. Six explicit and palette skill cases check recall while held, then edit and submit again. The first extension sent the edit before the search reader handled Escape. Wait for the search to close and the editor to reappear. All 14 mounted controls passed.
+- **Missing quantities in Details.** A successful node with an incomplete receipt but no recorded token components fell back to the step's placeholder zeros. The saved run described the call as unknown. Keep the evidence of an unresolved call even when there is no known quantity. Check the attempt, the node and Runs against SQLite, including a measured zero and a mixed total.
+
+The first usage adjustment passed 223 focused tests in isolation. A combined slice of eight suites passed 426 tests.
+
+Two prefix tests still failed with the initial adjustment. A pending invocation can follow a settled call, and a media job can have its own disposition. Use each attempt's coverage to distinguish pending usage from missing usage, preserve partial totals, and clear pending status after late settlement. All 254 tests in the expanded eight-file slice passed. A disk-backed Activity compatibility probe for the next step used its own private build and database.
+
+All 28 integrated tasks passed (24 cached), including 35,910 CLI tests with 84 skipped. The 257-round replay took 8.170 seconds. Seven builds passed (six cached).

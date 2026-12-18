@@ -328,8 +328,8 @@ describe('node cost: the source rules', () => {
 
   it('qualifies the run total by a usage invocation that never settled', () => {
     const model = buildRunDetailModel({
-      run: runRecord({ totalCostMicrocents: 5_000_000 }),
-      steps: [stepRow('a')],
+      run: runRecord({ totalCostMicrocents: 5_000_000, totalInputTokens: 0, totalOutputTokens: 0 }),
+      steps: [stepRow('a', { inputTokens: 0, outputTokens: 0 })],
       events: [
         coverageStarted(0),
         started(1, 'a'),
@@ -344,6 +344,8 @@ describe('node cost: the source rules', () => {
       ],
     });
     expect(model.header.costText).toBe('Est. $0.0500 recorded · 1 usage pending');
+    expect(model.header.tokensText).toBe('Usage pending');
+    expect(rowOf(model.rows, 'a').tokens.text).toBe('Usage pending');
   });
 
   it('degrades a contradictory accounting log to unverified instead of throwing out of a display model', () => {

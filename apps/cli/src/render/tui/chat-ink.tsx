@@ -87,6 +87,7 @@ import {
   discardedQueueNotice,
   QUEUE_FILE_REFUSED,
   budgetRestorerFor,
+  recallAfterAdmission,
   type BudgetRestorer,
   queueDraft,
   releaseQueuedDrafts,
@@ -3187,8 +3188,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         if (keepBudgetDraft(() => props.store.updateQueue(settleQueueHostWork))) return;
         submitGenRef.current += 1;
         const { message, display, consumed } = buildOutbound(line, prepared);
-        const restore = budgetRestorer();
-        historyRef.current = recordHistory(historyRef.current, line);
+        const restore = budgetRestorer(line);
         applyAttachments([]);
         applyEditor(() => emptyEditor());
         void submit(
@@ -3205,7 +3205,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
 
   // The live policy may change while the serialized turn waits. Restore
   // the literal editor only, never the framed message or stale evidence.
-  const budgetRestorer = () => {
+  const budgetRestorer = (line: string) => {
     const editor = editorRef.current;
     const files = attachmentsRef.current;
     const flags = {
@@ -3213,7 +3213,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       literal: literalEvidenceIneligible.current,
       bulk: reviewerBulkInput.current,
     };
-    return budgetRestorerFor(props.store, {
+    const restore = budgetRestorerFor(props.store, {
       text: editor.text,
       files,
       noteEligible: !flags.note,
@@ -3232,18 +3232,21 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       },
       clearUnchanged: () => {
         if (editorRef.current !== editor || attachmentsRef.current !== files) return;
-        applyAttachments([]);
+        if (!isSlashCommandLine(line.trim())) applyAttachments([]);
         applyEditor(() => emptyEditor());
       },
+    });
+    return recallAfterAdmission(restore, props.reports, line, () => {
+      if (storeRef.current === props.store && !props.store.isSealed())
+        historyRef.current = recordHistory(historyRef.current, line);
     });
   };
 
   // The palette can submit a complete skill invocation without first
   // returning to the editor. Keep the same literal draft across approval.
   const submitEditorLine = (line: string, source?: SubmittedNoteSource) => {
-    const restore = budgetRestorer();
+    const restore = budgetRestorer(line);
     submitGenRef.current += 1;
-    historyRef.current = recordHistory(historyRef.current, line);
     applyEditor(() => emptyEditor());
     void submit(line, line, source, undefined, false, restore);
   };
@@ -4140,7 +4143,6 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           submitEditorLine(action.line, source);
           return;
         }
-        const restore = budgetRestorer();
         if (
           attachmentsRef.current.some((item) => item.kind === 'file' && item.needsRefresh === true)
         ) {
@@ -4154,7 +4156,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           applyEditor(() => emptyEditor()); // nothing to send (empty prose + no consumable attachment)
           return;
         }
-        historyRef.current = recordHistory(historyRef.current, action.line); // history recalls the PROSE, not the frame
+        const restore = budgetRestorer(action.line);
         applyAttachments(attachmentsRef.current.filter((a) => !consumed.includes(a)));
         applyEditor(() => emptyEditor());
         void submit(

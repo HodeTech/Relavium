@@ -1,3 +1,5 @@
+import type { ReportsPort } from '../../popups/report-port.js';
+import { skillInvocationFromLine } from '../../popups/skills-port.js';
 import { isSlashCommandLine } from '../../commands/slash-line.js';
 import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 import {
@@ -48,8 +50,39 @@ export interface QueuedTurnAdmission {
 const reservations = new WeakMap<ChatStoreController, QueuedMessage | 'editor'>();
 
 export type BudgetRestorer = (() => void) & {
-  readonly reserve?: () => (admitted: boolean) => void;
+  readonly reserve?: (holdCommand?: boolean) => (admitted: boolean) => void;
 };
+
+// A late budget check can put an earlier draft behind a paused queue.
+// Its only recall entry then belongs to the eventual confirmed release.
+// Keep ordinary local commands on their synchronous history path.
+export function recallAfterAdmission(
+  restore: BudgetRestorer,
+  reports: ReportsPort | undefined,
+  line: string,
+  remember: () => void,
+): BudgetRestorer {
+  const command = isSlashCommandLine(line.trim());
+  if (
+    !reports?.cost?.checkBudget ||
+    (command && skillInvocationFromLine(line, reports.skills?.peek?.()) === undefined)
+  ) {
+    remember();
+    return restore;
+  }
+  return Object.assign(() => restore(), {
+    reserve: () => {
+      const release = restore.reserve?.(command);
+      let settled = false;
+      return (admitted: boolean) => {
+        if (settled) return;
+        settled = true;
+        release?.(admitted);
+        if (admitted) remember();
+      };
+    },
+  });
+}
 
 export function budgetRestorerFor(
   store: ChatStoreController,
@@ -65,7 +98,7 @@ export function budgetRestorerFor(
 ): BudgetRestorer {
   const earlier = new Set(store.getSnapshot().queue.items);
   let reserved: QueuedMessage | 'editor' | undefined;
-  const reserve = () => {
+  const reserve = (holdCommand = false) => {
     const before = store.getSnapshot().queue;
     const accepted = enqueueDraft(
       before,
@@ -75,10 +108,9 @@ export function budgetRestorerFor(
       draft.reviewerBulk ? false : undefined,
     );
     if (typeof accepted !== 'string' && accepted !== before) reserved = accepted.items.at(-1);
-    // A slash never consumes the command attachments. A large plain
-    // message may exceed queue bounds. Keep that one in the editor
-    // until admission rather than setting its attachments aside.
-    if (!reserved && !isSlashCommandLine(draft.text.trim()) && !draft.busy()) {
+    // Skill arguments cannot enter a plain-text queue. Keep those and
+    // oversized drafts in the editor until admission.
+    if (!reserved && (holdCommand || !isSlashCommandLine(draft.text.trim())) && !draft.busy()) {
       reserved = 'editor';
       draft.restore();
     }

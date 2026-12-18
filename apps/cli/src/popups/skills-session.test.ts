@@ -666,6 +666,20 @@ describe('Skills popup on the real host', () => {
         await m.until(() => !m.popups.getSnapshot().open && m.text().includes(line), 5000);
         expect(attempted).toEqual([line]);
         expect(sent).toEqual([]);
+        m.key('\u0012');
+        expect(await m.until(() => m.text().includes('reverse-i-search'), 5000)).toBe(true);
+        for (const c of 'stag') {
+          m.key(c);
+          await m.settle();
+        }
+        expect(m.text()).toContain('failed reverse-i-search');
+        m.key('\x1b');
+        expect(
+          await m.until(
+            () => !m.text().includes('reverse-i-search') && m.text().includes(line),
+            5000,
+          ),
+        ).toBe(true);
         m.key('!');
         await m.settle();
         m.key('\r');

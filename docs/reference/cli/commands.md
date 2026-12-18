@@ -1026,6 +1026,8 @@ Check the exact saved input and output against that cap in `/cost`.
 |---|---|
 | **No recorded usage** | The chat has no settled usage record. A request can reach a provider and be refused before it returns any usage. |
 | **No model calls** | The workflow record confirms no calls. A recorded zero-token call has its own count. |
+| **Usage pending** | The node or attempt has an outstanding call and no known token counts yet. |
+| **Usage unavailable** | The node or attempt has a missing usage record with no known token counts. A provider can also confirm a zero count, which appears as a number. |
 | **Known tokens · incomplete** | The number covers the attempts with usable records. Check pending or unknown usage before relying on it. |
 | **Price unknown** | Token records can still be available. Use [Agents & budgets](settings.md#agents--budgets) to inspect limits. |
 | **Est.** | The amount uses recorded rates. A recorded estimate can include token charges for a call whose other rates are missing. The report counts fully priced calls separately. Check your provider for billing and balance. |
