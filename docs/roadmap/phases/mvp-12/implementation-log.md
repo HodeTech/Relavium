@@ -4336,3 +4336,74 @@ passed 6,833 cases with one skip. The 177 bootstrap controls and the
 The unchanged 571 CLI controls and all 23 usage and 141 secrets
 mutation anchors were checked again. The independent activation
 decision still applies.
+
+**Investigation of changes above 10%.** Repeat in reverse build
+order with 164 passing cases per build. Measure the union of the
+intervals inside live file-evidence checks, so concurrent checks
+share elapsed time. Other work may overlap these intervals. The
+figures below are medians after the same warmup. The instrument
+counts invocations, including a check of a preceding question.
+The last column removes the measured intervals sample by sample.
+
+| Reviews | Earlier checks / ms | Prior checks / ms | New checks / ms | New elapsed ms | Remaining ms across the three builds |
+|---|---|---|---|---|---|
+| 0 | 2 / 1.82 | 6 / 2.50 | 8 / 3.39 | 29.76 | 22.6 / 24.2 / 26.4 |
+| 2 | 19 / 21.55 | 42 / 32.86 | 51 / 36.88 | 80.10 | 39.5 / 39.8 / 42.9 |
+| 4 | 44 / 54.30 | 93 / 77.90 | 115 / 88.56 | 146.61 | 50.7 / 51.1 / 58.3 |
+| 7 | 49 / 58.07 | 120 / 99.79 | 147 / 108.93 | 170.61 | 51.2 / 53.3 / 62.2 |
+
+Most of the increase in the larger cases coincided with checking the
+files. The earlier seven-review sample also had a median six planning
+requests against seven in the other builds. Preserve the actual
+checks at preparation, after waits and at admission. The earlier
+versions missed changes at these boundaries. No file contents or
+connection decisions are cached across requests. The time to settle a
+whole graph is distinct from local input or display latency. The
+provider timers here include no remote service time.
+
+### Step 7b · Third cumulative review and corrections
+
+The independent general and separate security sittings held
+`a6a79a5dc..066ea3727` on five medium findings. Production remains
+gated. Corrected and checked the following cases.
+
+- Preserve a pending planner copy of Activity guidance independently
+  of the assignment packet. A conflicting edit is refused, including
+  after a review wait. A queued task can finish before observation.
+  Its selected reviewer and the next planner observation both get
+  the direction, with no repeat in the following observation.
+- Core now owns the continuation test used by admission, lookup
+  and retention. Cancelling before the first claim frees the old
+  history. Keep the hold on overlapping work. The first new test
+  asked to repeat the cancelled work, so it correctly failed. With
+  disjoint inputs, a new continuation is possible only for a proven
+  non-dispatch. The CLI test confirms the delivered reports and checks
+  both lookup and the terminal Activity history.
+- Retry a refused shared slot while another assignment is still in
+  flight. The scheduler distinguishes local concurrency from denial by
+  the shared tree. Two slots, one unrelated holder and a slow review
+  exercise this without a new planner request.
+- Apply a later effort restriction on the same provider, deployment,
+  model and role to an explicitly selected reviewer as well. Recheck
+  the retained route after returning a one-workflow choice. A pin for
+  another role or model remains independent.
+- Revalidate attached workflow sources at every provider admission,
+  after asynchronous money and budget checks. Release a new lease on
+  refusal. Keep synchronous recipient checks. Both real chat hosts
+  change a file before submission and at provider preparation. Neither
+  stale submission reached the controlled provider.
+
+A local planning trial also produced file names in the coverage list
+and discovery alone as a required outcome. Explain coverage in the
+opening and active schemas, return required IDs with observations and
+use value-free correction text. Keep the strict parser and limits.
+The real-model trial record below distinguishes these from scheduler
+tests.
+
+The workspace passed all 28 checks (12 cached) and seven builds.
+CLI passed 37,129 tests with 84 skips across 1,442 files, including
+111 delivery cases and both packaged transport cases. Those last
+two took 12.3 s together in the focused run and 31.8 s in the full
+workspace. Core passed 6,835 with one skip. All 177 startup controls,
+the 252-output closure (1,191 inputs, 18 externals), the 571 CLI
+controls and all 23 usage and 141 secrets anchors matched.
