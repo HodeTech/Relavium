@@ -198,12 +198,13 @@ export function bestMatchIndex(rows: readonly PaletteEntry[], query: string): nu
   return explaining >= 0 ? explaining : NO_HIGHLIGHT;
 }
 
+export function needsExplicitName(entry: PaletteEntry): boolean {
+  return NEEDS_ITS_NAME.has(entry.command.name);
+}
+
 /** Destructive descriptions are search results, never shortcuts. */
 export function mustTypeName(entry: PaletteEntry, query: string): boolean {
-  return (
-    NEEDS_ITS_NAME.has(entry.command.name) &&
-    !entry.command.name.startsWith(query.trim().toLowerCase())
-  );
+  return needsExplicitName(entry) && !entry.command.name.startsWith(query.trim().toLowerCase());
 }
 
 /** The index of the first row that can act, or `0` when none can (an all-dim list still has a highlighted row, which only explains itself). */

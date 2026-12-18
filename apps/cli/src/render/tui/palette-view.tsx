@@ -1,5 +1,8 @@
 import { ROLE_COLOUR } from './display-colours.js';
-import { Box } from 'ink';
+import { Box, useApp, useStdout, type DOMElement } from 'ink';
+import { useRef, useLayoutEffect } from 'react';
+import { fitsTerminalBounds } from './measured-frame-acknowledgement.js';
+import { needsPaletteFrame, showPaletteRow } from './palette-frame.js';
 import { Text, usePlainGlyphs } from './text.js';
 import type { ReactElement } from 'react';
 
@@ -165,6 +168,39 @@ export function PaletteView(props: Readonly<PaletteViewProps>): ReactElement {
       list.layout,
     ),
   );
+  const app = useApp();
+  const node = useRef<DOMElement>(null);
+  const { stdout } = useStdout();
+  const cols = stdout.columns;
+  const height = stdout.rows;
+  const selected =
+    needsPaletteFrame(state, list) &&
+    lines.some((line) => line.kind === 'entry' && line.index === state.index);
+  useLayoutEffect(() => {
+    if (!selected) return;
+    let current = true;
+    let release: (() => void) | undefined;
+    // Ignore a late flush after movement or unmount. A failed flush cannot
+    // establish visibility, so leave typed commands and Escape available.
+    void app.waitUntilRenderFlush().then(
+      () => {
+        if (!current) return;
+        const box = node.current;
+        const fits = () =>
+          box !== null &&
+          node.current === box &&
+          cols === stdout.columns &&
+          height === stdout.rows &&
+          fitsTerminalBounds(box, { cols: cols ?? 80, rows: height ?? 24 });
+        if (fits()) release = showPaletteRow(state, list, fits);
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+      release?.();
+    };
+  }, [app, list, state, selected, props.columns, props.maxRows, cols, height, stdout]);
   const nameColumn = nameColumnOf(
     lines.flatMap((line) => {
       const entry = line.kind === 'entry' ? rows[line.index] : undefined;
@@ -202,13 +238,13 @@ export function PaletteView(props: Readonly<PaletteViewProps>): ReactElement {
   // `bare` list is the same body, in the order of its layout, under its prompt.
   if (list.layout === 'up' || props.bare === true) {
     return (
-      <Box flexDirection="column" flexShrink={0}>
+      <Box ref={node} flexDirection="column" flexShrink={0}>
         {body}
       </Box>
     );
   }
   return (
-    <Box flexDirection="column" flexShrink={0} marginTop={1}>
+    <Box ref={node} flexDirection="column" flexShrink={0} marginTop={1}>
       {[query, body, legendLine]}
     </Box>
   );

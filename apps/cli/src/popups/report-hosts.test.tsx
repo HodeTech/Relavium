@@ -148,6 +148,12 @@ describe.each(HOSTS)('the reports in the %s host', (host) => {
           const shown = frame?.steps[frame.stepIndex]?.content;
           if (shown?.kind !== 'report') throw new Error('the step shows a report');
           expect(shown.lines.length).toBeGreaterThan(1);
+          if (id === 'help') {
+            // This host supplies reports but no permission settings port.
+            const text = shown.lines.join(' ').replaceAll(/\s+/gu, ' ');
+            expect(text).toContain('no permission controls here');
+            expect(text).not.toContain('withdraws a session approval');
+          }
           expect(written[0]).toBe(reportCopyText(shown.lines, false));
           expect(written[0]?.split('\n')).toHaveLength(shown.lines.length);
           const said = `${{ agent: 'Agent', cost: 'Usage & cost', workflows: 'Workflows', help: 'Help' }[id]}: Sent to terminal · paste to check`;

@@ -28,7 +28,9 @@ import * as authority from './authority-store.js';
 import * as config from '../config/load.js';
 import * as custody from './network-custody.js';
 import * as servers from '../engine/mcp-servers.js';
-import { mcpDiscoveryKey, retainMcpDiscovery } from './discovery-cache.js';
+import * as owned from '../instructions/owned-state.js';
+import { browseTools } from '../popups/mcp-tool-browser.js';
+import { mcpDiscoveryKey, readMcpToolDisplay, retainMcpDiscovery } from './discovery-cache.js';
 import { readMcpManagementView } from './management-view.js';
 import { prepareMcpConnectionReview } from './connection-review.js';
 import { prepareMcpAttachmentReview } from './attachment-review.js';
@@ -1347,6 +1349,93 @@ describe.skipIf(process.platform === 'win32')(
       await operation.run(new AbortController().signal);
       expect(active()).toEqual([publish]);
     });
+    it.each(['index', 'record', 'superseded index'] as const)(
+      'distinguishes a failed %s write from saved discovery in View tools',
+      async (failure) => {
+        const operator = createOperatorSettingsPort(
+          createStartingModeRuntime(loadResolvedConfig(context), true),
+          context.cwd,
+          { configPath: undefined },
+          accept,
+        );
+        const endpoint = offlineMcpEndpoint(discovery);
+        const append = owned.appendStateFile;
+        vi.spyOn(owned, 'appendStateFile').mockImplementation((file, ...rest) => {
+          if (
+            file.folder.path.endsWith(
+              join('.relavium', 'mcp-cache', failure === 'record' ? 'v1' : ''),
+            )
+          )
+            throw new Error('unwritable');
+          return append(file, ...rest);
+        });
+        const rig = settingsRig();
+        const key = (button: Parameters<typeof rig.press>[1] = ENTER, input = '') => {
+          rig.settle();
+          rig.press(input, button);
+        };
+        const report = () => {
+          const frame = rig.host.getSnapshot().frame;
+          const content = frame && currentStep(frame).state.content;
+          return content?.kind === 'report' ? content.lines.join(' ') : '';
+        };
+        try {
+          rig.open({ operator }, 'mcp', 'home');
+          await vi.waitFor(() => expect(rig.rows().highlighted).toBe('server/operator/team'));
+          key();
+          key(DOWN);
+          key();
+          await vi.waitFor(() => expect(report()).toContain('grants no tool access'));
+          for (let i = 0; i < 24; i++) key(DOWN);
+          key();
+          key({ ctrl: true }, 'y');
+          await vi.waitFor(() => expect(report()).toContain('Discovery: complete'));
+          if (failure === 'record') {
+            expect(report()).toContain('Names unavailable for this check');
+          } else {
+            expect(report()).toContain('Available this time only');
+            const entry = target().entry;
+            expect(await readMcpToolDisplay(context, entry)).toBeUndefined();
+            if (failure === 'superseded index') {
+              const partition = await mcpDiscoveryKey(context, entry);
+              if (!partition) throw new Error('Missing fixture partition');
+              const published = vi.fn();
+              await retainMcpDiscovery(
+                context,
+                entry,
+                partition,
+                discovery,
+                Date.now(),
+                accept,
+                () => true,
+                false,
+                published,
+              );
+              expect(published).toHaveBeenCalledOnce();
+              key();
+            } else {
+              key();
+              await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('lookup'));
+              key();
+              expect(report()).toContain(lookup);
+              key({ escape: true });
+              key({ escape: true });
+              await vi.waitFor(() => expect(rig.rows().highlighted).toBe('overview'));
+              key(DOWN);
+              key(DOWN);
+              expect(rig.rows().highlighted).toBe('tools');
+              key();
+            }
+            await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('Filter · All 0'));
+            expect(rig.rows().all.join(' ')).not.toContain('lookup');
+          }
+          expect(endpoint.methods.filter((m) => m === 'tools/list')).toHaveLength(1);
+          expect(endpoint.methods).not.toContain('tools/call');
+        } finally {
+          rig.host.dispose();
+        }
+      },
+    );
     it('preserves explicit keyless connection checks when ownership verification is unsupported', async () => {
       const connect = vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
         capability: { call: () => Promise.reject(new Error('unexpected')) },
@@ -1444,10 +1533,12 @@ describe.skipIf(process.platform === 'win32')(
           expect(connect).not.toHaveBeenCalled();
           await review.discover(signal);
           if (stage === 'recheck') {
+            expect(await readMcpToolDisplay(context, selected.entry)).toBeDefined();
             listing = changed;
             await expect(review.publish([publish], signal)).rejects.toMatchObject({
               reason: 'conflict',
             });
+            expect(await readMcpToolDisplay(context, selected.entry)).toBeUndefined();
           }
         }
         listing = discovery;
@@ -1462,8 +1553,20 @@ describe.skipIf(process.platform === 'win32')(
           tty: { isTTY: true },
           recipients: () => ({ ...recipients, labels: ['Approved model'] }),
         };
-        const status = await readMcpManagementView(context, {}, access);
+        const status = await readMcpManagementView(context, { selection, browser: true }, access);
         expect(status.registrations[0]?.unattended).toBe('approved');
+        const item = status.registrations[0];
+        if (!item) throw new Error('Missing fixture');
+        const tools = browseTools(item);
+        expect(tools.find((t) => t.id === lookup)).toMatchObject({
+          review: false,
+          autoState: 'Allowed',
+        });
+        expect(tools.find((t) => t.id === publish)).toMatchObject({
+          review: true,
+          status: 'Changed · Review',
+          autoState: 'Off',
+        });
         expect(
           status.registrations[0]?.attachments.find((att) => att.scope === 'project'),
         ).toMatchObject({

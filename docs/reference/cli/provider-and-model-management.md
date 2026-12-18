@@ -489,8 +489,10 @@ model details. Check the availability, account listing and check time
 when present. A failed local reread can leave the last known list on
 screen with the filter and selection intact. Reopen `/models` to retry.
 
-Before applying **This chat**, review the recipient. A model switch keeps
-the mode and may carry partial history to the new recipient, including
+Before applying **This chat**, review the recipient and the starting mode.
+The replacement checks the configured starting mode again. A chat in Plan
+can reopen in Auto when the startup setting and its current acceptance allow
+that. The new recipient can receive partial history, including
 messages, sent files and short tool receipts. Session approvals reset.
 Web, MCP and specialist eligibility are rechecked. Waiting messages stay
 paused. When changing providers with a choice of scope, the form initially

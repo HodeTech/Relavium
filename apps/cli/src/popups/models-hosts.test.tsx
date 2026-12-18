@@ -392,6 +392,8 @@ describe.each(HOSTS)('/models in the %s host', (host) => {
         await m.settle();
         // The data-leaves line is on the page before Enter (and the inline page holds the form whole, so Enter is offered there too).
         expect(m.text()).toContain('This chat moves from Anthropic to OpenAI.');
+        expect(m.text()).toContain('startup mode may be Auto');
+        expect(m.text()).not.toContain('keeps mode');
         expect(m.text()).toContain('Enter apply');
         await pressUntil(m, KEYS.enter, () => !m.popups.getSnapshot().open);
         if (host === 'standalone-chat') {

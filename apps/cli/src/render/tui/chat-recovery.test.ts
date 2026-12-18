@@ -93,3 +93,65 @@ it('keeps missing context and plain diagnostics independent of interactive capab
   }
   expect(errorRecoveryHint('budget_exceeded')).not.toMatch(/project|workspace|raise|\/clear/iu);
 });
+
+it.each([
+  ['the model requested 17 tool calls in one response, its limit of 16', 'fewer tool calls'],
+  [
+    "the response's tool calls produced 13 media attachments, over the limit of 12",
+    'fewer media attachments',
+  ],
+  ['the tool-round checkpoint could not be answered, so the turn was stopped', 'checkpoint'],
+  ['another limit with private text', 'smaller step'],
+])('does not blame a configured round limit for %s', (message, remedy) => {
+  const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+  store.bindTurnAdvice?.(() => ({
+    host: 'standalone-chat',
+    toolRounds: 50,
+    sources: driverSources({
+      globalConfig: undefined,
+      projectConfig: { chat: { max_tool_turns: 50 } },
+    }),
+  }));
+  const stamp = { sessionId: 'one', timestamp: '2026-10-02T12:00:00.000Z' };
+  store.apply({ type: 'session:turn_started', ...stamp, sequenceNumber: 0 });
+  store.apply({
+    type: 'session:turn_completed',
+    ...stamp,
+    sequenceNumber: 1,
+    stopReason: 'error',
+    tokensUsed: { input: 1, output: 1 },
+    error: { code: 'turn_limit', message, retryable: false },
+  });
+  const text = transcriptDocument(store.getSnapshot().state.transcript);
+  expect(text).toContain(remedy);
+  expect(text).not.toMatch(/Project limit|Tool rounds|\/settings limits|private text/u);
+});
+
+it('shows the effective round ceiling only for a matching engine stop', () => {
+  const advice = {
+    host: 'home-chat' as const,
+    toolRounds: 3,
+    sources: driverSources({
+      globalConfig: undefined,
+      projectConfig: { chat: { max_tool_turns: 5 } },
+    }),
+  };
+  const stop = (rounds: number) =>
+    errorRecoveryHint('turn_limit', 'agent exceeded the ' + rounds + '-round tool-call limit', {
+      advice,
+    });
+  expect(stop(3)).toContain('Tool rounds · 3');
+  expect(stop(3)).toContain('lower limit');
+  expect(stop(3)).toContain('/settings limits');
+  expect(stop(2)).not.toMatch(/Tool rounds · 3|lower limit/u);
+});
+
+it('warns against repeating actions after tools completed before a limit', () => {
+  expect(
+    errorRecoveryHint(
+      'turn_limit',
+      'the model requested 17 tool calls in one response, its limit of 16',
+      { toolsRan: true },
+    ),
+  ).toContain('Repeating the request could repeat an action.');
+});

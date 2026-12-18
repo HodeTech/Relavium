@@ -115,27 +115,46 @@ export function limitSource(
       : '';
 }
 
-export function turnAdvice(cap: number | undefined, advice?: TurnAdvice) {
-  const session = cap !== undefined;
-  const limit = session ? cap : advice?.toolRounds;
-  const configured = session ? advice?.sources?.max_turns : advice?.sources?.max_tool_turns;
-  const owner = limitSource(limit, configured);
+export function turnAdvice(message?: string, cap?: number, advice?: TurnAdvice) {
   const review =
     advice?.host === 'plain'
       ? 'Check the turn limits before another invocation.'
       : 'Review /settings limits. Changes apply to new or reopened chats.';
-  if (session)
+  if (cap !== undefined)
     return (
       'Session turn limit reached (limit ' +
       cap +
       '). No message was sent. ' +
-      owner +
+      limitSource(cap, advice?.sources?.max_turns) +
       review +
       ' Saved turns still count. Copy waiting drafts before starting a new chat.'
     );
-  return (
-    'This task reached a tool limit. The session is still active. ' +
-    (limit ? 'Tool rounds · ' + limit + '. ' + owner : '') +
-    review
-  );
+  // These failures all share turn_limit. Only name the configured ceiling
+  // if the engine reported that exact stop. Never echo the diagnostic.
+  const active = 'The session is still active. ';
+  const limit = advice?.toolRounds;
+  if (limit !== undefined && message === `agent exceeded the ${limit}-round tool-call limit`)
+    return (
+      active +
+      'Tool rounds · ' +
+      limit +
+      '. ' +
+      limitSource(limit, advice?.sources?.max_tool_turns) +
+      review
+    );
+  if (message === 'the tool-round checkpoint could not be answered, so the turn was stopped')
+    return active + 'The checkpoint could not be answered. Ask for a smaller step.';
+  if (
+    message &&
+    /^the model requested \d+ tool calls in one response, its limit of \d+$/u.test(message)
+  )
+    return active + 'Ask for fewer tool calls in each reply.';
+  if (
+    message &&
+    /^the response's tool calls produced \d+ media attachments, over the limit of \d+$/u.test(
+      message,
+    )
+  )
+    return active + 'Ask for fewer media attachments in each reply.';
+  return active + 'A turn limit was reached. Ask for a smaller step.';
 }

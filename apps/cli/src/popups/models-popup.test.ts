@@ -342,7 +342,7 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
     // ADR-0148 §3: another provider, so the scope is not pre-selected to "This chat" (the conversation would go to it on an `Enter`).
     expect(form.radio).toMatchObject({ label: 'Apply to', verb: 'scope', initial: 'new' });
     expect(form.radio?.options.map((option) => [option.id, option.label, option.detail])).toEqual([
-      ['chat', 'This chat', 'keeps mode and partial history, resets approvals'],
+      ['chat', 'This chat', 'startup mode may be Auto, approvals reset'],
       ['new', 'New chats', 'operator default, this chat stays'],
     ]);
     expect(form.radio?.options[0]?.warning).toBe(
@@ -446,9 +446,10 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
   it('a chat that cannot save a default has no radio: `Enter` applies to this chat, and the line is the form’s own', () => {
     const form = scopeForm(facts({ entry: entry(OPENAI), canSaveDefault: false }));
     expect(form.radio).toBeUndefined();
-    expect(form.warning).toBe(
+    expect(form.warning).toContain(
       'This chat moves from Anthropic to OpenAI. Your messages and short tool receipts are sent to OpenAI.',
     );
+    expect(form.warning).toContain('Startup mode may be Auto');
   });
 });
 

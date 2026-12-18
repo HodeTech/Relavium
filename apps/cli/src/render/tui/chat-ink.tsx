@@ -147,7 +147,7 @@ import { openDoctor, type DoctorPort } from '../../popups/doctor-port.js';
 import { turnInFlight, type TurnFacts } from '../../popups/turn-in-flight.js';
 import type { BudgetPause, OnBudgetPause } from '../../popups/report-port.js';
 import { pauseForBudget } from '../../popups/budget-pause.js';
-import { openReport, type ReportsPort } from '../../popups/report-port.js';
+import { chatHelpPort, openReport, type ReportsPort } from '../../popups/report-port.js';
 import { bindModelSwitch, openSettings, type SettingsPort } from '../../popups/settings-port.js';
 import { bindPopupHost, type PopupSheetSources } from '../../popups/popup-bind.js';
 import { popupRefusal } from '../../popups/popup-refusal.js';
@@ -249,7 +249,6 @@ import { layoutColumns } from './layout-columns.js';
 import { ReverseSearchView } from './reverse-search-view.js';
 import { buildPaletteEntries } from './palette-entries.js';
 import {
-  foldPaletteKey,
   openPalette,
   pathPastedInPalette,
   shouldOpenPalette,
@@ -257,6 +256,7 @@ import {
   type PaletteList,
   type PaletteState,
 } from './palette-reducer.js';
+import { foldPresentedPaletteKey } from './palette-frame.js';
 import { spinnerFrame } from './format.js';
 import { GLYPHS, glyphOf, withGlyphForm } from './glyphs.js';
 import { chatStatusLine } from './chat-status.js';
@@ -3046,7 +3046,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     } else if (props.reports !== undefined) {
       opening = openReport({
         host,
-        port: props.reports,
+        port:
+          route.line.kind === 'help'
+            ? chatHelpPort(props.reports, props.settings?.permissions !== undefined)
+            : props.reports,
         line: route.line,
         origin: 'chat',
         // The facts the open gate read, read again by the release at the moment of its answer: the one predicate over the same facts.
@@ -3947,7 +3950,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // sees a just-applied close/select, not the stale render-closure value.
     const paletteNow = paletteRef.current;
     if (paletteNow !== undefined) {
-      const step = foldPaletteKey(char, key, paletteNow);
+      const step = foldPresentedPaletteKey(char, key, paletteNow);
       if (step.kind === 'draft') {
         if (retainPaletteFile()) return;
         const clean = draftText(step.text);

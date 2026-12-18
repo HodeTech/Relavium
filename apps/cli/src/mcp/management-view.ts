@@ -18,6 +18,7 @@ import {
   prepareNetworkAttachmentTarget,
   prepareMcpAttachmentTarget,
 } from './attachment-target.js';
+import type { DisplayEntry } from './discovery-display.js';
 import { readMcpDiscoverySummaries, readMcpToolDisplay } from './discovery-cache.js';
 import { inspectMcpToolRetirements } from './tool-retirement.js';
 import { readMcpNetworkManagement } from './network-custody.js';
@@ -39,6 +40,7 @@ export interface McpManagementPageRequest {
   readonly offset?: number;
   readonly query?: string;
   readonly browser?: true;
+  readonly temporary?: DisplayEntry;
   readonly inspectRetired?: true;
   readonly selection?: McpRegistrationSelection;
 }
@@ -205,7 +207,7 @@ export async function readMcpManagementView(
         selected.namespace === row.namespace &&
         check?.status === 'complete' &&
         !repairOnly
-          ? await readMcpToolDisplay(context, row)
+          ? await readMcpToolDisplay(context, row, request.temporary)
           : undefined;
       const attachments = await Promise.all(
         (['operator', 'project'] as const).map(async (scope) => {
@@ -238,12 +240,12 @@ export async function readMcpManagementView(
             // An unprovable attachment still has a saved decision the operator can withdraw.
           }
           const activeToolIds =
-            purpose && matchesProof && retired && !repairOnly
+            (purpose || request.browser) && matchesProof && retired && !repairOnly
               ? decision.payload.tools
                   .map((tool) => tool.id)
                   .filter(
                     (id) =>
-                      compatibleNetworkId(id) &&
+                      (!purpose || compatibleNetworkId(id)) &&
                       !retired.includes(id) &&
                       !containsCredentialText(id),
                   )
@@ -262,7 +264,8 @@ export async function readMcpManagementView(
           return {
             scope,
             revision: decision.token,
-            ...(purpose ? { networkPurpose: purpose, activeToolIds } : {}),
+            ...(purpose ? { networkPurpose: purpose } : {}),
+            ...(purpose || request.browser ? { activeToolIds } : {}),
             ...(auto ? { auto } : {}),
             tools: decision.payload.tools.length,
             toolIds: repairOnly

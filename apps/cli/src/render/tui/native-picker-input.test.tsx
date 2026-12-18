@@ -133,7 +133,10 @@ describe.each(['home', 'standalone'] as const)(
             output.emit('resize');
             output.release();
             await vi.waitFor(() => channel.ui.assertVisible(channel.ui.getSnapshot()));
-            input.push('\r');
+            input.push('\r'); // still held after the unseen Enter
+            await tick();
+            expect(chosen).not.toHaveBeenCalled();
+            input.push('\x1b[13;1:1u');
             expect(await answer).toBe('abce');
             await channel.flow.end();
             // A new card cannot inherit the earlier editor's evidence; cancellation still works without paint.

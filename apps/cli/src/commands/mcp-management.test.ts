@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareMcpRegistration } from '../config/write.js';
 import * as servers from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import { readMcpToolDisplay } from '../mcp/discovery-cache.js';
+import type { McpDiscovery } from '@relavium/mcp';
 import { connectAttachedMcp } from '../mcp/attached-client.js';
 import { approveMcpAttachment, inspectMcpAttachment } from '../mcp/attachment-authority.js';
 import { prepareMcpAttachmentReview } from '../mcp/attachment-review.js';
@@ -270,6 +272,34 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
       expect(connect).not.toHaveBeenCalled();
     },
   );
+  it('retires names contradicted by a partial shell test without discarding an unchallenged observation', async () => {
+    const [entry] = readMcpRegistrations(context);
+    if (!entry) throw new Error('Missing fixture');
+    const identity = { protocolVersion: '2025-11-25', peerVersion: 'fixture', toolListRevision: 0 };
+    let observed: McpDiscovery | undefined = {
+      identity,
+      tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
+    };
+    vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+      capability: { call: () => Promise.reject(new Error('unexpected')) },
+      toolDefs: [],
+      skipped: [],
+      childPids: [],
+      toolIdsByServer: new Map(),
+      hasToolsCapability: () => true,
+      readDiscovery: () => observed,
+      close: () => Promise.resolve(),
+    });
+    expect(await run('test')).toMatchObject({ code: 0, record: { cached: true } });
+    const saved = await readMcpToolDisplay(context, entry);
+    expect(saved?.rows).toMatchObject([{ name: 'echo' }]);
+    observed = undefined;
+    expect(await run('test')).toMatchObject({ code: 1 });
+    expect(await readMcpToolDisplay(context, entry)).toEqual(saved);
+    observed = { identity, tools: [], hasUnadmittedTools: true, omittedCount: 1 };
+    expect(await run('test')).toMatchObject({ code: 1, record: { cached: false } });
+    expect(await readMcpToolDisplay(context, entry)).toBeUndefined();
+  });
   it.each([true, false])(
     'reports incomplete discovery separately from no tool capability (tools=%s)',
     async (hasTools) => {

@@ -18,6 +18,7 @@ import {
   REPL_COMMANDS_BY_NAME,
   unavailableNotice,
 } from '../../commands/repl-commands.js';
+import { showPaletteRow } from './palette-frame.js';
 import type { HomeSnapshot } from '../../home/home-store.js';
 import { createChatStore } from './chat-store.js';
 import {
@@ -466,6 +467,8 @@ describe('`/` then `Enter` never leaves the application, and /exit runs only on 
     for (let step = 0; step < 40; step += 1) m.controller.handleKey('', DOWN);
     const { palette } = m.controller.getSnapshot();
     expect(palette?.list.rows[palette.state.index]?.command.name).toBe('exit');
+    if (!palette) throw new Error('No palette');
+    showPaletteRow(palette.state, palette.list, () => true);
     expect(m.onExit, 'the highlight alone runs nothing').not.toHaveBeenCalled();
     m.controller.handleKey('', ENTER);
     expect(m.onExit).toHaveBeenCalledOnce();
@@ -484,6 +487,8 @@ describe('`/` then `Enter` never leaves the application, and /exit runs only on 
     for (let step = 0; step < 40; step += 1) m.controller.handleKey('', UP);
     const { palette } = m.controller.getSnapshot();
     expect(palette?.list.rows[palette.state.index]?.command.name).toBe('exit');
+    if (!palette) throw new Error('No palette');
+    showPaletteRow(palette.state, palette.list, () => true);
     expect(m.lines, 'the highlight alone sends nothing').toEqual([]);
     m.controller.handleKey('', ENTER);
     await flush();

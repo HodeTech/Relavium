@@ -2,6 +2,7 @@ import { ConfigError } from '../config/errors.js';
 import { keyToken } from '../render/tui/legend.js';
 import { McpConnectionFailedError } from '../engine/mcp-servers.js';
 import { openMcpProgramApprovals } from './mcp-program-approvals.js';
+import type { DisplayEntry } from '../mcp/discovery-display.js';
 import { createMcpToolBrowser, canAttach, volatileMcpNotes } from './mcp-tool-browser.js';
 import { McpAuthorityDatabaseError } from '@relavium/db';
 
@@ -95,6 +96,7 @@ export function openMcpManagement(
   let query = '';
   let stop: (() => void) | undefined;
   let testReady = false;
+  let temporary: DisplayEntry | undefined;
   let previousOffset: number | undefined;
   let nextOffset: number | undefined;
   type Item = (typeof items)[number];
@@ -379,6 +381,8 @@ export function openMcpManagement(
       'open',
     );
   };
+  const handoff = (item: McpRegistrationSelection | undefined) =>
+    item && reopenAt?.isSearchCurrent && idFor(item) === idFor(reopenAt) ? reopenAt : item;
   const show = (
     context: PopupContext,
     selection: McpRegistrationSelection | undefined = items.find(
@@ -391,6 +395,9 @@ export function openMcpManagement(
     // explicit save can clear a filter that still hides that target.
     const target = selection && { namespace: selection.namespace, source: selection.source };
     const revealFilter = revealSaved ? currentFilter() : undefined;
+    const changed = () => {
+      context.setContent(LIST, report(['Search connection changed or unavailable.']), [], false);
+    };
     retryTarget = undefined;
     const version = ++generation;
     const loading = { kind: 'loading' as const, what: 'Reading local MCP registrations' };
@@ -410,6 +417,14 @@ export function openMcpManagement(
           ...(target === undefined ? {} : { selection: target }),
         });
         if (context.signal.aborted || version !== generation) return;
+        if (
+          selection?.isSearchCurrent &&
+          (!result.registrations.some(
+            (item) => idFor(item) === idFor(selection) && !item.registrationCollision,
+          ) ||
+            !selection.isSearchCurrent())
+        )
+          return changed();
         items = result.registrations;
         paged = !!lookup || result.total > items.length;
         offset = result.offset;
@@ -518,6 +533,7 @@ export function openMcpManagement(
       },
       (error) => {
         if (context.signal.aborted || version !== generation) return;
+        if (selection?.isSearchCurrent) return changed();
         if (target) retryTarget = { selection: target, revealFilter };
         context.setContent(
           LIST,
@@ -673,7 +689,8 @@ export function openMcpManagement(
           return;
         }
         if (context.stepIndex() === TEST_RESULT && testReady && savedTest) {
-          browser.open(context, savedTest);
+          browser.open(context, savedTest, temporary);
+          temporary = undefined;
           return;
         }
         if (context.stepIndex() === CREDENTIAL_PATH && credentialPath !== undefined) {
@@ -740,7 +757,8 @@ export function openMcpManagement(
           }
           if (mutation === 'manage' && parent && restore) {
             parent.close();
-            openMcpManagement(request, undefined, item, () => restore(item));
+            const selection = handoff(item);
+            openMcpManagement(request, undefined, selection, () => restore(selection));
             return;
           }
           const forAuto = item.attachments.find((att) => mutation === 'auto/' + att.scope);
@@ -1002,7 +1020,7 @@ export function openMcpManagement(
           return;
         }
         if (row?.id === 'manage' && parent && restore) {
-          const selection = items.find((item) => idFor(item) === selected);
+          const selection = handoff(items.find((item) => idFor(item) === selected));
           parent.close();
           openMcpManagement(request, undefined, selection, () => restore(selection));
           return;
@@ -1140,6 +1158,7 @@ export function openMcpManagement(
           savedTest = selection;
           justSaved = undefined;
           testReady = false;
+          temporary = undefined;
           preparedTest = undefined;
           context.setContent(
             TEST_RESULT,
@@ -1157,6 +1176,7 @@ export function openMcpManagement(
             async () => {
               let notes: ReturnType<typeof volatileMcpNotes> | undefined;
               let published: string | undefined;
+              let unsaved: DisplayEntry | undefined;
               const outcome = await test.run(
                 signal,
                 (live, current) => {
@@ -1172,12 +1192,16 @@ export function openMcpManagement(
                       false,
                     );
                 },
-                (generation) => {
+                (generation, display) => {
                   published = generation;
+                  unsaved = display;
                 },
               );
               if (signal.aborted || context.stepIndex() !== TEST_RESULT) return;
-              if (outcome.cached && published && notes) browser.remember(published, notes);
+              if (outcome.discovery === 'complete' && published && notes) {
+                browser.remember(published, notes);
+                temporary = unsaved;
+              }
               testReady = true;
               context.setContent(
                 TEST_RESULT,
@@ -1193,11 +1217,15 @@ export function openMcpManagement(
                     : []),
                   ...(outcome.cached
                     ? ['Complete discovery saved locally.']
-                    : ['Available this time only. Inspect the last complete check separately.']),
+                    : temporary
+                      ? ['Available this time only. Names were not saved.']
+                      : [
+                          'Names unavailable for this check. Inspect the last saved check separately.',
+                        ]),
                   'Chat availability requires a current attachment.',
                 ]),
                 [],
-                'view tools',
+                outcome.cached || temporary ? 'view tools' : 'inspect last check',
               );
             },
             (error) => {
@@ -1303,6 +1331,7 @@ export function openMcpManagement(
           testSignal = undefined;
         }
         if (from === TEST_RESULT) {
+          temporary = undefined;
           const selection = savedTest;
           savedTest = undefined;
           if (selection !== undefined && to === ACTIONS)

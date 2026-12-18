@@ -224,7 +224,7 @@ export class ReportSelection implements WorkerAttachmentPort {
       this.#host.note(changed);
       return;
     }
-    if (!input.display.trim()) {
+    if (!input.display.trim() || input.source?.attachmentOnly === true) {
       this.#host.note('Add your instructions before sending the result.');
       return;
     }

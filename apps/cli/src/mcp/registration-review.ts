@@ -35,6 +35,8 @@ import {
 export interface McpRegistrationSelection {
   readonly namespace: string;
   readonly source: string;
+  /** Recheck the original Search handoff before focusing a management page. */
+  readonly isSearchCurrent?: () => boolean;
 }
 
 export type McpRegistrationDraftRequest =

@@ -25,7 +25,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildResumedChatSession } from '../chat/session-host.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
-import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
@@ -39,14 +38,15 @@ import {
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { mountInk, type InkMount } from '../render/tui/surface-matrix/mount.js';
 import { captureIo } from '../test-support.js';
+import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import { driveHome } from './drive-home.js';
 
 vi.mock('../secrets/os-keychain.js', () => ({
   createOsKeychainStore: () => ({ get: () => null, set: () => undefined, delete: () => false }),
 }));
 
-/** The `/resume` picker answers no `Enter` until its popup's opening settle has passed on screen: the test waits that long, once. */
-const PAST_THE_OPENING_MS = POPUP_SELECT_SETTLE_MS + 100;
+/** A legacy Enter can still be repeating from /resume. Wait through the visible hold before choosing the first row. */
+const PAST_THE_OPENING_MS = APPROVAL_LOCKOUT_MS + 100;
 /** How long a resume may take to open its conversation here (a restore, a build, a flushed disclosure): a bound on a defect, not a delay. */
 const RESUME_OPENS_WITHIN_MS = 30_000;
 /** How long a chat may take to build and answer, or the picker to read its first page: bounds on a defect, not delays. */

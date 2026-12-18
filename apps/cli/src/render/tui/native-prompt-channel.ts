@@ -299,7 +299,7 @@ export interface NativePromptUi {
    */
   readonly resized: () => void;
   /**
-   * Whether the open prompt's affirmative is LOCKED by its guard's 2 s lockout now: a chord card's `Ctrl+Y`, a guarded option's `Enter`
+   * Whether the open prompt's affirmative is LOCKED by its guard's 2 s lockout now: a chord card's `Ctrl+Y`, a guarded option's `Enter` or a legacy Resume `Enter`
    * (the maintainer's ruling of 2026-11-26 on ADR-0145 §3: its legend part is drawn dim with `(wait)`). Asked of the guard that decides
    * (`lockedUntil`), on its clock, never a second copy of the rule. A DISPLAY value read by the views, not a snapshot field: as the popup host's
    * loading clock (ADR-0147 §2), a change to it is no new frame, so it restarts no dwell, no opening settle and no acknowledgement, and an
@@ -560,13 +560,31 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
   /** Until when a lone `Esc` that would step back is refused: the hold that a step back out of a wait starts ({@link STEP_BACK_HOLD_MS}). */
   let backHeldUntil = Number.NEGATIVE_INFINITY;
   let picker: NativePickerController | undefined;
+  // The Enter that opened Resume or checked a row still belongs to that
+  // action if the list changes under it. A legacy terminal sends a fresh
+  // CR on each repeat, even while loading or waiting for a frame. Restart
+  // the interval on every such key. A reported press or an intervening
+  // edit/navigation is independent. Catalog pickers have no such hold.
+  let resumeEnterUntil = Number.NEGATIVE_INFINITY;
+  const resuming = () => snapshot.kind === 'picker' && snapshot.picker?.purpose !== 'choose';
+  const holdResumeEnter = (input: string, key: Key, at: number): boolean => {
+    if (!resuming()) return false;
+    if (key.eventType === 'release') {
+      if (key.return) resumeEnterUntil = Number.NEGATIVE_INFINITY;
+      return true;
+    }
+    if (!key.return && !input.includes('\r') && !input.includes('\n')) return false;
+    const held = key.eventType !== 'press' && at < resumeEnterUntil;
+    resumeEnterUntil = at + APPROVAL_LOCKOUT_MS;
+    return held;
+  };
   const pickerDrains = new Set<Promise<void>>();
   let visibility: ((snapshot: NativePromptSnapshot) => boolean) | undefined;
   let pageRows: (() => number | undefined) | undefined;
   const listeners = new Set<() => void>();
   /**
    * The lock of the open prompt's affirmative ({@link NativePromptUi.lock}): asked of the guard that decides it (a chord card's `Ctrl+Y`, a
-   * guarded select's `Enter`), `-Infinity` for any other prompt. Read again on every publication (a prompt opened, settled or went) and after
+   * guarded select's `Enter` or a legacy Resume `Enter`), `-Infinity` for any other prompt. Read again on every publication (a prompt opened, settled or went) and after
    * every key (a refused press inside the lockout moved its end).
    */
   const lock = createLockDisplay({
@@ -575,6 +593,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     until: () => {
       if (!snapshot.active) return Number.NEGATIVE_INFINITY;
       if (snapshot.kind === 'chord') return chordCard.lockedUntil();
+      if (resuming()) return resumeEnterUntil;
       return guardedSelect(snapshot) ? guarded.lockedUntil() : Number.NEGATIVE_INFINITY;
     },
   });
@@ -950,7 +969,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         ((boundary >= 0 && input !== '\r') || visibility?.(snapshot) !== true)
       )
         return;
+      const previous = snapshot;
       picker?.input(boundary >= 0 ? '' : input, submitted ? { ...key, return: true } : key);
+      // Only an edit or navigation the picker acted on ends the hold.
+      if (!submitted && previous !== snapshot) resumeEnterUntil = Number.NEGATIVE_INFINITY;
     } else if (snapshot.kind === 'select') routeSelect(key, submitted, stamp);
     else routeEditor(input, key, submitted);
   };
@@ -1064,7 +1086,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       const open = settle !== undefined;
       // A repeat of the key that opened the flow types nothing: it is a key held down through the opening. It is still typing as far as the
       // guards go, as every key the prompt has no use for is.
-      if (heldOpenerDrops(input, key, stamp.now)) {
+      if (holdResumeEnter(input, key, stamp.now) || heldOpenerDrops(input, key, stamp.now)) {
         chord.foreign(stamp);
         lock.sync();
         return true;
@@ -1086,6 +1108,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       heldOpener.end(); // a paste is the person's own typing: the opener's repeats are over
       // A paste is typing: in a framed flow it waits, as a key does, for the flow's first frame to be on screen.
       if (snapshot.popup !== undefined && !opening.admits('type', stamp.now)) return true;
+      if (resuming()) resumeEnterUntil = Number.NEGATIVE_INFINITY;
       append(text);
       return true;
     },
@@ -1099,6 +1122,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       // A dropped key that may be an `Enter` on a guarded option, or a `Ctrl+Y` on a chord card, is a refused affirmative too: inside the
       // lockout it restarts it (see the port's comment).
       const mayAnswer = key === undefined || key.return || firstBoundary(input ?? '') >= 0;
+      if (key && resuming() && mayAnswer) holdResumeEnter(input ?? '', key, stamp.now);
       if (onGuardedOption() && mayAnswer) guarded.refuse(stamp);
       if (onChordCard() && (key === undefined || chordOf(input ?? '', key) === 'allow'))
         chordCard.decide(stamp, 'allow', false);
@@ -1190,6 +1214,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       const signal = abort.signal;
       return new Promise((resolve, reject) => {
         settle = resolve;
+        resumeEnterUntil = now() + APPROVAL_LOCKOUT_MS;
         picker = createNativePicker({
           ...options,
           signal,

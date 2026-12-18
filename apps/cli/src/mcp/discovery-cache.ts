@@ -386,10 +386,15 @@ function verifiedDisplay(
   directory: InstructionStateDirectory,
   key: string,
   server: string,
+  temporary?: DisplayEntry,
 ) {
   const snapshot = readStamped(directory, key);
   if (!snapshot) return undefined;
-  const item = readDisplay(root).find((row) => row.connection === key);
+  // A failed sibling write can supply names for this view only. The same
+  // schema, generation, size, digests and current registration must still match.
+  const item = temporary
+    ? displaySchema.parse({ v: 1, entries: [temporary] }).entries[0]
+    : readDisplay(root).find((row) => row.connection === key);
   if (
     !item ||
     snapshot.size + Buffer.byteLength(JSON.stringify(item)) > RECORD_LIMIT ||
@@ -405,6 +410,7 @@ function verifiedDisplay(
 export async function readMcpToolDisplay(
   context: McpRegistrationContext,
   entry: LocalMcpRegistration,
+  temporary?: DisplayEntry,
 ) {
   try {
     const home = resolveHomeDir(context);
@@ -419,6 +425,7 @@ export async function readMcpToolDisplay(
       directory,
       key,
       mcpServerNamespace(entry.registration.name),
+      temporary,
     );
     const now = Date.now();
     if (
@@ -539,7 +546,7 @@ const retired = new Set<string>();
 
 // Capture before the listing starts. An event or a contradictory first listing can
 // only invalidate the exact generation present at the beginning of this connection.
-export function mcpDiscoveryInvalidation(home: string, key: string) {
+export function mcpDiscoveryInvalidation(home: string, key: string, startedAt?: number) {
   let directory;
   try {
     directory = cacheFolder(home, false);
@@ -551,6 +558,7 @@ export function mcpDiscoveryInvalidation(home: string, key: string) {
   const stamp = directory && readStamped(directory, key);
   if (!directory || !stamp) return undefined;
   const previous = stamp.record;
+  if (startedAt !== undefined && previous.startedAt >= startedAt) return undefined;
   const invalidate = () => {
     retired.add(stamp.generation);
     if (retired.size > MAX_DIRECTORY_ENTRIES) retired.delete(retired.values().next().value ?? '');
@@ -572,7 +580,7 @@ export function mcpDiscoveryInvalidation(home: string, key: string) {
       // A failed cache cleanup cannot restore runtime authority.
     }
   };
-  return (server: string, live: McpDiscovery) => {
+  return (server: string, live: McpDiscovery, unsupported = false) => {
     const projected = displayRows(server, live);
     const expected = projected?.map((row) => row.digest);
     const root = cacheRoot(home, false);
@@ -582,7 +590,7 @@ export function mcpDiscoveryInvalidation(home: string, key: string) {
       (display &&
         canonicalJson(display.record) === canonicalJson(previous) &&
         canonicalJson(display.tools) !== canonicalJson(projected)) ||
-      previous.unsupported === true ||
+      (previous.unsupported === true) !== unsupported ||
       previous.protocolVersion !== live.identity.protocolVersion ||
       previous.peer !== mcpDigest([live.identity.peerVersion]) ||
       canonicalJson(previous.tools) !== canonicalJson(expected)
@@ -602,7 +610,7 @@ export async function retainMcpDiscovery(
   assertAdmitting: () => void,
   stillCurrent: () => boolean,
   unsupported = false,
-  onPublished?: (generation: string) => void,
+  onPublished?: (generation: string, temporary?: DisplayEntry) => void,
 ): Promise<boolean> {
   if (!HEX.test(key)) return false;
   const home = resolveHomeDir(context);
@@ -659,13 +667,21 @@ export async function retainMcpDiscovery(
         if (!winner || canonicalJson(winner.record) !== canonicalJson(record)) return false;
         const display = displayEntry(record, winner.generation, rows);
         if (winner.size + Buffer.byteLength(JSON.stringify(display)) > RECORD_LIMIT) return false;
-        if (!writeDisplay(root, [display, ...entries], guard)) return false;
+        let saved = false;
+        try {
+          saved = writeDisplay(root, [display, ...entries], guard);
+        } catch {
+          // The checked digest may still support a single in-memory view.
+        }
         guard();
-        if (verifiedDisplay(root, directory, key, server)?.generation !== winner.generation)
+        const temporary = saved ? undefined : display;
+        if (
+          verifiedDisplay(root, directory, key, server, temporary)?.generation !== winner.generation
+        )
           return false;
         guard();
-        onPublished?.(winner.generation);
-        return true;
+        onPublished?.(winner.generation, temporary);
+        return saved;
       },
       true,
     );

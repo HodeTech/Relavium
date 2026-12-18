@@ -4850,6 +4850,9 @@ export function createChatLineHandler(
           note: emitOutput,
           send: async (turn, input) => {
             const signal = userStop.signal;
+            // ReportSelection requires a new instruction separate from the
+            // report. Capture its revision now, before waiting for the slot.
+            const prepareInstruction = built.toolChoice?.prepare();
             const perform = () =>
               withTurnSlot(async () => {
                 if (
@@ -4877,6 +4880,7 @@ export function createChatLineHandler(
                   input.pause,
                   undefined,
                   turn,
+                  prepareInstruction,
                 );
               });
             if (workOwner) await workOwner.enter(perform);

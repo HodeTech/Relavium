@@ -541,6 +541,47 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       }
     },
   );
+  it.each(['removed', 'replaced', 'removed before /mcp'] as const)(
+    'does not focus another registration when the Search connection was %s',
+    async (change) => {
+      read().save?.().publish();
+      registration
+        .prepareMcpRegistrationReview(context, {
+          action: 'add',
+          name: 'other',
+          transport: 'http',
+          target: 'https://other.example/mcp',
+        })
+        .publish();
+      const ui = await open();
+      try {
+        if (change === 'removed before /mcp') {
+          ui.choose('manage');
+          await ui.until('MCP permissions');
+        }
+        const selection = { namespace: name, source: 'operator' };
+        registration
+          .prepareMcpRegistrationReview(context, { action: 'remove', selection })
+          .publish();
+        if (change === 'replaced') read().save?.().publish();
+        ui.choose('manage');
+        await ui.until(change === 'removed before /mcp' ? 'MCP servers' : 'MCP permissions');
+        expect(ui.screen('alt')).toContain('Search connection changed');
+        expect(ui.screen('alt')).toContain('Esc');
+        expect(ui.screen('alt')).not.toContain('other');
+        ui.escape();
+        if (change === 'removed before /mcp') {
+          await ui.until('MCP permissions');
+          expect(ui.screen('alt')).not.toContain('other');
+          ui.escape();
+        }
+        await ui.until('Project');
+        expect(connect).not.toHaveBeenCalled();
+      } finally {
+        ui.host.dispose();
+      }
+    },
+  );
   it.each(['standalone-chat', 'home-chat', 'home'] as const)(
     'restores the Search row after details and connection management from %s',
     async (surface) => {

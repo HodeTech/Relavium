@@ -77,14 +77,25 @@ in that file.
 ## Browse tools
 
 Select **Tools** on a server or **View tools** after a test. The list
-shows the last verifiable complete check. A partial or failed test can
-leave an earlier list in place. Check its date. An expired check needs
+shows the last verifiable complete check. Check its date. A failed or partial
+check can preserve that record unless it contradicts the earlier observation.
+An expired check needs
 a new test. A missing [display index](../shared-core/mcp-integration.md#optional-discovery-display-index)
 can leave only a count. Unsafe or ambiguous names are withheld.
 
+If only the names could not be saved, **View tools** can use this check’s
+names for one visit while its saved digest still matches. Leaving the
+browser discards the temporary names. If the current check cannot be
+verified, **Inspect last check** refers to an earlier saved observation.
+
+Opening a connection from Search checks the selection again. If the
+connection changed, press `Esc` to return and review it. A different
+server is never picked for you.
+
 Search by name or admitted ID. Choose **All**, **Attached**, **Auto**
 or **Needs review** to filter the list. The counts can overlap. An Auto
-selection can be paused or need review. Press `Enter` for the tool’s
+selection can be paused or need review. Each network tool has its own
+access state. Removing one can leave another approved. Press `Enter` for the tool’s
 identity, scope and saved state. A fresh test can also supply a short
 server description and input names and types for this visit.
 

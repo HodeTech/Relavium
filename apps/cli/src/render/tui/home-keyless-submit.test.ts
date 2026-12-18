@@ -588,3 +588,18 @@ it.each([true, false])('keeps ! commands local before the first chat (keyless=%s
   expect(f.open).not.toHaveBeenCalled();
   expect(f.startChat).not.toHaveBeenCalled();
 });
+
+it.each([false, true])(
+  'clears a key-shaped draft before handling an unchecked connection (keyless %s)',
+  (keyless) => {
+    const { c, open, startChat } = fixture({ keyless });
+    c.setProviderState(keyless, undefined, !keyless, 'unchecked');
+    c.handlePaste(FAKE_KEY);
+    c.handleKey('', ENTER);
+    expect(c.getSnapshot().input.text).toBe('');
+    expect(c.getSnapshot().notice).toBe(KEY_SHAPED_SEND_NOTICE);
+    expect(c.getSnapshot().historyEntries).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+    expect(startChat).not.toHaveBeenCalled();
+  },
+);

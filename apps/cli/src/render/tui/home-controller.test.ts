@@ -1,3 +1,4 @@
+import { showPaletteRow } from './palette-frame.js';
 import {
   realModeControl,
   TURN_COMPLETED,
@@ -2102,6 +2103,9 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 1, navigated: true });
       c.handleKey('', DOWN);
       expect(c.getSnapshot().palette?.state).toEqual({ query: 'ex', index: 0, navigated: true });
+      const palette = c.getSnapshot().palette;
+      if (!palette) throw new Error('No palette');
+      showPaletteRow(palette.state, palette.list, () => true);
       c.handleKey('', ENTER); // select → submit /export through the chat dispatch
       await flush();
       expect(made.lines).toEqual(['hi', '/export']);
@@ -2192,7 +2196,11 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
       expect(palette?.state.index, '/exit is the last row; /clear above it is dim').toBe(
         (palette?.list.rows.length ?? 0) - 1,
       );
+      if (!palette) throw new Error('No palette');
       d.handleKey('', ENTER);
+      expect(walked).not.toHaveBeenCalled();
+      showPaletteRow(palette.state, palette.list, () => true);
+      d.handleKey('', { return: true, eventType: 'press' });
       expect(walked).toHaveBeenCalledTimes(1);
     });
 

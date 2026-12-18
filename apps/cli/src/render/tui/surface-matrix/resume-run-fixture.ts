@@ -209,6 +209,7 @@ export const RESUME_RUN_SURFACES: readonly HomeSurface[] = [
     landmark: 'Resume a session',
     selectedRow: 'Fix the flaky test',
     legendRow: [
+      '↑/↓ select · Enter resume (wait) · Tab all folders · Esc close',
       '↑/↓ select · Enter resume · Tab all folders · Esc close',
       '↑/↓ select · Enter resume · Tab all folders · PgUp/PgDn page · Esc close',
     ],

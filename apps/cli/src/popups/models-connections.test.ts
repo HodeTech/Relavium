@@ -104,6 +104,8 @@ describe('connection identity in /models', () => {
           'Tools unsupported',
           'Streaming declared',
           'Price catalog',
+          'startup mode',
+          'may be Auto',
           'partial history',
           'Queue stays paused',
           'Session approvals reset',

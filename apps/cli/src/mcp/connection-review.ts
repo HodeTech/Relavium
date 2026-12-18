@@ -12,11 +12,8 @@ import type { NativeProcessController } from '../process/native-process-owner.js
 import { createMcpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { currentMcpAttachmentTarget, prepareMcpStdioTestTarget } from './attachment-target.js';
-import {
-  mcpDiscoveryInvalidation,
-  mcpDiscoveryKey,
-  retainMcpDiscovery,
-} from './discovery-cache.js';
+import { mcpDiscoveryKey, retainMcpDiscovery } from './discovery-cache.js';
+import type { DisplayEntry } from './discovery-display.js';
 import { assertSafeNetworkEndpoint } from './endpoint.js';
 import {
   inspectMcpNetworkCredential,
@@ -127,7 +124,7 @@ export async function prepareMcpConnectionReview(
       signal: AbortSignal,
       inspect?: (live: McpDiscovery, stillCurrent: () => boolean) => void,
       reading?: () => void,
-      onPublished?: (generation: string) => void,
+      onPublished?: (generation: string, temporary?: DisplayEntry) => void,
     ) {
       const assertAdmitting = () => {
         signal.throwIfAborted();
@@ -143,7 +140,6 @@ export async function prepareMcpConnectionReview(
         throw new CliError('invalid_invocation', 'This registration changed after review.');
       const start = Date.now();
       const key = await mcpDiscoveryKey(context, entry).catch(() => undefined);
-      const observe = key === undefined ? undefined : mcpDiscoveryInvalidation(home, key);
       const options: Omit<ConnectAgentMcpOptions, 'registrations'> = {
         cwd: context.cwd,
         ...(reading
@@ -227,7 +223,6 @@ export async function prepareMcpConnectionReview(
         entry,
         options,
         (live, current, unsupported) => {
-          if (live.hasUnadmittedTools) observe?.(mcpServerNamespace(registration.name), live);
           inspect?.(live, current);
           return key === undefined
             ? Promise.resolve(false)
@@ -246,6 +241,7 @@ export async function prepareMcpConnectionReview(
         program,
         context,
         status?.bindingVersion,
+        key ? { key, startedAt: start } : undefined,
       );
     },
   };

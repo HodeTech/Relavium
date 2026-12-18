@@ -1,5 +1,6 @@
 import type { McpDiscovery, DiscoveredTool } from '@relavium/mcp';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
+import type { DisplayEntry } from '../mcp/discovery-display.js';
 import type { readMcpManagementView } from '../mcp/management-view.js';
 import type { McpRegistrationSelection } from '../mcp/registration-review.js';
 import { wrapRows, type PopupListRow, type PopupContent } from './frame-model.js';
@@ -24,14 +25,17 @@ export function browseTools(item: Item) {
       changed ||
       !id ||
       item.attachment === 'repair_required' ||
-      (attached && selected?.state !== 'approved');
+      (attached && !selected?.activeToolIds?.includes(id));
     const guided = selected?.networkPurpose === 'guided-search';
     const auto = attached && !!selected?.auto?.ids.includes(id ?? '');
     const autoState = !id
       ? 'Unknown'
       : item.transport === 'stdio'
         ? 'Separate local policy'
-        : !attached || !selected || selected.auto?.state === 'off'
+        : !attached ||
+            !selected ||
+            selected.auto?.state === 'off' ||
+            (!!selected.auto?.ids.length && !auto)
           ? 'Off'
           : review || !selected.auto || selected.auto.state === 'review_required'
             ? 'Needs review'
@@ -241,7 +245,11 @@ export function createMcpToolBrowser(
     );
     context.goToStep(detail);
   };
-  const open = (context: PopupContext, selection: McpRegistrationSelection) => {
+  const open = (
+    context: PopupContext,
+    selection: McpRegistrationSelection,
+    temporary?: DisplayEntry,
+  ) => {
     close();
     filter = 'All';
     const version = sequence;
@@ -270,6 +278,7 @@ export function createMcpToolBrowser(
           const page = await request.port.operator?.mcp?.(context.signal, {
             selection,
             browser: true,
+            ...(temporary ? { temporary } : {}),
           });
           if (!current()) return;
           const next = page?.registrations.find(

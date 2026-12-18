@@ -20,6 +20,7 @@ import { pickerPageText, pickerLegendParts } from '../popups/native-popup-body.j
 import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
 import type { NativePickerResult } from '../render/tui/native-picker.js';
 import { pauseQueue } from '../render/tui/type-ahead-queue.js';
+import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import { queueDraft } from '../render/tui/queue-host.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import {
@@ -156,6 +157,8 @@ describe('one frame from the picker to the restore', () => {
       expect(r.snapshot().picker?.loading).toBe(false);
       r.show();
       r.key(ENTER);
+      expect(r.snapshot().picker?.loading).toBe(false);
+      r.key({ ...ENTER, eventType: 'press' });
       expect(await picked).toBe('s2');
       const afterPick = r.published.length;
       // The restore, in the same frame.
@@ -495,6 +498,72 @@ describe('the Home runs the whole resume inside the frame, and says what it has 
 describe('bounded resume navigation and stale selection', () => {
   const up = { ...none, upArrow: true };
   const loaded = (s: NativePromptSnapshot) => s.kind === 'picker' && s.picker?.loading === false;
+  it('holds each raw Enter across a replaced row until release, including one sent during the read', async () => {
+    const r = rig();
+    const pages = vi
+      .fn<() => SessionPage>()
+      .mockReturnValueOnce({ sessions: ROWS.slice(0, 1) })
+      .mockReturnValue({ sessions: ROWS.slice(1) });
+    const result = runSessionPicker({
+      ...r.picker,
+      flow: r.channel.flow,
+      store: { listSessionPage: pages },
+    });
+    await until(r, loaded);
+    r.show();
+    r.advance(APPROVAL_LOCKOUT_MS);
+    r.channel.ui.input('\r', ENTER);
+    r.advance(APPROVAL_LOCKOUT_MS - 1);
+    r.channel.ui.input('\r', ENTER);
+    await until(r, loaded);
+    r.show();
+    expect(r.snapshot().note).toContain('no longer listed');
+    expect(r.snapshot().options[0]?.value).toBe('s2');
+    for (let i = 0; i < 4; i++) {
+      r.advance(APPROVAL_LOCKOUT_MS - 1);
+      r.channel.ui.input('\r', ENTER);
+      expect(r.snapshot().picker?.loading).toBe(false);
+    }
+    expect(pages).toHaveBeenCalledTimes(2);
+    r.key({ ...ENTER, eventType: 'release' });
+    expect(r.snapshot().picker?.loading).toBe(false);
+    r.key(ENTER);
+    expect(await result).toBe('s2');
+    r.channel.ui.dispose();
+  });
+  it('allows a scope change and selection immediately after a retry returns no rows', async () => {
+    const r = rig();
+    const pages = vi
+      .fn<() => SessionPage>()
+      .mockImplementationOnce(() => {
+        throw new Error('read failed');
+      })
+      .mockReturnValueOnce({ sessions: [] })
+      .mockReturnValue({ sessions: ROWS });
+    const result = runSessionPicker({
+      ...r.picker,
+      flow: r.channel.flow,
+      store: { listSessionPage: pages },
+    });
+    await until(r, loaded);
+    expect(r.snapshot().picker?.retryable).toBe(true);
+    r.show();
+    r.key(ENTER);
+    expect(r.snapshot().picker?.loading).toBe(false);
+    r.advance(APPROVAL_LOCKOUT_MS);
+    r.key(ENTER);
+    await until(r, loaded);
+    expect(r.snapshot().options).toHaveLength(0);
+    r.show();
+    r.key(ENTER);
+    expect(pages).toHaveBeenCalledTimes(2);
+    r.key({ ...none, tab: true });
+    await until(r, loaded);
+    r.show();
+    r.key(ENTER);
+    expect(await result).toBe('s1');
+    r.channel.ui.dispose();
+  });
   it.each(['standalone', 'home', 'chat'] as const)(
     'navigates 13 equally recent sessions and rechecks before restore in %s',
     async (origin) => {
@@ -571,6 +640,7 @@ describe('bounded resume navigation and stale selection', () => {
         const target = store.loadSession(id(8));
         if (!target) throw new Error('missing saved chat');
         store.updateSession({ ...target, title: 'x%_ revised' });
+        r.advance(APPROVAL_LOCKOUT_MS);
         r.key(ENTER);
         await ready(8);
         expect(r.snapshot().note).toContain('Choose again');
@@ -579,6 +649,8 @@ describe('bounded resume navigation and stale selection', () => {
           throw new Error('private location');
         });
         r.key(ENTER);
+        expect(r.snapshot().picker?.loading).toBe(false);
+        r.key({ ...ENTER, eventType: 'press' });
         await until(r, loaded);
         expect(r.snapshot().picker?.retryable).toBe(true);
         expect(r.snapshot().error).not.toContain('private');
@@ -588,13 +660,16 @@ describe('bounded resume navigation and stale selection', () => {
         await ready(8);
         expect(memory.current).toBeUndefined();
         r.key(ENTER);
+        expect(r.snapshot().picker?.loading).toBe(false);
+        r.advance(APPROVAL_LOCKOUT_MS);
+        r.key(ENTER);
         expect(await result).toBe(id(8));
         // A failed or cancelled restore keeps the one bookmark until successful adoption.
         const again = open();
         await ready(8);
         expect(r.snapshot()).toMatchObject({ display: 'x%_', picker: { allDirectories: true } });
         store.updateSession({ ...target, deletedAt: new Date(NOW).toISOString() });
-        r.key(ENTER);
+        r.key({ ...ENTER, eventType: 'press' });
         await until(r, loaded);
         expect(r.snapshot().note).toContain('no longer listed');
         expect(r.snapshot().options.map((o) => o.value)).not.toContain(id(8));

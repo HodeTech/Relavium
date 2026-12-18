@@ -62,6 +62,31 @@ describe.each([
     }
   });
 
+  it.each([
+    ['same chunk', ['\x1b[F\r']],
+    ['before paint', ['\x1b[F', '\r']],
+    ['numbered sequence', ['\x1b[4~\r']],
+  ] as const)('requires the navigated exit to be on screen (%s)', async (_label, bytes) => {
+    const chat = await mount();
+    try {
+      chat.key('/');
+      await chat.settle();
+      expect(chat.text()).not.toContain('/exit');
+      for (const chunk of bytes) chat.key(chunk);
+      await chat.settle();
+      expect(chat.submitted).toEqual([]);
+      expect(chat.text()).toContain('/exit');
+      chat.key('\r');
+      await chat.settle();
+      expect(chat.submitted).toEqual([]);
+      chat.key('\x1b[13;1:1u');
+      await chat.settle();
+      expect(chat.submitted).toEqual(['/exit']);
+    } finally {
+      chat.unmount();
+    }
+  });
+
   it('ignores a reported Enter repeat on the exit row', async () => {
     const chat = await mount();
     try {

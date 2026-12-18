@@ -618,14 +618,17 @@ function scopeKey(snapshot: NativePromptSnapshot): LegendKey {
  * prompt's own ({@link nativeLeave}). The card's one-line legend (`native-prompt-view.tsx` `pickerLegend`) is this, joined. A page with no
  * row (its rows known) names no `Enter resume`: nothing there can be resumed.
  */
-export function pickerLegendParts(snapshot: NativePromptSnapshot): {
+export function pickerLegendParts(
+  snapshot: NativePromptSnapshot,
+  locked = false,
+): {
   readonly items: readonly LegendItem[];
   readonly exit: LegendExit;
 } {
   const { before, exit } = nativeLeave(snapshot.escape === 'back');
   const choose = snapshot.picker?.purpose === 'choose';
   const resume: readonly LegendItem[] = pickerCanResume(snapshot)
-    ? [{ keys: 'Enter', verb: choose ? 'choose' : 'resume' }]
+    ? [{ keys: 'Enter', verb: choose ? 'choose' : 'resume', ...waitMark(locked && !choose) }]
     : [];
   if (snapshot.error === '')
     return {
@@ -639,7 +642,7 @@ export function pickerLegendParts(snapshot: NativePromptSnapshot): {
     };
   const next: LegendItem =
     snapshot.picker?.retryable === true
-      ? { keys: 'Enter', verb: 'retry' }
+      ? { keys: 'Enter', verb: 'retry', ...waitMark(locked && !choose) }
       : { text: 'Edit filter' };
   return { items: [next, ...before], exit };
 }
@@ -704,7 +707,7 @@ export function nativeLegendParts(
       };
     }
     case 'picker':
-      return pickerLegendParts(snapshot);
+      return pickerLegendParts(snapshot, locked);
     case 'busy':
     case 'idle': {
       // A wait that steps back (the key check) leaves the flow on `Ctrl+C`, which closes it as on every other step: "cancels it" would name

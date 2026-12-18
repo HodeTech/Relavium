@@ -22,7 +22,12 @@ import {
   withdrawNetworkAuto,
 } from '../mcp/network-permission.js';
 import { prepareMcpAutoReview, type NetworkReviewAccess } from '../mcp/network-review.js';
-import { exactMcpReviewValue, prepareMcpRegistrationReview } from '../mcp/registration-review.js';
+import { operatorMcpRegistrationVersion } from '../mcp/registration-version.js';
+import {
+  exactMcpReviewValue,
+  prepareMcpRegistrationReview,
+  type McpRegistrationSelection,
+} from '../mcp/registration-review.js';
 import {
   mcpRegistrationSelectionNamespace,
   readMcpRegistrations,
@@ -323,10 +328,29 @@ function guided(
     )
       return permissionConflict();
   };
+  // Disabled registrations can still be managed. They have an operator
+  // revision even though they cannot produce an attachment snapshot.
+  const managementRevision = saved
+    ? (registration ?? operatorMcpRegistrationVersion(resolveHomeDir(context), entry.registration))
+    : undefined;
   const local = {
     selected: false,
     saved,
-    manage: saved ? selection : undefined,
+    manage: managementRevision
+      ? {
+          ...selection,
+          isSearchCurrent() {
+            assertProject();
+            const next = connection(context);
+            return (
+              next.name === name &&
+              next.entry?.source === 'operator' &&
+              operatorMcpRegistrationVersion(resolveHomeDir(context), next.entry.registration) ===
+                managementRevision
+            );
+          },
+        }
+      : undefined,
   };
   try {
     if (blocked) return { ...local, reason: conflict };
@@ -592,7 +616,7 @@ export interface GuidedSetup {
   readonly saved: boolean;
   readonly reason?: string;
   readonly offReview: Review<void> | undefined;
-  readonly manage?: { readonly namespace: string; readonly source: string } | undefined;
+  readonly manage?: McpRegistrationSelection | undefined;
   readonly allowed?: boolean;
   readonly reviewVersion?: string | undefined;
   readonly allowedVersion?: string | undefined;

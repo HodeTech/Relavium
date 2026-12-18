@@ -189,7 +189,9 @@ In [Home](home.md) and chat, `/help` lists the actions for the current
 surface. The palette explains unavailable commands in text. On first
 launch the local sample has an explicit Run decision. In `/resume` the
 scope, page and short identifiers help distinguish matching rows. Tab
-changes folders and Esc returns without opening a conversation. A chat's
+switches between this folder and all folders. Esc returns without opening a
+conversation. During `Enter resume (wait)`, release Enter. Move to a row
+or wait for the hold to end before selecting it. A chat's
 `/clear` always announces a departure review, including the count of
 unsent items where applicable. Only a fresh `Ctrl+Y` after the displayed
 wait can start a new chat. See [the review](chat-session.md#the-interrupt-keymap--mvp-4-adr-0115).

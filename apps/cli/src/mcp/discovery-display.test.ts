@@ -82,6 +82,11 @@ describe.skipIf(process.platform === 'win32')('Optional MCP display index', () =
     const empty = { ...live, tools: [] };
     expect(await save(now, empty)).toBe(false);
     expect(await save(now - 1, empty)).toBe(false);
+    for (const start of [now, now - 1]) {
+      const observe = mcpDiscoveryInvalidation(home, key, start);
+      observe?.('docs', empty);
+      expect((await read())?.rows).toHaveLength(4);
+    }
     expect(await save(Date.now(), empty, () => false)).toBe(false);
     expect((await read())?.rows).toHaveLength(4);
     vi.useFakeTimers({ toFake: ['Date'] });

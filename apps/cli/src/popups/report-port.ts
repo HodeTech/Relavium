@@ -142,6 +142,7 @@ export interface WorkflowsPort {
  * (`commandsOf`), never from a copy. The port only says which keys the host's chat has, so a host that has fewer (a test) lists fewer.
  */
 export interface HelpPort {
+  readonly hasPermissions?: boolean | undefined;
   readonly keys: readonly { readonly keys: string; readonly verb: string }[];
 }
 
@@ -286,4 +287,9 @@ export interface ReportOpenRequest {
 export async function openReport(request: ReportOpenRequest): Promise<void> {
   const { openReportPopup } = await import('./report-session.js');
   openReportPopup(request);
+}
+
+/** Use the same permission availability in chat Help as in the live palette. */
+export function chatHelpPort(port: ReportsPort, hasPermissions: boolean): ReportsPort {
+  return port.help ? { ...port, help: { ...port.help, hasPermissions } } : port;
 }

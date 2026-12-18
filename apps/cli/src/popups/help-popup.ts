@@ -123,8 +123,21 @@ export function helpLines(
 }
 
 /** The content of the one step. */
-export function helpContent(surface: ReportSurface, keys: HelpPort['keys']): PopupContent {
-  return { kind: 'report', page: true, lines: helpLines(surface, keys) };
+export function helpContent(
+  surface: ReportSurface,
+  keys: HelpPort['keys'],
+  hasPermissions?: boolean,
+): PopupContent {
+  return {
+    kind: 'report',
+    page: true,
+    lines: helpLines(surface, keys, {
+      hasSession: true,
+      hasKey: true,
+      turnRunning: false,
+      hasPermissions,
+    }),
+  };
 }
 
 /** The popup's spec: one read-only step whose only control is `[c] copy`, kept on the legend row ahead of the scroll hint. */

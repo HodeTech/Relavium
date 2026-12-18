@@ -212,6 +212,7 @@ export const NATIVE_POPUP_LEGEND_ROW: Readonly<
   ],
   // The picker's legend fitted to the popup's inner width (66 and 74 columns): its paging item goes first, the way back never.
   picker: [
+    '↑/↓ select · Enter resume (wait) · Tab all folders · Esc close',
     '↑/↓ select · Enter resume · Tab all folders · Esc close',
     '↑/↓ select · Enter resume · Tab all folders · PgUp/PgDn page · Esc close',
   ],

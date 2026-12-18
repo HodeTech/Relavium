@@ -74,7 +74,7 @@ import type { OperatorSettingsPort, SettingsSection } from '../../popups/operato
 import { refusedOpenText, type PopupRefusal } from '../../popups/popup-host.js';
 import { popupRefusal } from '../../popups/popup-refusal.js';
 import { turnInFlight, type TurnFacts } from '../../popups/turn-in-flight.js';
-import type { ParsedReportLine, ReportsPort } from '../../popups/report-port.js';
+import { chatHelpPort, type ParsedReportLine, type ReportsPort } from '../../popups/report-port.js';
 import {
   parseSkillInvocation,
   skillInvocationFromLine,
@@ -219,7 +219,6 @@ import {
 import { reduceHomeKey, type HomeKey } from './home-input.js';
 import { buildPaletteEntries } from './palette-entries.js';
 import {
-  foldPaletteKey,
   openPalette,
   pathPastedInPalette,
   refreshPaletteEntries,
@@ -227,6 +226,7 @@ import {
   type OpenPalette,
   type PaletteKey,
 } from './palette-reducer.js';
+import { foldPresentedPaletteKey } from './palette-frame.js';
 import {
   FORCE_TEARDOWN_MS,
   HOSTED_RUN_EXIT_GRACE_MS,
@@ -4462,6 +4462,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     const startSkill = homeSkillCanStartChat(trimmed);
     if (!startSkill && managementCommand(trimmed)) return;
+    // The message as it was typed, before the editor is cleared: a build that fails gives it back (G6).
+    const draft = state.input.text;
+    // A draft that looks like a provider key is not a message, with a key or without one (ADR-0146 §6, round 2 A1). It is refused BEFORE a chat
+    // is built: sent, it would show as the pending message, reach the model and enter the session transcript (`history.db`, unencrypted and
+    // not deletable from). Nothing is built, sent or recorded; the editor is cleared and a fixed sentence says where keys go.
+    if ((!state.keyless || state.connectionIssue === 'unchecked') && looksLikeProviderKey(draft)) {
+      dropLandingAttachments();
+      set({ input: emptyEditor(), notice: KEY_SHAPED_SEND_NOTICE });
+      return;
+    }
     // A failed read on return from a chat may outlive the bad config. Retry
     // only on an explicit submission. Never infer a missing key from a read failure.
     if (state.connectionIssue === 'unchecked') {
@@ -4473,16 +4483,6 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     if (state.keyless) {
       connectProviderKeepingDraft();
-      return;
-    }
-    // The message as it was typed, before the editor is cleared: a build that fails gives it back (G6).
-    const draft = state.input.text;
-    // A draft that looks like a provider key is not a message, with a key or without one (ADR-0146 §6, round 2 A1). It is refused BEFORE a chat
-    // is built: sent, it would show as the pending message, reach the model and enter the session transcript (`history.db`, unencrypted and
-    // not deletable from). Nothing is built, sent or recorded; the editor is cleared and a fixed sentence says where keys go.
-    if (looksLikeProviderKey(draft)) {
-      dropLandingAttachments();
-      set({ input: emptyEditor(), notice: KEY_SHAPED_SEND_NOTICE });
       return;
     }
     if (state.modelSetupRequired === true) {
@@ -5196,7 +5196,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // The palette runs in BOTH surfaces: a live chat (a session ⇒ submit the slash through the S3a dispatch) and
     // the bare Home (no session ⇒ run the command over the Home's own context). The rows are the surface's, built when the palette opened.
     const active = state.session;
-    const step = foldPaletteKey(input, key, open);
+    const step = foldPresentedPaletteKey(input, key, open);
     // A selected Exit or Resume already reviews or keeps the draft. A
     // free-form line can also be answered locally in a hosted chat.
     if (
@@ -5626,7 +5626,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (active.reports !== undefined)
       deps.openReport?.({
         line: route.line,
-        chat: active.reports,
+        chat:
+          route.line.kind === 'help'
+            ? chatHelpPort(
+                active.reports,
+                active.settings?.permissions !== undefined && deps.openSettings !== undefined,
+              )
+            : active.reports,
         // The facts `homePopupRefusal` reads, read again by the release at the moment of its answer.
         turnInFlight: () => turnInFlight(homeTurnFacts(state)),
         submitApprovedSkill: (line) =>

@@ -546,7 +546,10 @@ export function errorRecoveryHint(
     case 'turn_limit':
       if (context?.stoppedAtCheckpoint !== undefined)
         return 'You stopped the turn at a checkpoint. The session is still active; send another message to continue.';
-      return turnAdvice(context?.sessionTurnCap, context?.advice);
+      return (
+        turnAdvice(message, context?.sessionTurnCap, context?.advice) +
+        (context?.toolsRan && context.sessionTurnCap === undefined ? ' ' + check : '')
+      );
     case 'internal':
       // No `correlationId` on the session path (that field is WorkflowEngine-only, ADR-0036), so do not send the
       // user looking for a log id that this surface never produces — and no dangling "report it" with no channel.

@@ -137,7 +137,10 @@ it('the picker `chat resume` opens names each directory from the project, and wh
     await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Saved chat changed'));
     expect(load).toHaveBeenCalledTimes(1);
     expect(history).not.toHaveBeenCalled();
-    stdin.push('\r');
+    stdin.push('\r'); // A repeat must not activate a reopened picker.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(load).toHaveBeenCalledTimes(1);
+    stdin.push('\x1b[13;1:1u');
     await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Retry reading history'));
     stdin.push('\r'); // Return to the picker, no automatic restore.
     await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Restore cancelled'));
@@ -145,7 +148,7 @@ it('the picker `chat resume` opens names each directory from the project, and wh
     expect(history).toHaveBeenCalledOnce();
     // A fresh activation rechecks again after the asynchronous history handoff.
     vi.spyOn(store, 'loadSession').mockReturnValueOnce(undefined);
-    stdin.push('\r');
+    stdin.push('\x1b[13;1:1u');
     await vi.waitFor(() =>
       expect(stdout.frames.join('')).toContain('Saved chat changed. Choose again.'),
     );

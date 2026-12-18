@@ -231,11 +231,17 @@ describe('the picker drawn in the popup frame', () => {
         expect(text).toContain('This folder | Page 1');
         expect(text).toContain('Filter: _');
         // the picker's legend fitted to the popup's 66 columns: the paging item goes first, the way back never
-        expect(text).toContain('Up/Down select | Enter resume | Tab all folders | Esc close');
+        expect(text).toContain(
+          'Up/Down select | Enter resume (wait) | Tab all folders | Esc close',
+        );
+        await pause(PAST_THE_GUARDS_MS);
+        m.key(KEYS.enter); // Still held, even after the popup's opening settle.
+        await m.settle();
+        expect(m.text()).toContain('Fix the flaky test');
         m.key('p');
         await m.until(() => !m.frame().join('\n').includes('Fix the flaky test'));
         expect(m.frame().join('\n')).toContain('Filter: p_');
-        await pause(PAST_THE_GUARDS_MS);
+        expect(m.text()).toContain('Enter resume | Tab all folders');
         m.key(KEYS.enter);
         expect(await answer).toBe('s2');
         await channel.flow.end();

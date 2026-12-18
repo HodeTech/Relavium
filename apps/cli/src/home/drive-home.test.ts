@@ -742,7 +742,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       const notify = vi.spyOn(channel, 'notify');
       const notified = (): string[] => notify.mock.calls.map((call) => call[0]);
       await new Promise((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 50));
-      home.nativePrompt?.input('', NATIVE_RETURN);
+      home.nativePrompt?.input('', { ...NATIVE_RETURN, eventType: 'press' });
       await vi.waitFor(() => expect(home.controller.getSnapshot().nativeActionBusy).toBe(false), {
         timeout: WAIT_MS,
       });

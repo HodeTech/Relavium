@@ -71,7 +71,7 @@ function openHelp(request: ReportOpenRequest): PopupOpenResult {
   const { host, port, origin } = request;
   const help = port.help;
   if (help === undefined) return MISSING;
-  const content = helpContent(port.surface, help.keys);
+  const content = helpContent(port.surface, help.keys, help.hasPermissions);
   return host.openForUser(helpSpec(origin, content), copyHandlers(port, 'Help', content));
 }
 

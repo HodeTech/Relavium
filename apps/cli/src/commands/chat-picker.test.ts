@@ -129,7 +129,20 @@ describe.each(['finish', 'clear', 'reseat'] as const)(
             await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Resume a session'));
             expect(keys).not.toHaveBeenCalled();
             expect(build).not.toHaveBeenCalled();
-            stdin.push(choose ? '\r' : '\x1b');
+            if (choose && action === 'finish') {
+              // The shell's legacy return can repeat into this picker. Watch
+              // the real frame unlock before choosing, without a fixed sleep.
+              await vi.waitFor(
+                () => {
+                  const frames = stdout.frames.join('');
+                  const hold = frames.lastIndexOf('(wait)');
+                  expect(hold).toBeGreaterThanOrEqual(0);
+                  expect(frames.slice(hold)).toMatch(/Enter.{0,25}resume/u);
+                },
+                { timeout: 5000 },
+              );
+              stdin.push('\r');
+            } else stdin.push(choose ? '\x1b[13;1:1u' : '\x1b');
             expect(await running).toBe(choose ? 4 : 0);
             expect(entered).toBe(choose);
             expect(build).toHaveBeenCalledTimes(choose ? (action === 'reseat' ? 2 : 1) : 0);

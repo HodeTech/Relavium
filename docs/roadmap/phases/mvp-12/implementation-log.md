@@ -1444,3 +1444,74 @@ on the observed run. Repeated with a frame between arrows and checked
 the highlighted destination before Enter.
 Both runs returned to Home, closed on Ctrl+D and left their project
 directories empty.
+
+### First independent review of Step 5
+
+Three reviewers assessed `98d69f4c1..588327b29` against entry and
+recovery, access and MCP, and command choice and live model settings.
+They requested changes for five high, six medium and one low finding.
+No blocker was reported.
+
+1. **Selection and departure.** End followed by Enter before the next
+   display ran `/exit` in both mounted chat hosts. Twelve cases reproduced
+   the loss across both renderers. After navigation, a selection requires
+   a flushed matching row in the terminal bounds. A rejected early Enter
+   cannot repeat through the newly painted frame. Explicit full commands
+   remain usable. Test the raw bytes in a single write and before paint
+   in separate writes.
+2. **Resume.** A lookup removed the chosen row. Held Enter then selected
+   its replacement. The native channel now renews its guard on legacy
+   returns, including loading and retry. Keep the wait cue until an
+   independent selection is possible. The mounted replay with sixteen
+   returns after the change made zero restores. Navigation still releases
+   the hold. Both pickers restrict continuation to the current folder.
+   Corrected the distinction from a shell invocation with an explicit ID.
+3. **Connection state.** A submitted key-shaped test draft survived
+   an unavailable connection check. The new refusal clears it and its
+   attachments before the retry. No message or history entry is created.
+   Port-less chat Help and its copied report now give the same permission
+   availability as the palette.
+4. **Model and recovery.** The preview promised that the old mode would
+   survive replacement. A live Plan chat actually reopened in Auto with
+   current startup acceptance and Ask after withdrawal. Disclose that
+   possibility before switching. A limit on calls in one response, media
+   admission or a failed checkpoint can share the tool-round stop code.
+   Only attribute configured rounds when the actual diagnostic matches.
+5. **Instructions.** Exercise the real worker result path. A deliberate
+   instruction with a reviewed report now takes the same revision before
+   waiting as ordinary input. Reject an attachment-only submission. The
+   automatic worker delivery leaves the pause in place.
+6. **Effective access.** Preserve per-tool state when one network tool
+   retires and a sibling remains approved. Bind a Search handoff to
+   the reviewed connection and revision. Removal and replacement lead
+   back to the originating view.
+7. **Discovery.** Retire contradicted observations even on partial shell
+   checks or a later failed attachment recheck. Leave tied and newer
+   observations intact. If the matching digest won but display storage
+   failed, verified names can be used for one visit. Without proof the
+   action identifies a previous check. Eight original cases failed before
+   the correction. The expanded focused run passed 193 cases in eight suites.
+
+The isolated removal control for `startup-auto-final-dispatch` at
+`588327b29` passed five cases, failed the three expected witnesses on
+removal and passed all five on restoration. In a separate built CLI
+exercise at 80×24 the first sample returned Ada and 6. Changing only the
+name returned Mira and 6. Then changing the input number to 7 returned
+Mira and 14. Returning to Home and exiting left the project empty.
+
+The workspace run caught eight more failures in three suites. Seven
+legacy-Enter journeys chose a Resume row during the new wait. The
+standalone test now waits for the actual legend to unlock in both
+renderers, also exercising a reported fresh press and immediate
+cancellation. The Home journey waits for the legacy hold to expire.
+The hint inventory caught a second Esc instruction in Search. The
+popup already names the key. The test now verifies it remains visible
+and returns to the right step. All 123 tests in the four affected
+suites passed. A further 20 mounted raw-input replays across the
+two hosts and renderers included End and Enter in one chunk, split
+chunks, a reported End repeat and a repeated Enter. None dispatched
+a command before the selected row appeared.
+
+The full rerun passed all 28 workspace checks and all seven builds.
+The CLI recorded 36,520 passes and 84 skips. All 164 replacement sites
+still matched once. The 11 permanent CLI suites retained 567 cases.

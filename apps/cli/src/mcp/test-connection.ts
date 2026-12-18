@@ -10,6 +10,7 @@ import {
 import { resolveHomeDir } from '../config/load.js';
 import { withMcpOperatorClaim } from '../config/write.js';
 import { inspectMcpNetworkCredential, readMcpNetworkTarget } from './network-custody.js';
+import { mcpDiscoveryInvalidation } from './discovery-cache.js';
 import { mcpAuthorityExists } from './authority-store.js';
 import { readMcpAttachmentDecisions } from './attachment-authority.js';
 import {
@@ -41,6 +42,7 @@ export async function testMcpConnection(
   program?: McpAttachmentTarget,
   context?: McpRegistrationContext,
   reviewedBinding?: string,
+  observation?: { key: string; startedAt: number },
 ): Promise<McpConnectionTestResult> {
   const { registration } = selected;
   // Explicit management checks can retire a permission even when activation
@@ -65,6 +67,10 @@ export async function testMcpConnection(
       return undefined;
     }
   })();
+  const observe =
+    observation && context
+      ? mcpDiscoveryInvalidation(resolveHomeDir(context), observation.key, observation.startedAt)
+      : undefined;
   const client = await connectAgentMcp([{ ref: registration.name }], {
     ...options,
     captureDiscovery: true,
@@ -76,6 +82,16 @@ export async function testMcpConnection(
     const id = mcpServerNamespace(registration.name);
     const read = () => client.readDiscovery?.(id);
     const live = read();
+    const unsupported = client.hasToolsCapability?.(id) === false;
+    // Retire contradicted evidence even if a later review rejects this listing.
+    // Failure of optional local storage cannot block a live check or retirement.
+    if (live && observe) {
+      try {
+        observe(id, live, unsupported);
+      } catch {
+        // A connection can be checked without writable display storage.
+      }
+    }
     if (live && observed && project && revision) {
       const home = resolveHomeDir(observed);
       // An empty store cannot contain an older permission. Do not create
@@ -136,7 +152,6 @@ export async function testMcpConnection(
         });
       }
     }
-    const unsupported = client.hasToolsCapability?.(id) === false;
     const cached =
       live === undefined || retain === undefined
         ? false

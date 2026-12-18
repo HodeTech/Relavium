@@ -759,6 +759,7 @@ describe('opening', () => {
     rig.settle();
     rig.press('', ENTER);
     expect(formOf(rig).radio?.options[0]?.detail).toContain('connection update');
+    expect(formOf(rig).radio?.options[0]?.detail).toContain('startup mode may be Auto');
     rig.settle();
     rig.press('', ENTER);
     expect(fake.switched).toEqual([
@@ -796,7 +797,7 @@ describe('opening', () => {
       const rows = formLines(form, { selected: chosen }, 66, 'compact')
         .map((line) => line.text)
         .join('\n');
-      expect(rows).toContain('Reconnect this chat');
+      expect(rows).toMatch(/Reconnect this chat +may start in Auto, resets approvals/u);
       expect(rows).toContain('eligible Notes');
       if (action !== 'keep') for (let index = 0; index < chosen; index++) rig.press('', DOWN);
       if (action === 'rotate') {

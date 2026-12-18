@@ -218,10 +218,13 @@ query. The picker reads six rows per page through the
 `relavium chat resume <sessionId>` is the canonical shell spelling; the existing
 `chat-resume` alias uses the same executor. Omitting the ID opens the same picker
 on an interactive terminal and refuses with exit 2 before history/key work
-otherwise. Cancelling an omitted-ID picker exits 0. Explicit resume and the shell
-picker restore the saved original workspace; Home keeps its original workspace
-and refuses another directory with a fixed remedy. Discovery columns never grant
-workspace authority. Selecting the already-open conversation is a no-op notice.
+otherwise. Cancelling an omitted-ID picker exits 0. An explicit session ID restores the saved original workspace.
+Both the shell picker and the picker in Home can list other folders for
+inspection. Neither switches the current folder. Open the matching folder
+to select that chat. Discovery columns never grant workspace authority.
+When the list changes under a selection, check the new row before trying
+again. On a terminal without key event types, a repeated Enter can extend
+the wait. An intentional move or edit releases the hold. Selecting the already-open conversation is a no-op notice.
 
 `relavium chat --continue` selects only the most recently updated session in the
 canonical launch directory (stable ID tie-break), using a SQL limit of one.
@@ -1323,7 +1326,9 @@ this pause even for an unrelated follow-up. A refused Web request also
 prevents switching to either route. Check what happened before giving a
 new instruction. A deliberate send of a waiting instruction counts. Automatic
 delivery, a file alone and a change of model leave the pause in place.
-The next instruction still goes through ordinary review.
+The next instruction still goes through ordinary review. When you attach a
+worker report, add a new instruction. The report and other attachments
+cannot stand in for your own words.
 
 The `[chat]` block of [config-spec.md](../contracts/config-spec.md)
 sets the base tool surface, filesystem tier and command allowlist.

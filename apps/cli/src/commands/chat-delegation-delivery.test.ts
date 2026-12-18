@@ -80,6 +80,7 @@ async function openChat(
   racing = false,
   withdrawn = false,
   launches?: { readonly inline: boolean; readonly children: ReturnType<typeof scriptedResolver> },
+  interactiveReports = false,
 ) {
   const delegation = createDelegationPort();
   let accepted: number | undefined = AUTO_RISKS_VERSION;
@@ -90,6 +91,7 @@ async function openChat(
     acceptance,
   );
   const built = await buildChatSession({
+    ...(interactiveReports ? { noticeSurface: 'tui' as const } : {}),
     ...(withdrawn ? { startingMode: authority.explicit('auto') } : {}),
     operatorHomeDir: home,
     ...(racing
@@ -993,8 +995,12 @@ describe('reviewed result in a new instruction', () => {
         providers,
         scenario === 'workspace' || scenario === 'late-workspace',
         true,
+        undefined,
+        true,
       );
       try {
+        if (!built.toolChoice) throw new Error('Missing interactive request policy');
+        const prepare = vi.spyOn(built.toolChoice, 'prepare');
         persister.start();
         built.session.start();
         const launch = await delegation.delegates.delegateTask({
@@ -1025,6 +1031,19 @@ describe('reviewed result in a new instruction', () => {
         expect(requests).toHaveLength(2);
         const sent = vi.fn();
         const pause = vi.fn();
+        expect(prepare).not.toHaveBeenCalled(); // automatic worker delivery
+        if (scenario === 'send') {
+          await chips.submit({
+            text: 'file content',
+            display: '@report',
+            source: { text: '', attachmentOnly: true },
+            sent,
+            pause,
+          });
+          expect(sent).not.toHaveBeenCalled();
+          expect(requests).toHaveLength(2);
+          expect(prepare).not.toHaveBeenCalled();
+        }
         const text = 'Compare the report with the original task';
         if (scenario === 'route')
           vi.spyOn(built.session, 'canContinueRecipient').mockReturnValue(false);
@@ -1059,6 +1078,7 @@ describe('reviewed result in a new instruction', () => {
           return;
         }
         expect(sent).toHaveBeenCalledTimes(1);
+        expect(prepare).toHaveBeenCalledTimes(1);
         expect(chat.getSnapshot().resultChips).toBeUndefined();
         expect(requests).toHaveLength(3);
         const last = requests[2]?.messages.at(-1);

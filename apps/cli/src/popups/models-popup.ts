@@ -312,9 +312,9 @@ interface PickerStatus {
 // Keep these bounded to three rows even in the 66-column inline popup. The
 // form itself always retains its separate, recipient-specific warning.
 const SWITCH_EFFECT = [
-  'On switch · mode and partial history stay. Queue stays paused.',
+  'Switch uses startup mode (may be Auto). Queue stays paused.',
   'Session approvals reset. Web, MCP and specialists are rechecked.',
-  'Messages, sent files and short tool receipts may be shared.',
+  'May share partial history, sent files and short tool receipts.',
 ] as const;
 
 function effectiveEffort(entry: ModelPickerEntry, effort: ReasoningEffort | undefined): string {
@@ -780,8 +780,10 @@ export function dataLeavesWarning(
 function thisChatDetail(facts: ScopeFacts, hasTiers: boolean): string {
   if (facts.canReconnect)
     return hasTiers ? 'apply effort to this connection' : 'keep this connection';
-  if (!sameScopeModel(facts)) return 'keeps mode and partial history, resets approvals';
-  if (facts.reapplyConnection === true) return 'connection update, keeps mode and partial history';
+  // A reseat resolves startup policy afresh (ADR-0059). Neither today's
+  // live mode nor a global preference alone predicts that decision.
+  if (!sameScopeModel(facts)) return 'startup mode may be Auto, approvals reset';
+  if (facts.reapplyConnection === true) return 'connection update, startup mode may be Auto';
   return hasTiers
     ? 'applies the effort now; the conversation stays'
     : 'keeps this model; nothing changes';
@@ -925,7 +927,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
     additional.push({
       id: SCOPE_RECONNECT,
       label: 'Reconnect this chat',
-      detail: 'use this account, reset session approvals',
+      detail: 'may start in Auto, resets approvals',
       warning: reconnectWarning,
     });
   const thisChat: PopupFormOption = {
@@ -976,7 +978,13 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
           }
         : undefined,
     // A chat that cannot save a default has no radio: `Enter` applies to this chat, and the line about it is the form's own.
-    warning: facts.canSaveDefault ? undefined : thisChat.warning,
+    warning: facts.canSaveDefault
+      ? undefined
+      : additional.length === 0 && (!sameScopeModel(facts) || facts.reapplyConnection)
+        ? ['Startup mode may be Auto. Session approvals reset.', thisChat.warning]
+            .filter(Boolean)
+            .join(' ')
+        : thisChat.warning,
     ...guarded,
   };
 }
