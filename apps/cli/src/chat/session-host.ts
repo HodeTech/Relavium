@@ -3749,7 +3749,12 @@ export async function buildResumedChatSession(
       ...(instructionFloor === undefined ? {} : { instructionFloor }),
       ...(confinement === undefined ? {} : { confinement }),
       ...(opts.chat.promptCache?.ttl === '1h' ? { longCacheTtlRequested: true } : {}),
-      announceContextLoaded,
+      // Wait for the active chat's notice sink. A reseat can still fail
+      // during adoption, and a legacy tool read has no visible worker frame.
+      announceContextLoaded: () => {
+        if (storedState.evidenceWithheld) liveEvidence.withheld();
+        return announceContextLoaded();
+      },
       publishContextLoaded,
       get wiredTools() {
         const admitted = deps.captureToolAdvertisement?.();

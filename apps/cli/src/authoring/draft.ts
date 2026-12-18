@@ -226,28 +226,46 @@ export function draftDestination(
   draft: ArtifactDraft,
   options: DraftHostOptions,
 ): DraftDestination {
+  return locateDraft(draft, options, 'save');
+}
+
+/** Prepare the proposed file and pin its directory without looking up a
+ * model-supplied name. saveDraft checks the full destination after consent. */
+export function workflowReviewDestination(
+  draft: ArtifactDraft,
+  options: DraftHostOptions,
+): DraftDestination {
+  return locateDraft(draft, options, 'review');
+}
+
+function locateDraft(
+  draft: ArtifactDraft,
+  options: DraftHostOptions,
+  phase: 'review' | 'save',
+): DraftDestination {
   if (draft.reviewOnly === true)
     throw new CliError('invalid_invocation', 'This private draft is for review only.');
   if (draft.generated && !sandboxed(options))
     throw new CliError('invalid_invocation', 'Generated drafts require sandboxed project scope.');
   const { cwd, home } = options;
   const projectDirectory = resolveProjectConfigDir(cwd, home);
-  assertSlugAvailable({
-    projectConfigDir: projectDirectory,
-    cwd,
-    homeDir: home,
-    kind: draft.kind,
-    slug: draft.slug,
-    force: false,
-  });
+  if (phase === 'save')
+    assertSlugAvailable({
+      projectConfigDir: projectDirectory,
+      cwd,
+      homeDir: home,
+      kind: draft.kind,
+      slug: draft.slug,
+      force: false,
+    });
   const target = catalogPath(projectDirectory, draft.kind, draft.slug);
-  assertProjectArtifactPath(target, home);
+  assertProjectArtifactPath(phase === 'save' ? target : dirname(target), home);
   const { writeTarget, targetDisplay } = confineCatalogTarget({
     projectConfigDir: projectDirectory,
     cwd,
     target,
   });
-  if (lstatSync(writeTarget, { throwIfNoEntry: false }) !== undefined)
+  if (phase === 'save' && lstatSync(writeTarget, { throwIfNoEntry: false }) !== undefined)
     throw new CliError('invalid_invocation', 'The destination exists. Choose a different name.');
   const rootIdentity = observePathIdentity(dirname(projectDirectory), 'directory');
   const workspaceIdentity = observePathIdentity(cwd, 'directory');

@@ -834,6 +834,13 @@ turn or summary. Preserve separable instructions and interruption markers.
 A local reader can display a permitted historical answer. Resuming a
 conversation restores no live recipient authority.
 
+Check the terminal answer of a typed delivery against its audience.
+An old successful worker status or control call could have returned
+a report with only a structural receipt in storage. A successful empty
+status list contains no report. Withhold ambiguous replies and later
+untraceable derivatives, including summaries. Refuse affected exports
+and disclose the withheld history when the chat opens.
+
 ## Proposed context region, tail observation and session events — MVP-5
 
 **U1 is implemented on `development`.** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)

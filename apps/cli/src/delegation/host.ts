@@ -28,6 +28,7 @@ import {
   type DelegationTranscriptEntry,
   type EphemeralAgentSpec,
   type ReasoningEffort,
+  type SessionStopReason,
 } from '@relavium/shared';
 import type {
   AgentDefinition,
@@ -328,7 +329,8 @@ interface Worker {
   /** The parent MODEL has already received this result through `delegation_status`/`_control`. */
   modelRead: boolean;
   /** An id survives a follow-up. Only the current question or result may still reach the parent. */
-  deliveryState?: WorkerDeliveryUpdate['state'];
+  deliveryReceipt?: WorkerDeliveryUpdate;
+  deliveryInFlight?: true;
   currentDelivery?: DelegatedOutcome | DelegatedQuestion;
   summarized?: boolean;
   settledOnce: boolean;
@@ -363,6 +365,19 @@ function transcriptInput(value: unknown): string {
     return '';
   }
 }
+
+// A provider can end an otherwise successful stream without completing
+// the answer. Preserve the partial text through the ordinary failure path.
+// Capture and delivery clipping are separate limits on the host's copies.
+const incompleteReply = {
+  length: 'The worker reached its output limit. Review the unfinished assignment in Activity.',
+  content_filter:
+    'The provider stopped the worker reply with a content filter. Treat the report as incomplete.',
+  error: 'A provider error ended the worker reply. Check Activity for any partial report.',
+  tool_use: 'The worker ended with a tool request. Check Activity for unfinished work.',
+  stop: undefined,
+  aborted: undefined,
+} satisfies Record<SessionStopReason, string | undefined>;
 
 function boundedResult(text: string): { result: string; truncated: boolean } {
   if (text.length <= DELEGATION_RESULT_MAX_CHARS) return { result: text, truncated: false };
@@ -482,13 +497,20 @@ export class DelegationHost {
     return this.#depth < this.#maxDepth;
   }
 
+  #canRelay(): boolean {
+    const { onQuestion, parentTools } = this.#options;
+    return (
+      !!onQuestion && parentTools.includes('ask_user') && parentTools.includes('delegation_control')
+    );
+  }
+
   /** The tools a worker at the next depth may hold: reads always; delegation when another level remains; ask relay if wired. */
   #childAllowedTools(): readonly string[] {
     const childDepth = this.#depth + 1;
     return [
       ...DELEGABLE_READ_TOOLS,
       ...(childDepth < this.#maxDepth ? DELEGATION_CHILD_TOOLS : []),
-      ...(this.#options.onQuestion === undefined ? [] : ['ask_user']),
+      ...(this.#canRelay() ? ['ask_user'] : []),
     ];
   }
 
@@ -570,37 +592,55 @@ export class DelegationHost {
     return this.#workers.get(delivery.worker.id)?.currentDelivery === delivery;
   }
 
+  /** A status read can suppress a queued result, never erase an invocation. */
+  beginDelivery(source: DelegatedOutcome | DelegatedQuestion): void {
+    if ('request' in source) return;
+    const worker = this.#workers.get(source.worker.id);
+    if (worker?.currentDelivery === source) worker.deliveryInFlight = true;
+  }
+
   delivery(id: string, revision: number) {
     const worker = this.#workers.get(id);
     const label = this.operator.delivery?.(id, revision);
-    if (this.#closed || !worker || worker.revision !== revision || !worker.deliveryState || !label)
+    if (
+      this.#closed ||
+      !worker ||
+      worker.revision !== revision ||
+      !worker.deliveryReceipt ||
+      !label
+    )
       return undefined;
-    return { label, state: worker.deliveryState };
+    return { label, state: worker.deliveryReceipt.state, toolRead: worker.modelRead };
   }
 
   #recordDelivery(
     worker: Worker,
-    details: Omit<WorkerDeliveryUpdate, 'id' | 'revision' | 'parentId'>,
+    next?: Omit<WorkerDeliveryUpdate, 'id' | 'revision' | 'parentId' | 'toolRead'>,
   ): void {
     const { id, revision } = worker;
+    // A terminal receipt can only gain evidence that this same revision
+    // was also returned by a tool. A stale callback cannot change its state.
+    const prior = worker.deliveryReceipt;
+    if (next && prior && prior.state !== 'ready' && prior.state !== 'paused') return;
+    const details = next ?? prior;
+    if (!details) return;
     const update = {
       ...details,
+      ...(worker.modelRead ? { toolRead: true as const } : {}),
       id,
       revision,
       ...(this.#parentId === undefined ? {} : { parentId: this.#parentId }),
     };
-    const final = details.state !== 'ready' && details.state !== 'paused';
     const warning =
       details.state === 'paused' ||
       details.state === 'unknown' ||
       details.state === 'dropped' ||
       details.clipped === true ||
       details.response === 'interrupted' ||
-      details.frame === 'missing';
-    if (!this.#projection.recordDelivery(id, revision, deliveryLabel(update), final, warning))
-      return;
+      (details.frame === 'missing' && this.#parentId === undefined);
+    worker.deliveryReceipt = update;
+    if (!this.#projection.recordDelivery(id, revision, deliveryLabel(update), warning)) return;
     try {
-      worker.deliveryState = update.state;
       this.#options.onDelivery?.(update);
     } catch {
       this.#cleanupNotice('Worker delivery could not be recorded.');
@@ -614,8 +654,10 @@ export class DelegationHost {
     if ('request' in source) return;
     const worker = this.#workers.get(source.worker.id);
     if (!worker || worker.currentDelivery !== source) return;
-    this.#recordDelivery(worker, details);
-    if (details.state !== 'ready' && details.state !== 'paused') delete worker.currentDelivery;
+    delete worker.deliveryInFlight;
+    const unsent = details.state === 'ready' || details.state === 'paused';
+    if (!unsent || worker.modelRead) delete worker.currentDelivery;
+    this.#recordDelivery(worker, unsent && worker.modelRead ? { state: 'returned' } : details);
   }
 
   /** Stop one worker without closing the host; an operator action, not a model authority. */
@@ -638,6 +680,12 @@ export class DelegationHost {
     for (const worker of this.#workers.values()) {
       if (worker.timeout !== undefined) clearTimeout(worker.timeout);
       this.#stop(worker);
+      const pending = worker.currentDelivery;
+      if (pending && !('request' in pending)) {
+        // An ancestor may close before the next batch drains. A frame
+        // already handed to the recipient may have left the process.
+        this.recordDelivery(pending, { state: worker.deliveryInFlight ? 'unknown' : 'dropped' });
+      }
       if (worker.nested !== undefined) runs.push(worker.nested.close());
       if (worker.run !== undefined) runs.push(worker.run);
       this.#dispose(worker);
@@ -913,6 +961,8 @@ export class DelegationHost {
       delete worker.endedAt;
       delete worker.error;
       worker.modelRead = false;
+      delete worker.deliveryReceipt;
+      delete worker.deliveryInFlight;
       delete worker.currentDelivery;
       const next = deferred();
       worker.settled = next.promise;
@@ -1012,7 +1062,7 @@ export class DelegationHost {
       admitted: input.agent.tools ?? [],
       depth: this.#depth + 1,
       maxDepth: this.#maxDepth,
-      relayWired: this.#options.onQuestion !== undefined,
+      relayWired: this.#canRelay(),
       parent: this.#options.parentTools,
     });
     const worker: Worker = {
@@ -1115,10 +1165,9 @@ export class DelegationHost {
           : this.#options.childMaxCostMicrocents;
       const childMayDelegate = worker.depth < this.#maxDepth;
       const childPort = childMayDelegate ? createDelegationPort() : undefined;
-      const askUser: AskUserDelegate | undefined =
-        this.#options.onQuestion === undefined
-          ? undefined
-          : (request, signal) => this.#relayQuestion(worker, request, signal);
+      const askUser: AskUserDelegate | undefined = !worker.grant.relay
+        ? undefined
+        : (request, signal) => this.#relayQuestion(worker, request, signal);
       // The deadline starts at admission, not after an unbounded session construction. A build that stalls
       // must not hold a live-worker slot with no wall clock behind it.
       this.#armTimeout(worker);
@@ -1548,6 +1597,7 @@ export class DelegationHost {
     const attempt: NonNullable<Worker['childAttempt']> = { uncertain: false, response: 'unknown' };
     const prior = built.session.lastRequestComposition?.();
     const sent = () => built.session.lastRequestComposition?.() !== prior;
+    for (const { source } of frames) nested.beginDelivery(source.delivery);
     worker.childAttempt = attempt;
     worker.status = 'running';
     worker.turnRunning = true;
@@ -1705,12 +1755,10 @@ export class DelegationHost {
         // A timeout or operator stop already settled the worker; a completion the cancellation raced with must not
         // turn a recorded failure or stop into a success.
         if (isTerminated(worker)) return;
-        if (event.error !== undefined) {
-          worker.lastTurn = { status: 'failed', error: event.error.message };
-          this.#appendTranscript(worker, {
-            role: 'error',
-            text: event.error.message,
-          });
+        const error = event.error?.message ?? incompleteReply[event.stopReason];
+        if (error !== undefined) {
+          worker.lastTurn = { status: 'failed', error };
+          this.#appendTranscript(worker, { role: 'error', text: error });
           return;
         }
         if (event.stopReason === 'aborted') {
@@ -2089,9 +2137,13 @@ export class DelegationHost {
       )
         return;
       worker.modelRead = true;
-      delete worker.currentDelivery;
       this.#updateActivity(worker);
-      this.#recordDelivery(worker, { state: 'returned' });
+      if (worker.deliveryInFlight || !worker.currentDelivery) {
+        this.#recordDelivery(worker);
+      } else {
+        delete worker.currentDelivery;
+        this.#recordDelivery(worker, { state: 'returned' });
+      }
       try {
         this.#options.onToolRead?.({
           recipientSessionId: read.recipientSessionId,

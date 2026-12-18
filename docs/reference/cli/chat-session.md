@@ -1636,11 +1636,16 @@ The current one-off path still inherits the verified parent selection.
 - A settled result is delivered to the **parent model** at the next safe boundary as framed data, without
   the person typing. One notice names the result and question counts sent together.
   The model must not present the batch as
-  the user’s own words. A result already read through `delegation_status` is not delivered twice. The
+  the user’s own words. A complete model tool read consumes a queued result.
+  A read during or after delivery keeps both receipts. Closing the parent
+  drops any queued result. An in-flight result without acknowledgement
+  stays uncertain. A nested parent uses a temporary frame. Output limits
+  and provider filtering leave an incomplete report in Activity, ineligible
+  for attachment. The
   delivery turn is decided as `ask` in `auto`/`accept-edits` even though the footer does not change.
 - Workers are **read-only at the base**. They may read, list, search, find and inspect Git; they cannot
   write, run, egress, use MCP or approve an action. A worker may ask a question when the host wired the
-  relay: the parent model asks the person with its own `ask_user`, then answers with
+  relay through every level. Each parent needs both tools. It asks the person with its own `ask_user`, then answers with
   `delegation_control {action:'answer'}`. A worker below the depth ceiling may also start its own workers;
   the root result waits for that subtree and the live-worker ceiling is shared across it.
 - The default is **20 live workers** and **depth 3**, both operator-editable in

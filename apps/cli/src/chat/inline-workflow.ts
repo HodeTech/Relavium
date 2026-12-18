@@ -387,7 +387,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   if (failure) costFailure = 'The conversation usage ledger could not be updated.';
   const cause = failed?.error.nodeId;
   const summary = receipts.finish(
-    spec,
+    workflow,
     timedOut
       ? 'timeout'
       : budgetPaused || failed?.error.code === 'budget_exceeded'

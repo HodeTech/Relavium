@@ -40,6 +40,7 @@ const DeliverySchema = z
     revision: count.positive(),
     parentId: identity.optional(),
     state: z.enum(['ready', 'returned', 'sent', 'paused', 'dropped', 'unknown', 'stopped']),
+    toolRead: z.literal(true).optional(),
     clipped: z.boolean().optional(),
     response: z.enum(['finished', 'interrupted', 'unknown']).optional(),
     frame: z.enum(['saved', 'missing', 'unknown']).optional(),
@@ -71,7 +72,12 @@ export function deliveryLabel(update: WorkerDeliveryUpdate): string {
     ...(update.state === 'sent' || update.response
       ? ['turn response ' + (update.response ?? 'unknown')]
       : []),
-    ...(update.state === 'sent' || update.frame ? ['frame ' + (update.frame ?? 'unknown')] : []),
+    ...(update.parentId && update.frame === 'missing'
+      ? ['temporary parent frame']
+      : update.state === 'sent' || update.frame
+        ? ['frame ' + (update.frame ?? 'unknown')]
+        : []),
+    ...(update.toolRead && update.state !== 'returned' ? [phrases.returned] : []),
   ].join(' · ');
 }
 
@@ -182,6 +188,7 @@ function restoredEvidence(
     check(
       delivery.id === worker.id &&
         delivery.revision === revision &&
+        (!delivery.toolRead || worker.status === 'completed') &&
         delivery.parentId === parentId &&
         (delivery.state === 'stopped') === (worker.status === 'stopped'),
     );

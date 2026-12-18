@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -7,7 +7,15 @@ import {
   projectReviewPage,
   REVIEW_START,
 } from '../render/tui/tool-review-projection.js';
-import { ToolDispatchError } from '@relavium/core';
+import {
+  BUILTIN_TOOLS,
+  createInMemoryEffectJournal,
+  createToolRegistry,
+  ToolDeniedByUserError,
+  ToolDispatchError,
+  unwrapUntrusted,
+  type ToolApprovalDecision,
+} from '@relavium/core';
 import * as drafts from './draft.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -168,9 +176,86 @@ describe('the model-facing workflow author', () => {
     expect(readFileSync(file, 'utf8')).toContain('id: review-pr');
     // A second write never overwrites the reviewed file.
     const again = await author({ slug: 'review-pr', yaml: VALID });
-    expect(again.status).toBe('refused');
-    if (again.status === 'refused') expect(again.reason).toContain('already exists');
+    expect(again).toEqual({
+      status: 'refused',
+      reason: 'Interactive review is required before saving.',
+    });
+    const second = author.prepare(request);
+    if (second.status !== 'ready') throw new Error(second.reason);
+    await expect(second.publish()).resolves.toMatchObject({ status: 'refused' });
+    expect(readFileSync(file, 'utf8')).toEqual(prepared.review.fields.at(-1)?.value);
   });
+
+  it.each(['free', 'workflow', 'agent', 'invalid'] as const)(
+    'keeps %s catalog membership out of the model response before review',
+    async (kind) => {
+      const { cwd, home } = project();
+      const dir = join(cwd, '.relavium', 'workflows');
+      mkdirSync(dir, { recursive: true });
+      const agents = join(cwd, '.relavium', 'agents');
+      mkdirSync(agents);
+      const target = join(dir, 'review-pr.relavium.yaml');
+      const occupied =
+        kind === 'agent'
+          ? join(agents, 'other.agent.yaml')
+          : kind === 'workflow'
+            ? join(dir, 'other.yaml')
+            : target;
+      const original =
+        kind === 'agent'
+          ? 'id: review-pr\nprovider: anthropic\nmodel: claude-sonnet-4-6\nsystem_prompt: Existing agent.\n'
+          : kind === 'workflow'
+            ? VALID
+            : 'invalid';
+      if (kind !== 'free') writeFileSync(occupied, original);
+      const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+      const authorWorkflow = createWorkflowAuthorDelegate({ cwd, home });
+      const confirm = vi.fn(
+        (): Promise<ToolApprovalDecision> => Promise.resolve({ outcome: 'reject' }),
+      );
+      const dispatch = () =>
+        registry.dispatch(
+          {
+            type: 'tool_call',
+            id: 'call',
+            name: 'author_workflow',
+            args: { slug: 'review-pr', yaml: VALID },
+          },
+          {
+            nodeId: 'chat',
+            grantedToolIds: new Set(['author_workflow']),
+            config: {},
+            toolPolicy: {},
+            fsScope: 'sandboxed',
+            gateApproved: false,
+            effectSlot: 0,
+            effects: createInMemoryEffectJournal({
+              kind: 'run',
+              runId: 'run',
+              nodeId: 'chat',
+              attempt: 1,
+            }),
+            approval: { confirm },
+            authorWorkflow,
+          },
+        );
+      await expect(dispatch()).rejects.toBeInstanceOf(ToolDeniedByUserError);
+      expect(confirm).toHaveBeenCalledOnce();
+      if (kind !== 'free') {
+        confirm.mockResolvedValueOnce({ outcome: 'approve' });
+        const result = await dispatch();
+        expect(unwrapUntrusted(result.toolResult)).toMatchObject({
+          isError: true,
+          result: {
+            status: 'refused',
+            reason: 'The workflow could not be saved. Review the destination in /workflows.',
+          },
+        });
+        expect(readFileSync(occupied, 'utf8')).toBe(original);
+      }
+      if (kind !== 'invalid') expect(existsSync(target)).toBe(false);
+    },
+  );
 
   it('refuses a malformed document, an agent, a wider tool grant and a mismatched slug', () => {
     const { cwd, home } = project();

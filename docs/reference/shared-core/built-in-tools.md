@@ -569,6 +569,10 @@ and references. A request cannot enumerate the rest of the catalog.
 An abandoned turn clears its pending requests. A generated draft retains
 its isolation requirement even if a later message mentions its name.
 
+For `author_workflow`, review the proposed file and its destination
+before checking name availability. A refused publication does not name
+an existing artifact or offer an overwrite.
+
 ## Interactive Web tools
 
 The standard development build specializes [interactive chat](../cli/chat-session.md#interactive-web-access)

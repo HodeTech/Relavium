@@ -328,7 +328,8 @@ describe('sessionToWorkflow (1.Z) — linear-chain scaffold', () => {
         {
           type: 'tool_result',
           toolCallId: 'session-tool:2:0',
-          resultBytes: 4,
+          // A successful empty status array has no worker data.
+          resultBytes: name === 'delegation_status' ? 2 : 4,
           outcome: 'ok',
         },
       ]),
@@ -908,3 +909,35 @@ it('exports a literal secret-reference example from session context without admi
     { ...AGENT, system_prompt: 'Explain { {secrets.example}} and { {input.topic}}.' },
   ]);
 });
+
+it.each(['delegation_status', 'delegation_control'])(
+  'refuses an untraceable legacy %s reply but accepts bound replies',
+  (name) => {
+    const id = 'session-tool:1:0';
+    const rows = [
+      msg(0, 'user', [{ type: 'text', text: 'Check the worker' }]),
+      msg(1, 'assistant', [{ type: 'tool_call', id, name, argsBytes: 31 }]),
+      msg(2, 'tool', [{ type: 'tool_result', toolCallId: id, resultBytes: 415, outcome: 'ok' }]),
+    ];
+    const body = 'Quoted answer';
+    expect(() =>
+      sessionToWorkflow(session(), [...rows, msg(3, 'assistant', [{ type: 'text', text: body }])]),
+    ).toThrow('Cannot export this conversation');
+    const scope = {
+      audience: '3'.repeat(32),
+      reuse: 'live-parent',
+      retention: 'local',
+      export: 'omit',
+    } as const;
+    const exported = sessionToWorkflow(session(), [
+      ...rows,
+      msg(3, 'assistant', [
+        { type: 'session_derivative', version: 1, purpose: 'answer', scope, body },
+      ]),
+      msg(4, 'user', [{ type: 'text', text: 'Next' }]),
+      msg(5, 'assistant', [{ type: 'text', text: 'unrelated answer' }]),
+    ]);
+    expect(JSON.stringify(exported)).not.toContain(body);
+    expect(JSON.stringify(exported)).toContain('unrelated answer');
+  },
+);

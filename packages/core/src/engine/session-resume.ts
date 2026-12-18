@@ -26,6 +26,7 @@ import {
 } from '@relavium/shared';
 
 import { markUntrusted, type Untrusted } from '../tools/untrusted.js';
+import { firstAmbiguousOrigin } from './session-origin.js';
 import { deriveTurnReceipts, retainTurnReceipts, type TurnReceipts } from './turn-receipts.js';
 
 /**
@@ -121,12 +122,12 @@ export function reconstructSessionState(
   // The historical audience identifies a binding. It cannot prove that the
   // binding is still live at a restart or after switching models. Positive
   // instruction parts remain separable even if they match an old notice.
-  const ambiguous =
-    ordered.find(
-      (row) =>
-        row.role === 'user' &&
-        row.content.some((part) => part.type === 'text' && resemblesLegacyDelivery(part.text)),
-    )?.sequenceNumber ?? Number.POSITIVE_INFINITY;
+  const markers = ordered.filter((m) => m.compaction !== undefined);
+  const turns = completedSessionTurns(ordered);
+  const ambiguous = firstAmbiguousOrigin(
+    ordered,
+    markers.length === 0 ? turns : completedSessionTurns(ordered, false),
+  );
   let evidenceWithheld = false;
   const protectedRow = (row: SessionMessage) =>
     row.content.some(
@@ -144,7 +145,6 @@ export function reconstructSessionState(
       return part.instruction + '\n\n[Earlier evidence withheld. Do not assume its contents.]';
     return '[Earlier evidence withheld. Do not assume its contents.]';
   };
-  const markers = ordered.filter((m) => m.compaction !== undefined);
   let compactionSummary: Untrusted<string> | undefined;
   for (let i = markers.length - 1; i >= 0; i -= 1) {
     const marker = markers[i];
@@ -165,7 +165,6 @@ export function reconstructSessionState(
   }
   // The ONE projection the host persister also seeds from (`resumableMessageSequences`) — no drift.
   const surviving = resumableSessionMessages(ordered);
-  const turns = completedSessionTurns(ordered);
   const retained = new Set(surviving);
   const lengths = new Map(turns.map((turn) => [turn.user, retained.has(turn.terminal) ? 2 : 1]));
   // ADR-0128: one derivation and one retention rule, shared with a live session, so a restart or a reseat

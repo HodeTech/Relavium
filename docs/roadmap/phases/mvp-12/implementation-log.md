@@ -989,3 +989,66 @@ tests with 84 skipped, including a successful reopen after 257 tool
 rounds. The LLM suite passed 3,068 tests with 11 skipped. These are
 offline results. Cross-platform and participant qualification remain
 in the [verification register](verification.md).
+
+### Step 4 · First independent review
+
+Three reviewers independently compared `6bce2fb87..9078c26c1`. All
+requested changes. Confirmed three high and seven medium findings.
+Checked the fixes against the real callers and the focused cases.
+
+- **High · old status and control reads.** The earlier persister wrote
+  a structural tool receipt and a plain reply even when a report came
+  through a tool instead of an automatic frame. Reproduced with the
+  `6bce2fb87` persister and in-memory SQLite. Check complete exchanges
+  before trimming, withhold untraceable answers and later derivatives,
+  report the omission and refuse affected exports. Preserve the proven
+  empty status array and bound modern replies.
+- **Medium · damaged history and retired identifiers.** A typed frame
+  followed by an ordinary unbound answer could leave the answer in the
+  resumed request. Compare the answer and audience. Markdown punctuation,
+  an adjoining suffix or a terminal reset could also leave a worker
+  reference in a retained quotation. Sanitize before matching the fixed
+  generated identifier. Eight tests failed initially. Then 182 core and
+  128 CLI cases passed in isolation.
+- **High · unfinished worker answer.** An output limit, filtering or an
+  error without a second error object could promote partial text to a
+  completed, reusable report. Keep partial results inspectable and
+  distinguish provider termination from clipping. Four red cases then
+  116 passing tests with the change, including a real scripted child.
+- **Medium · delivery and relay.** An in-flight tool read hid a dispatch,
+  a later tool read left a dropped result looking unread, and a child
+  could remain ready after its parent closed. Separate the two receipts
+  and mark unsent results dropped on closure. Keep uncertainty for
+  dispatch in progress. Verify normal and interrupted responses against
+  the loaded journal. A successful temporary nested frame no longer
+  raises an unexpected loss alert. Also require both question and
+  answer tools at each parent. The positive relay fixture initially
+  lacked the two upstream grants. With that corrected, four host cases
+  and three assembled chat cases reproduced the four findings. The
+  combined activity slice passed 176 tests before the last two shutdown
+  and journal checks.
+- **High · workflow name disclosure.** A pre-review name collision could
+  identify another project artifact and even suggest overwriting it.
+  Prepare the exact bytes and directory for the person. Check availability
+  after approval, before publication. Preserve no-overwrite and identity
+  checks and give the model a neutral refusal.
+- **Medium · implied dependencies.** A workflow with no explicit edges
+  can still have a blocked task. Use the engine plan for incomplete runs,
+  including references and control edges. Exclude finished and skipped
+  dependencies. Five workflow tests failed before correction and 141
+  passed afterwards.
+
+The author check found one stream snapshot mutation whose source
+anchor moved and four whole-file test counts to update. Restore the
+same semantic witnesses. The copied-source terminal control passed
+seven cases before and after restoration and detected six failures
+under removal. The registry control passed 159 and detected five.
+Reran all three affected serializer controls after adding the last
+two migration cases. Each passed 52 before and after restoration.
+They detected two, three and two failures respectively. All 18
+inventory and provenance checks passed.
+
+All 28 integrated tasks and seven builds passed. The CLI passed
+36,263 tests with 84 skipped. Core passed 6,773 with one skipped.
+Tool type checks, lint, formatting, relative links, changed anchors
+and whitespace passed. The next round reviews the complete step.

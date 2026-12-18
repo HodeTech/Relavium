@@ -147,7 +147,7 @@ parse/export mechanisms: direct unsupported `secrets.*` context refusal, title N
 normalization, session-identity fallback for an unusable title, and bounded legal
 encoding for an odd external session id. The context removal must fail an unread
 direct-reference parser case; the complete analysis file has 22 cases. Each export-ID
-removal must fail its own serializer assertion in the complete 28-case file. Separate
+removal must fail its own serializer assertion in the complete 52-case file. Separate
 positive tests retain legitimate secret-input context propagation, faithful metadata,
 and deterministic parse/serialize behavior. These controls do not certify universal
 transliteration or uniqueness of generated IDs.
@@ -216,7 +216,7 @@ check, split scheme labels, split API-header labels and raw `?`/`#` password rec
 independently. Four LLM controls remove the before-masking LF/TAB probe, its original
 left-boundary check, split API-header recognition and raw-password recognition.
 Every core projection phase executes the complete 234-case bounding file (the journal-identity
-control's phases the complete 153-case registry file); every new LLM phase executes the complete 224-case scrubber file. Independent ordinary tooling tests pin
+control's phases the complete 159-case registry file); every new LLM phase executes the complete 224-case scrubber file. Independent ordinary tooling tests pin
 these inventories, the 278-case overlap cohort, 180-case CLI diagnostic cohort and
 18-case command-export cohort. Actual collection still has to match in every phase.
 

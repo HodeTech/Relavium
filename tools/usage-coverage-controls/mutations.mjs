@@ -46,7 +46,7 @@ export const mutations = [
     group: 2,
     path: 'packages/llm/src/stream-grammar.ts',
     files: [llm('usage-observation')],
-    before: `held =\n          chunk.type === 'stop'\n            ? Object.freeze({\n                type: 'stop',\n                stopReason: chunk.stopReason,\n                usage: ownUsageEvidence(chunk.usage),\n              })\n            : Object.freeze({ type: 'error', error: snapshotLlmError(chunk.error) });`,
+    before: `held =\n          chunk.type === 'stop'\n            ? Object.freeze({\n                type: 'stop',\n                stopReason: chunk.stopReason,\n                ...ownRequestEvidenceFields(chunk),\n                usage: ownUsageEvidence(chunk.usage),\n              })\n            : Object.freeze({ type: 'error', error: snapshotLlmError(chunk.error) });`,
     after: 'held = chunk;',
   },
   {

@@ -1,4 +1,8 @@
-import type { InlineWorkflowNodeStatus as Row, WorkflowDefinition } from '@relavium/core';
+import {
+  buildRunPlan,
+  type InlineWorkflowNodeStatus as Row,
+  type WorkflowDefinition,
+} from '@relavium/core';
 import type { RunEvent, RunFailedEvent } from '@relavium/shared';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 
@@ -61,30 +65,31 @@ export class InlineReceipts {
     }
   }
   finish(
-    spec: WorkflowDefinition['workflow'],
+    definition: WorkflowDefinition,
     stop: Stop | undefined,
     initiator?: string,
   ): readonly Row[] {
-    const pending = new Map<string, Set<string>>();
-    for (const { from, to } of spec.edges) {
-      const parent = from.split(':', 1)[0];
-      if (!parent || this.#rows.get(parent)?.status === 'completed') continue;
-      const ids = pending.get(to) ?? new Set<string>();
-      ids.add(parent);
-      pending.set(to, ids);
-    }
+    // The admitted graph also includes implicit references and control
+    // edges. Only rebuild it when the run left unstarted nodes.
+    const spec = definition.workflow;
+    const plan = spec.nodes.some(({ id }) => !this.#rows.has(id))
+      ? buildRunPlan(definition)
+      : undefined;
     const result: Row[] = [];
     for (const { id } of spec.nodes) {
       const row = this.#rows.get(id);
       const stoppedBy = stop ?? 'unknown';
       if (!row) {
-        const waiting = pending.get(id);
+        const waiting = plan?.vertices.get(id)?.dependencies.filter((parent) => {
+          const status = this.#rows.get(parent)?.status;
+          return status !== 'completed' && status !== 'skipped';
+        });
         result.push({
           nodeId: id,
           status: 'not-started',
           stoppedBy,
-          ...(waiting?.size ? { waitingFor: [...waiting].slice(0, 8) } : {}),
-          ...(waiting && waiting.size > 8 ? { moreDependencies: waiting.size - 8 } : {}),
+          ...(waiting?.length ? { waitingFor: waiting.slice(0, 8) } : {}),
+          ...(waiting && waiting.length > 8 ? { moreDependencies: waiting.length - 8 } : {}),
         });
       } else if (row.status === 'failed') {
         if (row.nodeId === initiator) result.unshift({ ...row, failure: 'initiating' });

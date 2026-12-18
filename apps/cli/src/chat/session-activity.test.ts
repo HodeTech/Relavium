@@ -189,7 +189,7 @@ it('recovers a full descendant projection with missing parent and separate deliv
     activity: value.activity,
     truncated: true,
     delivery:
-      'Sent to immediate parent · delivery excerpt clipped · turn response finished · frame missing',
+      'Sent to immediate parent · delivery excerpt clipped · turn response finished · temporary parent frame',
   });
   const merged = activityWithHistory(undefined, undefined, load());
   expect(merged?.delegations.result(worker.id)).toMatchObject({
@@ -199,6 +199,16 @@ it('recovers a full descendant projection with missing parent and separate deliv
   });
   expect(merged?.delegations.stop(worker.id)).toBe(false);
   expect(merged?.delegations.operator).toBeUndefined();
+});
+
+it('retains a dropped delivery and a later complete tool read independently', () => {
+  const journal = createActivityJournal(client.db, 's1', vi.fn());
+  journal.worker(settlement());
+  const loss = { id: worker.id, revision: 1, state: 'dropped' } as const;
+  journal.delivery(loss);
+  journal.delivery({ ...loss, toolRead: true });
+  journal.delivery(update);
+  expect(evidence()?.delivery).toBe('Delivery dropped · Returned to parent tool call');
 });
 
 it('applies only current owner, current revision evidence and does not resurrect a former delivery', () => {

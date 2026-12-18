@@ -300,9 +300,9 @@ test('secrets workload corrections retain independent complete-count and reader-
     // MVP-9 adds account changes during both teardown and construction of the replacement chat.
     // MVP-7 adds ten chat cases and two standalone starting-mode cases.
     // PR #107 adds the mode-filtered agent view and two session-only MCP export cases.
-    ['export-title-ascii-normalization', 'packages/core/src/export/serializer.test.ts', 38],
-    ['export-session-identity-fallback', 'packages/core/src/export/serializer.test.ts', 38],
-    ['export-odd-session-id-bound', 'packages/core/src/export/serializer.test.ts', 38],
+    ['export-title-ascii-normalization', 'packages/core/src/export/serializer.test.ts', 52],
+    ['export-session-identity-fallback', 'packages/core/src/export/serializer.test.ts', 52],
+    ['export-odd-session-id-bound', 'packages/core/src/export/serializer.test.ts', 52],
     // PR #108 adds two plain chat cases for the bounded provider diagnostics.
     ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 228],
     ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 228],
@@ -384,7 +384,7 @@ test('secrets workload corrections retain independent complete-count and reader-
     ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 234]),
     ['url-nested-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
     ['url-journal-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
-    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 153],
+    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 159],
     ...[
       'diagnostic-joined-before-masking',
       'diagnostic-joined-original-boundary',

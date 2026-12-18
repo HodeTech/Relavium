@@ -1051,7 +1051,10 @@ this session** as a read-only summary.
 The [journal reader and writer](../../../apps/cli/src/chat/session-activity.ts)
 accept earlier worker summaries and version 2. The latter can link a
 descendant to its parent and record depth, revision, delivery and
-bounded model and effort facts. A pruned parent is unavailable.
+bounded model and effort facts. The optional `delivery.toolRead` flag
+records a complete return by a status or control call independently of
+the automatic frame, including a dropped or uncertain delivery.
+A pruned parent is unavailable.
 Validate identity, kind and settled status against the envelope.
 Report limited or damaged history without dropping the other valid rows.
 Inline receipts can include [attempt evidence](../contracts/sse-event-schema.md#workflow-attempt-evidence).

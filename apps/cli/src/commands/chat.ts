@@ -3272,6 +3272,7 @@ export function createChatLineHandler(
     if (frames.length === 0) return;
     const questions = frames.filter((frame) => 'request' in frame.source);
     const batch = frames.filter((frame) => !('request' in frame.source));
+    for (const { source } of batch) delegationHost?.beginDelivery(source);
     delegatedDeliveryRunning = true;
     const attempt: AutomaticDelivery = { frames, saved: false, sent: false, response: 'unknown' };
     let threw = false;

@@ -866,3 +866,118 @@ describe('resumableMessageSequences (ADR-0062 — the host boundary-mapping seed
     expect(seqs).toEqual([3, 4]); // seq > boundary(1); the marker (seq 2, role system) is excluded
   });
 });
+
+describe('origin checks across whole resumed exchanges', () => {
+  const id = 'session-tool:1:0';
+  const askId = 'session-tool:1:1';
+  const question = [
+    msg(3, 'assistant', [{ type: 'tool_call', id: askId, name: 'ask_user', argsBytes: 16 }]),
+    msg(4, 'tool', [
+      {
+        type: 'tool_result',
+        toolCallId: askId,
+        resultBytes: 32,
+        outcome: 'ok',
+        ask: {
+          status: 'answered',
+          items: [{ header: 'Report', question: 'Quoted question?', selected: ['Yes'] }],
+        },
+      },
+    ]),
+  ];
+  const inspect = (name: string, resultBytes: number) => [
+    msg(1, 'assistant', [{ type: 'tool_call', id, name, argsBytes: 31 }]),
+    msg(2, 'tool', [{ type: 'tool_result', toolCallId: id, resultBytes, outcome: 'ok' }]),
+  ];
+  const instruction = msg(0, 'user', [{ type: 'text', text: 'Check the worker' }]);
+  const answer = msg(5, 'assistant', [{ type: 'text', text: 'Quoted answer' }]);
+  const later = [
+    msg(7, 'user', [{ type: 'text', text: 'What did we find?' }]),
+    msg(8, 'assistant', [{ type: 'text', text: 'Quoted later' }]),
+  ];
+  it.each(['delegation_status', 'delegation_control'])(
+    'protects a legacy %s even after compaction',
+    (name) => {
+      const rows = [instruction, ...inspect(name, 415), ...question, answer];
+      const state = reconstructSessionState(record(), [...rows, ...later]);
+      expect(state.evidenceWithheld).toBe(true);
+      expect(JSON.stringify(state)).not.toContain('Quoted');
+      expect(state.completedTurnSpans[0]?.receipts.records).toEqual([
+        { label: name, outcome: 'ok' },
+        { label: 'ask_user', outcome: 'ok' },
+      ]);
+      const compacted = reconstructSessionState(record(), [
+        ...rows,
+        {
+          ...msg(6, 'system', [{ type: 'text', text: 'Quoted summary' }]),
+          compaction: { droppedThroughSequence: 5 },
+        },
+        ...later,
+      ]);
+      expect(compacted.compactionSummary).toBeUndefined();
+      expect(JSON.stringify(compacted)).not.toContain('Quoted');
+      expect(JSON.stringify(compacted)).toContain('What did we find?');
+    },
+  );
+  it('withholds legacy recorded questions but keeps a content-free interruption independent', () => {
+    const stop = { ...msg(5, 'system', []), interruption: { reason: 'aborted' as const } };
+    const prefix = [instruction, ...inspect('delegation_status', 415)];
+    const old = reconstructSessionState(record(), [...prefix, ...question, stop, ...later]);
+    expect(old.completedTurnSpans[0]?.interruption).toEqual(stop.interruption);
+    expect(JSON.stringify(old)).not.toContain('Quoted');
+    const clean = reconstructSessionState(record(), [...prefix, stop, ...later]);
+    expect(clean.evidenceWithheld).toBeUndefined();
+    expect(JSON.stringify(clean)).toContain('Quoted later');
+  });
+  it('preserves the reply and recorded question after an empty status read', () => {
+    const state = reconstructSessionState(record(), [
+      instruction,
+      ...inspect('delegation_status', 2),
+      ...question,
+      answer,
+    ]);
+    expect(state.evidenceWithheld).toBeUndefined();
+    expect(JSON.stringify(state)).toContain('Quoted question?');
+    expect(JSON.stringify(state)).toContain('Quoted answer');
+  });
+  it.each(['automatic', 'attachment'] as const)(
+    'withholds a plain reply paired with %s evidence',
+    (purpose) => {
+      const scope = {
+        audience: '3'.repeat(32),
+        reuse: 'live-parent',
+        retention: 'local',
+        export: 'omit',
+      } as const;
+      const frames = [
+        {
+          source: 'worker-result' as const,
+          assignment: '2'.repeat(32),
+          revision: 1,
+          scope,
+          excerpt: 'Quoted source',
+          clipped: false,
+        },
+      ];
+      const source = msg(0, 'user', [
+        {
+          type: 'session_evidence',
+          version: 1,
+          frames,
+          ...(purpose === 'automatic' ? { purpose } : { purpose, instruction: 'Inspect this' }),
+        },
+      ]);
+      const state = reconstructSessionState(record(), [
+        source,
+        ...inspect('read_file', 100),
+        ...question,
+        answer,
+        ...later,
+      ]);
+      expect(JSON.stringify(state)).not.toContain('Quoted');
+      expect(state.turnCount).toBe(2);
+      expect(JSON.stringify(state)).toContain('What did we find?');
+      if (purpose === 'attachment') expect(JSON.stringify(state)).toContain('Inspect this');
+    },
+  );
+});

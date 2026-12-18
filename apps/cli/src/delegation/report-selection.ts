@@ -41,7 +41,7 @@ interface Source {
   readonly delivery: (
     id: string,
     revision: number,
-  ) => { readonly state: string; readonly label: string } | undefined;
+  ) => { readonly state: string; readonly label: string; readonly toolRead?: boolean } | undefined;
   readonly show: (value: ResultChips | undefined) => void;
   readonly note: (text: string) => void;
   readonly send: (turn: ReportTurn, input: ReportSubmit) => Promise<void>;
@@ -149,7 +149,7 @@ export class ReportSelection implements WorkerAttachmentPort {
       revision,
       ...frame(data, result.truncated === true),
       delivery: delivery.label,
-      mayHaveSeen: delivery.state !== 'dropped',
+      mayHaveSeen: delivery.state !== 'dropped' || delivery.toolRead === true,
       destination: attachmentDisplay(this.#host.destination),
       mode: mode === 'plan' ? 'plan' : 'ask',
     });

@@ -105,7 +105,7 @@ interface Owner {
 
 type WorkerUpdate = Omit<ActivityWorker, 'rootId' | 'descendants' | 'parentId'>;
 interface Entry {
-  delivery?: { revision: number; label: string; final: boolean; warning: boolean };
+  delivery?: { revision: number; label: string; warning: boolean };
   seen?: WorkerAlert;
   readonly parent: Entry | undefined;
   readonly children: Entry[];
@@ -299,21 +299,10 @@ export class WorkerProjection {
     if (!reason) this.#alerts.delete(id);
     else this.#alerts.set(id, Object.freeze({ id, revision, reason }));
   }
-  recordDelivery(
-    id: string,
-    revision: number,
-    label: string,
-    final: boolean,
-    warning = false,
-  ): boolean {
+  recordDelivery(id: string, revision: number, label: string, warning = false): boolean {
     const entry = this.#entries.get(id);
-    if (
-      !entry ||
-      entry.row.revision !== revision ||
-      (entry.delivery?.revision === revision && entry.delivery.final)
-    )
-      return false;
-    entry.delivery = { revision, label, final, warning };
+    if (!entry || entry.row.revision !== revision) return false;
+    entry.delivery = { revision, label, warning };
     this.#attention(entry);
     this.#invalidate();
     return true;

@@ -1,10 +1,11 @@
 import {
   RelaviumError,
   SessionMessageSchema,
-  resemblesLegacyDelivery,
   type CompletedSessionTurn,
   type SessionMessage,
 } from '@relavium/shared';
+
+import { firstAmbiguousOrigin } from '../engine/session-origin.js';
 
 export class SessionExportOriginError extends RelaviumError {
   readonly code = 'session_export_origin';
@@ -25,15 +26,11 @@ export function exportOrigins(
   rows: readonly SessionMessage[],
   turns: readonly CompletedSessionTurn[],
 ) {
+  if (Number.isFinite(firstAmbiguousOrigin(rows, turns))) throw new SessionExportOriginError();
   const excluded = new Set<SessionMessage>();
   const instructions = new Map<SessionMessage, SessionMessage>();
   const bound = new Map(turns.map((turn) => [turn.user, turn]));
   for (const row of rows) {
-    if (
-      row.role === 'user' &&
-      row.content.some((part) => part.type === 'text' && resemblesLegacyDelivery(part.text))
-    )
-      throw new SessionExportOriginError();
     for (const item of row.content) {
       if (
         item.type !== 'session_evidence' &&
@@ -50,13 +47,7 @@ export function exportOrigins(
       const turn = bound.get(row);
       if (!turn) throw new SessionExportOriginError();
       if (item.type === 'session_evidence') {
-        const reply = turn.terminal.content[0];
-        if (
-          item.frames.some((frame) => frame.scope.export === 'refuse') ||
-          (!turn.interruption &&
-            (reply?.type !== 'session_derivative' ||
-              reply.scope.audience !== item.frames[0]?.scope.audience))
-        )
+        if (item.frames.some((frame) => frame.scope.export === 'refuse'))
           throw new SessionExportOriginError();
         if (item.purpose === 'automatic') {
           for (const message of turn.messages) excluded.add(message);

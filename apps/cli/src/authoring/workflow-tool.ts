@@ -15,7 +15,7 @@ import { prepareProjectInit, ProjectInitError, type PreparedProjectInit } from '
 import { CliError } from '../process/errors.js';
 import { safeWorkflowIssueText } from './issue-text.js';
 import {
-  draftDestination,
+  workflowReviewDestination,
   draftFromParsed,
   saveDraft,
   type DraftHostOptions,
@@ -81,7 +81,7 @@ function workflowReview(
     {
       name: 'Save',
       value:
-        'Create one file. No overwrite or run. Inspect with /workflows.' +
+        'Create one file if the name is available. No overwrite or run. Inspect with /workflows.' +
         (folders.length ? ' Create folders ' + folders.join(', ') + '.' : ''),
     },
     { name: 'Steps', value: list(nodes.map((n) => `${n.id} (${n.type})`)) },
@@ -121,7 +121,7 @@ export function createWorkflowAuthorDelegate(
       const draft = draftFromParsed(parsed, true, options);
       if (draft.slug !== request.slug)
         return refused('The workflow id must equal the requested slug.');
-      const destination = draftDestination(draft, options);
+      const destination = workflowReviewDestination(draft, options);
       const init = destination.parentIdentity
         ? undefined
         : prepareProjectInit(options.cwd, options.home, { repairCatalogs: true });
@@ -175,7 +175,9 @@ async function publishWorkflow(
     if (isEffectAttention(cause)) throw cause;
     if (cause instanceof ProjectInitError && cause.reason === 'cleanup_incomplete')
       throw nativeWriteAttentionFailure(cause);
-    return refused(reasonOf(cause));
+    // A catalog collision (including a different artifact kind) is
+    // operator information. Do not return the shell's overwrite guidance.
+    return refused('The workflow could not be saved. Review the destination in /workflows.');
   }
   onSaved?.(saved);
   return {

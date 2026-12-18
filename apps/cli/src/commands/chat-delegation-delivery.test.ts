@@ -189,66 +189,132 @@ async function openChat(
 }
 
 describe('delegated result delivery into the parent chat', () => {
-  it.each(['delivered', 'uncertain', 'paused', 'consumed', 'withdrawn'] as const)(
-    'delivers a worker result at most once (%s)',
-    async (scenario) => {
-      const uncertain = scenario === 'uncertain';
-      const racing = scenario === 'paused' || scenario === 'consumed';
-      const requests: LlmRequest[] = [];
-      const workerCalls = ['a*', 'b*', 'c*'].map((glob, index): StreamChunk[] => {
-        const id = `list-${String(index)}`;
-        return [
-          { type: 'tool_call_start', id, name: 'list_directory' },
-          { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path: cwd, glob }) },
-          { type: 'tool_call_end', id },
-          stop('tool_use'),
-        ];
+  it.each([
+    'delivered',
+    'uncertain',
+    'paused',
+    'consumed',
+    'withdrawn',
+    'read-in-flight',
+    'interrupted-read',
+  ] as const)('delivers a worker result at most once (%s)', async (scenario) => {
+    const uncertain = scenario === 'uncertain';
+    const reading = scenario === 'read-in-flight' || scenario === 'interrupted-read';
+    const racing = scenario === 'paused' || scenario === 'consumed';
+    const requests: LlmRequest[] = [];
+    const workerCalls = ['a*', 'b*', 'c*'].map((glob, index): StreamChunk[] => {
+      const id = `list-${String(index)}`;
+      return [
+        { type: 'tool_call_start', id, name: 'list_directory' },
+        { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path: cwd, glob }) },
+        { type: 'tool_call_end', id },
+        stop('tool_use'),
+      ];
+    });
+    const providers = scriptedResolver(
+      [
+        ...workerCalls,
+        textTurn('the worker checked three directories'),
+        ...(scenario === 'consumed' || reading
+          ? [
+              [
+                { type: 'tool_call_start', id: 'inspect', name: 'delegation_status' },
+                { type: 'tool_call_delta', id: 'inspect', argsJsonDelta: '{}' },
+                { type: 'tool_call_end', id: 'inspect' },
+                stop('tool_use'),
+              ] satisfies StreamChunk[],
+            ]
+          : []),
+        ...(racing ? [textTurn('Next user turn.')] : []),
+        scenario === 'interrupted-read'
+          ? [
+              { type: 'text_delta', text: 'Partial synthesis' },
+              {
+                type: 'stop',
+                stopReason: 'length',
+                usage: { kind: 'complete', usage: { inputTokens: 3, outputTokens: 2 } },
+              },
+            ]
+          : textTurn('Synthesized from the worker.'),
+      ],
+      'openai',
+      (request) => requests.push(request),
+    );
+    const { delegation, chat, built, persister, policies, handler, withdraw, close } =
+      await openChat(providers, racing, scenario === 'withdrawn');
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('/effort off');
+      const original = built.session.sendMessage.bind(built.session);
+      const send = vi.spyOn(built.session, 'sendMessage');
+      let guarded = false;
+      if (scenario === 'withdrawn') {
+        expect(chat.getSnapshot().mode).toBe('auto');
+        const begin = persister.beginUserTurn.bind(persister);
+        vi.spyOn(persister, 'beginUserTurn').mockImplementation((...args) => {
+          withdraw();
+          return begin(...args);
+        });
+        send.mockImplementationOnce((...args) => {
+          const policy = policies.mock.calls.at(-1)?.[0];
+          guarded =
+            policy?.hostLabel === 'ask' && !!policy.confirm && !networkSelection(policy.confirm);
+          return original(...args);
+        });
+      }
+      if (uncertain)
+        send.mockImplementation(() => {
+          built.emitSessionEvent({
+            type: 'session:turn_completed',
+            stopReason: 'error',
+            deliveryUncertain: true,
+            tokensUsed: { input: 0, output: 0 },
+            error: { code: 'provider_unavailable', message: 'unverified', retryable: false },
+          });
+          return Promise.resolve();
+        });
+      const waiting = latch();
+      const release = latch();
+      if (racing) {
+        if (built.undo === undefined) throw new Error('expected undo journal');
+        vi.spyOn(built.undo.journal, 'openExisting').mockImplementationOnce(() => {
+          waiting.resolve();
+          return release.promise;
+        });
+      }
+      const first = racing ? handler.processLine('first') : undefined;
+      if (racing) await waiting.promise;
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Directory checker',
+        task: 'List the workspace with three different glob filters',
+        tools: ['list_directory'],
       });
-      const providers = scriptedResolver(
-        [
-          ...workerCalls,
-          textTurn('the worker checked three directories'),
-          ...(scenario === 'consumed'
-            ? [
-                [
-                  { type: 'tool_call_start', id: 'inspect', name: 'delegation_status' },
-                  { type: 'tool_call_delta', id: 'inspect', argsJsonDelta: '{}' },
-                  { type: 'tool_call_end', id: 'inspect' },
-                  stop('tool_use'),
-                ] satisfies StreamChunk[],
-              ]
-            : []),
-          ...(racing ? [textTurn('Next user turn.')] : []),
-          textTurn('Synthesized from the worker.'),
-        ],
-        'openai',
-        (request) => requests.push(request),
-      );
-      const { delegation, chat, built, persister, policies, handler, withdraw, close } =
-        await openChat(providers, racing, scenario === 'withdrawn');
-      try {
-        persister.start();
-        built.session.start();
-        await handler.processLine('/effort off');
-        const original = built.session.sendMessage.bind(built.session);
-        const send = vi.spyOn(built.session, 'sendMessage');
-        let guarded = false;
-        if (scenario === 'withdrawn') {
-          expect(chat.getSnapshot().mode).toBe('auto');
-          const begin = persister.beginUserTurn.bind(persister);
-          vi.spyOn(persister, 'beginUserTurn').mockImplementation((...args) => {
-            withdraw();
-            return begin(...args);
-          });
-          send.mockImplementationOnce((...args) => {
-            const policy = policies.mock.calls.at(-1)?.[0];
-            guarded =
-              policy?.hostLabel === 'ask' && !!policy.confirm && !networkSelection(policy.confirm);
-            return original(...args);
-          });
-        }
-        if (uncertain)
-          send.mockImplementation(() => {
+      expect(launch.status).toBe('accepted');
+      if (launch.status !== 'accepted') return;
+
+      const deliveryState = () => {
+        const recorded = loadSessionActivity(client.db, built.sessionId).workerEvidence?.get(
+          launch.worker.id,
+        )?.delivery;
+        expect(handler.delegationHost?.operator.delivery?.(launch.worker.id, 1)).toEqual(recorded);
+        expect(handler.delegationHost?.operator.delivery?.(launch.worker.id, 2)).toBeUndefined();
+        return recorded;
+      };
+      if (racing) {
+        // Observe the operator list before the first parent tool round.
+        await vi.waitFor(
+          () => expect(handler.delegationHost?.list()[0]?.status).toBe('completed'),
+          { timeout: 2000 },
+        );
+        // The delivery timer fires while the user holds the serial slot before sendMessage.
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(deliveryState()).toBe('Ready for main agent');
+        if (scenario === 'consumed') {
+          await delegation.delegates.delegationStatus([launch.worker.id], 0);
+          expect(handler.delegationHost?.resultWasRead(launch.worker.id)).toBe(false);
+        } else {
+          send.mockImplementationOnce(() => {
             built.emitSessionEvent({
               type: 'session:turn_completed',
               stopReason: 'error',
@@ -258,180 +324,139 @@ describe('delegated result delivery into the parent chat', () => {
             });
             return Promise.resolve();
           });
-        const waiting = latch();
-        const release = latch();
-        if (racing) {
-          if (built.undo === undefined) throw new Error('expected undo journal');
-          vi.spyOn(built.undo.journal, 'openExisting').mockImplementationOnce(() => {
-            waiting.resolve();
-            return release.promise;
-          });
         }
-        const first = racing ? handler.processLine('first') : undefined;
-        if (racing) await waiting.promise;
-        const launch = await delegation.delegates.delegateTask({
-          name: 'Directory checker',
-          task: 'List the workspace with three different glob filters',
-          tools: ['list_directory'],
-        });
-        expect(launch.status).toBe('accepted');
-        if (launch.status !== 'accepted') return;
-
-        const deliveryState = () => {
-          const recorded = loadSessionActivity(client.db, built.sessionId).workerEvidence?.get(
-            launch.worker.id,
-          )?.delivery;
-          expect(handler.delegationHost?.operator.delivery?.(launch.worker.id, 1)).toEqual(
-            recorded,
-          );
-          expect(handler.delegationHost?.operator.delivery?.(launch.worker.id, 2)).toBeUndefined();
-          return recorded;
-        };
-        if (racing) {
-          // Observe the operator list before the first parent tool round.
-          await vi.waitFor(
-            () => expect(handler.delegationHost?.list()[0]?.status).toBe('completed'),
-            { timeout: 2000 },
-          );
-          // The delivery timer fires while the user holds the serial slot before sendMessage.
-          await new Promise((resolve) => setTimeout(resolve, 150));
-          expect(deliveryState()).toBe('Ready for main agent');
-          if (scenario === 'consumed') {
-            await delegation.delegates.delegationStatus([launch.worker.id], 0);
-            expect(handler.delegationHost?.resultWasRead(launch.worker.id)).toBe(false);
-          } else {
-            send.mockImplementationOnce(() => {
-              built.emitSessionEvent({
-                type: 'session:turn_completed',
-                stopReason: 'error',
-                deliveryUncertain: true,
-                tokensUsed: { input: 0, output: 0 },
-                error: { code: 'provider_unavailable', message: 'unverified', retryable: false },
-              });
-              return Promise.resolve();
-            });
-          }
-          release.resolve();
-          await first;
-          if (scenario === 'consumed') {
-            expect(handler.delegationHost?.resultWasRead(launch.worker.id)).toBe(true);
-            expect(deliveryState()).toBe('Returned to parent tool call');
-            expect(JSON.stringify(store.loadMessages(built.sessionId))).not.toContain(
-              'the worker checked three directories',
-            );
-            const returned = requests
-              .at(-1)
-              ?.messages.flatMap((message) => message.content)
-              .filter((part) => part.type === 'tool_result');
-            expect(JSON.stringify(returned)).toContain('the worker checked three directories');
-          }
-          expect(send).toHaveBeenCalledOnce();
-          if (scenario === 'paused') {
-            await handler.processLine('next');
-            await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
-            expect(send.mock.calls[2]?.[0]).toContain('[Delegated worker result');
-          } else {
-            await handler.processLine('next');
-            expect(send.mock.calls.map(([text]) => text)).toEqual(['first', 'next']);
-          }
-          return;
-        }
-        if (uncertain) {
-          await vi.waitFor(() => expect(send).toHaveBeenCalledOnce(), { timeout: 2000 });
-          await new Promise((resolve) => setTimeout(resolve, 1100));
-          expect(send).toHaveBeenCalledOnce();
-          expect(requests).toHaveLength(4);
-          expect(deliveryState()).toContain('Delivery unknown');
-          const worker = handler.delegationHost?.list()[0];
-          if (worker === undefined) throw new Error('missing worker');
-          expect(JSON.stringify(handler.delegationHost?.result(worker.id))).toContain(
+        release.resolve();
+        await first;
+        if (scenario === 'consumed') {
+          expect(handler.delegationHost?.resultWasRead(launch.worker.id)).toBe(true);
+          expect(deliveryState()).toBe('Returned to parent tool call');
+          expect(JSON.stringify(store.loadMessages(built.sessionId))).not.toContain(
             'the worker checked three directories',
           );
-          expect(
-            chat
-              .getSnapshot()
-              .state.transcript.some(
-                (entry) => entry.role === 'notice' && entry.text.includes('/activity'),
-              ),
-          ).toBe(true);
-          return;
+          const returned = requests
+            .at(-1)
+            ?.messages.flatMap((message) => message.content)
+            .filter((part) => part.type === 'tool_result');
+          expect(JSON.stringify(returned)).toContain('the worker checked three directories');
         }
-        await vi.waitFor(() => expect(requests).toHaveLength(5), { timeout: 2_000 });
-        // The host must deliver the one settled result exactly once: the 80 ms delivery timer has fired by now.
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        expect(requests).toHaveLength(5);
-        expect(deliveryState()).toBe('Sent to main agent · turn response finished · frame saved');
-        const saved = store.loadMessages(built.sessionId);
-        const input = saved.find((row) => row.role === 'user')?.content[0];
-        expect(input).toMatchObject({
-          type: 'session_evidence',
-          purpose: 'automatic',
-          frames: [{ source: 'worker-result', revision: 1, clipped: false }],
-        });
-        expect(JSON.stringify(input)).toContain('the worker checked three directories');
-        expect(JSON.stringify(saved)).not.toContain(launch.worker.id);
-        expect(saved.at(-1)?.content[0]).toMatchObject({
-          type: 'session_derivative',
-          purpose: 'answer',
-        });
-        if (scenario === 'withdrawn') {
-          expect(guarded).toBe(true);
-          expect(chat.getSnapshot().mode).toBe('ask');
-          expect(networkSelection(policies.mock.calls.at(-1)?.[0]?.confirm)?.mode).toBe('ask');
+        expect(send).toHaveBeenCalledOnce();
+        if (scenario === 'paused') {
+          await handler.processLine('next');
+          await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+          expect(send.mock.calls[2]?.[0]).toContain('[Delegated worker result');
+        } else {
+          await handler.processLine('next');
+          expect(send.mock.calls.map(([text]) => text)).toEqual(['first', 'next']);
         }
-        expect(requests.map((request) => request.reasoningEffort)).toEqual([
-          'off',
-          'off',
-          'off',
-          'off',
-          'off',
-        ]);
-        const toolResults = requests[3]?.messages
-          .flatMap(({ content }) => content)
-          .filter((part) => part.type === 'tool_result');
-        expect(toolResults?.map((part) => part.toolCallId)).toEqual(['list-0', 'list-1', 'list-2']);
-        expect(toolResults?.some((part) => part.isError === true)).toBe(false);
-        const text = requests[4]?.messages
-          .flatMap(({ content }) => content)
-          .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-          .join('\n');
-        expect(text).toContain('[Delegated worker result');
-        expect(text).toContain('the worker checked three directories');
-        expect(text).toContain('List the workspace with three different glob filters');
-        await vi.waitFor(
-          () =>
-            expect(
-              chat
-                .getSnapshot()
-                .state.transcript.some(
-                  (entry) =>
-                    entry.role === 'assistant' &&
-                    entry.text.includes('Synthesized from the worker.'),
-                ),
-            ).toBe(true),
-          { timeout: 2_000 },
+        return;
+      }
+      if (uncertain) {
+        await vi.waitFor(() => expect(send).toHaveBeenCalledOnce(), { timeout: 2000 });
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        expect(send).toHaveBeenCalledOnce();
+        expect(requests).toHaveLength(4);
+        expect(deliveryState()).toContain('Delivery unknown');
+        const worker = handler.delegationHost?.list()[0];
+        if (worker === undefined) throw new Error('missing worker');
+        expect(JSON.stringify(handler.delegationHost?.result(worker.id))).toContain(
+          'the worker checked three directories',
         );
-        const delivery = chat
-          .getSnapshot()
-          .state.transcript.filter(
-            (entry) =>
-              entry.role === 'notice' &&
-              (entry.text.includes('Worker result:') ||
-                entry.text.includes('delivering to the main agent')),
-          );
-        expect(delivery.map((entry) => entry.text)).toEqual(['Worker result: 1']);
         expect(
           chat
             .getSnapshot()
             .state.transcript.some(
-              (entry) => entry.role === 'user' && entry.text.includes('[Delegated worker result'),
+              (entry) => entry.role === 'notice' && entry.text.includes('/activity'),
             ),
-        ).toBe(false);
-      } finally {
-        await close();
+        ).toBe(true);
+        return;
       }
-    },
-  );
+      if (reading) {
+        await vi.waitFor(() => expect(requests).toHaveLength(6), { timeout: 2_000 });
+        expect(JSON.stringify(requests[4]?.messages)).toContain(
+          'the worker checked three directories',
+        );
+        expect(JSON.stringify(requests[5]?.messages)).toContain('inspect');
+        expect(deliveryState()).toBe(
+          scenario === 'interrupted-read'
+            ? 'Sent to main agent · turn response interrupted · frame saved · Returned to parent tool call'
+            : 'Sent to main agent · turn response finished · frame saved · Returned to parent tool call',
+        );
+        return;
+      }
+      await vi.waitFor(() => expect(requests).toHaveLength(5), { timeout: 2_000 });
+      // The host must deliver the one settled result exactly once: the 80 ms delivery timer has fired by now.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(requests).toHaveLength(5);
+      expect(deliveryState()).toBe('Sent to main agent · turn response finished · frame saved');
+      const saved = store.loadMessages(built.sessionId);
+      const input = saved.find((row) => row.role === 'user')?.content[0];
+      expect(input).toMatchObject({
+        type: 'session_evidence',
+        purpose: 'automatic',
+        frames: [{ source: 'worker-result', revision: 1, clipped: false }],
+      });
+      expect(JSON.stringify(input)).toContain('the worker checked three directories');
+      expect(JSON.stringify(saved)).not.toContain(launch.worker.id);
+      expect(saved.at(-1)?.content[0]).toMatchObject({
+        type: 'session_derivative',
+        purpose: 'answer',
+      });
+      if (scenario === 'withdrawn') {
+        expect(guarded).toBe(true);
+        expect(chat.getSnapshot().mode).toBe('ask');
+        expect(networkSelection(policies.mock.calls.at(-1)?.[0]?.confirm)?.mode).toBe('ask');
+      }
+      expect(requests.map((request) => request.reasoningEffort)).toEqual([
+        'off',
+        'off',
+        'off',
+        'off',
+        'off',
+      ]);
+      const toolResults = requests[3]?.messages
+        .flatMap(({ content }) => content)
+        .filter((part) => part.type === 'tool_result');
+      expect(toolResults?.map((part) => part.toolCallId)).toEqual(['list-0', 'list-1', 'list-2']);
+      expect(toolResults?.some((part) => part.isError === true)).toBe(false);
+      const text = requests[4]?.messages
+        .flatMap(({ content }) => content)
+        .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+        .join('\n');
+      expect(text).toContain('[Delegated worker result');
+      expect(text).toContain('the worker checked three directories');
+      expect(text).toContain('List the workspace with three different glob filters');
+      await vi.waitFor(
+        () =>
+          expect(
+            chat
+              .getSnapshot()
+              .state.transcript.some(
+                (entry) =>
+                  entry.role === 'assistant' && entry.text.includes('Synthesized from the worker.'),
+              ),
+          ).toBe(true),
+        { timeout: 2_000 },
+      );
+      const delivery = chat
+        .getSnapshot()
+        .state.transcript.filter(
+          (entry) =>
+            entry.role === 'notice' &&
+            (entry.text.includes('Worker result:') ||
+              entry.text.includes('delivering to the main agent')),
+        );
+      expect(delivery.map((entry) => entry.text)).toEqual(['Worker result: 1']);
+      expect(
+        chat
+          .getSnapshot()
+          .state.transcript.some(
+            (entry) => entry.role === 'user' && entry.text.includes('[Delegated worker result'),
+          ),
+      ).toBe(false);
+    } finally {
+      await close();
+    }
+  });
 });
 
 function workerToolRound(...calls: [string, string, unknown][]): StreamChunk[] {
@@ -833,8 +858,9 @@ it.each([true, false])(
       expect(earlier.workerEvidence?.get(lead.id)?.activity).toEqual(lead);
       expect(earlier.workerResults.get(child.id)).toBe('nested observation');
       expect(tree.delivery?.(child.id, child.revision)).toBe(
-        'Sent to immediate parent · turn response finished · frame missing',
+        'Sent to immediate parent · turn response finished · temporary parent frame',
       );
+      expect(tree.alert?.(child.id)?.reason ?? '').not.toContain('check delivery');
       expect(earlier.workerEvidence?.get(child.id)?.delivery).toBe(
         tree.delivery?.(child.id, child.revision),
       );
@@ -866,6 +892,69 @@ it.each([true, false])(
     }
   },
 );
+
+it.each([
+  ['length', 'Unfinished answer', 'output limit'],
+  ['length', '', 'output limit'],
+  ['content_filter', 'Partial observation', 'content filter'],
+  ['error', 'Partial reply', 'provider error'],
+] as const)(
+  'keeps an incomplete worker reply out of reviewed results (%s, "%s")',
+  async (stopReason, text, cause) => {
+    const requests: LlmRequest[] = [];
+    const child: StreamChunk[] = [];
+    if (text) child.push({ type: 'text_delta', text });
+    child.push({
+      type: 'stop',
+      stopReason,
+      usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+    });
+    const providers = scriptedResolver(
+      [child, textTurn('Report incomplete')],
+      'openai',
+      (request) => requests.push(request),
+    );
+    const { delegation, built, persister, handler, close } = await openChat(providers);
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Reader',
+        task: 'Summarize',
+        tools: [],
+      });
+      if (launch.status !== 'accepted') throw new Error('missing worker');
+      const id = launch.worker.id;
+      const tree = handler.reports?.activity?.delegations?.operator;
+      if (!tree?.attachment) throw new Error('missing attachment control');
+      await vi.waitFor(() => expect(tree.delivery?.(id, 1)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      const status = { status: 'failed', resultAvailable: !!text };
+      expect(tree.worker(id)).toMatchObject(status);
+      expect(tree.worker(id)?.error).toContain(cause);
+      const report = tree.result(id);
+      if (report.status !== 'ok') throw new Error('missing result');
+      expect(report.result).toBe(text || undefined);
+      expect(report.truncated).not.toBe(true);
+      const preview = tree.attachment.preview(id, 1);
+      expect('reason' in preview && preview.reason).toContain('completed');
+      const earlier = loadSessionActivity(client.db, built.sessionId);
+      expect(earlier.workers).toMatchObject([status]);
+      expect(earlier.workers[0]?.error).toContain(cause);
+      expect(earlier.workerResults.get(id)).toBe(text || undefined);
+      expect(requests).toHaveLength(2);
+      const sent = JSON.stringify(requests[1]?.messages);
+      expect(sent).toContain('Status: failed');
+      expect(sent).toContain(cause);
+      expect(sent).toContain('The worker did not complete');
+      if (text) expect(sent).toContain(text);
+    } finally {
+      await close();
+    }
+  },
+);
+
 describe('reviewed result in a new instruction', () => {
   it.each(['send', 'revision', 'route', 'plan', 'mode'] as const)(
     'keeps a reviewed attachment separate from instructions (%s)',

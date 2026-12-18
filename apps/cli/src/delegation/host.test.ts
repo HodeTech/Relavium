@@ -191,6 +191,7 @@ function rig(options?: {
   const children: FakeChild[] = [];
   const built: { agent: AgentDefinition; options: Parameters<DelegationSessionFactory>[1] }[] = [];
   const reads = vi.fn<NonNullable<DelegationHostOptions['onToolRead']>>();
+  const deliveries = vi.fn<NonNullable<DelegationHostOptions['onDelivery']>>();
   const outcomes: DelegatedOutcome[] = [];
   const journal: DelegatedOutcome[] = [];
   const notices: string[] = [];
@@ -199,6 +200,7 @@ function rig(options?: {
   const host = new DelegationHost({
     ownerSessionId: 'owner-session',
     onToolRead: reads,
+    onDelivery: deliveries,
     cwd: options?.cwd ?? '/work',
     projectConfigDir: options?.projectConfigDir,
     homeDir: '/home',
@@ -207,7 +209,13 @@ function rig(options?: {
       ? {}
       : { parentReasoningEffort: options.parentReasoningEffort }),
     parentDeployment: options?.parentDeployment,
-    parentTools: ['read_file', 'list_directory', 'git_inspect', 'write_file'],
+    parentTools: [
+      'read_file',
+      'list_directory',
+      'git_inspect',
+      'write_file',
+      ...(options?.onQuestion ? ['ask_user', 'delegate_task', 'delegation_control'] : []),
+    ],
     parentMaxCostMicrocents: options?.maxCostMicrocents,
     ...(options?.childMaxTotalTokens === undefined
       ? {}
@@ -262,7 +270,7 @@ function rig(options?: {
   });
   const port = createDelegationPort();
   port.bind(host);
-  return { host, children, built, outcomes, notices, journal, port, reads };
+  return { host, children, built, outcomes, notices, journal, port, reads, deliveries };
 }
 
 describe('the delegation host (2.6.N)', () => {
@@ -1392,6 +1400,112 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it.each(['stop', 'fail'])('retires queued results on nested parent %s', async (end) => {
+    const { host, children, built, deliveries } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    try {
+      const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw new Error('lead refused');
+      const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+      if (child.status !== 'accepted') throw new Error('child refused');
+      const id = child.worker.id;
+      const read = () => host.operator.delivery?.(id, 1);
+      await vi.waitFor(() => expect(read()).toBe('Ready for immediate parent'));
+      if (end === 'stop') host.stop(lead.worker.id);
+      else children[0]?.release('could not finish');
+      await host.status([lead.worker.id], 1_000);
+      expect(read()).toBe('Delivery dropped');
+      expect(deliveries).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id,
+          parentId: lead.worker.id,
+          revision: 1,
+          state: 'dropped',
+        }),
+      );
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('keeps in-flight delivery uncertain when the recipient closes before acknowledgement', async () => {
+    const { host, outcomes, deliveries } = rig();
+    const launch = await host.delegateTask({ name: 'reader', task: 'inspect' });
+    if (launch.status !== 'accepted') throw new Error('launch refused');
+    await host.status([launch.worker.id], 1_000);
+    const source = outcomes[0];
+    if (!source) throw new Error('missing settlement');
+    host.beginDelivery(source);
+    await host.close();
+    host.recordDelivery(source, { state: 'ready' });
+    expect(deliveries).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: launch.worker.id,
+        revision: 1,
+        state: 'unknown',
+      }),
+    );
+  });
+
+  it('keeps a complete tool read after losing queued delivery', async () => {
+    const { host, outcomes, deliveries } = rig();
+    try {
+      const launch = await host.delegateTask({ name: 'reader', task: 'inspect' });
+      if (launch.status !== 'accepted') throw new Error('launch refused');
+      const id = launch.worker.id;
+      await host.status([id], 1_000);
+      const sent = outcomes[0];
+      if (!sent) throw new Error('missing settlement');
+      host.recordDelivery(sent, { state: 'dropped' });
+      await toolRead(host.delegates, 'delegation_status', { ids: [id] });
+      expect(host.delivery(id, 1)).toMatchObject({
+        label: 'Delivery dropped · Returned to parent tool call',
+        toolRead: true,
+      });
+      expect(deliveries).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id,
+          revision: 1,
+          state: 'dropped',
+          toolRead: true,
+        }),
+      );
+    } finally {
+      await host.close();
+    }
+  });
+
+  it.each([true, false])(
+    'only grants a child relay with a complete upstream route (control %s)',
+    async (control) => {
+      const { host, built } = rig({ hang: true, maxDepth: 2, onQuestion: () => undefined });
+      try {
+        const lead = await host.delegateTask({
+          name: 'lead',
+          task: 'coordinate',
+          tools: ['delegate_task', 'ask_user', ...(control ? ['delegation_control'] : [])],
+        });
+        const nested = built[0]?.options.delegation;
+        if (lead.status !== 'accepted' || !nested) throw new Error('lead refused');
+        const child = await nested.delegateTask({
+          name: 'child',
+          task: 'inspect',
+          tools: ['ask_user'],
+        });
+        if (child.status !== 'accepted') throw new Error('child refused');
+        expect(child.worker.grant?.relay).toBe(control);
+        expect(!!built[1]?.options.askUser).toBe(control);
+        if (!control)
+          expect(child.worker.grant?.omitted).toContainEqual({
+            tool: 'ask_user',
+            reason: 'no_relay',
+          });
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
   it.each([false, true])(
     'skips a nested result returned by delegation_status (delayed=%s)',
     async (delayed) => {
@@ -1659,6 +1773,7 @@ describe('the delegation host (2.6.N)', () => {
     const { host, children, built } = rig({
       hangFirstOnly: true,
       hangNestedOnly: true,
+      onQuestion: () => undefined,
       maxDepth: 2,
     });
     const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
@@ -1909,7 +2024,7 @@ describe('operator Activity tree (ADR-0222)', () => {
   });
 
   it('rechecks a stop against the original subtree and owner, including a changing waiting leaf', async () => {
-    const { host, built, children } = rig({ hang: true });
+    const { host, built, children } = rig({ hang: true, onQuestion: () => undefined });
     const foreign = rig({ hang: true });
     try {
       const lead = await host.delegateTask({ name: 'lead', task: 'one' });

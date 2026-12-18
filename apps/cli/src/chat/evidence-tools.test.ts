@@ -211,3 +211,11 @@ it('keeps worker questions out of Notes and binds the exact answer to its owner,
   current = false;
   expect(() => guard.context(valid, ctx, liveEvidence)).toThrow(ToolDeniedByUserError);
 });
+
+it('retires quoted worker handles in answers and summaries even across terminal controls', () => {
+  const live = evidence();
+  const id = 'work-12345678-0000-4000-8000-000000000000';
+  const quote = '_' + id + '_ ' + id + '-report \u001b[0m' + id + ' work-queue';
+  expect(live.inert(quote)).toBe('_[worker]_ [worker]-report [worker] work-queue');
+  expect(live.inert(id.replace('1234', '12\u001b[0m34'))).toBe('[worker]');
+});

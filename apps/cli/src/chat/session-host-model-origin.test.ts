@@ -1,4 +1,4 @@
-import type { AgentSessionRecord } from '@relavium/shared';
+import type { AgentSessionRecord, SessionMessage } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
@@ -115,4 +115,48 @@ describe('a fresh chat’s model origin, as the builder records it', () => {
   it('is the operator’s when no layer chose the model (the rule for a fresh chat is unchanged)', async () => {
     expect(await freshOrigin({})).toBe('operator');
   });
+});
+
+it('discloses a withheld legacy worker reply when resuming a session', async () => {
+  const notes: string[] = [];
+  const id = 'session-tool:1:0';
+  const built = await buildResumedChatSession({
+    requestContext: 'none',
+    instructions: noInstructions,
+    chat: chat(),
+    record,
+    messages: (
+      [
+        { role: 'user', content: [{ type: 'text', text: 'Check the worker' }] },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_call', id, name: 'delegation_status', argsBytes: 31 }],
+        },
+        {
+          role: 'tool',
+          content: [{ type: 'tool_result', toolCallId: id, resultBytes: 415, outcome: 'ok' }],
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'sensitive answer' }] },
+      ] satisfies Pick<SessionMessage, 'role' | 'content'>[]
+    ).map((row, sequenceNumber) => ({
+      ...row,
+      sessionId: record.id,
+      id: String(sequenceNumber),
+      sequenceNumber,
+      timestamp: ISO,
+    })),
+    now: () => Date.parse(ISO),
+    providers: scriptedResolver([textTurn('continued')]),
+    toolHost: {},
+    onListenerError: (note) => notes.push(note),
+  });
+  try {
+    expect(notes).toEqual([]);
+    await built.announceContextLoaded?.();
+    await built.announceContextLoaded?.();
+    expect(notes.filter((note) => note.includes('earlier worker evidence'))).toHaveLength(1);
+    expect(notes.join(' ')).not.toContain('sensitive answer');
+  } finally {
+    await built.closeMcp?.();
+  }
 });
