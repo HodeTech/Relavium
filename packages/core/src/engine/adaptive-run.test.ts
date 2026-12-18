@@ -549,3 +549,35 @@ it('reserves an outgoing edge from every reviewer that can feed synthesis', () =
   expect(join(r).accepted).toBe(true);
   expect(success(r).assignment.dependsOn).toHaveLength(cap.fanOut);
 });
+it('keeps the final result resumable when synthesis completes while paused', () => {
+  const r = launch();
+  expect(revise(r, [task('a')]).accepted).toBe(true);
+  success(r);
+  expect(join(r).accepted).toBe(true);
+  const final = claim(r);
+  expect(r.pause(true)).toBe(true);
+  success(r, final);
+  expect(r.observe(0).status).toBe('paused');
+  expect(r.pause(false)).toBe(true);
+  expect(r.observe(0).status).toBe('complete');
+  expect(r.pause(false)).toBe(false);
+  expect(r.request(0, {}, 'reply')).toBe(true);
+});
+it('reports optional absences separately and exposes read-only lookup', () => {
+  const r = launch();
+  expect(revise(r, [task('a'), { ...task('b'), optional: true }]).accepted).toBe(true);
+  success(r);
+  r.settle(claim(r), { state: 'failed', reason: 'Empty answer' }, 0);
+  const before = r.observe(0);
+  expect(r.decide({ action: 'lookup', operation: 'search', page: 1 }, 0, admission).accepted).toBe(
+    true,
+  );
+  expect(r.observe(0)).toEqual(before);
+  expect(join(r).accepted).toBe(true);
+  success(r);
+  expect(r.observe(0)).toMatchObject({
+    status: 'complete',
+    gaps: [],
+    optionalOmissions: ['job:b'],
+  });
+});

@@ -115,6 +115,7 @@ const fields = {
   operation: id,
   run: text,
   base: integer,
+  page: { type: 'integer', minimum: 1, maximum: 4 },
   plan,
   tasks: list(task, 14, 1),
   reason: text,
@@ -160,8 +161,8 @@ function variant(preview: boolean, linked = false): ToolDef {
           ...(preview
             ? []
             : [
-                'Observe with after=last sequence and waitMs. If moreReports is true, observe again before joining. Revise with reason and tasks. A new reviewed workflow choice or effort requires confirmation. Usage costs are in microcents. Missing or incomplete amounts are not totals. Each task must depend on scout or an earlier job, cover required IDs and name its exact files or directories. A continuation adds continueFrom and depends on that job. Respect unanswered questions and paused work.',
-                'Use answer (answer text) or skip with id, attempt and question. Repair only a confirmed failure with id, attempt, reason and instruction. Pause, resume or stop (optional id). Join with omissions=[] or the reviewed gap IDs. Wait for completion and report actual outcomes, coverage, uncertainty, cost and gaps. Never rerun missing work silently.',
+                'Use lookup with operation and page (1 to 4) to recover this run and task IDs without reading reports. Observe with after=last sequence and waitMs. If moreReports is true, observe again before joining. Revise with reason and tasks. A new reviewed workflow choice or effort requires confirmation. Usage costs are in microcents. Missing or incomplete amounts are not totals. Each task must depend on scout or an earlier job, cover required IDs and name its exact files or directories. A continuation adds continueFrom and depends on that job. Respect unanswered questions and paused work.',
+                'Use answer (answer text) or skip with id, attempt and question. Repair only a confirmed failure with id, attempt, reason and instruction. Pause, resume or stop (optional id). Join with omissions=[] or the reviewed gap IDs. Report optionalOmissions separately. Wait for completion and report actual outcomes, coverage, uncertainty, cost and gaps. Never rerun missing work silently.',
               ]),
         ].join(' '),
     llmVisibleParams: shape({

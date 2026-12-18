@@ -292,6 +292,7 @@ export class AdaptiveRun {
       this.#ops.size + this.#invalid >= cap.operations ||
       op.action === 'stop' ||
       op.action === 'observe' ||
+      op.action === 'lookup' ||
       op.action === 'skip' ||
       op.action === 'resume' ||
       op.action === 'pause'
@@ -349,6 +350,7 @@ export class AdaptiveRun {
   #apply(op: AdaptiveOperation, host: AdaptiveAdmission): Decision {
     if ('run' in op && (op.run !== this.#run || op.base !== this.#revision))
       return refuse('Refresh the run and revision.');
+    if (op.action === 'lookup') return this.#plan ? yes : refuse('Start discovery first.');
     if (op.action === 'observe')
       return op.after <= this.#sequence ? yes : refuse('Use the last observed sequence.');
     if (op.action === 'stop') {
@@ -643,7 +645,14 @@ export class AdaptiveRun {
 
   pause(paused: boolean) {
     if (this.#phase !== (paused ? 'active' : 'paused')) return false;
-    this.#phase = paused ? 'paused' : 'active';
+    const last = this.#jobs.get(this.#linked?.id ?? 'synthesis');
+    this.#phase = paused
+      ? 'paused'
+      : last?.state === 'usable'
+        ? this.#partial
+          ? 'partial'
+          : 'complete'
+        : 'active';
     this.#sequence++;
     return true;
   }
@@ -699,7 +708,7 @@ export class AdaptiveRun {
         } else {
           this.#bytes += bytes;
           job.state = 'usable';
-          if (this.#linked || job.assignment.role === 'synthesis')
+          if (this.#phase !== 'paused' && (this.#linked || job.assignment.role === 'synthesis'))
             this.#phase = this.#partial ? 'partial' : 'complete';
         }
       } else if (result.state === 'question') {
@@ -792,6 +801,10 @@ export class AdaptiveRun {
       status: this.#phase,
       jobs,
       gaps: this.#phase === 'complete' ? [] : this.#gaps(),
+      optionalOmissions: jobs
+        .filter((j) => j.optional && !['usable', 'queued', 'running', 'question'].includes(j.state))
+        .map((j) => 'job:' + j.id)
+        .sort(),
       requests: this.#total,
       remainingMs: Math.max(0, this.#deadline - this.#now),
     };
