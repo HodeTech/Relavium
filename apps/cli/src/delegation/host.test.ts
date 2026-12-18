@@ -4018,10 +4018,14 @@ it.each([true, false])(
 );
 
 it.each(
-  ['claude-test', 'other'].flatMap((modelId) => [true, false].map((renew) => ({ modelId, renew }))),
+  ['claude-test', 'other'].flatMap((modelId) =>
+    ['claude-test', 'other'].flatMap((pin) =>
+      [true, false].map((renew) => ({ modelId, renew, pin })),
+    ),
+  ),
 )(
-  'checks a new chat effort limit for a task-scoped lead on $modelId (renew $renew)',
-  async ({ modelId, renew }) => {
+  'checks a new chat effort limit on $pin for a task-scoped lead on $modelId (renew $renew)',
+  async ({ modelId, renew, pin }) => {
     const { WorkerChoices } = await import('./worker-choices.js');
     let narrow = false;
     const choices = new WorkerChoices({
@@ -4043,7 +4047,7 @@ it.each(
       },
       parent: { provider: 'anthropic', model: 'claude-test' },
       review: (review) => {
-        if (narrow) review.decision([0], 'chat', 'low');
+        if (narrow) review.decision([pin === 'other' ? 1 : 0], 'chat', 'low');
         else review.decision([modelId === 'other' ? 1 : 0], 'task', 'high');
         return Promise.resolve(true);
       },
@@ -4084,7 +4088,8 @@ it.each(
       }
       narrow = true;
       await choices.browse(inquiry, 1, turn);
-      expect(choices.inheritedRefusal('high')).toContain('limited to low');
+      if (pin === 'claude-test')
+        expect(choices.inheritedRefusal('high')).toContain('limited to low');
       if (renew) {
         const preview = host.operator.continuationRefusal?.(id);
         const approved = await host.control(
@@ -4102,7 +4107,7 @@ it.each(
             stage: () => {},
           },
         );
-        if (modelId === 'other') {
+        if (modelId !== pin) {
           expect(preview).toBeUndefined();
           expect(approved.status).toBe('ok');
           expect(children[0]?.sent).toHaveLength(2);
@@ -4114,7 +4119,7 @@ it.each(
         return;
       }
       const child = await nested.delegateTask({ name: 'Review', task: 'Check' });
-      if (modelId === 'other') {
+      if (modelId !== pin) {
         expect(child.status).toBe('accepted');
         expect(built[1]?.agent.reasoning_effort).toBe('high');
       } else {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { LiveEvidence } from '../chat/live-evidence.js';
 import { createInlineWorkflowActivity } from '../chat/inline-activity.js';
 import { activityWithHistory } from '../home/activity-history.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
@@ -75,6 +76,31 @@ function arrange() {
 }
 
 describe('Activity worker inspection', () => {
+  it.each([64, 65, 66])('discloses the physical request window at %i requests', async (total) => {
+    const { projection, owner, rig: r, open } = arrange();
+    const evidence = new LiveEvidence(
+      { provider: 'openai', model: 'example' },
+      () => true,
+      () => {},
+    );
+    for (let i = 0; i < total; i++) evidence.invoked('turn', 'low', 'example', 'openai');
+    projection.register(worker('root'), undefined, { ...owner, attempts: () => evidence.attempts });
+    open();
+    await painted(r);
+    r.press('', { return: true });
+    await painted(r);
+    for (let i = 0; i < 8 && select(r) !== 'read'; i++) r.press('', { downArrow: true });
+    expect(select(r)).toBe('read');
+    r.press('', { return: true });
+    await painted(r);
+    const text = r.words();
+    expect(text).toContain('Request ' + String(total) + ' · turn');
+    if (total === 64) expect(text).not.toContain('earlier request');
+    else
+      expect(text).toContain(
+        total === 65 ? '1 earlier request omitted' : '2 earlier requests omitted',
+      );
+  });
   it('reviews the affected context and defaults to cancel before local disposal', async () => {
     const { projection, owner, rig: r, open } = arrange();
     const forget = vi.fn();

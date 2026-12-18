@@ -3645,3 +3645,38 @@ CLI passed 36,989 cases with 84 skipped and core 6,795 with one
 skipped. All 177 bootstrap controls passed. Bundle closure passed at
 252 outputs, 1,181 inputs and 18 dependencies. All 571 pinned CLI
 cases and 23 usage and 141 secrets mutation sites matched.
+
+In an isolated copy of `1eb20afb2`, query eight engine sessions with
+15,931 retained bytes each after one synthetic answer. Five warmups
+and 36 paired reads gave the same window flags every time. Median
+and p95 per eight reads were 0.365 and 0.384 ms with byte measurement,
+both under 0.001 ms for visibility alone. This measures only the getters
+under concurrent coverage load, excluding rendering and catalog checks.
+
+### Step 7a · Seventh cumulative D64 review
+
+Both reviewers of `fc5718189..1eb20afb2` identified the same high
+finding on the effort limit for an alternate recipient. The general
+review also identified a low display issue. The security sitting
+reported no further findings.
+
+The prior control narrowed the root connection while using another
+model. Narrowing that alternate connection itself reproduced a mismatch
+in renewed and nested work. Both failures and the six companion cases
+now pass. Check the actual provider, model and deployment at every
+depth. Also exercised a pair of accounts with one model name. Only the
+selected account's restriction applied. The 13 affected suites passed
+all 353 tests.
+
+Activity previously omitted individual requests above 64 without
+disclosing the loss. The screen now counts omitted requests from the
+first retained ordinal. The inspector failed at 65 and 66 before the
+change. All 28 controls including 64, 65 and 66 passed afterward.
+
+Following the engine getter split, package coverage passed 13,949
+cases in 520 files with 13 skipped, 93.92% lines and 91.32% branches.
+All 28 tasks and seven builds passed with the CLI corrections.
+CLI passed 36,997 with 84 skipped. All 177 bootstrap controls passed.
+Bundle closure held at 252 outputs, 1,181 inputs and 18 dependencies.
+The pinned count stayed at 571. Usage and secrets mutation sites
+matched, 23 and 141 respectively.

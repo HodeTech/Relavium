@@ -431,8 +431,7 @@ export class WorkerChoices {
           (a.routeId ?? '').localeCompare(b.routeId ?? ''),
       );
   }
-  #parent(entry: ModelPickerEntry) {
-    const parent = this.#host.parent;
+  #parent(entry: ModelPickerEntry, parent = this.#host.parent) {
     return (
       entry.provider === parent.provider &&
       entry.modelId === parent.model &&
@@ -814,8 +813,12 @@ export class WorkerChoices {
       this.#watchers.delete(onChange);
     };
   }
-  inheritedRefusal(effort: ReasoningEffort | undefined, inspect = inspectRoutes()) {
-    const limit = this.inheritedLimit('worker');
+  inheritedRefusal(
+    effort: ReasoningEffort | undefined,
+    inspect = inspectRoutes(),
+    recipient = this.#host.parent,
+  ) {
+    const limit = this.inheritedLimit('worker', recipient);
     if (!limit) return;
     if (limit.expired) return 'Inherited effort limit expired. Review or withdraw it in Activity.';
     if (limit.effort !== effort)
@@ -828,13 +831,13 @@ export class WorkerChoices {
       return 'Cannot verify the effort limit. Review or withdraw it in Activity.';
     return;
   }
-  inheritedLimit(purpose: ModelPurpose) {
+  inheritedLimit(purpose: ModelPurpose, recipient = this.#host.parent) {
     return [...this.#grants.values()].find(
       (grant) =>
         grant.purpose === purpose &&
         grant.scope === 'chat' &&
         !!grant.effort &&
-        this.#parent(grant.entry),
+        this.#parent(grant.entry, recipient),
     );
   }
   #page(check: object) {

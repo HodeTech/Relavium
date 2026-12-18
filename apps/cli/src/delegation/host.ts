@@ -2019,12 +2019,8 @@ export class DelegationHost {
       // Give the descendant a check on its exact connection, without
       // giving it access to the root catalog or the choice review.
       inheritedLimit:
-        worker.agent.model === this.#options.parentAgent.model &&
-        worker.agent.provider === this.#options.parentAgent.provider &&
-        isDeepStrictEqual(built.context?.modelDeployment, this.#options.parentDeployment)
-          ? (this.#options.inheritedLimit ??
-            this.#options.choices?.inheritedRefusal.bind(this.#options.choices))
-          : undefined,
+        this.#options.inheritedLimit ??
+        this.#options.choices?.inheritedRefusal.bind(this.#options.choices),
       inheritedTask: worker.taskOnly,
       inheritedRoute: worker.selection,
       parentReasoningEffort: () => worker.agent.reasoning_effort,
@@ -2133,20 +2129,20 @@ export class DelegationHost {
     worker: Pick<Worker, 'source' | 'selection' | 'agent'>,
     inspect?: ReturnType<typeof inspectRoutes>,
   ) {
-    // A nested assignment inherits its lead's route even when the lead
-    // itself chose that route under a one-assignment permission.
-    if (this.#depth > 0)
-      return this.#options.inheritedLimit?.(worker.agent.reasoning_effort, inspect);
-    if (worker.source === 'catalog') return;
-    const route = worker.selection;
-    if (
-      route &&
-      (route.provider !== this.#options.parentAgent.provider ||
-        route.model !== this.#options.parentAgent.model ||
-        !isDeepStrictEqual(route.deployment, this.#options.parentDeployment))
-    )
-      return;
-    return this.#options.choices?.inheritedRefusal(worker.agent.reasoning_effort, inspect);
+    // Every descendant stays on its immediate parent's deployment. An
+    // expired assignment may have used an alternate route, and the
+    // operator can narrow that exact recipient before a later assignment.
+    if (!this.#depth && worker.source === 'catalog') return;
+    const recipient = worker.selection ?? {
+      model: worker.agent.model,
+      provider: worker.agent.provider,
+      ...(this.#options.parentDeployment ? { deployment: this.#options.parentDeployment } : {}),
+    };
+    const tier = worker.agent.reasoning_effort;
+    return (
+      this.#options.inheritedLimit?.(tier, inspect, recipient) ??
+      this.#options.choices?.inheritedRefusal(tier, inspect, recipient)
+    );
   }
 
   /** Check before and after waiting. Refusal must leave the last accepted answer intact. */

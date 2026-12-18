@@ -117,15 +117,18 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   marks them expired. If an inherited effort restriction expires,
   review it again or explicitly withdraw it before new assignments.
   Recheck a later restriction on queued and reviewed follow-ups.
-  This includes returning to an explicitly selected worker on the
-  same chat model and deployment.
+  Match the worker's exact provider, model and deployment. An effort
+  limit on an alternate connection applies when returning to its
+  worker, independently of any restriction on the root account.
 
   Nested workers see the contexts view. They cannot request a new
   model. A nested one-off assignment inherits the immediate parent's
   effort, including Off. An authored effort incompatible with an
   inherited pin prevents launch. The live inspector distinguishes the
   requested tier or its omission, the launch setting and its source,
-  and the observed tier for each physical attempt.
+  and the observed tier on the latest 64 physical requests. The
+  inspector shows the count of earlier requests omitted from this
+  view. All attempts still count toward the ledger.
 
   The model list reports distinct supported effort settings and known
   adapter aliases. These mappings describe the request. A provider's
@@ -334,9 +337,9 @@ For an explicit one-off selection, pass `choice: { key, effort? }` to
 `delegate_task` with `inherit` or the reviewed key. Recheck the live
 choice and its permission for each attempt. Refuse a stale choice,
 an unsupported effort or an expired permission without substituting
-another connection. A chat effort restriction on the
-current model also covers new inherited assignments and follow-ups
-to nested workers. A conflicting pin blocks dispatch even when the
+another connection. A chat effort restriction on a selected connection
+also covers new inherited assignments and follow-ups to nested workers
+on that connection. A conflicting pin blocks dispatch even when the
 child inherits a previously approved tier. A pinned effort
 applies to automatic conversation summaries. The client request alone
 cannot establish what a provider did. The operator can withdraw a

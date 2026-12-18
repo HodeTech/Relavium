@@ -164,6 +164,7 @@ export function inspectWorker(
     const history = op?.history?.(id) ?? [];
     const timing = op?.time?.(id);
     const attempts = op?.attempts?.(id) ?? [];
+    const omittedRequests = (attempts[0]?.ordinal ?? 1) - 1;
     const availability = op?.contextStatus?.(id);
     const context =
       availability &&
@@ -342,6 +343,12 @@ export function inspectWorker(
                 formatElapsed(timing.waitingMs) +
                 ' · Since launch ' +
                 formatElapsed(timing.elapsedMs),
+            ]
+          : []),
+        ...(omittedRequests > 0
+          ? [
+              String(omittedRequests) +
+                (omittedRequests === 1 ? ' earlier request omitted' : ' earlier requests omitted'),
             ]
           : []),
         ...attempts.flatMap(({ purpose, effort, ordinal, model, provider, revision }) => [

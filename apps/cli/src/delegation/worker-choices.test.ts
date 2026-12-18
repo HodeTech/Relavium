@@ -544,6 +544,42 @@ it('keeps a stale inherited cap visible and closed until review or explicit with
   });
 });
 
+it('applies a later effort restriction only on its reviewed account and model', async () => {
+  const { choices, entries } = inventory('chat', 'high');
+  const route = (which: string) => ({
+    provider: 'local-pair',
+    model: 'm-01',
+    route: which,
+    routeKey: (which === 'one' ? 'a' : 'b').repeat(64),
+  });
+  const first = route('one'),
+    second = route('two');
+  entries[1] = {
+    ...row(1),
+    provider: first.provider,
+    deployment: first,
+    routeId: first.route,
+    effortTiers: ['low', 'high'],
+  };
+  await keyOf(choices);
+  expect(
+    choices.inheritedRefusal('low', undefined, {
+      provider: first.provider,
+      model: first.model,
+      deployment: first,
+    }),
+  ).toContain('limited to high');
+  expect(
+    choices.inheritedRefusal('low', undefined, {
+      provider: second.provider,
+      model: second.model,
+      deployment: second,
+    }),
+  ).toBeUndefined();
+  expect(choices.inheritedRefusal('low')).toBeUndefined();
+  choices.close();
+});
+
 it('stops grouped account preparation when the operator skips a pending review', async () => {
   const entries: ModelPickerEntry[] = [];
   entries.length = 0;
