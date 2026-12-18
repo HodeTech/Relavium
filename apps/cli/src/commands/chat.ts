@@ -4576,7 +4576,7 @@ export function createChatLineHandler(
           }
           owner.bindRevision(
             () =>
-              (owner.work.submitted && reportTurn.target?.intent === 'continue'
+              (owner.work.accepted && reportTurn.target?.intent === 'continue'
                 ? reportTurn.destinationCurrent?.() === true
                 : reportTurn.current()) && built.session.canContinueRecipient(),
           );
@@ -4672,7 +4672,7 @@ export function createChatLineHandler(
           else if (perspectives === undefined) await built.session.sendMessage(line);
           else await built.session.sendMessage(line, perspectives);
         } finally {
-          if (reportTurn?.target && !owner?.work.submitted)
+          if (reportTurn?.target && !owner?.work.accepted)
             emitOutput(
               'Selected worker action was not started. Review Activity before trying again.',
             );

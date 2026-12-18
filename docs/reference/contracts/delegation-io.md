@@ -240,7 +240,10 @@ the selection field. Remove them from free text before dispatch.
 When the operator selects a particular assignment in Activity, offer
 only the corresponding tool for that request. After the assignment
 is taken, offer no further tools for that turn. Dispatch checks the
-exact action and destination independently.
+exact action and destination independently. A rejected assignment
+uses the one attempt and appears as a failed action. The host also
+tells the operator it did not start. A model acknowledgement cannot
+confirm that an agent accepted the work.
 
 A catalog specialist can use a separate connection. Recheck its
 original account before automatic return, model access or reuse in a

@@ -3879,3 +3879,36 @@ tasks and seven builds passed, including 3,104 LLM tests with 11 skips
 and 37,033 CLI tests with 84 skips. All 177 bootstrap checks passed.
 Bundle closure remained 252 outputs, 1,181 inputs and 18 dependencies.
 All 571 pinned CLI cases, 23 usage and 141 secrets mutation sites matched.
+
+### Step 7a · Thirteenth cumulative D64 review
+
+General review of `fc5718189..8a79ca7ed` found two medium issues.
+The separate security sitting passed with zero findings. Package
+coverage passed 13,951 tests in 520 files on that head, with 13
+skipped, 93.93% lines and 91.31% branches.
+
+- **History cost.** One chat-scoped worker result followed by twelve
+  ordinary messages reproduced 12 to 34 catalog loads per message on
+  both hosts with 800 entries. Share an inventory snapshot only for
+  one synchronous history read. Include the summary and check each
+  item's permissions separately. Both hosts now make seven loads per
+  message throughout. The core control checks distinct snapshots for
+  separate reads and a refusal when permission changes during
+  credential admission.
+- **Action receipt.** A claimed Continue could be refused while the
+  transcript showed a successful tool and an acknowledgement. All
+  six refusal controls reproduced the missing notice before the fix.
+  Cover Continue, Start independently and Handoff on both hosts.
+  Keep the claim single-use, record actual host acceptance separately
+  and surface a failed action and a host notice without copying the
+  private reason. Neither a new worker nor a new revision appears.
+  See the [delegation contract](../../../reference/contracts/delegation-io.md).
+
+The isolated controls passed 18 interactive scenarios and 13 core
+evidence tests.
+
+All 28 workspace tasks and seven builds passed. Core passed 6,797
+with one skip and CLI passed 37,039 with 84 skipped. All 177 bootstrap
+controls passed. Bundle closure was unchanged at 252 outputs, 1,181
+inputs and 18 dependencies. The 571 pinned CLI cases and all 23 usage
+and 141 secrets mutation sites matched.

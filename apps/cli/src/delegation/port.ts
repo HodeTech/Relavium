@@ -258,7 +258,7 @@ export function delegationDispatch(
           delegationControl: async () => {
             const target = mandate.take();
             if (!target || target.intent !== 'continue') return unavailable;
-            return delegates.delegationControl(
+            const result = await delegates.delegationControl(
               {
                 action: 'send',
                 id: target.id,
@@ -267,6 +267,8 @@ export function delegationDispatch(
               },
               { ...read, reviewed: target },
             );
+            if (result.status === 'ok') mandate.accept(target);
+            return result;
           },
         }
       : mandate?.targeted && launch
@@ -275,7 +277,9 @@ export function delegationDispatch(
               const target = mandate.take();
               if (!target || target.intent === 'continue' || !delegates.freshTask)
                 return unavailable;
-              return delegates.freshTask(target, ctx.effectAttempt?.toolCallId);
+              const result = await delegates.freshTask(target, ctx.effectAttempt?.toolCallId);
+              if (result.status === 'accepted') mandate.accept(target);
+              return result;
             },
           }
         : status

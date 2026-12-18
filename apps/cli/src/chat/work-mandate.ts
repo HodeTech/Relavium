@@ -12,7 +12,7 @@ type Origin = 'assignment' | 'user' | 'automatic' | 'attachment' | 'derived';
 export class WorkMandate {
   #origin: Origin | undefined;
   #target: WorkTarget | undefined;
-  #taken = false;
+  #claim: 'available' | 'taken' | 'accepted' = 'available';
   #turn: object = {};
   get turn() {
     return this.#turn;
@@ -23,20 +23,24 @@ export class WorkMandate {
   /** Capture once per request. Dispatch still owns the atomic claim. */
   targetOffer(): string | false | undefined {
     if (!this.#target) return;
-    if (this.#taken || !this.#target.current()) return false;
+    if (this.#claim !== 'available' || !this.#target.current()) return false;
     return this.#target.intent === 'continue' ? 'delegation_control' : 'delegate_task';
   }
-  get submitted() {
-    return this.#taken;
+  get accepted() {
+    return this.#claim === 'accepted';
+  }
+  /** Taking an action prevents replay even if the host refuses it. */
+  accept(target: WorkTarget) {
+    if (this.#claim === 'taken' && this.#target === target) this.#claim = 'accepted';
   }
   take() {
     if (
-      this.#taken ||
+      this.#claim !== 'available' ||
       !this.#target?.current() ||
       this.#observe?.(this.#target.id) !== this.#target.revision
     )
       return;
-    this.#taken = true;
+    this.#claim = 'taken';
     return this.#target;
   }
   #observe: ReturnType<NonNullable<DelegationDelegates['observe']>> | undefined;
@@ -52,13 +56,13 @@ export class WorkMandate {
   begin(origin: Origin, target?: WorkTarget) {
     this.#turn = {};
     this.#target = target;
-    this.#taken = false;
+    this.#claim = 'available';
     this.#origin = origin;
     this.#observe = undefined;
     return () => {
       this.#origin = undefined;
       this.#target = undefined;
-      this.#taken = false;
+      this.#claim = 'available';
       this.#observe = undefined;
     };
   }
@@ -74,7 +78,7 @@ export class WorkMandate {
       const blocked =
         'Use only the selected worker action in a single call. Review the selection in Activity if it changed.';
       if (
-        this.#taken ||
+        this.#claim !== 'available' ||
         !only ||
         calls.length !== 1 ||
         only.providerExecuted ||

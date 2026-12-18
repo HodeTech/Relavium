@@ -1542,11 +1542,27 @@ it.each([true, false])(
 );
 
 describe.each([true, false])('explicit Activity assignment on the inline host %s', (inline) => {
-  it.each(['continue', 'independent', 'handoff', 'mixed', 'wrong-agent'] as const)(
+  it.each([
+    'continue',
+    'independent',
+    'handoff',
+    'mixed',
+    'wrong-agent',
+    'refuse-continue',
+    'refuse-handoff',
+    'refuse-independent',
+  ] as const)(
     'binds %s to a clean instruction before any worker send',
     async (scenario) => {
+      const refused = scenario.startsWith('refuse-');
       const intent =
-        scenario === 'mixed' ? 'independent' : scenario === 'wrong-agent' ? 'continue' : scenario;
+        scenario === 'mixed' || scenario === 'refuse-independent'
+          ? 'independent'
+          : scenario === 'wrong-agent' || scenario === 'refuse-continue'
+            ? 'continue'
+            : scenario === 'refuse-handoff'
+              ? 'handoff'
+              : scenario;
       const children: LlmRequest[] = [];
       const requests: LlmRequest[] = [];
       const forged = {
@@ -1566,7 +1582,9 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
       const turns = [
         textTurn('Received'),
         workerToolRound(
-          ...(scenario === 'mixed' ? [launch, reuse] : [scenario === 'continue' ? reuse : launch]),
+          ...(scenario === 'mixed'
+            ? [launch, reuse]
+            : [intent === 'continue' && scenario !== 'wrong-agent' ? reuse : launch]),
         ),
         textTurn('Acknowledged'),
         textTurn('Finished'),
@@ -1610,7 +1628,9 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
         expect(JSON.stringify(chips)).not.toContain('PRIOR_FINDING');
         expect(children).toHaveLength(1);
         const sent = vi.fn();
-        const text = 'Inspect the queue on its current merits.';
+        const text = refused
+          ? 'Inspect the queue for choice-' + 'f'.repeat(32) + '.'
+          : 'Inspect the queue on its current merits.';
         await chips.submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
         expect(sent).toHaveBeenCalledOnce();
         expect(requests.length).toBeGreaterThanOrEqual(2);
@@ -1625,7 +1645,24 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
         expect(chat.getSnapshot().state.transcript).toContainEqual(
           expect.objectContaining({ role: 'user', text: text + ' · ' + label }),
         );
-        if (scenario === 'mixed' || scenario === 'wrong-agent') {
+        const notices = chat
+          .getSnapshot()
+          .state.transcript.filter(
+            (row) =>
+              row.role === 'notice' &&
+              row.text.startsWith('Selected worker action was not started.'),
+          );
+        expect(notices).toHaveLength(
+          refused || scenario === 'mixed' || scenario === 'wrong-agent' ? 1 : 0,
+        );
+        if (refused) {
+          expect(requests[2]?.tools ?? []).toEqual([]);
+          const receipt = requests[2]?.messages
+            .flatMap((message) => message.content)
+            .find((part) => part.type === 'tool_result');
+          expect(receipt).toMatchObject({ isError: true, result: { status: 'refused' } });
+        }
+        if (refused || scenario === 'mixed' || scenario === 'wrong-agent') {
           expect(children).toHaveLength(1);
           expect(handler.delegationHost?.list()).toHaveLength(1);
           expect(tree.worker(id)?.revision).toBe(1);
@@ -1877,6 +1914,33 @@ it.each(
       );
       expect(JSON.stringify(parents.at(-1)?.messages)).toContain('MODEL_REPORT');
       if (permission === 'chat') {
+        if (!omitted) {
+          const first = modelCatalog.load();
+          const example = first.entries[0];
+          if (!example) throw new Error('Missing sample');
+          const catalog = {
+            ...first,
+            entries: [
+              ...first.entries,
+              ...Array.from({ length: 798 }, (_, index) => ({
+                ...example,
+                modelId: 'other-' + String(index),
+              })),
+            ],
+          };
+          loads.mockReturnValue(catalog);
+          const reads: number[] = [];
+          for (let n = 0; n < 12; n++) {
+            loads.mockClear();
+            scripts.push(textTurn('Ordinary reply ' + String(n)));
+            await handler.processLine('Another subject ' + String(n));
+            expect(JSON.stringify(parents.at(-1)?.messages)).toContain('MODEL_REPORT');
+            reads.push(loads.mock.calls.length);
+          }
+          expect(reads[0]).toBeGreaterThan(0);
+          expect(Math.max(...reads)).toBeLessThanOrEqual(7);
+          expect(new Set(reads).size).toBe(1);
+        }
         const preview = tree.attachment?.preview(row.id, 1, 'continue');
         if (!preview || 'reason' in preview) throw new Error('Missing review');
         expect(preview.workerDestination).toContain(omitted ? model : 'PRIVATE_CONNECTION');
