@@ -273,15 +273,20 @@ With [automatic chat titles](settings.md#automatic-chat-titles) enabled
 when you start a new chat, the CLI can send up to 2 KiB of the first
 eligible saved task and a fixed naming instruction to the reviewed local
 model. It skips greetings, interruptions and attachment-only input. It
-tries once on an idle host. Typing, switching chats or opening the name
-editor cancels that opportunity. You keep the local name if it fails.
+tries once on an idle host. A draft, an attachment or a pending file
+read blocks the attempt even when a queued message just finished.
+Typing, switching chats or opening the name editor cancels that
+opportunity. You keep the local name if it fails.
 
 In live `/rename`, Ctrl+G opens **Suggest from recent messages** even
 with automatic naming off. Review the exact text and destination.
 A fresh Ctrl+Y authorizes one request using up to three eligible messages
 from the current live connection, 2 KiB in total. **Use suggestion** puts
 the result into the field. Save separately to make it yours. Esc keeps
-your draft. The saved-chat picker always edits locally.
+your draft. Resizing during the request review returns to editing.
+A request stopped at a limit has no title charge. A sent request can
+count even when the response was unusable. The saved-chat picker always
+edits locally.
 
 `/cost` includes both purposes in total usage and shows their shares.
 The title check adds settled title input and output to saved chat tokens,

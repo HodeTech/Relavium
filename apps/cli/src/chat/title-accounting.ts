@@ -6,6 +6,7 @@ import {
 } from '@relavium/core';
 import {
   checkTitleHandoff,
+  SessionUsageError,
   checkTitlePublication,
   openTitleDatabase,
   previewTitleSpend,
@@ -68,6 +69,7 @@ function createTitleAccount(
   let reserved: RouteSpendAttempt | undefined;
   let handoff = false;
   let skipped = false;
+  let limited = false;
   let broken = false;
   let charged = false;
   let settled: Promise<void> | undefined;
@@ -103,13 +105,10 @@ function createTitleAccount(
     if (reserved && !settled) {
       // Cancellation can retire the chain before the adapter acknowledges
       // non-delivery. Never guess the outcome or release a live reservation.
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 3000);
-        ready = () => {
-          clearTimeout(timer);
-          resolve();
-        };
+      const finished = new Promise<void>((resolve) => {
+        ready = resolve;
       });
+      await Promise.race([finished, channel.untilExit()]);
       ready = undefined;
       if (!settled) return fail();
     }
@@ -133,6 +132,7 @@ function createTitleAccount(
       prepared = true;
       const reply = await channel.send({ kind: 'prepare', challenge }).catch(fail);
       if (reply.kind === 'skip') {
+        limited = reply.limit === true;
         skipped = true;
         return refuse();
       }
@@ -205,7 +205,12 @@ function createTitleAccount(
       if (!reserved || handoff || closed) return refuse();
       const checked = check(db);
       const { tokens, usd } = checked.limits;
-      checkTitleHandoff(tx, identity(), checked);
+      try {
+        checkTitleHandoff(tx, identity(), checked);
+      } catch (error) {
+        limited = error instanceof SessionUsageError && error.code === 'title_limit';
+        throw error;
+      }
       const final = input.current();
       if (!final || final.tokens !== tokens || final.usd !== usd) return refuse();
       handoff = true;
@@ -239,6 +244,10 @@ function createTitleAccount(
       } finally {
         client.sqlite.close();
       }
+    },
+    get status() {
+      if (handoff) return 'handed-off';
+      return limited ? 'limit' : 'not-sent';
     },
     get skipped() {
       return skipped && !broken;

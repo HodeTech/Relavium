@@ -116,6 +116,12 @@ export class TitleChannel {
     });
   }
 
+  /** The child bounds its own lifetime. Only its exit proves that an
+   * outstanding writer cannot acknowledge any further receipts. */
+  async untilExit(): Promise<void> {
+    await this.#closed;
+  }
+
   async join() {
     this.#done = true;
     await this.#last;

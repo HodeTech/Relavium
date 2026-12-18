@@ -2423,3 +2423,64 @@ After corrections the combined gate passed 28 of 28 tasks and all seven
 builds. The CLI ran 36,817 passing tests with 84 skipped. The permanent
 CLI usage controls still account for 571 tests. The secret mutation
 inventory matches the run.
+
+### Step 6b · Second independent review
+
+Three fresh reviewers covered the cumulative change through `14fe20efa`.
+They returned one high, seven medium and three low findings. Confirmed
+the high finding with a migrated database and the medium findings with
+the recorded host, wire and projection checks. The controls below also
+cover the three low findings.
+
+1. Retiring an incomplete suggestion left the cumulative unknown count
+   at one. A later suggestion could spend and settle successfully but
+   its publication check still failed. Now check the exact linked receipt,
+   zero-rate route and current, verified settlement. The new test refuses
+   before acknowledgement, allows the verified suggestion, rejects the
+   stale invocation and retains one unknown. A binding token cap still
+   prevents a new attempt while the unknown remains.
+2. An admitted deployment with a 64-token maximum previously refused the
+   128-token request before transport. The qualified adapter now supplies
+   its ceiling for the quote. The installed loopback fixture received 64.
+   The higher-cap control still received 128.
+3. Cancelling after 10 ms with a 3.3 s response exposed a premature end
+   to the receipt owner. The three-second wait from the first correction
+   covered neither the full request lifetime nor a delayed unsent receipt.
+   Join the retained producer while alive. Observe the existing accounting
+   child's exit as the writer boundary. Both with and without the production
+   timer, cancellation before handoff released the reservation with zero
+   calls. After handoff the charge settled once at 24 input and four output
+   tokens. No publication or durability failure in either case.
+4. In a real terminal, hold the greeting, queue `Fix CI` and type a third
+   draft. Both hosts dispatched an unwanted title after the queued turn.
+   Read the live editor, attachments, pending file reads and keyboard owner
+   on automatic admission. The corrected traces kept the third draft and
+   sent exactly two chat requests. Both empty-editor controls also sent
+   one title. A deliberate suggestion over a draft still works.
+5. Recheck the complete review label after host filtering. The old
+   projections could collapse `ctrl-y.toml` and `ctrl-n.toml`, hide spaces
+   at a model wrap or leave a bare answer chord. Encode significant spaces
+   and refuse ambiguous identities. Keep Stop available. Resizing a
+   suggestion review now returns to the editor. Keep worker deliveries
+   queued while editing, recheck the inbox on exit and give an intervening
+   foreground decision the keyboard immediately.
+6. Prevent a clipped `issue 441` from becoming `issue 44` and check bare
+   numeric runs against the normalized excerpt. Reject a Markdown link
+   definition. Require title purposes to identify root session invocations.
+   Reject attribution to workflows, delegated costs or a media submission.
+7. At a 28-token session limit a controlled terminal received one
+   foreground reply at exactly 24 plus four. Confirming the suggestion
+   reported the limit locally and kept the editor. No title request or
+   pending title receipt appeared. With no cap the one approved suggestion
+   reached the editor. Use followed by Save made the name user-owned
+   through the next message. A response discarded after dispatch now has
+   a separate usage warning.
+
+At 80 by 24 on Home I reduced the terminal to 48 by 9 during the
+suggestion chord, restored it and waited past the lockout. The editor
+kept the exact draft. Ctrl+Y did not send. An initial full run found
+an unbound end callback in the surface matrix. Restored the standalone
+callback signature and reran. All 28 checks and seven builds passed,
+including 36,823 passing CLI tests and 84 skipped. The built CLI has
+251 outputs, 1,174 source inputs and 18 external dependencies. Both
+mutation inventories still resolve at their intended source sites.

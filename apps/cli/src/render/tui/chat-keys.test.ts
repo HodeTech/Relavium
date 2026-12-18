@@ -782,6 +782,24 @@ describe.each(['standalone-chat', 'chat'] as const)('%s waiting messages', (host
     },
   );
 
+  it('withholds automatic naming while a draft remains across a queued turn', async () => {
+    const { m } = await mount(host, ALT);
+    try {
+      await vi.waitFor(() => expect(m.store.titleInputIdle?.()).toBe(true));
+      startTurn(m, 10);
+      await m.typeLine('Fix CI');
+      m.key('third unsent draft');
+      await vi.waitFor(() => expect(m.text()).toContain('third unsent draft'));
+      finishTurn(m, 11, 'stop');
+      await vi.waitFor(() => expect(m.submitted).toEqual(['Fix CI']));
+      expect(m.store.getSnapshot().queue.items).toHaveLength(0);
+      expect(m.store.titleInputIdle?.()).toBe(false);
+      expect(m.text()).toContain('third unsent draft');
+    } finally {
+      m.unmount();
+    }
+  });
+
   it.each(['normal completion', 'manual resume'] as const)(
     'sends one waiting turn on %s',
     async (trigger) => {

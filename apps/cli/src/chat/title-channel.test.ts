@@ -427,8 +427,14 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
             disposition: { kind: 'not_invoked', reason: 'cancelled' },
           });
           const joined = owner.money.join();
-          await new Promise<void>((resolve) => setTimeout(resolve, 35));
-          expect(owner.finish({ kind: 'unsent' }, now + 35).status).toBe('released');
+          vi.useFakeTimers();
+          try {
+            await vi.advanceTimersByTimeAsync(3300);
+          } finally {
+            vi.useRealTimers();
+          }
+          expect(failures).toBe(0);
+          expect(owner.finish({ kind: 'unsent' }, now + 3300).status).toBe('released');
           await joined;
           await owner.close();
           expect(h.totals().coverage.pendingInvocations).toBe(0);
@@ -520,7 +526,16 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     17000,
   );
 
-  it.each(['approved', 'stopped', 'unavailable', 'broken', 'native debug', 'late debug'] as const)(
+  it.each([
+    'approved',
+    'lower output',
+    'capped',
+    'stopped',
+    'unavailable',
+    'broken',
+    'native debug',
+    'late debug',
+  ] as const)(
     'uses the reviewed loopback recipient only with current permission (%s)',
     async (mode) => {
       const requests: string[] = [];
@@ -578,7 +593,10 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
               kind: 'chat',
               local_execution: true,
               capabilities: { streaming: true },
-              limits: { context_tokens: 4096, max_output_tokens: 256 },
+              limits: {
+                context_tokens: 4096,
+                max_output_tokens: mode === 'lower output' ? 64 : 256,
+              },
             },
           ],
         });
@@ -642,7 +660,17 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
         ).toBe(true);
         const events: TitleAccountingEvent[] = [];
         let failed = false;
-        const claim = { ...h.open.claim, connection: recipient.connection };
+        if (mode === 'capped') {
+          const store = createSessionStore(h.client.db);
+          const saved = store.loadSession(sessionId);
+          if (!saved) throw new Error('Missing chat');
+          store.updateSession({ ...saved, totalInputTokens: 12, totalOutputTokens: 3 });
+        }
+        const claim = {
+          ...h.open.claim,
+          connection: recipient.connection,
+          limits: { tokens: mode === 'capped' ? 15 : 0, usd: 0 },
+        };
         const owner = await openTitleAccount({
           sessionId,
           model,
@@ -704,7 +732,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
             },
           });
           session.start();
-          const result = await session.runAuxiliaryRequest({
+          const request = session.runAuxiliaryRequest({
             prompt: 'chat-title',
             user: task,
             model,
@@ -719,6 +747,17 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
               money: owner.money,
             },
           });
+          if (mode === 'capped') {
+            await request.catch(() => undefined);
+            await owner.close();
+            expect(owner.status).toBe('limit');
+            expect(owner.skipped).toBe(true);
+            expect(failed).toBe(false);
+            expect(requests).toHaveLength(0);
+            expect(events).toHaveLength(0);
+            return;
+          }
+          const result = await request;
           await owner.close();
           expect(failed).toBe(false);
           expect(events[0]).toMatchObject({
@@ -736,6 +775,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
             return;
           }
           if (mode === 'broken') {
+            expect(owner.status).toBe('handed-off');
             expect(requests).toHaveLength(1);
             expect(events.map((e) => e.type)).toEqual([
               'cost:usage_pending',
@@ -751,6 +791,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
             model,
             temperature: 0,
             stream: false,
+            max_tokens: mode === 'lower output' ? 64 : 128,
             messages: [{ role: 'system' }, { role: 'user', content: task }],
           });
           expect(result).toMatchObject({ kind: 'completed', text: task });

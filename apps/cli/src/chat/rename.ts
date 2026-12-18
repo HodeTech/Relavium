@@ -19,9 +19,24 @@ export function liveRenamePopup(flow: NativePromptFlow & NativeChordPort) {
     stepNames: ['Name', 'Review'],
     progress: 'manual',
   });
+  let unsubscribe: (() => void) | undefined;
   return {
-    begin: frame.begin,
-    end: frame.end,
+    begin(guard?: { subscribe: (notify: () => void) => () => void; current: () => boolean }) {
+      const signal = frame.begin();
+      if (guard) {
+        const check = () => {
+          if (!signal.aborted && !guard.current()) frame.cancel();
+        };
+        unsubscribe = guard.subscribe(check);
+        check();
+      }
+      return signal;
+    },
+    end: () => {
+      unsubscribe?.();
+      unsubscribe = undefined;
+      return frame.end();
+    },
     chord: frame.at(1).chord,
     busy: frame.at(1).busy,
     note: flow.note,
@@ -106,9 +121,7 @@ async function suggestName(opts: EditName, revision: number) {
   const result = await plan.run(AbortSignal.any([signal, request.signal]));
   if (!active() || request.signal.aborted) return;
   if (!result || !plan.current()) {
-    flow.note?.(
-      'No suggestion available. Check the connection and /cost. Your draft is unchanged.',
-    );
+    flow.note?.(plan.notice());
     return;
   }
   const choice = await flow.select({

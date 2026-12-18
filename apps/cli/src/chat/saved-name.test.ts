@@ -1,4 +1,9 @@
-import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
+import { titleDestination, reviewableTitleLine } from './title-review.js';
+import { exactReviewPath } from '../popups/settings-path.js';
+import {
+  NATIVE_PROMPT_BACK,
+  createNativePromptChannel,
+} from '../render/tui/native-prompt-channel.js';
 import { liveRenamePopup, requestChatName } from './rename.js';
 import { headerRow } from '../render/tui/chat-layout.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
@@ -11,6 +16,67 @@ import {
 } from './session-title.js';
 
 describe('ADR-0243 · local names from editor evidence', () => {
+  it('withdraws a suggestion review on resize or when another decision needs the keyboard', async () => {
+    for (const reason of ['resize', 'decision']) {
+      const channel = createNativePromptChannel();
+      const flow = liveRenamePopup(channel.flow);
+      let idle = true;
+      let notify = () => {};
+      let bound = true;
+      const signal = flow.begin({
+        subscribe: (callback) => {
+          notify = callback;
+          return () => {
+            bound = false;
+          };
+        },
+        current: () => idle,
+      });
+      const pending = flow.chord({
+        message: 'Suggest a name',
+        chatNameReview: true,
+        allow: 'send once',
+        deny: 'keep editing',
+        signal,
+      });
+      try {
+        expect(channel.ui.getSnapshot().kind).toBe('chord');
+        if (reason === 'resize') channel.ui.resized();
+        else {
+          idle = false;
+          notify();
+        }
+        expect(channel.ui.getSnapshot().kind).not.toBe('chord');
+        expect(signal.aborted).toBe(reason === 'decision');
+        if (reason === 'resize') expect(await pending).toBe(NATIVE_PROMPT_BACK);
+      } finally {
+        channel.flow.cancel();
+        await pending;
+        await flow.end();
+        channel.ui.dispose();
+      }
+      expect(bound).toBe(false);
+    }
+  });
+
+  it('keeps operator and recipient identities distinct through review', () => {
+    for (const key of ['ctrl-y', 'ctrl-n']) {
+      expect(exactReviewPath('/tmp/foo/' + key + '.toml')).toBeUndefined();
+    }
+    expect(reviewableTitleLine('Foo Ctrl+Y now')).toBe(false);
+    const display = (model: string) =>
+      titleDestination({
+        connection: 'connection',
+        connectionId: 'current',
+        address: 'http://127.0.0.1:1234',
+        deployment: { provider: 'local', route: 'default', routeKey: 'first', model },
+      });
+    const label = 'a'.repeat(50);
+    expect(display(label + ' right')).toBeDefined();
+    expect(display(label + ' right')).not.toEqual(display(label + '   right'));
+    expect(display('Foo Ctrl+Y now')).toBeUndefined();
+  });
+
   it('keeps a credential-shaped initial value out of the framed editor', async () => {
     const channel = createNativePromptChannel();
     const flow = liveRenamePopup(channel.flow);

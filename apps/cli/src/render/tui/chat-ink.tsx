@@ -3253,6 +3253,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     props.store.getSnapshot().state.status === 'idle' &&
     props.store.getSnapshot().queueControls?.kind !== 'remove' &&
     !shellBusyRef.current;
+  useEffect(() =>
+    props.store.bindTitleIdle?.(
+      () =>
+        !fileReads.current &&
+        !editorRef.current.text &&
+        !attachmentsRef.current.length &&
+        !submitBusyRef.current &&
+        queueCanCommit(),
+    ),
+  );
   const pumpQueue = (manual: boolean): boolean =>
     releaseQueuedDrafts({
       store: props.store,

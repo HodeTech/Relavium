@@ -3238,6 +3238,7 @@ export function createChatLineHandler(
   // be waiting for the turn slot, instructions, the journal or a file.
   let userStop = new AbortController();
   let delegatedDeliveryRunning = false;
+  let renameOpen = false;
   let workflowLaunchRunning = false;
   const workflowOwner = interactive || deps.surface === 'home-chat' ? built.workflows : undefined;
   const workflowSharing = workflowOwner?.sharing;
@@ -3284,7 +3285,8 @@ export function createChatLineHandler(
             if (deps.inlineTitleNotices && current?.source === 'model')
               announce('Chat name updated. Use /rename to review.');
           },
-          idle: () => {
+          idle: (purpose) => {
+            if (purpose === 'automatic' && store.titleInputIdle?.() !== true) return false;
             const view = store.getSnapshot();
             return (
               !turnInFlight &&
@@ -3340,6 +3342,7 @@ export function createChatLineHandler(
       stop ||
       cancelled ||
       delegationHost === undefined ||
+      renameOpen ||
       delegatedDeliveryRunning ||
       deliveryPaused ||
       delegatedDeliveryFailures >= 3 ||
@@ -3349,6 +3352,7 @@ export function createChatLineHandler(
       return;
     delegatedDeliveryTimer = setTimeout(() => {
       delegatedDeliveryTimer = undefined;
+      if (renameOpen) return;
       // Choose the batch only after earlier turns have settled. A waiting turn
       // may have read a worker result, answered its question or paused delivery.
       void withTurnSlot(flushDelegatedResults);
@@ -3416,6 +3420,9 @@ export function createChatLineHandler(
   }
 
   async function flushDelegatedResults(): Promise<void> {
+    // Results and questions stay in the inbox until the editor hands
+    // the keyboard back. Closing the editor schedules a fresh check.
+    if (renameOpen) return;
     // A launch view owns the keyboard; a delivery turn behind it would publish cards nothing can answer yet.
     if (workflowLaunchRunning) {
       scheduleDelegatedDelivery(500);
@@ -4825,19 +4832,23 @@ export function createChatLineHandler(
           !store.isSealed() &&
           !snap.approval &&
           !snap.question &&
+          !snap.checkpoint &&
+          !snap.instructionConsent &&
+          !snap.review &&
           !snap.state.compacting &&
           snap.state.status !== 'running' &&
           persister.ownsWriter?.() === true &&
           (opened.claimSessionWriter !== undefined || opened.db.$client.memory)
         );
       };
-      if (!current()) {
+      if (renameOpen || !current()) {
         store.note('Rename is available in an idle saved chat.', 'session');
         return;
       }
       titles?.interrupt();
       const flow = liveRenamePopup(deps.notesFlow);
-      const active = flow.begin();
+      const active = flow.begin({ subscribe: store.subscribe, current });
+      renameOpen = true;
       try {
         const result = await editChatName({
           flow,
@@ -4853,7 +4864,12 @@ export function createChatLineHandler(
         refreshName();
         if (result.notice) store.note(result.notice, 'session');
       } finally {
-        await flow.end();
+        try {
+          await flow.end();
+        } finally {
+          renameOpen = false;
+          scheduleDelegatedDelivery();
+        }
       }
       return;
     }

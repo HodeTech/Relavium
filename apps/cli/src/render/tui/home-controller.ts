@@ -1565,6 +1565,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   let cancelFired = false;
   let exiting = false; // permanent stop seals deferred business results as well as database reads
   let scheduleQueue = (): void => undefined;
+  let unbindTitleIdle: (() => void) | undefined;
   let stopQueueObservation: (() => void) | undefined;
   const isCurrentChat = (active: HomeChatSession): boolean =>
     !exiting && state.session === active && state.mode === 'chat';
@@ -1831,7 +1832,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     notify();
     if (before.session !== state.session) {
       stopQueueObservation?.();
-      stopQueueObservation = state.session?.store.subscribe(() => scheduleQueue());
+      unbindTitleIdle?.();
+      const active = state.session;
+      unbindTitleIdle = active?.store.bindTitleIdle?.(
+        () => !exiting && !state.submitBusy && !hasPendingInput() && queueCanCommit(active),
+      );
+      stopQueueObservation = active?.store.subscribe(() => scheduleQueue());
     }
     scheduleQueue();
     // The landing is back from a screen: the strip is read again now rather than at the next tick (ADR-0140 §6).
@@ -6889,6 +6895,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       exiting = true; // terminating: a deferred endChat/clearChat skips the (about-to-close) db; an in-flight build reclaims itself
       pendingSwap?.abort();
       stopQueueObservation?.();
+      unbindTitleIdle?.();
       stopHostedTimers(); // a signal ends the Home on its own bound: the exit guard's wait must not fire after it
       // During a `/clear` swap (ADR-0062 §7) BOTH are live at once — the OLD session (`state.session`, still
       // rendered) AND the fresh build (`buildInFlight`) — so reap BOTH; a signal mid-swap must orphan neither MCP

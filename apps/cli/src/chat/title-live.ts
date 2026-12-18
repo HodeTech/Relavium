@@ -28,7 +28,7 @@ interface Options {
     session: Pick<BuiltChatSession['session'], 'runAuxiliaryRequest'>;
   };
   generation: string | undefined;
-  idle: () => boolean;
+  idle: (purpose: ChatTitlePurpose) => boolean;
   limits: () => TitleClaim['limits'];
   refresh: () => void;
 }
@@ -74,7 +74,7 @@ export function liveTitles(options: Options) {
       active ||
       !initial.target ||
       !live() ||
-      !options.idle() ||
+      !options.idle(purpose) ||
       revision() !== expectedRevision ||
       (purpose === 'automatic' && (!initial.enabled || initial.generation !== options.generation))
     )
@@ -91,8 +91,9 @@ export function liveTitles(options: Options) {
       workingDir,
     };
     let spent = false;
+    let notice = 'Not sent. Check the connection and /cost. Draft kept.';
     const current = () => {
-      if (!available() || !live() || !options.idle() || revision() !== expectedRevision)
+      if (!available() || !live() || !options.idle(purpose) || revision() !== expectedRevision)
         return false;
       const status = operator.read();
       return (
@@ -117,7 +118,7 @@ export function liveTitles(options: Options) {
         performance.now() < until &&
         active === controller &&
         live() &&
-        options.idle();
+        options.idle(purpose);
       const stillCurrent = () => {
         try {
           return eligible() && current() && eligible();
@@ -159,6 +160,8 @@ export function liveTitles(options: Options) {
             failure: () => titleBilling.failure(),
           });
           if (!owner) return;
+          // An aborted preview can return to the user before closure.
+          notice = 'No usable name. Request may count. See /cost. Draft kept.';
           try {
             if (!stillCurrent()) return;
             const result = await built.session.runAuxiliaryRequest({
@@ -199,6 +202,12 @@ export function liveTitles(options: Options) {
             options.refresh();
             return name.value;
           } finally {
+            notice =
+              owner.status === 'limit'
+                ? 'Not sent. Chat limit reached or unverified. See /cost.'
+                : owner.status === 'not-sent'
+                  ? 'Not sent. Check the connection and /cost. Draft kept.'
+                  : notice;
             await owner.close();
           }
         } catch {
@@ -230,7 +239,7 @@ export function liveTitles(options: Options) {
         detach();
       }
     };
-    return { kind: 'ready' as const, target, excerpt, current, run };
+    return { kind: 'ready' as const, target, excerpt, current, run, notice: () => notice };
   }
   function review(expectedRevision: number, editor: () => boolean) {
     try {
@@ -268,7 +277,7 @@ export function liveTitles(options: Options) {
           .enter(async () => {
             try {
               await yieldToInput();
-              if (at !== epoch || !options.idle()) return;
+              if (at !== epoch || !options.idle('automatic')) return;
               const plan = offer('automatic', excerpt, expected, () => at === epoch);
               await plan?.run(workOwner.signal);
             } catch {

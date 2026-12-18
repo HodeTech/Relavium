@@ -67,7 +67,7 @@ export const titleResponse = z.discriminatedUnion('kind', [
     status: z.enum(['released', 'uncertain', 'settled']),
   }),
   z.strictObject({ ...header, kind: z.literal('ack') }),
-  z.strictObject({ ...header, kind: z.literal('skip') }),
+  z.strictObject({ ...header, kind: z.literal('skip'), limit: z.literal(true).optional() }),
   z.strictObject({ ...header, kind: z.literal('failure') }),
 ]);
 export type TitleResponse = z.infer<typeof titleResponse>;

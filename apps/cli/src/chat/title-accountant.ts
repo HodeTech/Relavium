@@ -108,6 +108,14 @@ class TitleAccountant {
       } catch (error) {
         if (
           !db.$client.inTransaction &&
+          error instanceof SessionUsageError &&
+          error.code === 'title_limit'
+        ) {
+          this.done = true;
+          return { ...header, kind: 'skip', limit: true };
+        }
+        if (
+          !db.$client.inTransaction &&
           ((error instanceof SessionUsageError && error.code === 'receipt_invalid') ||
             (error instanceof Error && 'code' in error && error.code === 'SQLITE_BUSY'))
         ) {

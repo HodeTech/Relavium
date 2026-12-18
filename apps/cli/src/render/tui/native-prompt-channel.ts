@@ -1225,6 +1225,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     },
     resized: () => {
       skipShownAt = Number.POSITIVE_INFINITY;
+      if (snapshot.chatNameField && snapshot.kind === 'chord' && settle) {
+        finish(NATIVE_PROMPT_BACK);
+        return;
+      }
       if (snapshot.chatNameField && snapshot.kind === 'select' && settle) {
         finish('edit');
         return;

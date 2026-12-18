@@ -72,7 +72,12 @@ import type { OperatorSettingsPort, SettingsSection } from './operator-settings-
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import type { PopupStep } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
-import { pathLines, reviewedPath, SETTINGS_REPORT_WIDTH } from './settings-path.js';
+import {
+  exactReviewPath,
+  pathLines,
+  reviewedPath,
+  SETTINGS_REPORT_WIDTH,
+} from './settings-path.js';
 import {
   openSettings,
   settingsAvailable,
@@ -413,7 +418,8 @@ export function openOperatorSettings(
       titleSeen = undefined;
     }
     const seen = titleSeen;
-    const canReview = seen?.target && titleDestination(seen.target);
+    const exactTarget = exactReviewPath(port.target);
+    const canReview = exactTarget && seen?.target && titleDestination(seen.target);
     const effect =
       'New chats on this connection across projects. One extra request uses part of your first task. Edit locally with /rename.';
     const reset: PopupListRow = {
@@ -437,9 +443,11 @@ export function openOperatorSettings(
         ...(canReview
           ? { effect }
           : {
-              reason: seen
-                ? 'Requires a reviewed keyless local chat model with a verified zero price and spare request capacity.'
-                : 'Private title settings unavailable.',
+              reason: !exactTarget
+                ? 'Cannot display the complete operator file. Choose another target.'
+                : seen
+                  ? 'Requires a reviewed keyless local chat model with a verified zero price and spare request capacity.'
+                  : 'Private title settings unavailable.',
             }),
       },
       ...(seen ? [reset] : []),
@@ -473,8 +481,8 @@ export function openOperatorSettings(
   function openTitleReview(context: PopupContext) {
     if (!titles || !titleSeen || !titleSeen.target) return;
     const recipient = titleDestination(titleSeen.target);
-    const file = port.target;
-    if (!recipient) {
+    const file = exactReviewPath(port.target);
+    if (!file || !recipient) {
       context.notify('Cannot display the complete destination. Titles stay off.');
       return;
     }
@@ -486,7 +494,7 @@ export function openOperatorSettings(
         ...report([
           'Enable automatic chat titles?',
           'For this operator file across all projects',
-          ...pathLines(file),
+          file,
           'Only new chats in this CLI on this connection.',
           ...recipient,
           'Send up to 2 KiB of your first saved task with the title instruction. No attachments or replies.',

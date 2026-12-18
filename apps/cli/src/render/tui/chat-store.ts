@@ -364,6 +364,10 @@ export interface ChatStoreController extends ChatStore {
   renameChat: (raw: string) => boolean;
   bindTitleInput?: (interrupt: () => void) => void;
   noteTitleInput?: () => void;
+  /** Consult the live editor at every automatic title admission, including a
+   * queued turn that started after the last drafting key. Never retain its text. */
+  bindTitleIdle?: (read: () => boolean) => () => void;
+  titleInputIdle?: () => boolean;
   setChatTitle: (value: string, clipped?: boolean) => void;
   setMode: (mode: ChatMode) => void;
   /** Set the active reasoning-effort tier for the footer + the `/models`/`/effort` reads (ADR-0066) — `undefined`
@@ -727,6 +731,7 @@ export function createChatStore(
   let sources: import('../../web/live-sources.js').LiveSources | undefined;
   let unbindSources: (() => void) | undefined;
   let sealed = false;
+  let titleIdle: (() => boolean) | undefined;
   let titleInput: (() => void) | undefined;
   let reviewVisible: (() => boolean) | undefined;
   let reviewClipboard: ClipboardWriter | undefined;
@@ -2183,6 +2188,13 @@ export function createChatStore(
       titleInput = interrupt;
     },
     noteTitleInput: () => titleInput?.(),
+    bindTitleIdle: (read) => {
+      titleIdle = read;
+      return () => {
+        if (titleIdle === read) titleIdle = undefined;
+      };
+    },
+    titleInputIdle: () => titleIdle?.() === true,
     setChatTitle: (value, clipped = false) => {
       if (chatTitle?.value === value && chatTitle.clipped === clipped) return;
       chatTitle = { value, clipped };
