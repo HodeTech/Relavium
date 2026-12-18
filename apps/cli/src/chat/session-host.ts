@@ -3670,9 +3670,14 @@ export async function buildResumedChatSession(
         );
       },
       context,
-      ...(opts.retainedPreferenceDirectory === undefined
-        ? {}
-        : { preferenceDirectory: opts.retainedPreferenceDirectory }),
+      // A live replacement keeps its original lexical parents. An independent
+      // resume starts at the saved workspace and owns the pin admitted for it.
+      preferenceDirectory:
+        opts.retainedPreferenceDirectory ??
+        preferenceReader({
+          cwd: context.workingDir,
+          ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
+        }),
       ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
       hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),

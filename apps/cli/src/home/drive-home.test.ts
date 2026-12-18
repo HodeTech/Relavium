@@ -13,6 +13,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -640,6 +641,26 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
             JSON.stringify(message.content).includes('PRIVATE_CANONICAL'),
           ),
       ).toBe(true);
+      // Independent Continue owns a fresh pin for the saved workspace.
+      // An empty directory at the same path must not be read as no cap.
+      const moved = join(testHomeDir, 'original-workspace');
+      renameSync(cwd, moved);
+      try {
+        mkdirSync(cwd);
+        await resumed?.processLine('do not deliver after replacing the workspace');
+        expect(requests).toHaveLength(3);
+        expect(
+          resumed?.store
+            .getSnapshot()
+            .state.transcript.some(
+              (entry) =>
+                entry.role === 'notice' && entry.text.includes('Cannot verify the token budget'),
+            ),
+        ).toBe(true);
+      } finally {
+        rmdirSync(cwd);
+        renameSync(moved, cwd);
+      }
       // Return to Home and select a foreign context whose discovery column falsely claims the current cwd.
       type(home, '/cancel');
       home.controller.handleKey('', { return: true });

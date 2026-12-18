@@ -3610,8 +3610,10 @@ describe.each(['chat', 'home'] as const)(
         await vi.waitFor(() => expect(listRows(f)?.[1]).toContain('2 tool calls'));
         await pause(80);
         expect(listRows(f)?.[2]).toMatch(/^> x {2}run_command +failed$/u);
+        expect(listRows(f)?.[3]).toBe('row 2 of 2');
         f.input.push(KEY.up);
         await vi.waitFor(() => expect(listRows(f)?.[4]).toContain('[t] Expand'));
+        expect(listRows(f)?.[3]).toBe('row 1 of 2');
         await pause(50);
         await select(f, 't', 'call 1 of 3');
         expect(listRows(f)?.[5]).toContain('[t] Collapse');

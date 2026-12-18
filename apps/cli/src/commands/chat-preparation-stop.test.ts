@@ -34,7 +34,7 @@ import { resolveConfig } from '../config/resolve.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { captureIo } from '../test-support.js';
-import { createChatLineHandler, chatCommand, type ChatDriver } from './chat.js';
+import { createChatLineHandler, chatCommand, chatResumeCommand, type ChatDriver } from './chat.js';
 
 let cwd: string;
 let home: string;
@@ -460,3 +460,90 @@ it('refuses to build a driver with a missing link target instead of dropping the
   renameSync(hidden, target);
   expect(runtime.forBuild(cwd).loaded.config.chat.delegationChildMaxTotalTokens).toBe(7);
 });
+
+it.each(['send', 'edit', 'restore'] as const)(
+  'pins the saved directory at independent resume before %s',
+  async (action) => {
+    const workspace = join(cwd, 'saved');
+    const project = action === 'send' ? workspace : cwd;
+    mkdirSync(workspace);
+    mkdirSync(join(project, '.relavium'));
+    writeFileSync(join(project, '.relavium', 'project.toml'), '[chat]\nmax_total_tokens = 15\n');
+    let calls = 0,
+      id = 0;
+    const { io } = captureIo();
+    const base = {
+      io: { ...io, stdoutIsTty: true, stdinIsTty: true },
+      global: {
+        cwd: workspace,
+        json: false,
+        color: false,
+        configPath: undefined,
+        verbosity: 'normal',
+      } as const,
+      providers: scriptedResolver(
+        [textTurn('first'), textTurn('must remain unused')],
+        'anthropic',
+        () => {
+          calls++;
+        },
+      ),
+      openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
+      ...INERT_HOIST,
+      uuid: () => 'session-' + String(id++),
+    };
+    await chatCommand(
+      { agent: undefined },
+      {
+        ...base,
+        drive: async (ctx) => {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          await ctx.processLine('first');
+          expect(calls).toBe(1);
+          return { kind: 'exit' };
+        },
+      },
+    );
+    const sessionId = store.listSessions()[0]?.id;
+    if (!sessionId) throw new Error('Expected a saved conversation.');
+    let resumed = false;
+    await chatResumeCommand(
+      { sessionId },
+      {
+        ...base,
+        global: { ...base.global, cwd },
+        drive: async (ctx) => {
+          ctx.startSession();
+          await ctx.onActivated?.(() => !ctx.shouldStop());
+          const settings = ctx.settings?.operator;
+          if (!settings) throw new Error('Expected resumed settings.');
+          expect(settings.load().config.chat.maxTotalTokens).toBe(15);
+          await ctx.processLine('already at the limit');
+          expect(calls).toBe(1);
+          const original = '[preferences]\nchat_max_total_tokens = 15\n';
+          if (action !== 'send') writeFileSync(settings.target, original, { mode: 0o600 });
+          if (action === 'restore') await preparePermissionState();
+          const pending =
+            action === 'restore'
+              ? settings.prepareRestore()
+              : action === 'edit'
+                ? settings.prepare('preferences.chat_max_total_tokens', 30)
+                : undefined;
+          renameSync(workspace, join(cwd, 'moved'));
+          mkdirSync(workspace);
+          if (pending) {
+            expect(() => pending.publish()).toThrow();
+            expect(readFileSync(settings.target, 'utf8')).toBe(original);
+          }
+          await ctx.processLine('same spelling, different directory');
+          expect(calls).toBe(1);
+          expect(() => settings.load()).toThrow();
+          resumed = true;
+          return { kind: 'exit' };
+        },
+      },
+    );
+    expect(resumed).toBe(true);
+  },
+);

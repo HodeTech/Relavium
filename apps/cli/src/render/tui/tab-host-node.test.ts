@@ -792,6 +792,9 @@ describe('the node order follows the frozen snapshot', () => {
             (line) => line.includes('Est. $0.00000001 recorded') && line.includes('price unknown'),
           ),
         ).toBe(true);
+        expect(receipt.at(-1)).toContain(
+          ascii ? 'recorded | price unknown' : 'recorded · price unknown',
+        );
         for (const line of receipt)
           expect(displayWidth(line)).toBeLessThanOrEqual(usableColumns(80));
         expect(

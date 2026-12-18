@@ -787,3 +787,13 @@ The first full suite passed 28 tasks (24 cached), 35,912 CLI tests with 84 skipp
 Settings checked the launch workspace while preparing a change. Publication looked up its saved spelling again without confirming that it still belonged to this chat. A replacement directory under the same lexical parent could show the same project budget and source. The first regression exposed the edit and stopped early for a missing native permission-state initialization on restore. After preparing that state, both tests demonstrated the unintended publication. Carry the original directory check into the shared setting validator. The identity and spelling must match on every read through final admission, including a restore. Both paths now refuse the write and leave the operator bytes unchanged. Eight relevant files passed 197 tests.
 
 The final integrated check passed all 28 tasks (24 cached) and seven builds (six cached). The CLI passed 35,914 tests with 84 skipped. The 257-round replay took 8.364 seconds. Formatting and changed documentation links passed.
+
+### Step 3 · Ninth cumulative review and separate security sitting
+
+The cumulative review of `4feefe458..31c2f4627` approved with two low findings. The independent security sitting identified a high finding on resuming a chat from storage.
+
+- The workspace check applied when replacing a live session, but a separately resumed session had only a saved path. On resume, replacing that directory under the same spelling could hide a project limit of 15 tokens. The regression admitted a second request. Two more controls showed an edit and a restore could publish with the same apparent policy and parent. Use the checked saved working directory and the filesystem policy for preference reads in this case. The three regressions now pass. Five suites passed 317 tests with one skipped. Both Home renderers and the live alias control passed three further checks.
+- The first integrated check passed all 28 tasks (24 cached) and seven builds (six cached). The CLI passed 35,917 tests with 84 skipped. The 257-round replay took 8.193 seconds.
+- The compact tool list counted visible groups as calls. The plain node price row used a decorative separator even when its other rows used ASCII. Reproduced both defects in isolation. Count groups as rows and keep calls for the expanded list. Pass the destination's presentation to the separate price row. All four focused controls passed on the integrated sources.
+
+The final integrated check passed all 28 tasks (24 cached) and seven builds (six cached). The CLI passed 35,917 tests with 84 skipped. The 257-round replay took 8.132 seconds. Formatting and documentation checks passed.

@@ -339,7 +339,7 @@ function timelineLines(model: NodeDetailModel): readonly NodeLine[] {
       return [
         { kind: 'row', left },
         { kind: 'row', left: INDENT + INDENT + 'Model ' + (row.detail ?? '') },
-        { kind: 'row', left: INDENT + INDENT + row.price },
+        { kind: 'row', left: INDENT + INDENT + usageText(row.price) },
       ];
     }),
   ];

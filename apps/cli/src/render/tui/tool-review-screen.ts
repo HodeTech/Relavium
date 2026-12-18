@@ -838,8 +838,9 @@ export function callListView(input: {
   });
   const older = start;
   const newer = count - start - visible.length;
+  const unit = input.calls.some((call) => call.group && !call.group.expanded) ? 'row' : 'call';
   const status = [
-    `call ${selected + 1} of ${count}`,
+    `${unit} ${selected + 1} of ${count}`,
     older > 0 ? `${older} older above` : '',
     newer > 0 ? `${newer} newer below` : '',
   ]
