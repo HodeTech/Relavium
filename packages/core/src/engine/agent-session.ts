@@ -58,7 +58,7 @@ import {
   estimateRequestTokens,
   estimateTextTokens,
   supportsRequest,
-  supportsChatTitle,
+  chatTitleOutputLimit,
 } from '@relavium/llm';
 import {
   CHAT_LIMITS,
@@ -2217,8 +2217,9 @@ export class AgentSession {
     )
       return refused;
     const admission = this.#admitAuxiliaryRequest(captured);
-    if (admission.kind !== 'admitted' || !supportsChatTitle(admission.provider, model))
-      return refused;
+    if (admission.kind !== 'admitted') return refused;
+    const outputLimit = chatTitleOutputLimit(admission.provider, model);
+    if (!outputLimit) return refused;
     const controller = this.#deps.newAbortController();
     const abort = () => controller.abort();
     this.#titleAbort = controller;
@@ -2235,6 +2236,7 @@ export class AgentSession {
           ...captured,
           maxOutputTokens: Math.min(
             captured.maxOutputTokens,
+            outputLimit,
             this.#agent.max_tokens ?? CHAT_TITLE_OUTPUT_TOKENS,
           ),
         },
@@ -2242,24 +2244,11 @@ export class AgentSession {
         controller.signal,
       );
       const pending = new HostWorkRegistry(this.sessionId);
-      const timer = this.#deps.setTimer;
       const retain = params.retainWork;
-      // A cancelled chain may return provisional evidence ahead of its
-      // provider and final receipt. Retain both in the host as well as this
-      // one request. Never extend eligibility or join any foreground work.
-      const drain = async () => {
-        if (pending.isIdle) return;
-        if (!timer) return pending.join();
-        let cancel = () => {};
-        try {
-          const timeout = new Promise<void>((resolve) => {
-            cancel = timer(3000, resolve);
-          });
-          await Promise.race([pending.join(), timeout]);
-        } finally {
-          cancel();
-        }
-      };
+      // Cancellation ends display eligibility immediately. The registered
+      // provider can still refine a provisional receipt. Keep its owner
+      // alive through settlement, independent of process shutdown limits.
+      const drain = () => pending.join();
       // The turn drains its money owner even on cancellation. A failed join
       // reports only once, so retain the failure across that drain.
       let failed: LedgerDurabilityError | undefined;

@@ -1510,10 +1510,21 @@ describe('ADR-0244 · independent title purpose', () => {
     });
     const pending = h.session.runAuxiliaryRequest(h.request);
     await started;
-    const review = await h.session.runAuxiliaryRequest({ ...input(), model: CATALOG_AGENT.model });
-    await new Promise<void>((resolve) => setTimeout(resolve, 25));
-    release();
-    expect(review.kind).toBe('completed');
+    const done = vi.fn();
+    void pending.then(done, done);
+    vi.useFakeTimers();
+    try {
+      const review = await h.session.runAuxiliaryRequest({
+        ...input(),
+        model: CATALOG_AGENT.model,
+      });
+      expect(review.kind).toBe('completed');
+      await vi.advanceTimersByTimeAsync(3300);
+      expect(done).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      release();
+    }
     expect(h.wire).toHaveLength(2);
     expect((await pending).kind).toBe('cancelled');
     expect(h.money.record.mock.calls[0]?.[0]).toMatchObject({ inputTokens: 24, outputTokens: 4 });
