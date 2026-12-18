@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { secretShapedRanges } from '@relavium/core';
 import { titleExcerpt, captureChatTitle, chatName, type ChatTitleSource } from '@relavium/shared';
 
 import type { SubmittedNoteSource } from '../notes/quote-sources.js';
@@ -10,11 +11,17 @@ import { flowLine } from '../render/tui/flow-text.js';
 import { blankMarkerLookalikes, inertHomeField } from '../render/tui/home-row-text.js';
 import { screenText } from '../render/tui/screen-text.js';
 
+// Check the complete input and each representation the sink might show.
+// A cut can erase the key or the evidence that a value was assigned.
+function sensitive(text: string): boolean {
+  return looksLikeProviderKey(text) || secretShapedRanges(text).length !== 0;
+}
+
 /** A comparison may fold compatibility forms. The editor must keep the
  * literal, validated spelling, including contextual emoji and punctuation. */
 export function project(text: string): string {
   const comparison = text.normalize('NFKC').replace(INVISIBLE_CHARS, '');
-  return !looksLikeProviderKey(text) &&
+  return !sensitive(text) &&
     !fieldRefuses(text) &&
     fieldFits(text) &&
     sanitizeUntrustedInline(text) === text &&
@@ -47,7 +54,7 @@ function authored(sources: readonly (SubmittedNoteSource | undefined)[]) {
   );
 }
 export function maskTitleSource(text: string) {
-  return looksLikeProviderKey(text) ? '' : sanitizeUntrusted(text);
+  return sensitive(text) ? '' : sanitizeUntrusted(text);
 }
 export function authoredTitleExcerpt(sources: readonly (SubmittedNoteSource | undefined)[]) {
   return titleExcerpt(authored(sources), maskTitleSource);

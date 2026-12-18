@@ -11,6 +11,7 @@ import { withGlyphForm } from '../render/tui/glyphs.js';
 import { describe, expect, it } from 'vitest';
 import {
   authoredChatName,
+  authoredTitleExcerpt,
   chatReference,
   editableChatName,
   project,
@@ -109,6 +110,22 @@ describe('ADR-0243 · local names from editor evidence', () => {
     expect(authoredChatName([{ text: '@a', fileMarkers: ['@a'] }])).toBeUndefined();
     expect(authoredChatName([undefined])).toBeUndefined();
   });
+  it.each(['password=', 'token=', 'secret=', 'ｐａｓｓｗｏｒｄ＝'])(
+    'withholds credential-shaped assignments from every title surface (%s)',
+    (prefix) => {
+      const text = 'Review access ' + prefix + 'synthetic-fixture';
+      for (const value of [text, 'Project '.repeat(380) + text]) {
+        expect(authoredTitleExcerpt([{ text: value }])).toBeUndefined();
+        expect(authoredChatName([{ text: value }])).toBeUndefined();
+      }
+      expect(modelChatName(text, 'Review access', project)).toBeUndefined();
+      expect(editableChatName(text)).toBeUndefined();
+      expect(safeChatTitle(text)).toBeUndefined();
+      const task = 'Review password rotation';
+      expect(authoredTitleExcerpt([{ text: task }])).toBe(task);
+      expect(safeChatTitle(task)).toBe(task);
+    },
+  );
   it('refuses sensitive or altered names before clipping', () => {
     const key = ['sk', 'ant', 'api03', 'A'.repeat(80)].join('-');
     for (const text of [

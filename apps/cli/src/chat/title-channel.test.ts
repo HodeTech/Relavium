@@ -262,6 +262,8 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     });
     const turn = (text: string, ok = true) => titles.begin([{ text }])?.(ok);
     turn('Selam');
+    turn('Review access password=synthetic-fixture');
+    expect(jobs).toHaveLength(0);
     turn('Failed save', false);
     turn('Fix CI');
     expect(jobs).toHaveLength(1);
@@ -270,6 +272,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     turn('Review keyboard navigation');
     turn('Inspect the invoice');
     turn('Fix VAT #421');
+    turn('Review access token=synthetic-fixture');
     expect(jobs).toHaveLength(1);
     let open = true;
     const preview = () => titles.review(0, () => open);

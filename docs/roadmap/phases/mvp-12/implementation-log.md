@@ -2602,3 +2602,38 @@ The local name remained at revision one and there were no title receipts.
 The correction passed all 28 checks and seven builds. CLI totals were
 36,834 passing and 84 skipped. The 571 usage controls and secret control
 counts still match.
+
+### Step 6b · Fifth cumulative D64 review
+
+The general reviewer of `4eed79252..e672474cc` returned zero findings
+at all levels. Independent checks included 36 spending configurations,
+60 excerpt boundaries, overlapping claims on a migrated database,
+late settlement after Stop, manual naming and the 30/31-token boundary.
+
+The separate security reviewer passed 689 focused tests and found one
+medium. Provider keys and credentials in query strings were already
+filtered. A plain assignment to a password, token or secret passed the
+additional model request's excerpt and the local and generated name
+checks. It could also appear in the header and list. Four controlled
+examples including a compatibility spelling reproduced the issue.
+
+Use the core's existing `secretShapedRanges` alongside the CLI checks
+on the complete source before clipping, on the normalized forms and
+on title display. All four controls then passed, including a late
+assignment beyond both title limits and a clean password rotation
+task. Added a check for zero automatic jobs and an unchanged suggestion
+preview after an ineligible submission. The focused seven files passed
+95 tests before the additional live assertions. The full title channel
+then passed all 27 tests including those assertions.
+
+An indicative timing sample on the same Mac during the full suite
+used 25 repetitions after two warm-ups. Median/p95 for both the
+excerpt and seed was 0.34/0.42 ms on a short task, 15.51/32.16 ms
+on 16,380 clean characters and 0.76/0.97 ms on a similarly long
+task ending in a sensitive assignment. Checking 100 display labels
+took 8.12/10.15 ms. This is a local observation under load.
+
+Passed all 28 lint, type and test tasks and seven build tasks.
+CLI passed 36,838 with 84 skipped. Bootstrap passed all 177 controls.
+Closure remained at 251 outputs, 1,174 inputs and 18 declared
+external dependencies. The 571 pinned CLI cases are unchanged.
