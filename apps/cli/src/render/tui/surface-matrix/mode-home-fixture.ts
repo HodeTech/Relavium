@@ -36,7 +36,7 @@ export interface SaveMount {
   readonly key: (bytes: string) => void;
 }
 
-function channelOf(m: SaveMount): NativePromptChannel {
+export function recordChatPrompt(m: SaveMount): NativePromptChannel {
   if (m.channel === undefined) throw new Error('the surface needs a native prompt channel');
   current = m.channel;
   recordNativePopups(m.channel);
@@ -54,7 +54,7 @@ function shownOn(channel: NativePromptChannel): boolean {
 }
 
 /** Where the framed prompt the channel shows now is drawn in a cell, and its rows: the slot's own geometry and frame lines over it. */
-export function liveModeBox(variant: Variant): PopupBox {
+export function livePromptBox(variant: Variant): PopupBox {
   if (current === undefined) throw new Error('no flow is open');
   return pinnedNativePopupBox(current, current.ui.getSnapshot(), variant);
 }
@@ -86,7 +86,7 @@ export async function openModeTo(
   upTo: 'confirm' | 'done',
   origin: 'home' | 'chat' = 'home',
 ): Promise<void> {
-  const channel = channelOf(m);
+  const channel = recordChatPrompt(m);
   const root = mkdtempSync(join(tmpdir(), 'relavium-matrix-mode-'));
   m.defer(() => {
     rmSync(root, { recursive: true, force: true });
@@ -134,7 +134,7 @@ function modeSurface(
     host: 'home',
     exitKey: 'Esc',
     belowFloor: /Enlarge to 80[x×]24/iu,
-    popup: liveModeBox,
+    popup: livePromptBox,
     setup: NATIVE,
     notes: NOTES,
     ...entry,

@@ -1,8 +1,24 @@
 import { ChatNameError, createChatNameStore, type SavedChatName, type Db } from '@relavium/db';
 import type { NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import { framedFlow } from '../home/framed-flow.js';
 import { fieldFits } from '../render/tui/field-line.js';
 import { fieldRefuses } from '../render/tui/native-prompt-channel.js';
 import { chatReference, editableChatName, safeChatTitle } from './session-title.js';
+
+export function liveRenamePopup(flow: NativePromptFlow) {
+  const frame = framedFlow(flow, {
+    title: '/rename',
+    origin: 'chat',
+    stepNames: ['Name', 'Review'],
+    progress: 'manual',
+  });
+  return {
+    begin: frame.begin,
+    end: frame.end,
+    text: (options: Parameters<NativePromptFlow['text']>[0]) => frame.at(0).text(options),
+    select: (options: Parameters<NativePromptFlow['select']>[0]) => frame.at(1).select(options),
+  };
+}
 
 export interface NameResult {
   readonly notice?: string;

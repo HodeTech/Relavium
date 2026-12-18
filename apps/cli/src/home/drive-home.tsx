@@ -810,6 +810,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     // The Active tab's change token (ADR-0140 §2): `PRAGMA data_version` of this connection, which does not move for the leg's own writes,
     // and an in-process generation the leg's event reader bumps for every event it sees, which does.
     const changeProbe = createChangeProbe(dataVersionOf(opened.db));
+    const refreshHistory = () => {
+      changeProbe.bump();
+      controller?.refreshChatHistory?.();
+    };
     const runFeed = createRunViewFeed({
       display: global.display,
       color: () => deps.global.color,
@@ -3120,10 +3124,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             }),
             projectRoot: here,
             database: opened.db.$client.name,
-            changed: () => {
-              changeProbe.bump();
-              controller?.refreshChatHistory?.();
-            },
+            changed: refreshHistory,
           },
         },
         openSettings: ({ command, section, risksFirst, chat, closed }) => {
@@ -3319,6 +3320,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         pickSession: () =>
           runSessionPicker({
             memory: resumeMemory,
+            onNameChanged: refreshHistory,
             actions: savedChatActions({
               flow: { ...(resumeFlow ?? promptFlow), chord: promptFlow.chord },
               opened,

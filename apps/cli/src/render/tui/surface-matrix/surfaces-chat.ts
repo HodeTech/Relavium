@@ -1,4 +1,4 @@
-import { requestChatName } from '../../../chat/rename.js';
+import { liveRenamePopup, requestChatName } from '../../../chat/rename.js';
 import type { AskUserRequest, ToolApprovalRequest, ToolPreview } from '@relavium/core';
 
 import type { CommandCardFacts } from '../../../chat/command-facts.js';
@@ -6,7 +6,7 @@ import { editedFilePreview } from '../fixtures/edit-diff.js';
 import type { MentionReader } from '../mention.js';
 import type { ChatMount, ChatSetup } from './chat-host.js';
 import { openModeFlow } from './home-flows.js';
-import { liveModeBox, openModeTo } from './mode-home-fixture.js';
+import { livePromptBox, openModeTo, recordChatPrompt } from './mode-home-fixture.js';
 import { KEYS } from './home-host.js';
 import { ChatUndo } from '../../../undo/session.js';
 import { createAuthoringPort } from '../../../authoring/flow.js';
@@ -462,7 +462,7 @@ function chatModeSaveSurface(
     landmark,
     ...(upTo === 'done' ? { legendRow: 'Enter / Esc close' } : {}),
     belowFloor: /Enlarge to 80[x×]24/iu,
-    popup: liveModeBox,
+    popup: livePromptBox,
     setup: { seed: SHORT_CONVERSATION, nativePrompt: true },
     notes:
       'the body behind the popup: one short exchange (a strong word in the answer) and the prompt; the flow is the product’s own run function on the channel the chat wires, over a temporary operator home, its guards passed by moving the process clock on',
@@ -815,17 +815,25 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     title: 'The local chat name editor',
     exitKey: 'Esc',
     landmark: 'Rename chat',
-    setup: { nativePrompt: true },
+    belowFloor: /Enlarge to 80[x×]24/iu,
+    popup: livePromptBox,
+    setup: { seed: SHORT_CONVERSATION, nativePrompt: true },
     open: async (m) => {
-      const flow = m.channel?.flow;
-      if (!flow) throw new Error('Expected native prompt channel');
+      recordBaseline(m);
+      const channel = recordChatPrompt(m);
+      const flow = liveRenamePopup(channel.flow);
       m.store.bindRenameChat(() => {
         flow.begin();
         void requestChatName(flow, 'matrix-session', 'Review the home page').finally(flow.end);
       });
       m.key('\x18');
       m.key('r');
-      await m.until(() => m.text().includes('Rename chat'));
+      await m.until(
+        () => m.text().includes('Rename chat') || m.text().includes('Enlarge to 80x24'),
+      );
+      const popup = channel.ui.getSnapshot().popup;
+      if (popup?.title !== '/rename' || popup.origin !== 'chat' || popup.stepIndex !== 0)
+        throw new Error('Expected chat name popup');
     },
   },
   {

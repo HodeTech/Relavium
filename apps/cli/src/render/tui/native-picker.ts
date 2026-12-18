@@ -22,9 +22,9 @@ export const PICKER_READ_FAILED = legend(
 export interface NativePickerPage {
   /** Session rows are re-read before activation. A retry always paints the result first. */
   readonly chooseAgain?: boolean;
-  readonly onLeave?: (index: number) => void;
+  readonly onLeave?: (index: number, queryCursor: number) => void;
   readonly verify?: (id: string) => Promise<NativePickerResult>;
-  readonly verified?: { readonly id: string; readonly remember: () => void };
+  readonly verified?: { readonly id: string; readonly remember: (queryCursor: number) => void };
   readonly notice?: string;
   /** A restored page supplies its current position after the list is re-read. */
   readonly position?: { readonly page: number; readonly value: string };
@@ -38,6 +38,7 @@ export interface NativePickerOptions {
   readonly purpose?: 'choose';
   readonly onAction?: (action: 'actions' | 'rename') => void;
   readonly initialQuery?: string;
+  readonly initialQueryCursor?: number;
   readonly initialAllDirectories?: boolean;
   readonly escape?: NativePromptEscape;
   readonly load: (
@@ -167,7 +168,7 @@ export function createNativePicker(
         result.verified?.id === verifyId &&
         result.options.some((option) => option.value === verifyId && !option.otherFolder)
       ) {
-        result.verified.remember();
+        result.verified.remember(editor.cursor);
         if (action) options.onAction?.(action);
         options.onChoose(verifyId);
         return;
@@ -242,8 +243,18 @@ export function createNativePicker(
   };
   return {
     start: () => {
-      if (options.initialQuery) edit(insertAtCursor(editor, options.initialQuery));
-      else reload();
+      if (options.initialQuery) {
+        const next = insertAtCursor(editor, options.initialQuery);
+        const cursor = options.initialQueryCursor ?? next.cursor;
+        edit(
+          Number.isInteger(cursor) &&
+            cursor >= 0 &&
+            cursor <= next.cursor &&
+            !/\p{Cs}$/u.test(next.text.slice(0, cursor))
+            ? { ...next, cursor }
+            : next,
+        );
+      } else reload();
     },
     input: (input, key) => {
       if (!active()) return;
@@ -293,6 +304,11 @@ export function createNativePicker(
       if (key.upArrow || key.downArrow) {
         const count = current?.options.length ?? 0;
         if (loading || count === 0) return;
+        if (current?.notice) {
+          const { notice, ...pageWithoutNotice } = current;
+          void notice;
+          current = pageWithoutNotice;
+        }
         if (chooseAgain) {
           chooseAgain = false;
           selected = key.upArrow ? count - 1 : 0;
@@ -321,7 +337,7 @@ export function createNativePicker(
     },
     paste: (text) => edit(insertAtCursor(editor, text)),
     dispose: () => {
-      current?.onLeave?.(selected);
+      current?.onLeave?.(selected, editor.cursor);
       sealed = true;
       generation++;
       view?.abort();

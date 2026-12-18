@@ -20,6 +20,7 @@ import {
 } from '@relavium/db';
 import { captureChatTitle, chatName, type AgentSessionRecord } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { findProjectConfigDir } from '../config/paths.js';
 import { chatExportCommand } from '../commands/chat-export.js';
 import { captureIo } from '../test-support.js';
 import { claimSessionWriter } from '../history/session-writer.js';
@@ -429,6 +430,122 @@ describe('Q31 · saved, scripted and historical exports', () => {
     expect(() => exportSessionToProject(options, shown)).toThrow(/verify/);
     expect(readFileSync(first.path, 'utf8')).toBe(before);
   });
+  it.skipIf(process.platform === 'win32')(
+    'rejects a workspace alias that selects a different ancestor project',
+    () => {
+      const { options, read } = fixture();
+      const other = join(root, 'other');
+      const alias = join(other, 'alias');
+      mkdirSync(join(other, '.relavium'), { recursive: true });
+      mkdirSync(join(root, '.relavium'));
+      symlinkSync(cwd, alias);
+      const live = {
+        ...options,
+        cwd: alias,
+        projectConfigDir: findProjectConfigDir(alias, homeDir),
+      };
+      const saved = { ...options, projectConfigDir: findProjectConfigDir(cwd, homeDir) };
+      expect(() => prepareSessionExport(live)).toThrow(/changed/);
+      expect(() => exportSessionToProject(live)).toThrow(/changed/);
+      expect(read()?.seed).toBe('pending');
+      const preview = prepareSessionExport(saved);
+      expect(exportSessionToProject(saved, preview).path).toBe(join(root, preview.target));
+      expect(existsSync(join(other, preview.target))).toBe(false);
+    },
+  );
+  it('does not reveal a legacy prefix after an inconsistent fixed-seed transition', () => {
+    const { options, rename, path } = fixture('Hidden fragment');
+    client.sqlite.exec("UPDATE session_names SET seed='fixed'");
+    expect(() => prepareSessionExport(options)).toThrow(/changed/);
+    expect(() => exportSessionToProject(options)).toThrow(/changed/);
+    expect(() => rename()).toThrow();
+    expect(existsSync(path)).toBe(false);
+  });
+  it.each(['pending', 'fixed', 'replace'] as const)(
+    'refuses a second candidate arriving during authorization (%s)',
+    (state) => {
+      const { options, store, path, turn, read } = fixture();
+      if (state !== 'pending') turn('First task');
+      mkdirSync(path, { recursive: true });
+      const first = state === 'replace' ? exportSessionToProject(options) : undefined;
+      if (first) turn('Update workflow', 2);
+      const shown = prepareSessionExport(options);
+      const before = first ? readFileSync(first.path, 'utf8') : undefined;
+      const id2 = shown.workflowId + '-2';
+      const duplicate = join(path, id2 + '.relavium.yaml');
+      const authorize = store.authorizeExport;
+      vi.spyOn(store, 'authorizeExport').mockImplementationOnce((input) => {
+        const locked = authorize(input);
+        writeFileSync(
+          duplicate,
+          JSON.stringify({
+            schema_version: '1.0',
+            workflow: {
+              id: id2,
+              metadata: { relaviumExport: { source: 'session', sessionId: id } },
+              nodes: [
+                { id: 'input', type: 'input' },
+                { id: 'out', type: 'output' },
+              ],
+              edges: [{ from: 'input', to: 'out' }],
+            },
+          }),
+        );
+        return locked;
+      });
+      expect(() => exportSessionToProject(options, shown)).toThrow(/changed/);
+      expect(read()?.seed).toBe('fixed');
+      if (first) expect(readFileSync(first.path, 'utf8')).toBe(before);
+      else expect(existsSync(join(cwd, shown.target))).toBe(false);
+    },
+  );
+  it('rechecks catalog claims when an existing agent file changes in place during authorization', () => {
+    const { options, store, turn } = fixture();
+    turn('New task');
+    const agents = join(options.projectConfigDir, 'agents');
+    mkdirSync(agents, { recursive: true });
+    const agent = join(agents, 'other.agent.yaml');
+    const yaml = (slug: string) =>
+      'id: ' + slug + '\nmodel: gpt-5\nprovider: openai\nsystem_prompt: x\n';
+    writeFileSync(agent, yaml('old-task'));
+    const shown = prepareSessionExport(options);
+    expect(shown.workflowId).toBe('new-task');
+    const authorize = store.authorizeExport;
+    vi.spyOn(store, 'authorizeExport').mockImplementationOnce((input) => {
+      const locked = authorize(input);
+      writeFileSync(agent, yaml(shown.workflowId));
+      return locked;
+    });
+    expect(() => exportSessionToProject(options, shown)).toThrow(/changed/);
+    expect(existsSync(join(cwd, shown.target))).toBe(false);
+    expect(prepareSessionExport(options).workflowId).toBe('new-task-2');
+  });
+  it.each(['slug', 'stem', 'agent'] as const)(
+    'refuses another catalog claim against an existing target (%s)',
+    (claim) => {
+      const { options, path } = fixture();
+      const first = exportSessionToProject(options);
+      const before = readFileSync(first.path, 'utf8');
+      if (claim === 'agent') {
+        const agents = join(options.projectConfigDir, 'agents');
+        mkdirSync(agents);
+        writeFileSync(
+          join(agents, 'other.agent.yaml'),
+          'id: ' + first.workflowId + '\nmodel: gpt-5\nprovider: openai\nsystem_prompt: x\n',
+        );
+      } else {
+        const name = claim === 'stem' ? first.workflowId : 'other';
+        const slug = claim === 'slug' ? first.workflowId : 'other';
+        writeFileSync(
+          join(path, name + '.yaml'),
+          before.replaceAll(first.workflowId, slug).replace('sessionId: s1', 'sessionId: other'),
+        );
+      }
+      expect(() => prepareSessionExport(options)).toThrow(/changed/);
+      expect(() => exportSessionToProject(options)).toThrow(/changed/);
+      expect(readFileSync(first.path, 'utf8')).toBe(before);
+    },
+  );
   it('refuses an unsafe shell filename before creating anything', () => {
     const { options, read } = fixture();
     expect(() => exportSession({ ...options, sessionId: '../escape', force: false })).toThrow(

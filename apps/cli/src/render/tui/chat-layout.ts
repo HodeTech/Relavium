@@ -1,4 +1,4 @@
-import { deriveSessionTitle } from '../../chat/session-title.js';
+import { deriveSessionTitle, safeChatTitle } from '../../chat/session-title.js';
 import { flowLine } from './flow-text.js';
 import { frameRows, WORDMARK } from './home-layout.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
@@ -167,16 +167,27 @@ const trailingEllipsis = (title: string): string => title.replace(/\.{3}$/u, cut
  * The header row for `columns` columns: the wordmark at the left edge and the title ENDING at the last column, so the row is exactly
  * `columns` wide with a title and the wordmark's width without one. `columns` is the width of the row the host draws: the chat's content column
  * (`ChatGrid.content`), at which the wordmark starts where the Home's does and the title ends where the rail ends. The title is cut at its end to what the wordmark and
- * {@link HEADER_TITLE_GAP} leave; with no room for even one column of it there is no title. `title` is passed through {@link flowLine}
+ * {@link HEADER_TITLE_GAP} leave; with no room for even one column of it there is no title. a transcript preview is passed through {@link flowLine}
  * here too, so a caller that did not scrub it cannot draw an unscrubbed one, and a trailing `...` is drawn as the host's ellipsis
  * ({@link trailingEllipsis}).
  */
-export function headerRow(title: string, columns: number): HeaderRow {
+export interface SavedHeaderTitle {
+  readonly value: string;
+  readonly clipped: boolean;
+}
+export function headerRow(title: string | SavedHeaderTitle, columns: number): HeaderRow {
   const wordmarkWidth = displayWidth(WORDMARK);
   const room = Number.isFinite(columns)
     ? Math.floor(columns) - wordmarkWidth - HEADER_TITLE_GAP
     : 0;
-  const cleaned = trailingEllipsis(flowLine(title).trim());
+  // Saved punctuation belongs to the author. Only the separate compact
+  // cut belongs to the host and changes with the glyph style.
+  const cleaned =
+    typeof title === 'string'
+      ? trailingEllipsis(flowLine(title).trim())
+      : safeChatTitle(title.value)
+        ? title.value + (title.clipped ? cutMark() : '')
+        : '';
   const cut = room >= 1 && cleaned !== '' ? keepStart(cleaned, room) : '';
   if (cut === '') return { wordmark: WORDMARK, gap: '', title: '' };
   const gap = Math.max(HEADER_TITLE_GAP, Math.floor(columns) - wordmarkWidth - displayWidth(cut));

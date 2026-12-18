@@ -228,6 +228,7 @@ import {
   chatEditorRows,
   liveAnswerRowBudget,
   chatFrameRows,
+  type SavedHeaderTitle,
   chatSessionTitle,
   firstUserLine,
   hasConversation,
@@ -514,7 +515,7 @@ interface ChatAppProps {
 }
 
 interface ChatViewProps {
-  readonly chatTitle?: string | undefined;
+  readonly chatTitle?: SavedHeaderTitle | undefined;
   readonly toolDisplays?: ReadonlyMap<string, ToolDisplay> | undefined;
   readonly hidden?: boolean;
   readonly markdown?:
@@ -857,7 +858,7 @@ export function ChromeColumn(
  */
 function ChatHeaderView(
   props: Readonly<{
-    title: string;
+    title: string | SavedHeaderTitle;
     columns: number;
     color: boolean;
     accent: boolean;
@@ -3123,7 +3124,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const rename = (line: string, consumeDraft = false): void => {
     const changed = consumeDraft && literalEvidenceIneligible.current;
     if (changed) props.store.note('The draft changed during input. Type /rename again.');
-    else if (!activationReady.current || !props.store.renameChat(line)) {
+    else if (
+      !activationReady.current ||
+      turnInFlight(liveTurnFacts()) ||
+      !props.store.renameChat(line)
+    ) {
       props.store.note('Wait for this chat to be idle, then try /rename.');
       return;
     }
@@ -3897,6 +3902,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         key,
         () => !overlayOwnsKeyboard(liveOverlays()),
         () => notifications?.notify(QUEUE_REMOVED_NOTICE),
+        () => activationReady.current && !turnInFlight(liveTurnFacts()),
       )
     ) {
       if (key.return === true) pickEnter.chosen(performance.now());

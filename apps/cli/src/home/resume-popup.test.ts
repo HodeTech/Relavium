@@ -16,7 +16,11 @@ import {
   type SessionPage,
   type SessionPageRow,
 } from '@relavium/db';
-import type { Key } from 'ink';
+import { Box, type DOMElement, type Key } from 'ink';
+import { createElement } from 'react';
+import { render } from 'ink-testing-library';
+import { createNativePromptAcknowledgement } from '../render/tui/native-prompt-acknowledgement.js';
+import { settleFrames } from '../render/tui/harness-util.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { retryRestoredHistory } from '../chat/restore-history.js';
@@ -693,6 +697,51 @@ describe('bounded resume navigation and stale selection', () => {
   );
 
   describe.each(['standalone', 'home', 'chat'] as const)('%s saved chat controls', (origin) => {
+    it('keeps rapid filter edits while result hints repaint, with no stale action authority', async () => {
+      const r = rig();
+      const { flow, ui } = r.channel;
+      const ack = createNativePromptAcknowledgement(ui, () => ({ cols: 80, rows: 24 }));
+      let node: DOMElement | null = null;
+      const view = render(
+        createElement(Box, {
+          width: 68,
+          height: 10,
+          ref: (value: DOMElement | null) => {
+            node = value;
+          },
+        }),
+      );
+      const actions = vi.fn(() => Promise.resolve({}));
+      const result = runSessionPicker({
+        ...r.picker,
+        flow: origin === 'standalone' ? flow : resumePopup(flow, origin),
+        actions,
+      });
+      try {
+        await until(r, loaded);
+        await settleFrames();
+        expect(r.snapshot().note).toContain('Rename');
+        expect(ack.commit(r.snapshot(), node, () => Promise.resolve())).toBe(true);
+        await settleFrames();
+        r.advance(2000);
+        for (const key of 'fix') {
+          expect(ack.inputVisible(key, none)).toBe(true);
+          ui.input(key, none);
+          await until(r, loaded);
+          for (const action of ['r', 'x'])
+            expect(ack.inputVisible(action, { ctrl: true })).toBe(false);
+          expect(ack.inputVisible('', ENTER)).toBe(false);
+        }
+        expect(r.snapshot().display).toBe('fix');
+        expect(actions).not.toHaveBeenCalled();
+      } finally {
+        flow.cancel();
+        await result;
+        ack.dispose();
+        ui.dispose();
+        view.unmount();
+      }
+    });
     it.each(['x', 'r'])(
       'renames from Ctrl+%s without resuming, preserves the query and disarms the next row',
       async (shortcut) => {
@@ -714,7 +763,15 @@ describe('bounded resume navigation and stale selection', () => {
             opened,
             homeDir: '/home/test',
           });
-          const result = runSessionPicker({ ...r.picker, store, flow, memory, actions });
+          const onNameChanged = vi.fn();
+          const result = runSessionPicker({
+            ...r.picker,
+            store,
+            flow,
+            memory,
+            actions,
+            onNameChanged,
+          });
           const show = () => {
             r.show();
             r.advance(2000);
@@ -723,6 +780,8 @@ describe('bounded resume navigation and stale selection', () => {
           show();
           ui.paste('review');
           await until(r, (s) => loaded(s) && s.display === 'review');
+          show();
+          r.key({ ...none, leftArrow: true });
           show();
           ui.input(shortcut, { ...none, ctrl: true, eventType: 'repeat' });
           expect(r.snapshot().kind).toBe('picker');
@@ -752,6 +811,9 @@ describe('bounded resume navigation and stale selection', () => {
           await until(r, loaded);
           expect(r.snapshot().display).toBe('review');
           expect(r.snapshot().note).toContain('Chat renamed');
+          expect(r.snapshot().picker?.cursor).toBe(5);
+          expect(memory.notice).toBeUndefined();
+          expect(onNameChanged).toHaveBeenCalledOnce();
           expect(r.snapshot().options).toHaveLength(1);
           expect(createChatNameStore(client.db).read('item-2', r.picker.cwd)?.title).toBe(
             'Café  👩‍💻',
@@ -760,6 +822,11 @@ describe('bounded resume navigation and stale selection', () => {
           r.key(ENTER);
           await new Promise<void>((resolve) => setImmediate(resolve));
           expect(r.snapshot().kind).toBe('picker');
+          r.key(DOWN);
+          expect(r.snapshot().note).not.toContain('Chat renamed');
+          show();
+          ui.paste('界');
+          await until(r, (s) => loaded(s) && s.display === 'revie界w');
           r.key(ESC);
           expect(await result).toBeUndefined();
           expect(read).not.toHaveBeenCalled();

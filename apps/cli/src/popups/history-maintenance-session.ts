@@ -1,3 +1,4 @@
+import { tryCall } from '../process/attempt.js';
 import {
   HistoryArchiveError,
   type HistoryArchive,
@@ -159,7 +160,7 @@ export function openHistoryMaintenance(
             try {
               admit();
               const { archive, connectionVerified } = change.publish();
-              port.changed();
+              const refreshed = tryCall(() => port.changed());
               context.setContent(
                 done,
                 report([
@@ -170,6 +171,7 @@ export function openHistoryMaintenance(
                         'Entries remain on disk.',
                       ]
                     : []),
+                  ...(!refreshed.ok ? ['Reopen Home to refresh the list.'] : []),
                   ...(!connectionVerified
                     ? [
                         'Database access could not be rechecked. Reopen Relavium before retrying maintenance.',

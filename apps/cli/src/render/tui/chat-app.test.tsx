@@ -329,6 +329,41 @@ describe('ChatApp bracketed paste — ink-7 usePaste channel (ADR-0068)', () => 
     },
   );
 
+  it('keeps split and bundled rename closed during standalone submission preflight', async () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const edits: string[] = [];
+    store.bindRenameChat((raw) => {
+      edits.push(raw);
+    });
+    let sent = false;
+    let finish = () => {};
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const { stdin, lastFrame } = mountChat(store, {
+      onSubmit: () => {
+        sent = true;
+        return pending;
+      },
+    });
+    try {
+      await waitFor(() => !!lastFrame());
+      stdin.write('hold');
+      await settleFrames();
+      stdin.write('\r');
+      await waitFor(() => sent);
+      expect(sent).toBe(true);
+      stdin.write('\x18');
+      await settleFrames();
+      expect(store.getSnapshot().queueControls).toBeUndefined();
+      stdin.write('\x18r');
+      await settleFrames();
+      expect(edits).toEqual([]);
+    } finally {
+      finish();
+      await settleFrames();
+    }
+  });
   it('hides a credential-shaped name before opening the editor', async () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const { lastFrame, stdin } = mountChat(store);

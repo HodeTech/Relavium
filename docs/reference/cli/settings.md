@@ -17,7 +17,7 @@ as in `/settings limits`. The ID also appears beside the section title.
 | `requests` | Requests & data | Set prompt caching. |
 | `catalog` | Model catalog | Manage refresh on shell model listing and open [Signed catalog](provider-and-model-management.md#catalog-health-and-change-review) for local status, manual updates and import. |
 | `install` | This install | On Home only, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Press `Enter` for local diagnostics. |
-| `maintenance` | Maintenance | On Home only, restore editable preferences, archive settled history for this project or restore an archive. |
+| `maintenance` | Maintenance | On Home only, manage [Chat history](#chat-history), restore editable preferences, archive settled history for this project or restore an archive. |
 
 Open `/settings web` for [Search and page reads](chat-session.md#interactive-web-access)
 or [Allowed domains](chat-session.md#global-http-allowance). Alongside **Web access**,

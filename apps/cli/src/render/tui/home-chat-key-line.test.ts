@@ -55,6 +55,40 @@ function chatSession(lines: string[], edits: string[]): HomeChatSession {
   };
 }
 
+it('keeps the rename shortcut closed while Home is awaiting a submitted line', async () => {
+  const edits: string[] = [];
+  const active = chatSession([], edits);
+  let finish = () => {};
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const c = createHomeController({
+    homeStore: { read: () => SNAPSHOT },
+    startChat: () =>
+      Promise.resolve({
+        ...active,
+        processLine: (line: string) => (line === 'second' ? pending : Promise.resolve()),
+      }),
+    onExit: () => {},
+    onError: () => {},
+  });
+  try {
+    for (const line of ['first', 'second']) {
+      type(c, line);
+      c.handleKey('', ENTER);
+      await flush();
+      await flush();
+    }
+    expect(c.getSnapshot().submitBusy).toBe(true);
+    c.handleKey('x', { ctrl: true });
+    expect(active.store.getSnapshot().queueControls).toBeUndefined();
+    c.handleKey('\x18r', {});
+    expect(edits).toEqual([]);
+  } finally {
+    finish();
+    await flush();
+  }
+});
 async function homeChat(): Promise<{ c: HomeController; lines: string[]; edits: string[] }> {
   const lines: string[] = [];
   const edits: string[] = [];

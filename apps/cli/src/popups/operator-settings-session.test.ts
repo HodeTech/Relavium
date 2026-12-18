@@ -1171,70 +1171,77 @@ describe('operator Settings', () => {
     expect(test.step().spec.name).toBe('This install · install');
   });
 
-  it('archives and restores this project through the guarded Maintenance actions', async () => {
-    const client = createClient(join(home, 'fixture.db'));
-    try {
-      runMigrations(client.db);
-      const sessions = createSessionStore(client.db);
-      const time = '2026-12-03T08:00:00.000Z';
-      sessions.createSession({
-        id: 'settled-chat',
-        agentSlug: 'fixture',
-        status: 'ended',
-        context: { workingDir: cwd, fsScopeTier: 'sandboxed' },
-        createdAt: time,
-        updatedAt: time,
-        totalInputTokens: 0,
-        totalOutputTokens: 0,
-        totalCostMicrocents: 0,
-        totalConservativeMicrocents: 0,
-      });
-      const changed = vi.fn();
-      const history: HistoryMaintenancePort = {
-        ...createHistoryArchiveStore(client.db, cwd, {
-          uuid: () => 'fixture-archive',
-          now: () => Date.parse(time),
-          heldRuns: () => new Set(),
-        }),
-        projectRoot: cwd,
-        database: client.path,
-        changed,
-      };
-      const test = rig('maintenance', { history });
-      // The Home keeps both actions discoverable even on a platform without bulk preference restore.
-      for (let i = 0; i < 3 && test.rows().highlighted !== 'archive-history'; i++)
-        test.key('', DOWN);
-      test.key('', ENTER);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(test.lines()).toContain('1 conversation · 0 runs');
-      test.answer();
-      expect(sessions.loadSession('settled-chat')).toBeDefined();
-      for (let i = 0; i < 3; i++) test.key('', { pageDown: true });
-      test.key('', ENTER);
-      expect(test.step().state.chordArmed).toBe(true);
-      test.answer();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(test.lines()).toContain('Archived 1 conversation · 0 runs.');
-      expect(sessions.loadSession('settled-chat')).toBeUndefined();
-      test.key('', ESC);
-      expect(test.step().spec.name).toBe('Maintenance · maintenance');
-      for (let i = 0; i < 3 && test.rows().highlighted !== 'restore-history'; i++)
-        test.key('', DOWN);
-      test.key('', ENTER);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(test.rows().highlighted).toBe('fixture-archive');
-      test.key('', ENTER);
-      for (let i = 0; i < 3; i++) test.key('', { pageDown: true });
-      test.key('', ENTER);
-      test.answer();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(test.lines()).toContain('Restored 1 conversation · 0 runs.');
-      expect(sessions.loadSession('settled-chat')).toBeDefined();
-      expect(changed).toHaveBeenCalledTimes(2);
-    } finally {
-      client.sqlite.close();
-    }
-  });
+  it.each([false, true])(
+    'archives and restores through Maintenance (refresh fault %s)',
+    async (fault) => {
+      const client = createClient(join(home, 'fixture.db'));
+      try {
+        runMigrations(client.db);
+        const sessions = createSessionStore(client.db);
+        const time = '2026-12-03T08:00:00.000Z';
+        sessions.createSession({
+          id: 'settled-chat',
+          agentSlug: 'fixture',
+          status: 'ended',
+          context: { workingDir: cwd, fsScopeTier: 'sandboxed' },
+          createdAt: time,
+          updatedAt: time,
+          totalInputTokens: 0,
+          totalOutputTokens: 0,
+          totalCostMicrocents: 0,
+          totalConservativeMicrocents: 0,
+        });
+        const changed = vi.fn(() => {
+          if (fault) throw new Error('private read fault');
+        });
+        const history: HistoryMaintenancePort = {
+          ...createHistoryArchiveStore(client.db, cwd, {
+            uuid: () => 'fixture-archive',
+            now: () => Date.parse(time),
+            heldRuns: () => new Set(),
+          }),
+          projectRoot: cwd,
+          database: client.path,
+          changed,
+        };
+        const test = rig('maintenance', { history });
+        // The Home keeps both actions discoverable even on a platform without bulk preference restore.
+        for (let i = 0; i < 3 && test.rows().highlighted !== 'archive-history'; i++)
+          test.key('', DOWN);
+        test.key('', ENTER);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(test.lines()).toContain('1 conversation · 0 runs');
+        test.answer();
+        expect(sessions.loadSession('settled-chat')).toBeDefined();
+        for (let i = 0; i < 3; i++) test.key('', { pageDown: true });
+        test.key('', ENTER);
+        expect(test.step().state.chordArmed).toBe(true);
+        test.answer();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(test.lines()).toContain('Archived 1 conversation · 0 runs.');
+        if (fault) expect(test.lines()).toContain('Reopen Home to refresh the list.');
+        expect(sessions.loadSession('settled-chat')).toBeUndefined();
+        test.key('', ESC);
+        expect(test.step().spec.name).toBe('Maintenance · maintenance');
+        for (let i = 0; i < 3 && test.rows().highlighted !== 'restore-history'; i++)
+          test.key('', DOWN);
+        test.key('', ENTER);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(test.rows().highlighted).toBe('fixture-archive');
+        test.key('', ENTER);
+        for (let i = 0; i < 3; i++) test.key('', { pageDown: true });
+        test.key('', ENTER);
+        test.answer();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(test.lines()).toContain('Restored 1 conversation · 0 runs.');
+        if (fault) expect(test.lines()).toContain('Reopen Home to refresh the list.');
+        expect(sessions.loadSession('settled-chat')).toBeDefined();
+        expect(changed).toHaveBeenCalledTimes(2);
+      } finally {
+        client.sqlite.close();
+      }
+    },
+  );
 
   it('escapes invisible and compatibility characters in a displayed config path', () => {
     const configPath = join(cwd, 'operator\u200b-\uff41.toml');

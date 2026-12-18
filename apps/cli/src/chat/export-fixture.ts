@@ -14,5 +14,10 @@ export function seedProjectExport(
     ...record,
     context: { ...record.context, workingDir: realpathSync.native(cwd) },
   });
-  client.sqlite.prepare("UPDATE session_names SET seed='fixed' WHERE session_id=?").run(record.id);
+  if (!record.title) throw new Error('Expected a fixed title fixture.');
+  client.sqlite
+    .prepare(
+      "UPDATE session_names SET seed='fixed', source='local', value=?, comparison=?, revision=1 WHERE session_id=?",
+    )
+    .run(record.title, record.title.normalize('NFKC'), record.id);
 }

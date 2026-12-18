@@ -57,6 +57,7 @@ interface PageAddress {
 }
 interface SessionPosition extends PageAddress {
   readonly query: string;
+  readonly queryCursor?: number;
   readonly allDirectories: boolean;
   readonly row: SessionPageRow;
   readonly index: number;
@@ -102,6 +103,7 @@ export function sameSelectedChat(
 }
 
 export interface SessionPickerDeps {
+  readonly onNameChanged?: () => void;
   readonly actions?: (
     action: 'actions' | 'rename',
     row: SessionPageRow,
@@ -180,6 +182,7 @@ function sameRow(a: SessionPageRow, b: SessionPageRow | undefined): boolean {
 export function createSessionPickerSource(deps: SessionPickerDeps): NativePickerOptions['load'] {
   let initial = deps.memory?.current;
   const initialNotice = deps.memory?.notice;
+  if (deps.memory) delete deps.memory.notice;
   return (query, allDirectories, signal) => {
     const first: PageAddress = { page: 1 };
     const list = (address: PageAddress) => {
@@ -220,7 +223,10 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
             const changed = target !== undefined && !matched;
             const notice =
               changed && restoredNotice
-                ? restoredNotice + ' Results changed. Use arrows to choose again.'
+                ? restoredNotice +
+                  (sessions.length
+                    ? ' Results changed. Use arrows to choose again.'
+                    : ' No matches. Edit the filter.')
                 : changed
                   ? sessions.some((row) => row.id === target.row.id)
                     ? 'Chat changed. Choose again.'
@@ -246,9 +252,9 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
                 ? {
                     verified: {
                       id: target.row.id,
-                      remember: () => {
+                      remember: (queryCursor) => {
                         if (deps.memory) {
-                          deps.memory.current = target;
+                          deps.memory.current = { ...target, queryCursor };
                           deps.memory.confirmed = true;
                           delete deps.memory.notice;
                         }
@@ -256,10 +262,10 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
                     },
                   }
                 : {}),
-              onLeave: (index) => {
+              onLeave: (index, queryCursor) => {
                 const row = sessions[index];
                 if (deps.memory && row) {
-                  deps.memory.current = position(index, row);
+                  deps.memory.current = { ...position(index, row), queryCursor };
                   delete deps.memory.confirmed;
                   delete deps.memory.notice;
                 }
@@ -324,6 +330,9 @@ export async function runSessionPicker(
         ...(memory.current
           ? {
               initialQuery: memory.current.query,
+              ...(memory.current.queryCursor === undefined
+                ? {}
+                : { initialQueryCursor: memory.current.queryCursor }),
               initialAllDirectories: memory.current.allDirectories,
             }
           : {}),
@@ -340,7 +349,7 @@ export async function runSessionPicker(
       if (signal.aborted) return undefined;
       deps.assertAdmitting();
       if (result.notice) memory.notice = result.notice;
-      if (result.updated?.title !== undefined)
+      if (result.updated?.title !== undefined) {
         memory.current = {
           ...current,
           row: {
@@ -350,6 +359,12 @@ export async function runSessionPicker(
             clipped: false,
           },
         };
+        try {
+          deps.onNameChanged?.();
+        } catch {
+          memory.notice = 'Name saved. Reopen Home to refresh the list.';
+        }
+      }
     }
   } finally {
     await deps.flow.end();

@@ -39,7 +39,8 @@ import {
 } from '../process/owned-storage.js';
 import { pinnedDirectoryGuard, type DirectoryGuard } from '../process/forced-write.js';
 import { sourceLabel } from '../process/source-label.js';
-import { legacyExportCatalog, takenWorkflowIds } from '../workflows/catalog.js';
+import { legacyExportCatalog } from '../workflows/catalog.js';
+import { changedExport, exportCatalog } from './export-catalog.js';
 
 /**
  * Session → workflow export (2.P / [ADR-0026](../../../../docs/decisions/0026-session-export-to-workflow.md)) —
@@ -154,7 +155,7 @@ const WORKFLOW_ID_GRAMMAR = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
  * `relavium run <id>` finds it — never a UUID-named file in the working directory.
  *
  * It never overwrites another workflow. The id is the first of `<slug>`, `<slug>-2`, … that no catalog entry or
- * file stem already holds ({@link takenWorkflowIds}). A flushed temporary file is published by exclusive hard link.
+ * file stem already holds ({@link exportCatalog}). A flushed temporary file is published by exclusive hard link.
  * The chosen id is written into the file as `workflow.id`.
  *
  * The one overwrite is this session's OWN earlier export, recognized from the file itself rather than from
@@ -195,12 +196,21 @@ export function exportSessionToProject(
 function publishProjectExport(
   opts: ExportToProjectOptions,
   review: ReturnType<typeof reviewWrite> | undefined,
+  retry?: { readonly source: ExportSource; readonly realDir: string },
 ): ExportResult {
   const plan = planProjectExport(opts);
   const { dir, realDir, scaffold, loaded, taken, base } = plan;
   // A legacy export cannot silently move on to a second file, even from a script.
   const ticket =
-    review ?? (loaded.source.seed === 'legacy' ? reviewWrite(plan, opts.sessionId) : undefined);
+    review ??
+    (loaded.source.seed === 'legacy' || retry ? reviewWrite(plan, opts.sessionId) : undefined);
+  if (
+    retry &&
+    (retry.realDir !== realDir ||
+      !isDeepStrictEqual(retry.source, loaded.source) ||
+      ticket?.identity)
+  )
+    throw changedExport();
   if (review && !isDeepStrictEqual(review, reviewWrite(plan, opts.sessionId)))
     throw changedExport();
   const candidates = ticket ? [ticket.workflowId] : plan.candidates;
@@ -209,11 +219,12 @@ function publishProjectExport(
     published ??= authorizeExport(opts, loaded.source);
   };
   const pinned = pinnedDirectoryGuard(realDir);
-  const guard = () => {
+  const guard = (target?: string) => {
     pinned();
     if (ticket) checkDirectories(ticket, plan);
     if (published) checkExport(opts, published);
-    plan.legacy?.verify(published && ticket ? ticket.workflowId + '.relavium.yaml' : undefined);
+    plan.legacy?.verify(target);
+    plan.fixed?.verify(target);
   };
   guard();
   const selected = ticket
@@ -236,14 +247,14 @@ function publishProjectExport(
     try {
       replaceFileForStorage(real, yaml, own.mode, own.identity, {
         gid: own.gid,
-        guard,
+        guard: () => guard(id + '.relavium.yaml'),
       });
     } catch (err) {
-      // Changed since it was recognized: no longer known to be ours, so it stays and the export moves on. Its id
-      // is in `taken`, so the next loop never writes there either.
+      // Only a script may replan once after a replacement conflict.
+      // Recheck the new occupant's claims before trying a new file.
       if (!(err instanceof StorageTargetChangedError)) throw storageBoundaryError(err);
-      if (ticket) throw changedExport();
-      return createProjectExport();
+      if (ticket || !published) throw changedExport();
+      return publishProjectExport(opts, undefined, { source: published, realDir });
     }
     return exportResult(path, definition, loaded);
   }
@@ -260,7 +271,9 @@ function publishProjectExport(
       if (occupied(real)) continue;
       const yaml = serializeWorkflow(definition);
       authorize();
-      if (writeScaffold(real, yaml, false, label, guard) === 'written') {
+      if (
+        writeScaffold(real, yaml, false, label, () => guard(id + '.relavium.yaml')) === 'written'
+      ) {
         return exportResult(path, definition, loaded);
       }
     }
@@ -288,6 +301,7 @@ interface ProjectExportPlan {
   readonly scaffold: WorkflowDefinition;
   readonly loaded: ReturnType<typeof loadExportSource>;
   readonly legacy: ReturnType<typeof legacyExportCatalog> | undefined;
+  readonly fixed: ReturnType<typeof exportCatalog> | undefined;
   readonly base: string;
   /** `<base>`, `<base>-2`, …, in the order they are tried. */
   readonly candidates: readonly string[];
@@ -305,11 +319,18 @@ function planProjectExport(opts: ExportToProjectOptions): ProjectExportPlan {
   const dir = join(root, 'workflows');
   assertProjectArtifactPath(dir, opts.homeDir);
   const loaded = loadExportSource(opts, opts.cwd);
+  const realRoot = canonicalProjectPath(root);
+  // A lexical alias can have a different ancestor project from the
+  // saved canonical workspace, despite resolving to the same directory.
   if (
-    canonicalProjectPath(resolveProjectDirectory(opts.cwd, opts.homeDir)) !==
-    canonicalProjectPath(root)
+    !realRoot ||
+    canonicalProjectPath(resolveProjectDirectory(opts.cwd, opts.homeDir)) !== realRoot ||
+    canonicalProjectPath(resolveProjectDirectory(loaded.source.workingDir, opts.homeDir)) !==
+      realRoot
   )
     throw changedSource();
+  if (loaded.source.seed === 'fixed' && loaded.session.title !== undefined)
+    assertExportLabel(loaded.session.title);
   const scaffold = exportScaffold(loaded);
   const base = scaffold.workflow.id;
   assertExportLabel(base);
@@ -325,15 +346,11 @@ function planProjectExport(opts: ExportToProjectOptions): ProjectExportPlan {
     confineToProjectConfig(root, join(dir, `${base}.relavium.yaml`), relative(opts.cwd, dir))
       .writeTarget,
   );
+  if (!opts.projectConfigDir)
+    assertProjectArtifactPath(join(dir, base + '.relavium.yaml'), opts.homeDir);
   const legacy =
     loaded.source.seed === 'legacy'
-      ? legacyExportCatalog(
-          realDir,
-          canonicalProjectPath(root) ?? root,
-          opts.cwd,
-          opts.homeDir,
-          opts.sessionId,
-        )
+      ? legacyExportCatalog(realDir, realRoot, opts.cwd, opts.homeDir, opts.sessionId)
       : undefined;
   const legacyOwner = legacy?.owner;
   if (legacyOwner !== undefined && !candidates.includes(legacyOwner))
@@ -341,12 +358,15 @@ function planProjectExport(opts: ExportToProjectOptions): ProjectExportPlan {
       'invalid_invocation',
       'The earlier workflow conflicts with this chat’s export identity. Reconcile the existing file before exporting.',
     );
-  const taken =
-    legacy?.taken ??
-    (opts.projectConfigDir === undefined
-      ? new Set<string>()
-      : takenWorkflowIds(root, opts.cwd, opts.homeDir));
-  return { root, dir, realDir, scaffold, loaded, base, candidates, taken, legacy };
+  const plan = { root, dir, realDir, scaffold, loaded, base, candidates };
+  if (legacy) return { ...plan, taken: legacy.taken, legacy, fixed: undefined };
+  // If a file changed during the bounded read, discard that scan entirely.
+  let fixed = exportCatalog(realRoot, opts.cwd, opts.homeDir);
+  if (!fixed.current()) {
+    fixed = exportCatalog(realRoot, opts.cwd, opts.homeDir);
+    fixed.verify();
+  }
+  return { ...plan, taken: fixed.taken, legacy: undefined, fixed };
 }
 
 /** What an in-chat `/export` would write, worked out and NOT written ({@link prepareSessionExport}). */
@@ -404,13 +424,6 @@ type ExportView = Pick<SessionExportPreview, 'target' | 'overwrites'>;
 // exact view it displayed back at commit. A copied view carries no authority.
 const reviewedWrites = new WeakMap<ExportView, ReturnType<typeof reviewWrite>>();
 
-function changedExport(): CliError {
-  return new CliError(
-    'invalid_invocation',
-    'The export destination changed. Run /export again to review it.',
-  );
-}
-
 function directoryStamp(path: string) {
   const real = canonicalProjectPath(path);
   if (real === undefined) throw changedExport();
@@ -450,11 +463,13 @@ function findOwnedExport(plan: ProjectExportPlan, sessionId: string) {
   for (const workflowId of possible) {
     const own = ownExport(join(realDir, `${workflowId}.relavium.yaml`), sessionId);
     if (!own) continue;
-    if (selected || isWindowsDeviceName(workflowId)) throw changedExport();
+    if (selected || isWindowsDeviceName(workflowId) || plan.fixed?.owns(workflowId) === false)
+      throw changedExport();
     assertExportLabel(workflowId);
     selected = { workflowId, identity: own.identity };
   }
   if (plan.legacy && plan.legacy.owner !== selected?.workflowId) throw changedExport();
+  plan.fixed?.verify();
   return selected;
 }
 

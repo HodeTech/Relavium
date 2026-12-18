@@ -232,7 +232,7 @@ export interface NativePromptSnapshot {
     NativePickerSnapshot,
     'allDirectories' | 'page' | 'cursor' | 'loading' | 'hasNext' | 'hasPrevious' | 'retryable'
   > &
-    Pick<NativePickerOptions, 'purpose'>;
+    Pick<NativePickerOptions, 'purpose'> & { readonly editorId?: symbol };
   readonly message: string;
   readonly note: string;
   readonly options: readonly NativePromptOption[];
@@ -1292,6 +1292,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       return new Promise((resolve, reject) => {
         settle = resolve;
         resumeEnterUntil = now() + APPROVAL_LOCKOUT_MS;
+        const editorId = Symbol('picker');
         picker = createNativePicker({
           ...options,
           signal,
@@ -1314,6 +1315,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
               error: state.error,
               escape: options.escape ?? 'cancel',
               picker: {
+                editorId,
                 ...(options.purpose === undefined ? {} : { purpose: options.purpose }),
                 allDirectories: state.allDirectories,
                 page: state.page,

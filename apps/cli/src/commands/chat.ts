@@ -1,6 +1,6 @@
 import { savedChatActions } from '../home/saved-chat-actions.js';
 import { renameArgument } from './slash-line.js';
-import { editChatName } from '../chat/rename.js';
+import { editChatName, liveRenamePopup } from '../chat/rename.js';
 import { readChatBudget, seedMeter } from '../render/usage-summary.js';
 import { keyToken } from '../render/tui/legend.js';
 import { startDisplay } from '../render/surface-display.js';
@@ -3071,11 +3071,8 @@ export function createChatLineHandler(
       const current = names.read(built.sessionId, built.context.workingDir);
       const label = safeChatTitle(current?.title);
       store.setChatTitle(
-        label
-          ? label + (current?.clipped ? '…' : '')
-          : current?.hidden || persister.hasSavedTurns
-            ? 'Untitled'
-            : '',
+        label ? label : current?.hidden || persister.hasSavedTurns ? 'Untitled' : '',
+        !!label && current?.clipped === true,
       );
       return current;
     } catch {
@@ -3230,6 +3227,7 @@ export function createChatLineHandler(
   // and undo awaits), so two turns could race and the loser — possibly the person's message — surfaced as a
   // `not_active` fault. The chain serializes them instead; the second turn waits for the first to settle.
   let turnSerial: Promise<void> = Promise.resolve();
+  let reservedTurns = 0;
   // The engine can only abort a running turn. A user message may still
   // be waiting for the turn slot, instructions, the journal or a file.
   let userStop = new AbortController();
@@ -4233,6 +4231,7 @@ export function createChatLineHandler(
   }
 
   async function withTurnSlot(work: () => Promise<void>): Promise<void> {
+    reservedTurns += 1;
     const previous = turnSerial;
     let release: () => void = () => undefined;
     turnSerial = new Promise<void>((resolve) => {
@@ -4242,6 +4241,7 @@ export function createChatLineHandler(
     try {
       await work();
     } finally {
+      reservedTurns -= 1;
       release();
     }
   }
@@ -4393,7 +4393,7 @@ export function createChatLineHandler(
         if (localName) {
           const current = refreshName();
           if (current?.source === 'none' && current.seed !== 'legacy')
-            store.setChatTitle(localName.value + (localName.clipped ? '…' : ''));
+            store.setChatTitle(localName.value, localName.clipped);
         }
         for (const notice of pendingNotices) emitOutput(notice);
         if (skippedContext > 0 && built.instructions?.option.mode === 'headless')
@@ -4743,6 +4743,9 @@ export function createChatLineHandler(
         const snap = store.getSnapshot();
         return (
           !turnInFlight &&
+          reservedTurns === 0 &&
+          !workflowLaunchRunning &&
+          !delegatedDeliveryRunning &&
           !stop &&
           !cancelled &&
           !store.isSealed() &&
@@ -4758,7 +4761,7 @@ export function createChatLineHandler(
         store.note('Rename is available in an idle saved chat.', 'session');
         return;
       }
-      const flow = deps.notesFlow;
+      const flow = liveRenamePopup(deps.notesFlow);
       const active = flow.begin();
       try {
         const result = await editChatName({

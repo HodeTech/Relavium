@@ -4455,7 +4455,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   ): void => {
     if (active && consumeDraft && literalEvidenceIneligible)
       active.store.note('The draft changed during input. Type /rename again.');
-    else if (active && !active.store.renameChat(line)) {
+    else if (active && (turnInFlight(homeTurnFacts(state)) || !active.store.renameChat(line))) {
       active.store.note('Wait for this chat to be idle, then try /rename.');
       return;
     }
@@ -6537,6 +6537,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         key,
         () => !Object.values(overlayFlags()).some(Boolean) && deps.queueInputOwned?.() !== true,
         () => deps.announce?.(QUEUE_REMOVED_NOTICE),
+        () => !turnInFlight(homeTurnFacts(state)),
       ) === true
     ) {
       if (key.return === true) pickEnter.chosen(interruptNow());

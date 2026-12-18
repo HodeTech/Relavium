@@ -148,7 +148,10 @@ export function createNativePromptAcknowledgement(
     a.kind === 'picker' &&
     b.kind === 'picker' &&
     a.message === b.message &&
-    a.note === b.note;
+    // Result notes and row actions can change on every background read.
+    // Only edits may use this continuity, never selection or actions.
+    a.picker?.editorId !== undefined &&
+    a.picker.editorId === b.picker?.editorId;
   const unsubscribe = ui.subscribe(() => {
     const current = ui.getSnapshot();
     if (!sameCard(previous, current)) invalidateCard(samePickerPrompt(previous, current));
@@ -193,6 +196,7 @@ export function createNativePromptAcknowledgement(
     !key.downArrow &&
     !key.escape &&
     !key.meta &&
+    !(key.ctrl && /^[xr]$/iu.test(input)) &&
     // eslint-disable-next-line no-control-regex -- Raw submission/cancellation bytes never use editing-only custody.
     !/[\r\n\x1b\x03]/u.test(input) &&
     reduceEditorMotion(input, key) !== undefined;

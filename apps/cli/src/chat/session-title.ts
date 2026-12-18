@@ -3,6 +3,7 @@ import { captureChatTitle, chatName, type ChatTitleSource } from '@relavium/shar
 
 import type { SubmittedNoteSource } from '../notes/quote-sources.js';
 import { INVISIBLE_CHARS } from '../render/invisible-chars.js';
+import { looksLikeProviderKey } from '../render/provider-key-shape.js';
 import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { blankMarkerLookalikes, inertHomeField } from '../render/tui/home-row-text.js';
@@ -12,7 +13,8 @@ import { screenText } from '../render/tui/screen-text.js';
  * literal, validated spelling, including contextual emoji and punctuation. */
 function project(text: string): string {
   const comparison = text.normalize('NFKC').replace(INVISIBLE_CHARS, '');
-  return sanitizeUntrustedInline(text) === text &&
+  return !looksLikeProviderKey(text) &&
+    sanitizeUntrustedInline(text) === text &&
     screenText(text) === text &&
     inertHomeField(blankMarkerLookalikes(text)) === text &&
     flowLine(text) === comparison
@@ -40,7 +42,13 @@ export function authoredChatName(sources: readonly (SubmittedNoteSource | undefi
             ...(source.fileMarkers ? { fileMarkers: source.fileMarkers } : {}),
           },
   );
-  return captureChatTitle(candidates, sanitizeUntrusted, project);
+  // Check the entire bounded input, including both normalized forms, before
+  // making a compact seed. A cut can destroy the evidence of a credential.
+  return captureChatTitle(
+    candidates,
+    (text) => (looksLikeProviderKey(text) ? '' : sanitizeUntrusted(text)),
+    project,
+  );
 }
 
 /** Display only. Selection and writes always use the original bound ID. */

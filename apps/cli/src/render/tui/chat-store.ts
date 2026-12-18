@@ -183,7 +183,7 @@ export interface PendingApproval {
 /** The immutable snapshot the ink component reads each frame (a stable reference between flushes). */
 import type { ResultChips } from '../../delegation/report-selection.js';
 export interface ChatStoreSnapshot {
-  readonly chatTitle?: string | undefined;
+  readonly chatTitle?: { readonly value: string; readonly clipped: boolean } | undefined;
   readonly resultChips?: ResultChips | undefined;
   readonly queue: QueueState;
   readonly queueControls: QueueControls | undefined;
@@ -266,6 +266,7 @@ export interface ChatStoreController extends ChatStore {
     key: ChordKey,
     composerOwnsInput: () => boolean,
     onRemoved: () => void,
+    renameAllowed?: () => boolean,
   ) => boolean;
   bindQueueFrame: (
     head: QueuedMessage,
@@ -361,7 +362,7 @@ export interface ChatStoreController extends ChatStore {
    *  policy via `applyChatMode`. Flushes immediately (a mode switch feels instant). */
   bindRenameChat: (open: (raw: string) => void) => void;
   renameChat: (raw: string) => boolean;
-  setChatTitle: (value: string) => void;
+  setChatTitle: (value: string, clipped?: boolean) => void;
   setMode: (mode: ChatMode) => void;
   /** Set the active reasoning-effort tier for the footer + the `/models`/`/effort` reads (ADR-0066) — `undefined`
    *  clears it (a non-reasoning model / no tier). The caller also pushes the session override via
@@ -533,7 +534,7 @@ export function createChatStore(
   const claimedEnter = createPickEnterLock();
   const sheetEnter = createPickEnterLock();
   let reportedSheetEnter = false;
-  let chatTitle: string | undefined;
+  let chatTitle: ChatStoreSnapshot['chatTitle'];
   let rename: ((raw: string) => void) | undefined;
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
@@ -1189,7 +1190,7 @@ export function createChatStore(
       if (queue.items.length > 0) claimQueueEscape(performance.now());
     },
     consumeHeldQueueInput,
-    handleQueueInput: (input, key, composerOwnsInput, onRemoved) => {
+    handleQueueInput: (input, key, composerOwnsInput, onRemoved, renameAllowed = () => true) => {
       const controls = queueControls;
       const open = input === COALESCED_QUEUE_OPEN;
       const renameNow = input === '\x18r';
@@ -1203,7 +1204,7 @@ export function createChatStore(
         reportedQueueLetters.add('r');
         claimedQueueInput.chosen(performance.now());
         flush();
-        renameChat('/rename');
+        if (renameAllowed()) renameChat('/rename');
       };
       if (bundled) {
         if (
@@ -1213,6 +1214,7 @@ export function createChatStore(
           key.eventType !== 'repeat' &&
           key.eventType !== 'release' &&
           controls === undefined &&
+          renameAllowed() &&
           canRename()
         )
           launchRename();
@@ -1225,7 +1227,7 @@ export function createChatStore(
       const plain = plainQueueKey(key);
       const press = key.eventType !== 'repeat' && key.eventType !== 'release';
       if (controls === undefined) {
-        const editing = !open && canRename();
+        const editing = !open && renameAllowed() && canRename();
         if (press && (frameMatches || editing)) {
           if (open && plain) reportedQueueLetters.add('q');
           queueControls =
@@ -2169,9 +2171,9 @@ export function createChatStore(
       rename = open;
     },
     renameChat,
-    setChatTitle: (next) => {
-      if (chatTitle === next) return;
-      chatTitle = next;
+    setChatTitle: (value, clipped = false) => {
+      if (chatTitle?.value === value && chatTitle.clipped === clipped) return;
+      chatTitle = { value, clipped };
       flush();
     },
     setMode: (next) => {

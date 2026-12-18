@@ -1875,3 +1875,89 @@ interactive replay counts as this evidence.
 The repeat passed 28 workspace tasks and seven builds. The CLI reported
 36,734 passed and 84 skipped. The database suite passed 1,533. The
 permanent workload lists 571 CLI and 77 shared or database cases.
+
+### Step 6a · First review and corrections
+
+Three fresh reviewers inspected `5cb8d373a..0a72b6850`. They requested
+changes. The Home refresh issue appeared independently in two reports.
+Counting it once gives one blocker, five high, ten medium and three low
+findings.
+
+1. **Sensitive names.** Synthetic provider credentials that the ordinary
+   key detector recognized survived diagnostic masking. A full credential
+   could enter the field and a clipped prefix could enter the permanent
+   seed. Apply both checks to the bounded source before clipping and to the
+   editor and display representations. A real prompt snapshot and six
+   credential families or spellings cover the gap. A decomposed Hangul
+   example also exceeded 512 bytes before NFC. Enforce the original and
+   stored bounds.
+2. **Project and file ownership.** A lexical alias into another project's
+   subdirectory led the same relative preview to two different files.
+   Require canonical project discovery to agree with the saved workspace.
+   A second owner could arrive after review of a fixed identity.
+   Compare bounded workflow and agent inventories around discovery and
+   publication. Require an unambiguous stem and slug. Only the separately
+   guarded target can change during placement. Keep the single script
+   recovery attempt bound to the same source and directory. A fixed
+   nonempty seed with no source could expose a hidden prefix. Refuse
+   impossible metadata, including a conflicting original local name.
+   Eight CLI and two database cases failed before correction. A further
+   same-size agent edit exercises the catalog guard. The existing gap
+   between a final filesystem check and the operating system's placement
+   remains.
+3. **Keyboard ownership.** A submit can hold the host before the engine
+   marks a turn running. Check host activity on direct, split and bundled
+   entry, and track reservations across the handler's serialized turn
+   preflight. Queue controls remain available. Use a framed two-step
+   popup for a live name. Both hosts now check the live descriptor and
+   the overlay over a conversation. On the first focused run the former
+   matrix fixture still expected zero overlays and a test tried a cleanup
+   method absent from the Home controller. Corrected the harness and
+   repeated the 40 focused cases successfully.
+4. **Spelling, filter and receipt.** The old header projection rewrote
+   punctuation, compatibility forms and emoji. Keep the verified spelling
+   and store the host cut separately. A disappearing Actions hint made
+   the rapid query `fix` stop after `f`. Give each filter editor one
+   identity across loading and results. Require the current measured
+   result for actions and selection. Preserve the cursor with the query.
+   Retire receipts on navigation and offer an edit for an empty filter.
+   A same-connection rename leaves SQLite's data version unchanged.
+   Refresh Home and advance its own generation after saving.
+5. **History integrity.** Share bounded display checks, including the
+   filtered lookahead, and the batched unsettled-owner check for Archive
+   and Chat history. Reject stale context updates on hidden owners.
+   Count every removal membership before hiding rows. A simulated ignored
+   insert in the second batch now rolls back the first. Seven database
+   controls failed before correction. A failed Home refresh after a
+   committed archive or restore now keeps its counts and reports how to
+   refresh. The Maintenance index links to Chat history.
+6. **Upgrade.** Two independent interruption probes preserved the old
+   records. The permanent file-backed test installs through 0061, forces a
+   collision at the final DDL statement, reopens, then applies migrations
+   twice. The first fixture omitted the workspace from the session context,
+   which the reader refused. With a consistent owner the test passed for
+   both a null and a hidden old title, unchanged usage revisions and a
+   clean foreign key check.
+
+**Repeat on a terminal.** The corrected build in isolated 80×24 tmux
+sessions with NO_COLOR showed `/rename` from chat with the Name and Review
+steps, Tab to select the action and a separate Enter to save. Both
+renderers preserved `Edit  draft` in the database and `draft 77` after
+Esc, with revision one and no messages. A second replay used the packaged
+Home entry with 1,001 rows. After typing `fix`, Left, Actions, Rename
+and save, the filter showed the cursor before `x`. Inserting `!` yielded
+`fi!x`. After Esc and Down the first recent row in both renderers read
+`Item 0001 fix  Retry`. The first capture had only shown the collapsed
+Home. Repeating with Down exposed the actual row.
+
+**Integrated check.** The database passed 1,544 cases. The first
+workspace run passed 27 of 28 tasks. A separate static backdrop suite
+tried to read Rename's live popup geometry during test collection,
+when no flow existed. Classify both live Mode and Rename frames by the
+shared geometry function. The mounted matrix checks their backdrop with
+a conversation behind the popup. The 1,044 chat matrix cases and all 38
+standalone backdrop tests passed.
+
+The repeat passed 28 workspace tasks and seven builds. CLI tests
+reported 36,758 passed and 84 skipped. The permanent CLI workload
+remains 571. All 23 usage and 141 secret control sites are unique.
