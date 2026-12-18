@@ -871,6 +871,44 @@ These columns exist in the DDL and **nothing writes them**; a row always holds t
 
 The fold that writes the derived `runs` / `step_executions` / `run_costs` rows (`applyDerived`) is **exhaustive over `RunEvent`**: every event type is an explicit case, the ones that write nothing say why, and the switch ends in `assertNever`, so a new durable event type cannot be dropped silently ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §4).
 
+### Saved names and deleted chats
+
+Migration [0062](../../../packages/db/drizzle/0062_saved_chat_names_and_removals.sql)
+adds two independent records for each kind of change. Their foreign keys
+refer to `agent_sessions.id`. No transcript read is needed for the upgrade.
+
+- `session_names` is keyed by `session_id`. The display `source` begins
+  at `none` with null `value` and `comparison` and revision zero. A
+  validated `local` or `user` name has a positive `revision`, NFC `value`
+  and its NFKC `comparison`. The schema also reserves `model`. Only a
+  local name may carry the `clipped` bit. A user save compares the
+  revision inside the session writer claim, checks the stored project,
+  visibility and database identity, and updates the metadata alone.
+  Keeping a local spelling changes its ownership. Saving an unchanged
+  user name changes nothing. Ordinary session writes preserve both names.
+- `seed` tells the [workflow exporter](../contracts/agent-session-spec.md#export-to-workflow)
+  how to interpret `agent_sessions.title`. Upgrade marks existing rows
+  `legacy` and leaves their display name absent. A new undecided record
+  starts `pending`. The first retained user turn or earlier authorized
+  export changes that to `fixed`. A fixed null means the ID fallback.
+  `session_seed_fixed` rejects a change to a legacy or fixed seed.
+- `chat_removals` is keyed by `session_id`. Each member records the
+  operation ID, canonical working directory and removal time. Publication
+  sets `deleted_at` to that time and requires a null `history_archive_id`.
+  The project index orders deleted rows by descending removal time and
+  session ID. Restore verifies the current operation and clears only
+  its reviewed rows and tombstones. Other members retain their identities.
+  A later move creates a new operation. An archive restore refuses
+  mixed provenance.
+
+[Chat history](../cli/settings.md#chat-history) reviews a bounded explicit
+selection by ID or scans a project in groups of 100. A cancelled, stale or
+partial scan cannot authorize publication. Sole access, the database
+revision, membership, retained work and accounting evidence are rechecked
+in the publication path. The same review cannot be replayed. The original
+costs, receipts and dependent content remain associated with the same
+owner. A maintenance write conveys no authority to dispatch work.
+
 ### Agent-session tables
 
 These tables persist **agent sessions** (the agent-first chat entry point —
@@ -899,7 +937,7 @@ preserve their ordered fallback entries and attempt budgets without deduplicatio
 | `agent_id` | TEXT | NULL REFERENCES `agents(id)` |
 | `agent_slug` | TEXT | NOT NULL — the authored `agent_ref` the session is bound to |
 | `agent_snapshot` | TEXT (JSON) | NULL — frozen agent config for reproducibility |
-| `title` | TEXT | NULL — display title (derived from the first message or user-set) |
+| `title` | TEXT | Nullable workflow export seed. See [Saved names and deleted chats](#saved-names-and-deleted-chats). |
 | `model_id` | TEXT | NULL REFERENCES `model_catalog(id)` — the session's **configured primary** model (resolved at start); the actual per-turn model, which may differ under fallback, is `session_messages.model_id` |
 | `working_dir` | TEXT | NULL — session-context workspace root |
 | `git_ref` | TEXT | NULL — branch/commit at session start, for provenance |
@@ -1028,7 +1066,10 @@ updates. Canonical reads never inspect the display column.
 `SessionStore.listSessionPage` selects only ID, title, agent slug, update time and
 working directory. It never loads transcript, context, snapshot or usage rows.
 Optional `workingDir` scopes exactly; omission lists all directories. `title` is
-a literal substring (up to 256 characters), with SQL LIKE metacharacters escaped.
+a literal substring of the effective display label. Normalize both operands to
+NFKC, bound both original and comparison query to 256 UTF-16 units and
+escape LIKE metacharacters. Keep SQLite's existing case behavior. Validate
+the bounded page and lookahead before returning a filtered result.
 Limit defaults to 20 and is bounded to 1–100; the picker requests six.
 Ordering is `(updated_at DESC, id DESC)`, using bounded forward/backward keyset
 cursors and one lookahead row. Invalid options refuse with a fixed discovery

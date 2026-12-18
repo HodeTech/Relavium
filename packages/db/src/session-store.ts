@@ -1,3 +1,4 @@
+import { displayName, displayNameColumns } from './session-display-name.js';
 import {
   RelaviumError,
   AgentSessionSchema,
@@ -5,12 +6,13 @@ import {
   SessionMessageSchema,
   SessionMessageMetaSchema,
   type AgentSessionRecord,
+  type LocalChatName,
   type UsageCoverage,
   type UsageInvocation,
   type SessionMessage,
   type SessionToolCallPart,
 } from '@relavium/shared';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { visitSessionSummaries, type SummaryVisitor } from './session-summaries.js';
@@ -37,7 +39,9 @@ import {
   type SessionActiveContextCommit,
 } from './active-context.js';
 import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
+import { createSessionExportStore, initializeChatName, retainChatName } from './chat-name-store.js';
 import {
+  sessionNames,
   agentSessions,
   sessionMessages,
   type AgentSessionRow,
@@ -183,6 +187,19 @@ export function toAgentSessionRow(record: AgentSessionRecord): NewAgentSessionRo
   };
 }
 
+type ListedSession = AgentSessionRecord & { readonly titleClipped?: true };
+
+function listedSession(
+  row: AgentSessionRow & {
+    readonly nameComparison: string | null;
+    readonly nameClipped: boolean | null;
+  },
+): ListedSession {
+  const title = displayName(row);
+  const session = fromAgentSessionRow({ ...row, title });
+  return title !== null && row.nameClipped ? { ...session, titleClipped: true } : session;
+}
+
 /**
  * Reconstruct an {@link AgentSessionRecord} from a row. The Zod parse validates **schema-level** integrity
  * (a wrong type / out-of-set enum is rejected with a typed `ZodError`); a non-JSON byte-corruption in a JSON
@@ -235,6 +252,7 @@ export function fromAgentSessionRow(row: AgentSessionRow): AgentSessionRecord {
 function mutableSessionColumns(record: AgentSessionRecord): Partial<NewAgentSessionRow> {
   const mutable: Partial<NewAgentSessionRow> = { ...toAgentSessionRow(record) };
   delete mutable.id;
+  delete mutable.title;
   delete mutable.createdAt;
   delete mutable.totalCostMicrocents;
   // ADR-0074 §4: the conservative total has exactly ONE writer too — `recordSessionConservativeCommitment`,
@@ -475,6 +493,7 @@ export interface SessionRecordSlot {
 
 /** One atomic turn write: the messages to append (in order) plus the session row to flush. */
 export interface SessionTurnWrite {
+  readonly localName?: LocalChatName;
   readonly selectionRevision?: number;
   /** Transcript rows to append, in ascending `sequenceNumber` order. May be empty (a row-less flush). */
   readonly messages: readonly {
@@ -486,7 +505,7 @@ export interface SessionTurnWrite {
   readonly activeContext?: SessionActiveContextCommit;
 }
 
-export interface SessionStore {
+export interface SessionStore extends ReturnType<typeof createSessionExportStore> {
   /**
    * Single-writer durable effect identity; independent of transcript projection and max_turns.
    * Owns its outer commit and refuses transaction_active if called inside any open transaction.
@@ -527,7 +546,7 @@ export interface SessionStore {
     readonly limit?: number;
     readonly workingDir?: string;
     readonly onUnreadable?: (sessionId: string) => void;
-  }) => AgentSessionRecord[];
+  }) => ListedSession[];
   listSessionPage: (opts?: SessionPageOptions) => SessionPage;
   /**
    * How many live sessions were started in `workingDir`: exactly the rows `listSessions({ workingDir })` holds unbounded, soft-deleted
@@ -677,7 +696,7 @@ export function createSessionStore(db: Db): SessionStore {
     readonly limit?: number;
     readonly workingDir?: string;
     readonly onUnreadable?: (sessionId: string) => void;
-  }): AgentSessionRecord[] => {
+  }): ListedSession[] => {
     // This ORDER BY is index-served (idx_agent_sessions_updated, no filesort; with a directory,
     // idx_agent_sessions_working_dir_updated); both plans are pinned by apps/cli/src/harness/perf-budget.e2e.test.ts
     // (2.5.I S5, MVP-11 unit 7) — keep the WHERE/ORDER BY in sync with that budget. `'workingDir' in opts` rather than
@@ -690,8 +709,9 @@ export function createSessionStore(db: Db): SessionStore {
           )
         : isNull(agentSessions.deletedAt);
     const query = db
-      .select()
+      .select({ ...getTableColumns(agentSessions), ...displayNameColumns })
       .from(agentSessions)
+      .leftJoin(sessionNames, eq(sessionNames.sessionId, agentSessions.id))
       .where(where)
       .orderBy(desc(agentSessions.updatedAt), desc(agentSessions.id));
     // Only a FINITE POSITIVE INTEGER bounds the read; anything else (undefined, `≤0`, a fraction, `NaN`,
@@ -703,12 +723,12 @@ export function createSessionStore(db: Db): SessionStore {
         ? query.limit(limit).all()
         : query.all();
     const onUnreadable = opts?.onUnreadable;
-    if (onUnreadable === undefined) return rows.map(fromAgentSessionRow);
+    if (onUnreadable === undefined) return rows.map(listedSession);
     // Per-row isolation: one row that does not parse is reported and skipped, never the read of every other row.
-    const readable: AgentSessionRecord[] = [];
+    const readable: ListedSession[] = [];
     for (const row of rows) {
       try {
-        readable.push(fromAgentSessionRow(row));
+        readable.push(listedSession(row));
       } catch {
         onUnreadable(row.id);
       }
@@ -744,7 +764,8 @@ export function createSessionStore(db: Db): SessionStore {
         createdAt: sessionMessages.createdAt,
       })
       .from(sessionMessages)
-      .where(eq(sessionMessages.sessionId, sessionId))
+      .innerJoin(agentSessions, eq(agentSessions.id, sessionMessages.sessionId))
+      .where(and(eq(sessionMessages.sessionId, sessionId), isNull(agentSessions.deletedAt)))
       .orderBy(asc(sessionMessages.sequenceNumber))
       .all()
       .map(fromSessionMessageRow);
@@ -763,9 +784,11 @@ export function createSessionStore(db: Db): SessionStore {
         text: sessionMessages.userDisplayText,
       })
       .from(sessionMessages)
+      .innerJoin(agentSessions, eq(agentSessions.id, sessionMessages.sessionId))
       .where(
         and(
           eq(sessionMessages.sessionId, sessionId),
+          isNull(agentSessions.deletedAt),
           inArray(sessionMessages.sequenceNumber, [...sequenceNumbers]),
         ),
       )
@@ -802,6 +825,7 @@ export function createSessionStore(db: Db): SessionStore {
       }));
 
   return {
+    ...createSessionExportStore(db),
     reserveEffectTurnKey: (sessionId, revision) =>
       reserveSessionEffectTurnKey(db, sessionId, revision),
     reserveOneShotEffectTurnKey: (sessionId, now) =>
@@ -811,9 +835,10 @@ export function createSessionStore(db: Db): SessionStore {
     createSession: (record) => {
       withSessionUsageWrite(db, [record.id], (tx) => {
         tx.insert(agentSessions).values(toAgentSessionRow(record)).run();
+        initializeChatName(tx, record.id, record.title !== undefined);
       });
     },
-    writeTurn: ({ messages, session, activeContext, selectionRevision }) => {
+    writeTurn: ({ messages, session, activeContext, selectionRevision, localName }) => {
       if (
         activeContext !== undefined &&
         (messages[0]?.message.role !== 'user' ||
@@ -839,6 +864,15 @@ export function createSessionStore(db: Db): SessionStore {
             tx.insert(sessionMessages).values(toSessionMessageRow(message, meta)).run();
           }
           if (session !== undefined) {
+            const last = messages.at(-1)?.message;
+            if (
+              messages[0]?.message.role === 'user' &&
+              (last?.role === 'assistant' || last?.interruption !== undefined)
+            ) {
+              if (messages.some(({ message }) => message.sessionId !== session.id))
+                throw new SessionMessageBoundaryError('metadata_invalid');
+              retainChatName(tx, session.id, session.context.workingDir, localName);
+            }
             tx.update(agentSessions)
               .set(
                 selectionRevision === undefined

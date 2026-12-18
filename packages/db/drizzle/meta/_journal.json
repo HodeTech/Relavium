@@ -435,6 +435,13 @@
       "when": 1797396307596,
       "tag": "0061_absent_model_restriction_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1797589931273,
+      "tag": "0062_saved_chat_names_and_removals",
+      "breakpoints": true
     }
   ]
 }

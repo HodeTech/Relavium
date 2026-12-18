@@ -1,13 +1,14 @@
+import { displayName, displayNameColumns } from './session-display-name.js';
 import {
   AgentSessionSchema,
   UsageCoverageSchema,
   type UsageCoverage,
   type AgentSessionRecord,
 } from '@relavium/shared';
-import { and, desc, inArray, isNull, sql, type SQLWrapper } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql, type SQLWrapper } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
-import { agentSessions, sessionCosts } from './schema.js';
+import { agentSessions, sessionNames, sessionCosts } from './schema.js';
 import { validateUsageRevision } from './session-usage-write.js';
 import { epochMsToIso } from './time.js';
 
@@ -27,6 +28,7 @@ type SummaryIdentity = Pick<AgentSessionRecord, keyof typeof summaryFields>;
 
 /** Discovery/accounting only: no transcript, context or per-model attribution is loaded. */
 export type SessionSummary = SummaryIdentity & {
+  readonly titleClipped?: true;
   readonly usageCoverage: UsageCoverage;
   readonly unpricedCalls: number;
 };
@@ -107,7 +109,7 @@ export function visitSessionSummaries(db: Db, visit: SummaryVisitor): void {
         .select({
           id: agentSessions.id,
           agentSlug: agentSessions.agentSlug,
-          title: agentSessions.title,
+          ...displayNameColumns,
           status: agentSessions.status,
           modelId: agentSessions.modelId,
           createdAt: agentSessions.createdAt,
@@ -120,6 +122,7 @@ export function visitSessionSummaries(db: Db, visit: SummaryVisitor): void {
           unknownCalls: agentSessions.usageUnknownCalls,
         })
         .from(agentSessions)
+        .leftJoin(sessionNames, eq(sessionNames.sessionId, agentSessions.id))
         .where(
           and(
             isNull(agentSessions.deletedAt),
@@ -150,10 +153,11 @@ export function visitSessionSummaries(db: Db, visit: SummaryVisitor): void {
           );
       for (const row of rows) {
         validateUsageRevision(row.revision, row.acknowledged);
+        const title = displayName(row);
         const identity = SummaryIdentitySchema.parse({
           id: row.id,
           agentSlug: row.agentSlug,
-          ...(row.title === null ? {} : { title: row.title }),
+          ...(title === null ? {} : { title }),
           status: row.status,
           ...(row.modelId === null ? {} : { modelId: row.modelId }),
           createdAt: epochMsToIso(row.createdAt),
@@ -162,6 +166,7 @@ export function visitSessionSummaries(db: Db, visit: SummaryVisitor): void {
         });
         const summary = {
           ...identity,
+          ...(title !== null && row.nameClipped ? { titleClipped: true as const } : {}),
           usageCoverage: UsageCoverageSchema.parse({
             unverified: row.unverified || row.revision !== row.acknowledged,
             pendingInvocations: row.pendingInvocations,

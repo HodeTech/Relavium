@@ -5,6 +5,7 @@ import {
 } from '@relavium/shared';
 import { eq } from 'drizzle-orm';
 
+import { initializeChatName } from './chat-name-store.js';
 import type { Db } from './client.js';
 import { publishFreshSelection } from './model-selection-store.js';
 import { agentSessions } from './schema.js';
@@ -103,6 +104,7 @@ export function createSessionUsageStore(db: Db): SessionUsageStore {
             .values(selection === undefined ? row : { ...row, agentSnapshot: null })
             .run();
           if (owner.changes !== 1) throw new SessionUsageError('history_invalid');
+          initializeChatName(tx, row.id, seed.title !== undefined);
           // The ONLY clearing write: this transaction just inserted a genuinely new, empty owner.
           const cleared = tx
             .update(agentSessions)

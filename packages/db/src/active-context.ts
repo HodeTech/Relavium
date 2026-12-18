@@ -1,8 +1,8 @@
 import { RelaviumError, SKILL_BOUNDS, deepStructuralEquals } from '@relavium/shared';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, isNull, asc, eq } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
-import { sessionActiveContext } from './schema.js';
+import { agentSessions, sessionActiveContext } from './schema.js';
 import { withSessionUsageWrite } from './session-usage-write.js';
 
 export type SessionActiveContextItem = Omit<typeof sessionActiveContext.$inferSelect, 'sessionId'>;
@@ -41,7 +41,8 @@ function readActiveContext(db: Db | TxDb, sessionId: string): SessionActiveConte
       activatedOrdinal: sessionActiveContext.activatedOrdinal,
     })
     .from(sessionActiveContext)
-    .where(eq(sessionActiveContext.sessionId, sessionId))
+    .innerJoin(agentSessions, eq(agentSessions.id, sessionActiveContext.sessionId))
+    .where(and(eq(sessionActiveContext.sessionId, sessionId), isNull(agentSessions.deletedAt)))
     .orderBy(
       asc(sessionActiveContext.activatedSeq),
       asc(sessionActiveContext.activatedOrdinal),

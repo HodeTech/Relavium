@@ -2,14 +2,13 @@ import { fileURLToPath } from 'node:url';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { expect, it } from 'vitest';
 import { createClient } from './client.js';
-import { createSessionUsageStore } from './session-usage-store.js';
 
 const migrations = readMigrationFiles({
   migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
 });
 
 it('preserves earlier triggers, rowids, receipts and foreign keys on upgrade from 0058', () => {
-  const { db, sqlite } = createClient();
+  const { sqlite } = createClient();
   try {
     const apply = (index: number) => {
       const migration = migrations[index];
@@ -25,12 +24,11 @@ it('preserves earlier triggers, rowids, receipts and foreign keys on upgrade fro
         .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
         .all();
     const original = triggers();
-    createSessionUsageStore(db).createFreshSession({
-      id: 's',
-      agentSlug: 'chat',
-      context: { workingDir: '/work', fsScopeTier: 'sandboxed' },
-      createdAt: '2026-12-12T00:00:00Z',
-    });
+    // Use the 0058 owner shape. The current writer also creates name
+    // metadata in a table that does not exist at this boundary.
+    sqlite.exec(`INSERT INTO agent_sessions
+      (id, agent_slug, working_dir, context_json, created_at, updated_at)
+      VALUES ('s', 'chat','/work','{"workingDir":"/work","fsScopeTier":"sandboxed"}',1797033600000,1797033600000)`);
     sqlite.exec(`
       INSERT INTO session_model_attempts VALUES ('s',1,'producer',1,0,'{}','a','complete',20,4,1,1);
       INSERT INTO session_model_attempts VALUES ('s',2,'producer',1,0,'{}','a','pending',NULL,NULL,NULL,NULL);

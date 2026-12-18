@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, desc, eq, getTableColumns, notInArray, sql } from 'drizzle-orm';
+import { and, isNull, desc, eq, getTableColumns, notInArray, sql } from 'drizzle-orm';
 
 import type { Db } from './client.js';
-import { sessionActivity } from './schema.js';
+import { agentSessions, sessionActivity } from './schema.js';
 
 /** The bounded operator-facing summary of one settled worker or inline run. */
 export interface SessionActivityRecord {
@@ -78,7 +78,8 @@ export function listSessionActivity(db: Db, sessionId: string): readonly Session
       payloadJson: sql<string>`CASE WHEN length(cast(${sessionActivity.payloadJson} as blob)) <= ${MAX_ACTIVITY_BYTES} THEN ${sessionActivity.payloadJson} ELSE '' END`,
     })
     .from(sessionActivity)
-    .where(eq(sessionActivity.sessionId, sessionId))
+    .innerJoin(agentSessions, eq(agentSessions.id, sessionActivity.sessionId))
+    .where(and(eq(sessionActivity.sessionId, sessionId), isNull(agentSessions.deletedAt)))
     .orderBy(desc(sessionActivity.createdAt), desc(sessionActivity.id))
     .limit(SESSION_ACTIVITY_LIMIT)
     .all();

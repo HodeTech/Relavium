@@ -159,7 +159,10 @@ export interface EffectJournalStore {
  *
  * The separator lives INSIDE the prefix, so `s1` can never match `s10`'s rows.
  */
-function scopeRange(prefix: string): { readonly from: string; readonly toExclusive: string } {
+export function scopeRange(prefix: string): {
+  readonly from: string;
+  readonly toExclusive: string;
+} {
   return { from: prefix, toExclusive: `${prefix.slice(0, -1)};` };
 }
 

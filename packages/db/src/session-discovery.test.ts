@@ -1,3 +1,4 @@
+import { createChatNameStore } from './chat-name-store.js';
 import type { AgentSessionRecord } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
@@ -32,6 +33,14 @@ function seed(
     updatedAt: timestamp,
     ...changes,
   });
+  if (!changes.deletedAt)
+    createChatNameStore(client.db).rename({
+      id,
+      workingDir,
+      expectedRevision: 0,
+      verify: () => true,
+      name: { value: title, comparison: title.normalize('NFKC') },
+    });
 }
 
 describe('bounded indexed session discovery', () => {
@@ -84,6 +93,39 @@ describe('bounded indexed session discovery', () => {
     expect(store.listSessionPage({ title: filter }).sessions.map((s) => s.id)).toEqual([id]);
     expect(store.listSessionPage({ title: "%' OR 1=1 --" }).sessions).toEqual([]);
     expect(store.listSessionPage({ workingDir: "' OR 1=1 --" }).sessions).toEqual([]);
+  });
+
+  it('uses the same validated value in all readers and refuses a damaged filtered page', () => {
+    seed('valid', '/workspace', 'Ödeme…  99%_\\👩‍💻');
+    const title = 'Ödeme…  99%_\\👩‍💻';
+    expect(store.listSessionPage({ title: title.normalize('NFD') }).sessions[0]?.title).toBe(title);
+    seed('z', '/workspace', 'New text');
+    client.sqlite
+      .prepare("UPDATE session_names SET comparison='Hidden old spelling' WHERE session_id='z'")
+      .run();
+    expect(store.listSessionPage().sessions[0]?.title).toBeUndefined();
+    expect(store.listSessions()[0]?.title).toBeUndefined();
+    const labels: (string | undefined)[] = [];
+    store.visitSessionSummaries((row) => labels.push(row.title));
+    expect(labels).toEqual([undefined, title]);
+    expect(() => store.listSessionPage({ title: 'old spell' })).toThrow(
+      SessionDiscoveryBoundaryError,
+    );
+  });
+
+  it('checks the host projection before a matching row can authorize paging', () => {
+    seed('z', '/workspace', 'Match one');
+    seed('y', '/workspace', 'Match hidden');
+    const acceptTitle = (value: string) => value !== 'Match hidden';
+    expect(() => store.listSessionPage({ title: 'Match', limit: 1, acceptTitle })).toThrow(
+      SessionDiscoveryBoundaryError,
+    );
+    expect(
+      store
+        .listSessionPage({ title: 'Match one', limit: 1, acceptTitle })
+        .sessions.map((row) => row.id),
+    ).toEqual(['z']);
+    expect(store.listSessionPage({ acceptTitle }).sessions[1]?.title).toBeUndefined();
   });
 
   it.each([0, -1, 1.5, 101, Number.NaN, Number.POSITIVE_INFINITY])(

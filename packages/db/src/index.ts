@@ -351,6 +351,18 @@ export type {
   SessionUsageInvocationInput,
   SessionUsageOwner,
 } from './session-usage-receipt.js';
+export { ChatNameError, createChatNameStore, type SavedChatName } from './chat-name-store.js';
+export {
+  createChatHistoryStore,
+  CHAT_HISTORY_SELECTION_LIMIT,
+  type ChatHistoryAction,
+  type ChatHistoryCursor,
+  type ChatHistoryPage,
+  type ChatHistoryReview,
+  type ChatHistoryRow,
+  type ChatHistoryOptions,
+  type ChatHistoryStore,
+} from './chat-history-store.js';
 export { SessionDiscoveryBoundaryError } from './session-discovery.js';
 export type {
   SessionPage,

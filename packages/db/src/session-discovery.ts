@@ -1,7 +1,8 @@
-import { AgentSessionSchema, RelaviumError } from '@relavium/shared';
+import { displayName, displayNameColumns } from './session-display-name.js';
+import { AgentSessionSchema, RelaviumError, chatNameQuery } from '@relavium/shared';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
-import { agentSessions } from './schema.js';
+import { agentSessions, sessionNames } from './schema.js';
 import { epochMsToIso, isoToEpochMs } from './time.js';
 
 export interface SessionPageCursor {
@@ -17,6 +18,8 @@ export interface SessionPageOptions {
   readonly workingDir?: string;
   /** Literal title substring; SQL wildcards in the input remain literal. */
   readonly title?: string;
+  /** An additional display admission check, confined to the returned page and lookahead. */
+  readonly acceptTitle?: (value: string) => boolean;
   readonly cursor?: SessionPageCursor;
   readonly direction?: 'forward' | 'backward';
   readonly limit?: number;
@@ -25,6 +28,8 @@ export interface SessionPageRow {
   readonly id: string;
   readonly agentSlug: string;
   readonly title?: string;
+  readonly nameRevision?: number;
+  readonly clipped?: boolean;
   readonly updatedAt: string;
   readonly workingDir: string;
 }
@@ -94,26 +99,30 @@ export function listSessionPage(db: Db, options: SessionPageOptions = {}): Sessi
   const cursor = options.cursor === undefined ? undefined : CursorSchema.safeParse(options.cursor);
   if (cursor !== undefined && !cursor.success) throw new SessionDiscoveryBoundaryError();
   const after = cursor?.success === true ? cursor.data : undefined;
+  const comparison = chatNameQuery(options.title ?? '');
+  if (comparison === undefined) throw new SessionDiscoveryBoundaryError();
   const pattern =
-    options.title === undefined || options.title.length === 0
-      ? undefined
-      : `%${options.title.replace(/[\\%_]/gu, '\\$&')}%`;
+    comparison.length === 0 ? undefined : `%${comparison.replace(/[\\%_]/gu, '\\$&')}%`;
   const rows = db
     .select({
       id: agentSessions.id,
-      title: agentSessions.title,
+      ...displayNameColumns,
+      revision: sessionNames.revision,
       agentSlug: agentSessions.agentSlug,
       updatedAt: agentSessions.updatedAt,
       workingDir: agentSessions.workingDir,
     })
     .from(agentSessions)
+    .leftJoin(sessionNames, eq(sessionNames.sessionId, agentSessions.id))
     .where(
       and(
         isNull(agentSessions.deletedAt),
         options.workingDir === undefined
           ? undefined
           : eq(agentSessions.workingDir, options.workingDir),
-        pattern === undefined ? undefined : sql`${agentSessions.title} like ${pattern} escape '\\'`,
+        pattern === undefined
+          ? undefined
+          : sql`${sessionNames.comparison} like ${pattern} escape '\\'`,
         after === undefined
           ? undefined
           : backward
@@ -127,7 +136,13 @@ export function listSessionPage(db: Db, options: SessionPageOptions = {}): Sessi
     )
     .limit(limit + 1)
     .all();
-  const selected = rows.slice(0, limit);
+  const selected = rows
+    .map((row) => {
+      const title = displayName(row, options.acceptTitle);
+      if (pattern !== undefined && title === null) throw new SessionDiscoveryBoundaryError();
+      return { ...row, title };
+    })
+    .slice(0, limit);
   const sessions = (backward ? selected.toReversed() : selected).map((row): SessionPageRow => {
     const parsed = IdentitySchema.safeParse({
       id: row.id,
@@ -142,6 +157,8 @@ export function listSessionPage(db: Db, options: SessionPageOptions = {}): Sessi
       agentSlug: parsed.data.agentSlug,
       updatedAt: parsed.data.updatedAt,
       ...(parsed.data.title === undefined ? {} : { title: parsed.data.title }),
+      ...(row.revision === null ? {} : { nameRevision: row.revision }),
+      ...(row.nameClipped && row.title !== null ? { clipped: true } : {}),
       workingDir: row.workingDir,
     };
   });

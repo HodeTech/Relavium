@@ -15,6 +15,7 @@ import { createHistoryArchiveStore, HistoryArchiveError } from './history-archiv
 import { createRunHistoryReader } from './run-history-store.js';
 import {
   agentSessions,
+  chatRemovals,
   historyArchives,
   mediaObjects,
   mediaReferences,
@@ -26,6 +27,9 @@ import {
   workflows,
   type NewRunRow,
 } from './schema.js';
+import { createChatHistoryStore } from './chat-history-store.js';
+import { spendOwnerSha256 } from './route-spend-store.js';
+import { createRouteUnpricedStore } from './route-unpriced-store.js';
 import { createSessionStore } from './session-store.js';
 
 const project = '/fixture/project';
@@ -414,3 +418,415 @@ it.skipIf(process.platform === 'win32')(
     }
   },
 );
+
+function chats(held = new Set<string>()) {
+  return createChatHistoryStore(client.db, project, {
+    uuid: randomUUID,
+    now: () => now,
+    heldSessions: () => held,
+    writerHeld: () => false,
+  });
+}
+
+it('moves only reviewed chats across pages and restores current members individually', async () => {
+  for (let i = 0; i < 13; i++) session('s' + String(i).padStart(2, '0'));
+  session('other', 'ended', otherProject);
+  session('busy', 'active');
+  session('held');
+  session('cost', 'ended', project, 1);
+  session('unresolved');
+  effect('session:unresolved:1');
+  run('untouched');
+  const history = chats(new Set(['held']));
+  const first = history.list('move', { limit: 6 });
+  if (!first.next) throw new Error('Missing next');
+  const next = history.list('move', { cursor: first.next, limit: 6 });
+  const a = first.rows.find((x) => !x.blocked),
+    b = next.rows.find((x) => !x.blocked);
+  if (!a || !b) throw new Error('Missing selection');
+  const review = await history.prepare('move', [a, b]);
+  expect(review.rows.map((x) => x.id)).toEqual([a.id, b.id]);
+  expect(review.publish()).toMatchObject({ count: 2, connectionVerified: true });
+  expect(() => review.publish()).toThrow();
+  const sessions = createSessionStore(client.db);
+  expect(sessions.loadFull(a.id)).toBeUndefined();
+  expect(sessions.loadFull('other')).toBeDefined();
+  const removed = history.list('restore').rows;
+  const restoreA = removed.find((x) => x.id === a.id);
+  const restoreB = removed.find((x) => x.id === b.id);
+  if (!restoreA || !restoreB) throw new Error('Missing removal');
+  const stale = await history.prepare('restore', [restoreA]);
+  expect((await history.prepare('restore', [restoreA])).publish().count).toBe(1);
+  expect(sessions.loadSession(a.id)?.totalCostMicrocents).toBe(20);
+  const again = history.list('move').rows.find((x) => x.id === a.id);
+  if (!again) throw new Error('Missing chat');
+  (await history.prepare('move', [again])).publish();
+  expect(() => stale.publish()).toThrow();
+  await expect(history.prepare('restore', [restoreA])).rejects.toThrow();
+  (await history.prepare('restore', [restoreB])).publish();
+  expect(sessions.loadSession(a.id)).toBeUndefined();
+  expect(sessions.loadSession(b.id)).toBeDefined();
+  const all = await history.prepare('move', 'all');
+  expect(all.rows).toHaveLength(12);
+  expect(all.excluded).toEqual({ inUse: 2, unsettled: 2 });
+  expect(all.publish().count).toBe(12);
+  expect(
+    sessions
+      .listSessions()
+      .map((x) => x.id)
+      .sort(),
+  ).toEqual(['busy', 'cost', 'held', 'other', 'unresolved']);
+  expect(client.db.select().from(runs).get()?.deletedAt).toBeNull();
+  expect(client.db.select().from(historyArchives).all()).toEqual([]);
+});
+
+it('invalidates the entire preview on cancellation, new work, contention or database mutation', async () => {
+  session('a');
+  session('b');
+  const held = new Set<string>();
+  const history = chats(held);
+  const stop = new AbortController();
+  const pending = history.prepare('move', 'all', stop.signal);
+  stop.abort();
+  await expect(pending).rejects.toThrow();
+  const claim = await history.prepare('move', 'all');
+  held.add('a');
+  expect(() => claim.publish()).toThrow();
+  held.clear();
+  const review = await history.prepare('move', 'all');
+  const peer = createClient(join(root, 'test.db'));
+  try {
+    peer.sqlite.prepare('SELECT id FROM agent_sessions').get();
+    expectBusy(() => review.publish());
+  } finally {
+    peer.sqlite.close();
+  }
+  const changed = await history.prepare('move', 'all');
+  effect('session:b:1');
+  expect(() => changed.publish()).toThrow();
+  expect(createSessionStore(client.db).listSessions()).toHaveLength(2);
+});
+
+it('never leaves partial membership or crosses the archive boundary', async () => {
+  session('a');
+  session('b');
+  run('other');
+  const history = chats();
+  client.sqlite.exec(
+    "CREATE TEMP TRIGGER refuse_move BEFORE UPDATE OF deleted_at ON agent_sessions WHEN OLD.id='b' BEGIN SELECT RAISE(ABORT,'fixture'); END",
+  );
+  const review = await history.prepare('move', 'all');
+  expect(() => review.publish()).toThrow();
+  expect(history.list('restore').rows).toEqual([]);
+  expect(history.list('move').rows).toHaveLength(2);
+  client.sqlite.exec('DROP TRIGGER refuse_move');
+  const first = history.list('move').rows.find((x) => x.id === 'a');
+  if (!first) throw new Error('Missing row');
+  (await history.prepare('move', [first])).publish();
+  const archive = createHistoryArchiveStore(client.db, project, {
+    uuid: randomUUID,
+    now: () => now,
+    heldRuns: () => new Set(),
+  });
+  (await archive.prepare()).publish();
+  expect(history.list('restore').rows.map((x) => x.id)).toEqual(['a']);
+  const savedArchive = archive.list()[0];
+  if (!savedArchive) throw new Error('No archive');
+  archive.restore(savedArchive);
+  expect(createSessionStore(client.db).loadFull('a')).toBeUndefined();
+  expect(createSessionStore(client.db).loadFull('b')).toBeDefined();
+});
+
+it('bounds a large all-chats review, pages ties and never publishes an interrupted selection', async () => {
+  client.sqlite.exec('BEGIN');
+  try {
+    const insert = client.sqlite.prepare(
+      "INSERT INTO agent_sessions(id,agent_slug,working_dir,context_json,status,created_at,updated_at) VALUES (?, 'test', ?, ?, 'ended',1,1)",
+    );
+    const metadata = client.sqlite.prepare('INSERT INTO session_names(session_id) VALUES (?)');
+    const acknowledge = client.sqlite.prepare(
+      'UPDATE agent_sessions SET usage_ack_revision=usage_mutation_revision WHERE id=?',
+    );
+    for (let i = 0; i < 1001; i++) {
+      const id = 'chat-' + String(i).padStart(4, '0');
+      insert.run(id, project, JSON.stringify({ workingDir: project, fsScopeTier: 'sandboxed' }));
+      metadata.run(id);
+      acknowledge.run(id);
+    }
+    client.sqlite.exec('COMMIT');
+  } catch (error) {
+    client.sqlite.exec('ROLLBACK');
+    throw error;
+  }
+  const history = chats();
+  const stop = new AbortController();
+  const preview = history.prepare('move', 'all', stop.signal);
+  setImmediate(() => stop.abort());
+  await expect(preview).rejects.toThrow();
+  expect(createSessionStore(client.db).countSessions({ workingDir: project })).toBe(1001);
+  const review = await history.prepare('move', 'all');
+  expect(review.rows).toHaveLength(1001);
+  expect(review.rows[0]?.id).toBe('chat-1000');
+  expect(review.rows.at(-1)?.id).toBe('chat-0000');
+  expect(review.publish().count).toBe(1001);
+  expect(createSessionStore(client.db).countSessions({ workingDir: project })).toBe(0);
+  expect((await history.prepare('restore', 'all')).publish().count).toBe(1001);
+  expect(createSessionStore(client.db).countSessions({ workingDir: project })).toBe(1001);
+});
+
+it('reviews exact IDs only and makes no folder-wide exclusion claim for a partial selection', async () => {
+  for (const id of ['a', 'b', 'c', 'd']) session(id);
+  session('held', 'active');
+  const seen: string[] = [];
+  const store = createChatHistoryStore(client.db, project, {
+    heldSessions: () => new Set(),
+    uuid: randomUUID,
+    now: () => now,
+    writerHeld: (id) => {
+      seen.push(id);
+      return false;
+    },
+  });
+  const list = store.list('move').rows;
+  const selected = list.filter((x) => x.id === 'd' || x.id === 'a');
+  seen.length = 0;
+  const review = await store.prepare('move', selected);
+  expect([...seen].sort()).toEqual(['a', 'd']);
+  expect(review).toMatchObject({ selectedOnly: true, excluded: { inUse: 0, unsettled: 0 } });
+  expect(review.publish().count).toBe(2);
+  expect([...new Set(seen)].sort()).toEqual(['a', 'd']);
+  const all = await store.prepare('move', 'all');
+  expect(all).not.toHaveProperty('selectedOnly');
+  expect(all.excluded).toEqual({ inUse: 1, unsettled: 0 });
+});
+
+it('rejects nested, read-only and interrupted reviews before any change', async () => {
+  session('a');
+  const store = chats();
+  client.sqlite.exec('BEGIN');
+  const nested = store.prepare('move', 'all');
+  client.sqlite.exec('ROLLBACK');
+  await expect(nested).rejects.toThrow(HistoryArchiveError);
+  client.sqlite.pragma('query_only=ON');
+  try {
+    await expect(store.prepare('move', 'all')).rejects.toThrow(HistoryArchiveError);
+  } finally {
+    client.sqlite.pragma('query_only=OFF');
+  }
+  const stop = new AbortController();
+  let interrupt = false;
+  const cancellable = createChatHistoryStore(client.db, project, {
+    heldSessions: () => new Set(),
+    uuid: randomUUID,
+    now: () => now,
+    writerHeld: () => {
+      if (interrupt) stop.abort();
+      return false;
+    },
+  });
+  const preview = await cancellable.prepare('move', 'all', stop.signal);
+  interrupt = true;
+  expect(() => preview.publish()).toThrow(HistoryArchiveError);
+  expect(store.list('move').rows).toHaveLength(1);
+  expect(client.db.select().from(chatRemovals).all()).toEqual([]);
+});
+
+it('validates the same authoritative project as the direct session reader', async () => {
+  session('corrupt');
+  const ambiguous =
+    '{"workingDir":"/fixture/project","workingDir":"/fixture/other","fsScopeTier":"sandboxed"}';
+  client.sqlite
+    .prepare('UPDATE agent_sessions SET context_json=? WHERE id=?')
+    .run(ambiguous, 'corrupt');
+  client.sqlite.exec('UPDATE agent_sessions SET usage_ack_revision=usage_mutation_revision');
+  expect(createSessionStore(client.db).loadSession('corrupt')?.context.workingDir).toBe(
+    otherProject,
+  );
+  await expect(chats().prepare('move', 'all')).rejects.toThrow(HistoryArchiveError);
+});
+
+it('keeps an unpriced charge with its owner throughout claim and settlement', async () => {
+  session('owner');
+  session('other');
+  const grants = createRouteUnpricedStore(client.db);
+  const owner = {
+    grantSha256: 'a'.repeat(64),
+    invocationId: 'invocation',
+    routeKey: 'b'.repeat(64),
+    provider: 'test',
+    route: 'test',
+    model: 'test',
+    maxInputTokens: 1,
+    maxOutputTokens: 1,
+    expiresAt: now + 1,
+    claimedAt: now,
+    ownerScopeSha256: spendOwnerSha256({ kind: 'session', id: 'owner' }),
+  };
+  expect(grants.claim(owner)).toBe(true);
+  const store = chats();
+  const review = await store.prepare('move', 'all');
+  expect(review.rows.map((x) => x.id)).toEqual(['other']);
+  expect(review.excluded.unsettled).toBe(1);
+  expect(grants.close(owner.grantSha256, owner.invocationId, 'uncertain')).toBe(true);
+  expect(() => review.publish()).toThrow(HistoryArchiveError);
+  expect((await store.prepare('move', 'all')).publish().count).toBe(1);
+  expect((await store.prepare('restore', 'all')).publish().count).toBe(1);
+  expect(store.list('move').rows.find((row) => row.id === 'owner')?.blocked).toBe('unsettled');
+  expect(grants.claim(owner)).toBe(false);
+});
+
+it('refuses an archive restore that would revive a chat with removal evidence', async () => {
+  session('a');
+  run('run');
+  const store = maintenance();
+  const { archive } = (await store.prepare()).publish();
+  client.db
+    .insert(chatRemovals)
+    .values({ sessionId: 'a', operationId: 'move', removedAt: now, workingDir: project })
+    .run();
+  expect(() => store.restore(archive)).toThrow(HistoryArchiveError);
+  expect(createSessionStore(client.db).loadSession('a')).toBeUndefined();
+  expect(client.db.select().from(runs).get()?.historyArchiveId).toBe(archive.id);
+  expect(store.list()).toEqual([archive]);
+});
+
+it('orders Deleted chats by removal time with a distinct cursor while keeping the chat timestamp', async () => {
+  session('a');
+  session('b');
+  session('c');
+  let at = now;
+  const store = createChatHistoryStore(client.db, project, {
+    heldSessions: () => new Set(),
+    uuid: randomUUID,
+    now: () => at,
+    writerHeld: () => false,
+  });
+  const visible = store.list('move', { limit: 1 });
+  if (!visible.next) throw new Error('Missing visible cursor');
+  (await store.prepare('move', visible.rows)).publish();
+  at++;
+  (await store.prepare('move', 'all')).publish();
+  const page = store.list('restore', { limit: 1 });
+  expect(page.rows.map((row) => row.id)).toEqual(['b']);
+  expect(page.rows[0]?.updatedAt).toBe(new Date(saved).getTime());
+  expect(page.next).toEqual({ removedAt: at, id: 'b' });
+  if (!page.next) throw new Error('Missing removal cursor');
+  const visibleCursor = visible.next;
+  const removedCursor = page.next;
+  expect(() => store.list('restore', { cursor: visibleCursor })).toThrow(HistoryArchiveError);
+  expect(() => store.list('move', { cursor: removedCursor })).toThrow(HistoryArchiveError);
+  expect(store.list('restore', { cursor: page.next }).rows.map((row) => row.id)).toEqual([
+    'a',
+    'c',
+  ]);
+});
+
+it('rechecks selected writers and folder-wide exclusions before visibility changes', async () => {
+  session('saved');
+  session('held');
+  const external = new Set(['held']);
+  const store = createChatHistoryStore(client.db, project, {
+    heldSessions: () => new Set(),
+    uuid: randomUUID,
+    now: () => now,
+    writerHeld: (id) => external.has(id),
+  });
+  const preview = await store.prepare('move', 'all');
+  expect(preview.excluded.inUse).toBe(1);
+  external.clear();
+  expect(() => preview.publish()).toThrow(HistoryArchiveError);
+  const all = await store.prepare('move', 'all');
+  external.add('saved');
+  expect(() => all.publish()).toThrow(HistoryArchiveError);
+  expect(store.list('move').rows).toHaveLength(2);
+});
+
+it('refuses an undisplayable or noncanonical name before it enters a filtered page', async () => {
+  session('a');
+  const name = client.sqlite.prepare(
+    "UPDATE session_names SET revision=1,source='user',value=?,comparison=? WHERE session_id='a'",
+  );
+  name.run('Hidden', 'Hidden');
+  const store = createChatHistoryStore(client.db, project, {
+    heldSessions: () => new Set(),
+    uuid: randomUUID,
+    now: () => now,
+    writerHeld: () => false,
+    acceptTitle: () => false,
+  });
+  expect(() => store.list('move', { query: 'Hidden' })).toThrow(HistoryArchiveError);
+  await expect(store.prepare('move', 'all')).rejects.toThrow(HistoryArchiveError);
+  name.run('e\u0301', 'é');
+  expect(() => chats().list('move')).toThrow(HistoryArchiveError);
+});
+
+it('confirms a single durable removal across process death and recovers only a reviewed member', async () => {
+  session('a');
+  session('b');
+  const path = client.path;
+  client.sqlite.close();
+  const child = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+      import { randomUUID } from 'node:crypto';
+      const {createClient,createChatHistoryStore}=await import(process.argv[1]);
+      const client=createClient(process.argv[2]);
+      const store=createChatHistoryStore(client.db,process.argv[3],{
+        heldSessions:()=>new Set(),uuid:randomUUID,now:Date.now,writerHeld:()=>false,
+      });
+      const preview=await store.prepare('move','all');
+      const receipt=preview.publish();
+      process.stdin.resume();
+      process.stdout.write(String(receipt.count));
+    `,
+      new URL('../dist/index.js', import.meta.url).href,
+      path,
+      project,
+    ],
+    { timeout: 10000 },
+  );
+  const closed = once(child, 'close');
+  try {
+    const result = await Promise.race([once(child.stdout, 'data'), closed]);
+    expect(String(result[0])).toBe('2');
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await closed;
+    client = createClient(path);
+  }
+  if (process.platform !== 'win32') expect(child.signalCode).toBe('SIGKILL');
+  const membership = client.db.select().from(chatRemovals).all();
+  expect(membership).toHaveLength(2);
+  expect(new Set(membership.map((row) => row.operationId)).size).toBe(1);
+  const store = chats();
+  expect(store.list('move').rows).toEqual([]);
+  const deleted = store.list('restore').rows;
+  const [first] = deleted;
+  if (!first) throw new Error('Missing removed member');
+  expect((await store.prepare('restore', [first])).publish().count).toBe(1);
+  expect(store.list('restore').rows).toEqual(deleted.slice(1));
+  await expect(store.prepare('restore', [first])).rejects.toThrow(HistoryArchiveError);
+  expect(createSessionStore(client.db).loadSession(first.id)?.totalCostMicrocents).toBe(20);
+}, 15000);
+
+it('keeps unresolved exclusions stable when an external writer arrives during review', async () => {
+  session('settled');
+  session('cost', 'ended', project, 1);
+  const writers = new Set<string>();
+  const store = createChatHistoryStore(client.db, project, {
+    heldSessions: () => new Set(),
+    uuid: randomUUID,
+    now: () => now,
+    writerHeld: (id) => writers.has(id),
+  });
+  const before = await store.prepare('move', 'all');
+  writers.add('cost');
+  const after = await store.prepare('move', 'all');
+  expect(before.excluded).toEqual({ inUse: 0, unsettled: 1 });
+  expect(after.excluded).toEqual(before.excluded);
+  expect(before.publish().count).toBe(1);
+  expect(store.list('move').rows).toMatchObject([{ id: 'cost', blocked: 'unsettled' }]);
+});

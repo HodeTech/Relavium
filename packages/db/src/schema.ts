@@ -1297,6 +1297,57 @@ export const agentSessions = sqliteTable(
   ],
 );
 
+// ADR-0243. The original agent_sessions.title is the export seed alone.
+export const sessionNames = sqliteTable(
+  'session_names',
+  {
+    sessionId: text('session_id')
+      .primaryKey()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    seed: text('seed').$type<'legacy' | 'pending' | 'fixed'>().notNull().default('legacy'),
+    source: text('source').$type<'none' | 'local' | 'model' | 'user'>().notNull().default('none'),
+    value: text('value'),
+    comparison: text('comparison'),
+    clipped: boolFlag('clipped', false),
+    revision: integer('revision').notNull().default(0),
+  },
+  (t) => [
+    check('session_names_seed', sql`${t.seed} in ('legacy','pending','fixed')`),
+    check('session_names_origin', sql`${t.source} in ('none','local','model','user')`),
+    check('session_names_revision', sql`${t.revision} between 0 and 9007199254740991`),
+    check(
+      'session_names_clipped',
+      sql`${t.clipped} = 0 or (${t.clipped} = 1 and ${t.source} = 'local')`,
+    ),
+    check(
+      'session_names_value',
+      sql`(${t.source} = 'none' and ${t.revision} = 0 and ${t.value} is null and ${t.comparison} is null) or
+  (${t.source} <> 'none' and ${t.revision} > 0 and ${t.value} is not null and length(${t.value}) between 1 and 256 and ${t.comparison} is not null and length(${t.comparison}) between 1 and 256)`,
+    ),
+  ],
+);
+
+// ADR-0232. Each removed chat belongs to exactly one current removal.
+// Restoring a subset leaves the other memberships intact.
+export const chatRemovals = sqliteTable(
+  'chat_removals',
+  {
+    sessionId: text('session_id')
+      .primaryKey()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    operationId: text('operation_id').notNull(),
+    workingDir: text('working_dir').notNull(),
+    removedAt: integer('removed_at').notNull(),
+  },
+  (t) => [
+    index('idx_chat_removals_scope').on(t.workingDir, desc(t.removedAt), desc(t.sessionId)),
+    check(
+      'chat_removals_identity',
+      sql`length(${t.operationId}) > 0 and length(${t.workingDir}) > 0`,
+    ),
+  ],
+);
+
 // --- 11. session_messages (-> agent_sessions CASCADE, model_catalog; append-only transcript) ---
 
 export const sessionMessages = sqliteTable(

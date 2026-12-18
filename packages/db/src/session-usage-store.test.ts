@@ -83,7 +83,7 @@ describe('ADR-0104 session coverage foundations', () => {
         AND tbl_name IN ('agent_sessions', 'session_messages', 'session_costs') ORDER BY name`,
       )
       .map((row) => row.name);
-    // Migration 0052 adds six guards without replacing the twelve coverage triggers.
+    // 0052 adds six model guards and 0062 fixes the export seed. All twelve coverage triggers remain.
     expect(triggers).toEqual([
       'agent_sessions_admission_delete',
       'agent_sessions_admission_insert',
@@ -97,6 +97,7 @@ describe('ADR-0104 session coverage foundations', () => {
       'session_messages_usage_delete',
       'session_messages_usage_insert',
       'session_messages_usage_update',
+      'session_seed_fixed',
       'session_usage_bounds_insert',
       'session_usage_bounds_update',
       'session_usage_high_water_insert',

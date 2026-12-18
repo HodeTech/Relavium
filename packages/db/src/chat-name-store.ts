@@ -1,0 +1,325 @@
+import {
+  AgentSessionSchema,
+  RelaviumError,
+  chatName,
+  type ChatName,
+  type LocalChatName,
+} from '@relavium/shared';
+import { and, eq, isNull } from 'drizzle-orm';
+import { withSessionMaintenance } from './session-usage-write.js';
+import { hasOwnedClient, withOwnedSqlite } from './storage-failure-facts.js';
+import { isoToEpochMs } from './time.js';
+import { verifyDatabaseLocation } from './database-file-identity.js';
+import type { Db, TxDb } from './client.js';
+import { agentSessions, sessionNames } from './schema.js';
+
+export class ChatNameError extends RelaviumError {
+  readonly code = 'chat_name_unavailable';
+  constructor(readonly reason: 'stale' | 'unavailable' | 'invalid') {
+    super('Chat name unavailable.');
+    this.name = 'ChatNameError';
+  }
+}
+
+type Row = typeof sessionNames.$inferSelect;
+export interface SavedChatName {
+  readonly revision: number;
+  readonly source: Row['source'];
+  readonly seed: Row['seed'];
+  readonly title?: string;
+  readonly clipped: boolean;
+  readonly hidden: boolean;
+}
+
+interface Owner {
+  readonly id: string;
+  readonly workingDir: string;
+  /** A short local check of the admitted database identity and writer claim. */
+  readonly verify: () => boolean;
+}
+
+function validate(value: string, comparison: string | null) {
+  const checked = chatName(value, (text) => text);
+  if (!checked || checked.value !== value || checked.comparison !== comparison)
+    throw new ChatNameError('invalid');
+  return checked;
+}
+
+function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | undefined {
+  const row = on
+    .select({
+      metadata: sessionNames,
+      context: agentSessions.contextJson,
+      seedValue: agentSessions.title,
+    })
+    .from(agentSessions)
+    .leftJoin(sessionNames, eq(sessionNames.sessionId, agentSessions.id))
+    .where(
+      and(
+        eq(agentSessions.id, id),
+        eq(agentSessions.workingDir, workingDir),
+        isNull(agentSessions.deletedAt),
+        isNull(agentSessions.historyArchiveId),
+      ),
+    )
+    .get();
+  if (!row) return undefined;
+  const data = row.metadata;
+  if (
+    !data ||
+    !Number.isSafeInteger(data.revision) ||
+    data.revision < 0 ||
+    !['pending', 'legacy', 'fixed'].includes(data.seed) ||
+    !['none', 'local', 'model', 'user'].includes(data.source) ||
+    (data.seed === 'pending' &&
+      (row.seedValue !== null || (data.source !== 'user' && data.source !== 'none'))) ||
+    (data.source === 'none') !== (data.revision === 0) ||
+    (data.source === 'none') !== (data.value === null) ||
+    (data.clipped && data.source !== 'local') ||
+    (data.value === null && data.comparison !== null)
+  )
+    throw new ChatNameError('invalid');
+  if (data.value !== null) validate(data.value, data.comparison);
+  try {
+    const context: unknown = JSON.parse(row.context);
+    if (AgentSessionSchema.shape.context.parse(context).workingDir !== workingDir)
+      throw new ChatNameError('invalid');
+  } catch {
+    throw new ChatNameError('invalid');
+  }
+  return {
+    seed: data.seed,
+    source: data.source,
+    revision: data.revision,
+    clipped: data.clipped,
+    hidden: data.seed === 'legacy' && row.seedValue !== null,
+    ...(data.value === null ? {} : { title: data.value }),
+  };
+}
+
+function guarded<T>(db: Db, owner: Owner, change: (tx: TxDb, previous: SavedChatName) => T): T {
+  if (db.$client.inTransaction) throw new ChatNameError('unavailable');
+  return db.transaction(
+    (tx) => {
+      const previous = read(tx, owner.id, owner.workingDir);
+      if (!previous || !verifyDatabaseLocation(db) || !owner.verify())
+        throw new ChatNameError('unavailable');
+      const result = change(tx, previous);
+      if (!owner.verify() || !verifyDatabaseLocation(db)) throw new ChatNameError('unavailable');
+      return result;
+    },
+    { behavior: 'immediate' },
+  );
+}
+
+function update(tx: TxDb, id: string, before: SavedChatName, fields: Partial<Row>) {
+  if (
+    tx
+      .update(sessionNames)
+      .set(fields)
+      .where(
+        and(
+          eq(sessionNames.sessionId, id),
+          eq(sessionNames.revision, before.revision),
+          eq(sessionNames.seed, before.seed),
+        ),
+      )
+      .run().changes !== 1
+  )
+    throw new ChatNameError('stale');
+}
+
+export function createChatNameStore(db: Db) {
+  return {
+    read: (id: string, workingDir: string) => read(db, id, workingDir),
+    rename: (opts: Owner & { readonly name: ChatName; readonly expectedRevision: number }) => {
+      const checked = validate(opts.name.value, opts.name.comparison);
+      return guarded(db, opts, (tx, before) => {
+        if (opts.expectedRevision !== before.revision) throw new ChatNameError('stale');
+        if (before.source === 'user' && before.title === checked.value) return false;
+        update(tx, opts.id, before, {
+          ...checked,
+          source: 'user',
+          clipped: false,
+          revision: before.revision + 1,
+        });
+        return true;
+      });
+    },
+    /** A preview does not call this. The reviewed export must still own its session. */
+    fixFallback: (owner: Owner) =>
+      guarded(db, owner, (tx, before) => {
+        if (before.seed !== 'pending') throw new ChatNameError('stale');
+        update(tx, owner.id, before, { seed: 'fixed' });
+      }),
+  };
+}
+
+/** Within the same transaction as creation, prior to any retained exchange. */
+export function initializeChatName(tx: TxDb, id: string, hasSeed: boolean) {
+  tx.insert(sessionNames)
+    .values({ sessionId: id, seed: hasSeed ? 'legacy' : 'pending' })
+    .run();
+}
+
+/** Part of writeTurn. Only the first retained user exchange decides the export seed. */
+export function retainChatName(
+  tx: TxDb,
+  id: string,
+  workingDir: string,
+  local: LocalChatName | undefined,
+) {
+  const before = read(tx, id, workingDir);
+  if (!before) throw new ChatNameError('unavailable');
+  const lock = before.seed === 'pending';
+  if (!lock && (!local || before.source !== 'none' || before.seed === 'legacy')) return;
+  const checked = local && validate(local.value, local.comparison);
+  const assign = checked && before.source === 'none';
+  if (lock && checked) {
+    if (
+      tx
+        .update(agentSessions)
+        .set({ title: checked.value })
+        .where(
+          and(
+            eq(agentSessions.id, id),
+            isNull(agentSessions.title),
+            isNull(agentSessions.deletedAt),
+          ),
+        )
+        .run().changes !== 1
+    )
+      throw new ChatNameError('stale');
+  }
+  update(tx, id, before, {
+    ...(lock ? { seed: 'fixed' as const } : {}),
+    ...(assign
+      ? {
+          ...checked,
+          source: 'local' as const,
+          revision: before.revision + 1,
+          clipped: local.clipped,
+        }
+      : {}),
+  });
+}
+
+/** The mutation revision covers every transcript and session business write (ADR-0104).
+ * A display rename deliberately leaves it unchanged. Bind a review to this store as well. */
+interface ExportSource {
+  readonly store: symbol;
+  readonly id: string;
+  readonly workingDir: string;
+  readonly revision: number;
+  readonly seed: Row['seed'];
+  readonly hidden: boolean;
+}
+
+interface ExportPublication {
+  readonly source: ExportSource;
+  readonly verify: (() => boolean) | undefined;
+}
+
+export function createSessionExportStore(db: Db) {
+  const store = Symbol('session export');
+  // Only an isolated in-memory connection can have no external writer claim.
+  const isolated = () => db.$client.memory;
+  function snapshot(tx: TxDb, id: string): ExportSource | undefined {
+    const row = tx
+      .select({
+        workingDir: agentSessions.workingDir,
+        revision: agentSessions.usageMutationRevision,
+      })
+      .from(agentSessions)
+      .where(
+        and(
+          eq(agentSessions.id, id),
+          isNull(agentSessions.deletedAt),
+          isNull(agentSessions.historyArchiveId),
+        ),
+      )
+      .get();
+    if (!row) return undefined;
+    if (!row.workingDir || !Number.isSafeInteger(row.revision) || row.revision < 0)
+      throw new ChatNameError('invalid');
+    const name = read(tx, id, row.workingDir);
+    if (!name) throw new ChatNameError('unavailable');
+    return {
+      store,
+      id,
+      workingDir: row.workingDir,
+      revision: row.revision,
+      seed: name.seed,
+      hidden: name.hidden,
+    };
+  }
+  function check(tx: TxDb, { source, verify = isolated }: ExportPublication) {
+    const now = snapshot(tx, source.id);
+    if (
+      !now ||
+      source.store !== store ||
+      source.workingDir !== now.workingDir ||
+      source.revision !== now.revision ||
+      source.seed !== now.seed ||
+      source.hidden !== now.hidden ||
+      !verifyDatabaseLocation(db) ||
+      !verify()
+    )
+      throw new ChatNameError('stale');
+  }
+  return {
+    readExport: (id: string) => {
+      if (!verifyDatabaseLocation(db)) throw new ChatNameError('unavailable');
+      return db.transaction((tx) => snapshot(tx, id));
+    },
+    /** No transcript reads or file writes under this transaction. Already fixed exports may be read-only. */
+    authorizeExport: (publication: ExportPublication): ExportSource => {
+      if (db.$client.inTransaction) throw new ChatNameError('unavailable');
+      const { source, verify = isolated } = publication;
+      if (source.seed !== 'pending') {
+        db.transaction((tx) => check(tx, publication));
+        return source;
+      }
+      const lock = () =>
+        guarded(db, { id: source.id, workingDir: source.workingDir, verify }, (tx, before) => {
+          check(tx, publication);
+          update(tx, source.id, before, { seed: 'fixed' });
+        });
+      if (hasOwnedClient(db)) withOwnedSqlite(lock);
+      else lock();
+      return { ...source, seed: 'fixed' };
+    },
+    /** Shell provenance only. A writer losing a race after file placement must never replay that placement. */
+    markExported: (
+      publication: ExportPublication & { readonly path: string; readonly at: string },
+    ) => {
+      const { source, verify = isolated, path, at } = publication;
+      if (source.seed === 'pending') throw new ChatNameError('stale');
+      const exportedWorkflowPath = AgentSessionSchema.shape.exportedWorkflowPath
+        .unwrap()
+        .parse(path);
+      const updatedAt = isoToEpochMs(AgentSessionSchema.shape.updatedAt.parse(at));
+      const write = () =>
+        withSessionMaintenance(db, [source.id], (tx) => {
+          check(tx, publication);
+          const result = tx
+            .update(agentSessions)
+            .set({ status: 'exported', exportedWorkflowPath, updatedAt })
+            .where(
+              and(
+                eq(agentSessions.id, source.id),
+                eq(agentSessions.usageMutationRevision, source.revision),
+                eq(agentSessions.workingDir, source.workingDir),
+                isNull(agentSessions.deletedAt),
+                isNull(agentSessions.historyArchiveId),
+              ),
+            )
+            .run();
+          if (result.changes !== 1 || !verify() || !verifyDatabaseLocation(db))
+            throw new ChatNameError('stale');
+        });
+      if (hasOwnedClient(db)) withOwnedSqlite(write);
+      else write();
+    },
+  };
+}

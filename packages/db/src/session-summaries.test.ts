@@ -1,3 +1,4 @@
+import { createChatNameStore } from './chat-name-store.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -185,9 +186,15 @@ it('keeps every page, known sum and coverage in one WAL snapshot while another c
       const tail = store.loadSession('0000');
       if (tail === undefined) throw new Error('missing tail owner');
       price(on, '0000', 29);
+      createChatNameStore(on.db).rename({
+        id: tail.id,
+        workingDir: tail.context.workingDir,
+        expectedRevision: 0,
+        verify: () => true,
+        name: { value: 'concurrent-title', comparison: 'concurrent-title' },
+      });
       store.updateSession({
         ...tail,
-        title: 'concurrent-title',
         updatedAt: '2026-10-11T01:00:00.000Z',
       });
       createSessionUsageStore(on.db).createFreshSession({

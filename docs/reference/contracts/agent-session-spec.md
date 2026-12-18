@@ -1305,6 +1305,16 @@ reproducible; snapshots satisfying current authored validation round-trip):
   user adds on the canvas, not replay fields.
 - **Edges** — a straight linear chain `input → turn-1 → … → turn-n → output` (just `{ from, to }`); when a
   session has no completed turn the chain is `input → output`. No parallel/conditional/loop edges (ADR-0026).
+- **Saved chat identity** follows [ADR-0243](../../decisions/0243-keep-chat-names-separate-from-workflow-identity.md).
+  The CLI supplies the [stable export seed](../shared-core/database-schema.md#saved-names-and-deleted-chats).
+  The first retained user turn fixes its local label or the ID fallback.
+  If an export publishes first, the writer fixes the fallback before file
+  I/O. A preview or denial fixes nothing, and a later file error leaves the
+  choice fixed. Manual names never change this input. Review binds the
+  session, project, transcript and destination. For older records the
+  project writer also checks existing file ownership by session ID.
+  Unverified text, conflicts and incomplete ownership checks prevent a
+  project write. A manual rename cannot authorize it.
 - **Workflow `id`** — deterministic ASCII kebab-case, matching `kebabIdSchema`. The title undergoes
   NFKD compatibility decomposition, combining-mark removal, lowercase and explicit dotless-i (`ı` → `i`)
   and sharp-s (`ß` → `ss`) mappings; other non-ASCII runs become separators. The title slug is limited to

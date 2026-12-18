@@ -11,6 +11,7 @@ import { isRetryableLockError } from './retry.js';
 import { isCorruptRunEventError, readStoredEventRow } from './run-history-store.js';
 import {
   agentSessions,
+  chatRemovals,
   historyArchives,
   runEvents,
   runLeases,
@@ -21,7 +22,7 @@ import { withSessionMaintenance } from './session-usage-write.js';
 
 export class HistoryArchiveError extends RelaviumError {
   constructor(
-    readonly code: 'busy' | 'changed' | 'storage',
+    readonly code: 'busy' | 'changed' | 'storage' | 'limit',
     options?: ErrorOptions,
   ) {
     super('Local history maintenance was refused.', options);
@@ -56,7 +57,10 @@ export interface HistoryArchiveStore {
 }
 
 /** A normally opened WAL connection refuses EXCLUSIVE acquisition while another connection holds it. */
-function exclusive<T>(db: Db, operation: () => T): { value: T; connectionVerified: boolean } {
+export function exclusive<T>(
+  db: Db,
+  operation: () => T,
+): { value: T; connectionVerified: boolean } {
   const client = db.$client;
   if (client.inTransaction) throw new HistoryArchiveError('storage');
   if (client.memory) return { value: operation(), connectionVerified: true };
@@ -107,7 +111,7 @@ const ARCHIVABLE_SESSIONS = ['ended', 'exported'] as const;
 const OWNER_BATCH_SIZE = 200;
 const EVENT_PAGE_SIZE = 64;
 
-function databaseRevision(db: Db): readonly [number, number, number] {
+export function databaseRevision(db: Db): readonly [number, number, number] {
   const external: unknown = db.$client.pragma('main.data_version', { simple: true });
   const local: unknown = db.$client.prepare('SELECT total_changes()').pluck().get();
   const schema: unknown = db.$client.pragma('main.schema_version', { simple: true });
@@ -176,6 +180,20 @@ async function blockedRunUsage(
   return blocked;
 }
 
+// SQLite json_extract chooses the first duplicate key. Session reads use
+// JSON.parse, which chooses the last one. Require one unambiguous owner
+// without loading model context or other private fields into the preview.
+export function sessionProject() {
+  return sql<string | null>`CASE WHEN json_valid(${agentSessions.contextJson}) THEN
+    (SELECT CASE WHEN count(*) = 1 AND min(path.type) = 'text' THEN min(path.value) END
+      FROM json_each(${agentSessions.contextJson}) AS path WHERE path.key = 'workingDir')
+    END`;
+}
+
+function outsideDeletedChats() {
+  return sql`NOT EXISTS (SELECT 1 FROM ${chatRemovals} WHERE ${chatRemovals.sessionId} = ${agentSessions.id})`;
+}
+
 export function createHistoryArchiveStore(
   db: Db,
   projectRoot: string,
@@ -191,6 +209,8 @@ export function createHistoryArchiveStore(
   };
   const visibleSessions = and(
     eq(agentSessions.workingDir, projectRoot),
+    eq(sessionProject(), projectRoot),
+    outsideDeletedChats(),
     isNull(agentSessions.deletedAt),
     isNull(agentSessions.historyArchiveId),
   );
@@ -391,6 +411,8 @@ export function createHistoryArchiveStore(
           throw new HistoryArchiveError('changed');
         const sessionScope = and(
           eq(agentSessions.workingDir, projectRoot),
+          eq(sessionProject(), projectRoot),
+          outsideDeletedChats(),
           eq(agentSessions.historyArchiveId, id),
           eq(agentSessions.deletedAt, archive.archivedAt),
         );
