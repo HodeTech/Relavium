@@ -18,7 +18,7 @@ import type { InlineWorkflowDefinition } from './inline-activity.js';
 
 import { workflowIssueText } from '../authoring/issue-text.js';
 import { withAuthoringFacts } from '../authoring/preflight.js';
-import { buildEngine } from '../engine/build-engine.js';
+import { buildEngine, type BuildEngineOptions } from '../engine/build-engine.js';
 import { createCliHost } from '../engine/host.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { retainModelPlans } from '../engine/model-plan.js';
@@ -27,6 +27,7 @@ import { sanitizeUntrusted } from '../render/sanitize.js';
 
 /** A model-authored workflow that runs inside the parent turn: no gate, no secret, no effectful tool. */
 export interface InlineWorkflowInput {
+  readonly adaptive?: BuildEngineOptions['adaptive'];
   readonly yaml: string;
   readonly inputs?: Readonly<Record<string, unknown>> | undefined;
   readonly providers: ProviderResolver;
@@ -251,6 +252,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   let engine: Awaited<ReturnType<typeof buildEngine>>;
   try {
     engine = await buildEngine({
+      ...(input.adaptive ? { adaptive: input.adaptive } : {}),
       providers: retainModelPlans(input.providers),
       ...(input.parentPreEgress === undefined ? {} : { parentPreEgress: input.parentPreEgress }),
       ...(input.resolvePrice === undefined ? {} : { resolvePrice: input.resolvePrice }),

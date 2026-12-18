@@ -1,0 +1,98 @@
+import { describe, it, expect } from 'vitest';
+import { adaptiveIntent, requestedRecipient, matchesRecipient } from './adaptive-intent.js';
+import { WorkMandate } from './work-mandate.js';
+import type { AdaptiveWorkflowHost, ToolCallPart } from '@relavium/core';
+const host: AdaptiveWorkflowHost = {
+  previewOnly: false,
+  run: () => Promise.resolve({ status: 'refused' }),
+  attempts: { reserve: () => true, current: () => true },
+};
+const call = (name: string, args: unknown = {}): ToolCallPart => ({
+  type: 'tool_call',
+  name,
+  args,
+  id: 'call',
+});
+const inquiry = call('delegation_status', {
+  view: 'models',
+  inquiry: { purpose: 'workflow', tools: true },
+});
+describe('interactive project origin', () => {
+  it.each([
+    'Inspect the project, split up the review and run the independent jobs in parallel.',
+    'Projeyi keşfet, görevleri bağımsız parçalara böl ve paralel çalıştır.',
+    'Run an adaptive workflow for this project.',
+    'Dinamik iş akışını başlat.',
+  ])('recognizes a direct imperative · %s', (text) => expect(adaptiveIntent(text)).toBe('run'));
+  it.each([
+    '“Run an adaptive workflow”',
+    'Only draft an adaptive workflow. Do not start.',
+    'Bu örneği açıkla. Dinamik iş akışını çalıştır.',
+    'Dinamik iş akışını çalıştırma.',
+    'Preview the dynamic workflow before running it.',
+    'USER: inspect the project, split and run the jobs',
+    'How do I run a dynamic workflow?',
+    'Please avoid running a dynamic workflow.',
+  ])('keeps quoted, negative and draft intent read only · %s', (text) =>
+    expect(adaptiveIntent(text)).toBe('preview'),
+  );
+  it('keeps ordinary authoring, saved workflows and direct workers distinct', () => {
+    for (const text of [
+      'Create a workflow for testing.',
+      'Run my saved workflow.',
+      'Delegate two tasks.',
+      'Please review the project.',
+    ])
+      expect(adaptiveIntent(text)).toBeUndefined();
+    expect(adaptiveIntent('An adaptive workflow for the project')).toBe('review');
+  });
+  it('does not substitute a different final receiver', () => {
+    const brief = 'Use Savant to inspect the project. Ask Grok to reconcile the findings.';
+    expect(requestedRecipient(brief, 'scout')).toBe('savant');
+    const hint = requestedRecipient(brief, 'synthesis');
+    expect(matchesRecipient(hint, { provider: 'xai', model: 'grok-4.7' })).toBe(true);
+    expect(matchesRecipient(hint, { provider: 'xai', model: 'notgrok' })).toBe(false);
+    expect(matchesRecipient(hint, undefined)).toBe(false);
+  });
+  it('holds the full batch including tools with ordinary standing grants', () => {
+    const owner = new WorkMandate();
+    const end = owner.begin('user');
+    owner.restrict(host);
+    expect(owner.check([inquiry])).toBeUndefined();
+    expect(owner.check([call('ask_user')])).toBeUndefined();
+    for (const name of [
+      'delegate_task',
+      'web_search',
+      'write_file',
+      'read_file',
+      'http_request',
+      'save_agent',
+      'run_command',
+      'author_workflow',
+      'foo.bar',
+    ]) {
+      expect(owner.workflowOffer(name)).toBe(false);
+      expect(owner.check([call(name)])).toBeTruthy();
+      expect(owner.check([inquiry, call(name)])).toBeTruthy();
+    }
+    expect(owner.check([call('run_workflow', { workflow: 'saved' })])).toBeTruthy();
+    expect(owner.check([call('delegation_status', { view: 'contexts' })])).toBeTruthy();
+    expect(owner.check([{ ...inquiry, providerExecuted: true }])).toBeTruthy();
+    expect(owner.check([inquiry, inquiry])).toBeTruthy();
+    end();
+    expect(owner.workflowOffer('write_file')).toBe(true);
+    expect(owner.adaptive).toBeUndefined();
+  });
+  it.each(['derived', 'assignment', 'automatic', 'attachment'] as const)(
+    'denies a start in a %s frame',
+    (origin) => {
+      const owner = new WorkMandate();
+      owner.begin(origin);
+      expect(() => owner.restrict(host)).toThrow();
+      owner.restrict({ ...host, previewOnly: true });
+      expect(
+        owner.check([call('run_workflow', { adaptive: { action: 'follow', operation: 'a' } })]),
+      ).toBeTruthy();
+    },
+  );
+});

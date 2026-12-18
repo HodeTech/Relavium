@@ -44,9 +44,11 @@ export function modelReviewFrame(
   const count = String(state.selected.length) + ' selected';
   const summary =
     (state.scope === 'task'
-      ? review.idle
-        ? 'One assignment per choice on your next message'
-        : 'One assignment per choice this turn'
+      ? review.purpose === 'workflow' || review.purpose === 'synthesis'
+        ? 'One project workflow ' + (review.idle ? 'on your next message' : 'this turn')
+        : review.idle
+          ? 'One assignment per choice on your next message'
+          : 'One assignment per choice this turn'
       : scopeLabels[state.scope]) +
     ' · ' +
     count +
@@ -63,7 +65,9 @@ export function modelReviewFrame(
                 'This adds no permission to send work. Existing permissions and effort limits stay active. Inspect or withdraw them in Activity.',
               ]
             : [
-                'Workers approved for this role may also receive shared model facts for that role. Allow assignments, local file reads, follow-ups, derived evidence and questions for the selected role. The immediate parent may receive results. Each call can cost money.',
+                review.purpose === 'workflow' || review.purpose === 'synthesis'
+                  ? 'Allow this role in the reviewed workflow, including repeated tasks and efforts within its permission. Workflow agents receive assignments, project reads, earlier evidence and questions. Synthesis receives reports without tools. The root receives results. Each request can cost money.'
+                  : 'Workers approved for this role may also receive shared model facts for that role. Allow assignments, local file reads, follow-ups, derived evidence and questions for the selected role. The immediate parent may receive results. Each call can cost money.',
                 state.scope === 'task'
                   ? 'Each choice ends at settlement. One result may return within 5 minutes or the earlier deadline. No later replay.'
                   : 'Until withdrawal or chat replacement. An automatic return has at most 5 minutes.',

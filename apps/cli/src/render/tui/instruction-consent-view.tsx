@@ -54,7 +54,11 @@ export function InstructionConsentHost(
     props.waitClock,
     clock,
     card?.screen === 'sheet' ? card.request : undefined,
-    card?.request.modelReview ? 'Review models' : 'Review instructions',
+    card?.request.projectReview
+      ? 'Review project work'
+      : card?.request.modelReview
+        ? 'Review models'
+        : 'Review instructions',
     0,
     props.hasCustody,
   );
@@ -168,7 +172,11 @@ export function InstructionConsentHost(
           plain,
           () =>
             sheetRule(
-              card.request.modelReview ? 'Review models for this task' : 'Instruction files',
+              card.request.projectReview
+                ? 'Project workflow'
+                : card.request.modelReview
+                  ? 'Review models for this task'
+                  : 'Instruction files',
               clock ?? '',
               Math.min(96, cols - 2),
             ).text,

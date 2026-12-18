@@ -74,6 +74,7 @@ export interface AssembleToolEnvOptions {
    * `agent run`, workflows and the other surfaces keep.
    */
   readonly commandTimeoutMs?: number;
+  readonly projectRead?: (relativePath: string) => boolean;
   readonly profile: ToolEnvProfile;
   /** The active filesystem scope tier (chat: `[chat].fs_scope` ?? sandboxed; run: the workflow's `fs_scope`). */
   readonly fsScopeTier: FsScopeTier;
@@ -142,6 +143,7 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
     ...(opts.operatorHomeDir === undefined ? {} : { operatorHomeDir: opts.operatorHomeDir }),
     ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     readOnly,
+    ...(opts.projectRead ? { projectRead: opts.projectRead } : {}),
     ...(opts.undo === undefined || opts.profile !== 'chat-read-write'
       ? {}
       : { undo: opts.undo, structuralOperations: true }),

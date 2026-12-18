@@ -8,6 +8,7 @@ export interface Contribution {
     | 'worker-result'
     | 'worker-question'
     | 'worker-tool'
+    | 'workflow-report'
     | 'model-discovery'
     | 'network';
 }
@@ -31,6 +32,25 @@ export class EvidenceGrants {
     export: 'omit',
   });
   readonly #entries = new Map<string, readonly Contribution[]>([[this.base.audience, []]]);
+  readonly #active = new Map<string, () => boolean>();
+  workflow(id: string, current: () => boolean) {
+    this.#active.set(id, current);
+    return () => {
+      this.#active.delete(id);
+    };
+  }
+  mayPlan(scope: SessionEvidenceScope | undefined, id: string) {
+    if (!scope) return true;
+    const entries = this.#entries.get(scope.audience);
+    return (
+      !!entries &&
+      entries.every(
+        (entry) =>
+          entry.source === 'model-discovery' ||
+          (entry.source === 'workflow-report' && entry.id === id && this.#active.has(id)),
+      )
+    );
+  }
   readonly #keys = new Map<string, string>();
   #policy: EvidencePolicy | undefined;
 
@@ -65,6 +85,10 @@ export class EvidenceGrants {
     if (!parts) return false;
     if ((purpose === 'continue' || purpose === 'handoff') && !parts.length) return false;
     return parts.every((entry) => {
+      if (entry.source === 'workflow-report')
+        return (
+          (purpose === 'turn' || purpose === 'summary') && this.#active.get(entry.id)?.() === true
+        );
       if (entry.source === 'network') return purpose === 'turn' || purpose === 'summary';
       if (this.#policy) return this.#policy(entry, purpose, target, check);
       if (purpose === 'turn' || purpose === 'summary') return true;

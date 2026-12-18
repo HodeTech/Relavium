@@ -580,6 +580,9 @@ export class DelegationHost {
   readonly #depth: number;
   readonly #maxDepth: number;
   readonly #tree: DelegationTree;
+  get workflowSlots() {
+    return this.#tree;
+  }
   #closed = false;
   #projection: WorkerProjection;
   #preserveReports = false;

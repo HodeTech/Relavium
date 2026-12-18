@@ -153,6 +153,8 @@ const DEFAULT_MAX_GLOB_MATCHES = 200;
 const MAX_LIST_ENTRIES = 1000;
 
 export interface NodeFsCapabilityConfig {
+  /** Further narrow the ordinary jail for one generated read-only occurrence. */
+  readonly projectRead?: (relativePath: string) => boolean;
   /** The active filesystem scope tier — `sandboxed` (default) / `project` / `full` (built-in-tools.md). */
   readonly tier: FsScopeTier;
   /** The session/run working directory (absolute) — the jail anchor and the base for a relative tool path. */
@@ -3737,6 +3739,15 @@ type ScopeChecker = (real: string) => boolean;
 /** Precompute the tier's realpath'd scope roots ONCE, returning a sync membership predicate. */
 function buildScopeChecker(config: NodeFsCapabilityConfig): ScopeChecker {
   const roots = fsPolicyScopeRoots(config.pathPolicy, config.workspaceDir, config.tier);
+  if (config.projectRead) {
+    const root = roots[0];
+    const allowed = config.projectRead;
+    return (real) =>
+      config.readOnly &&
+      root !== undefined &&
+      isWithinFsRoot(root, real) &&
+      allowed(relative(root, real).split(sep).join('/') || '.');
+  }
   if (config.tier === 'full') return () => true;
   // Native relative membership handles Windows drive/directory case returned differently
   // by synchronous policy admission and asynchronous realpath, without admitting siblings.
@@ -3754,6 +3765,11 @@ async function jailExisting(
     throw new FsCapabilityError('the path does not exist or is not accessible');
   });
   assertInScope(inScope, real);
+  if (config.projectRead) {
+    const root = fsPolicyScopeRoots(config.pathPolicy, config.workspaceDir, config.tier)[0];
+    if (!root || relative(config.workspaceDir, lexical) !== relative(root, real))
+      throw new FsCapabilityError('Use the reviewed project path.');
+  }
   assertFsPolicyPath(config.pathPolicy, lexical, real);
   return real;
 }

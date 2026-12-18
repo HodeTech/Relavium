@@ -1,0 +1,200 @@
+import { randomUUID } from 'node:crypto';
+import {
+  defineWorkflowDeliverable,
+  type AdaptiveAttempt,
+  type AdaptiveSettlement,
+  type RunWorkflowResult,
+} from '@relavium/core';
+import { ADAPTIVE_LIMITS, type AdaptivePlan } from '@relavium/shared';
+import { z } from 'zod';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
+import { untrustedSecretMaskRanges } from '../render/sanitize.js';
+import type { AdaptiveEvidence } from './adaptive-evidence.js';
+
+const text = z.string().trim().min(1).max(4000);
+const id = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/u);
+const notes = z.array(text).max(32);
+const question = z.object({ question: id, detail: text }).strict();
+const discovery = z
+  .object({
+    examined: z.array(id).min(1).max(16),
+    areas: z.array(z.object({ input: id, detail: text }).strict()).max(32),
+    uncertainty: notes,
+  })
+  .strict();
+const conclusion = z
+  .object({
+    observations: z
+      .array(z.object({ source: id, detail: text }).strict())
+      .min(1)
+      .max(64),
+    hypotheses: notes,
+    disagreements: notes,
+    uncertainty: notes,
+    omissions: z.array(text).max(30),
+  })
+  .strict();
+const exact = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && new Set(a).size === a.length && b.every((item) => a.includes(item));
+export interface AcceptedReport {
+  readonly task: AdaptiveAttempt;
+  readonly text: string;
+  readonly evidence: AdaptiveEvidence;
+  readonly empty: boolean;
+}
+export interface ReportOutcome {
+  readonly result: AdaptiveSettlement;
+  readonly report?: AcceptedReport;
+  readonly question?: string;
+}
+
+export function assignmentPacket(
+  task: AdaptiveAttempt,
+  plan: AdaptivePlan,
+  reports: ReadonlyMap<string, AcceptedReport>,
+  gaps: readonly string[],
+  guidance?: string,
+) {
+  const { assignment: a, answer } = task;
+  const format =
+    a.role === 'scout'
+      ? 'Return {examined:[inputId],areas:[{input:inputId,detail:string}],uncertainty:string[]}. List actual findings and review areas. Only an empty unfiltered directory listing permits zero areas.'
+      : a.role === 'synthesis'
+        ? 'Return {observations:[{source:jobId,detail:string}],hypotheses:string[],disagreements:string[],uncertainty:string[],omissions:string[]}. Cite each report. Copy the supplied gap IDs exactly into omissions.'
+        : 'Return {scope:jobId,examined:inputId[],conclusion:{kind:"findings",items:[{evidenceId:inputId,detail:string}]} OR {kind:"no-findings",basis:string},uncertainty:string[],omissions:inputId[]}. Examine each input with its read tool.';
+  const sources = [...a.dependsOn].sort().map((job) => {
+    const report = reports.get(job);
+    if (!report) throw new Error('Review missing evidence.');
+    return { job, attempt: report.task.attempt, report: report.text };
+  });
+  const packet = JSON.stringify({
+    format,
+    ...(answer || a.role === 'synthesis'
+      ? {}
+      : {
+          clarify: 'Instead, if blocked, return {question:short_lowercase_id,detail:string} once.',
+        }),
+    jobId: a.id,
+    role: a.role,
+    goal: plan.goal,
+    instruction: a.instruction,
+    inputs: a.inputs,
+    coverage: plan.required.filter(
+      (item) => a.role === 'scout' || a.role === 'synthesis' || a.covers.includes(item.id),
+    ),
+    ...(a.role === 'synthesis' ? { gaps } : {}),
+    sources,
+    answer,
+    guidance,
+  });
+  if (
+    Buffer.byteLength(packet) > ADAPTIVE_LIMITS.evidenceBytes ||
+    untrustedSecretMaskRanges(packet).length
+  )
+    throw new Error('Review the size and content of the assignment.');
+  return packet;
+}
+
+const failure = (reason: string): ReportOutcome => ({ result: { state: 'failed', reason } });
+export function assessAssignment(
+  task: AdaptiveAttempt,
+  evidence: AdaptiveEvidence,
+  result: RunWorkflowResult,
+  gaps: readonly string[],
+  entered: boolean,
+): ReportOutcome {
+  const node =
+    result.status === 'refused' || result.status === 'queued'
+      ? undefined
+      : result.summary?.find((row) => row.nodeId === 'inspect');
+  const proof = node?.evidence;
+  if (proof?.send === 'unknown' || proof?.send === 'invoked' || (!proof && entered))
+    return {
+      result: {
+        state: 'unknown',
+        reason: 'Delivery uncertain. Verify provider usage before any new work.',
+      },
+    };
+  if (result.status === 'failed' && result.cancelled)
+    return { result: { state: 'cancelled', reason: 'Cancelled.' } };
+  if (proof?.cause === 'response_call_limit')
+    return failure('Too many calls. Split into batches of at most 16.');
+  if (proof?.delivery === 'reasoning-only' || proof?.stopReason === 'length')
+    return failure('No complete answer. Narrow the job or review the output allowance.');
+  if (
+    result.status !== 'completed' ||
+    node?.status !== 'completed' ||
+    proof?.send !== 'received' ||
+    proof.stopReason !== 'stop' ||
+    proof.delivery !== 'structured' ||
+    proof.stage !== 'generation' ||
+    proof.cause
+  )
+    return failure(
+      proof?.delivery === 'missing'
+        ? 'Empty answer. Review one new attempt.'
+        : 'No verified report. Check scope, format, tools and usage.',
+    );
+  const output = result.outputs['result'];
+  const body = JSON.stringify(output);
+  if (
+    !body ||
+    Buffer.byteLength(body) > ADAPTIVE_LIMITS.perTaskBytes ||
+    untrustedSecretMaskRanges(body).length ||
+    /(?:choice|adaptive|work)-[a-f0-9]{32}|[\p{Cf}]|\\u00(?:0[0-8bcef]|1[0-9a-f]|7f)/iu.test(body)
+  )
+    return failure('Report unavailable. Narrow the job and remove protected data.');
+  const { assignment: a } = task;
+  const ask = question.safeParse(output);
+  if (ask.success && !containsCredentialText(ask.data))
+    return {
+      result: { state: 'question', question: ask.data.question },
+      question: ask.data.detail,
+    };
+  const required = a.inputs.map((item) => item.id);
+  if (!exact(evidence.examined, required))
+    return failure(
+      'Incomplete inspection. Check file and directory targets and read the assigned inputs.',
+    );
+  let empty = false;
+  if (a.role === 'scout') {
+    const parsed = discovery.safeParse(output);
+    if (
+      !parsed.success ||
+      !exact(parsed.data.examined, required) ||
+      parsed.data.areas.some((area) => !required.includes(area.input)) ||
+      (parsed.data.areas.length === 0) !== evidence.empty ||
+      (evidence.empty && parsed.data.uncertainty.length)
+    )
+      return failure('Discovery did not establish review areas or a verified empty scope.');
+    empty = evidence.empty;
+  } else if (a.role === 'synthesis') {
+    const parsed = conclusion.safeParse(output);
+    if (
+      !parsed.success ||
+      !exact([...new Set(parsed.data.observations.map((o) => o.source))], a.dependsOn) ||
+      !exact(parsed.data.omissions, gaps)
+    )
+      return failure('Check sources and omitted work against the coverage list.');
+  } else {
+    const operationId = randomUUID();
+    const expected = defineWorkflowDeliverable({
+      kind: 'review',
+      operationId,
+      scope: a.id,
+      required,
+    });
+    if (
+      !expected?.assess(
+        { operationId, status: 'completed', output, evidence: proof },
+        evidence.examined.map((evidenceId) => ({ operationId, evidenceId, current: true })),
+      ).usable
+    )
+      return failure('Check citations, scope and missing inputs.');
+  }
+  if (containsCredentialText(output)) return failure('Protected content in report.');
+  return {
+    result: { state: 'usable', bytes: Buffer.byteLength(body) },
+    report: { task, evidence, empty, text: body },
+  };
+}

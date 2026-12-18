@@ -257,6 +257,9 @@ import {
   type DelegatedQuestion,
   type DelegationSessionFactory,
 } from '../delegation/host.js';
+import { ProjectMemory } from '../chat/adaptive-memory.js';
+import { AdaptiveProject } from '../chat/adaptive-project.js';
+import { adaptiveEnabled, adaptiveIntent, requestedSynthesis } from '../chat/adaptive-intent.js';
 import { WorkerChoices } from '../delegation/worker-choices.js';
 import { delegationLimits } from '../delegation/driver-limits.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
@@ -3143,6 +3146,7 @@ export function createChatLineHandler(
   let stop = false;
   let cancelled = false;
   let foregroundDraftAbort: AbortController | undefined;
+  let activeProject: AdaptiveProject | undefined;
   // Set by `/clear` (ADR-0062 §7): the loop stopped to SWAP the session, not to end the REPL — `stopReason` reports
   // it so the surface (the standalone re-drive loop, or the Home) rebuilds a fresh session instead of exiting.
   let clearRequested = false;
@@ -3153,6 +3157,7 @@ export function createChatLineHandler(
   const cancelOnce = (): void => {
     if (!cancelled) {
       cancelled = true;
+      activeProject?.stop();
       foregroundDraftAbort?.abort();
       if (built.hostOwner === undefined) built.session.cancel();
       else built.hostOwner.cancel(); // Publish the real cooperative terminal before stopping output admission.
@@ -3618,6 +3623,11 @@ export function createChatLineHandler(
           onProgress: reportProgress,
           ...(built.workOwner === undefined ? {} : { signal: built.workOwner.signal }),
         });
+  const projects =
+    interactive && delegationHost && adaptiveEnabled()
+      ? new ProjectMemory(delegationHost.workflowSlots.retention)
+      : undefined;
+  if (projects) built.inlineWorkflows?.bindProjects?.(projects);
   if (built.liveEvidence) delegationHost?.bindEvidence(built.liveEvidence);
   wiring.delegation?.port.bind(delegationHost);
 
@@ -4429,7 +4439,26 @@ export function createChatLineHandler(
     // `ask` alone is not enough: a standing "always" grant (a tool id, an exact command argv or the verify kind)
     // was made before the worker's text existed, so this turn ignores it and offers no session answer.
     const modeForDelivery = store.getSnapshot().mode;
-    const deliveryGuard = kind === 'delegated' || reportTurn !== undefined;
+    const selection =
+      projects &&
+      !skillName &&
+      !reportTurn &&
+      !attempt &&
+      isLiteralAuthoringSource(line, display, source, admit)
+        ? projects.consume(line)
+        : undefined;
+    const follow = selection?.kind === 'follow' ? selection : undefined;
+    if (selection && (!follow || !follow.context.current() || modeForDelivery === 'plan')) {
+      emitOutput('Review the selected task and current mode in /activity. No new work started.');
+      turnInFlight = false;
+      return;
+    }
+    const projectIntent = follow
+      ? 'review'
+      : interactive && adaptiveEnabled() && !skillName && !reportTurn && !attempt
+        ? adaptiveIntent(line)
+        : undefined;
+    const deliveryGuard = kind === 'delegated' || reportTurn !== undefined || !!projectIntent;
     const deliveryMode: ChatMode =
       modeForDelivery === 'auto' || modeForDelivery === 'accept-edits' ? 'ask' : modeForDelivery;
     if (deliveryGuard)
@@ -4594,6 +4623,11 @@ export function createChatLineHandler(
           confirmTitle = titles?.begin(admit?.typedSources ?? [source]);
         built.undo?.preparePromptLabel(display ?? line);
         modeControl.beforeTurn();
+        if (projectIntent)
+          modeControl.applyTurnPolicy(deliveryMode, {
+            ignoreStandingGrants: true,
+            automaticDelivery: false,
+          });
         if (interactive)
           store.stageTurnDetails(
             receipt,
@@ -4664,7 +4698,101 @@ export function createChatLineHandler(
         // selections and file-only turns. Only WorkMandate grants launch rights.
         const endChoices =
           owner && kind === 'user' ? workerChoices?.beginTurn(owner.work.turn) : undefined;
+        const view = built.inlineWorkflows;
+        const activityId = randomUUID();
+        const abortProject = () => activeProject?.stop();
+        let shown = false;
         try {
+          if (projectIntent) {
+            if (
+              !workerChoices ||
+              !owner ||
+              !built.runAssignment ||
+              !delegationHost ||
+              !built.wiredTools.includes('run_workflow') ||
+              !view?.project
+            ) {
+              emitOutput(
+                'Project workflow unavailable. Check chat permissions and Models. No tasks started.',
+              );
+              return;
+            }
+            const intent =
+              deliveryMode === 'plan' ||
+              !owner.work.user ||
+              !isLiteralAuthoringSource(line, display, source, admit)
+                ? 'preview'
+                : projectIntent;
+            const deployment = built.context.modelDeployment;
+            if (
+              owner.recipientState() === 'pending' &&
+              (!deployment ||
+                !(
+                  await wiring.modelCatalog?.captureWorkerAccount?.(
+                    deployment,
+                    preparing ?? userStop.signal,
+                  )
+                )?.() ||
+                !owner.available() ||
+                cancelled())
+            ) {
+              emitOutput('Check the active account in Models before starting this workflow.');
+              return;
+            }
+            const project = new AdaptiveProject({
+              intent,
+              brief: line,
+              ...(follow ? { selected: follow } : {}),
+              retain: (record) => {
+                if (follow && !follow.independent && record.contexts.length)
+                  projects?.advance(follow.context);
+                projects?.add(activityId, record);
+              },
+              live: owner,
+              root: built.agent,
+              choices: workerChoices,
+              tools: built.wiredTools,
+              slots: delegationHost.workflowSlots,
+              execute: built.runAssignment,
+              requiresSynthesis: requestedSynthesis(line),
+              current: () =>
+                !cancelled() &&
+                !store.isSealed() &&
+                !persister.durabilityFailure &&
+                !built.workOwner?.signal.aborted &&
+                reportWorkspaceCurrent() &&
+                owner.available() &&
+                built.session.canContinueRecipient() &&
+                (intent === 'preview' || store.getSnapshot().mode !== 'plan'),
+              review: async (projectReview, signal) =>
+                (await store.requestInstructionConsent(
+                  {
+                    projectReview,
+                    questions: [],
+                    ledgerUnreadable: false,
+                  },
+                  signal,
+                )) === 'approve',
+              update: ({ observation }) => {
+                const current = activeProject;
+                if (!current || !observation.revision) return;
+                if (!shown) {
+                  shown = true;
+                  view.start({
+                    id: activityId,
+                    workflowId: 'Project review',
+                    startedAt: Date.now(),
+                    stop: () => current.stop(),
+                  });
+                }
+                view.project?.(activityId, current, false);
+              },
+            });
+            activeProject = project;
+            owner.work.restrict(project);
+            preparing?.addEventListener('abort', abortProject);
+            built.workOwner?.signal.addEventListener('abort', abortProject);
+          }
           if (reportTurn && evidence) {
             const wire = [line, ...evidence.frames.map((frame) => frame.excerpt)].join('\n\n');
             await built.session.sendMessage(wire, undefined, evidence);
@@ -4672,6 +4800,28 @@ export function createChatLineHandler(
           else if (perspectives === undefined) await built.session.sendMessage(line);
           else await built.session.sendMessage(line, perspectives);
         } finally {
+          if (projectIntent && activeProject) {
+            const project = activeProject;
+            preparing?.removeEventListener('abort', abortProject);
+            built.workOwner?.signal.removeEventListener('abort', abortProject);
+            await project.close();
+            activeProject = undefined;
+            if (shown) {
+              view?.project?.(activityId, project, true);
+              const { observation } = project.view;
+              emitOutput(
+                'Project review · ' +
+                  observation.status +
+                  ' · ' +
+                  String(observation.jobs.filter((j) => j.state === 'usable').length) +
+                  '/' +
+                  String(observation.jobs.length) +
+                  ' usable · ' +
+                  String(observation.gaps.length) +
+                  ' gaps · /activity',
+              );
+            }
+          }
           if (reportTurn?.target && !owner?.work.accepted)
             emitOutput(
               'Selected worker action was not started. Review Activity before trying again.',
@@ -4961,7 +5111,73 @@ export function createChatLineHandler(
       await handleSlashCommand(line, onPause);
       return;
     }
+    if (projects && /^(?:save fixed workflow|sabit iş akışını kaydet)$/iu.test(line)) {
+      const chosen = isLiteralAuthoringSource(line, display, source, admit)
+        ? projects.consume(line)
+        : undefined;
+      const allowed = () =>
+        !stop &&
+        !turnInFlight &&
+        !signal.aborted &&
+        !persister.durabilityFailure &&
+        !store.isSealed() &&
+        !built.workOwner?.signal.aborted &&
+        reportWorkspaceCurrent() &&
+        store.getSnapshot().mode !== 'plan' &&
+        built.wiredTools.includes('author_workflow') &&
+        chosen?.kind === 'save' &&
+        chosen.current();
+      if (!allowed() || chosen?.kind !== 'save') {
+        emitOutput(
+          'Select an available fixed revision in Activity outside Plan mode. No file written.',
+        );
+        return;
+      }
+      const prepared = built.workflows?.prepareFixed?.({
+        slug: 'project-review',
+        yaml: chosen.yaml,
+      });
+      if (!prepared || prepared.status === 'refused') {
+        emitOutput(prepared ? flowText(prepared.reason) : 'Workflow saving is unavailable.');
+        return;
+      }
+      const decision = await store.requestInstructionConsent(
+        {
+          ledgerUnreadable: false,
+          questions: [],
+          projectReview: {
+            title: 'Save a fixed workflow',
+            action: 'Create file',
+            lines: [
+              'Fixed tasks and dependencies. No live planning, corrections or questions. Provide new instructions on launch.',
+              prepared.review.target ?? 'Project workflow',
+              ...prepared.review.fields.flatMap((field) => [
+                field.name,
+                ...field.value.split('\n').map((line) => JSON.stringify(line)),
+              ]),
+            ],
+          },
+        },
+        signal,
+      );
+      if (decision !== 'approve' || !allowed()) {
+        emitOutput('Workflow not saved.');
+        return;
+      }
+      const result = await prepared.publish(signal);
+      emitOutput(
+        result.status === 'saved'
+          ? 'Workflow saved · ' + flowText(result.display) + ' · /workflows'
+          : flowText(result.reason),
+      );
+      return;
+    }
     if (
+      !(
+        adaptiveEnabled() &&
+        (adaptiveIntent(line) ||
+          /^(?:follow up|devam|new reviewer|yeni incelemeci)\s*:/iu.test(line))
+      ) &&
       authoring !== undefined &&
       isLiteralAuthoringSource(line, display, source, admit) &&
       (await handleLiteralAuthoring(authoring, source?.text ?? raw, line))
@@ -5240,6 +5456,8 @@ export function createChatLineHandler(
     releaseActivityHistory,
     delegationHost,
     closeDelegations: () => {
+      activeProject?.stop('interrupted');
+      projects?.close();
       workflowSharing?.close();
       built.workflows?.queue.clear();
       stopModeWatch?.();
@@ -5284,6 +5502,7 @@ export function createChatLineHandler(
       const prior = userStop;
       userStop = new AbortController();
       prior.abort();
+      activeProject?.stop();
       if (foregroundDraftAbort !== undefined) foregroundDraftAbort.abort();
       else modeControl.onAbort();
     },
@@ -5322,6 +5541,7 @@ export function createChatLineHandler(
               return budget;
             },
             authoringRequest: (text) =>
+              !(adaptiveEnabled() && adaptiveIntent(text)) &&
               authoring !== undefined &&
               ((authoring.current() !== undefined && reviewCurrentDraftRequest(text)) ||
                 directDraftSample(text) !== undefined ||

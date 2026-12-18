@@ -37,6 +37,8 @@ import {
   INLINE_TRANSCRIPT_BOUND,
 } from '../render/tui/session-view-model.js';
 import { captureIo } from '../test-support.js';
+import * as planning from '../chat/adaptive-intent.js';
+import { projectFixture } from '../chat/adaptive-fixture.test-support.js';
 import { createChatLineHandler } from './chat.js';
 
 let cwd: string;
@@ -80,6 +82,7 @@ async function openChat(
   racing = false,
   withdrawn = false,
   launches?: {
+    readonly adaptive?: boolean;
     readonly inline: boolean;
     readonly cap?: number;
     readonly compact?: 'off' | 'low';
@@ -104,7 +107,7 @@ async function openChat(
     ...(racing
       ? { undoConfig: resolveConfig({}).undo, fsPolicy: createFsPathPolicy({ workspaceDir: cwd }) }
       : {}),
-    requestContext: 'none',
+    requestContext: launches?.adaptive ? 'chat' : 'none',
     instructions: noInstructions,
     chat: {
       ...resolveConfig({}).chat,
@@ -2176,4 +2179,117 @@ it.each([
     }
   },
   15000,
+);
+
+it.each([true, false].flatMap((inline) => [0, 2, 4, 7].map((count) => ({ inline, count }))))(
+  'coordinates a real project workflow ($count reviews, standalone $inline)',
+  async ({ inline, count }) => {
+    const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
+    const { jobs, roots, requests, resolver } = projectFixture(count, count === 4);
+    for (let i = 0; i < count; i++)
+      writeFileSync(join(cwd, 'area' + String(i) + '.txt'), 'area' + String(i));
+    const network = vi.fn(() => Promise.reject(new Error('Unexpected refresh')));
+    const modelCatalog: import('./chat.js').ChatModelsPort = {
+      boundModel: 'gpt-6.1-terra',
+      refresh: network,
+      refreshIfStale: network,
+      refreshNative: network,
+      load: () => ({
+        entries: [
+          {
+            provider: 'openai',
+            modelId: 'gpt-6.1-terra',
+            alias: 'local',
+            displayName: 'Parent',
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+            available: true,
+            effortTiers: ['low', 'max'],
+            toolsQualified: true,
+          },
+        ],
+        refreshedAt: undefined,
+      }),
+      captureConnection: () => () => true,
+      changePreference: () => 'invalid',
+    };
+    const { built, chat, handler, persister, close } = await openChat(
+      resolver,
+      false,
+      true,
+      { inline, adaptive: true, children: resolver },
+      true,
+      modelCatalog,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const approvals = vi.spyOn(chat, 'requestInstructionConsent').mockResolvedValue('approve');
+      await handler.processLine(
+        'Inspect this project, divide the review into independent jobs and run them in parallel. Reconcile the evidence.',
+      );
+      const summary = built.inlineWorkflows?.list().at(-1);
+      const evidence = () =>
+        JSON.stringify([
+          summary,
+          roots.map((req) => req.messages.at(-1)?.content.at(-1)),
+          requests.map((r) => r.tools?.map((t) => t.name)),
+        ]).slice(0, 3000);
+      // Independent admissions can reach the transport in either order.
+      expect(
+        [jobs[0], ...jobs.slice(1, count + 1).sort(), ...jobs.slice(count + 1)],
+        evidence(),
+      ).toEqual([
+        'scout',
+        ...Array.from({ length: count }, (_, i) => 'area' + String(i)),
+        ...(count === 4 ? ['area0'] : []),
+        ...(count ? ['synthesis'] : []),
+      ]);
+      expect(summary, evidence()).toMatchObject({ status: 'completed' });
+      expect(approvals).toHaveBeenCalledTimes(count === 4 ? 1 : 0);
+      if (count === 2 && summary) {
+        const actions = built.inlineWorkflows?.actions?.(summary.id);
+        expect(actions?.reviewers).toHaveLength(2);
+        expect(actions?.select('area0', inline ? 'follow' : 'independent')).toBe(true);
+        const before = requests.length;
+        await handler.processLine(
+          (inline ? 'Follow up: ' : 'New reviewer: ') + 'Check area zero again',
+        );
+        const second = built.inlineWorkflows?.list().at(-1);
+        const sent = requests
+          .slice(before)
+          .find(
+            (req) =>
+              JSON.stringify(req).includes('Check area zero again') &&
+              req.tools?.length === 1 &&
+              req.tools[0]?.name === 'read_file',
+          );
+        expect(
+          second,
+          JSON.stringify([
+            jobs,
+            requests.slice(before).map((r) => r.messages.at(-1)?.content.at(-1)),
+          ]).slice(0, 1700),
+        ).toMatchObject({ status: 'completed', summary: [{ status: 'completed' }] });
+        expect(second?.id).not.toBe(summary.id);
+        expect(sent).toBeDefined();
+        expect(JSON.stringify(sent).includes('Read the file.')).toBe(inline);
+        expect(jobs.slice(-2)).toEqual(['synthesis', 'area0']);
+        expect(approvals).toHaveBeenCalledTimes(1);
+        expect(built.inlineWorkflows?.detail(summary.id)).toEqual(summary);
+      }
+      expect(network).not.toHaveBeenCalled();
+      for (const request of roots)
+        expect(
+          request.tools?.every((t) =>
+            ['run_workflow', 'ask_user', 'delegation_status'].includes(t.name),
+          ) ?? true,
+        ).toBe(true);
+    } finally {
+      gate.mockRestore();
+      await close();
+    }
+  },
+  20000,
 );

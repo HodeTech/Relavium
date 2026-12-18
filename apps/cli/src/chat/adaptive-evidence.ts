@@ -1,0 +1,167 @@
+import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
+import type { AdaptiveAssignment, FsCapability } from '@relavium/core';
+import { isWorkspaceRelativeDelegationFile } from '@relavium/shared';
+import { untrustedSecretMaskRanges } from '../render/sanitize.js';
+
+type Signal = Parameters<FsCapability['readFile']>[2];
+type Inspection = {
+  readonly repeat: (signal: Signal) => Promise<object>;
+  readonly digest: string;
+  readonly input?: string;
+  readonly empty: boolean;
+  seen: boolean;
+};
+
+function fingerprint(value: object) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+function relative(path: string) {
+  return (
+    isWorkspaceRelativeDelegationFile(path) &&
+    !/[\\:\p{Cc}\p{Cf}]/u.test(path) &&
+    posix.normalize(path) === path &&
+    !path.endsWith('/') &&
+    !untrustedSecretMaskRanges(path).length
+  );
+}
+export function feasibleRead(task: AdaptiveAssignment) {
+  return task.inputs.every(
+    ({ path, kind }) => relative(path) && (kind === 'directory' || path !== '.'),
+  );
+}
+
+function refused(): never {
+  throw new Error('Use a complete read within the assigned inputs.');
+}
+
+/** Each witness belongs to one attempt. Only host responses that fit
+ * the model-facing tool envelope can satisfy the inspection contract.
+ * No source bytes or history are copied into the receipt. */
+export class AdaptiveEvidence {
+  readonly #inspections: Inspection[] = [];
+  readonly #raw = new WeakMap<object, Inspection>();
+  #reads = 0;
+  constructor(readonly assignment: AdaptiveAssignment) {
+    if (!feasibleRead(assignment)) refused();
+  }
+
+  readonly projectRead = (path: string) =>
+    relative(path) &&
+    this.assignment.inputs.some(
+      (item) =>
+        item.path === path ||
+        (item.kind === 'directory' && (item.path === '.' || path.startsWith(item.path + '/'))),
+    );
+
+  readonly restrict = (fs: FsCapability): FsCapability => {
+    const inspect = async <T extends object>(
+      tool: AdaptiveAssignment['tools'][number],
+      path: string,
+      signal: Signal,
+      read: (signal: Signal) => Promise<T>,
+      complete: (result: T) => boolean,
+      empty?: (result: T) => boolean,
+    ): Promise<T> => {
+      const kind = tool === 'read_file' ? 'file' : 'directory';
+      const item = this.assignment.inputs.find(
+        (input) => input.path === path && input.kind === kind,
+      );
+      if (
+        ++this.#reads > 64 ||
+        !this.assignment.tools.includes(tool) ||
+        !this.projectRead(path) ||
+        (!item &&
+          !this.assignment.inputs.some(
+            (input) =>
+              input.kind === 'directory' &&
+              (input.path === '.' || path.startsWith(input.path + '/')),
+          ))
+      )
+        refused();
+      const value = await read(signal);
+      if (!complete(value) || untrustedSecretMaskRanges(JSON.stringify(value)).length) refused();
+      const receipt: Inspection = {
+        repeat: read,
+        digest: fingerprint(value),
+        seen: false,
+        empty: empty?.(value) === true,
+        ...(item ? { input: item.id } : {}),
+      };
+      this.#raw.set(value, receipt);
+      this.#inspections.push(receipt);
+      return value;
+    };
+    return {
+      writeFile: refused,
+      readFile: (path, opts, signal) =>
+        opts.glob
+          ? refused()
+          : inspect(
+              'read_file',
+              path,
+              signal,
+              (s) => fs.readFile(path, opts, s),
+              (value) => !value.media && !value.range?.omittedBytes,
+            ),
+      listDirectory: (path, opts, signal) =>
+        inspect(
+          'list_directory',
+          path,
+          signal,
+          (s) => fs.listDirectory(path, opts, s),
+          (value) => !value.incomplete && !value.truncated,
+          (value) => !opts.glob && !value.entries.length,
+        ),
+      findFiles: (path, opts, signal) =>
+        inspect(
+          'find_files',
+          path,
+          signal,
+          (s) => fs.findFiles?.(path, opts, s) ?? refused(),
+          (value) => !value.stats.incomplete,
+        ),
+      searchFiles: (path, opts, signal) =>
+        inspect(
+          'search_files',
+          path,
+          signal,
+          (s) => fs.searchFiles?.(path, opts, s) ?? refused(),
+          (value) => !value.stats.incomplete && value.matches.every((match) => !match.omittedBytes),
+        ),
+      acknowledgeInspection: (_scope, raw) => {
+        if (!raw || typeof raw !== 'object') return;
+        const receipt = this.#raw.get(raw);
+        if (receipt) receipt.seen = true;
+      },
+    };
+  };
+  // Consult only after a confirmed, complete response from this attempt.
+  get examined() {
+    return [...new Set(this.#inspections.flatMap((r) => (r.seen && r.input ? [r.input] : [])))];
+  }
+  get empty() {
+    return (
+      !!this.assignment.inputs.length &&
+      this.assignment.inputs.every((input) =>
+        this.#inspections.some((r) => r.seen && r.empty && r.input === input.id),
+      )
+    );
+  }
+  async current(signal: Signal): Promise<boolean> {
+    try {
+      for (const receipt of this.#inspections) {
+        if (
+          signal?.aborted ||
+          !receipt.seen ||
+          fingerprint(await receipt.repeat(signal)) !== receipt.digest
+        )
+          return false;
+      }
+      return !signal?.aborted;
+    } catch {
+      return false;
+    }
+  }
+}

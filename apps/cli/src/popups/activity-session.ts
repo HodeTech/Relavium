@@ -88,7 +88,59 @@ function inlineRole(run: InlineWorkflowSnapshot): StatusGlyphRole {
   }
 }
 
+function projectLines(project: import('../chat/adaptive-project.js').AdaptiveProject) {
+  const { observation, assignments, questions, usage } = project.view;
+  return [
+    'Project review · ' + observation.status + ' · Revision ' + String(observation.revision),
+    String(observation.requests) +
+      ' requests with planning · ' +
+      formatElapsed(observation.remainingMs) +
+      ' left',
+    'Task totals exclude the root. Open /cost for the full conversation.',
+    ...observation.jobs.flatMap((job) => {
+      const a = assignments.find((task) => task.id === job.id);
+      const question = questions.find((item) => item.id === job.id);
+      return [
+        '',
+        job.role + ' · ' + job.id + ' · ' + job.state,
+        ...(job.reason ? [job.reason] : []),
+        ...(question ? ['Question · ' + flowLine(question.detail)] : []),
+        ...(a
+          ? [
+              flowLine(a.instruction),
+              flowLine(a.reason),
+              'Depends on · ' + (a.dependsOn.join(', ') || 'brief'),
+              'Reads · ' +
+                (a.inputs.map((i) => flowLine(i.kind + ' ' + i.path)).join(', ') || 'none'),
+              'Requested effort · ' + (a.choice.effort ?? 'default'),
+            ]
+          : []),
+        ...usage
+          .filter((attempt) => attempt.id === job.id)
+          .map(
+            (attempt) =>
+              'Attempt ' +
+              String(attempt.attempt) +
+              ' · ' +
+              flowLine(attempt.recipient) +
+              ' · ' +
+              attempt.effort +
+              ' · ' +
+              String(attempt.requests) +
+              ' requests · ' +
+              (attempt.cost === undefined
+                ? 'cost unknown'
+                : formatWorkerCost({ costMicrocents: attempt.cost, costComplete: true }).full),
+          ),
+      ];
+    }),
+    ...(observation.gaps.length ? ['Gaps · ' + observation.gaps.join(', ')] : []),
+    'Back for workflow controls.',
+  ];
+}
+
 function inlineDetail(run: InlineWorkflowSnapshot): string {
+  if (run.project) return 'Project review · ' + run.project.view.observation.status;
   const done = run.summary.filter((node) => node.status === 'completed').length;
   return [
     inlineStatusWord(run),
@@ -115,7 +167,56 @@ function openInline(
     context.notify('This workflow is no longer available.');
     return;
   }
+  const later = () => (historical ? undefined : port.inline?.actions?.(run.id));
+  const actions = () => {
+    const group = later();
+    if (!group) return [];
+    return [
+      ...(group.brief
+        ? [
+            {
+              id: 'brief',
+              label: 'Run from the brief again',
+              detail: 'Read or copy the brief. Edit and submit it as a fresh request.',
+            },
+          ]
+        : []),
+      ...(group.fixed
+        ? [
+            {
+              id: 'fixed',
+              label: 'Save a fixed workflow',
+              detail: 'Prepare a separate review. No existing file will be replaced.',
+            },
+          ]
+        : []),
+      ...group.reviewers.flatMap((item) => [
+        ...(item.available
+          ? [
+              {
+                id: 'follow/' + item.id,
+                label: 'Continue with ' + item.id,
+                detail: flowLine(item.recipient) + ' · Previous context. Review before sending.',
+              },
+              {
+                id: 'independent/' + item.id,
+                label: 'New reviewer for ' + item.id,
+                detail: 'Same scope. No previous answers.',
+              },
+            ]
+          : []),
+        {
+          id: 'release/' + item.id,
+          label: 'Release context · ' + item.id,
+          detail: item.available
+            ? 'Forget the retained conversation.'
+            : 'Earlier context unavailable.',
+        },
+      ]),
+    ];
+  };
   const linesOf = (snapshot: InlineWorkflowSnapshot) => {
+    if (!historical && snapshot.project) return projectLines(snapshot.project);
     const report = inlineWorkflowReportLines(snapshot);
     return historical ? [INLINE_HISTORY_NOTE, '', ...report] : report;
   };
@@ -130,6 +231,27 @@ function openInline(
     },
     rows: [
       { id: 'detail', label: 'Read detail', detail: 'Node summary, spend and bounded output.' },
+      ...actions(),
+      ...(!historical && snapshot.project
+        ? [
+            ...(snapshot.project.view.observation.status === 'paused'
+              ? [{ id: 'resume', label: 'Resume waiting tasks' }]
+              : [
+                  {
+                    id: 'pause',
+                    label: 'Pause new tasks',
+                    detail: 'Sent calls can still finish. The deadline continues.',
+                  },
+                ]),
+            ...snapshot.project.view.observation.jobs
+              .filter((job) => ['queued', 'running', 'blocked', 'question'].includes(job.state))
+              .map((job) => ({
+                id: 'cancel/' + job.id,
+                label: 'Stop ' + job.id,
+                detail: 'Cancel this branch. Dependent work may be blocked.',
+              })),
+          ]
+        : []),
       ...(!historical && snapshot.status === 'running'
         ? [{ id: 'stop', label: 'Stop inline workflow', detail: 'Cancel the foreground run.' }]
         : []),
@@ -182,9 +304,58 @@ function openInline(
         child.close();
         return;
       }
+      if (!historical && row && actions().some((item) => item.id === row.id)) {
+        const choices = later();
+        if (!choices) return;
+        if (row.id === 'brief') {
+          detailLines = [
+            'Edit and submit this brief as a new chat request. All recipients need current permission.',
+            '',
+            flowLine(choices.brief),
+          ];
+          child.setContent(1, { kind: 'report', lines: detailLines, page: true });
+          child.goToStep(1);
+          return;
+        }
+        if (child.activityIdle?.() === false) {
+          child.notify('Finish the current turn first.');
+          return;
+        }
+        const [action, id] = row.id.split('/');
+        const mode = action === 'fixed' ? 'save' : action;
+        if (mode !== 'save' && mode !== 'follow' && mode !== 'independent' && mode !== 'release')
+          return;
+        if (!choices.select(id ?? '', mode)) {
+          child.close('Selection changed. Reopen Activity.');
+          return;
+        }
+        child.close(
+          mode === 'release'
+            ? 'Context released.'
+            : mode === 'save'
+              ? 'Type “Save fixed workflow” in chat to review the exact file.'
+              : mode === 'follow'
+                ? 'Send “Follow up: ” and your instruction next. Review before sending.'
+                : 'Send “New reviewer: ” and your instruction next. No earlier answers.',
+        );
+        return;
+      }
       if (row?.id === 'detail') {
         if (!refreshDetail(child)) return;
         child.goToStep(1);
+        return;
+      }
+      if (
+        !historical &&
+        row &&
+        (row.id === 'pause' || row.id === 'resume' || row.id.startsWith('cancel/'))
+      ) {
+        const live = read(child)?.project;
+        const changed = row.id.startsWith('cancel/')
+          ? live?.cancel(row.id.slice(7))
+          : live?.pause(row.id === 'pause');
+        if (!changed) child.close('The task or workflow changed. Reopen Activity.');
+        else refreshDetail(child);
         return;
       }
       if (!historical && row?.id === 'stop') {

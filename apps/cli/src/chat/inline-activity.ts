@@ -25,6 +25,8 @@ export interface InlineWorkflowDefinition {
  * works), so it is shown separately from delegated background workers; the store is process-local and bounded.
  */
 export interface InlineWorkflowSnapshot {
+  /** Live control is never included in a settled journal projection. */
+  readonly project?: import('./adaptive-project.js').AdaptiveProject;
   readonly id: string;
   readonly workflowId: string;
   readonly status: 'running' | 'completed' | 'failed' | 'cancelled';
@@ -95,6 +97,7 @@ export const InlineWorkflowSnapshotSchema = z
 
 /** The read-only half the activity popup gets; `stop` is a cooperative cancel of the run. */
 export interface InlineWorkflowActivityView {
+  readonly actions?: (id: string) => import('./adaptive-memory.js').ProjectActions | undefined;
   /** Display changes only. The journal's observe callback still receives settlements alone. */
   readonly subscribe?: (listener: () => void) => () => void;
   readonly omitted?: () => number;
@@ -107,6 +110,12 @@ export interface InlineWorkflowActivityView {
 }
 
 export interface InlineWorkflowActivity extends InlineWorkflowActivityView {
+  readonly bindProjects?: (projects: import('./adaptive-memory.js').ProjectMemory) => void;
+  readonly project?: (
+    id: string,
+    project: import('./adaptive-project.js').AdaptiveProject,
+    settled: boolean,
+  ) => void;
   readonly start: (input: {
     readonly id: string;
     readonly workflowId: string;
@@ -121,6 +130,7 @@ export interface InlineWorkflowActivity extends InlineWorkflowActivityView {
 }
 
 interface RunRecord {
+  project?: import('./adaptive-project.js').AdaptiveProject;
   id: string;
   workflowId: string;
   status: InlineWorkflowSnapshot['status'];
@@ -135,7 +145,7 @@ interface RunRecord {
   outputs?: Readonly<Record<string, unknown>>;
   definition?: InlineWorkflowDefinition;
   reason?: string;
-  readonly stop: () => void;
+  stop: () => void;
 }
 
 const MAX_RUNS = 8;
@@ -148,6 +158,7 @@ const MAX_RUNS = 8;
 export function createInlineWorkflowActivity(input: {
   readonly now: () => number;
 }): InlineWorkflowActivity {
+  let projects: import('./adaptive-memory.js').ProjectMemory | undefined;
   const runs: RunRecord[] = [];
   let omitted = 0;
   const displays = new Set<() => void>();
@@ -165,6 +176,7 @@ export function createInlineWorkflowActivity(input: {
   const snapshot = (run: RunRecord): InlineWorkflowSnapshot => {
     const endedAt = run.endedAt;
     return {
+      ...(run.project ? { project: run.project } : {}),
       id: run.id,
       workflowId: run.workflowId,
       status: run.status,
@@ -199,6 +211,10 @@ export function createInlineWorkflowActivity(input: {
         displays.delete(listener);
       };
     },
+    bindProjects: (memory) => {
+      projects = memory;
+    },
+    actions: (id) => (find(id) ? projects?.actions(id) : undefined),
     omitted: () => omitted,
     liveCount: () => runs.length,
     start: (started) => {
@@ -220,6 +236,60 @@ export function createInlineWorkflowActivity(input: {
         stop: started.stop,
       });
       changed();
+    },
+    project: (id, project, terminal) => {
+      const run = find(id);
+      if (!run || run.status !== 'running') return;
+      const { observation, usage } = project.view;
+      run.project = project;
+      run.costMicrocents = usage.reduce((total, attempt) => total + (attempt.cost ?? 0), 0);
+      run.costComplete = usage.length > 0 && usage.every((attempt) => attempt.cost !== undefined);
+      run.usageComplete =
+        usage.length > 0 && usage.every((attempt) => attempt.tokens !== undefined);
+      run.tokens = usage.reduce(
+        (total, attempt) => ({
+          input: total.input + (attempt.tokens?.input ?? 0),
+          output: total.output + (attempt.tokens?.output ?? 0),
+        }),
+        { input: 0, output: 0 },
+      );
+      run.summary = observation.jobs.map((job, i) => ({
+        nodeId: job.role + '-' + String(i + 1),
+        ...(job.attempt ? { attemptNumber: job.attempt } : {}),
+        status:
+          job.state === 'usable'
+            ? 'completed'
+            : job.state === 'skipped'
+              ? 'skipped'
+              : job.state === 'cancelled'
+                ? 'cancelled'
+                : job.state === 'failed'
+                  ? 'failed'
+                  : job.attempt
+                    ? 'unsettled'
+                    : 'not-started',
+      }));
+      if (terminal) {
+        delete run.project;
+        run.endedAt = input.now();
+        run.workflowId = 'Project review · ' + observation.status;
+        run.status =
+          observation.status === 'complete'
+            ? 'completed'
+            : observation.status === 'cancelled'
+              ? 'cancelled'
+              : 'failed';
+        run.reason =
+          'Revision ' +
+          String(observation.revision) +
+          ' · ' +
+          String(observation.requests) +
+          ' requests including planning · ' +
+          String(observation.gaps.length) +
+          ' gaps · Task totals exclude the root chat. Open /cost for the full conversation.';
+        run.stop = () => {};
+        settled(run);
+      } else changed();
     },
     node: (id, nodeId, status) => {
       const run = find(id);

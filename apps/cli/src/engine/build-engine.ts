@@ -1,5 +1,7 @@
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import {
+  type AdaptiveAttemptGuard,
+  type FsCapability,
   type AgentRunnerDeps,
   BUILTIN_TOOLS,
   createExpressionSandbox,
@@ -39,6 +41,11 @@ import { createProviderResolver, type ProviderResolver } from './providers.js';
 import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
+  readonly adaptive?: {
+    readonly attempts: AdaptiveAttemptGuard;
+    readonly projectRead: (relativePath: string) => boolean;
+    readonly restrict: (fs: FsCapability) => FsCapability;
+  };
   /** ADR-0139 keeps the original NDJSON emission contract on shell commands. */
   readonly includeAttemptEvidence?: boolean;
   /** A blocking inline workflow spends against the live parent chat as well as its own budget. */
@@ -181,6 +188,7 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
     options.toolEnv === undefined
       ? {}
       : assembleToolEnv({
+          ...(options.adaptive ? { projectRead: options.adaptive.projectRead } : {}),
           profile: options.toolProfile ?? RUN_TOOL_PROFILE,
           fsScopeTier: options.toolEnv.fsScopeTier,
           workspaceDir: options.toolEnv.workspaceDir,
@@ -191,8 +199,13 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
             ? {}
             : { nativeProcesses: options.toolEnv.nativeProcesses }),
         }).host;
-  const toolHost: ToolHost =
+  let toolHost: ToolHost =
     options.mcp === undefined ? baseToolHost : { ...baseToolHost, mcp: options.mcp.capability };
+  if (options.adaptive) {
+    if (options.toolProfile !== 'chat-read-only' || !baseToolHost.fs || options.mcp)
+      throw new Error('A project assignment requires the read-only host.');
+    toolHost = { fs: options.adaptive.restrict(baseToolHost.fs) };
+  }
   const registry = createToolRegistry({ tools, host: toolHost });
 
   // The single host CAS (`host.mediaStore`) also backs the D8 failover re-materialization: resolve a durable
@@ -201,6 +214,7 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   // `MediaStore.resolveForEgress` signature matches `ChainCapabilities['resolveForEgress']` exactly.
   const mediaStore = host.mediaStore;
   const agent: AgentRunnerDeps = {
+    ...(options.adaptive ? { adaptiveAttempt: options.adaptive.attempts } : {}),
     resolveProvider: providers.resolveProvider,
     ...(providers.bindMediaJobStatus === undefined
       ? {}

@@ -81,6 +81,9 @@ export class EvidenceTools {
       ['delegate_task', 'invoke_agent', 'run_workflow', 'author_workflow'].includes(call.name)
     )
       return refuse(call.name);
+    if (evidence.work.adaptive && call.name === 'run_workflow') {
+      return ctx.adaptive === evidence.work.adaptive ? ctx : refuse(call.name);
+    }
     const restricted = evidence.restricted() || (network && call.name === 'delegation_control');
     if (
       (!restricted && call.name !== 'delegation_control') ||

@@ -1,9 +1,22 @@
 import type { WorkTarget } from '../delegation/report-selection.js';
 import type { ToolRegistry } from '@relavium/core';
-import { DelegationControlSchema } from '@relavium/shared';
+import { z } from 'zod';
+import {
+  AdaptiveOperationSchema,
+  ModelInquirySchema,
+  DelegationControlSchema,
+} from '@relavium/shared';
 import type { DelegationDelegates } from '../delegation/port.js';
 
 type Call = Parameters<ToolRegistry['dispatch']>[0];
+const workflowInquiry = z
+  .object({
+    view: z.literal('models'),
+    inquiry: ModelInquirySchema,
+    page: z.number().int().positive().safe().optional(),
+  })
+  .strict();
+const adaptiveCall = z.object({ adaptive: AdaptiveOperationSchema }).strict();
 const launches = new Set(['delegate_task', 'invoke_agent', 'run_workflow', 'author_workflow']);
 type Origin = 'assignment' | 'user' | 'automatic' | 'attachment' | 'derived';
 
@@ -11,6 +24,24 @@ type Origin = 'assignment' | 'user' | 'automatic' | 'attachment' | 'derived';
  * project instructions and relay cards cannot manufacture an origin. */
 export class WorkMandate {
   #origin: Origin | undefined;
+  #adaptive: import('@relavium/core').AdaptiveWorkflowHost | undefined;
+  get adaptive() {
+    return this.#adaptive;
+  }
+  restrict(host: import('@relavium/core').AdaptiveWorkflowHost) {
+    if (!this.#origin || this.#target || this.#adaptive || (!host.previewOnly && !this.user))
+      throw new Error('Workflow unavailable in this turn.');
+    this.#adaptive = host;
+  }
+  workflowOffer(id: string) {
+    return (
+      !this.#adaptive ||
+      (this.#adaptive.open?.() !== false &&
+        (id === 'run_workflow' ||
+          (id === 'delegation_status' && !this.#adaptive.linked) ||
+          id === 'ask_user'))
+    );
+  }
   #target: WorkTarget | undefined;
   #claim: 'available' | 'taken' | 'accepted' = 'available';
   #turn: object = {};
@@ -60,6 +91,7 @@ export class WorkMandate {
     this.#origin = origin;
     this.#observe = undefined;
     return () => {
+      this.#adaptive = undefined;
       this.#origin = undefined;
       this.#target = undefined;
       this.#claim = 'available';
@@ -72,6 +104,34 @@ export class WorkMandate {
   }
 
   check(calls: readonly Call[]): string | undefined {
+    if (this.#adaptive) {
+      const blocked =
+        'Use one local model inquiry, question or workflow action for the active project.';
+      const [call] = calls;
+      if (!call || calls.length !== 1 || call.providerExecuted || !this.workflowOffer(call.name))
+        return blocked;
+      if (call.name === 'ask_user') return;
+      if (call.name === 'delegation_status') {
+        if (this.#adaptive.linked) return blocked;
+        const inquiry = workflowInquiry.safeParse(call.args);
+        return inquiry.success && ['workflow', 'synthesis'].includes(inquiry.data.inquiry.purpose)
+          ? undefined
+          : blocked;
+      }
+      const op = adaptiveCall.safeParse(call.args);
+      if (
+        op.success &&
+        (this.#adaptive.linked
+          ? !['follow', 'observe', 'pause', 'resume', 'answer', 'skip', 'stop'].includes(
+              op.data.adaptive.action,
+            )
+          : op.data.adaptive.action === 'follow')
+      )
+        return blocked;
+      return op.success && (!this.#adaptive.previewOnly || op.data.adaptive.action === 'preview')
+        ? undefined
+        : blocked;
+    }
     const target = this.#target;
     if (target) {
       const [only] = calls;

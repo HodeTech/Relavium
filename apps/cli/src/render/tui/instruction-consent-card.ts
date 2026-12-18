@@ -75,6 +75,7 @@ interface InstructionCardQuestion {
 }
 
 export interface InstructionCardRequest {
+  readonly projectReview?: import('../../chat/adaptive-project.js').AdaptiveReview;
   readonly modelReview?: import('../../delegation/worker-choices.js').ChoiceReview;
   readonly available?: InstructionConsentRequest['available'];
   readonly questions: readonly InstructionCardQuestion[];
@@ -410,6 +411,39 @@ export function projectInstructionCard(
 ): InstructionCardFrame {
   const width = Math.max(1, Math.min(96, size.cols - 2));
   const bodyRows = reviewRows(size.rows);
+  const project = card.request.projectReview;
+  if (project) {
+    const perPage = Math.max(1, bodyRows - 1);
+    const body = project.lines.flatMap((line) => wrapWords(instructionDisplayText(line), width));
+    const pages = Math.max(1, Math.ceil(body.length / perPage));
+    const page = Math.min(card.page, pages - 1);
+    const required = Array.from({ length: pages }, (_, index) =>
+      ['project', width, perPage, index].join('/'),
+    );
+    const ready = required.every((key) => card.inspected.has(key));
+    const keyRows = [
+      legendItems([
+        { keys: '← →', verb: 'page' },
+        { keys: 'Esc', verb: 'cancel' },
+      ]),
+      legendItems(
+        ready
+          ? [{ keys: 'Ctrl+Y', role: 'ok', verb: project.action, ...waitMark(locked) }]
+          : [{ keys: '→', verb: 'review every page' }],
+      ),
+    ];
+    return {
+      rows: [
+        fitColumns(project.title + ' · ' + String(page + 1) + ' / ' + String(pages), width),
+        ...body.slice(page * perPage, (page + 1) * perPage),
+      ],
+      required,
+      disclosed: required[page],
+      lastPage: pages - 1,
+      keyRows,
+      keys: keyRows.map((row) => row.text),
+    };
+  }
   if (card.request.modelReview && card.models)
     return modelReviewFrame(card.request.modelReview, card, card.models, width, bodyRows, locked);
   const questions = card.request.questions;
@@ -648,6 +682,29 @@ export function reduceInstructionKey(
   input: string,
   key: ChatKey,
 ): InstructionKeyResult {
+  if (card.request.projectReview) {
+    if (key.eventType === 'release' || key.meta || key.hyper || key.super)
+      return { kind: 'foreign' };
+    if (key.ctrl && input === 'c') return { kind: 'interrupt' };
+    if (key.escape || (key.ctrl && input === 'n')) return { kind: 'skip' };
+    if (key.ctrl && input === 'y')
+      return key.eventType !== 'repeat' &&
+        !key.shift &&
+        frame &&
+        frame.required.length &&
+        frame.required.every((id) => card.inspected.has(id))
+        ? { kind: 'approve' }
+        : { kind: 'foreign' };
+    if (frame && (key.leftArrow || key.rightArrow))
+      return {
+        kind: 'navigate',
+        next: {
+          ...card,
+          page: Math.max(0, Math.min(frame.lastPage, card.page + (key.leftArrow ? -1 : 1))),
+        },
+      };
+    return { kind: 'foreign' };
+  }
   if (card.request.modelReview && card.models)
     return modelReviewKey(card.request.modelReview, card, card.models, frame, input, key);
   if (key.ctrl === true && key.meta !== true && input === 'c') return { kind: 'interrupt' };

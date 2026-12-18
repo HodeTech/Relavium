@@ -106,3 +106,42 @@ it('searches a large local roster and keeps immutable indices across page jumps 
   expect(card.models?.search).toBe('');
   expect(card.models?.selected).toEqual([10, 11999]);
 });
+
+it('requires the complete current workflow disclosure at narrow widths and after resize', () => {
+  let card = openInstructionCard({
+    questions: [],
+    ledgerUnreadable: false,
+    projectReview: {
+      title: 'Review partial coverage',
+      action: 'Accept these gaps',
+      lines: [
+        'Review project',
+        ...Array.from(
+          { length: 17 },
+          (_, i) => 'Missing item ' + String(i) + ' · Documentation and tests',
+        ),
+      ],
+    },
+  });
+  let cols = 42;
+  const paint = () => {
+    const frame = projectInstructionCard(card, { cols, rows: 14 }, false);
+    expect(frame.rows.every((row) => displayWidth(row) <= cols - 2)).toBe(true);
+    if (frame.disclosed)
+      card = { ...card, inspected: new Set([...card.inspected, frame.disclosed]) };
+    return frame;
+  };
+  const press = (input: string, key: ChatKey) => {
+    const value = reduceInstructionKey(card, paint(), input, key);
+    if (value.kind === 'navigate') card = value.next;
+    return value.kind;
+  };
+  expect(press('', { return: true })).toBe('foreign');
+  expect(press('y', { ctrl: true })).toBe('foreign');
+  expect(press('', { escape: true })).toBe('skip');
+  while (card.page < paint().lastPage) press('', { rightArrow: true });
+  expect(press('y', { ctrl: true, eventType: 'repeat' })).toBe('foreign');
+  expect(press('y', { ctrl: true })).toBe('approve');
+  cols = 39;
+  expect(press('y', { ctrl: true })).toBe('foreign');
+});

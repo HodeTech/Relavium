@@ -112,6 +112,7 @@ import {
 import type { AttachedMcpClient } from '../mcp/attached-client.js';
 import { globalConfigPath } from '../config/write.js';
 import {
+  bindSessionModelDeployment,
   createProviderResolver,
   missingKeyMessage,
   providerHasKey,
@@ -460,7 +461,18 @@ interface TitleBilling {
   publish(event: import('./title-accounting.js').TitleAccountingEvent): void;
   failure(): void;
 }
+export interface WorkflowAssignment {
+  readonly yaml: string;
+  readonly inputs: Readonly<Record<string, unknown>>;
+  readonly adaptive: NonNullable<import('./inline-workflow.js').InlineWorkflowInput['adaptive']>;
+  readonly route: import('../delegation/worker-choices.js').WorkerRoute;
+}
+export type RunAssignment = (
+  job: WorkflowAssignment,
+  signal: AbortSignal,
+) => Promise<import('@relavium/core').RunWorkflowResult>;
 export interface BuiltChatSession {
+  readonly runAssignment?: RunAssignment;
   readonly workerConnection?: WorkerConnection | undefined;
   readonly titleBilling?: TitleBilling;
   readonly titleRecipient?: () =>
@@ -526,6 +538,9 @@ export interface BuiltChatSession {
   readonly workflows?: {
     readonly queue: WorkflowRunQueue;
     readonly sharing: WorkflowSharing;
+    readonly prepareFixed?: NonNullable<
+      import('@relavium/core').ToolDispatchContext['authorWorkflow']
+    >['prepare'];
     readonly mayList: boolean;
   };
   /** The inline workflows of this chat, for operator inspection; absent on a surface with no workflow tools. */
@@ -1819,6 +1834,7 @@ function buildSessionRuntime(
       liveEvidence.work.offered(opts.delegation);
       toolChoice?.offered(offered);
     },
+    adaptiveWorkflow: () => liveEvidence.work.adaptive,
     checkToolBatch: (calls) => liveEvidence.work.check(calls),
     ...liveMcpAdvertisement(mcp, pages ?? http, keyed, opts.workflows?.sharing, liveEvidence.work),
     ...(network
@@ -2789,6 +2805,8 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
+      readonly route?: WorkflowAssignment['route'];
+      readonly adaptive?: WorkflowAssignment['adaptive'];
       readonly yaml: string;
       readonly inputs?: Readonly<Record<string, unknown>> | undefined;
     },
@@ -2801,14 +2819,16 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     const result = await runInlineWorkflow({
       ...request,
       ...hooks,
-      providers: resolver,
+      providers: request.route
+        ? bindSessionModelDeployment(resolver, request.route.deployment)
+        : resolver,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
-      resolvePrice: sessionAgentPricing(agent, opts.resolvePrice),
+      resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
       parentSessionId: sessionId,
@@ -3005,10 +3025,17 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       session,
       handle,
       sessionId,
+      ...(workflow.wiring
+        ? {
+            runAssignment: (job: WorkflowAssignment, signal: AbortSignal) =>
+              runInline(job, signal, { onStart: () => {}, onNode: () => {} }),
+          }
+        : {}),
       ...(!workflow.queue || !workflow.sharing
         ? {}
         : {
             workflows: {
+              prepareFixed: workflow.wiring?.author.prepare,
               queue: workflow.queue,
               sharing: workflow.sharing,
               mayList: sessionAgent.tools?.includes('list_workflows') === true,
@@ -3103,7 +3130,12 @@ function liveMcpAdvertisement(
   const managed = new Set(client?.toolDefs.map(({ id }) => id) ?? []);
   const attached = refresh !== undefined && read !== undefined;
   return {
-    ...(attached ? { refreshToolAdvertisement: (signal: AbortSignalLike) => refresh(signal) } : {}),
+    ...(attached
+      ? {
+          refreshToolAdvertisement: (signal: AbortSignalLike) =>
+            work.adaptive ? Promise.resolve() : refresh(signal),
+        }
+      : {}),
     captureToolAdvertisement: () => {
       const target = work.targetOffer();
       const available = attached ? read() : undefined;
@@ -3111,6 +3143,7 @@ function liveMcpAdvertisement(
       const search = keyed?.available() === true;
       const names = sharing?.offered() === true;
       return (id: string) => {
+        if (!work.workflowOffer(id)) return false;
         if (target !== undefined && id !== target) return false;
         if (id === 'list_workflows') return names;
         if (id === 'http_request') return enabled;
@@ -3649,6 +3682,8 @@ export async function buildResumedChatSession(
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
+      readonly route?: WorkflowAssignment['route'];
+      readonly adaptive?: WorkflowAssignment['adaptive'];
       readonly yaml: string;
       readonly inputs?: Readonly<Record<string, unknown>> | undefined;
     },
@@ -3661,14 +3696,16 @@ export async function buildResumedChatSession(
     const result = await runInlineWorkflow({
       ...request,
       ...hooks,
-      providers: workflowProviders,
+      providers: request.route
+        ? bindSessionModelDeployment(workflowProviders, request.route.deployment)
+        : workflowProviders,
       workspaceDir: context.workingDir,
       fsScopeTier: context.fsScopeTier,
       homeDir: opts.operatorHomeDir ?? homedir(),
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
-      resolvePrice: sessionAgentPricing(agent, opts.resolvePrice),
+      resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
       parentSessionId: record.id,
@@ -3892,10 +3929,17 @@ export async function buildResumedChatSession(
       sessionId: record.id,
       liveEvidence,
       toolChoice,
+      ...(workflow.wiring
+        ? {
+            runAssignment: (job: WorkflowAssignment, signal: AbortSignal) =>
+              runInline(job, signal, { onStart: () => {}, onNode: () => {} }),
+          }
+        : {}),
       ...(!workflow.queue || !workflow.sharing
         ? {}
         : {
             workflows: {
+              prepareFixed: workflow.wiring?.author.prepare,
               queue: workflow.queue,
               sharing: workflow.sharing,
               mayList: sessionAgent.tools?.includes('list_workflows') === true,
