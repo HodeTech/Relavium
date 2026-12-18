@@ -2550,7 +2550,7 @@ and the compiled internal entry without its parent.
 
 1. Nested brackets and escaped closing brackets let an image or link
    replace the local name. The shared parser and actual publication
-   both accepted `![[]](icon.png)` in the failing controls. Inspect
+   both accepted a Markdown image with nested brackets. Inspect
    delimiters over the bounded line without resolving links. Exercise
    nested, escaped, reference, full-width and wrapped forms alongside
    ordinary bracketed names and literal manual edits. Rejection leaves
