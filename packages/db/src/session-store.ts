@@ -13,7 +13,7 @@ import {
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from './client.js';
-import { visitSessionSummaries, type SessionSummary } from './session-summaries.js';
+import { visitSessionSummaries, type SummaryVisitor } from './session-summaries.js';
 import {
   countSessionsInDirectory,
   listSessionPage,
@@ -536,7 +536,7 @@ export interface SessionStore {
    */
   countSessions: (opts: { readonly workingDir: string }) => number;
   /** Visit all live discovery/accounting summaries in bounded indexed pages under one read snapshot. */
-  visitSessionSummaries: (visit: (summary: SessionSummary) => void) => void;
+  visitSessionSummaries: (visit: SummaryVisitor) => void;
   /**
    * Fold ONE `cost:updated` egress into the session's durable money attribution (ADR-0070).
    *
@@ -590,7 +590,13 @@ export interface SessionStore {
    * Accounting includes retained hidden/soft-deleted owners; discovery and resume filters do not erase
    * their known money. This numeric read grants no transcript access or live owner capability.
    */
-  loadSessionCostBreakdown: (sessionId: string) => {
+  loadSessionCostBreakdown: (
+    sessionId: string,
+    options?: { readonly includeSaved?: boolean },
+  ) => {
+    /** Saved chat limit counters, never inferred from receipts. Hidden,
+     * deleted or absent accounting owners cannot admit a chat turn. */
+    readonly saved?: { readonly input: number; readonly output: number };
     readonly totalCostMicrocents: number;
     readonly rows: SessionCostRow[];
     readonly coverage: UsageCoverage;
@@ -1055,7 +1061,7 @@ export function createSessionStore(db: Db): SessionStore {
 
     loadSessionCosts: (sessionId) => readCostRows(sessionId),
 
-    loadSessionCostBreakdown: (sessionId) =>
+    loadSessionCostBreakdown: (sessionId, options) =>
       // ONE transaction, so the rows and the total the panel prints them under come from the SAME snapshot. Two
       // independent reads on a WAL connection can straddle another process's `recordSessionCost` commit, and the
       // panel would print rows summing to more than its own total. BOTH reads run against `tx` — a read issued on the
@@ -1064,7 +1070,12 @@ export function createSessionStore(db: Db): SessionStore {
         db.transaction((tx) => {
           const usage = readSessionCoverage(tx, sessionId);
           const owner = tx
-            .select({ totalCostMicrocents: agentSessions.totalCostMicrocents })
+            .select({
+              totalCostMicrocents: agentSessions.totalCostMicrocents,
+              deletedAt: agentSessions.deletedAt,
+              input: agentSessions.totalInputTokens,
+              output: agentSessions.totalOutputTokens,
+            })
             .from(agentSessions)
             .where(eq(agentSessions.id, sessionId))
             .get();
@@ -1072,6 +1083,9 @@ export function createSessionStore(db: Db): SessionStore {
             totalCostMicrocents: AgentSessionSchema.shape.totalCostMicrocents.parse(
               owner?.totalCostMicrocents ?? 0,
             ),
+            ...(options?.includeSaved && owner?.deletedAt === null
+              ? { saved: { input: owner.input, output: owner.output } }
+              : {}),
             rows: readCostRows(sessionId, tx),
             coverage: usage?.coverage ?? {
               unverified: true,
