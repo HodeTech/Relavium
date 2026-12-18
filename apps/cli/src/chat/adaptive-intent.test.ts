@@ -65,6 +65,7 @@ describe('interactive project origin', () => {
   it('does not substitute a different final receiver', () => {
     const brief = 'Use Savant to inspect the project. Ask Grok to reconcile the findings.';
     expect(requestedRecipient('Synthesize with Grok.', 'synthesis')).toBe('grok');
+    expect(requestedRecipient('Use Savant to review this project.', 'scout')).toBe('savant');
     expect(requestedRecipient('Scout using Savant.', 'scout')).toBe('savant');
     expect(requestedRecipient(brief, 'scout')).toBe('savant');
     const hint = requestedRecipient(brief, 'synthesis');

@@ -3154,6 +3154,11 @@ async function discover(
   const sourceBudget = { remaining: SCAN_BYTES };
   const bodies: string[] = [];
   const workspaceRoot = fsPolicyWorkspace(config.pathPolicy ?? createFsPathPolicy(config));
+  // A narrowed job still inherits the workspace's mandatory ignore
+  // policy. These host-only checks never authorize a visible read.
+  const policyScope: ScopeChecker = config.projectRead
+    ? (path) => isWithinFsRoot(workspaceRoot, path)
+    : inScope;
   async function loadIgnore(name: string): Promise<boolean> {
     const target = join(workspaceRoot, name);
     let present = false;
@@ -3161,7 +3166,7 @@ async function discover(
       await lstat(target);
       present = true;
       const real = await realpath(target);
-      if (!inScope(real) || isSensitivePolicyReadPath(real, config.pathPolicy)) {
+      if (!policyScope(real) || isSensitivePolicyReadPath(real, config.pathPolicy)) {
         stop('ignore');
         return false;
       }
@@ -3244,7 +3249,7 @@ async function discover(
     while (
       !halted &&
       relative(workspaceRoot, ancestor) !== '' &&
-      inScope(ancestor) &&
+      policyScope(ancestor) &&
       !isSensitivePolicyReadPath(ancestor, config.pathPolicy)
     ) {
       throwIfAborted(signal);
@@ -3252,7 +3257,7 @@ async function discover(
         stop('depth');
         break;
       }
-      const admitted = await resolveInScope(ancestor, inScope);
+      const admitted = await resolveInScope(ancestor, policyScope);
       if (admitted === undefined) {
         stats.unreadable++;
         stop('ignore');

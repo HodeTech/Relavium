@@ -43,6 +43,18 @@ export class AgentRetention {
     return true;
   }
 
+  /** Move a selected idle context under a non-evictable admission.
+   * Preserve its exact byte charge and original disposal callback. */
+  activate(owner: object): (() => void) | undefined {
+    const entry = this.#idle.get(owner);
+    if (!entry || !this.hold(owner, entry.bytes - CONTEXT_OVERHEAD, entry.release)) return;
+    const held = this.#held.get(owner);
+    return () => {
+      if (held && this.#held.get(owner) === held)
+        this.park(owner, entry.bytes - CONTEXT_OVERHEAD, entry.release);
+    };
+  }
+
   /** A failed hold never removes an existing pin or an idle session. */
   hold(owner: object, contentBytes: number, release: () => void): boolean {
     const bytes = contentBytes + CONTEXT_OVERHEAD;

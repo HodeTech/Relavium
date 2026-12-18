@@ -4453,6 +4453,7 @@ export function createChatLineHandler(
         : undefined;
     const follow = selection?.kind === 'follow' ? selection : undefined;
     if (selection && (!follow || !follow.context.current() || modeForDelivery === 'plan')) {
+      follow?.finish();
       emitOutput('Review the selected task and current mode in /activity. No new work started.');
       turnInFlight = false;
       return;
@@ -4825,7 +4826,9 @@ export function createChatLineHandler(
                   String(observation.jobs.length) +
                   ' usable · ' +
                   String(observation.gaps.length) +
-                  ' gaps · /activity',
+                  ' gaps · ' +
+                  String(observation.optionalOmissions?.length ?? 0) +
+                  ' optional omissions · /activity',
               );
             }
           }
@@ -4881,6 +4884,7 @@ export function createChatLineHandler(
         else if (interactive) emitOutput('Press ↑ to recall your skill command.');
       }
     } finally {
+      follow?.finish();
       turnInFlight = false;
       if (userShown) refreshName();
       if (deliveryGuard) modeControl.applyTurnPolicy(store.getSnapshot().mode);

@@ -32,6 +32,7 @@ export type ProjectSelection =
       instruction: string;
       independent: boolean;
       owned: () => boolean;
+      finish: () => void;
     }
   | { kind: 'save'; yaml: string; current: () => boolean }
   | { kind: 'expired' };
@@ -50,6 +51,7 @@ export class ProjectMemory {
     { run: string; result: ProjectResult; bytes: number; pins: number; parked: boolean }
   >();
   readonly #idle = new Set<ProjectContext>();
+  readonly #running = new Set<ProjectContext>();
   #expired = false;
   #selection:
     | { row: ProjectRecord; context?: ProjectContext; mode: 'follow' | 'independent' | 'save' }
@@ -113,6 +115,7 @@ export class ProjectMemory {
   }
   #release(context: ProjectContext) {
     this.ledger.take(context);
+    this.#running.delete(context);
     this.#idle.delete(context);
     for (const row of this.#rows.values()) {
       const index = row.contexts.indexOf(context);
@@ -171,7 +174,7 @@ export class ProjectMemory {
       reviewers: row.contexts.map((c) => ({
         id: c.assignment.id,
         recipient: c.route.recipient,
-        available: c.current(),
+        available: this.#idle.has(c) && c.current(),
       })),
       select: (job, mode) => {
         if (this.#rows.get(id) !== row) return false;
@@ -224,12 +227,22 @@ export class ProjectMemory {
       !context.current()
     )
       return expired;
+    const restore = this.ledger.activate(context);
+    if (!restore) return expired;
+    this.#idle.delete(context);
+    this.#running.add(context);
     return {
       kind: 'follow',
       context,
       instruction,
       independent,
-      owned: () => this.#idle.has(context),
+      owned: () => this.#running.has(context),
+      finish: () => {
+        if (this.#running.delete(context)) {
+          this.#idle.add(context);
+          restore();
+        }
+      },
     };
   }
   advance(context: ProjectContext) {

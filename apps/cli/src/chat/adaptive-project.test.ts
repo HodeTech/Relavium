@@ -133,6 +133,17 @@ describe('activity and recipient ownership', () => {
       }
     },
   );
+  it('cannot silently narrow a project review to an empty subdirectory', async () => {
+    const review = vi.fn(() => Promise.resolve(false));
+    const { project, execute } = setup({ review });
+    try {
+      expect((await project.run(start, undefined)).status).toBe('refused');
+      expect(review).toHaveBeenCalledOnce();
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      await project.close();
+    }
+  });
   it('does not spend another start mandate after a refusal', async () => {
     const { project, key, execute } = setup({ review: () => Promise.resolve(false) });
     try {
@@ -220,8 +231,20 @@ describe('activity and recipient ownership', () => {
         current: () => true,
       })),
     });
+    expect(memory.actions('entry')?.select('a', 'follow')).toBe(true);
+    const active = memory.consume('Follow up: keep reviewing');
+    if (active?.kind !== 'follow') throw new Error('No active review');
+    expect(retention.usage.held).toBe(1);
+    for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
+    expect(active.owned()).toBe(true);
+    expect(memory.actions('entry')?.select('a', 'follow')).toBe(false);
+    active.finish();
+    active.finish();
+    expect(retention.usage.held).toBe(0);
+    expect(active.owned()).toBe(false);
+    expect(memory.actions('entry')?.select('a', 'follow')).toBe(true);
     expect(memory.actions('entry')?.select('a', 'release')).toBe(true);
-    expect(memory.actions('entry')?.select('b', 'follow')).toBe(true);
+    expect(memory.actions('entry')?.select('b', 'follow')).toBe(false);
     for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
     expect(memory.actions('entry')?.reviewers).toEqual([]);
     expect(memory.consume('Follow up: check again')).toEqual({ kind: 'expired' });
@@ -309,6 +332,15 @@ it('requires the complete guidance review on the live activity surface', async (
     expect(woken).toHaveBeenCalledOnce();
     await paint();
     expect(JSON.stringify(await read('after'))).toContain('Please checkpoint');
+    const inspect = await project.run(
+      { action: 'lookup', page: 1, operation: 'lookup' },
+      undefined,
+    );
+    expect(inspect.information).toMatchObject({
+      contexts: [{ role: 'scout', state: 'running', eligible: false }],
+    });
+    expect(JSON.stringify(inspect)).not.toContain('Please checkpoint');
+    expect(JSON.stringify(await read('seen'))).not.toContain('Please checkpoint');
     expect(execute.mock.calls[0]?.[0].inputs['packet']).not.toContain('Please checkpoint');
   } finally {
     await project.close();

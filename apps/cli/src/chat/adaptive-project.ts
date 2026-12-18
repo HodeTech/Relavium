@@ -221,6 +221,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   readonly #usage: ProjectUsage[] = [];
   #shownUsage = 0;
   readonly #guidance = new Map<string, string>();
+  readonly #newDirections = new Set<string>();
+  #stale = false;
   readonly #issued = new WeakSet<AcceptedReport>();
   readonly #confirmed = new WeakSet<AcceptedReport>();
   readonly #questionEvidence = new Map<string, AdaptiveEvidence>();
@@ -300,7 +302,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         await this.#wait(sequence, cap.waitMs, this.#abort.signal);
       }
       if (this.#operatorHold) await this.#ready(this.#abort.signal);
-      if (this.#started && !(await this.#refresh(this.#abort.signal)))
+      if (this.#started && (!(await this.#refresh(this.#abort.signal)) || this.#stale))
         throw new Error('Workflow evidence changed.');
     },
     confirmed: (results) => {
@@ -322,6 +324,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       this.#invocations++;
     },
     reserve: (logical, provider, model) =>
+      !this.#stale &&
       !this.#operatorHold &&
       this.#valid() &&
       provider === this.options.root.provider &&
@@ -331,7 +334,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         logical,
         this.#deliveredTerminal ? 'reply' : this.#state.terminal ? 'observation' : 'planner',
       ),
-    current: () => !this.#operatorHold && this.#valid(),
+    current: () => !this.#stale && !this.#operatorHold && this.#valid(),
   };
   #publish() {
     for (const [task, work] of this.#inflight) if (!this.#state.current(task)) work.abort.abort();
@@ -414,6 +417,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     )
       return false;
     this.#guidance.set(id, text);
+    this.#newDirections.add(id);
     this.#parkedObservation = undefined;
     this.#publish();
     return true;
@@ -593,6 +597,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       if (!(await reader.current(signal)) && this.#questionEvidence.get(id) === reader) {
         if (signal?.aborted || this.#state.terminal) return false;
         this.#state.invalidate(id);
+        this.#stale = true;
         this.#prune();
         this.#publish();
       }
@@ -605,6 +610,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       if (!fresh && this.#receipts.get(id) === record) {
         if (this.#state.terminal) return false;
         this.#state.invalidate(id);
+        this.#stale = true;
         this.#prune();
         this.#publish();
       }
@@ -692,7 +698,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         if (!issue && !this.#routes.check(jobs)) issue = 'Review tools and selected recipients.';
         const confirmation =
           op.action === 'follow' || op.action === 'start'
-            ? op.action === 'follow' || this.options.intent === 'review' || this.#routes.crossing
+            ? op.action === 'follow' ||
+              this.options.intent === 'review' ||
+              this.#routes.crossing ||
+              !op.plan.scout.inputs.some(
+                (input) => input.path === '.' && input.kind === 'directory',
+              )
             : op.action === 'repair' ||
               (op.action === 'join' && op.omissions.length > 0) ||
               (op.action === 'revise' &&
@@ -758,6 +769,42 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         if (this.#state.terminal) this.stop('failed');
         return { ...refused(issue ?? decision.reason), observation: this.view.observation };
       }
+      if (op.action === 'lookup') {
+        const state = this.view.observation;
+        const offset = (op.page - 1) * 4;
+        const contexts = state.jobs.slice(offset, offset + 4).map((job) => {
+          const continued = state.jobs.some(
+            (next) => this.#assignments.get(next.id)?.continueFrom?.id === job.id,
+          );
+          const eligible =
+            !continued &&
+            job.state === 'usable' &&
+            this.#history.has(job.id) &&
+            ['review', 'verify'].includes(job.role);
+          return {
+            id: job.id,
+            role: job.role,
+            attempt: job.attempt,
+            revision: job.revision,
+            state: job.state,
+            coverage: job.covers,
+            question: job.question,
+            scope: 'current project',
+            eligible,
+            availability: eligible ? 'retained' : continued ? 'continued' : 'unavailable',
+          };
+        });
+        return {
+          status: 'ok',
+          information: {
+            run: state.run,
+            revision: state.revision,
+            sequence: state.sequence,
+            contexts,
+            more: state.jobs.length > offset + 4,
+          },
+        };
+      }
       if (!decision.replayed) {
         if (op.action === 'preview') {
           this.#routes.release(false);
@@ -794,9 +841,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         // unchanged planner requests. A new direction wakes the wait.
         if (
           this.#state.sequence === last &&
-          !this.#guidance.size &&
-          !this.#questions.size &&
-          !this.#paused
+          !this.#pending() &&
+          (!this.#paused || this.#operatorHold) &&
+          (this.#inflight.size > 0 || queued)
         )
           this.#parkedObservation = last;
       }
@@ -812,6 +859,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
 
   #pending() {
     return (
+      [...this.#newDirections].some((id) => this.#guidance.has(id)) ||
       this.#shownUsage < this.#usage.length ||
       [...this.#receipts.values()].some((r) => !this.#issued.has(r)) ||
       [...this.#questions.keys()].some((id) => !this.#shownQuestions.has(id))
@@ -820,6 +868,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
 
   #reply(): AdaptiveReply {
     const { observation, questions } = this.view;
+    this.#stale = false;
     if (
       observation.sequence === this.#lastSequence &&
       !this.#inflight.size &&
@@ -837,7 +886,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     const information = {
       reports,
       questions: questions.slice(0, 0),
-      guidance: [...this.#guidance],
+      guidance: [...this.#guidance].filter(([id]) => this.#newDirections.has(id)),
       usage: new Array<Omit<ProjectUsage, 'recipient'> & { choice: string }>(),
       moreReports: false,
     };
@@ -885,6 +934,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       }
       this.#shownUsage++;
     }
+    this.#newDirections.clear();
     information.moreReports = this.#pending();
     if (
       Buffer.byteLength(JSON.stringify(reply)) > limit ||
@@ -980,7 +1030,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     }
     const prior = job.answer ? this.#questionEvidence.get(a.id) : undefined;
     const evidence = new AdaptiveEvidence(a, prior);
-    const gaps = this.view.observation.gaps;
+    const { gaps: required, optionalOmissions = [] } = this.view.observation;
+    const gaps = [...required, ...optionalOmissions];
     const guidance = this.#guidance.get(a.id);
     const packet = assignmentPacket(job, plan, this.#receipts, gaps, guidance);
     const source = job.answer ? a.id : a.continueFrom?.id;

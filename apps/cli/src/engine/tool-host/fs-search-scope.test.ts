@@ -158,3 +158,24 @@ it('keeps search accounting separate from the find host’s binary probe', async
   const find = await capability().findFiles?.('.', { glob: 'large.txt' });
   expect(find?.stats).toMatchObject({ filesScanned: 1, filesReturned: 1, bytesScanned: 0 });
 });
+it('keeps ignore policy in force for a narrower workflow assignment', async () => {
+  await mkdir(join(root, 'src', 'docs'), { recursive: true });
+  await writeFile(join(root, '.gitignore'), '/src/docs/hidden.md\n');
+  for (const name of ['kept', 'hidden'])
+    await writeFile(join(root, 'src', 'docs', name + '.md'), 'match');
+  const fs = createNodeFsCapability({
+    operatorHomeDir: root,
+    tier: 'sandboxed',
+    workspaceDir: root,
+    readOnly: true,
+    projectRead: (p) => p === 'src/docs' || p.startsWith('src/docs/'),
+  });
+  const files = await fs.findFiles?.('src/docs', { glob: '*.md' });
+  expect(files?.stats.incomplete).toBe(false);
+  expect(files?.files).toHaveLength(1);
+  expect(JSON.stringify(files)).toContain('kept.md');
+  expect(JSON.stringify(files)).not.toContain('hidden.md');
+  expect((await fs.searchFiles?.('src/docs', { pattern: 'match' }))?.matches).toHaveLength(1);
+  await writeFile(join(root, 'src', '.gitignore'), '');
+  expect((await fs.findFiles?.('src/docs', { glob: '*.md' }))?.stats.incomplete).toBe(true);
+});

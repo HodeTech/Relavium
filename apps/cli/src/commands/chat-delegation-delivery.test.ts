@@ -2192,7 +2192,13 @@ it.each([
 
 it.each(
   [true, false].flatMap((inline) => [
-    ...[0, 1, 2, 4, 7].map((count) => ({ inline, count, scenario: 'default' as const })),
+    ...[0, 1, 2, 4, 7].map((count) => ({
+      inline,
+      count,
+      scenario: 'default' as const,
+      earlier: inline,
+    })),
+    ...[2, 4].map((count) => ({ inline, count, scenario: 'default' as const, earlier: !inline })),
     ...(
       [
         'question',
@@ -2204,11 +2210,11 @@ it.each(
         'preview',
         'scope',
       ] as const
-    ).map((scenario) => ({ inline, count: 2, scenario })),
+    ).map((scenario) => ({ inline, count: 2, scenario, earlier: false })),
   ]),
 )(
-  'coordinates a real project workflow ($count reviews, standalone $inline, $scenario)',
-  async ({ inline, count, scenario }) => {
+  'coordinates a real project workflow ($count reviews, standalone $inline, $scenario, prior $earlier)',
+  async ({ inline, count, scenario, earlier }) => {
     const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
     const folder = scenario === 'changed' ? join(cwd, 'nested') : cwd;
     if (scenario === 'changed') mkdirSync(folder);
@@ -2258,9 +2264,26 @@ it.each(
     try {
       persister.start();
       built.session.start();
+      const { reportRig, settleWork } = await import('../popups/report.test-support.js');
+      const rig = reportRig({ turn: true });
+      const paint = async () => {
+        rig.show();
+        await settleWork();
+        rig.clock.advance(2200);
+      };
+      let beforeSettlement = '';
       const approvals = vi
         .spyOn(chat, 'requestInstructionConsent')
         .mockResolvedValue(scenario === 'scope' || scenario === 'decline' ? 'skip' : 'approve');
+      if (count === 4 && !earlier)
+        approvals.mockImplementationOnce(async () => {
+          rig.open({ activity: handler.reports?.activity }, { kind: 'activity' });
+          await paint();
+          rig.press('', { return: true });
+          await paint();
+          beforeSettlement = rig.words();
+          return 'approve';
+        });
       await handler.processLine(
         scenario === 'scope'
           ? 'Run an adaptive workflow limited to docs/.'
@@ -2364,16 +2387,16 @@ it.each(
       if (count === 2 && summary) {
         const actions = built.inlineWorkflows?.actions?.(summary.id);
         expect(actions?.reviewers).toHaveLength(2);
-        expect(actions?.select('area0', inline ? 'follow' : 'independent')).toBe(true);
+        expect(actions?.select('area0', earlier ? 'follow' : 'independent')).toBe(true);
         const before = requests.length;
-        const target = inline ? 'Follow up: ' : 'New reviewer: ';
+        const target = earlier ? 'Follow up: ' : 'New reviewer: ';
         await handler.processLine(target + 'Expanded document', target + '@README', {
           text: target + '@README',
         });
         expect(requests).toHaveLength(before);
-        expect(actions?.select('area0', inline ? 'follow' : 'independent')).toBe(true);
+        expect(actions?.select('area0', earlier ? 'follow' : 'independent')).toBe(true);
         await handler.processLine(
-          (inline ? 'Follow up: ' : 'New reviewer: ') + 'Check area zero again',
+          (earlier ? 'Follow up: ' : 'New reviewer: ') + 'Check area zero again',
         );
         const second = built.inlineWorkflows?.list().at(-1);
         const sent = requests
@@ -2393,7 +2416,7 @@ it.each(
         ).toMatchObject({ status: 'completed', summary: [{ status: 'completed' }] });
         expect(second?.id).not.toBe(summary.id);
         expect(sent).toBeDefined();
-        expect(JSON.stringify(sent).includes('Read the file.')).toBe(inline);
+        expect(JSON.stringify(sent).includes('Read the file.')).toBe(earlier);
         expect(jobs.slice(-2)).toEqual(['synthesis', 'area0']);
         expect(approvals).toHaveBeenCalledTimes(1);
         expect(built.inlineWorkflows?.detail(summary.id)).toEqual(summary);
@@ -2405,6 +2428,27 @@ it.each(
             ['run_workflow', 'ask_user', 'delegation_status'].includes(t.name),
           ) ?? true,
         ).toBe(true);
+      if (count === 4 && !earlier) {
+        expect(beforeSettlement).toContain('Project review');
+        rig.setTurn(false);
+        await paint();
+        rig.press('', { escape: true });
+        await paint();
+        const menu = rig.content();
+        if (menu.kind !== 'list') throw new Error(rig.words());
+        const at = menu.rows.findIndex((item) => item.label.includes('Use result in next message'));
+        expect(at).toBeGreaterThan(0);
+        for (let i = 0; i < at; i++) rig.press('', { downArrow: true });
+        await paint();
+        rig.press('', { return: true });
+        await vi.waitFor(async () => {
+          await paint();
+          expect(rig.step()).toBe(4);
+        });
+        expect(rig.words()).not.toContain('Guide ');
+        expect(chat.getSnapshot().resultChips).toBeUndefined();
+        rig.host.dispose();
+      }
       if (count === 4 && summary) {
         const actions = built.inlineWorkflows?.actions?.(summary.id);
         const report = actions?.results.find((item) => item.job === 'area0');
@@ -2425,13 +2469,13 @@ it.each(
         const chips = chat.getSnapshot().resultChips;
         if (!chips) throw new Error('Missing report chip');
         expect(requests).toHaveLength(before);
-        if (inline) writeFileSync(join(cwd, 'area0.txt'), 'Changed after review');
+        if (earlier) writeFileSync(join(cwd, 'area0.txt'), 'Changed after review');
         const text = 'Check this report.';
         const sent = vi.fn();
         await chips.submit({ text, display: text, source: { text }, sent, pause: vi.fn() });
-        expect(sent).toHaveBeenCalledTimes(inline ? 0 : 1);
-        expect(requests).toHaveLength(before + (inline ? 0 : 1));
-        if (!inline) {
+        expect(sent).toHaveBeenCalledTimes(earlier ? 0 : 1);
+        expect(requests).toHaveLength(before + (earlier ? 0 : 1));
+        if (!earlier) {
           const parts = requests.at(-1)?.messages.at(-1)?.content;
           expect(parts).toHaveLength(2);
           expect(parts?.[0]).toEqual({ type: 'text', text: text + '\n\n' + view.excerpt });

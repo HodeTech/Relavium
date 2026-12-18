@@ -140,6 +140,9 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
       ];
     }),
     ...(observation.gaps.length ? ['Gaps · ' + observation.gaps.join(', ')] : []),
+    ...(observation.optionalOmissions?.length
+      ? ['Optional omissions · ' + observation.optionalOmissions.join(', ')]
+      : []),
     'Back for workflow controls.',
   ];
 }
@@ -270,6 +273,7 @@ function openInline(
       ]),
     ];
   };
+  const resultStep = current.project ? 4 : 2;
   let detailLines = linesOf(current);
   let selected: import('../chat/adaptive-project.js').ProjectGuidance | undefined;
   let pending: string | undefined;
@@ -364,7 +368,7 @@ function openInline(
             },
           ]
         : []),
-      ...(!current.project && !historical && later()?.results.length
+      ...(!historical && (current.project || later()?.results.length)
         ? [
             {
               name: 'Review result',
@@ -401,7 +405,7 @@ function openInline(
   };
   const result = context.openChild(spec, {
     chord: (child) => {
-      if (child.stepIndex() === 2 && !current.project && preview && attachment) {
+      if (child.stepIndex() === resultStep && preview && attachment) {
         if (!read(child) || child.activityIdle?.() === false) {
           child.close('Review this result in an idle chat.');
           return;
@@ -436,14 +440,14 @@ function openInline(
         if (!child.armReviewedChord()) child.close('Guidance not sent.');
         return;
       }
-      if (child.stepIndex() === 2 && !current.project) {
+      if (child.stepIndex() === resultStep) {
         if (!preview || !child.reportRead()) {
           child.notify('Read the entire excerpt before confirming.');
           return;
         }
         child.discardNotices();
         child.setContent(
-          2,
+          resultStep,
           { kind: 'report', lines: ['Attach this result to the draft?'] },
           [],
           false,
@@ -545,8 +549,8 @@ function openInline(
                 return;
               }
               preview = reviewed;
-              child.setContent(2, content, [], 'confirm');
-              child.goToStep(2);
+              child.setContent(resultStep, content, [], 'confirm');
+              child.goToStep(resultStep);
             },
             () => {
               opening = false;
