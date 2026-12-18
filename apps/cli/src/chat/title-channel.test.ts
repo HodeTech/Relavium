@@ -6,6 +6,7 @@ import { openTitleDatabase, spendOwnerSha256, spendUsageSha256 } from '@relavium
 import { openTitleAccount, type TitleAccountingEvent } from './title-accounting.js';
 import { createServer } from 'node:http';
 import { AgentSession, noRequestContext } from '@relavium/core';
+import { project } from './session-title.js';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
@@ -529,6 +530,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
   it.each([
     'approved',
     'lower output',
+    'uneditable separator',
     'capped',
     'stopped',
     'unavailable',
@@ -554,7 +556,14 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
               id: 'fixture',
               model,
               choices: [
-                { index: 0, finish_reason: 'stop', message: { role: 'assistant', content: task } },
+                {
+                  index: 0,
+                  finish_reason: 'stop',
+                  message: {
+                    role: 'assistant',
+                    content: mode === 'uneditable separator' ? 'Fix\u00a0VAT refund #441' : task,
+                  },
+                },
               ],
               usage:
                 mode === 'broken'
@@ -742,7 +751,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
             title: {
               attemptId: claim.attemptId,
               purpose: claim.purpose,
-              project: (s) => s,
+              project,
               current: () => true,
               money: owner.money,
             },
@@ -794,7 +803,10 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
             max_tokens: mode === 'lower output' ? 64 : 128,
             messages: [{ role: 'system' }, { role: 'user', content: task }],
           });
-          expect(result).toMatchObject({ kind: 'completed', text: task });
+          if (mode === 'uneditable separator') {
+            expect(result).toMatchObject({ kind: 'failed' });
+            expect(h.totals().titles?.suggestion).toMatchObject({ pending: 0, unknown: 0 });
+          } else expect(result).toMatchObject({ kind: 'completed', text: task });
           expect(owner.verified()?.sessionId).toBe(sessionId);
         } finally {
           await owner.close();

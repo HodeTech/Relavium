@@ -2511,3 +2511,32 @@ All 177 compiled CLI bootstrap checks passed.
 After both corrections all 28 checks and seven builds passed. The CLI
 ran 36,828 passing tests with 84 skipped. The observed inventory still
 matches the 571 permanent CLI usage tests and the secret control counts.
+
+### Step 6b · Second cumulative D64 review
+
+The new general review of `4eed79252..0b0c6bec6` found one medium.
+The separate security review returned zero at every severity.
+Independent offline checks included permission replacement, a late
+17-input and four-output receipt, duplicate rejection, a 21-token
+ceiling and the private child switch without IPC.
+
+A generated name containing a no-break space could pass validation
+and replace an edit, then fail to restore in the native field.
+Reproduced in both the editor projection and the loopback request test.
+Moved the native character rule into the shared field renderer.
+The title projection now applies it at validation, including before
+automatic publication and before offering a replacement. Five spacing
+variants are refused. An ordinary space and the existing literal
+Unicode controls pass. All 317 focused tests passed.
+
+In the built Home chat I used a temporary keyless loopback connection,
+enabled automatic titles, greeted the agent and entered `Fix VAT #421`.
+I returned the same words with U+00A0 after Fix, once automatically
+and once on an approved suggestion. The name stayed local at revision
+one. The rejected suggestion kept the draft `İş B`. After Left before
+the request, typing `x` afterwards gave `İş xB`. Each title attempt
+settled separately at 24 input and four output tokens with no unknown
+calls. No address, key or title text entered the accounting channel.
+
+All 28 checks and seven builds passed with 36,830 passing CLI tests
+and 84 skipped. The 571 usage tests and secret mutation counts match.

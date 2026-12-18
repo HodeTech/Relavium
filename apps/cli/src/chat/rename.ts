@@ -8,8 +8,7 @@ import {
   type NativePromptFlow,
 } from '../render/tui/native-prompt-channel.js';
 import { framedFlow } from '../home/framed-flow.js';
-import { fieldFits } from '../render/tui/field-line.js';
-import { fieldRefuses } from '../render/tui/native-prompt-channel.js';
+import { fieldFits, fieldRefuses } from '../render/tui/field-line.js';
 import { chatReference, editableChatName, safeChatTitle } from './session-title.js';
 
 export function liveRenamePopup(flow: NativePromptFlow & NativeChordPort) {

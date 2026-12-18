@@ -5,7 +5,7 @@ import type { SubmittedNoteSource } from '../notes/quote-sources.js';
 import { INVISIBLE_CHARS } from '../render/invisible-chars.js';
 import { looksLikeProviderKey } from '../render/provider-key-shape.js';
 import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
-import { fieldFits } from '../render/tui/field-line.js';
+import { fieldFits, fieldRefuses } from '../render/tui/field-line.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { blankMarkerLookalikes, inertHomeField } from '../render/tui/home-row-text.js';
 import { screenText } from '../render/tui/screen-text.js';
@@ -15,6 +15,7 @@ import { screenText } from '../render/tui/screen-text.js';
 export function project(text: string): string {
   const comparison = text.normalize('NFKC').replace(INVISIBLE_CHARS, '');
   return !looksLikeProviderKey(text) &&
+    !fieldRefuses(text) &&
     fieldFits(text) &&
     sanitizeUntrustedInline(text) === text &&
     screenText(text) === text &&

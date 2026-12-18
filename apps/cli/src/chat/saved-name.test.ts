@@ -1,3 +1,4 @@
+import { modelChatName } from '@relavium/shared';
 import { titleDestination, reviewableTitleLine } from './title-review.js';
 import { exactReviewPath } from '../popups/settings-path.js';
 import {
@@ -12,6 +13,7 @@ import {
   authoredChatName,
   chatReference,
   editableChatName,
+  project,
   safeChatTitle,
 } from './session-title.js';
 
@@ -137,6 +139,16 @@ describe('ADR-0243 · local names from editor evidence', () => {
       expect(authoredChatName([{ text: 'Test the connection to ' + key }])).toBeUndefined();
     },
   );
+  it('publishes only names the native editor can restore without changing the spacing', () => {
+    const excerpt = 'Fix CI';
+    expect(modelChatName(excerpt, excerpt, project)?.value).toBe(excerpt);
+    for (const space of ['\u00a0', '\u2002', '\u202f', '\u205f', '\u3000']) {
+      const name = 'Fix' + space + 'CI';
+      expect(modelChatName(name, excerpt, project)).toBeUndefined();
+      expect(editableChatName(name)).toBeUndefined();
+      expect(safeChatTitle(name)).toBeUndefined();
+    }
+  });
   it.each(['Ｆｌｏｗ', 'Türkçe 👩‍💻', 'Ödeme  —  iade', 'テスト予算', 'Ticket ...', 'Bug…'])(
     'keeps the visible spelling of %s',
     (value) => {

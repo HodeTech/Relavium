@@ -1,4 +1,4 @@
-import { fieldFits } from './field-line.js';
+import { fieldFits, fieldRefuses } from './field-line.js';
 import { alignField, fieldEdit, insertField } from './single-line-editor.js';
 import {
   applyEditorAction,
@@ -7,7 +7,7 @@ import {
   type EditorState,
 } from './chat-input.js';
 import type { ChordKey } from './chord-guard.js';
-import { fieldRefuses, NATIVE_PROMPT_INPUT_LIMIT } from './native-prompt-channel.js';
+import { NATIVE_PROMPT_INPUT_LIMIT } from './native-prompt-channel.js';
 
 /** Only ordinary, durable gate text enters this editor. Secret re-entry stays in the masked flow. */
 export interface GateInput {
