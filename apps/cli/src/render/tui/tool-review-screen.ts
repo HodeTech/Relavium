@@ -6,7 +6,6 @@ import { glyph, plainFormInForce, statusCell, statusCellWidth } from './glyphs.j
 import {
   exitKey,
   keyToken,
-  legend,
   legendItems,
   legendSeparator,
   type LegendItem,
@@ -701,7 +700,7 @@ export interface CallListView {
   /** What the list says instead of rows when there are no calls. */
   readonly empty: string | undefined;
   readonly status: string;
-  readonly hint: string;
+  readonly hint: LegendRender;
   /** Rows the whole list takes. */
   readonly height: number;
 }
@@ -768,7 +767,7 @@ export function callListView(input: {
   const current = input.calls[input.selected];
   const hint =
     current?.group || !current?.callId
-      ? legend(
+      ? exitRow(
           [
             { keys: '↑/↓', verb: 'select' },
             ...(current?.group
@@ -781,7 +780,7 @@ export function callListView(input: {
           exitKey.close(),
           plainFormInForce(),
         )
-      : legend(
+      : exitRow(
           [
             { keys: ['↑/↓', 'PgUp/PgDn'], verb: 'select' },
             { keys: 'Enter', verb: 'open' },
@@ -797,7 +796,7 @@ export function callListView(input: {
       rows: [],
       empty: 'No tool calls yet. Earlier sessions keep no previews.',
       status: '',
-      hint: legend([], exitKey.close()),
+      hint: exitRow([], exitKey.close()),
       height: 3,
     };
   const capacity = callListCapacity(input.terminalRows);

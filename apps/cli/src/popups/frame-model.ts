@@ -899,7 +899,7 @@ function listRowText(row: PopupListRow, selected: boolean, width: number, caret 
       const room = width - displayWidth(popupText(row.tag)) - TAG_GAP;
       if (displayWidth(prefix) <= room) return withTag(prefix + rest, row, width);
     } else {
-      const full = start + rest + ' · ' + price;
+      const full = start + rest + legendSeparator(plainFormInForce()) + price;
       if (displayWidth(full) <= width) return full;
     }
   }

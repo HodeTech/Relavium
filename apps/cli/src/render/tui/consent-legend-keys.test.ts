@@ -392,7 +392,7 @@ describe('the details screen and the tool-call list: every key they name does wh
       selected: 0,
       columns: 80,
       terminalRows: 24,
-    }).hint;
+    }).hint.text;
     expect(hint).toBe(
       ['↑/↓, PgUp/PgDn select', 'Enter open', 'Home/End oldest/newest', 'Esc close'].join(
         LEGEND_SEPARATOR,

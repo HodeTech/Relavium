@@ -818,3 +818,14 @@ On `4feefe458..32ca201f1` the cumulative reviewer requested one medium correctio
 Five targeted suites passed 172 tests.
 
 All 28 integrated tasks passed (24 cached). The CLI passed 35,921 tests with 84 skipped. The 257-round replay took 7.951 seconds. Seven builds passed (six cached). Formatting and documentation checks passed.
+
+### Step 3 · Twelfth cumulative review and separate security sitting
+
+The fresh cumulative reviewer and the independent defensive reviewer approved `4feefe458..d3c46d4b4` by inspection. Neither found an unresolved blocker, high or medium issue. They checked terminal selection and ownership, atomic budget edits, receipts and admission across replacements, reserved drafts, clipboard boundaries, disclosure and test controls. Physical terminals, screen readers and remote clipboard delivery still require qualification.
+
+Both low findings from the cumulative review were reproducible.
+
+- Keep the keys and descriptions in the tool call list distinct in the renderer. Verify the empty list and the expanded and collapsed groups in both profiles. Both new controls failed before the change. The integrated recording caught the intended change to the close action. Only the key receives the emphasis.
+- Apply the active separator before an exact price on an Activity row. Both the workflow and worker controls failed in plain form. All 32 report tests then passed, including the coverage and width cases from the previous review.
+
+All 28 integrated tasks passed (24 cached). The CLI passed 35,923 tests with 84 skipped. The 257-round replay took 8.191 seconds. Seven builds passed (six cached).

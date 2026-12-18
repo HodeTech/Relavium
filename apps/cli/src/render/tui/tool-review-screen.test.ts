@@ -6,6 +6,8 @@
  * its header, the one-line production mutation that must break it.
  */
 import type { ToolFileDiff, ToolPreview } from '@relavium/core';
+import { withGlyphForm } from './glyphs.js';
+import { rowSegments } from './legend-row.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { editedFilePreview } from './fixtures/edit-diff.js';
@@ -2833,7 +2835,7 @@ describe('callListView — the list of a conversation’s tool calls (ADR-0134 �
       expect(empty.empty).toBe('No tool calls yet. Earlier sessions keep no previews.');
       expect(displayWidth(empty.empty ?? '')).toBeLessThanOrEqual(usable(FLOOR));
       expect(empty.status).toBe('');
-      expect(empty.hint).toBe('Esc close');
+      expect(empty.hint.text).toBe('Esc close');
       expect(empty.height).toBe(3);
     });
     it('has no `empty` text once there is a call', () => {
@@ -3216,20 +3218,37 @@ describe('callListView — the list of a conversation’s tool calls (ADR-0134 �
         }
     });
 
+    it.each([false, true])(
+      'keeps the grouped tool controls in the legend painter, plain=%s',
+      (plain) => {
+        for (const expanded of [false, true]) {
+          const { hint } = withGlyphForm(plain, () =>
+            view([call(0, { group: { id: 'g', size: 2, expanded } })]),
+          );
+          const segments = rowSegments(hint);
+          const keys = segments.filter(({ role }) => role === 'strong').map(({ text }) => text);
+          expect(keys).toEqual([plain ? 'Up/Down' : '↑/↓', '[t]', 'Enter', 'Esc']);
+          expect(hint.text).toContain(expanded ? '[t] Collapse' : '[t] Expand');
+          expect(hint.text).toContain(plain ? ' | ' : ' · ');
+          expect(segments.map(({ text }) => text).join('')).toBe(hint.text);
+        }
+      },
+    );
+
     it('names its keys', () => {
       const list = view([call(0)]);
       expect(list.title).toBe('Tool calls');
-      expect(list.hint).toBe(
+      expect(list.hint.text).toBe(
         '↑/↓, PgUp/PgDn select · Enter open · Home/End oldest/newest · Esc close',
       );
     });
 
     it('names PgUp/PgDn, and is a single row that fits the 80-column floor', () => {
-      const { hint } = view([call(0)]);
+      const hint = view([call(0)]).hint.text;
       expect(hint).toContain('PgUp/PgDn');
       expect(hint).not.toContain('\n');
       expect(displayWidth(hint)).toBeLessThanOrEqual(usable(FLOOR));
-      expect(view([call(0)], 0, { columns: FLOOR }).hint).toBe(hint);
+      expect(view([call(0)], 0, { columns: FLOOR }).hint.text).toBe(hint);
     });
   });
 
@@ -3289,7 +3308,10 @@ describe('callListView — the list of a conversation’s tool calls (ADR-0134 �
           displayWidth(empty.empty ?? '') <= usable(columns),
           () => `@${columns}: ${empty.empty}`,
         );
-        check(displayWidth(empty.hint) <= usable(columns), () => `@${columns}: ${empty.hint}`);
+        check(
+          displayWidth(empty.hint.text) <= usable(columns),
+          () => `@${columns}: ${empty.hint.text}`,
+        );
       }
       none();
     });
@@ -3306,7 +3328,10 @@ describe('callListView — the list of a conversation’s tool calls (ADR-0134 �
               displayWidth(list.status) <= usable(columns),
               () => `@${columns}: ${list.status}`,
             );
-            check(displayWidth(list.hint) <= usable(columns), () => `@${columns}: ${list.hint}`);
+            check(
+              displayWidth(list.hint.text) <= usable(columns),
+              () => `@${columns}: ${list.hint.text}`,
+            );
           }
         none();
       },

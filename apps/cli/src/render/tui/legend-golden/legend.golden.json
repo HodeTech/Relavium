@@ -814,7 +814,7 @@
     "full view: the search box is open colour=on [4]": " ⟦bold: Enter⟧ find · ⟦bold: Esc⟧ close the search box",
     "full view: the search box is open colour=on [5]": " ⟦bold,yellow: [Ctrl+C]⟧ stops the turn",
     "details list colour=off [1]": " Esc close",
-    "details list colour=on [1]": " ⟦dim: Esc close⟧",
+    "details list colour=on [1]": " ⟦bold: Esc⟧ close",
     "card, below 80x24 colour=off [1]": "Enlarge to 80x24 | [Ctrl+N] Deny | Esc stops the turn",
     "card, below 80x24 colour=on [1]": "Enlarge to 80x24 | [Ctrl+N] Deny | Esc stops the turn",
     "full view, below 80x24 colour=off [1]": "Enlarge to 80x24 | [Ctrl+N] Deny | [Ctrl+C] stops the turn | Esc back",

@@ -409,9 +409,9 @@ const callList: Recorder = () => {
   ];
   for (const columns of [80, 100]) {
     const empty = callListView({ calls: [], selected: 0, columns, terminalRows: 24 });
-    out[label({ columns, calls: 'none' })] = [empty.empty ?? '', empty.hint];
+    out[label({ columns, calls: 'none' })] = [empty.empty ?? '', empty.hint.text];
     const some = callListView({ calls, selected: 1, columns, terminalRows: 24 });
-    out[label({ columns, calls: 'two' })] = [some.hint];
+    out[label({ columns, calls: 'two' })] = [some.hint.text];
   }
   return out;
 };

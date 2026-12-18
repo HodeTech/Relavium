@@ -94,6 +94,10 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
               }
               if (!root || innerWidth === 108)
                 expect(words.join(' ')).toContain('Est. $0.00000001');
+              if (root && costComplete && innerWidth === 108)
+                expect(words.join(' ')).toContain(
+                  plain ? ' | Est. $0.00000001' : ' · Est. $0.00000001',
+                );
               if (!costComplete) expect(words.join(' ')).toContain('total unverified');
             }
           }

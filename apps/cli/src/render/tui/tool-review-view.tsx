@@ -1119,9 +1119,7 @@ function ReviewCallList({
           {view.status}
         </Text>
       )}
-      <Text wrap="truncate-end" {...dimProps(color)}>
-        {view.hint}
-      </Text>
+      <KeyRow row={view.hint} color={color} />
     </>
   );
 }
