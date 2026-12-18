@@ -14,6 +14,7 @@ import { createPickEnterLock, type PendingAttachment } from './attachments.js';
 
 export type DiscardAction = 'draft' | 'queue' | 'exit' | 'cancel' | 'clear' | 'resume';
 export interface UnsentWork {
+  readonly reports?: { readonly labels: readonly string[] } | undefined;
   readonly owner: object;
   readonly editor: EditorState;
   readonly attachments: readonly PendingAttachment[];
@@ -72,6 +73,7 @@ function describe(
       !(action === 'resume' && editor.text.trim() === '/resume')
     )
       losses.push('this draft');
+    if (work.reports?.labels.length) losses.push(count(work.reports.labels.length, 'report'));
     if (attachments.length > 0) losses.push(count(attachments.length, 'attachment'));
   }
   if (action !== 'draft' && waiting > 0) {
@@ -117,6 +119,7 @@ export function sameWork(original: UnsentWork, current: UnsentWork | undefined):
     original.owner === current.owner &&
     original.editor === current.editor &&
     original.attachments === current.attachments &&
+    original.reports === current.reports &&
     original.queue === current.queue &&
     original.revision === current.revision &&
     original.recovery?.length === current.recovery?.length &&

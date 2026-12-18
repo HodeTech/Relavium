@@ -1298,6 +1298,7 @@ async function confirmSave(
   try {
     const saved = await saveDraft(draft, destination, port.options, signal);
     port.setCurrent(undefined);
+    port.options.onSaved?.(saved);
     return saved;
   } catch (cause) {
     return (await reportSaveFailure(port, flow, signal, cause)) ? 'retry' : undefined;

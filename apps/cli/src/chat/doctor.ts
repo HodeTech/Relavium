@@ -138,6 +138,7 @@ export interface DoctorProbes {
   readonly confinement?: (deep: boolean) => Promise<DoctorCheck>;
   /** A chat's reviewer rows while it is `shadow` or `on` (ADR-0158 section 12): a local reading, none while it is `off`. */
   readonly renderer?: () => DoctorCheck;
+  readonly assignments?: () => DoctorCheck;
   readonly modelConnection?: () => readonly DoctorCheck[];
   readonly reviewer?: (deep: boolean) => readonly DoctorCheck[];
   readonly instructions?: () => Promise<readonly DoctorCheck[]>;
@@ -162,6 +163,7 @@ export async function runDoctorChecks(deep: boolean, probes: DoctorProbes): Prom
   ];
   if (probes.confinement !== undefined) checks.push(await probes.confinement(deep));
   if (probes.renderer) checks.push(probes.renderer());
+  if (probes.assignments) checks.push(probes.assignments());
   if (probes.modelConnection !== undefined) checks.push(...probes.modelConnection());
   if (probes.reviewer !== undefined) checks.push(...probes.reviewer(deep));
   const artifacts = probes.globalArtifacts?.();

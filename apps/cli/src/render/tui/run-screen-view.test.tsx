@@ -550,3 +550,159 @@ describe.each([
     expect(cancel).not.toHaveBeenCalled();
   });
 });
+
+describe('the failed step in the hosted run and the interactive scrollback summary', () => {
+  const error = { code: 'tool_failed', message: 'private diagnostic', retryable: false } as const;
+  const base = { runId: RUN, timestamp: TS };
+  it.each([false, true])(
+    'keeps the initiating attempt above usage at 80×24 (colour %s)',
+    (color) => {
+      const store = createRunStore(color);
+      for (let i = 1; i <= 40; i++)
+        store.apply({
+          ...base,
+          sequenceNumber: i,
+          type: 'node:started',
+          nodeId: 'step-' + String(i),
+          nodeType: 'agent',
+        });
+      store.apply({
+        ...base,
+        sequenceNumber: 41,
+        type: 'node:failed',
+        nodeId: 'step-1',
+        error,
+        attemptNumber: 2,
+        evidence: {
+          stage: 'correction',
+          send: 'received',
+          delivery: 'tool-calls',
+          stopReason: 'tool_use',
+          cause: 'correction_limit',
+          usageCoverage: { pendingInvocations: 0, unknownCalls: 1, unverified: false },
+        },
+        toolActivity: [{ toolId: 'read_file', ok: false, resultRecorded: true }],
+      });
+      store.apply({
+        ...base,
+        sequenceNumber: 42,
+        type: 'node:failed',
+        nodeId: 'step-2',
+        error: { ...error, code: 'cancelled' },
+        evidence: { stage: 'admission', send: 'not-invoked' },
+      });
+      store.apply({
+        ...base,
+        sequenceNumber: 43,
+        type: 'run:failed',
+        error: { ...error, nodeId: 'step-1' },
+        partialOutputs: { 'step-3': 'private answer' },
+        usageCoverage: { pendingInvocations: 1, unknownCalls: 2, unverified: false },
+      });
+      const frame =
+        view({
+          store,
+          color,
+          hostedRun: settled(ended('failed')),
+          notices: ['a', 'b', 'c', 'd'],
+        }).lastFrame() ?? '';
+      for (const text of [frame, store.summaryText()]) {
+        for (const fact of [
+          'Failed at step-1',
+          'tool_failed',
+          'Attempt 2',
+          'correction limit',
+          'Last tool read_file',
+          'response received',
+          'attempt usage incomplete',
+          'not retryable',
+          'Check the tool',
+          'pending',
+          'unknown',
+        ])
+          expect(text).toContain(fact);
+        expect(text).not.toMatch(/private|not invoked|Failed at step-2/u);
+        if (!color) expect(text).not.toContain(' · ');
+      }
+      expect(linesOf(frame).length).toBeLessThanOrEqual(23);
+      for (const line of linesOf(frame)) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+    },
+  );
+
+  it('does not infer receipt, replay permission or the last tool from a partial trace', () => {
+    const store = createRunStore(false);
+    const failure = { ...error, code: 'provider_unavailable', retryable: true } as const;
+    store.apply({
+      ...base,
+      sequenceNumber: 1,
+      type: 'node:failed',
+      nodeId: 'review',
+      error: failure,
+      evidence: { stage: 'generation', send: 'invoked' },
+      toolActivity: [{ toolId: 'unrelated', ok: true, resultRecorded: true }],
+      toolActivityTruncated: 2,
+    });
+    store.apply({
+      ...base,
+      sequenceNumber: 2,
+      type: 'run:failed',
+      error: { ...failure, nodeId: 'review' },
+      partialOutputs: {},
+    });
+    const text = store.summaryText();
+    expect(text).toContain('Attempt 1');
+    expect(text).toContain('response unconfirmed');
+    expect(text).toContain('error marked retryable');
+    expect(text).toContain('Check provider activity');
+    expect(text).not.toMatch(/unrelated|private|response received/u);
+  });
+
+  it('bounds labels and keeps the effect warning ahead of other advice', () => {
+    const store = createRunStore(false);
+    const nodeId = 'review-' + 'x'.repeat(120);
+    const failure = { ...error, code: 'effect_needs_attention' } as const;
+    store.apply({
+      ...base,
+      sequenceNumber: 1,
+      type: 'node:failed',
+      nodeId,
+      error: failure,
+      evidence: { stage: 'tools', send: 'unknown' },
+      toolActivity: [{ toolId: 'sk-' + 'Qz7'.repeat(12), ok: false, resultRecorded: false }],
+    });
+    store.apply({
+      ...base,
+      sequenceNumber: 2,
+      type: 'run:failed',
+      error: { ...failure, nodeId },
+      partialOutputs: {},
+    });
+    const text = store.summaryText();
+    const footer = text.slice(text.indexOf('Failed at'));
+    expect(footer).toContain('... | effect_needs_attention');
+    expect(footer).toContain('Do not retry.');
+    expect(footer).not.toMatch(/Qz7|private|Check provider/u);
+    for (const line of linesOf(footer)) expect(displayWidth(line)).toBeLessThanOrEqual(68);
+  });
+
+  it('does not borrow evidence from another node or print a raw diagnostic for a named step', () => {
+    const store = createRunStore(false);
+    store.apply({
+      ...base,
+      sequenceNumber: 1,
+      type: 'node:failed',
+      nodeId: 'other',
+      error,
+      evidence: { stage: 'tools', send: 'received' },
+    });
+    store.apply({
+      ...base,
+      sequenceNumber: 2,
+      type: 'run:failed',
+      error: { ...error, nodeId: 'review' },
+      partialOutputs: {},
+    });
+    expect(store.summaryText()).toContain('Failed at review');
+    expect(store.summaryText()).not.toMatch(/Attempt|private|received/u);
+  });
+});

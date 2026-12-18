@@ -39,6 +39,8 @@ import { createProviderResolver, type ProviderResolver } from './providers.js';
 import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
+  /** ADR-0139 keeps the original NDJSON emission contract on shell commands. */
+  readonly includeAttemptEvidence?: boolean;
   /** A blocking inline workflow spends against the live parent chat as well as its own budget. */
   readonly parentPreEgress?: PreEgressHook;
   /**
@@ -275,6 +277,7 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   const parent = options.parentPreEgress;
   return new WorkflowEngine({
     host,
+    includeAttemptEvidence: options.includeAttemptEvidence ?? true,
     ...(options.maxTokensEstimate === undefined
       ? {}
       : { maxTokensEstimate: options.maxTokensEstimate }),

@@ -134,6 +134,7 @@ import {
   APPROVAL_QUIET_MS,
   type ApprovalGuard,
 } from '../render/tui/tool-review-model.js';
+import { isBareEnter } from '../render/tui/chat-input.js';
 import { displayWidth } from '../render/tui/viewport.js';
 import {
   formFits,
@@ -154,6 +155,7 @@ import type { NotificationChannel, Schedule } from './notifications.js';
 import { unrefTimer } from './notifications.js';
 import { createOpeningGuard, POPUP_SELECT_SETTLE_MS, type OpeningGuard } from './opening-guard.js';
 import {
+  activityBoundary,
   answersALine,
   backOf,
   currentStep,
@@ -246,6 +248,10 @@ export interface PopupContext {
   readonly signal: AbortSignal;
   /** The step the popup is on now (or `undefined` once it is closed). */
   readonly stepIndex: () => number | undefined;
+  /** Also available to the covered Activity list while its child is open. */
+  readonly selectedRow?: () => PopupListRow | undefined;
+  /** Recheck both chat hosts' ordinary gate before leaving inspection for a draft action. */
+  readonly activityIdle?: () => boolean;
   readonly reportRead: () => boolean;
   readonly entryEdited: () => boolean;
   /**
@@ -282,6 +288,7 @@ export interface PopupContext {
 
 /** What a command does with its popup's answers. Each runs inside the host's error boundary: one that throws closes the popup unanswered. */
 export interface PopupHandlers {
+  readonly previousWorkers?: (context: PopupContext) => void;
   readonly switchList?:
     | ((context: PopupContext, direction: -1 | 1, row: PopupListRow | undefined) => void)
     | undefined;
@@ -334,6 +341,8 @@ export interface PopupHostSnapshot {
 }
 
 export interface PopupHost {
+  /** Swallow repeats of the closing Up or Attach Enter before the restored composer or queue can read them. */
+  readonly consumeActivityRepeat?: (key: PopupKey) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => PopupHostSnapshot;
   /**
@@ -541,6 +550,22 @@ const ENTRY_OVERFLOW_NOTICE = 'Text is too long. The previous entry was kept.';
 
 export function createPopupHost(options: PopupHostOptions): PopupHost {
   const now = options.now ?? (() => performance.now());
+  let returnKey: 'upArrow' | 'return' = 'upArrow';
+  let returnedAt: number | undefined;
+  function consumeActivityRepeat(key: PopupKey): boolean {
+    if (returnedAt === undefined) return false;
+    const at = now();
+    if (
+      !key[returnKey] ||
+      key.eventType === 'press' ||
+      (key.eventType === undefined && at - returnedAt >= APPROVAL_LOCKOUT_MS)
+    ) {
+      returnedAt = undefined;
+      return false;
+    }
+    returnedAt = key.eventType === 'release' ? undefined : at;
+    return true;
+  }
   const history = options.history ?? createChordHistory();
   const chord = createChordGuard({ now, history });
   const schedule = options.schedule ?? unrefTimer;
@@ -1060,6 +1085,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         const record = recordOf(runId);
         return record !== undefined && currentStep(record.frame).state.replaceEntry !== true;
       },
+      selectedRow: () => record && highlightedRow(record.frame),
+      activityIdle: () =>
+        recordOf(runId) !== undefined && gate !== undefined && gate() === undefined,
       reportRead: () => {
         const live = top();
         if (live?.frame.runId !== runId || live.readReport === undefined) return false;
@@ -1204,6 +1232,12 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     const apply = record.handlers.apply;
     const { runId } = record.frame;
     if (apply !== undefined) guarded(() => apply(contextOf(runId), values));
+    // A worker form that returns to a draft must never submit that draft
+    // with the same Enter, even on a reader without key event labels.
+    if (record.frame.spec.id.startsWith('activity-worker-') && stack.length === 0) {
+      returnKey = 'return';
+      returnedAt = now();
+    }
   };
 
   /** A control letter the fold read on the highlighted row: the step's command is told, unless the step is a line answered by `Enter`. */
@@ -1396,6 +1430,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    consumeActivityRepeat,
     getSnapshot: () => snapshot,
     openForUser: (spec, handlers = {}, options = {}) => {
       if (disposed) return { opened: false, reason: 'closed' };
@@ -1418,6 +1453,25 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       // Every key a popup takes is the person's hand at the keyboard: a card that opens next sees it (one key history per host).
       const stamp = chord.stamp();
       chord.foreign(stamp);
+      if (
+        key.return &&
+        record.frame.spec.id.startsWith('activity-worker-') &&
+        !isBareEnter(input, key)
+      ) {
+        chord.resolved(stamp);
+        return true;
+      }
+      const boundary = stack.length === 1 ? activityBoundary(record.frame, input, key) : undefined;
+      if (boundary === 'chat') {
+        returnKey = 'upArrow';
+        returnedAt = now();
+        closeTop(1, 'escape');
+        return true;
+      }
+      if (boundary === 'previous') {
+        guarded(() => record.handlers.previousWorkers?.(contextOf(record.frame.runId)));
+        return true;
+      }
       const action = reducePopupKey(input, key, currentStep(record.frame).spec);
       // A line's answer key on a step that is not its line answers nothing: a refused affirmative, which restarts the lockout, so a key held
       // through the step that arms a line cannot answer that line on its auto-repeat (its repeat and its release included). `Ctrl+Y` is one in

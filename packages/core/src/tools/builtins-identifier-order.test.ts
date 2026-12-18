@@ -16,6 +16,7 @@ const expectedBuiltinIds = [
   'invoke_agent',
   'list_agents',
   'list_directory',
+  'list_workflows',
   'make_directory',
   'mcp_call',
   'move_file',
@@ -37,12 +38,12 @@ const expectedBuiltinIds = [
 ];
 
 describe('built-in catalog identifier ordering (#259)', () => {
-  it('preserves the fixed thirty-three-ID catalog through actual module evaluation', async () => {
+  it('preserves the fixed thirty-four-ID catalog through actual module evaluation', async () => {
     const catalog = await import('./builtins.js');
     expect(catalog.BUILTIN_TOOL_IDS, 'fixed built-in catalog preservation').toEqual(
       expectedBuiltinIds,
     );
-    expect(catalog.BUILTIN_TOOLS).toHaveLength(33);
+    expect(catalog.BUILTIN_TOOLS).toHaveLength(34);
     expect(catalog.BUILTIN_TOOLS.every((tool) => tool.source === 'builtin')).toBe(true);
     expect(new Set(catalog.BUILTIN_TOOLS.map((tool) => tool.id))).toEqual(
       new Set(expectedBuiltinIds),

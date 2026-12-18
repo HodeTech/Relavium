@@ -1048,6 +1048,16 @@ enters a model request. The CLI upserts one row per `(session, kind, ref_id)`, k
 session, and skips a row whose stored JSON no longer validates. A resumed `/activity` reads it under **Earlier in
 this session** as a read-only summary.
 
+The [journal reader and writer](../../../apps/cli/src/chat/session-activity.ts)
+accept earlier worker summaries and version 2. The latter can link a
+descendant to its parent and record depth, revision, delivery and
+bounded model and effort facts. A pruned parent is unavailable.
+Validate identity, kind and settled status against the envelope.
+Report limited or damaged history without dropping the other valid rows.
+Inline receipts can include [attempt evidence](../contracts/sse-event-schema.md#workflow-attempt-evidence).
+The inline payload limit is 64,000 characters. The display marks lost
+detail. This JSON change does not require a migration.
+
 | Column | Type | Constraints |
 |--------|------|-------------|
 | `id` | TEXT | PRIMARY KEY (UUID) |
@@ -1458,6 +1468,22 @@ and replaces raw tool values with the following structural parts:
 | `tool_call` (assistant row) | `type`, `id`, `name`, `argsBytes` | Registry-resolved tool id, or fixed `unknown_tool`; UTF-8 bytes of the JSON arguments issued by the model. No arguments, signatures, provider ids or digests |
 | `tool_result` (tool row) | `type`, `toolCallId`, `resultBytes`, `outcome` | Matching engine id; UTF-8 bytes of the bounded model-facing JSON result (0 when the result is absent), rather than the full host result or event summary; `ok` / `error` / `denied` / `cancelled` |
 | `tool_result` optional `ask` | `status`, `items[]` (`header`; `question` on an answered item only; `selected?`, `other?`) | **The one tool whose result row keeps content** ([ADR-0133](../../decisions/0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md)): an `ask_user` call that showed a card with outcome `ok` keeps what the person was asked and answered — one-line strings, 1–4 items, the person's own text masked and at most 500 code points. Its fields and bounds are in [built-in-tools.md](built-in-tools.md#ask-the-user--mvp-3d). `content_parts` is a JSON column, so this needs no migration |
+| `session_instruction` | `version`, `instruction` | An instruction with positive personal origin, even when its text resembles an old worker delivery |
+| `session_evidence` | `version`, `purpose`, `frames`, and `instruction` for an attachment | An automatic delivery or one instruction with selected reports |
+| `session_derivative` | `version`, `purpose`, `scope`, `body` | An answer or summary that inherits restrictions |
+
+These [version 1 parts](../../../packages/shared/src/session-origin.ts) are closed.
+Each of one to eight frames binds a source, unique assignment, positive revision,
+excerpt, clipping flag and scope. The scope uses an inert audience, live parent
+reuse, local retention and an export rule. Assignment and audience use 32 lower
+case hexadecimal digits each. Each excerpt and the combined attachment are
+limited to 24,000 UTF-16 code units. All frames have the same audience.
+A worker question cannot be an attachment. Protected questions omit `ask`.
+
+An older reader rejects the new parts. Do not write with both versions at once.
+Adoption compares the complete history inside the writer transaction.
+[Session origin](../contracts/agent-session-spec.md#origin-of-delegated-messages)
+defines what a later request, summary or export may use.
 
 An optional result `media` array contains strict handle-only media metadata (`type`, `mimeType`,
 `source`, optional `byteLength` / `durationMs`). It has no filename or transcript field. Sizes are

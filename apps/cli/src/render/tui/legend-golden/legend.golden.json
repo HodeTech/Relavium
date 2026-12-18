@@ -32,6 +32,10 @@
   "chat-view-hints": {
     "idle, empty draft colour=off [1]": "        [/] commands | Shift+Tab mode | [Ctrl+C] end (twice)",
     "idle, empty draft colour=on [1]": "        ⟦bold: [/]⟧ commands · ⟦bold: Shift+Tab⟧ mode · ⟦bold: [Ctrl+C]⟧ end (twice)",
+    "draft with selected report colour=off [1]": "        This message | Ask | [Ctrl+O] remove last report",
+    "draft with selected report colour=off [2]": "        Enter send | [Shift+Enter/Ctrl+J] newline | [Ctrl+C] review draft",
+    "draft with selected report colour=on [1]": "        This message · Ask · ⟦bold: [Ctrl+O]⟧ remove last report",
+    "draft with selected report colour=on [2]": "        ⟦bold: Enter⟧ send · ⟦bold: [Shift+Enter/Ctrl+J]⟧ newline · ⟦bold: [Ctrl+C]⟧ review draft",
     "idle, a draft colour=off [1]": "        Enter send | [Shift+Enter/Ctrl+J] newline | [Ctrl+C] review draft",
     "idle, a draft colour=on [1]": "        ⟦bold: Enter⟧ send · ⟦bold: [Shift+Enter/Ctrl+J]⟧ newline · ⟦bold: [Ctrl+C]⟧ review draft",
     "idle, armed colour=off [1]": "        [Ctrl+C] end the session (again)",

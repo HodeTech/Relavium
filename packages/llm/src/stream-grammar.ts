@@ -18,6 +18,7 @@
  */
 
 import { ownUsageEvidence } from '@relavium/shared';
+import { ownRequestEvidenceFields } from './request-evidence.js';
 import { makeLlmError, snapshotLlmError } from './llm-error.js';
 import type { LlmError, ProviderId, StreamChunk, UsageEvidence } from './types.js';
 
@@ -132,6 +133,7 @@ export async function* verifyStreamGrammar(
             ? Object.freeze({
                 type: 'stop',
                 stopReason: chunk.stopReason,
+                ...ownRequestEvidenceFields(chunk),
                 usage: ownUsageEvidence(chunk.usage),
               })
             : Object.freeze({ type: 'error', error: snapshotLlmError(chunk.error) });

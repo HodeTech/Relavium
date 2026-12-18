@@ -31,6 +31,7 @@ import {
   type ReasoningEffort,
   type UsageDisposition,
   type UsageInvocation,
+  type WorkflowAttemptEvidence,
   unwiredEffectJournal,
   openDeadline,
   type DeadlineScope,
@@ -509,6 +510,17 @@ async function prepareAgentDispatch(
   config: AgentPlanConfig,
   deps: AgentRunnerDeps,
 ): Promise<BudgetDispatchPreparationResult> {
+  const result = await prepareDispatch(ctx, config, deps);
+  return result.kind === 'failed'
+    ? { ...result, evidence: result.evidence ?? { stage: 'admission', send: 'not-invoked' } }
+    : result;
+}
+
+async function prepareDispatch(
+  ctx: NodePreparationContext,
+  config: AgentPlanConfig,
+  deps: AgentRunnerDeps,
+): Promise<BudgetDispatchPreparationResult> {
   const node = config.node;
   const agent = config.resolvedAgent;
   if (agent === undefined) {
@@ -522,7 +534,19 @@ async function prepareAgentDispatch(
   }
 
   const plan = buildPlanEntries(agent, node, deps);
-  if (!plan.ok) return failed(plan.code, plan.message, false);
+  if (!plan.ok)
+    return {
+      ...failed(plan.code, plan.message, false),
+      ...(plan.deploymentIndex !== undefined
+        ? {
+            evidence: {
+              stage: 'admission',
+              send: 'not-invoked',
+              deploymentIndex: plan.deploymentIndex,
+            },
+          }
+        : {}),
+    };
 
   const grant = resolveGrant(agent.tools, node.tools);
   if (!grant.ok) return failed('validation', grant.message, false);
@@ -677,15 +701,29 @@ async function prepareAgentDispatch(
           // A consumer may throw a genuine core error class after a paid attempt. Its origin,
           // rather than its prototype, keeps it outside retry and budget-gate authority.
           if (outcome.failureOrigin === 'observer') {
-            return failed(
-              'internal',
-              'the agent turn failed with an unexpected observer error',
-              false,
-            );
+            return {
+              ...failed(
+                'internal',
+                'the agent turn failed with an unexpected observer error',
+                false,
+              ),
+              evidence: { ...outcome.evidence, stage: 'settlement' },
+            };
           }
-          return turnOutcomeForError(outcome.error);
+          const failure = turnOutcomeForError(outcome.error);
+          return failure.kind === 'failed' ? { ...failure, evidence: outcome.evidence } : failure;
         }
-        return buildChatTurnOutcome(node, outcome.result, outputSchema);
+        const completed = buildChatTurnOutcome(node, outcome.result, outputSchema);
+        return {
+          ...completed,
+          evidence: {
+            ...outcome.evidence,
+            stage: completed.kind === 'failed' ? 'validation' : 'generation',
+            delivery:
+              outcome.evidence.delivery ??
+              deliveryOf(outcome.result, completed, outputSchema !== undefined),
+          },
+        };
       },
     },
   };
@@ -754,6 +792,41 @@ function makeAgentDispatchContext(
   };
 }
 
+type ChatOutcome = Extract<NodeOutcome, { kind: 'completed' | 'failed' }>;
+
+/** Describe what arrived without changing ordinary workflow validation or
+ * parsing plain text as JSON. A length stop can coexist with reasoning only. */
+function deliveryOf(
+  result: AgentTurnResult,
+  outcome: ChatOutcome,
+  structured: boolean,
+): NonNullable<WorkflowAttemptEvidence['delivery']> {
+  if (result.stopReason === 'content_filter') return 'refused';
+  if (result.stopReason === 'error') return 'malformed';
+  const media = result.content.some((part) => part.type === 'media');
+  if (
+    !media &&
+    result.text.length === 0 &&
+    result.content.some(
+      (part) =>
+        part.type === 'reasoning' &&
+        (part.text.length > 0 || part.redacted === true || part.signature !== undefined),
+    )
+  )
+    return 'reasoning-only';
+  if (result.stopReason === 'length') return 'truncated';
+  if (media) return 'visible';
+  if (result.text.length === 0) return 'missing';
+  if (result.text.trim().length === 0) return 'whitespace';
+  if (outcome.kind === 'failed') return 'malformed';
+  if (!structured) return 'visible';
+  const value = outcome.output;
+  if (Array.isArray(value)) return value.length === 0 ? 'empty-collection' : 'structured';
+  return value !== null && typeof value === 'object' && Object.keys(value).length === 0
+    ? 'empty-collection'
+    : 'structured';
+}
+
 /**
  * Build the node outcome from a completed chat turn (1.O / 1.AG Section B). Order: a turn that produced media
  * parts surfaces them as `{ text, media }` so the engine de-inlines the in-flight base64 to `media://` handles
@@ -770,7 +843,7 @@ function buildChatTurnOutcome(
   // The SCHEMA, not a `hasOutputSchema` boolean: the conformance check below needs the object, and a
   // boolean beside it would be a second truth about the same thing that could drift from the first.
   outputSchema: object | undefined,
-): NodeOutcome {
+): ChatOutcome {
   const tokensUsed = {
     input: result.usage.input,
     output: result.usage.output,
@@ -1340,7 +1413,7 @@ function buildPlanEntries(
   deps: AgentRunnerDeps,
 ):
   | { ok: true; entries: [FallbackPlanEntry, ...FallbackPlanEntry[]] }
-  | { ok: false; code: ErrorCode; message: string } {
+  | { ok: false; code: ErrorCode; message: string; deploymentIndex?: number } {
   const model = node.model ?? agent.model;
   // The primary entry does NOT consume `node.retry`: ADR-0040 (amending ADR-0038) makes `node.retry` the
   // engine's ABOVE-chain node-retry budget (applied around the whole chain), not the primary provider's

@@ -1,0 +1,213 @@
+import {
+  BUILTIN_TOOLS,
+  createToolRegistry,
+  ToolDeniedByUserError,
+  unwiredEffectJournal,
+  type ToolDispatchContext,
+} from '@relavium/core';
+import { expect, it, vi } from 'vitest';
+import { createDelegationPort } from '../delegation/port.js';
+import { TEST_COMMAND_PROJECT } from './command-project.test-support.js';
+import {
+  ApprovalCache,
+  buildTurnPolicy,
+  governedToolIds,
+  type ApprovalPrompt,
+} from './chat-mode.js';
+import { EvidenceTools } from './evidence-tools.js';
+import { LiveEvidence } from './live-evidence.js';
+
+const evidence = () =>
+  new LiveEvidence(
+    { model: 'main', provider: 'test' },
+    () => true,
+    () => undefined,
+  );
+const governed = governedToolIds(BUILTIN_TOOLS);
+const command = ['git', 'status'];
+const action = (name: string, args: unknown = {}) => ({
+  type: 'tool_call' as const,
+  id: 'tool-id',
+  name,
+  args,
+});
+
+function setup() {
+  const liveEvidence = evidence();
+  const port = createDelegationPort();
+  const tools = new EvidenceTools(governed, port.delegates, 'home');
+  const ctx: ToolDispatchContext = {
+    nodeId: 'parent',
+    grantedToolIds: new Set(BUILTIN_TOOLS.map((def) => def.id)),
+    config: {},
+    toolPolicy: {},
+    fsScope: 'sandboxed',
+    gateApproved: false,
+    effects: unwiredEffectJournal(),
+    effectSlot: 0,
+    askUserTurn: { skipped: false },
+    ...port.delegates,
+  };
+  return { liveEvidence, tools, ctx, port };
+}
+
+it.each(['plan', 'ask', 'accept-edits', 'auto'] as const)(
+  '%s rechecks each possible disclosure after policy capture, preserving ordinary permissions',
+  async (mode) => {
+    const { liveEvidence, tools, ctx } = setup();
+    const cache = new ApprovalCache();
+    cache.rememberAlways('write_file');
+    cache.rememberAlwaysCommand(command);
+    const prompt = vi.fn<ApprovalPrompt>(() =>
+      Promise.resolve({ outcome: 'approve', scope: 'always' }),
+    );
+    const policy = buildTurnPolicy(mode, {
+      cache,
+      governed,
+      prompt,
+      liveEvidence,
+      commandSessionGrants: true,
+      autoAccepted: () => true,
+      commandProject: TEST_COMMAND_PROJECT,
+      commandPaths: undefined,
+      reviewer: undefined,
+      instructionFloor: undefined,
+      decisionLog: undefined,
+    });
+    const confirm = policy.confirm;
+    if (!confirm) throw new Error('missing policy');
+    const write = {
+      toolId: 'write_file',
+      action: 'fs_write',
+      preview: { path: 'report.md' },
+    } as const;
+    liveEvidence.protectLaunch();
+    expect((await confirm(write)).outcome).toBe(mode === 'plan' ? 'reject' : 'approve');
+    expect(prompt).not.toHaveBeenCalled();
+    liveEvidence.protect();
+    const bound = { ...ctx, approval: { confirm } };
+    expect(tools.context(action('write_file'), bound, liveEvidence)).toBe(bound);
+    expect(() => tools.context(action('write_file'), ctx, liveEvidence)).toThrow(
+      ToolDeniedByUserError,
+    );
+    const another = evidence();
+    another.protect();
+    expect(() => tools.context(action('write_file'), bound, another)).toThrow(
+      ToolDeniedByUserError,
+    );
+    for (const request of [
+      write,
+      write,
+      {
+        toolId: 'run_command',
+        action: 'process',
+        argv: command,
+        preview: { command: command.join(' ') },
+      },
+      { toolId: 'notify', action: 'os', preview: {} },
+      { toolId: 'mcp_call', action: 'egress', preview: { host: 'service' } },
+    ] as const) {
+      const result = await confirm(request);
+      expect(result.outcome).toBe(mode === 'plan' ? 'reject' : 'approve');
+      if (result.outcome === 'approve') expect(result.onDispatchSucceeded).toBeUndefined();
+    }
+    expect(prompt).toHaveBeenCalledTimes(mode === 'plan' ? 0 : 5);
+    expect(prompt.mock.calls.every(([, cacheable]) => !cacheable)).toBe(true);
+    expect(cache.isAlways('mcp_call')).toBe(false);
+    expect(cache.isAlways('write_file')).toBe(true);
+    expect(cache.isAlwaysCommand(command)).toBe(true);
+    liveEvidence.select(undefined);
+    prompt.mockClear();
+    expect((await confirm(write)).outcome).toBe(mode === 'plan' ? 'reject' : 'approve');
+    expect(prompt).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps reads and stops available, and refuses unreviewed tools before any delegate', () => {
+  const { liveEvidence, tools, ctx } = setup();
+  const calls = [
+    action('invoke_agent', { nodeId: 'other', input: 'data' }),
+    action('delegate_task', { name: 'another', task: 'data' }),
+    action('delegation_control', { id: 'one', action: 'send', message: 'data' }),
+    action('delegation_control', {
+      id: 'one',
+      action: 'answer',
+      message: 'data',
+      questionRevision: 1,
+    }),
+    action('propose_note', { scope: 'project', summary: 'data', quote: 'previous user quote' }),
+    action('run_workflow', { workflow: 'saved' }),
+    action('run_workflow', { yaml: 'data' }),
+    action('text_perspectives'),
+  ];
+  liveEvidence.protectLaunch();
+  expect(liveEvidence.inert('work-12345678-0000-0000-0000-000000000000')).toBe('[worker]');
+  for (const call of calls) expect(tools.context(call, ctx, liveEvidence)).toBe(ctx);
+  liveEvidence.protect();
+  for (const call of calls)
+    expect(() => tools.context(call, ctx, liveEvidence)).toThrow(ToolDeniedByUserError);
+  for (const call of [
+    action('read_file'),
+    action('recall_note'),
+    action('delegation_status'),
+    action('list_workflows'),
+    action('delegation_control', { id: 'one', action: 'stop' }),
+  ])
+    expect(tools.context(call, ctx, liveEvidence)).toBe(ctx);
+});
+
+it('keeps worker questions out of Notes and binds the exact answer to its owner, revision and turn', async () => {
+  const { liveEvidence, tools, ctx, port } = setup();
+  liveEvidence.protect();
+  let current = true;
+  const owner = vi.fn(() => ({ id: 'one', revision: 2, current: () => current }));
+  const guard = new EvidenceTools(governed, { ...port.delegates, questionOwner: owner }, 'home');
+  const noteAnswer = vi.fn();
+  const ask = action('ask_user', {
+    questions: [
+      {
+        header: 'Pick',
+        question: 'Which?',
+        options: [
+          { label: 'Left', description: 'To the left' },
+          { label: 'Right', description: 'To the right' },
+        ],
+      },
+    ],
+  });
+  const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+  const response = await registry.dispatch(
+    ask,
+    guard.context(
+      ask,
+      {
+        ...ctx,
+        noteAnswer,
+        askUser: () =>
+          Promise.resolve({ kind: 'answered', answers: [{ selected: [], other: 'person' }] }),
+      },
+      liveEvidence,
+    ),
+  );
+  expect(response.events.result.success).toBe(true);
+  expect(owner).toHaveBeenCalledOnce();
+  expect(noteAnswer).not.toHaveBeenCalled();
+  const answer = { id: 'one', action: 'answer', message: 'person', questionRevision: 2 };
+  const valid = action('delegation_control', answer);
+  expect(guard.context(valid, ctx, liveEvidence)).toBe(ctx);
+  for (const mutation of [
+    { id: 'two' },
+    { message: 'other' },
+    { questionRevision: 1 },
+    { action: 'send', questionRevision: undefined },
+  ])
+    expect(() =>
+      guard.context(action('delegation_control', { ...answer, ...mutation }), ctx, liveEvidence),
+    ).toThrow(ToolDeniedByUserError);
+  expect(() =>
+    guard.context(valid, { ...ctx, askUserTurn: { skipped: false } }, liveEvidence),
+  ).toThrow(ToolDeniedByUserError);
+  expect(() => tools.context(valid, ctx, liveEvidence)).toThrow(ToolDeniedByUserError);
+  current = false;
+  expect(() => guard.context(valid, ctx, liveEvidence)).toThrow(ToolDeniedByUserError);
+});

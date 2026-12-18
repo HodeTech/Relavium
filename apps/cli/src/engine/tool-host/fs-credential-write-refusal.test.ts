@@ -49,6 +49,7 @@ describe('every file tool that writes refuses a credential path named by its tex
     const { write } = host();
     const created = await refusalOf(write({ kind: 'write', path, content: 'x', createDirs: true }));
     expect(created.recoverable).toBe(true);
+    expect(created.protectedWrite).toBe(true);
     expect(created.message).toBe(protectedPathRefusal('write_file'));
     const edited = await refusalOf(write({ kind: 'edit', path, oldString: 'a', newString: 'b' }));
     expect(edited.recoverable).toBe(true);

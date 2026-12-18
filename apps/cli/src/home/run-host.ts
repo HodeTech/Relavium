@@ -56,6 +56,7 @@ import {
   type HostedRunTerminal,
   type HostedRunTerminalInput,
 } from './hosted-run-terminal.js';
+import { cardGatesOf, readRunGates } from './run-gates.js';
 import { RunNotices } from './run-notices.js';
 
 /**
@@ -193,7 +194,10 @@ export interface HostedExitFact {
   readonly line: string;
 }
 
+export type HostedDecision = 'pending' | 'none' | 'unavailable';
 export interface RunHostSnapshot {
+  /** Two resumes can share a run id and leg kind. Keep a confirmation bound to one launch. */
+  readonly generation?: number;
   /** A request is between its confirmation and the engine's start result. */
   readonly launching: boolean;
   /** The leg that is preparing or executing, if any. */
@@ -516,6 +520,8 @@ export class RunHost {
   readonly #schedule: (callback: () => void, delayMs: number) => () => void;
   #launching: { readonly kind: LegKind; readonly promise: Promise<HostedLaunch> } | undefined;
   #active: ActiveLeg | undefined;
+  #generation = 0;
+  readonly #listeners = new Set<() => void>();
   #last: HostedLegEnd | undefined;
   /** The leg that ended with the most serious workflow safety fact so far (8, then 7, 5, 6): the Home's exit code carries it. */
   #safetyEnd: HostedLegEnd | undefined;
@@ -578,9 +584,42 @@ export class RunHost {
     }
   }
 
+  /** Activity asks only on open, explicit refresh and leg transitions. Never poll the log or answer a gate. */
+  decision(): HostedDecision {
+    const last = this.#last;
+    if (this.#closing || this.#launching || this.#active || last?.terminal.disposition !== 'paused')
+      return 'none';
+    try {
+      const parked = readRunGates(createRunHistoryReader(this.#db), this.#projectRoot, last.runId);
+      if (parked === undefined) return 'none';
+      if (parked.degraded) return 'unavailable';
+      return cardGatesOf(parked).length ? 'pending' : 'none';
+    } catch {
+      return 'unavailable';
+    }
+  }
+
+  subscribe(listener: () => void): () => void {
+    if (!this.#closing) this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener();
+      } catch {
+        // A failed observer is not a workflow fault and cannot change the terminal projection.
+      }
+    }
+  }
+
   snapshot(): RunHostSnapshot {
     const leg = this.#active;
     return Object.freeze({
+      generation: this.#generation,
       launching: this.#launching !== undefined,
       active:
         leg === undefined
@@ -643,6 +682,7 @@ export class RunHost {
    * process's exit.
    */
   close(): Promise<void> {
+    this.#listeners.clear();
     this.#closing ??= this.#teardown();
     return this.#closing;
   }
@@ -793,9 +833,14 @@ export class RunHost {
     signal: AbortSignal | undefined,
   ): Promise<HostedLaunch> {
     const promise: Promise<HostedLaunch> = this.#hostLeg(kind, acquire, signal).finally(() => {
-      if (this.#launching?.promise === promise) this.#launching = undefined;
+      if (this.#launching?.promise === promise) {
+        this.#launching = undefined;
+        this.#changed();
+      }
     });
     this.#launching = { kind, promise };
+    this.#generation++;
+    this.#changed();
     return promise;
   }
 
@@ -826,6 +871,13 @@ export class RunHost {
       done: Promise.resolve(),
     };
     this.#active = leg;
+    lifetime.signal.addEventListener(
+      'abort',
+      () => {
+        if (this.#active === leg) this.#changed();
+      },
+      { once: true },
+    );
     // The flow that asked for this leg may be cancelled while the leg prepares (Esc or Ctrl+C on `Starting the run…`): the cancel
     // stops THIS leg's lifetime, so the connect and the consent card close and the run core's next checkpoint throws before the engine
     // takes the run. It governs the preparation only: the run core lets go of it at the leg's COMMIT POINT (`context.commit`, after its
@@ -933,6 +985,7 @@ export class RunHost {
     )
       this.#safetyEnd = end;
     if (this.#active === leg) this.#active = undefined;
+    this.#changed();
     return end;
   }
 

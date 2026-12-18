@@ -23,6 +23,7 @@ import {
 } from '../render/tui/surface-matrix/report-fixture.js';
 import type { Variant } from '../render/tui/surface-matrix/variants.js';
 import { COST_STEP } from './cost-popup.js';
+import { catalogEntry } from './report.test-support.js';
 import { reportCopyText } from './popup-copy.js';
 import { openReport, type ReportsPort } from './report-port.js';
 
@@ -164,6 +165,66 @@ describe.each(HOSTS)('the reports in the %s host', (host) => {
         }
       },
     );
+
+    it('reviews and confirms only the selected workflow names within this chat', async () => {
+      const review = {
+        destination: 'This chat / atlas-v2',
+        names: ['deploy', 'verify'],
+        selected: ['verify'],
+      };
+      const apply = vi.fn(() => true);
+      const reports = reportsPortFor('standalone-chat', 'workflows');
+      const m = await mountWith(host, variant, {
+        ...reports,
+        workflows: {
+          read: () => ({
+            kind: 'catalog',
+            workflows: review.names.map((name) => catalogEntry(name)),
+            agents: [],
+          }),
+          sharing: { review: () => review, apply },
+        },
+      });
+      try {
+        const before = residue(m);
+        await m.typeLine('/workflows');
+        await opens(m, 'workflows');
+        await vi.waitFor(() =>
+          expect(m.text()).toContain('[s] Share workflow names with this chat'),
+        );
+        const press = async (key: string) => {
+          await m.settle();
+          m.skip(2500);
+          m.key(key);
+          await m.settle();
+        };
+        await press('s');
+        await opens(m, 'workflow-names');
+        await vi.waitFor(() => expect(m.text()).toContain('1 of 32 selected'));
+        await press('x');
+        await press(KEYS.enter);
+        expect(m.text()).toContain('[r] review');
+        await press('r');
+        expect(m.text()).toContain('Receiver');
+        expect(m.text()).toContain(review.destination);
+        expect(m.text()).toContain('deploy');
+        expect(m.text()).toContain('verify');
+        await press(KEYS.enter);
+        expect(m.text()).toContain('Ctrl+Y');
+        expect(apply).not.toHaveBeenCalled();
+        await press(KEYS.ctrlY);
+        await vi.waitFor(() => expect(m.text()).toContain('Shared workflow names in this chat'));
+        expect(apply).toHaveBeenCalledExactlyOnceWith(review, ['deploy'], expect.any(AbortSignal));
+        await press(KEYS.escape);
+        await opens(m, 'workflows');
+        await press(KEYS.escape);
+        await closes(m);
+        expect(residue(m)).toEqual(before);
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    });
 
     it('a line selected in the palette opens the popup as the same line typed does', async () => {
       const m = await mountWith(host, variant, reportsPortFor('standalone-chat', 'cost-held'));

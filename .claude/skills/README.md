@@ -8,6 +8,27 @@ before finishing. Skills cite the [standards](../../docs/standards/) and
 
 See [CLAUDE.md](../../CLAUDE.md) for the non-negotiable rules every skill assumes.
 
+## Sync the compatibility copies
+
+Edit shared procedures and helper files in [.agents/skills/](../../.agents/skills/).
+Copy each changed file to the same relative path under `.claude/skills/`.
+Mirror additions, renames and deletions, including nested helpers. Keep this
+index here and update its links when the skill list changes.
+
+For an edit to `implement-task`, run these commands from the repository root.
+
+```bash
+cp .agents/skills/implement-task/SKILL.md .claude/skills/implement-task/SKILL.md
+git add -- .agents/skills/implement-task/SKILL.md .claude/skills/implement-task/SKILL.md
+node --test tools/ci/skill-parity.test.mjs
+```
+
+The check compares paths, contents and executable bits in the Git index.
+Stage both sides before checking. Only `.claude/skills/README.md` is exempt.
+Use regular files throughout. The same check runs in `pnpm test:acceptance-tools`.
+The [CLI skills reference](../../docs/reference/cli/skills.md) covers discovery,
+consent and precedence for project, global and built-in skills.
+
 ## Process & governance
 
 | Skill | Use it to |

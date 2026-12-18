@@ -273,6 +273,8 @@ export type PopupContent =
        * was on, as always (`withContent`).
        */
       readonly initialRow?: string | undefined;
+      /** Explicit navigation to a sibling page or branch can pick its first worker once. */
+      readonly focusRow?: string | undefined;
       /** After saving a new row, clear a previous search only if it would hide that row. */
       readonly revealInitialRow?: true;
       /**

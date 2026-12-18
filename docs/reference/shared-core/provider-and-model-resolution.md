@@ -684,6 +684,25 @@ Unknown outcomes retain their exposure, and a call that proves it never
 dispatched releases its reservation. See the [database
 schema](database-schema.md) for the durable fields.
 
+[ADR-0246](../../decisions/0246-reserve-answer-space-on-the-reviewed-savant-connection.md)
+sets one deployment preference. For the reviewed personal Savant 1.4
+connection, prefer 16,384 when the context exceeds that amount and the
+request omits an allowance. Keep the 4,096 default in narrower windows.
+Respect explicit limits and tighter account bounds. Apply the effective
+output allowance while retaining the approved input ceiling for the
+reservation. A larger allowance can increase the charge. Lower
+`max_tokens` to keep the request small.
+
+The exact direct route shares up to four million tokens between input
+and output. The [binding check](../../../apps/cli/src/providers/shared-output-window.ts)
+also applies the fit check without the preference. First compare the
+estimated input with the window left by output. Then check the serialized
+body's UTF-8 byte length and the actual output allowance before transport.
+The conservative estimate may reject a prompt the tokenizer could fit.
+An oversized receipt or conflicting usage leaves settlement uncertain.
+Cache and reasoning subsets count once. The policy introduces no
+catalog field, new probe or model-wide output maximum.
+
 The portable text transport bounds the serialized request before DNS and
 credentials. It sends the explicit output cap or a qualified model limit.
 A receipt outside the admitted bounds remains uncertain, and the chain

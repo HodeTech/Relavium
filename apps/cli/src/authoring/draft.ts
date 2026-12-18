@@ -6,7 +6,7 @@ import {
   type PathIdentity,
   type AuthoredLaunchIdentity,
 } from '../run-core/artifact-identity.js';
-import { prepareProjectInit } from './project-init.js';
+import { prepareProjectInit, type PreparedProjectInit } from './project-init.js';
 import { warnSnapshotLiterals } from './snapshot-notice.js';
 import { scrubSecrets } from '@relavium/llm';
 import { byCodeUnit } from '@relavium/shared';
@@ -66,10 +66,9 @@ import { CliError } from '../process/errors.js';
 
 import { assertGenerationRequest, generatePrivateDraft } from './private-drafts.js';
 import { assertCatalogDraftBindings, type CatalogDraftBinding } from './catalog-draft-route.js';
-import { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
+import { MAX_AUTHORING_REQUEST_CHARS, MAX_DRAFT_CHARS } from './limits.js';
 
 export { MAX_AUTHORING_REQUEST_CHARS } from './limits.js';
-const MAX_DRAFT_CHARS = 48_000;
 const MAX_ATTEMPTS = 2;
 
 export type DraftRoute = Pick<AgentDefinition, 'provider' | 'model'> & {
@@ -106,6 +105,8 @@ export interface SavedDraft {
   readonly kind: AuthoredKind;
 }
 export interface DraftHostOptions {
+  /** Bind an already published draft to its chat before asking about launch. */
+  readonly onSaved?: (draft: SavedDraft) => void;
   readonly ownerSessionId?: string;
   readonly cwd: string;
   readonly home: string;
@@ -296,6 +297,7 @@ export async function saveDraft(
   destination: DraftDestination,
   options: DraftHostOptions,
   signal: AbortSignal,
+  reviewedInit?: PreparedProjectInit,
 ): Promise<SavedDraft> {
   let initialized: PathIdentity | undefined;
   const recheck = (): void => {
@@ -322,7 +324,8 @@ export async function saveDraft(
     throw new CliError('invalid_invocation', 'Safe publication is unavailable on this filesystem.');
   recheck();
   if (destination.parentIdentity === undefined) {
-    const init = prepareProjectInit(options.cwd, options.home, { repairCatalogs: true });
+    const init =
+      reviewedInit ?? prepareProjectInit(options.cwd, options.home, { repairCatalogs: true });
     if (init.projectConfigDir !== destination.projectDirectory || init.alreadyInitialized)
       throw new CliError('invalid_invocation', 'The project destination changed. Review it again.');
     recheck();

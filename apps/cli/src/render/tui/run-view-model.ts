@@ -6,6 +6,8 @@ import {
   type NodeCompletedEvent,
   type RunEvent,
   type UsageCoverage,
+  WorkflowAttemptEvidenceSchema,
+  type WorkflowAttemptEvidence,
 } from '@relavium/shared';
 import {
   budgetAllowanceLabel,
@@ -45,6 +47,11 @@ export interface NodeView {
   readonly errorCode?: string;
   /** The 1-based node-retry dispatch attempt (present once a retry has occurred). */
   readonly attempt?: number;
+  readonly failure?: {
+    readonly evidence: WorkflowAttemptEvidence;
+    readonly retryable: boolean;
+    readonly lastTool: string | undefined;
+  };
 }
 
 /**
@@ -67,6 +74,7 @@ export interface RunSummary {
   /** Present on a failed run — the root-cause error. */
   readonly errorCode?: string;
   readonly errorMessage?: string;
+  readonly failedNodeId?: string;
   /** Present on a paused run — the gate ids the run is parked on. */
   readonly pausedGateIds?: readonly string[];
   /** Real admission suspension, distinct from a gate or background media job. */
@@ -187,6 +195,20 @@ function appendTokens(buffer: string, token: string): string {
 /** The optional `attempt` field patch — present only when a (1-based) attempt number is known. */
 function attemptPatch(attemptNumber: number | undefined): { attempt?: number } {
   return attemptNumber === undefined ? {} : { attempt: attemptNumber };
+}
+
+/** The engine omits attempt one. A capped trace retains only the first calls. */
+function failedAttempt(event: Extract<RunEvent, { type: 'node:failed' }>): Partial<NodeView> {
+  const evidence = WorkflowAttemptEvidenceSchema.safeParse(event.evidence);
+  if (!evidence.success) return attemptPatch(event.attemptNumber);
+  return {
+    attempt: event.attemptNumber ?? 1,
+    failure: {
+      evidence: evidence.data,
+      retryable: event.error.retryable,
+      lastTool: event.toolActivityTruncated ? undefined : event.toolActivity?.at(-1)?.toolId,
+    },
+  };
 }
 
 /** Upsert a node (append to `nodeOrder` on first sight), merging `patch` over any existing fields. */
@@ -435,7 +457,7 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         ...withNode(base, event.nodeId, {
           status: 'failed',
           errorCode: event.error.code,
-          ...attemptPatch(event.attemptNumber),
+          ...failedAttempt(event),
         }),
         // The common absolute-snapshot fold above also includes billed-but-failed media costs.
         // Optional on older logs; a lower parallel sibling snapshot cannot erase the live sum.
@@ -664,7 +686,9 @@ function reduceTerminal(
         summary: {
           outcome: 'failed',
           errorCode: event.error.code,
-          errorMessage: event.error.message,
+          ...(event.error.nodeId === undefined
+            ? { errorMessage: event.error.message }
+            : { failedNodeId: event.error.nodeId }),
           ...(event.cumulativeCostMicrocents === undefined
             ? {}
             : { totalCostMicrocents: event.cumulativeCostMicrocents }),

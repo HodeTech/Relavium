@@ -1,3 +1,4 @@
+import { MAX_DRAFT_CHARS } from '../../authoring/limits.js';
 import { commandMaskPolicy, secretShapedRanges, type ToolPreview } from '@relavium/core';
 import { quoteCommandLine } from '@relavium/shared';
 import { untrustedSecretMaskRanges } from '../sanitize.js';
@@ -48,7 +49,7 @@ export interface ReviewSourceLine extends SourceRange {
   readonly showEnding?: boolean;
 }
 export interface ReviewDocument {
-  readonly network?: boolean;
+  readonly wholeRequest?: boolean;
   readonly valid: boolean;
   readonly preview: ToolPreview;
   readonly fields: readonly ReviewField[];
@@ -367,10 +368,57 @@ export function networkReviewDocument(preview: ToolPreview): ReviewDocument {
   return {
     ...document,
     valid,
-    network: true,
+    wholeRequest: true,
     lines: document.lines.map((line, i) =>
       i === 0 ? line : { ...line, label: preview.fields[i - 1]?.name ?? 'Data' },
     ),
+  };
+}
+
+/** A generated file stays private to its pending approval. Keep LF boundaries
+ * as source coordinates so wrapping or search cannot skip bytes. */
+export function workflowReviewDocument(preview: ToolPreview): ReviewDocument {
+  const fields = preview.fields;
+  const copy = fields.map(({ value }) => ({ name: '', value }));
+  const document = buildReviewDocument(
+    {
+      kind: 'operation',
+      target: preview.target ?? '',
+      fields: copy,
+    },
+    false,
+    false,
+    undefined,
+    true,
+  );
+  const expected = [
+    'Save',
+    'Steps',
+    'Inputs',
+    'Tools',
+    'Models',
+    'Assumptions',
+    ...(fields.length === 8 ? ['Warnings'] : []),
+    'YAML',
+  ];
+  return {
+    ...document,
+    valid:
+      document.valid &&
+      document.masks.length === 0 &&
+      Boolean(preview.target) &&
+      preview.kind === 'operation' &&
+      fields.length === expected.length &&
+      fields.every(({ name, value }, index) => name === expected[index] && value.length > 0),
+    wholeRequest: true,
+    lines: document.lines.map((line, index) => {
+      if (line.field === 0) return line;
+      const label =
+        line.field === fields.length
+          ? 'YAML ' + String(index - fields.length + 1)
+          : (expected[line.field - 1] ?? 'Data');
+      return { ...line, label };
+    }),
   };
 }
 
@@ -379,6 +427,7 @@ function buildReviewDocument(
   requireAllMasks: boolean,
   command: boolean,
   evidence?: ReadonlySet<ToolPreview['fields'][number]>,
+  workflow = false,
 ): ReviewDocument {
   const invalid = (): ReviewDocument => ({
     valid: false,
@@ -399,7 +448,8 @@ function buildReviewDocument(
     fullRemainingBytes: [0],
     changeStarts: [],
   });
-  if (!validPreviewBounds(preview, evidence) || !validPreviewDiff(preview)) return invalid();
+  if (!validPreviewBounds(preview, evidence, workflow) || !validPreviewDiff(preview))
+    return invalid();
   const fields: ReviewField[] = [],
     lines: ReviewSourceLine[] = [],
     masks: ReviewMask[] = [];
@@ -422,7 +472,7 @@ function buildReviewDocument(
   };
   // Mask the entire value before splitting. Preserve source offsets
   // and cap additional rows even for a reply made entirely of newlines.
-  let breaks = 512;
+  let breaks = workflow ? MAX_DRAFT_CHARS : 512;
   const fieldLines = (field: number, label: string, multiline = false): void => {
     const text = fields[field]?.text ?? '';
     let start = 0;
@@ -433,7 +483,8 @@ function buildReviewDocument(
       start = end + 1;
       breaks--;
     }
-    lines.push({ field, start, end: text.length, label, ending: 'field', changed: false });
+    if (!workflow || start < text.length)
+      lines.push({ field, start, end: text.length, label, ending: 'field', changed: false });
   };
   if (preview.target !== undefined) {
     // Only the unnamed fields are a command's arguments: a named one (a result summary) is not in the quoted line.
@@ -454,7 +505,7 @@ function buildReviewDocument(
   preview.fields.forEach((item, index) => {
     // A field with no name is a bare value (a command's arguments): one line, not a blank name line above it.
     if (item.name !== '') fieldLines(add(item.name), 'field name');
-    const live = evidence?.has(item) === true;
+    const live = evidence?.has(item) === true || (workflow && index === preview.fields.length - 1);
     fieldLines(add(item.value, undefined, values[index]), 'field value', live);
   });
   let changedBytes = 0,
@@ -853,7 +904,7 @@ function tokenAt(
   // terminal trimming. A literal '<' is always escaped, so data cannot
   // impersonate this count. Masked fields never use this representation.
   if (
-    page.document.network === true &&
+    page.document.wholeRequest === true &&
     field.masks.length === 0 &&
     field.text[position] === ' ' &&
     position + 1 < line.end &&
@@ -869,7 +920,7 @@ function tokenAt(
     ? {
         token: escapeReviewCharacter(
           char,
-          ((page.document.network === true || line.label === 'target') && rowStart) ||
+          ((page.document.wholeRequest === true || line.label === 'target') && rowStart) ||
             isTrailingCharacter(line, field, position),
           page.numeric,
           codePointBefore(field.text, position),
@@ -948,7 +999,7 @@ function projectReviewRow(
   }
   // Ink trims trailing blanks. Keep target and network wrap-boundary spaces
   // for the next row, where a leading space is drawn explicitly as <SP>.
-  if ((page.document.network === true || line.label === 'target') && parts.at(-1) === ' ') {
+  if ((page.document.wholeRequest === true || line.label === 'target') && parts.at(-1) === ' ') {
     while (parts.at(-1) === ' ') {
       parts.pop();
       ends.pop();
@@ -1015,6 +1066,8 @@ function appendReviewLineEnding(
       start: row.start,
       end: row.position + endingLength(line.ending),
     });
+  if (page.document.wholeRequest && line.ending === 'lf')
+    appendVisibleRange(page.visibleSource, line.field, line.end, line.end + 1);
   page.offset = 0;
   page.lineIndex++;
   return true;
@@ -1094,7 +1147,7 @@ export function networkReviewProgress(
   inspected: readonly SourceRange[],
   separator: string,
 ): string | undefined {
-  if (!document.network || !page.valid || page.visibleSource.length === 0) return undefined;
+  if (!document.wholeRequest || !page.valid || page.visibleSource.length === 0) return undefined;
   let total = 0;
   const base = document.fields.map((field) => {
     const offset = total;
@@ -1151,6 +1204,7 @@ function diffLineMark(kind: PreviewDiffLine['kind']): string {
 function validPreviewBounds(
   preview: ToolPreview,
   evidence?: ReadonlySet<ToolPreview['fields'][number]>,
+  workflow = false,
 ): boolean {
   // Only read-only, host-added evidence can occupy one complete page
   // field. Keep the ordinary preview and approval limits unchanged.
@@ -1158,7 +1212,9 @@ function validPreviewBounds(
   let remaining = 32 * 1024;
   for (const field of preview.fields) {
     if (field.name.length > 256) return false;
-    if (evidence?.has(field)) {
+    if (workflow && field === preview.fields.at(-1)) {
+      if (field.value.length > MAX_DRAFT_CHARS) return false;
+    } else if (evidence?.has(field)) {
       remaining -= field.value.length;
       if (remaining < 0 || field.value.length > 16 * 1024) return false;
     } else if (field.value.length > 4096) return false;

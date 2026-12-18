@@ -1,3 +1,4 @@
+import { requestEvidenceFields } from './request-evidence.js';
 import { anthropicUsage, AnthropicUsageAccumulator, missingUsage } from './native-usage.js';
 import { discoveryFetch } from './inventory-page.js';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -889,10 +890,12 @@ async function* streamChunks(
   // without it was truncated and must not be reported as a successful stop.
   let sawStop = false;
   let emittedNativeOverflow = false;
+  let evidence: ReturnType<typeof requestEvidenceFields>;
   let sdkStream: AsyncIterable<Anthropic.RawMessageStreamEvent>;
   try {
     const working = mutableOwnedRequest(req);
     const body = { ...buildCommonBody(working, capPlan), stream: true as const };
+    evidence = requestEvidenceFields(req, body.max_tokens, Object.hasOwn(body, 'thinking'));
     const requestOptions = buildRequestOptions(working);
     const client = await openClient();
     sdkStream = await client.messages.create(body, requestOptions);
@@ -958,7 +961,7 @@ async function* streamChunks(
     };
     return;
   }
-  yield { type: 'stop', stopReason, usage };
+  yield { type: 'stop', stopReason, ...evidence, usage };
 }
 
 /** Build an Anthropic `LlmProvider`. Exposed as `anthropicAdapter`; the factory enables DI for 1.F. */
@@ -1032,10 +1035,12 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       req = owned.request;
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast, never silently drop an unsupported feature
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
+      let evidence: ReturnType<typeof requestEvidenceFields>;
       let message: Anthropic.Message;
       try {
         const working = mutableOwnedRequest(req);
         const body = { ...buildCommonBody(working, owned.plan), stream: false as const };
+        evidence = requestEvidenceFields(req, body.max_tokens, Object.hasOwn(body, 'thinking'));
         const requestOptions = buildRequestOptions(working);
         const client = await createClient(
           req.signal,
@@ -1068,6 +1073,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
           content: mapContent(message.content),
           stopReason: unexpected ? 'error' : mapStopReason(message.stop_reason),
           usage,
+          ...evidence,
           raw: message,
         };
       } catch (error) {

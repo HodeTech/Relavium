@@ -887,7 +887,9 @@ type ToolLiveEvent =
       readonly preview: ToolPreview }
   | { readonly phase: 'completed'; readonly callId: string; readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      readonly writeOutcome?: FileWriteOutcome;
       readonly workflowStatus?: RunWorkflowResult['status'];
+      readonly workflowCause?: WorkflowAttemptEvidence['cause'];
       readonly networkNotSent?: true;
       readonly networkLimit?: 'search' | 'page'; // Display only, confirmed unsent at the local limit.
       readonly summary?: string;
@@ -924,6 +926,13 @@ state. Completion carries the outcome and may include a bounded summary,
 the [confirmed absence of a network send](#interactive-web-projections)
 or an undo limitation. Omit raw arguments and result bodies.
 
+The optional `FileWriteOutcome` follows the [session stop observations](../contracts/sse-event-schema.md#session-event-namespace).
+The host may mark a lexical write denial with `protectedWrite: true` before
+resolution. It conveys no execution authority. A failure after execution
+started cannot establish a missing folder or a lexical refusal. An
+identical repeat of a declined write has its own started and completed
+observations without a second preview, approval or dispatch.
+
 For the built-in `run_workflow`, the optional `workflowStatus` on
 `ToolDispatchOutcome` and the completed live event preserves the
 [run result](built-in-tools.md) before bounding or output mapping.
@@ -932,7 +941,21 @@ only requests a confirmed saved launch. `failed` and `refused` set
 `toolResult.isError`, a failed live outcome and `success: false` on
 the tool-result event. An unrecognized status counts as failed. The
 summary is exactly `Workflow <status>`. Partial results stay available
-to the model within the usual bounds.
+to the model within the usual bounds. A failed result can carry the initiating
+[attempt's cause](../contracts/sse-event-schema.md#workflow-attempt-evidence)
+as `workflowCause` on the live event. Use only a validated initiating
+receipt at the head of the summary. Keep error prose, results and other
+tasks out of that field even when the preview is truncated.
+
+For a fresh `author_workflow` call the registry requires the host's
+`authorWorkflow.prepare(request)` and an interactive confirmation hook.
+Preparation returns a typed refusal or a private review and single-use
+`publish(signal)` operation. A refusal before approval has no effect to
+journal. Only `ToolApprovalLiveContext.privateReview` carries the proposed
+file to the pending approval. The live observer receives the slug preview
+and the durable tool-call event has empty input. The original arguments
+still determine effect identity. The host revalidates the generated document
+and destination before publication. See the [chat review](../cli/chat-session.md#model-authored-workflows-in-chat).
 
 For `author_workflow`, a saved receipt must match the requested slug and
 include a nonblank path, display name and note to earn `Workflow saved`.

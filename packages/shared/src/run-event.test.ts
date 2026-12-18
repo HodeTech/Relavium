@@ -1932,3 +1932,34 @@ it('keeps optional cache counters on the exact settled attempt, including known 
   expect(RunEventSchema.parse(cached)).toEqual(cached);
   expect(RunEventSchema.safeParse({ ...cached, cacheReadTokens: -1 }).success).toBe(false);
 });
+
+describe('workflow attempt evidence', () => {
+  it.each(['node:completed', 'node:failed', 'node:retrying'])(
+    'round-trips a bounded receipt on %s without weakening old readers',
+    (type) => {
+      const event = valid[type];
+      const evidence = {
+        stage: 'generation',
+        send: 'received',
+        delivery: 'reasoning-only',
+        stopReason: 'length',
+        requestEvidence: { effort: 'high', outputTokens: 4096 },
+        usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+      };
+      expect(RunEventSchema.parse(event)).not.toHaveProperty('evidence');
+      expect(RunEventSchema.parse({ ...event, evidence })).toMatchObject({ evidence });
+      for (const invalid of [
+        { detail: 'untrusted' },
+        { delivery: 'arbitrary text' },
+        { send: 'probably' },
+        { cause: 'opaque' },
+        { requestEvidence: { effort: 'high', outputTokens: -1 } },
+        { requestEvidence: { ...evidence.requestEvidence, prompt: 'private' } },
+      ]) {
+        expect(
+          RunEventSchema.safeParse({ ...event, evidence: { ...evidence, ...invalid } }).success,
+        ).toBe(false);
+      }
+    },
+  );
+});

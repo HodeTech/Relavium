@@ -284,6 +284,7 @@ function ChatRegion(
   const {
     state,
     queue,
+    resultChips,
     queueControls,
     tick,
     color,
@@ -351,10 +352,13 @@ function ChatRegion(
         reasoningEffort={reasoningEffort}
         effortTiers={effortTiers}
         reasoningVisible={reasoningVisible}
-        workers={props.delegationHost?.list() ?? []}
+        workers={
+          props.reports?.activity?.delegations?.operator ? undefined : props.delegationHost?.list()
+        }
         agentsPanel={agentsPanel}
         reports={props.reports}
         attachments={props.attachments}
+        resultChips={resultChips}
         queue={queue}
         queueControls={queueControls}
         queueStore={props.store}
@@ -1401,6 +1405,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         chatStore?.noteQueueOverlayEscape();
       return;
     }
+    if (props.popups?.consumeActivityRepeat?.(key)) return;
     if (consumeMouseReport(input)) return;
     cancelSelectionDrag();
     if (

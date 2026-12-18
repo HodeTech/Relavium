@@ -736,7 +736,30 @@ a separate unattended decision. One-shot exclusions continue to apply.
 permits only [host-owned interactive Web research](#interactive-web-access)
 in Plan. Registered tools retain their independent controls.
 
-**Governed classes** (what the floor gates): a write (`fsWrite`), any egress (`http_request` / `web_search` / `mcp_call` / a discovered MCP tool), an `os` action (`read_clipboard` — an un-jailed read of ambient, secret-bearing OS state — and `notify`), and a `run_command` with a model-chosen command. File reads and the typed `git_inspect` and legacy `git_status` require no approval. **Protected paths** (`.git/`, `.relavium/`, `.ssh/`, shell-startup files) are refused in **every** mode including `auto`; only the ancestor `.relavium` component of an exact [host-issued scratch descriptor](../shared-core/built-in-tools.md#host-issued-scratch) has a contextual exemption, with nested floors retained. No mode escapes the `fs` jail / scope tier. An **`Esc`** mid-turn aborts the in-flight turn but **keeps the session alive** (distinct from `/cancel`): it settles one `session:turn_completed` (an `aborted` stop-reason), and returns to idle; a turn the provider had already accepted (returned content) is kept as an interrupted turn ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) and an Esc before the provider returned anything rolls back the pending message (the full list of rolled-back turns is in the session spec). The once/always memory is **in-memory** and per-session — a `chat-resume` re-prompts. The one-shot `relavium agent run` (non-interactive) runs `ask` (governed actions denied — no approver). On the interactive surface a host tool EXECUTION failure to an **idempotent read** (e.g. a file-not-found `read_file` — the #1 cause is launching `chat` from a directory that does not contain the path) is **fed back to the model** so it can adapt / explain rather than ending the turn (`recoverToolFailures`, scoped via `ToolExecutionError.recoverable`); a **governed / side-effecting** failure stays fail-fast. A command timeout, a failed command start and a write refused from the path text as a credential file return to the model in every mode. [Tool failure behavior](command-permissions.md#what-no-longer-ends-a-turn). When a turn does die on `tool_failed`, its one-line summary shows a **static, secret-free hint** ("a path may be outside this session's workspace, or the target was unavailable") — never the raw error message (which may carry model / MCP context).
+**Governed classes** (what the floor gates): a write (`fsWrite`), any egress (`http_request` / `web_search` / `mcp_call` / a discovered MCP tool), an `os` action (`read_clipboard` — an un-jailed read of ambient, secret-bearing OS state — and `notify`), and a `run_command` with a model-chosen command. File reads and the typed `git_inspect` and legacy `git_status` require no approval. **Protected paths** (`.git/`, `.relavium/`, `.ssh/`, shell-startup files) are refused in **every** mode including `auto`; only the ancestor `.relavium` component of an exact [host-issued scratch descriptor](../shared-core/built-in-tools.md#host-issued-scratch) has a contextual exemption, with nested floors retained. No mode escapes the `fs` jail / scope tier. An **`Esc`** mid-turn aborts the in-flight turn but **keeps the session alive** (distinct from `/cancel`): it settles one `session:turn_completed` (an `aborted` stop-reason), and returns to idle; a turn the provider had already accepted (returned content) is kept as an interrupted turn ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) and an Esc before the provider returned anything rolls back the pending message (the full list of rolled-back turns is in the session spec). The once/always memory is **in-memory** and per-session — a `chat-resume` re-prompts. The one-shot `relavium agent run` (non-interactive) runs `ask` (governed actions denied — no approver). On the interactive surface a host tool EXECUTION failure to an **idempotent read** (e.g. a file-not-found `read_file` — the #1 cause is launching `chat` from a directory that does not contain the path) is **fed back to the model** so it can adapt / explain rather than ending the turn (`recoverToolFailures`, scoped via `ToolExecutionError.recoverable`); a **governed / side-effecting** failure stays fail-fast. A command timeout, a failed command start and a write refused from the path text as a credential file return to the model in every mode. [Tool failure behavior](command-permissions.md#what-no-longer-ends-a-turn). On a stop, the live summary uses [engine observations](../contracts/sse-event-schema.md#session-event-namespace) to distinguish a correction limit, a refused write, a completed write and an uncertain outcome. Check affected files before continuing. Older records may lack these observations. The CLI never guesses a workspace problem or echoes the raw `tool_failed` message.
+
+### Inspect a stopped turn
+
+In either interactive chat, open `/details`, select **Stopped turn** and press
+Enter. Esc returns to the same entry. The first lines explain any known
+file outcome and what to check before continuing. Below them, the chat
+lists the previous save state, the interrupted request, its tool records
+and the memory policy at the stop. Check individual worker deliveries in
+`/activity`.
+
+**Saved through the stop** requires both an interruption marker and a
+matching acknowledgement from the conversation writer. A visible reply,
+a worker record or a token count cannot supply that acknowledgement.
+The unfinished answer stays out of saved history. **Save unconfirmed**
+means the writer could not confirm this exchange. **History unavailable**
+means the view lacks the writer's history state.
+
+The call counts use the terminal records when present. Otherwise only the
+recent live calls are available. The details show the mode at the start of
+the turn, recorded time and usage when available. They describe what may
+qualify for a later message. Memory selection, trimming and summaries can
+change what reaches a model. Resuming a saved chat restores the interruption
+marker without recovering live previews or a fresh file observation.
 
 ## Context compaction (2.5.F, [ADR-0062](../../decisions/0062-context-compaction-and-cli-history-commands.md) · [ADR-0081](../../decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md))
 
@@ -1441,6 +1464,28 @@ The first successful new-chat exchange can offer a transient `/export` tip
 only when the queue is empty. Turn it off in `/settings terminal` (Workflow
 export hint). It is a notification, not a transcript message.
 
+## Review and use a worker result
+
+Open `/activity` and choose **Agents**. Inspect a worker to see its
+assignment, parent, progress and result. The operator can follow a
+branch, fold or expand it and move between pages. Inspect a stop
+request before confirming. The review names the revision and how
+many active descendants would also stop. A changed branch requires
+another review.
+
+For a completed direct worker, choose **Use result in next message**
+when available. Review the exact excerpt, clipping, destination and
+delivery status. Read through the last page and confirm the attachment.
+Your draft stays in the composer. Press Ctrl+O to remove the last
+report. Type your own instruction and send when ready. Attaching a
+report starts no work. The message uses Plan if you are in Plan and
+at most Ask otherwise. Changes to the recipient, worker revision or
+session can make an attachment unavailable.
+
+**Earlier in this session** can offer **Read recorded result** or a
+summary. The journal cannot attach a report or restart its worker.
+See [how delivery works](../contracts/delegation-io.md#delivery-to-the-parent).
+
 ## Hosted workflow activity in chat
 
 The Home-hosted chat's `/activity` popup is the chat's **work sheet**: two tabs,
@@ -1481,13 +1526,19 @@ standalone chat has no independent Home run owner.
 ## Model-authored workflows in chat
 
 [ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)
-adds two tools to an interactive chat that already wired delegation. They are
+governs authoring and execution in an interactive chat with delegation. These tools are
 absent on a delegated worker, a headless run and a workflow node. The tool
 descriptions point the model at the built-in `workflow-authoring` skill
 ([ADR-0205](../../decisions/0205-relavium-ships-a-product-owned-built-in-skill-library.md)),
 which carries the generated subset, a valid document and the common rejection
 causes before it writes.
 
+- In the chat's `/workflows`, choose **Share workflow names with this chat**.
+  The default selection is empty. Check the destination and the exact names.
+  Select up to 32 names, read the full selection and confirm. Withdraw all
+  names here even if the catalog cannot be read. New files stay unselected.
+  A new session, project or recipient requires a fresh selection. The Home
+  catalog remains an operator view. See [the read tool](../shared-core/built-in-tools.md#workflow-name-sharing).
 - `author_workflow { slug, yaml }` is a **reviewed write**. The model supplies
   strict YAML; the host parses it with the authoring parser, validates it as a
   generated workflow (read-only project tools only, no secrets, no MCP servers,
@@ -1497,6 +1548,14 @@ causes before it writes.
   is shown in every acting mode, including `auto`, and the publication declares
   the tier-3 native-write effect. A parse or policy refusal returns to the model
   and writes nothing. Plan mode hides and refuses the tool.
+  Review the steps, input names and types, requested tools, models and
+  assumptions. The card names the destination and any folders to create.
+  Press `v` for the full view, then use Page Down to read the numbered YAML.
+  The view shows the normalized file that would be written, including escaped
+  control characters. The original comments and formatting may change.
+  **Allow once** becomes available after all pages have appeared. Escape in
+  the full view returns to the card. If the destination changes, review a new
+  request. A save starts nothing. Open `/workflows` to inspect the saved file.
 - `run_workflow { yaml, inputs? }` validates the YAML as a generated workflow and
   **runs it inside the turn** on a `chat-read-only` host (fs read/list only; no
   write, command, egress or MCP). It returns the output nodes, a node summary,
@@ -1519,11 +1578,22 @@ causes before it writes.
   whether a cap exists, so the cap (when set) and a resume both see it. The
   person can stop the parent turn to cancel it.
 - `run_workflow { workflow }` instead takes a **catalog slug**, never a path. It
-  queues the request; after the turn the host opens the ordinary launch view,
+  accepts a name you supplied, a workflow just saved in this chat, or an
+  explicitly shared name. Unknown and unavailable requests get the same
+  refusal. The host checks the source and referenced definitions again
+  before launch. Review changes in `/workflows`. After a successful turn
+  the host opens the ordinary launch view for a queued request,
   which shows the saved workflow, asks for declared inputs and secret slots,
   and takes the normal confirmation. A chat without a launch view refuses the
   request. The tool result says the run is queued; the assistant must not say
   that saved workflow ran until the launch view has confirmed it.
+
+An inline failure can leave usable work. Open **Workflows** in `/activity`.
+Check the initiating task, its attempt and any known stop or delivery
+facts. A cancelled sibling can appear before the failed task settles.
+A skipped node received a graph decision. A node that never started can
+instead be waiting on a dependency when the run stops. Known charges
+and token counts remain visible even when the answer is empty.
 
 The confirmation rule is per form. The saved-slug form keeps the operator's
 launch confirmation; the inline form needs none because it writes nothing,
@@ -1555,11 +1625,17 @@ The current one-off path still inherits the verified parent selection.
 - A launch returns a receipt immediately. `list_agents` discovers the catalog; `invoke_agent` resolves a
   catalog id (never a path); `delegate_task` takes a bounded structured spec. A refused launch is a normal
   result the model can read.
+- The interactive transcript groups accepted direct launches by parent turn. A start records
+  acceptance before the child session finishes loading. `/details` retains individual calls
+  for the usual preview lifetime. Refusals, errors and stops stay visible. Full-screen chat
+  updates the first launch line in place. Inline chat prints the final count once when the
+  turn ends or stops. Restored **Delegation calls** report dispatches with unknown acceptance.
 - `delegation_status` inspects workers and can wait up to 30 s for one or several; `delegation_control`
   queues a labelled follow-up, answers a worker's pending question, or stops a worker. A follow-up and an
   answer are data, never approval.
 - A settled result is delivered to the **parent model** at the next safe boundary as framed data, without
-  the person typing. The transcript shows a `Worker result: …` notice; the model must not present it as
+  the person typing. One notice names the result and question counts sent together.
+  The model must not present the batch as
   the user’s own words. A result already read through `delegation_status` is not delivered twice. The
   delivery turn is decided as `ask` in `auto`/`accept-edits` even though the footer does not change.
 - Workers are **read-only at the base**. They may read, list, search, find and inspect Git; they cannot
@@ -1570,8 +1646,10 @@ The current one-off path still inherits the verified parent selection.
 - The default is **20 live workers** and **depth 3**, both operator-editable in
   [`/settings` → Agents & budgets](settings.md#agents--budgets). Cost and token budgets are optional and off
   by default; see [config precedence](../contracts/config-spec.md#delegation-and-budgets--phase-26n).
-- The interactive chat draws a **work dock** whenever there is work: one line at rest
-  (`Agents · … · N workflows · ↓ open`). `Down` on an empty composer opens the **work sheet**; it does not
+- The interactive chat shows **Activity** while a direct worker is live and through 60 seconds
+  after the latest settlement. While visible, its counts include all current direct workers.
+  Waiting workers count separately from running workers. Earlier journal entries stay separate.
+  Workflows have their own indicator. `Down` on an empty composer opens the **work sheet**. It does not
   expand a second in-place list. The sheet's **Agents** tab lists the workers, and `Enter` opens a worker's
   **chat flow** (assistant text, tool calls and results, relayed questions and answers, host notices) before
   its result. The flow gives each entry its own block: assistant prose, a call's arguments as labelled rows
@@ -1591,8 +1669,8 @@ The current one-off path still inherits the verified parent selection.
   transcript and no tool arguments). After `chat resume`, its row appears under **Earlier in this session** and
   opens its recorded result or inline summary read-only; the live chat flow, node detail and stop action are not
   offered for work that belonged to the previous process.
-- `save_agent` is fail-closed in chat: the required separate definition gate is not available, so a model-driven
-  save returns `gate_required` in every mode. A persistent specialist comes from operator-owned authoring.
+- The built-in chat omits `save_agent`. A model-driven save that reaches the separate definition
+  gate without approval still receives `gate_required` in every mode. A persistent specialist comes from operator-owned authoring.
   `.relavium/agents/<id>.agent.yaml` for the project, or a tool-free personal-library copy.
 
 This increment still does not add child approvals, write/command/egress workers, a durable child
@@ -1684,7 +1762,13 @@ See the [custody contract](artifact-custody.md#template-library).
 
 ## Export to workflow
 
-`/export` (interactive) and `relavium chat-export <sessionId>` drive the **one** export contract: the session's assistant turns become a linear chain of `agent` nodes and the persisted text and content-free structural tool history are preserved as YAML metadata, for review before commit ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). The two differ in where they write — `/export` into the project's `workflows/` under the title slug (MVP-A3), `chat-export` into `<sessionId>.relavium.yaml` in cwd unless `--out` says otherwise — and in their provenance side-effect: `relavium chat-export` additionally marks the session row `status: exported` and records the written path (a durable provenance mark surfaced by `chat-list`); the in-REPL `/export` writes the scaffold but does **not** mark the row, since a later turn's persist would clobber the marker. The mapping is owned by [agent-session-spec.md](../contracts/agent-session-spec.md#export-to-workflow); it **produces** the format owned by [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md). Parallel / conditional / loop structure is not auto-inferred — the export is a **scaffold**.
+`/export` (interactive) and `relavium chat-export <sessionId>` drive the **one** export contract: eligible completed turns become a linear chain of `agent` nodes and the persisted text and content-free structural tool history are preserved as YAML metadata, for review before commit ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). The two differ in where they write — `/export` into the project's `workflows/` under the title slug (MVP-A3), `chat-export` into `<sessionId>.relavium.yaml` in cwd unless `--out` says otherwise — and in their provenance side-effect: `relavium chat-export` additionally marks the session row `status: exported` and records the written path (a durable provenance mark surfaced by `chat-list`); the in-REPL `/export` writes the scaffold but does **not** mark the row, since a later turn's persist would clobber the marker. The mapping is owned by [agent-session-spec.md](../contracts/agent-session-spec.md#export-to-workflow); it **produces** the format owned by [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md). Parallel / conditional / loop structure is not auto-inferred — the export is a **scaffold**.
+
+Automatic worker deliveries create no workflow steps. If you attached a report,
+only your instruction becomes a prompt. The export omits the direct report and
+protected answers and summaries. Check other replies for quotations before
+sharing the file. An unclear origin or a restriction on export can prevent
+the export. See [message origin](../contracts/agent-session-spec.md#origin-of-delegated-messages).
 
 <a id="proposed-instruction-consent-notices-notes-undo-and-type-ahead--mvp-5"></a>
 

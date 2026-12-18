@@ -1008,7 +1008,7 @@ describe('chatCommand', () => {
     {
       label: 'activity in standalone chat',
       command: '/activity',
-      expectedErr: 'Activity is available in an interactive chat.',
+      expectedErr: 'Open /activity in an interactive chat. /workflows lists the project catalog.',
     },
     {
       label: '/cost (read-only, $0 spend)',

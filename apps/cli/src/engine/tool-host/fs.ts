@@ -206,8 +206,10 @@ class FsReadBudgetError extends HostCapabilityError {}
  * lexical protected-path arm ({@link protectedPathRefusal}), for every file tool that writes.
  */
 export class FsScopeDeniedError extends HostDeniedError {
-  constructor(message: string, opts?: { recoverable?: boolean }) {
+  constructor(message: string, opts?: { recoverable?: boolean; protectedWrite?: true }) {
     super(message, opts?.recoverable ?? false);
+    if (opts?.protectedWrite === true)
+      Object.defineProperty(this, 'protectedWrite', { value: true });
   }
 }
 
@@ -1095,11 +1097,17 @@ function assertLexicalPathNotProtected(
     views.some(isProtectedLexicalPath) ||
     (tool === 'write_file' && views.some(protectedWriteParent))
   ) {
-    throw new FsScopeDeniedError(protectedPathRefusal(tool), { recoverable: true });
+    throw new FsScopeDeniedError(protectedPathRefusal(tool), {
+      recoverable: true,
+      protectedWrite: true,
+    });
   }
   if (policy !== undefined && fsPolicyOperatorSkillPath(policy, lexicalTarget)) return;
   if (views.some(isSensitiveReadPath)) {
-    throw new FsScopeDeniedError(protectedPathRefusal(tool), { recoverable: true });
+    throw new FsScopeDeniedError(protectedPathRefusal(tool), {
+      recoverable: true,
+      protectedWrite: true,
+    });
   }
 }
 
@@ -2938,10 +2946,30 @@ async function listOne(
   );
   return {
     entries,
+    ...scopeHint(opts.glob, entries.length, truncated || !complete, opts.recursive !== true),
     ...(truncated || !complete ? { truncated: true, omittedEntries: null } : {}),
     ...(truncated ? { entryLimit: cap } : {}),
     ...(!complete ? { incomplete: true } : {}),
   };
+}
+
+// A standalone ** consumes whole path segments. Other single segments match only this level.
+// Keep the advice independent of the caller's text and of any entries outside the filter.
+function scopeHint(
+  glob: string | undefined,
+  returned: number,
+  partial: boolean,
+  oneLevelList = false,
+): { scopeHint?: string } {
+  if (returned || !glob) return {};
+  if (!oneLevelList && (glob === '**' || glob.includes('/'))) return {};
+  const observation = partial
+    ? 'Partial results. No match returned at this level.'
+    : 'No match at this level.';
+  const guidance = oneLevelList
+    ? 'Set recursive to true and use a matching glob such as **/name to include subdirectories.'
+    : 'Use **/name to include subdirectories.';
+  return { scopeHint: observation + ' ' + guidance };
 }
 
 // Independent traversal and result ceilings. No directory is materialized in full.
@@ -3120,6 +3148,7 @@ async function discover(
     }
     return false;
   };
+  let textFilesSearched = 0;
   const sourceBudget = { remaining: SCAN_BYTES };
   const bodies: string[] = [];
   const workspaceRoot = fsPolicyWorkspace(config.pathPolicy ?? createFsPathPolicy(config));
@@ -3537,12 +3566,13 @@ async function discover(
                 ...searchExcerpt(line, at),
               });
               if (matches.length >= SCAN_MATCHES) {
+                if (i + 1 === lines.length) textFilesSearched++;
                 stop('matches');
                 break;
               }
             }
             if (halted) return 'stop';
-
+            textFilesSearched++;
             return 'next';
           }
           return searchLines(text);
@@ -3589,10 +3619,20 @@ async function discover(
         sizeBytes: file.sizeBytes,
         lastModified: file.lastModified,
       })),
-      stats,
+      stats: { ...stats, filesReturned: files.length },
+      ...scopeHint(glob, files.length, stats.incomplete),
     };
   }
-  return { matches, stats };
+  return {
+    matches,
+    stats: {
+      ...stats,
+      textFilesSearched,
+      matchingLines: matches.length,
+      matchingFiles: new Set(matches.map((match) => match.path)).size,
+    },
+    ...scopeHint(glob, matches.length, stats.incomplete),
+  };
 }
 function searchExcerpt(line: string, at: number): { content: string; omittedBytes: number } {
   const bytes = Buffer.from(line);

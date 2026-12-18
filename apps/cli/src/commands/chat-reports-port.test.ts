@@ -132,7 +132,9 @@ describe('the report port a chat driver is handed', () => {
       ]);
       expect(typeof reports?.cost?.read).toBe('function');
       expect(typeof reports?.cost?.release).toBe('function');
-      expect(Object.keys(reports?.workflows ?? {})).toEqual(['read']);
+      expect(Object.keys(reports?.workflows ?? {}).sort()).toEqual(['read', 'sharing']);
+      expect(typeof reports?.workflows?.sharing?.review).toBe('function');
+      expect(typeof reports?.workflows?.sharing?.apply).toBe('function');
       expect(typeof reports?.workflows?.read).toBe('function');
       // `[c] copy` rides the driver's one clipboard closure (the same OSC 52 path as `/copy` and the doctor's `[c]`), and the plain glyph form follows colour.
       expect(reports?.plainGlyphs).toBe(true);

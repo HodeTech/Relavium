@@ -33,10 +33,12 @@ import type {
   ReasoningEffort,
   OptionalTurnLimitKey,
   SessionContext,
+  SessionEvidenceInput,
   SessionInterruption,
   SessionEvent,
   SessionStopReason,
   SessionToolHistoryEntry,
+  SessionTurnCompletedEvent,
   SessionCompactionReason,
   ToolPolicy,
   EffectCorrelation,
@@ -70,6 +72,12 @@ import {
   type ModelPlanResolver,
   resolveSingleModel,
 } from './provider-resolution.js';
+import {
+  EvidenceProjection,
+  SessionEvidenceArchive,
+  structuralHistory,
+  type LiveEvidence,
+} from './session-evidence.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
   noRequestContext,
@@ -404,6 +412,8 @@ export interface SessionTurnPolicy {
  * hook (no-op default; 1.AC supplies the estimator for both entry points through the same seam).
  */
 export interface SessionDeps {
+  /** Live parent binding shared with private persistence and delegated tools (ADR-0245). */
+  readonly liveEvidence?: LiveEvidence;
   readonly money?: import('./money-durability.js').TurnMoneyPort;
   readonly retainWork?: import('@relavium/llm').FallbackChainOptions['retainWork'];
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
@@ -507,6 +517,7 @@ export interface SessionDeps {
    * session is built without these delegates, so depth is capped by construction.
    */
   readonly invokeAgent?: ToolDispatchContext['invokeAgent'];
+  readonly listWorkflows?: ToolDispatchContext['listWorkflows'];
   readonly listAgents?: ToolDispatchContext['listAgents'];
   readonly delegateTask?: ToolDispatchContext['delegateTask'];
   readonly delegationStatus?: ToolDispatchContext['delegationStatus'];
@@ -703,7 +714,7 @@ function validateCompletedTurnSpans(state: SessionResumeState): CompletedTurnSpa
 }
 
 type PlanResult =
-  | { readonly ok: true; readonly entries: readonly FallbackPlanEntry[] }
+  | { readonly ok: true; readonly entries: readonly [FallbackPlanEntry, ...FallbackPlanEntry[]] }
   | { readonly ok: false; readonly code: ErrorCode; readonly message: string };
 
 /**
@@ -766,6 +777,9 @@ export class AgentSession {
   readonly #maxTurns: number | undefined;
   readonly #limits: AgentTurnLimits;
 
+  readonly #evidence?: SessionEvidenceArchive;
+  #source: SessionEvidenceInput | undefined;
+  #foreground: EvidenceProjection | undefined;
   /** The in-memory conversation (in-flight `ContentPart` form); the turn core copies it, never mutates it. */
   #messages: LlmMessage[] = [];
   #completedTurnSpans: CompletedTurnSpan[] = [];
@@ -791,6 +805,8 @@ export class AgentSession {
    * turn so a later failure can never inherit an earlier turn's numbers.
    */
   #lastEngagedUsage: { input: number; output: number } | undefined;
+  /** Available only while an otherwise successful turn awaits its final acknowledgements. */
+  #completedWrite = false;
   /** Failed turn accounting is independent of raw/pause/money exception identity. */
   #failedTurnAccounting:
     | {
@@ -805,6 +821,7 @@ export class AgentSession {
          * turn is not retained: the next request would otherwise say no call was recorded for a turn in which one ran.
          */
         readonly toolHistoryUncertain?: boolean;
+        readonly toolStop?: SessionTurnCompletedEvent['toolStop'];
         /**
          * `true` once the provider returned any non-error chunk: it ACCEPTED the request. A turn that ended before that —
          * a refusal under any error code (overflow, a content filter, a validation error, a token-per-minute 429), a
@@ -928,6 +945,8 @@ export class AgentSession {
       (this.#memory === undefined && params.deps.autoCompact !== false);
     this.#context = context;
     this.#deps = params.deps;
+    if (params.deps.liveEvidence)
+      this.#evidence = new SessionEvidenceArchive(params.deps.liveEvidence);
     this.#maxTokensEstimate = params.deps.maxTokensEstimate;
     // The host-supplied turn limits are ADMITTED, never clamped (ADR-0136 §1): outside its published bound a value is a
     // rejection naming the field. A resume re-reads the same host configuration, not a frozen agent file, so it admits
@@ -1166,8 +1185,21 @@ export class AgentSession {
    * turn failure still **completes** — with `stopReason: 'error'` and the mapped error code. Resolves
    * when the turn settles; a cancel mid-turn resolves quietly (the terminal is `session:cancelled`).
    */
-  async sendMessage(text: string, perspectives?: TextPerspectiveTurnOptions): Promise<void> {
+  async sendMessage(
+    text: string,
+    perspectives?: TextPerspectiveTurnOptions,
+    source?: SessionEvidenceInput,
+  ): Promise<void> {
     this.#assertSendable();
+    // The initial wire frame may contain ephemeral routing data. Capture its
+    // inert counterpart before any observer or asynchronous host callback.
+    const input = source === undefined ? undefined : this.#evidence?.capture(source);
+    if (source !== undefined && !input)
+      throw new AgentTurnError(
+        'validation',
+        'This session cannot retain delegated evidence.',
+        false,
+      );
     const invocationData = this.#nextInvocationData;
     this.#nextInvocationData = undefined;
 
@@ -1200,13 +1232,16 @@ export class AgentSession {
     // blocked turn completes loudly with turn_limit and never calls a provider.
     if (this.#completeIfTurnCapReached()) return;
 
+    this.#source = input;
     this.#invocationData = invocationData;
     this.#pendingUser = { role: 'user', content: [{ type: 'text', text }] };
     this.#messages.push(this.#pendingUser);
     // Snapshot the reseat-less mode policy for the whole turn (ADR-0057): a mid-turn setTurnPolicy applies
     // only on the NEXT turn, so the advertise-filter + approval regime stay consistent within this turn.
     const turnPolicy = this.#turnPolicy;
-    this.#textPerspectiveTurn = this.#prepareTextPerspectiveTurn(text, perspectives, turnPolicy);
+    this.#textPerspectiveTurn = input
+      ? undefined
+      : this.#prepareTextPerspectiveTurn(text, perspectives, turnPolicy);
     this.#failedTurnAccounting = undefined;
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
@@ -1270,8 +1305,14 @@ export class AgentSession {
         this.#rollbackPendingUser();
         return;
       }
+      const scope = this.#foreground?.settle();
+      const toolHistory = scope ? structuralHistory(result.toolHistory) : result.toolHistory;
       if (result.text.length > 0) {
-        this.#messages.push({ role: 'assistant', content: [{ type: 'text', text: result.text }] });
+        this.#messages.push(
+          scope && this.#evidence
+            ? this.#evidence.answer(result.text, scope)
+            : { role: 'assistant', content: [{ type: 'text', text: result.text }] },
+        );
       }
       try {
         this.#emitTurnCompleted(
@@ -1282,7 +1323,7 @@ export class AgentSession {
             model: result.model,
           },
           undefined,
-          { toolHistory: result.toolHistory },
+          { toolHistory },
         );
       } catch (error) {
         lifecycleObserverFailure = { error };
@@ -1294,10 +1335,12 @@ export class AgentSession {
         // ADR-0128: the typed `toolHistory` (structure only, plus an `ask_user` call's question record, ADR-0133) becomes this turn's receipts, and the same retention
         // rule a restart applies evicts the oldest block if the payload would now exceed its cap. The span is
         // pushed only AFTER the completion sink accepted the turn, so a rejected turn leaves no receipts.
+        if (this.#source && this.#evidence)
+          this.#messages[completedStart] = this.#evidence.retain(this.#source);
         this.#completedTurnSpans.push({
           start: completedStart,
           end: this.#messages.length,
-          receipts: receiptsFromToolHistory(result.toolHistory),
+          receipts: receiptsFromToolHistory(toolHistory),
         });
         this.#completedTurnSpans = retainTurnReceipts(this.#completedTurnSpans);
       }
@@ -1349,7 +1392,10 @@ export class AgentSession {
     } finally {
       this.#deps.networkTools?.end();
       this.#failedTurnAccounting = undefined;
+      this.#completedWrite = false;
       this.#pendingUser = undefined;
+      this.#source = undefined;
+      this.#foreground = undefined;
       this.#textPerspectiveTurn = undefined;
       this.#invocationData = undefined;
       this.#requestContext = undefined;
@@ -1360,6 +1406,7 @@ export class AgentSession {
       this.#abort = undefined;
       this.#abortingTurn = false; // clear the per-turn EA7 marker (no stale abort leaks into the next turn)
       if (this.#statusIs('running')) this.#status = 'idle';
+      this.#evidence?.host.select(undefined);
     }
     // ADR-0062: run the after-turn auto-compaction check AFTER the turn has fully settled (status is now idle).
     // Only the clean-success path armed `#autoCompactPending`; every non-completing exit returned earlier, so
@@ -1536,7 +1583,7 @@ export class AgentSession {
   ): void {
     const start = this.#pendingUser === undefined ? -1 : this.#messages.indexOf(this.#pendingUser);
     // Callers retain only when the history can vouch for itself, so a missing list means none dispatched.
-    const toolHistory = this.#failedTurnAccounting?.toolHistory ?? [];
+    let toolHistory = this.#failedTurnAccounting?.toolHistory ?? [];
     // The closed vocabulary is enforced here too, not only by the types: a code that is not an `ErrorCode`, or a value a
     // sink later mutates, must never reach the request text. The span keeps its own frozen copy of the parsed value.
     const parsed = SessionInterruptionSchema.safeParse(interruption);
@@ -1547,6 +1594,7 @@ export class AgentSession {
     }
     const kept: SessionInterruption = Object.freeze({ ...parsed.data });
     try {
+      if (this.#foreground?.settle()) toolHistory = structuralHistory(toolHistory);
       this.#emitTurnCompleted(stopReason, tokensUsed, error, {
         toolHistory,
         interruption: { ...kept },
@@ -1555,6 +1603,7 @@ export class AgentSession {
       this.#rollbackPendingUser();
       throw sinkFailure;
     }
+    if (this.#source && this.#evidence) this.#messages[start] = this.#evidence.retain(this.#source);
     this.#completedTurnSpans.push({
       start,
       end: start + 1,
@@ -1656,6 +1705,9 @@ export class AgentSession {
       // stop or save work. A child session is built without any of them, so the engine enforces depth 1
       // even if a host forgets its own filter.
       ...(this.#deps.invokeAgent === undefined ? {} : { invokeAgent: this.#deps.invokeAgent }),
+      ...(this.#deps.listWorkflows === undefined
+        ? {}
+        : { listWorkflows: this.#deps.listWorkflows }),
       ...(this.#deps.listAgents === undefined ? {} : { listAgents: this.#deps.listAgents }),
       ...(this.#deps.delegateTask === undefined ? {} : { delegateTask: this.#deps.delegateTask }),
       ...(this.#deps.delegationStatus === undefined
@@ -1918,25 +1970,36 @@ export class AgentSession {
     return prepareAgentTurnRequest({
       ...params,
       ...(tools === undefined ? {} : { tools }),
-      messages: this.#turnMessages(),
+      messages: this.#turnMessages({ evidence: this.#foreground }),
     });
   }
 
   /** One projection for egress, compaction estimates, and the irreducible context floor. */
   #turnMessages({
+    evidence,
     summary = this.#compactionSummary,
     messages = this.#messages,
     spans = this.#completedTurnSpans,
     context = this.#requestContext,
     decorate,
   }: {
+    readonly evidence?: EvidenceProjection | undefined;
     readonly summary?: Untrusted<string>;
     readonly messages?: readonly LlmMessage[];
     readonly spans?: readonly CompletedTurnSpan[];
     readonly context?: RequestContextCapture | undefined;
     readonly decorate?: ((messages: readonly LlmMessage[]) => RequestMessageDecoration) | undefined;
   } = {}): LlmMessage[] {
+    const plan = this.#plan;
+    const projection =
+      evidence ??
+      (this.#evidence && plan?.ok
+        ? new EvidenceProjection(this.#evidence, plan.entries[0], 'turn', this.#source)
+        : undefined);
+    if (projection && summary && this.#memory?.type !== 'none' && this.#memory?.type !== 'window')
+      summary = projection.summary(summary);
     return buildTurnMessages(summary, messages, {
+      ...(projection ? { project: projection.message } : {}),
       ...(this.#memory === undefined ? {} : { memory: this.#memory }),
       completedTurnSpans: spans,
       ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
@@ -2285,6 +2348,10 @@ export class AgentSession {
       if (signal.aborted || this.#statusIs('cancelled'))
         throw new AgentTurnError('cancelled', 'compaction cancelled', false);
     };
+    const previous = this.#evidence?.host.current();
+    const evidence = this.#evidence
+      ? new EvidenceProjection(this.#evidence, plan.entries[0], 'summary')
+      : undefined;
     const params: AgentTurnParams = {
       system: authoredSystemPrompt({ kind: 'engine', prompt: 'compaction' }),
       messages: [],
@@ -2311,8 +2378,21 @@ export class AgentSession {
     };
     try {
       checkCancelled();
-      const prepare = (message: LlmMessage): PreparedAgentTurnRequest =>
-        prepareAgentTurnRequest({ ...params, messages: [message] });
+      const foldable = evidence ? split.foldable.map(evidence.message) : split.foldable;
+      let running = this.#compactionSummary;
+      if (evidence && running) running = evidence.summary(running);
+      if (evidence?.missing) return { kind: 'nothing_to_compact' };
+      evidence?.activate();
+      const operation = {
+        ...params,
+        ...(evidence ? { evidence } : {}),
+        ...(evidence?.protected ? { planEntries: [plan.entries[0]] } : {}),
+      };
+      const prepare = (message: LlmMessage): PreparedAgentTurnRequest => {
+        evidence?.check();
+        checkCancelled();
+        return prepareAgentTurnRequest({ ...operation, messages: [message] });
+      };
       const windows = compactionWindows(prepare(renderConversationToSummarise(undefined, [])));
       checkCancelled();
       if (reason !== 'manual' && windows.unknown) return { kind: 'nothing_to_compact' };
@@ -2322,13 +2402,12 @@ export class AgentSession {
       checkCancelled();
       // ADR-0128: the same bounded receipts a request carries, aligned with the foldable messages.
       const foldableEvidence = this.#foldableEvidence(split.foldable.length);
-      let running = this.#compactionSummary,
-        offset = 0;
+      let offset = 0;
       const usage = { input: 0, output: 0 };
       const summaryUsageCoverage = { unverified: false, pendingInvocations: 0, unknownCalls: 0 };
       for (let pass = 0; pass < COMPACTION_MAX_PASSES && offset < split.foldable.length; pass++) {
         const chunk = prepareCompactionChunk(
-          split.foldable,
+          foldable,
           offset,
           running,
           prepare,
@@ -2337,7 +2416,7 @@ export class AgentSession {
         );
         checkCancelled();
         const outcome = await captureAgentTurnOutcome({
-          ...params,
+          ...operation,
           preparedRequest: chunk.prepared.request,
           preEgress: async (info) => {
             const admission = await this.#deps.preEgress?.(info);
@@ -2395,7 +2474,9 @@ export class AgentSession {
             'the summarisation produced no summary text',
             false,
           );
-        running = markUntrusted(summary);
+        running = markUntrusted(
+          evidence?.protected && this.#evidence ? this.#evidence.host.inert(summary) : summary,
+        );
         offset = chunk.end;
       }
       if (offset < split.foldable.length || running === undefined)
@@ -2405,6 +2486,8 @@ export class AgentSession {
           false,
         );
       const summary = unwrapUntrusted(running);
+      const scope = evidence?.settle();
+      if (scope && this.#evidence) running = this.#evidence.summary(summary, scope);
       const tokensAfter = this.#estimateTokens(
         this.#systemPrompt(),
         this.#turnMessages({
@@ -2527,6 +2610,8 @@ export class AgentSession {
       if (classified instanceof AgentTurnError)
         return { kind: 'failed', message: failure.message, error: failure };
       throw error;
+    } finally {
+      this.#evidence?.host.select(previous);
     }
   }
 
@@ -2658,6 +2743,9 @@ export class AgentSession {
     const plan = this.#resolvePlan();
     if (!plan.ok) return 0;
     try {
+      // The before/after display includes a pending turn that the summariser
+      // did not receive. Keep its approximate count inside the engine.
+      if (this.#evidence) return estimateRequestTokens({ system, messages });
       // Call inline (not via an extracted method reference) so `estimateTokens` stays bound to its provider.
       const estimate = plan.entries[0]?.provider.estimateTokens?.({ system, messages });
       return estimate !== undefined && Number.isSafeInteger(estimate) && estimate >= 0
@@ -2726,14 +2814,19 @@ export class AgentSession {
     // requested tier for an eligible fallback on this same turn.
     const reasoningEffort = plan.entries.length > 1 ? this.reasoningEffort : primaryEffort;
     let cacheEnabled = false;
+    const evidence = this.#evidence
+      ? new EvidenceProjection(this.#evidence, plan.entries[0], 'turn', this.#source)
+      : undefined;
+    const entries = () => (evidence?.protected ? [plan.entries[0]] : plan.entries);
     const messages = this.#turnMessages({
+      evidence,
       context,
       decorate: capture
         ? (selected) => {
             if (this.#memory?.type !== 'none' && this.#deps.requestContext !== noRequestContext) {
               // Everything that follows selection adds text or cache marks. Neither changes
               // capability admission. The owned request still independently guards dispatch.
-              const first = plan.entries.find(
+              const first = entries().find(
                 ({ model, provider }) =>
                   provider.supports.streaming &&
                   supportsRequest(
@@ -2766,12 +2859,17 @@ export class AgentSession {
                 ({ name }) => name !== USE_SKILL && name !== READ_SKILL_FILE,
               );
             }
-            cacheEnabled = this.#proposeCacheMarks(plan.entries);
+            cacheEnabled = this.#proposeCacheMarks(entries());
             return this.#decorateMessages(this.#requestContext);
           }
         : undefined,
     });
+    if (capture && evidence) {
+      this.#foreground = evidence;
+      evidence.activate();
+    }
     return {
+      ...(evidence ? { evidence } : {}),
       system: this.#systemPrompt(),
       messages,
       ...(llmTools.length > 0 ? { tools: llmTools } : {}),
@@ -2794,7 +2892,7 @@ export class AgentSession {
       ...(this.#deps.refreshToolAdvertisement === undefined
         ? {}
         : { refreshToolAdvertisement: this.#deps.refreshToolAdvertisement }),
-      planEntries: plan.entries,
+      planEntries: entries(),
       chainCapabilities: this.#chainCapabilities(),
       scopedSpendOwner: {
         ...this.#scopedSpendOwner(),
@@ -2883,7 +2981,10 @@ export class AgentSession {
       const compacted = await this.#compactInner('pre-send', signal, true);
       handleCompaction(compacted);
       if (compacted.kind === 'compacted')
-        prepared = prepareAgentTurnRequest({ ...params, messages: this.#turnMessages() });
+        prepared = prepareAgentTurnRequest({
+          ...params,
+          messages: this.#turnMessages({ evidence: this.#foreground }),
+        });
       else suppressRecovery = true;
     }
     const capture = (current: PreparedAgentTurnRequest) => {
@@ -2910,13 +3011,17 @@ export class AgentSession {
       return captureAgentTurnOutcome({ ...params, planEntries, preparedRequest: current.request });
     };
     const outcome = await capture(prepared);
-    if (outcome.kind === 'succeeded') return outcome.result;
+    if (outcome.kind === 'succeeded') {
+      this.#completedWrite = outcome.written === true;
+      return outcome.result;
+    }
     this.#failedTurnAccounting = {
       engaged: outcome.engaged,
       ...(outcome.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
       usage: outcome.usage,
       // ADR-0119: a failure before the first tool round never created a history, which means "none dispatched".
       toolHistory: outcome.toolHistory ?? [],
+      toolStop: outcome.toolStop,
       ...(outcome.toolHistoryUncertain === true ? { toolHistoryUncertain: true } : {}),
       ...(outcome.contentReceived === true ? { contentReceived: true } : {}),
       ...(outcome.failureOrigin === 'observer'
@@ -2936,7 +3041,10 @@ export class AgentSession {
       const compacted = await this.#compactInner('overflow-recovery', signal, true);
       handleCompaction(compacted);
       if (compacted.kind === 'compacted') {
-        prepared = prepareAgentTurnRequest({ ...params, messages: this.#turnMessages() });
+        prepared = prepareAgentTurnRequest({
+          ...params,
+          messages: this.#turnMessages({ evidence: this.#foreground }),
+        });
         const retry = await capture(prepared);
         const usage = {
           input:
@@ -2956,6 +3064,7 @@ export class AgentSession {
             // retry restarts the engine's tool ordinals, so the two lists could not be merged by id if that ever
             // changed: should the first attempt ever have dispatched a call, the turn cannot vouch for its list.
             toolHistory: retry.toolHistory ?? [],
+            toolStop: retry.toolStop,
             // Overflow recovery only runs when the first attempt returned no content, so the retry decides it.
             ...(outcome.contentReceived === true || retry.contentReceived === true
               ? { contentReceived: true }
@@ -2973,6 +3082,7 @@ export class AgentSession {
         }
         // Success owns both main attempts; a later durability/notification fault cannot count the first twice.
         this.#failedTurnAccounting = undefined;
+        this.#completedWrite = retry.written === true;
         return { ...retry.result, usage };
       }
     }
@@ -2997,6 +3107,19 @@ export class AgentSession {
       this.#deps.emit({ ...event, cumulativeCostMicrocents: this.#cumulativeCostMicrocents });
       return;
     }
+    // A tool can echo the model's arguments or be the first protected
+    // source itself. Preserve the structural event, never the quotation.
+    if (
+      (event.type === 'agent:tool_call' || event.type === 'agent:tool_result') &&
+      (this.#foreground?.protected || this.#evidence?.host.current())
+    ) {
+      this.#deps.emit(
+        event.type === 'agent:tool_call'
+          ? { ...event, toolInput: {} }
+          : { ...event, outputSummary: 'Tool output withheld.' },
+      );
+      return;
+    }
     this.#deps.emit(event);
   }
 
@@ -3019,6 +3142,16 @@ export class AgentSession {
     },
   ): void {
     const toolHistory = retained?.toolHistory;
+    const facts: SessionTurnCompletedEvent['toolStop'] =
+      this.#failedTurnAccounting?.toolStop ??
+      (this.#completedWrite && (error || stopReason === 'aborted') ? { written: true } : undefined);
+    // A composer abort can beat a limit. Keep the operation facts in either case.
+    const toolStop = facts && {
+      ...(facts.written ? { written: true as const } : {}),
+      ...(facts.uncertain ? { uncertain: true as const } : {}),
+      ...(facts.refusal ? { refusal: facts.refusal } : {}),
+      ...(facts.limit && error?.code === 'tool_failed' ? { limit: facts.limit } : {}),
+    };
     this.#deps.emit({
       type: 'session:turn_completed',
       stopReason,
@@ -3026,6 +3159,7 @@ export class AgentSession {
         ? { deliveryUncertain: true }
         : {}),
       tokensUsed,
+      ...(toolStop && Object.keys(toolStop).length > 0 ? { toolStop } : {}),
       ...(toolHistory === undefined ? {} : { toolHistory: [...toolHistory] }),
       ...(retained?.interruption === undefined ? {} : { interruption: retained.interruption }),
       ...(error === undefined ? {} : { error }),

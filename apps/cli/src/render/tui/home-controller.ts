@@ -7,7 +7,7 @@ import {
   type UnsentWork,
 } from './discard-review.js';
 import { createDoubleSpacePeriod, plainTypedSpace } from './composer-typing.js';
-import { visibleAgents } from './agents-panel.js';
+import { activityAvailable } from './agents-panel.js';
 import type { ProjectConfinementObservation } from '../../engine/tool-host/confinement/macos-current-project.js';
 import {
   NoteDraftMarkers,
@@ -32,6 +32,7 @@ import {
   type ReplCommand,
   type ReplCommandContext,
 } from '../../commands/repl-commands.js';
+import type { ResultChips } from '../../delegation/report-selection.js';
 import { isSlashCommandLine } from '../../commands/slash-line.js';
 import { directAuthoringRequest } from '../../authoring/direct-request.js';
 import type { ModelCatalogPort } from '../../engine/model-catalog-port.js';
@@ -2328,6 +2329,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     fileReads > 0 ||
     state.input.text.length > 0 ||
     state.attachments.length > 0 ||
+    !!state.session?.store.getSnapshot().resultChips ||
     (state.session?.store.getSnapshot().queue.items.length ?? 0) > 0;
   function promptRestored(): void {
     if (hasPendingInput()) discard.restored();
@@ -2337,6 +2339,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     editor: state.mode === 'loading' && keptDraft ? keptDraft.editor : state.input,
     attachments: state.mode === 'loading' && keptDraft ? keptDraft.attachments : state.attachments,
     queue: state.session?.store.getSnapshot().queue,
+    reports: state.session?.store.getSnapshot().resultChips,
     recovery: state.session ? undefined : Array.from(recovered.values()),
     revision: submitEpoch,
   });
@@ -2357,6 +2360,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const reviewDraft = () => {
     disarmInterrupt();
     discard.open('draft', readUnsent, () => {
+      state.session?.store.getSnapshot().resultChips?.clear();
       submitEpoch += 1;
       history = resetHistoryNav(history);
       set({ input: emptyEditor(), attachments: [] });
@@ -3075,6 +3079,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     source?: SubmittedNoteSource,
     admit?: QueuedTurnAdmission,
     restore?: BudgetRestorer,
+    reviewedResult?: { chips: ResultChips; sent: () => void },
   ): Promise<void> | undefined => {
     // Gate input for the WHOLE submit — streaming AND any after-turn auto-compaction (ADR-0062), which runs
     // inside processLine AFTER session:turn_completed flipped the view idle. Without this a message typed then
@@ -3099,8 +3104,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       },
       { admitted: () => release?.(true) },
     );
-    const submitted =
-      restore && active.reports?.cost?.checkBudget
+    const submitted = reviewedResult
+      ? reviewedResult.chips.submit({
+          text: line,
+          display: display ?? line,
+          source,
+          sent: reviewedResult.sent,
+          pause: onPause,
+        })
+      : restore && active.reports?.cost?.checkBudget
         ? active.processLine(
             line,
             display,
@@ -5582,6 +5594,38 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     pickEnter.chosen(interruptNow());
     if (line === '' && state.attachments.length === 0 && pumpQueue(active, true)) return;
     const source = notesSource(line);
+    const reports = active.store.getSnapshot().resultChips;
+    const sendReports = (chips: ResultChips, prepared: readonly PendingAttachment[]) => {
+      if (!line.trim()) {
+        active.store.note('Add your instructions before sending the report.');
+        return;
+      }
+      const draft = state.input;
+      const files = state.attachments;
+      const { message, display, consumed } = buildOutbound(line, prepared);
+      submitEpoch += 1;
+      return sendChatLine(
+        active,
+        message,
+        display,
+        withSubmittedFileTouches(source, consumed),
+        undefined,
+        undefined,
+        {
+          chips,
+          sent: () => {
+            if (!isCurrentChat(active)) return;
+            history = recordHistory(history, line);
+            if (state.input === draft && files === state.attachments)
+              set({
+                input: emptyEditor(),
+                attachments: prepared.filter((item) => !consumed.includes(item)),
+                historyEntries: history.entries,
+              });
+          },
+        },
+      );
+    };
     const trimmed = line.trim();
     const shellLine =
       active.runShellCommand !== undefined && isShellLine(trimmed)
@@ -5682,6 +5726,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             return;
           }
           if (keepBudgetDraft(active, () => active.store.updateQueue(settleQueueHostWork))) return;
+          if (reports) {
+            active.store.updateQueue(settleQueueHostWork);
+            return sendReports(reports, prepared);
+          }
           submitEpoch += 1;
           const { message, display, consumed } = buildOutbound(line, prepared);
           const restore = withRecall();
@@ -5696,6 +5744,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           );
         })
         .catch(failHome);
+      return;
+    }
+    if (reports && parsed === undefined && !isSlashCommandLine(trimmed)) {
+      void sendReports(reports, state.attachments);
       return;
     }
     submitEpoch += 1; // the buffer is cleared → a pending mention read / shell run must not re-inject
@@ -5837,7 +5889,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return {
         kind: 'home',
         loading: state.mode === 'loading',
-        hasDraft: state.input.text.length > 0 || state.attachments.length > 0,
+        hasDraft:
+          state.input.text.length > 0 ||
+          state.attachments.length > 0 ||
+          !!state.session?.store.getSnapshot().resultChips,
         recovery: recovered.size > 0,
       };
     const snap = active.store.getSnapshot();
@@ -5988,6 +6043,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         applySubmitAction(active, action.line);
         return;
       case 'queue':
+        if (active.store.getSnapshot().resultChips?.phase === 'draft') {
+          active.store.note('Report attached. Wait for the current turn to finish, then send.');
+          return;
+        }
         pickEnter.chosen(interruptNow());
         if (
           queueDraft(
@@ -6043,27 +6102,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // The work sheet (agents and workflows): `Down` on an empty composer opens the same bottom sheet `/activity`
     // uses. Offered when this chat has work, so an ordinary empty composer keeps `Down` for history recall; the
     // sheet is an inspection through a running turn, while its stop/watch actions keep the turn gate.
-    const dockWorkers =
-      active.delegationHost === undefined
-        ? []
-        : visibleAgents(active.delegationHost.list(), Date.now());
     const activityPort = active.reports?.activity;
-    const hosted = activityPort?.snapshot();
-    const hasWork =
-      dockWorkers.length > 0 ||
-      (activityPort?.inline?.list().length ?? 0) > 0 ||
-      hosted?.active !== undefined ||
-      hosted?.last !== undefined;
     if (
       !approvalPending &&
       activityPort !== undefined &&
-      hasWork &&
       state.input.text === '' &&
       state.attachments.length === 0 &&
+      input === '' &&
       key.downArrow === true &&
-      key.ctrl !== true &&
-      key.meta !== true &&
-      key.shift !== true
+      !key.super &&
+      !key.hyper &&
+      !key.ctrl &&
+      !key.meta &&
+      !key.shift &&
+      key.eventType !== 'repeat' &&
+      key.eventType !== 'release' &&
+      activityAvailable(activityPort, () => active.delegationHost?.list() ?? [], Date.now())
     ) {
       openPopupOverChat(active, { kind: 'report', line: { kind: 'activity' } });
       return;
@@ -6096,6 +6150,19 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         reviewerBulkInput = item.reviewerEligible === false;
         return;
       }
+    }
+    const reports = active.store.getSnapshot().resultChips;
+    if (reports?.phase === 'preparing') return;
+    if (
+      reports?.phase === 'draft' &&
+      !running &&
+      key.ctrl &&
+      !key.shift &&
+      !key.meta &&
+      input === 'o'
+    ) {
+      if (key.eventType !== 'repeat') reports.remove();
+      return;
     }
     const action = reduceChatKey(input, key, state.input.text, running);
     // A repeat of the `Enter` that chose a file sends nothing.

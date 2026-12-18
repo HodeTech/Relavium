@@ -1,3 +1,4 @@
+import { requestEvidenceFields } from './request-evidence.js';
 import { z } from 'zod';
 import { RESPONSE_PROTOCOL_NOTICES } from '@relavium/shared';
 import type { ContentPart, ReasoningEffort } from '@relavium/shared';
@@ -1142,7 +1143,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
           if ('failure' in result) throw result.failure;
           assertResultClean(result, output);
           if (result.stopReason !== 'content_filter') pending.publish(result);
-          return result;
+          return { ...result, ...requestEvidenceFields(req, cap) };
         } catch (error) {
           throw failedCall(binding.id, error, work, usage);
         } finally {
@@ -1317,7 +1318,7 @@ function responsesAdapter(binding: ResponsesBinding, officialBinding?: string): 
             if (terminal.stopReason !== 'content_filter') pending.publish(terminal);
             if (terminal.stopReason === 'tool_use')
               requestInteraction(request)?.recordLayout(terminal.content);
-            yield* finalChunks(terminal);
+            yield* finalChunks({ ...terminal, ...requestEvidenceFields(req, cap) });
           } catch (error) {
             yield {
               type: 'error',
@@ -1395,5 +1396,10 @@ function* finalChunks(result: LlmResult): Iterable<StreamChunk> {
       };
     }
   }
-  yield { type: 'stop', stopReason: result.stopReason, usage: result.usage };
+  yield {
+    type: 'stop',
+    stopReason: result.stopReason,
+    requestEvidence: result.requestEvidence,
+    usage: result.usage,
+  };
 }

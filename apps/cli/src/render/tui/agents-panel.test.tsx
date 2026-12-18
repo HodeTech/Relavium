@@ -3,12 +3,16 @@ import { createElement } from 'react';
 import { Box } from 'ink';
 import { cleanup, render } from 'ink-testing-library';
 import type { DelegationSnapshot } from '@relavium/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { createInlineWorkflowActivity } from '../../chat/inline-activity.js';
+import type { HostedActivityPort } from '../../home/hosted-activity.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AGENTS_PANEL_RECENT_MS,
   AgentsPanel,
   agentsPanelHeight,
+  useWorkerDock,
+  workflowCount,
   visibleAgents,
 } from './agents-panel.js';
 
@@ -31,6 +35,48 @@ const worker = (overrides: Partial<DelegationSnapshot> = {}): DelegationSnapshot
 });
 
 describe('the delegated-agents dock', () => {
+  it('updates a still dock on a workflow start, ignores node churn and detaches on unmount', async () => {
+    const inline = createInlineWorkflowActivity({ now: () => 3 });
+    let launching = false;
+    let notify = () => {};
+    const detach = vi.fn();
+    const activity: HostedActivityPort = {
+      inline,
+      snapshot: () => ({ launching, last: undefined, active: undefined }),
+      subscribe: (listener) => {
+        notify = listener;
+        return detach;
+      },
+      watch: vi.fn(),
+      stop: vi.fn(),
+    };
+    const rendered = vi.fn();
+    function Dock() {
+      useWorkerDock(activity);
+      rendered();
+      return createElement(AgentsPanel, {
+        workers: [],
+        state: { open: false, selected: 0 },
+        nowMs: 3,
+        color: false,
+        workflows: workflowCount(activity),
+      });
+    }
+    const view = render(createElement(Dock));
+    await new Promise((resolve) => setImmediate(resolve));
+    inline.start({ id: 'run', workflowId: 'inline', startedAt: 1, stop: vi.fn() });
+    await vi.waitFor(() => expect(withoutStyles(view.lastFrame() ?? '')).toContain('1 workflow'));
+    const count = rendered.mock.calls.length;
+    inline.node('run', 'one', 'completed');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(rendered).toHaveBeenCalledTimes(count);
+    launching = true;
+    notify();
+    await vi.waitFor(() => expect(withoutStyles(view.lastFrame() ?? '')).toContain('2 workflows'));
+    view.unmount();
+    await vi.waitFor(() => expect(detach).toHaveBeenCalledOnce());
+  });
+
   it('keeps the cost qualification on the worker row at 80 columns', () => {
     const task = 'Review a long task '.repeat(30);
     const workers = [
@@ -59,7 +105,7 @@ describe('the delegated-agents dock', () => {
     expect(lines?.[3]).not.toContain('unverified');
   });
 
-  it('keeps live workers and only the most recent settled ones', () => {
+  it('counts all current workers while any one keeps the dock visible', () => {
     const now = 100_000;
     const visible = visibleAgents(
       [
@@ -73,7 +119,7 @@ describe('the delegated-agents dock', () => {
       ],
       now,
     );
-    expect(visible.map((entry) => entry.id)).toEqual(['live', 'recent']);
+    expect(visible.map((entry) => entry.id)).toEqual(['live', 'old', 'recent']);
   });
 
   it('draws one header row when collapsed and a bounded list when open', async () => {
@@ -95,7 +141,9 @@ describe('the delegated-agents dock', () => {
       }),
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(withoutStyles(collapsed.lastFrame() ?? '')).toContain('Agents | 1 working | 1 settled');
+    expect(withoutStyles(collapsed.lastFrame() ?? '')).toContain(
+      'Activity | 1 running | 1 finished',
+    );
     expect(withoutStyles(collapsed.lastFrame() ?? '')).toContain('Down open');
     expect(withoutStyles(collapsed.lastFrame() ?? '')).not.toContain('tester');
 
@@ -134,7 +182,7 @@ describe('the delegated-agents dock', () => {
       }),
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(withoutStyles(open.lastFrame() ?? '')).toContain('Agents | 1 working | 1 waiting');
+    expect(withoutStyles(open.lastFrame() ?? '')).toContain('Activity | 1 running | 1 waiting');
     expect(withoutStyles(open.lastFrame() ?? '')).toContain('asker | waiting');
     expect(withoutStyles(open.lastFrame() ?? '')).toContain('Esc stops the turn');
     expect(withoutStyles(open.lastFrame() ?? '')).toContain('> ~');
@@ -170,7 +218,7 @@ describe('the delegated-agents dock', () => {
       }),
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(withoutStyles(onlyWorkflows.lastFrame() ?? '')).toContain('Workflows | 2 workflows');
+    expect(withoutStyles(onlyWorkflows.lastFrame() ?? '')).toContain('Activity | 2 workflows');
     expect(withoutStyles(onlyWorkflows.lastFrame() ?? '')).toContain('Down open');
   });
 
@@ -185,4 +233,41 @@ describe('the delegated-agents dock', () => {
     );
     expect(withoutStyles(view.lastFrame() ?? '')).toBe('');
   });
+});
+
+it('keeps all five settlements beside nine running workers as the age boundary moves', () => {
+  const now = 100_000;
+  const workers = [
+    ...Array.from({ length: 9 }, (_, i) => worker({ id: 'live-' + String(i) })),
+    ...[59999, 60000, 60001, 70000, 80000].map((age) =>
+      worker({ id: 'done-' + String(age), status: 'completed', endedAt: now - age }),
+    ),
+  ];
+  for (const nowMs of [now, now + 2]) {
+    expect(visibleAgents(workers, nowMs)).toHaveLength(14);
+    for (const columns of [80, 40]) {
+      const view = render(
+        createElement(
+          Box,
+          { width: columns },
+          createElement(AgentsPanel, {
+            workers,
+            state: { open: false, selected: 0 },
+            nowMs,
+            color: false,
+            columns,
+          }),
+        ),
+      );
+      const frame = withoutStyles(view.lastFrame() ?? '');
+      expect(frame).toContain(
+        columns === 80 ? 'Activity | 9 running | 5 finished' : 'Activity | 14 workers',
+      );
+      expect(frame).toContain('Down open');
+      expect(frame?.split('\n')).toHaveLength(1);
+      view.unmount();
+    }
+  }
+  expect(visibleAgents(workers.slice(9), now + 1)).toHaveLength(5);
+  expect(visibleAgents(workers.slice(9), now + 2)).toHaveLength(0);
 });

@@ -27,6 +27,7 @@ import {
 } from './attempt-deadline.js';
 import { isRetryable, LlmProviderError, makeLlmError, snapshotLlmError } from './llm-error.js';
 import { RESPONSES_TOOLS_REQUIRED } from './capabilities.js';
+import { ownRequestEvidenceFields } from './request-evidence.js';
 import { verifyStreamGrammar } from './stream-grammar.js';
 import { ProviderIdSchema } from './types.js';
 import type {
@@ -122,6 +123,7 @@ function captureGeneratedResult(
         content: ContentPartSchema.array().parse(result.content),
         stopReason: StopReasonSchema.parse(result.stopReason),
         usage,
+        ...ownRequestEvidenceFields(result),
         raw: result.raw,
       },
     };

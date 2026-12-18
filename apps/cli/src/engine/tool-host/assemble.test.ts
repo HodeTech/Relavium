@@ -419,6 +419,7 @@ describe('wiredToolIds (advertise-filter)', () => {
       'delegation_status',
       'invoke_agent',
       'list_agents',
+      'list_workflows',
       'propose_note',
       'read_media',
       'read_skill_file',

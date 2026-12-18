@@ -199,6 +199,7 @@ describe('route-bound stateless Responses', () => {
     );
     expect(result).toEqual({
       content: [{ type: 'text', text: 'pong' }],
+      requestEvidence: { effort: 'low', outputTokens: 32 },
       stopReason: 'stop',
       usage: {
         kind: 'complete',
@@ -302,6 +303,7 @@ describe('route-bound stateless Responses', () => {
       { type: 'tool_call_end', id: 'call_1' },
       {
         type: 'stop',
+        requestEvidence: { effort: 'omitted', outputTokens: 32 },
         stopReason: 'tool_use',
         usage: {
           kind: 'complete',
@@ -485,8 +487,19 @@ describe('route-bound stateless Responses', () => {
         ]),
       ),
     );
-    const chunks = await collect(provider.stream(request, ''));
-    expect(chunks.at(-1)).toMatchObject({ type: 'stop', stopReason });
+    const req: LlmRequest = { ...request, reasoningEffort: 'low' };
+    const generated = await adapter(() => Promise.resolve(Response.json(response))).generate(
+      req,
+      '',
+    );
+    const chunks = await collect(provider.stream(req, ''));
+    const expected = {
+      stopReason,
+      requestEvidence: { effort: 'low', outputTokens: 32 },
+      usage: { kind: 'complete', usage: { outputTokens: 4, reasoningTokens: 1 } },
+    };
+    expect(generated).toMatchObject(expected);
+    expect(chunks.at(-1)).toMatchObject({ type: 'stop', ...expected });
   });
 
   it.each(['done', 'terminal', 'error', 'details'])(

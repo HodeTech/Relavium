@@ -22,6 +22,7 @@ import {
 } from '@relavium/shared';
 import type { AbortSignalLike, BuiltInLlmProviderId, LlmProviderId } from '@relavium/shared';
 import { isPreparedOutputCapPlan, type PreparedOutputCapPlan } from './output-cap.js';
+import { LlmRequestEvidenceSchema } from './request-evidence.js';
 import { PromptCacheHintSchema } from './request-cache.js';
 
 /**
@@ -352,6 +353,7 @@ export const LlmResultSchema = z
   .object({
     content: z.array(ContentPartSchema), // text + any tool_call/media parts
     stopReason: StopReasonSchema,
+    requestEvidence: LlmRequestEvidenceSchema.optional(),
     usage: UsageEvidenceSchema,
     // INTERNAL diagnostic only — the raw provider response, for debugging / the escape hatch.
     // Never log, serialize, checkpoint, or put it in a run event: any sink must strip `raw` first
@@ -439,7 +441,12 @@ export const StreamChunkSchema = z
       providerExecuted: z.literal(true),
       media: z.array(DurableMediaPartSchema).optional(),
     }),
-    z.object({ type: z.literal('stop'), stopReason: StopReasonSchema, usage: UsageEvidenceSchema }),
+    z.object({
+      type: z.literal('stop'),
+      stopReason: StopReasonSchema,
+      requestEvidence: LlmRequestEvidenceSchema.optional(),
+      usage: UsageEvidenceSchema,
+    }),
     z.object({ type: z.literal('error'), error: LlmErrorSchema }),
   ])
   .superRefine((chunk, ctx) => {

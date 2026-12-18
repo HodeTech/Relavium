@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, notInArray, sql } from 'drizzle-orm';
 
 import type { Db } from './client.js';
 import { sessionActivity } from './schema.js';
@@ -20,6 +20,7 @@ export interface SessionActivityRecord {
 
 /** How many activity rows one session retains. Older settled rows are pruned after each write. */
 export const SESSION_ACTIVITY_LIMIT = 32;
+const MAX_ACTIVITY_BYTES = 256 * 1024;
 
 /**
  * Upsert one activity summary and keep the session's journal bounded. `createdAt` is preserved across an
@@ -30,54 +31,55 @@ export function recordSessionActivity(
   record: Omit<SessionActivityRecord, 'id'>,
   limit = SESSION_ACTIVITY_LIMIT,
 ): void {
-  db.insert(sessionActivity)
-    .values({
-      id: randomUUID(),
-      sessionId: record.sessionId,
-      kind: record.kind,
-      refId: record.refId,
-      status: record.status,
-      payloadJson: record.payloadJson,
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-    })
-    .onConflictDoUpdate({
-      target: [sessionActivity.sessionId, sessionActivity.kind, sessionActivity.refId],
-      set: {
+  if (Buffer.byteLength(record.payloadJson) > MAX_ACTIVITY_BYTES)
+    throw new RangeError('Activity summary exceeds its storage limit.');
+  db.transaction((tx) => {
+    tx.insert(sessionActivity)
+      .values({
+        id: randomUUID(),
+        sessionId: record.sessionId,
+        kind: record.kind,
+        refId: record.refId,
         status: record.status,
         payloadJson: record.payloadJson,
+        createdAt: record.createdAt,
         updatedAt: record.updatedAt,
-      },
-    })
-    .run();
-  const keep = db
-    .select({ id: sessionActivity.id })
-    .from(sessionActivity)
-    .where(eq(sessionActivity.sessionId, record.sessionId))
-    .orderBy(desc(sessionActivity.createdAt), desc(sessionActivity.id))
-    .limit(Math.max(1, limit))
-    .all();
-  const keepIds = new Set(keep.map((row) => row.id));
-  const all = db
-    .select({ id: sessionActivity.id })
-    .from(sessionActivity)
-    .where(eq(sessionActivity.sessionId, record.sessionId))
-    .all();
-  const extra = all.map((row) => row.id).filter((id) => !keepIds.has(id));
-  if (extra.length > 0)
-    db.delete(sessionActivity)
+      })
+      .onConflictDoUpdate({
+        target: [sessionActivity.sessionId, sessionActivity.kind, sessionActivity.refId],
+        set: {
+          status: record.status,
+          payloadJson: record.payloadJson,
+          updatedAt: record.updatedAt,
+        },
+      })
+      .run();
+    const keep = tx
+      .select({ id: sessionActivity.id })
+      .from(sessionActivity)
+      .where(eq(sessionActivity.sessionId, record.sessionId))
+      .orderBy(desc(sessionActivity.createdAt), desc(sessionActivity.id))
+      .limit(Math.max(1, Math.min(SESSION_ACTIVITY_LIMIT, limit)));
+    tx.delete(sessionActivity)
       .where(
-        and(eq(sessionActivity.sessionId, record.sessionId), inArray(sessionActivity.id, extra)),
+        and(eq(sessionActivity.sessionId, record.sessionId), notInArray(sessionActivity.id, keep)),
       )
       .run();
+  });
 }
 
 /** Newest-first activity summaries for one session. */
 export function listSessionActivity(db: Db, sessionId: string): readonly SessionActivityRecord[] {
   return db
-    .select()
+    .select({
+      ...getTableColumns(sessionActivity),
+      // Bound materialization before JSON parsing, including old or damaged stores.
+      // A supported worker can include 32,000 heavily escaped UTF-16 units.
+      payloadJson: sql<string>`CASE WHEN length(cast(${sessionActivity.payloadJson} as blob)) <= ${MAX_ACTIVITY_BYTES} THEN ${sessionActivity.payloadJson} ELSE '' END`,
+    })
     .from(sessionActivity)
     .where(eq(sessionActivity.sessionId, sessionId))
     .orderBy(desc(sessionActivity.createdAt), desc(sessionActivity.id))
+    .limit(SESSION_ACTIVITY_LIMIT)
     .all();
 }

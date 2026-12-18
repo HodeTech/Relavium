@@ -1,0 +1,193 @@
+import type { FallbackPlanEntry, LlmMessage } from '@relavium/llm';
+import {
+  SessionEvidenceInputSchema,
+  type SessionDerivative,
+  type SessionEvidenceInput,
+  type SessionEvidenceScope,
+  type SessionToolHistoryEntry,
+} from '@relavium/shared';
+
+import { markUntrusted, type Untrusted } from '../tools/untrusted.js';
+import { AgentTurnError } from './agent-turn.js';
+
+type Scope = SessionEvidenceScope;
+type Purpose = 'turn' | 'summary';
+
+/** ADR-0245. The host owns live authority and samples this same binding in
+ * the synchronous persistence sink. A tool may tighten it before returning
+ * its result. Losing permission must not clear the scope of an active item. */
+export interface LiveEvidence {
+  current(): Scope | undefined;
+  select(scope: Scope | undefined): void;
+  inert(text: string): string;
+  allows(scope: Scope, purpose: Purpose, model: string, provider: string): boolean;
+  withheld(): void;
+}
+
+const gap = '[Earlier evidence withheld. Do not assume its contents.]';
+
+function refuse(): never {
+  throw new AgentTurnError(
+    'validation',
+    'Evidence unavailable for this recipient. Review the selected model and permissions.',
+    false,
+  );
+}
+
+function combine(previous: Scope | undefined, next: Scope): Scope {
+  if (previous && previous.audience !== next.audience) refuse();
+  return Object.freeze({ ...next, export: previous?.export === 'refuse' ? 'refuse' : next.export });
+}
+
+function restriction(part: SessionEvidenceInput | SessionDerivative): Scope {
+  if (part.type === 'session_derivative') return part.scope;
+  let scope: Scope | undefined;
+  for (const frame of part.frames) scope = combine(scope, frame.scope);
+  return scope ?? refuse();
+}
+
+function textMessage(role: 'user' | 'assistant', text: string): LlmMessage {
+  return { role, content: [{ type: 'text', text }] };
+}
+
+/** Archive slots contain only the safe omission. The typed value, never a
+ * second ordinary-text copy, survives suffix rebasing by object identity. */
+export class SessionEvidenceArchive {
+  readonly messages = new WeakMap<LlmMessage, SessionEvidenceInput | SessionDerivative>();
+  readonly summaries = new WeakMap<Untrusted<string>, SessionDerivative>();
+
+  constructor(readonly host: LiveEvidence) {}
+
+  capture(source: SessionEvidenceInput): SessionEvidenceInput {
+    const parsed = SessionEvidenceInputSchema.safeParse(source);
+    return parsed.success ? parsed.data : refuse();
+  }
+
+  retain(input: SessionEvidenceInput): LlmMessage {
+    const slot = textMessage(
+      'user',
+      input.purpose === 'attachment' ? input.instruction + '\n\n' + gap : gap,
+    );
+    this.messages.set(slot, input);
+    return slot;
+  }
+
+  answer(text: string, scope: Scope): LlmMessage {
+    const slot = textMessage('assistant', gap);
+    this.messages.set(slot, {
+      type: 'session_derivative',
+      version: 1,
+      purpose: 'answer',
+      body: this.host.inert(text),
+      scope,
+    });
+    return slot;
+  }
+
+  summary(body: string, scope: Scope): Untrusted<string> {
+    const slot = markUntrusted(gap);
+    this.summaries.set(slot, {
+      type: 'session_derivative',
+      version: 1,
+      purpose: 'summary',
+      body,
+      scope,
+    });
+    return slot;
+  }
+}
+
+/** One request projection. Ordinary projections may omit a historical item.
+ * Pending input cannot be silently dropped. A fold cannot erase omitted history. */
+export class EvidenceProjection {
+  #scope: Scope | undefined;
+  #missing = false;
+  constructor(
+    readonly archive: SessionEvidenceArchive,
+    readonly primary: FallbackPlanEntry,
+    readonly purpose: Purpose,
+    source?: SessionEvidenceInput,
+  ) {
+    if (source) {
+      const scope = restriction(source);
+      if (!this.#allows(scope)) refuse();
+      this.#scope = scope;
+    }
+  }
+
+  #allows(scope: Scope): boolean {
+    return this.archive.host.allows(
+      scope,
+      this.purpose,
+      this.primary.model,
+      this.primary.provider.id,
+    );
+  }
+
+  #include(scope: Scope): boolean {
+    if (!this.#allows(scope)) {
+      if (!this.#missing) this.archive.host.withheld();
+      this.#missing = true;
+      return false;
+    }
+    this.#scope = combine(this.#scope, scope);
+    return true;
+  }
+
+  get missing(): boolean {
+    return this.#missing;
+  }
+
+  message = (slot: LlmMessage): LlmMessage => {
+    const part = this.archive.messages.get(slot);
+    if (!part || !this.#include(restriction(part))) return slot;
+    if (part.type === 'session_derivative') return textMessage('assistant', part.body);
+    const frames = part.frames.map((frame) => frame.excerpt);
+    if (part.purpose === 'attachment') frames.unshift(part.instruction);
+    return textMessage('user', frames.join('\n\n'));
+  };
+
+  summary(slot: Untrusted<string>): Untrusted<string> {
+    const part = this.archive.summaries.get(slot);
+    return part && this.#include(part.scope) ? markUntrusted(part.body) : slot;
+  }
+
+  get protected(): boolean {
+    return this.#scope !== undefined;
+  }
+
+  /** Revocation blocks egress, but can never declassify a settled item. */
+  settle(): Scope | undefined {
+    const live = this.archive.host.current();
+    if (live) this.#scope = combine(this.#scope, live);
+    if (this.#scope) this.archive.host.select(this.#scope);
+    return this.#scope;
+  }
+
+  activate(): void {
+    this.archive.host.select(this.#scope);
+    this.check();
+  }
+
+  /** Sample a newly protected tool result before measuring its round. Once
+   * observed, the restriction cannot be relaxed by another callback. */
+  check(): boolean {
+    const live = this.archive.host.current();
+    if (!live) return this.#scope ? refuse() : false;
+    this.#scope = combine(this.#scope, live);
+    if (live.export !== this.#scope.export || !this.#allows(this.#scope)) refuse();
+    return true;
+  }
+}
+
+/** Keep receipt structure but never record a potentially quoted question or answer. */
+export function structuralHistory(
+  history: readonly SessionToolHistoryEntry[],
+): SessionToolHistoryEntry[] {
+  return history.map((entry) => {
+    if (!entry.result.ask) return entry;
+    const result = { ...entry.result };
+    delete result.ask;
+    return { ...entry, result };
+  });
+}

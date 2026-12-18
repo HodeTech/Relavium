@@ -1,4 +1,4 @@
-import { DEFAULT_OUTPUT_TOKENS_ESTIMATE } from '@relavium/llm';
+import { DEFAULT_OUTPUT_TOKENS_ESTIMATE, estimateRequestTokens } from '@relavium/llm';
 import type { RoutePriceRecord } from '@relavium/shared/route-price';
 import type { RoutePricingFacts } from './route-pricing.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -68,6 +68,7 @@ import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './appro
 import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
 import { needsInteractiveJson } from './catalog-chat-controls.js';
 import { packagedChat, permitsCatalogDeployment } from './catalog-model-qualification.js';
+import { sharedOutputWindow } from './shared-output-window.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
 import {
   buildProviderRouteAdapter,
@@ -202,14 +203,13 @@ export function createGovernedRouteAdapter(
     (grant !== undefined || connection.credentialSource === 'none') &&
     readPrice(clock()) === undefined;
   if (unpriced && grant === undefined) return undefined;
-  const refuse = (
-    message = 'Review the price and token limits for this exact provider route.',
-  ): never => {
+  const refuse = (message?: string, code?: 'route_request_limit'): never => {
     throw new LlmProviderError(
       makeLlmError({
         provider,
         kind: 'bad_request',
-        message,
+        ...(message === undefined ? { code: 'route_admission_limit' } : code ? { code } : {}),
+        message: message ?? 'Review the price and token limits for this exact provider route.',
       }),
     );
   };
@@ -261,6 +261,14 @@ export function createGovernedRouteAdapter(
     account.context === undefined
       ? account.output
       : Math.min(account.output ?? account.context, account.context);
+  const sharedWindow = sharedOutputWindow(
+    connection,
+    model,
+    runtime.facts,
+    Math.min(contextLimit, account.context ?? contextLimit),
+    limits?.max_output_tokens,
+    clock,
+  );
   const raw = buildProviderRouteAdapter(
     guarded,
     model,
@@ -270,9 +278,11 @@ export function createGovernedRouteAdapter(
     account.context,
     account.capabilities,
     runtime.facts,
+    sharedWindow,
   );
   if (raw === undefined) return undefined;
   const declaredOutputLimit =
+    sharedWindow?.preferred ??
     limits?.max_output_tokens ??
     (runtime.facts
       ? Math.min(DEFAULT_OUTPUT_TOKENS_ESTIMATE, account.context ?? contextLimit, contextLimit)
@@ -372,6 +382,20 @@ export function createGovernedRouteAdapter(
       requestedOutput === undefined
         ? undefined
         : Math.min(requestedOutput, accountOutputLimit ?? requestedOutput);
+    if (
+      sharedWindow &&
+      outputLimit !== undefined &&
+      ((limits?.max_output_tokens !== undefined &&
+        requestedOutput !== undefined &&
+        requestedOutput > limits.max_output_tokens) ||
+        outputLimit >= sharedWindow.context ||
+        estimateRequestTokens({ ...request, system: request.system ?? '' }) >
+          sharedWindow.context - outputLimit)
+    )
+      return refuse(
+        'The prompt and output allowance share one context window. Shorten the prompt or lower max_tokens.',
+        'route_request_limit',
+      );
     if (
       outputLimit === undefined ||
       (limits?.max_output_tokens === undefined &&

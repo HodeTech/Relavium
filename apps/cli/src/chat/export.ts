@@ -7,6 +7,7 @@ import {
   MAX_SOURCE_CHARS,
   readSessionExportMarker,
   serializeWorkflow,
+  SessionExportOriginError,
   sessionToWorkflow,
   type WorkflowDefinition,
 } from '@relavium/core';
@@ -47,7 +48,7 @@ import { takenWorkflowIds } from '../workflows/catalog.js';
 
 /** What every export says the scaffold is and what to review before committing it: written once, for the notice and the popup. */
 const SESSION_EXPORT_REVIEW =
-  'exported workflow is a scaffold; conversation context is not reproduced. Compaction summaries, trimming and omitted context may not transfer. Review retained user/assistant text, @-attached files, !-shell output and authored agent literals before committing. Historical agent snapshots may require edits to pass current validation before running.';
+  'exported workflow is a scaffold; conversation context is not reproduced. Compaction summaries, trimming and omitted context may not transfer. Direct worker evidence is omitted. Replies or summaries can still quote it. Review retained user/assistant text, @-attached files, !-shell output and authored agent literals before committing. Historical agent snapshots may require edits to pass current validation before running.';
 
 /** Fixed, value-free successful-export notice: interactive transcript or plain/JSON stderr. */
 export const SESSION_EXPORT_REVIEW_NOTICE = `note: ${SESSION_EXPORT_REVIEW}\n`;
@@ -464,7 +465,14 @@ function loadSession(
 }
 
 function exportScaffold(loaded: ReturnType<typeof loadSession>): WorkflowDefinition {
-  const definition = sessionToWorkflow(loaded.session, loaded.messages);
+  let definition: WorkflowDefinition;
+  try {
+    definition = sessionToWorkflow(loaded.session, loaded.messages);
+  } catch (error) {
+    if (error instanceof SessionExportOriginError)
+      throw new CliError('invalid_invocation', error.message);
+    throw error;
+  }
   if (definition.workflow.nodes.length > ADMISSION_CEILINGS.nodes) {
     throw new CliError(
       'invalid_invocation',

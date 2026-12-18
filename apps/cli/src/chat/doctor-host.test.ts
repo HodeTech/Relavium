@@ -176,6 +176,22 @@ describe('assembleDoctorProbes', () => {
     }
   });
 
+  it('describes the current assignment wiring without tool names from a catalog', () => {
+    let wired = ['unknown-from-file'];
+    const probes = assembleDoctorProbes({
+      noticeSurface: 'tui',
+      cwd: '/tmp/x',
+      resolver,
+      wiredTools: () => wired,
+    });
+    expect(probes.assignments?.().detail).toContain('Work directly within scope');
+    expect(probes.assignments?.().detail).not.toContain('unknown-from-file');
+    wired = ['invoke_agent', 'ask_user'];
+    expect(probes.assignments?.().detail).toContain('Catalog workers only');
+    expect(probes.assignments?.().detail).toContain('Relay available where granted');
+    expect(probes.assignments?.().detail).toContain('operator-reviewed authoring');
+  });
+
   it('builds every probe as a CLOSURE — no keychain read / config load / connect at construction', () => {
     const keychain: KeychainStore = {
       get: vi.fn(() => null),

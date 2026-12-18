@@ -1,3 +1,4 @@
+import { launchText } from './launch-summary.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { sanitizeInline } from '../sanitize.js';
 import { wrappedRowCount } from './prompt-window.js';
@@ -195,6 +196,7 @@ import {
   withSubmittedFileTouches,
   type PendingAttachment,
 } from './attachments.js';
+import type { ResultChips } from '../../delegation/report-selection.js';
 import { AttachmentBar } from './attachment-bar.js';
 import {
   commandLine,
@@ -284,6 +286,7 @@ import {
   fitLegend,
   inertLegendText,
   keyHint,
+  legendItems,
   legend,
   LEGEND_SEPARATOR,
   type LegendItem,
@@ -324,7 +327,10 @@ import type { DelegationSnapshot, ReasoningEffort } from '@relavium/shared';
 import {
   AgentsPanel,
   agentsPanelHeight,
-  visibleAgents,
+  activityAvailable,
+  useWorkerDock,
+  visibleWorkerCount,
+  workflowCount as countWorkflows,
   type AgentsPanelState,
 } from './agents-panel.js';
 
@@ -589,6 +595,7 @@ interface ChatViewProps {
   readonly copied?: boolean;
   /** Pending `@`/`!` attachments (2.5.D chip redesign) — rendered as a compact chip bar above the idle prompt. */
   readonly attachments?: readonly PendingAttachment[];
+  readonly resultChips?: ResultChips | undefined;
   readonly queue?: QueueState;
   readonly queueControls?: QueueControls | undefined;
   readonly queueStore?: ChatStoreController | undefined;
@@ -1059,6 +1066,15 @@ function ContentColumn(
   );
 }
 
+function reportLabels(chips: ResultChips, width: number): string {
+  const available = Math.floor((width - chips.labels.length + 1) / chips.labels.length);
+  return chips.labels
+    .map((text, index) =>
+      clipLine(String(index + 1) + '. ' + text.replace(/\s+/gu, ' '), available),
+    )
+    .join(' ');
+}
+
 interface PromptBlockProps {
   readonly state: SessionViewState;
   readonly color: boolean;
@@ -1074,6 +1090,7 @@ interface PromptBlockProps {
   readonly editor: EditorState;
   readonly cursor: boolean;
   readonly attachments: readonly PendingAttachment[];
+  readonly resultChips?: ResultChips | undefined;
   readonly queueCount: number;
   readonly queuePaused: boolean;
   readonly queuePreparing: boolean;
@@ -1343,6 +1360,29 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
           fits is drawn whole, and below the supported 80 columns, where even those words do not fit, the row WRAPS between words rather than being
           cut by Ink inside the cost (SE7-2: a cut row drew `$12…`, an amount without its qualifier). */}
         <Text>{status.text}</Text>
+        {props.resultChips && (
+          <Box flexDirection="column" flexShrink={0}>
+            <DecisionLegend
+              color={color}
+              row={legendItems(
+                [
+                  { text: 'This message' },
+                  { text: props.resultChips.mode === 'plan' ? 'Plan' : 'Ask' },
+                  props.resultChips.phase === 'draft'
+                    ? { keys: 'Ctrl+O', verb: 'remove last report' }
+                    : {
+                        text:
+                          props.resultChips.phase === 'preparing'
+                            ? 'Checking reports'
+                            : 'Reports sent',
+                      },
+                ],
+                plain,
+              )}
+            />
+            <Text>{reportLabels(props.resultChips, grid.content)}</Text>
+          </Box>
+        )}
         {/* The context-aware hint (2.5.C S6): at an EMPTY idle prompt the `/` palette is the command-discovery entry point and the key that
           leaves says where it leads; with a draft it is the draft's own keys; while a turn runs it is the key that ends the chat. */}
         {hint && <DecisionLegend color={color} row={hint} />}
@@ -1374,19 +1414,17 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const attachments = props.attachments ?? [];
   const workers = props.workers ?? [];
   const agentsPanel = props.agentsPanel ?? { open: false, selected: 0 };
-  const visibleWorkers = visibleAgents(workers, props.nowMs);
   const activityPort = props.reports?.activity;
-  const hosted = activityPort?.snapshot();
-  const workflowCount =
-    (activityPort?.inline?.list().length ?? 0) +
-    (hosted?.active !== undefined || hosted?.last !== undefined ? 1 : 0);
+  const page = useWorkerDock(activityPort);
+  const dockTime = page ? Date.now() : props.nowMs;
+  const workflowCount = countWorkflows(activityPort);
   const agentPanelRows =
     props.cardDocked === true ||
     props.hidden === true ||
     props.displaySuspended === true ||
     props.paletteOpen === true
       ? 0
-      : agentsPanelHeight(agentsPanel, visibleWorkers.length, workflowCount);
+      : agentsPanelHeight(agentsPanel, visibleWorkerCount(page, workers, dockTime), workflowCount);
   // The chat's grid (unit 9, `chat-grid.ts`): a margin the host owns and a content column that holds every word a person or a model wrote. Computed
   // ONCE here and read by every part of the frame, so the transcript, the live region and the prompt block cannot disagree about where the content is.
   // `grid` is the width as the host reports it (a suspended terminal, whose width is not a number, has no grid and so no transcript rows); `chromeGrid`
@@ -1481,7 +1519,11 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const baseEditorRows = chatEditorRows(props.viewport?.rows, props.terminalRows);
   // The agents dock and the queue strip are both part of the prompt block's budget: a long draft yields rows to
   // them rather than pushing the rule, status line and hint out of the frame.
-  const promptExtra = queueRows.length + (attachments.length === 0 ? 0 : 1) + agentPanelRows;
+  const promptExtra =
+    (props.resultChips ? 2 : 0) +
+    queueRows.length +
+    (attachments.length === 0 ? 0 : 1) +
+    agentPanelRows;
   const editorRows =
     baseEditorRows === undefined ? undefined : Math.max(1, baseEditorRows - promptExtra);
   const viewportRows =
@@ -1850,6 +1892,12 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         />
       )}
 
+      {viewport === undefined && state.inlineLaunches && (
+        <Text wrap="truncate-end">
+          {launchText(state.inlineLaunches, hostColumns, plain ? ' | ' : ' · ')}
+        </Text>
+      )}
+
       {/* The work dock (Phase 2.6.N): a one-line status, opened by `Down` on an empty composer into the same
           agents/workflows sheet `/activity` uses. It sits between the conversation and the prompt block so it
           reads as part of the composer, and it is drawn even while a turn runs: watching work is why it exists. */}
@@ -1858,10 +1906,12 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         props.displaySuspended !== true &&
         props.paletteOpen !== true && (
           <AgentsPanel
+            columns={hostColumns}
             workers={workers}
             workflows={workflowCount}
             state={agentsPanel}
-            nowMs={props.nowMs}
+            page={page}
+            nowMs={dockTime}
             color={color}
             running={running}
           />
@@ -1900,6 +1950,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           editor={editor}
           cursor={props.composerCursor !== false && queueControls === undefined}
           attachments={attachments}
+          resultChips={props.resultChips}
           queueCount={queueCount}
           queuePaused={queue.paused}
           queuePreparing={queuePreparing}
@@ -2411,6 +2462,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const {
     state,
     queue,
+    resultChips,
     queueControls,
     tick,
     color,
@@ -2606,7 +2658,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     nativeActionBusy: false,
     ...cardFlagsFrom(props.store.getSnapshot()),
   });
-  const liveOverlays = (): OverlayFlags =>
+  const overlaysWith = (popup: PopupHostSnapshot): OverlayFlags =>
     overlayFlagsFrom(
       {
         palette: paletteRef.current,
@@ -2614,8 +2666,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         mention: mentionRef.current,
       },
       props.modePrompt?.ui.getSnapshot() ?? NO_PROMPT,
-      popups?.getSnapshot() ?? closedPopupsSnapshot(),
+      popup,
     );
+  const liveOverlays = (): OverlayFlags =>
+    overlaysWith(popups?.getSnapshot() ?? closedPopupsSnapshot());
   /** What is in flight in this chat now, read from the store and the refs (a coalesced chunk sees what an earlier key of it just started). */
   const liveTurnFacts = (): TurnFacts => ({
     running: props.store.getSnapshot().state.status === 'running',
@@ -2664,7 +2718,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       // The opening rules (ADR-0148 §2), read now: no card, no native card, no turn or submit, nothing armed, no other overlay.
       gate: () =>
         chatPopupRefusal({
-          overlays: liveOverlays(),
+          // The popup host checks its own stack before opening. Activity
+          // rechecks this gate from inside its popup for other owners.
+          overlays: overlaysWith(closedPopupsSnapshot()),
           turn: liveTurnFacts(),
           interruptArmed: interruptRef.current.armedAt !== undefined,
         }),
@@ -3021,12 +3077,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       editor: editorRef.current,
       attachments: attachmentsRef.current,
       queue: snap.queue,
+      reports: snap.resultChips,
       revision: submitGenRef.current,
     };
   };
   const reviewDraft = () => {
     disarmInterrupt();
     discard.open('draft', readUnsent, () => {
+      props.store.getSnapshot().resultChips?.clear();
       submitGenRef.current += 1;
       historyRef.current = resetHistoryNav(historyRef.current);
       applyEditor(() => emptyEditor());
@@ -3041,6 +3099,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     admit?: QueuedTurnAdmission,
     reviewed = false,
     restore?: BudgetRestorer,
+    reviewedResult?: { chips: ResultChips; sent: () => void },
   ): Promise<void> | undefined => {
     if (!acceptsInput()) return;
     const action = navigationAction(message);
@@ -3086,8 +3145,15 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       },
       { admitted: () => release?.(true) },
     );
-    const submitted =
-      restore && props.reports?.cost?.checkBudget
+    const submitted = reviewedResult
+      ? reviewedResult.chips.submit({
+          text: message,
+          display: display ?? message,
+          source,
+          sent: reviewedResult.sent,
+          pause: onPause,
+        })
+      : restore && props.reports?.cost?.checkBudget
         ? props.onSubmit(
             message,
             display,
@@ -3158,8 +3224,43 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (props.store.getSnapshot().queue.eligible) pumpQueue(false);
   });
 
+  const sendReports = (
+    chips: ResultChips,
+    line: string,
+    source: SubmittedNoteSource | undefined,
+    prepared: readonly PendingAttachment[],
+  ) => {
+    if (!line.trim()) {
+      props.store.note('Add your instructions before sending the report.');
+      return;
+    }
+    const draft = editorRef.current;
+    const files = attachmentsRef.current;
+    const { message, display, consumed } = buildOutbound(line, prepared);
+    submitGenRef.current += 1;
+    void submit(
+      message,
+      display,
+      withSubmittedFileTouches(source, consumed),
+      undefined,
+      false,
+      undefined,
+      {
+        chips,
+        sent: () => {
+          if (storeRef.current !== props.store || props.store.isSealed()) return;
+          historyRef.current = recordHistory(historyRef.current, line);
+          if (draft === editorRef.current && files === attachmentsRef.current) {
+            applyAttachments(prepared.filter((item) => !consumed.includes(item)));
+            applyEditor(() => emptyEditor());
+          }
+        },
+      },
+    );
+  };
   const refreshDraftForSubmit = (line: string, source: SubmittedNoteSource | undefined): void => {
     const draft = editorRef.current;
+    const chips = props.store.getSnapshot().resultChips;
     const pending = attachmentsRef.current;
     const gen = submitGenRef.current;
     const stop = deliveryStop.current;
@@ -3186,6 +3287,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           return;
         }
         if (keepBudgetDraft(() => props.store.updateQueue(settleQueueHostWork))) return;
+        if (chips) {
+          props.store.updateQueue(settleQueueHostWork);
+          sendReports(chips, line, source, prepared);
+          return;
+        }
         submitGenRef.current += 1;
         const { message, display, consumed } = buildOutbound(line, prepared);
         const restore = budgetRestorer(line);
@@ -3528,7 +3634,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       ? { kind: 'work' }
       : {
           kind: 'prompt',
-          hasText: editorRef.current.text.length > 0 || attachmentsRef.current.length > 0,
+          hasText:
+            editorRef.current.text.length > 0 ||
+            attachmentsRef.current.length > 0 ||
+            !!snap.resultChips,
           pausedQueue: snap.queue.paused && snap.queue.items.length > 0,
         };
   };
@@ -3661,6 +3770,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       routePopupKey(char, key);
       return;
     }
+    if (popups?.consumeActivityRepeat?.(key)) return;
     if (!acceptsInput()) {
       cancelSelectionDrag();
       if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
@@ -3895,28 +4005,23 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // It is offered when this chat has any work, so an ordinary empty composer still keeps `Down` for history
     // recall. The sheet is an inspection: it opens through a running turn, and its stop/watch actions keep the
     // turn gate.
-    const dockWorkers =
-      props.delegationHost === undefined
-        ? []
-        : visibleAgents(props.delegationHost.list(), Date.now());
     const activityPort = props.reports?.activity;
-    const hosted = activityPort?.snapshot();
-    const hasWork =
-      dockWorkers.length > 0 ||
-      (activityPort?.inline?.list().length ?? 0) > 0 ||
-      hosted?.active !== undefined ||
-      hosted?.last !== undefined;
     if (
       !approvalPending &&
       popups !== undefined &&
       activityPort !== undefined &&
-      hasWork &&
       editorRef.current.text === '' &&
       attachmentsRef.current.length === 0 &&
+      char === '' &&
       key.downArrow === true &&
-      key.ctrl !== true &&
-      key.meta !== true &&
-      key.shift !== true
+      !key.super &&
+      !key.hyper &&
+      !key.ctrl &&
+      !key.meta &&
+      !key.shift &&
+      key.eventType !== 'repeat' &&
+      key.eventType !== 'release' &&
+      activityAvailable(activityPort, () => props.delegationHost?.list() ?? [], Date.now())
     ) {
       openPopupRoute(popups, { kind: 'report', line: { kind: 'activity' } });
       return;
@@ -4019,6 +4124,19 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         reviewerBulkInput.current = item.reviewerEligible === false;
         return;
       }
+    }
+    const reports = props.store.getSnapshot().resultChips;
+    if (reports?.phase === 'preparing') return;
+    if (
+      reports?.phase === 'draft' &&
+      !isRunning &&
+      key.ctrl &&
+      !key.shift &&
+      !key.meta &&
+      char === 'o'
+    ) {
+      if (key.eventType !== 'repeat') reports.remove();
+      return;
     }
     const action = reduceChatKey(char, key, editorRef.current.text, isRunning);
     switch (action.kind) {
@@ -4139,6 +4257,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
                   item.kind === 'file' ? [mentionMarker(item.path)] : [],
                 ),
               };
+        if (reports && !isSlashCommandLine(trimmed)) {
+          if (attachmentsRef.current.some((item) => item.kind === 'file' && item.needsRefresh))
+            refreshDraftForSubmit(action.line, source);
+          else sendReports(reports, action.line, source, attachmentsRef.current);
+          return;
+        }
         if (isSlashCommandLine(trimmed) || attachmentsRef.current.length === 0) {
           submitEditorLine(action.line, source);
           return;
@@ -4170,6 +4294,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         return;
       }
       case 'queue':
+        if (props.store.getSnapshot().resultChips?.phase === 'draft') {
+          props.store.note('Report attached. Wait for the current turn to finish, then send.');
+          return;
+        }
         if (pickEnter.holds(performance.now())) return;
         pickEnter.chosen(performance.now());
         if (
@@ -4421,9 +4549,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             reasoningEffort={reasoningEffort}
             effortTiers={effortTiers}
             reasoningVisible={reasoningVisible}
-            workers={props.delegationHost?.list() ?? []}
+            workers={
+              props.reports?.activity?.delegations?.operator
+                ? undefined
+                : props.delegationHost?.list()
+            }
             agentsPanel={agentsPanel}
             attachments={attachments}
+            resultChips={resultChips}
             queue={queue}
             queueControls={queueControls}
             queueStore={props.store}

@@ -27,7 +27,7 @@ import { CliError } from '../process/cli-error.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import type { ChatMode } from '../chat/chat-mode.js';
 
-/** The fixed system-prompt preamble every ephemeral specialist receives. The role follows it, bounded and labelled. */
+/** The fixed system-prompt preamble every ephemeral specialist receives. The role is bounded, labelled user data. */
 const EPHEMERAL_PREAMBLE =
   'You are a delegated specialist working inside Relavium, started by the main chat agent. ' +
   'You cannot approve an action, widen your tools, write a file, run a command or use the network: your base ' +
@@ -221,13 +221,21 @@ export function listDelegableAgents(input: {
   readonly homeDir: string;
 }): readonly DelegatedAgentSummary[] {
   if (input.projectConfigDir === undefined) return [];
-  return discoverAgentDefinitions({
+  const items = discoverAgentDefinitions({
     cwd: input.cwd,
     projectConfigDir: input.projectConfigDir,
     homeDir: input.homeDir,
-  })
+  });
+  const ids = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { agent } of items) {
+    if (!agent) continue;
+    if (ids.has(agent.id)) duplicates.add(agent.id);
+    ids.add(agent.id);
+  }
+  return items
     .flatMap((item) =>
-      item.agent === undefined
+      item.agent === undefined || duplicates.has(item.agent.id)
         ? []
         : [
             {
@@ -243,7 +251,7 @@ export function listDelegableAgents(input: {
     .slice(0, 64);
 }
 
-/** Find one catalog agent by its in-file id or its file slug. */
+/** A valid entry uses the authored id as its slug. Refuse duplicates before dispatch. */
 export function resolveCatalogAgent(
   id: string,
   input: {
@@ -258,10 +266,12 @@ export function resolveCatalogAgent(
     projectConfigDir: input.projectConfigDir,
     homeDir: input.homeDir,
   });
-  const found = items.find(
+  const found = items.filter(
     (item) => item.agent !== undefined && (item.agent.id === id || item.entry.slug === id),
   );
-  return found?.agent;
+  if (found.length > 1)
+    throw new CliError('invalid_invocation', 'Ambiguous catalog agent. Choose a unique agent id.');
+  return found[0]?.agent;
 }
 
 /** Clamp any catalog agent's grant to the parent's offered grant and the read-only delegation floor. */

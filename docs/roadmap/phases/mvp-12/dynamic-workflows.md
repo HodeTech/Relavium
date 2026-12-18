@@ -317,7 +317,7 @@ owner and the common parent exposure. Atomically reserve concurrent
 commitments before sending. Keep enough space for the final step or
 ask to revise the plan. Settle once on the authoritative ledger even
 when callbacks arrive out of order. Unknown costs stay visible. Apply
-existing cap rules while ADR-0233 is pending. Include cached tokens
+the recorded usage rules in [ADR-0233](../../../decisions/0233-check-token-budgets-against-recorded-usage.md). Include cached tokens
 according to provider semantics. No double-counting through both a
 summary and its child attempts.
 

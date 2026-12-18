@@ -16,6 +16,7 @@ import { colorProps, dimProps, nodeSuffix } from './projection.js';
 import type { RunStore } from './run-store.js';
 import { MAX_ACTIVE_TOKEN_LINES, type NodeView } from './run-view-model.js';
 import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
+import { runFailureRows } from './run-failure.js';
 import { runFooter } from './final-summary.js';
 import { chatGrid } from './chat-grid.js';
 import { screenText } from './screen-text.js';
@@ -159,7 +160,12 @@ export function RunApp(props: Readonly<{ store: RunStore; columns?: number }>): 
       ) : null}
 
       {/* The host supplies its content budget. All usage facts fit before drawing. */}
-      <Box marginTop={1}>
+      <Box marginTop={1} flexDirection="column">
+        {runFailureRows(state, plain).map((row) => (
+          <Text key={row} wrap="truncate-end">
+            {row}
+          </Text>
+        ))}
         <Text>{runFooter(state, chatGrid(columns).content, plain)}</Text>
       </Box>
     </Box>

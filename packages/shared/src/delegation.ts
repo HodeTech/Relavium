@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ownAnswerIssue } from './ask-answer.js';
 
 /**
  * The standardized agent/workflow I/O contract for **delegated work** (Phase 2.6.N).
@@ -66,7 +67,7 @@ export const DELEGATION_WORKER_TIMEOUT_MS = 15 * 60_000;
 /** An ephemeral specialist's operator-facing name. */
 export const DELEGATION_NAME_MAX_CHARS = 64;
 
-/** The role text becomes the specialist's system-prompt body, so it is bounded tightly. */
+/** The role travels as labelled user data, separate from the specialist's system instructions. */
 export const DELEGATION_ROLE_MAX_CHARS = 4_000;
 
 /**
@@ -124,6 +125,34 @@ export const DelegationStatusSchema = z.enum([
 /** A worker waiting on a question is still `running`; the snapshot's `question` says what it waits for. */
 export type DelegationStatus = z.infer<typeof DelegationStatusSchema>;
 
+/** Bounded launch policy. A grant describes eligibility before building the worker session. */
+const workerTool = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u);
+export const DelegationGrantSchema = z
+  .object({
+    selection: z.enum(['inherited', 'requested', 'catalog']),
+    depth: z.number().int().min(1).max(DELEGATION_MAX_DEPTH),
+    remainingDepth: z
+      .number()
+      .int()
+      .min(0)
+      .max(DELEGATION_MAX_DEPTH - 1),
+    relay: z.boolean(),
+    granted: z.array(workerTool).max(16),
+    omitted: z
+      .array(
+        z
+          .object({
+            tool: workerTool,
+            reason: z.enum(['depth', 'no_relay', 'not_granted', 'excluded', 'not_requested']),
+          })
+          .strict(),
+      )
+      .max(64),
+    unknown: z.number().int().nonnegative(),
+  })
+  .strict();
+export type DelegationGrant = z.infer<typeof DelegationGrantSchema>;
+
 /** A launch receipt: enough identity to inspect, wait for, steer or cancel the work by id. */
 export const DelegationReceiptSchema = z
   .object({
@@ -131,6 +160,7 @@ export const DelegationReceiptSchema = z
     name: z.string().min(1).max(DELEGATION_NAME_MAX_CHARS),
     agentId: z.string().min(1),
     source: DelegationSourceSchema,
+    grant: DelegationGrantSchema.optional(),
     status: z.enum(['starting', 'running']),
     /** A bounded display copy; the full task never leaves the host in a receipt. */
     task: z.string().max(280),
@@ -221,12 +251,15 @@ export const DelegationSnapshotSchema = DelegationReceiptSchema.extend({
     .strict(),
   pendingMessages: z.number().int().nonnegative(),
   resultAvailable: z.boolean(),
-  /** The name of every tool this worker may use, for the activity detail; never the full grant of the parent. */
+  /** Present after the build when the child reports its actual wiring. */
+  wiredTools: z.array(workerTool).max(16).optional(),
+  /** The launch grant of this worker, never the full grant of the parent. */
   tools: z.array(z.string().min(1)).max(64).optional(),
   /** A fixed, secret-free sentence for a failed or stopped worker. */
   error: z.string().max(1_000).optional(),
   /** A question the worker asked and is waiting on, bounded for the activity row. The host relays the answer. */
   question: z.string().max(500).optional(),
+  questionRevision: z.number().int().positive().safe().optional(),
 }).strict();
 export type DelegationSnapshot = z.infer<typeof DelegationSnapshotSchema>;
 
@@ -266,6 +299,7 @@ export type DelegationSaveResult = z.infer<typeof DelegationSaveResultSchema>;
 export const DelegationControlSchema = z
   .object({
     action: z.enum(['send', 'stop', 'answer']),
+    questionRevision: z.number().int().positive().safe().optional(),
     id: z.string().min(1),
     /**
      * Required for `send` and `answer`: `send` queues a labelled follow-up, `answer` resolves the worker's
@@ -280,6 +314,18 @@ export const DelegationControlSchema = z
         code: z.ZodIssueCode.custom,
         path: ['message'],
         message: 'message is required for send',
+      });
+    if ((value.action === 'answer') !== (value.questionRevision !== undefined))
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['questionRevision'],
+        message: 'Provide the pending question revision only when answering.',
+      });
+    if (value.action === 'answer' && value.message !== undefined && ownAnswerIssue(value.message))
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['message'],
+        message: 'An answer requires one non-empty line of at most 500 code points.',
       });
     if (value.action === 'answer' && value.message === undefined)
       ctx.addIssue({
@@ -301,7 +347,7 @@ export const EphemeralAgentSpecSchema = z
   .object({
     /** A short operator-facing name; the saved agent's id is derived from it. */
     name: z.string().min(1).max(DELEGATION_NAME_MAX_CHARS),
-    /** The role or focus the specialist should take. It becomes a bounded system-prompt body. */
+    /** The specialist’s focus, labelled as user-role data in the brief. */
     role: z.string().min(1).max(DELEGATION_ROLE_MAX_CHARS).optional(),
     /** The literal job, following {@link DelegatedTaskInputSchema}. */
     task: z.string().min(1).max(DELEGATION_TASK_MAX_CHARS),

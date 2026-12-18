@@ -135,7 +135,7 @@ export function fullWarnings(input: FullWarningInput): readonly string[] {
         targetField !== undefined &&
         (input.document?.masks.some((mask) => mask.field === targetField) ?? false);
       warnings.push(
-        input.document?.network === true
+        input.document?.wholeRequest === true
           ? `${glyph('warning')} Read the whole request to allow it once. Press ${keyToken('Home')} then ${keyToken('PgDn')} to see each page.`
           : masked
             ? `${glyph('warning')} Allow is locked until the whole target has been on screen — press ${keyToken('Home')}, reveal its masked value with ${keyToken('r')}, and page through it (${keyToken('PgDn')}).`
@@ -766,7 +766,7 @@ export function callListView(input: {
   const width = usableColumns(input.columns);
   const current = input.calls[input.selected];
   const hint =
-    current?.group || !current?.callId
+    current?.group || (!current?.callId && !current?.stop)
       ? exitRow(
           [
             { keys: '↑/↓', verb: 'select' },
@@ -812,6 +812,20 @@ export function callListView(input: {
     ),
   );
   const rows = visible.map((call, index): CallListRow => {
+    if (call.stop) {
+      const selectedRow = start + index === selected;
+      return {
+        text: escapedFit(
+          (selectedRow ? glyph('selection') : ' ') +
+            '   Stopped turn' +
+            separator() +
+            (call.stop.errorCode ?? 'aborted'),
+          width,
+        ),
+        selected: selectedRow,
+        tone: 'warn',
+      };
+    }
     const outcome = outcomeMark(call.outcome);
     const tool = escapedFit(sanitizeUntrustedInline(call.toolId), toolWidth);
     const right = [
@@ -837,16 +851,16 @@ export function callListView(input: {
   });
   const older = start;
   const newer = count - start - visible.length;
-  const unit = input.calls.some((call) => call.group && !call.group.expanded) ? 'row' : 'call';
+  const stops = input.calls.some((row) => row.stop !== undefined);
   const status = [
-    `${unit} ${selected + 1} of ${count}`,
+    `${stops || input.calls.some((call) => call.group && !call.group.expanded) ? 'row' : 'call'} ${selected + 1} of ${count}`,
     older > 0 ? `${older} older above` : '',
     newer > 0 ? `${newer} newer below` : '',
   ]
     .filter((part) => part.length > 0)
     .join(separator());
   return {
-    title: 'Tool calls',
+    title: stops ? 'Tool calls and stopped turns' : 'Tool calls',
     rows,
     empty: undefined,
     status,

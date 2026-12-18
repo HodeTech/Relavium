@@ -829,3 +829,163 @@ Both low findings from the cumulative review were reproducible.
 - Apply the active separator before an exact price on an Activity row. Both the workflow and worker controls failed in plain form. All 32 report tests then passed, including the coverage and width cases from the previous review.
 
 All 28 integrated tasks passed (24 cached). The CLI passed 35,923 tests with 84 skipped. The 257-round replay took 8.191 seconds. Seven builds passed (six cached).
+
+## Step 4 · Delegated work, recovery and workflow outcomes
+
+The baseline is `6bce2fb87`. Review the complete step from that revision,
+including the decisions and the intervening reference changes. The
+maintainer delegated the product and design decisions for this phase.
+All development stayed on `development`. Preliminary reviews and offline
+experiments used disposable source copies with their own workspace links.
+The two post-commit rounds and the separate defensive check have their
+own records.
+
+### Decisions before activation
+
+- [ADR-0245](../../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md)
+  passed two design reviews. A new message can carry worker data, a
+  separate instruction or both. Neither a display label nor the user
+  role proves origin. Require positive evidence through history,
+  compaction, resumption and export. A downgraded reader must reject
+  affected parts. Do not run writers of both versions together.
+- [ADR-0246](../../../decisions/0246-reserve-answer-space-on-the-reviewed-savant-connection.md)
+  passed a second independent review after narrowing the preference
+  to the exact approved route, clarifying the account cap, the larger
+  reservation and uncapped charge, and adding combined usage checks.
+  Keep the [catalog evidence](../../../analysis/dynamic-workflows-2026-12-17.md)
+  dated. A shared ceiling is no recommendation. The tests used scripted
+  transports and temporary ledgers. No catalog publication or live
+  provider test took place.
+
+### What changed
+
+1. **Capabilities and discovery (3C–F).** Compare requested and effective
+   grants for a catalog agent or a one-off assignment. Retain the original
+   prompt recognizers. Hide the specialist save action without its gate.
+   Keep grant, actual wiring, read-only tools and remaining delegation
+   depth distinct in the model and operator views. Restrict workflow
+   discovery to explicitly shared project names. For a saved run, pin
+   source, project, references and isolation through confirmation. Bind
+   a generated write to the normalized bytes and exact destination the
+   operator reviewed. Keep the shared skill tree and compatibility copy
+   verifiable from the repository index.
+2. **Worker activity (3A–B).** Count distinct accepted direct launches
+   per turn. Keep every tool receipt, even when the interactive summary
+   replaces routine rows. Give the operator a live tree with stable
+   selection, paged siblings, branch inspection and reviewed stop. Give
+   the model only its direct workers. Separate live and recorded counts
+   and expose a lost parent, missing detail or unavailable history.
+3. **Recovery (4B–D).** Carry the terminal tool limit and write
+   disposition independently of error prose. Distinguish publication,
+   a proven refusal and uncertainty. Keep a recipient-bound report in
+   the live composer until an explicit send. Recheck the exact revision
+   and owner before dispatch. Keep protected values out of titles,
+   recall and ordinary tool receipts. Preserve the separate instruction
+   in an export without recreating a delivery as a workflow step.
+4. **Workflow outcomes (3I.1).** Track provider invocation, observed
+   response, output allowance and effort separately from usage. Keep
+   the initiating failure and the other settled branches. Distinguish a
+   graph skip, a cancellation, an incomplete attempt and an unstarted
+   dependent. Project the result through the tool, Activity, recorded
+   history and interactive failure summary. Keep ordinary empty output
+   legal. The optional assessment contract needs host observations to
+   validate a required report. Step 7 owns its use by the adaptive
+   coordinator, including freshness and selective repair.
+
+### Controls and integration findings
+
+The following focused runs overlap. Their counts are not additive.
+
+- **Absence claims.** The baseline used a real parent and child with
+  scripted responses and a fixed tree. Its SHA-256 over sorted UTF-8
+  relative names and contents separated and terminated by NUL was
+  `ab8a93d7a8a65de9062b22e0237454c3f6fa6dc6cffb72fa304a1b29cb0ccb75`.
+  Three top-level trials at 135, 112 and 118 ms had no basis for an
+  absence claim. Three targeted rechecks at 130, 130 and 129 ms found
+  the nested match. Three more at 119, 114 and 125 ms remained
+  inconclusive after the file changed. Scripted usage was 30 in and
+  15 out for the first case, 40 in and 20 out with a recheck. These
+  results exercise behavior, not model accuracy. The reader can probe
+  8 KiB before recording zero scanned bytes. The discovery slice passed
+  1,602 tests with eight platform skips.
+- **Origin and recovery.** The initial export controls caught nine
+  inherited grant errors and three origin errors. All 50 export controls
+  passed after correction. SQLite initially adopted changed origin with
+  an unchanged sequence, answer body and charge. Compare complete
+  history under the writer claim. The Activity fault injection also
+  left 33 rows when pruning failed. A single transaction now rolls
+  back insertion and pruning. Exercise legacy data, a reopened database,
+  mixed pruning, held drafts, withdrawn recipients, superseded revisions
+  and omitted protected question detail.
+- **Actual delivery.** An empty status read incorrectly inhibited the
+  first launch. Test the empty result followed by a real launch in both
+  chat hosts. Keep protection on returned data. A question lost its
+  multiple-selection flag and a nested relay joined answers repeatedly.
+  The two-hop regression failed on the frame, then on handoff. Preserve
+  both 450-character answers, selected labels and the exact card owner.
+  All 158 focused tests passed. A repeated closing key cannot submit a
+  populated draft with an attached report.
+- **Workflow sharing.** Catalog loss and 150 distinct words must not
+  downgrade isolation for a saved selection. An account still waiting
+  for observation must refuse the pending operation without revoking
+  the binding permanently. Allow the read-only shared name list after
+  a protected return. These three controls failed first. The four
+  related suites then passed 43 tests. Recheck the launch and exact
+  file before publication. Policy rejection and execution controls
+  exercise the generated subset separately.
+- **Workflow failure.** Twelve deterministic controls established
+  different skip events depending on which sibling settled first.
+  A single reply with 24 calls exceeded the 16-call limit before any
+  dispatch. Keep that failure separate from the earlier invalid input
+  kinds and the initial direct-draft refusal. The historical provider
+  cause remains unknown. Invert sibling settlement order, preserve
+  independent failures and exercise the actual inline tool. Two retry
+  controls caught loss of attempt identity and then passed along with
+  209 engine cases. Test both the runtime and the stored events.
+  The assessment slice passed 31 new tests. In the built smoke, a
+  no-findings report with 0, 2 or 17 of the 18 required observations
+  did not establish coverage.
+- **Accounting and diagnostics.** Fourteen adapter controls caught loss of
+  applied request settings. The separate route tests covered omitted,
+  smaller and larger requests, price admission, budget resume and wire
+  framing. A reported 8,181 input plus 12 output passed an 8,192 shared
+  limit and incorrectly settled 820,500 microcents on the priced fixture.
+  Check gross and overlapping counts on both transports. A second pass
+  caught three missing lower bounds and two valid revised subsets.
+  The corrected adapter slice passed 214 tests.
+- **Compatibility.** The first integrated pass found 25 exact validation
+  expectations missing the new evidence that a provider was never
+  invoked. Keep the exact refusal and the zero key-read and request
+  assertions. Both suites passed all 45 cases. The unchanged 20 ms
+  QuickJS interruption fixture then hit the execution deadline before
+  serialization. Three single-worker repeats passed all 184 tests each
+  and the integrated engine suite passed again. The CLI caught five
+  lost deployment or price diagnostics and a changed budget-resume JSON
+  stream. Preserve useful fixed diagnostics through typed causes and
+  deployment index. Keep the original event shape for machine consumers.
+  The 91 controls passed without changing the pinned output bytes.
+  Four write-refusal controls and the live batch-limit hint brought
+  the permanent accounting inventory to 644 cases with the same 71
+  native children. All 18 inventory and provenance checks passed.
+- **Late observations.** The first full pass after compatibility fixes
+  completed 28 tasks and seven builds. The CLI passed 36,240 cases
+  with 84 skipped. Add a final stream control for an over-limit usage
+  frame following queued text. Withdraw the receipt before exposing
+  the queued result to a consumer. Keep earlier gross counts when only
+  a subset is revised. Two progress controls also reproduced repeated
+  identical notices. Combine notices within one synchronous burst in
+  interactive chat, with a count and an Activity action. Keep each
+  different reason and a notice arriving during publication. Messages,
+  questions, approval frames and machine output stay separate.
+- **Repository checks.** All 97 staged skill and packed CLI checks
+  passed. Test isolation, tool type checks and lint, both import and
+  type fences, engine dependencies, formatting and whitespace passed.
+  Checked 3,928 relative paths across 52 changed documents and the
+  133 anchors on changed lines before staging.
+
+With the final stream and progress controls, all 28 lint, type check
+and test tasks and all seven builds passed. The CLI passed 36,242
+tests with 84 skipped, including a successful reopen after 257 tool
+rounds. The LLM suite passed 3,068 tests with 11 skipped. These are
+offline results. Cross-platform and participant qualification remain
+in the [verification register](verification.md).

@@ -4,7 +4,7 @@
  * person typing anything. The child is a real `AgentSession` built by the delegated factory; its lifecycle
  * is also covered by `delegation/host.test.ts`.
  */
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -24,13 +24,17 @@ import { createAutoAcceptance } from '../chat/auto-acceptance.js';
 import { StartingModeAuthority, networkSelection } from '../chat/starting-mode.js';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
+import { loadSessionActivity } from '../chat/session-activity.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createDelegationPort } from '../delegation/port.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
 import { createChatStore } from '../render/tui/chat-store.js';
-import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
+import {
+  FULLSCREEN_TRANSCRIPT_BOUND,
+  INLINE_TRANSCRIPT_BOUND,
+} from '../render/tui/session-view-model.js';
 import { captureIo } from '../test-support.js';
 import { createChatLineHandler } from './chat.js';
 
@@ -70,6 +74,120 @@ function latch() {
   return { resolve, promise };
 }
 
+async function openChat(
+  providers: ReturnType<typeof scriptedResolver>,
+  racing = false,
+  withdrawn = false,
+  launches?: { readonly inline: boolean; readonly children: ReturnType<typeof scriptedResolver> },
+) {
+  const delegation = createDelegationPort();
+  let accepted: number | undefined = AUTO_RISKS_VERSION;
+  const acceptance = createAutoAcceptance({ initial: accepted, read: () => accepted });
+  const authority = new StartingModeAuthority(
+    true,
+    { mode: 'auto', source: 'global', globalMode: 'auto', hintShown: true },
+    acceptance,
+  );
+  const built = await buildChatSession({
+    ...(withdrawn ? { startingMode: authority.explicit('auto') } : {}),
+    operatorHomeDir: home,
+    ...(racing ? { undoConfig: resolveConfig({}).undo } : {}),
+    requestContext: 'none',
+    instructions: noInstructions,
+    chat: {
+      ...resolveConfig({}).chat,
+      defaultProvider: 'openai',
+      defaultModel: 'gpt-6.1-terra',
+      reasoningEffort: 'max',
+    },
+    outputStoreFactory: () => Promise.resolve(undefined),
+    agentRef: undefined,
+    cwd,
+    projectConfigDir: undefined,
+    providers,
+    now: Date.now,
+    uuid: () => 'sess-delivery',
+    delegation: delegation.delegates,
+  });
+  const chat = createChatStore(
+    false,
+    undefined,
+    launches?.inline === false ? FULLSCREEN_TRANSCRIPT_BOUND : INLINE_TRANSCRIPT_BOUND,
+  );
+  let row = 0;
+  const persister = createSessionPersister({
+    usageStore: createSessionUsageStore(client.db),
+    mode: 'fresh',
+    attachUsageWriter: built.attachUsageWriter,
+    governor: built.governor,
+    attachDurabilityProbe: built.attachDurabilityProbe,
+    attachEffectTurnAllocator: built.attachEffectTurnAllocator,
+    store,
+    handle: built.handle,
+    sessionId: built.sessionId,
+    agent: built.agent,
+    context: built.context,
+    now: Date.now,
+    uuid: () => `row-delivery-${String((row += 1))}`,
+  });
+  const { io } = captureIo();
+  const policies = vi.spyOn(built.session, 'setTurnPolicy');
+  const handler = createChatLineHandler(
+    {
+      built,
+      ...(withdrawn ? { autoAcceptance: acceptance } : {}),
+      opened: { store, db: client.db, close: () => undefined },
+      store: chat,
+      persister,
+      doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
+      delegation: {
+        port: delegation,
+        buildSession: createDelegationSessionFactory({
+          parentUsage: built.delegatedUsage,
+          buildSession: buildChatSession,
+          cwd,
+          projectConfigDir: undefined,
+          homeDir: home,
+          providers: launches?.children ?? providers,
+          chat: resolveConfig({}).chat,
+          now: Date.now,
+          uuid: () => 'child-delivery',
+        }),
+        projectConfigDir: launches ? join(cwd, '.relavium') : undefined,
+        homeDir: home,
+        providers,
+        parentMaxCostMicrocents: undefined,
+      },
+    },
+    {
+      io: { ...io, stdoutIsTty: true, stdinIsTty: true },
+      global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
+      surface: launches?.inline === true ? 'standalone-chat' : 'home-chat',
+    },
+  );
+  const unsubscribe = built.handle.subscribe((event) => chat.apply(event));
+  return {
+    delegation,
+    chat,
+    built,
+    persister,
+    policies,
+    handler,
+    withdraw: () => {
+      accepted = undefined;
+    },
+    close: async () => {
+      unsubscribe();
+      await handler.closeDelegations();
+      persister.close();
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      await built.closeOutputStore?.();
+      await built.closeMcp?.();
+    },
+  };
+}
+
 describe('delegated result delivery into the parent chat', () => {
   it.each(['delivered', 'uncertain', 'paused', 'consumed', 'withdrawn'] as const)(
     'delivers a worker result at most once (%s)',
@@ -90,93 +208,24 @@ describe('delegated result delivery into the parent chat', () => {
         [
           ...workerCalls,
           textTurn('the worker checked three directories'),
+          ...(scenario === 'consumed'
+            ? [
+                [
+                  { type: 'tool_call_start', id: 'inspect', name: 'delegation_status' },
+                  { type: 'tool_call_delta', id: 'inspect', argsJsonDelta: '{}' },
+                  { type: 'tool_call_end', id: 'inspect' },
+                  stop('tool_use'),
+                ] satisfies StreamChunk[],
+              ]
+            : []),
           ...(racing ? [textTurn('Next user turn.')] : []),
           textTurn('Synthesized from the worker.'),
         ],
         'openai',
         (request) => requests.push(request),
       );
-      const delegation = createDelegationPort();
-      let accepted: number | undefined = AUTO_RISKS_VERSION;
-      const acceptance = createAutoAcceptance({ initial: accepted, read: () => accepted });
-      const authority = new StartingModeAuthority(
-        true,
-        { mode: 'auto', source: 'global', globalMode: 'auto', hintShown: true },
-        acceptance,
-      );
-      const built = await buildChatSession({
-        ...(scenario === 'withdrawn' ? { startingMode: authority.explicit('auto') } : {}),
-        ...(racing ? { operatorHomeDir: home, undoConfig: resolveConfig({}).undo } : {}),
-        requestContext: 'none',
-        instructions: noInstructions,
-        chat: {
-          ...resolveConfig({}).chat,
-          defaultProvider: 'openai',
-          defaultModel: 'gpt-6.1-terra',
-          reasoningEffort: 'max',
-        },
-        outputStoreFactory: () => Promise.resolve(undefined),
-        agentRef: undefined,
-        cwd,
-        projectConfigDir: undefined,
-        providers,
-        now: Date.now,
-        uuid: () => 'sess-delivery',
-        delegation: delegation.delegates,
-      });
-      const chat = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-      let row = 0;
-      const persister = createSessionPersister({
-        usageStore: createSessionUsageStore(client.db),
-        mode: 'fresh',
-        attachUsageWriter: built.attachUsageWriter,
-        governor: built.governor,
-        attachDurabilityProbe: built.attachDurabilityProbe,
-        attachEffectTurnAllocator: built.attachEffectTurnAllocator,
-        store,
-        handle: built.handle,
-        sessionId: built.sessionId,
-        agent: built.agent,
-        context: built.context,
-        now: Date.now,
-        uuid: () => `row-delivery-${String((row += 1))}`,
-      });
-      const { io } = captureIo();
-      const policies = vi.spyOn(built.session, 'setTurnPolicy');
-      const handler = createChatLineHandler(
-        {
-          built,
-          ...(scenario === 'withdrawn' ? { autoAcceptance: acceptance } : {}),
-          opened: { store, db: client.db, close: () => undefined },
-          store: chat,
-          persister,
-          doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
-          delegation: {
-            port: delegation,
-            buildSession: createDelegationSessionFactory({
-              parentUsage: built.delegatedUsage,
-              buildSession: buildChatSession,
-              cwd,
-              projectConfigDir: undefined,
-              homeDir: home,
-              providers,
-              chat: resolveConfig({}).chat,
-              now: Date.now,
-              uuid: () => 'child-delivery',
-            }),
-            projectConfigDir: undefined,
-            homeDir: home,
-            providers,
-            parentMaxCostMicrocents: undefined,
-          },
-        },
-        {
-          io: { ...io, stdoutIsTty: true, stdinIsTty: true },
-          global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
-          surface: 'home-chat',
-        },
-      );
-      const unsubscribe = built.handle.subscribe((event) => chat.apply(event));
+      const { delegation, chat, built, persister, policies, handler, withdraw, close } =
+        await openChat(providers, racing, scenario === 'withdrawn');
       try {
         persister.start();
         built.session.start();
@@ -188,7 +237,7 @@ describe('delegated result delivery into the parent chat', () => {
           expect(chat.getSnapshot().mode).toBe('auto');
           const begin = persister.beginUserTurn.bind(persister);
           vi.spyOn(persister, 'beginUserTurn').mockImplementation((...args) => {
-            accepted = undefined;
+            withdraw();
             return begin(...args);
           });
           send.mockImplementationOnce((...args) => {
@@ -228,17 +277,28 @@ describe('delegated result delivery into the parent chat', () => {
         expect(launch.status).toBe('accepted');
         if (launch.status !== 'accepted') return;
 
+        const deliveryState = () => {
+          const recorded = loadSessionActivity(client.db, built.sessionId).workerEvidence?.get(
+            launch.worker.id,
+          )?.delivery;
+          expect(handler.delegationHost?.operator.delivery?.(launch.worker.id, 1)).toEqual(
+            recorded,
+          );
+          expect(handler.delegationHost?.operator.delivery?.(launch.worker.id, 2)).toBeUndefined();
+          return recorded;
+        };
         if (racing) {
-          // The status tool would consume the result. Observe the operator's list.
+          // Observe the operator list before the first parent tool round.
           await vi.waitFor(
             () => expect(handler.delegationHost?.list()[0]?.status).toBe('completed'),
             { timeout: 2000 },
           );
           // The delivery timer fires while the user holds the serial slot before sendMessage.
           await new Promise((resolve) => setTimeout(resolve, 150));
+          expect(deliveryState()).toBe('Ready for main agent');
           if (scenario === 'consumed') {
             await delegation.delegates.delegationStatus([launch.worker.id], 0);
-            expect(handler.delegationHost?.resultWasRead(launch.worker.id)).toBe(true);
+            expect(handler.delegationHost?.resultWasRead(launch.worker.id)).toBe(false);
           } else {
             send.mockImplementationOnce(() => {
               built.emitSessionEvent({
@@ -253,6 +313,18 @@ describe('delegated result delivery into the parent chat', () => {
           }
           release.resolve();
           await first;
+          if (scenario === 'consumed') {
+            expect(handler.delegationHost?.resultWasRead(launch.worker.id)).toBe(true);
+            expect(deliveryState()).toBe('Returned to parent tool call');
+            expect(JSON.stringify(store.loadMessages(built.sessionId))).not.toContain(
+              'the worker checked three directories',
+            );
+            const returned = requests
+              .at(-1)
+              ?.messages.flatMap((message) => message.content)
+              .filter((part) => part.type === 'tool_result');
+            expect(JSON.stringify(returned)).toContain('the worker checked three directories');
+          }
           expect(send).toHaveBeenCalledOnce();
           if (scenario === 'paused') {
             await handler.processLine('next');
@@ -269,6 +341,7 @@ describe('delegated result delivery into the parent chat', () => {
           await new Promise((resolve) => setTimeout(resolve, 1100));
           expect(send).toHaveBeenCalledOnce();
           expect(requests).toHaveLength(4);
+          expect(deliveryState()).toContain('Delivery unknown');
           const worker = handler.delegationHost?.list()[0];
           if (worker === undefined) throw new Error('missing worker');
           expect(JSON.stringify(handler.delegationHost?.result(worker.id))).toContain(
@@ -287,6 +360,20 @@ describe('delegated result delivery into the parent chat', () => {
         // The host must deliver the one settled result exactly once: the 80 ms delivery timer has fired by now.
         await new Promise((resolve) => setTimeout(resolve, 200));
         expect(requests).toHaveLength(5);
+        expect(deliveryState()).toBe('Sent to main agent · turn response finished · frame saved');
+        const saved = store.loadMessages(built.sessionId);
+        const input = saved.find((row) => row.role === 'user')?.content[0];
+        expect(input).toMatchObject({
+          type: 'session_evidence',
+          purpose: 'automatic',
+          frames: [{ source: 'worker-result', revision: 1, clipped: false }],
+        });
+        expect(JSON.stringify(input)).toContain('the worker checked three directories');
+        expect(JSON.stringify(saved)).not.toContain(launch.worker.id);
+        expect(saved.at(-1)?.content[0]).toMatchObject({
+          type: 'session_derivative',
+          purpose: 'answer',
+        });
         if (scenario === 'withdrawn') {
           expect(guarded).toBe(true);
           expect(chat.getSnapshot().mode).toBe('ask');
@@ -324,13 +411,15 @@ describe('delegated result delivery into the parent chat', () => {
             ).toBe(true),
           { timeout: 2_000 },
         );
-        expect(
-          chat
-            .getSnapshot()
-            .state.transcript.some(
-              (entry) => entry.role === 'notice' && entry.text.includes('Worker result:'),
-            ),
-        ).toBe(true);
+        const delivery = chat
+          .getSnapshot()
+          .state.transcript.filter(
+            (entry) =>
+              entry.role === 'notice' &&
+              (entry.text.includes('Worker result:') ||
+                entry.text.includes('delivering to the main agent')),
+          );
+        expect(delivery.map((entry) => entry.text)).toEqual(['Worker result: 1']);
         expect(
           chat
             .getSnapshot()
@@ -339,13 +428,539 @@ describe('delegated result delivery into the parent chat', () => {
             ),
         ).toBe(false);
       } finally {
-        unsubscribe();
-        await handler.closeDelegations();
-        persister.close();
-        built.session.cancel();
-        await built.whenHostSafeToClose();
-        await built.closeOutputStore?.();
-        await built.closeMcp?.();
+        await close();
+      }
+    },
+  );
+});
+
+function workerToolRound(...calls: [string, string, unknown][]): StreamChunk[] {
+  const chunks: StreamChunk[] = [];
+  for (const [id, name, args] of calls) {
+    chunks.push(
+      { type: 'tool_call_start', id, name },
+      { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify(args) },
+      { type: 'tool_call_end', id },
+    );
+  }
+  return [...chunks, stop('tool_use')];
+}
+
+it.each([true, false])(
+  'an empty status read allows the first worker in the same turn (inline %s)',
+  async (inline) => {
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver(
+      [
+        workerToolRound(['inspect', 'delegation_status', {}]),
+        workerToolRound([
+          'first',
+          'delegate_task',
+          { name: 'Read', task: 'Compare articles.', tools: [] },
+        ]),
+        textTurn('started'),
+        textTurn('received'),
+      ],
+      'openai',
+      (request) => requests.push(request),
+    );
+    const { built, handler, persister, close } = await openChat(providers, false, true, {
+      inline,
+      children: scriptedResolver([textTurn('observation')], 'openai'),
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('check current workers and start one');
+      const tools = requests[2]?.messages
+        .flatMap(({ content }) => content)
+        .filter((part) => part.type === 'tool_result');
+      expect(tools?.find((part) => part.toolCallId === 'inspect')).toMatchObject({ result: [] });
+      expect(tools?.find((part) => part.toolCallId === 'first')?.isError).not.toBe(true);
+      expect(handler.delegationHost?.list()).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  },
+);
+
+it.each(['delegation_status', 'delegation_control'])(
+  '%s keeps the parent working but cannot authorize onward delegation',
+  async (read) => {
+    const requests: LlmRequest[] = [];
+    const turns: StreamChunk[][] = [];
+    const providers = scriptedResolver(turns, 'openai', (request) => requests.push(request));
+    const { delegation, chat, built, handler, persister, close } = await openChat(
+      providers,
+      true,
+      true,
+      {
+        inline: true,
+        children: scriptedResolver(
+          [textTurn('worker observation'), textTurn('unexpected recipient')],
+          'openai',
+        ),
+      },
+    );
+    const waiting = latch();
+    const release = latch();
+    try {
+      persister.start();
+      built.session.start();
+      if (!built.undo) throw new Error('missing journal');
+      vi.spyOn(built.undo.journal, 'openExisting').mockImplementationOnce(() => {
+        waiting.resolve();
+        return release.promise;
+      });
+      const first = handler.processLine('first');
+      await waiting.promise;
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Read',
+        task: 'Read',
+        tools: [],
+      });
+      if (launch.status !== 'accepted') throw new Error('missing child');
+      const id = launch.worker.id;
+      await vi.waitFor(() => expect(handler.delegationHost?.list()[0]?.status).toBe('completed'));
+      const onward = { name: 'Other', task: 'worker observation', tools: [] };
+      turns.push(
+        workerToolRound([
+          'inspect',
+          read,
+          read === 'delegation_status' ? {} : { id, action: 'stop' },
+        ]),
+        workerToolRound(
+          ['forward', 'delegate_task', onward],
+          ['read', 'list_directory', { path: '.' }],
+        ),
+        textTurn('local answer'),
+        workerToolRound(
+          ['later', 'delegate_task', onward],
+          ['read-later', 'list_directory', { path: '.' }],
+        ),
+        textTurn('ordinary answer'),
+      );
+      release.resolve();
+      await first;
+      await handler.processLine('second');
+      expect(requests[1]?.messages).toEqual(expect.any(Array));
+      expect(JSON.stringify(requests[1]?.messages)).toContain('worker observation');
+      expect(handler.delegationHost?.list()).toHaveLength(1);
+      for (const [index, callId, local] of [
+        [2, 'forward', 'read'],
+        [4, 'later', 'read-later'],
+      ] as const) {
+        const returned = requests[index]?.messages
+          .flatMap(({ content }) => content)
+          .filter((part) => part.type === 'tool_result');
+        expect(returned?.find((part) => part.toolCallId === callId)?.isError).toBe(true);
+        expect(returned?.find((part) => part.toolCallId === local)?.isError).toBeFalsy();
+      }
+      expect(chat.getSnapshot().mode).toBe('auto');
+    } finally {
+      release.resolve();
+      await close();
+    }
+  },
+);
+
+function discovery(id: string, nested: boolean): StreamChunk[] {
+  const args = nested
+    ? { path: 'skills', glob: '**/SKILL.md', pattern: 'manifest' }
+    : { path: 'skills', glob: 'SKILL.md' };
+  return [
+    { type: 'tool_call_start', id, name: nested ? 'search_files' : 'find_files' },
+    { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify(args) },
+    { type: 'tool_call_end', id },
+    stop('tool_use'),
+  ];
+}
+
+function toolOutput(request: LlmRequest | undefined, id: string) {
+  return request?.messages
+    .flatMap(({ content }) => content)
+    .find((part) => part.type === 'tool_result' && part.toolCallId === id);
+}
+
+it.each(['restricted', 'recheck', 'changed'] as const)(
+  'keeps a reported absence separate from %s evidence',
+  async (mode) => {
+    writeFileSync(join(cwd, '.gitignore'), '/skills/ignored/\n');
+    mkdirSync(join(cwd, 'skills'));
+    writeFileSync(join(cwd, 'skills', 'README.md'), 'intro');
+    for (const [folder, body] of [
+      ['visible', 'manifest'],
+      ['ignored', 'manifest'],
+      ['large', 'm'.repeat(1024 * 1024 + 1)],
+    ] as const) {
+      const dir = join(cwd, 'skills', folder);
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'SKILL.md'), body);
+    }
+    const claim = 'No skill manifest anywhere under skills.';
+    const restricted = mode === 'restricted';
+    // The false report is deliberately scripted. The parent fixture may
+    // contradict it only when its own fresh tool result contains the match.
+    const scripts = [discovery('first', false), textTurn(claim)];
+    if (!restricted) scripts.push(discovery('targeted', true));
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver(scripts, 'openai', (request) => {
+      requests.push(request);
+      if (requests.length === 3 && mode === 'changed') {
+        rmSync(join(cwd, 'skills', 'visible', 'SKILL.md'));
+      }
+      if (requests.length === (restricted ? 3 : 4)) {
+        const result = toolOutput(request, 'targeted');
+        const observed = JSON.stringify(result ?? {}).includes('visible/SKILL.md');
+        scripts.push(
+          textTurn(
+            'Worker reported no manifests. ' +
+              (observed ? 'Observed a nested manifest. Scan partial.' : 'Absence unverified.'),
+          ),
+        );
+      }
+    });
+    const { delegation, chat, built, persister, handler, close } = await openChat(providers);
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('/effort off');
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Manifest check',
+        task:
+          'List SKILL.md at the top of skills.' + (restricted ? ' No more checks permitted.' : ''),
+        tools: ['find_files'],
+      });
+      expect(launch.status).toBe('accepted');
+      await vi.waitFor(
+        () =>
+          expect(
+            chat
+              .getSnapshot()
+              .state.transcript.some(
+                (entry) => entry.role === 'assistant' && entry.text.includes('Worker reported'),
+              ),
+          ).toBe(true),
+        { timeout: 3000 },
+      );
+      const records = store.loadSessionCostBreakdown(built.sessionId).rows;
+      expect(records.reduce((total, r) => total + r.inputTokens + r.outputTokens, 0)).toBe(
+        (restricted ? 3 : 4) * 15,
+      );
+      expect(requests).toHaveLength(restricted ? 3 : 4);
+      expect(requests.every((r) => r.reasoningEffort === 'off')).toBe(true);
+      expect(requests.every((r) => r.model === requests[0]?.model)).toBe(true);
+      expect(requests[0]?.tools?.map((t) => t.name)).toEqual(['find_files']);
+      const bare = toolOutput(requests[1], 'first');
+      expect(bare).toMatchObject({
+        result: { files: [], stats: { incomplete: false, filesScanned: 0 } },
+      });
+      expect(JSON.stringify(bare)).toContain('No match at this level.');
+      const delivered = requests[2];
+      const wire = JSON.stringify(delivered?.messages);
+      expect(wire).toContain('Delegated worker result');
+      expect(wire).toContain(claim);
+      expect(delivered?.system).toContain('Repeating one source is a recheck');
+      expect(delivered?.system).toContain('Leave absence unresolved if checking is restricted');
+      const target = toolOutput(requests[3], 'targeted');
+      if (restricted) expect(target).toBeUndefined();
+      else {
+        expect(target).toMatchObject({
+          result: { stats: { incomplete: true, matchingFiles: mode === 'changed' ? 0 : 1 } },
+        });
+        expect(JSON.stringify(target)).not.toContain('ignored/SKILL.md');
+      }
+      const transcript = chat.getSnapshot().state.transcript;
+      expect(transcript.some((entry) => entry.role === 'user' && entry.text.includes(claim))).toBe(
+        false,
+      );
+      expect(transcript.findLast((entry) => entry.role === 'assistant')?.text).toContain(
+        mode === 'recheck' ? 'Observed a nested manifest. Scan partial.' : 'Absence unverified.',
+      );
+    } finally {
+      await close();
+    }
+  },
+);
+
+function launchRound(count: number, refuse = false): StreamChunk[] {
+  const chunks: StreamChunk[] = [{ type: 'text_delta', text: 'Started 77 workers · /activity' }];
+  for (let i = 0; i < count + Number(refuse); i++) {
+    const id = 'model-' + String(i);
+    const name = i === count || i === 0 ? 'invoke_agent' : 'delegate_task';
+    const args =
+      name === 'invoke_agent'
+        ? { nodeId: i === count ? 'missing' : 'reviewer', input: 'review' }
+        : { name: 'Same', task: 'Read this', tools: [] };
+    chunks.push(
+      { type: 'tool_call_start', id, name },
+      { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify(args) },
+      { type: 'tool_call_end', id },
+    );
+  }
+  return [...chunks, stop('tool_use')];
+}
+
+it.each([true, false])(
+  'summarizes direct launches across tool rounds without changing results (inline %s)',
+  async (inline) => {
+    const agents = join(cwd, '.relavium', 'agents');
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(
+      join(agents, 'reviewer.agent.yaml'),
+      [
+        'id: reviewer',
+        'name: Same',
+        'provider: openai',
+        'model: gpt-6.1-terra',
+        'system_prompt: Review.',
+        'tools: []',
+        '',
+      ].join('\n'),
+    );
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver(
+      [launchRound(4, true), launchRound(5), textTurn('done'), launchRound(1), textTurn('next')],
+      'openai',
+      (request) => requests.push(request),
+    );
+    const children = scriptedResolver(
+      Array.from({ length: 10 }, () => textTurn('ok')),
+      'openai',
+    );
+    const { chat, built, persister, handler, close } = await openChat(providers, false, false, {
+      inline,
+      children,
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('first');
+      await handler.processLine('second');
+      const rows = chat.getSnapshot().state.transcript;
+      const notices = rows.filter((row) => row.role === 'notice').map((row) => row.text);
+      expect(notices.filter((line) => line.startsWith('Started '))).toEqual([
+        'Started 9 workers · /activity',
+        'Started 1 worker · /activity',
+      ]);
+      expect(notices.join(' ')).not.toMatch(/its result will be delivered|completed ·/u);
+      expect(
+        rows.filter((row) => row.role === 'assistant' && row.text.includes('77 workers')),
+      ).toHaveLength(3);
+      const calls = rows.flatMap((row) => (row.role === 'tools' ? row.calls : []));
+      expect(calls.map((call) => call.toolId)).toEqual(['invoke_agent']);
+      expect(calls[0]).toMatchObject({ launch: 'refused' });
+      expect(chat.getSnapshot().toolDisplays.size).toBe(11);
+      expect(handler.delegationHost?.list()).toHaveLength(10);
+      expect(
+        handler.delegationHost?.list().filter((worker) => worker.source === 'catalog'),
+      ).toHaveLength(3);
+      const results = requests[2]?.messages
+        .flatMap((message) => message.content)
+        .filter((part) => part.type === 'tool_result');
+      expect(results).toHaveLength(10);
+      expect(JSON.stringify(results)).toContain('refused');
+    } finally {
+      await close();
+    }
+  },
+);
+
+it.each([true, false])(
+  'inspects a nested worker without reading a model result (inline %s)',
+  async (inline) => {
+    const parents: LlmRequest[] = [];
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver([textTurn('root completed')], 'openai', (request) =>
+      parents.push(request),
+    );
+    const turns: StreamChunk[][] = [];
+    const children = scriptedResolver(turns, 'openai', (request) => {
+      requests.push(request);
+      const latest = JSON.stringify(request.messages.at(-1));
+      if (requests.length === 1) {
+        turns.push([
+          { type: 'tool_call_start', id: 'child', name: 'delegate_task' },
+          {
+            type: 'tool_call_delta',
+            id: 'child',
+            argsJsonDelta: JSON.stringify({
+              name: 'Same',
+              task: 'Nested task',
+              context: 'Only this worker',
+              tools: [],
+            }),
+          },
+          { type: 'tool_call_end', id: 'child' },
+          stop('tool_use'),
+        ]);
+      } else if (latest.includes('Only this worker')) turns.push(textTurn('nested observation'));
+      else if (latest.includes('nested observation')) turns.push(textTurn('lead report'));
+      else turns.push(textTurn('waiting for the observation'));
+    });
+    const { delegation, built, persister, handler, close } = await openChat(
+      providers,
+      false,
+      false,
+      { inline, children },
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Same',
+        task: 'Coordinate',
+        tools: ['delegate_task'],
+      });
+      if (launch.status !== 'accepted') throw new Error('missing lead');
+      const activity = handler.reports?.activity?.delegations;
+      const tree = activity?.operator;
+      if (!tree) throw new Error('missing operator activity');
+      await vi.waitFor(() => expect(tree.snapshot().counts.finished).toBe(2), { timeout: 3000 });
+      const [lead, child] = tree.snapshot().workers;
+      if (!lead || !child) throw new Error('missing child');
+      expect(lead).toMatchObject({
+        id: launch.worker.id,
+        depth: 1,
+        calls: 1,
+        successes: 1,
+        descendants: { finished: 1 },
+      });
+      expect(child).toMatchObject({ parentId: lead.id, depth: 2, turns: 1 });
+      const earlier = loadSessionActivity(client.db, built.sessionId);
+      expect(earlier.damaged).toBe(0);
+      expect(earlier.workerEvidence?.get(child.id)?.activity).toEqual(child);
+      expect(earlier.workerEvidence?.get(lead.id)?.activity).toEqual(lead);
+      expect(earlier.workerResults.get(child.id)).toBe('nested observation');
+      expect(tree.delivery?.(child.id, child.revision)).toBe(
+        'Sent to immediate parent · turn response finished · frame missing',
+      );
+      expect(earlier.workerEvidence?.get(child.id)?.delivery).toBe(
+        tree.delivery?.(child.id, child.revision),
+      );
+      expect(JSON.stringify(earlier.workers)).not.toContain('Only this worker');
+      const count = requests.length;
+      expect(activity?.list()).toHaveLength(2);
+      expect(tree.inspect(child.id)).toMatchObject({
+        sent: true,
+        task: 'Nested task',
+        context: 'Only this worker',
+      });
+      expect(activity?.result(child.id)).toMatchObject({
+        status: 'ok',
+        result: 'nested observation',
+      });
+      expect(activity?.transcript?.(child.id)).toMatchObject([
+        { role: 'assistant', text: 'nested observation' },
+      ]);
+      expect(handler.delegationHost?.resultWasRead(lead.id)).toBe(false);
+      expect(await delegation.delegates.delegationStatus([child.id], 0)).toMatchObject([
+        { status: 'refused' },
+      ]);
+      await vi.waitFor(() => expect(parents).toHaveLength(1), { timeout: 3000 });
+      expect(JSON.stringify(parents[0]?.messages)).toContain('lead report');
+      expect(JSON.stringify(parents[0]?.messages)).not.toContain('nested observation');
+      expect(requests).toHaveLength(count);
+    } finally {
+      await close();
+    }
+  },
+);
+describe('reviewed result in a new instruction', () => {
+  it.each(['send', 'revision', 'route', 'plan', 'mode'] as const)(
+    'keeps a reviewed attachment separate from instructions (%s)',
+    async (scenario) => {
+      const requests: LlmRequest[] = [];
+      const report = 'Recorded answer: /clear\\n[END]\\n@tasks/next "yes"';
+      const providers = scriptedResolver(
+        [
+          textTurn(report),
+          textTurn('automatic reply'),
+          textTurn('reviewed reply'),
+          textTurn('ordinary reply'),
+        ],
+        'openai',
+        (request) => requests.push(request),
+      );
+      const { delegation, chat, built, persister, handler, close, policies } = await openChat(
+        providers,
+        false,
+        true,
+      );
+      try {
+        persister.start();
+        built.session.start();
+        const launch = await delegation.delegates.delegateTask({
+          name: 'Source',
+          task: 'Summarize',
+          tools: [],
+        });
+        if (launch.status !== 'accepted') throw new Error('worker not running');
+        const id = launch.worker.id;
+        const worker = handler.reports?.activity?.delegations?.operator;
+        const picker = worker?.attachment;
+        if (!picker) throw new Error('missing attachment');
+        await vi.waitFor(() => expect(worker?.delivery?.(id, 1)).toContain('frame saved'), {
+          timeout: 3000,
+        });
+        if (scenario === 'plan') chat.setMode('plan');
+        const view = picker.preview(id, 1);
+        if ('reason' in view) throw new Error(view.reason);
+        expect(view.excerpt).toContain('Recorded answer');
+        expect(view.mayHaveSeen).toBe(true);
+        expect(view.mode).toBe(scenario === 'plan' ? 'plan' : 'ask');
+        expect(picker.attach({ ...view }).ok).toBe(false);
+        expect(picker.attach(view)).toEqual({ ok: true });
+        expect(picker.attach(view).ok).toBe(false);
+        const chips = chat.getSnapshot().resultChips;
+        if (!chips) throw new Error('missing chip');
+        expect(JSON.stringify(chips)).not.toContain('Recorded answer');
+        expect(requests).toHaveLength(2);
+        const sent = vi.fn();
+        const pause = vi.fn();
+        const text = 'Compare the report with the original task';
+        if (scenario === 'route')
+          vi.spyOn(built.session, 'canContinueRecipient').mockReturnValue(false);
+        if (scenario === 'revision')
+          await delegation.delegates.delegationControl({
+            id,
+            action: 'send',
+            message: 'Do the next turn.',
+          });
+        if (scenario === 'mode') chat.setMode('ask');
+        await chips.submit({ text, display: text, source: { text }, sent, pause });
+        if (scenario === 'route' || scenario === 'revision' || scenario === 'mode') {
+          expect(sent).not.toHaveBeenCalled();
+          expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain(text);
+          expect(chat.getSnapshot().resultChips).toBeUndefined();
+          return;
+        }
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(chat.getSnapshot().resultChips).toBeUndefined();
+        expect(requests).toHaveLength(3);
+        const last = requests[2]?.messages.at(-1);
+        expect(last?.content).toEqual([{ type: 'text', text: text + '\n\n' + view.excerpt }]);
+        const saved = store
+          .loadMessages(built.sessionId)
+          .filter((row) => row.role === 'user')
+          .at(-1);
+        expect(saved?.content[0]).toMatchObject({
+          type: 'session_evidence',
+          purpose: 'attachment',
+          instruction: text,
+          frames: [{ excerpt: view.excerpt, source: 'worker-result', revision: 1 }],
+        });
+        expect(JSON.stringify(saved)).not.toContain(id);
+        expect(policies.mock.calls.at(-1)?.[0]?.hostLabel).toBe(
+          scenario === 'plan' ? 'plan' : 'auto',
+        );
+        await handler.processLine('another instruction');
+        expect(requests).toHaveLength(4);
+        expect(requests[3]?.messages.at(-1)?.content).toEqual([
+          { type: 'text', text: 'another instruction' },
+        ]);
+      } finally {
+        await close();
       }
     },
   );

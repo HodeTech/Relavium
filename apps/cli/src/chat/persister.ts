@@ -22,6 +22,8 @@ import {
   interruptionMatchesTurnCompleted,
   type AgentSessionRecord,
   type SessionContext,
+  type SessionContentPart,
+  type SessionEvidenceInput,
   type SessionMessage,
   type SessionRecord,
   type SessionStatus,
@@ -35,6 +37,13 @@ import type { ChatSkills } from '../skills/session.js';
 
 import type { GovernorWiring, SessionUsageWriter } from './session-host.js';
 import type { SessionHostOwner } from './session-host-owner.js';
+import {
+  stageInstruction,
+  protection,
+  durableReply,
+  durableToolResult,
+  type SessionOriginBinding,
+} from './persisted-origin.js';
 import { deriveSessionTitle } from './session-title.js';
 
 /**
@@ -116,7 +125,7 @@ export interface SessionPersisterDeps {
   readonly mode: 'fresh' | 'adopt';
   /** Acquire before adopting the stored money state, release after closing receipts. */
   readonly claimSessionWriter?: () => () => void;
-  readonly verifyAdoption?: () => void;
+  readonly verifyAdoption?: () => readonly SessionMessage[];
   readonly attachUsageWriter: (writer: SessionUsageWriter) => void;
   readonly store: SessionStore;
   /**
@@ -160,6 +169,15 @@ export interface SessionPersisterDeps {
   readonly resolveModelCatalogId?: ModelCatalogIdResolver;
 }
 
+/** Private, single-submission acknowledgement. The terminal identity is stamped only
+ * after its transaction returns. An omitted stamp is never evidence of rollback. */
+export interface TurnReceipt {
+  saved: boolean;
+  earlier?: boolean;
+  sessionId?: string;
+  sequenceNumber?: number;
+}
+
 export interface SessionPersister {
   /** Insert the session row and subscribe the stream. Call once, before the first turn. Idempotent-guarded. */
   start(): void;
@@ -180,7 +198,13 @@ export interface SessionPersister {
   /** Durable completed archive, including history before a compact/trim boundary. */
   readonly hasSavedTurns: boolean;
   /** Record the user's text for the in-flight turn — the REPL calls this immediately before `sendMessage`. */
-  beginUserTurn(text: string, userDisplayText?: string): void;
+  beginUserTurn(
+    text: string,
+    userDisplayText?: string,
+    binding?: SessionOriginBinding,
+    evidence?: SessionEvidenceInput,
+    receipt?: TurnReceipt,
+  ): void;
   /**
    * Persist ONE conservative budget commitment (ADR-0074 §2/§4) — the estimate twin of the `cost:updated` write.
    *
@@ -241,7 +265,9 @@ export function createSessionPersister(
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let totalCostMicrocents = 0;
-  let pendingUserText: string | undefined;
+  let pendingUser: ReturnType<typeof stageInstruction> | undefined;
+  let origin: SessionOriginBinding | undefined;
+  let pendingReceipt: TurnReceipt | undefined;
   let pendingUserDisplayText: string | undefined;
   let hasSavedTurns = false;
   let flushApprovalDecisions: (() => void) | undefined;
@@ -274,17 +300,17 @@ export function createSessionPersister(
    *
    *  Staging is what makes the turn atomic (#228): the sequence counter and `realMessageSeqs` advance ONLY after
    *  the whole turn has been durably written, so a failed write leaves no phantom sequence behind. */
-  const stageText = (
+  const stageMessage = (
     seq: number,
     role: 'user' | 'assistant',
-    text: string,
+    part: SessionContentPart,
     modelCatalogId?: string,
   ): SessionMessage => ({
     id: deps.uuid(),
     sessionId: deps.sessionId,
     sequenceNumber: seq,
     role,
-    content: [{ type: 'text', text }],
+    content: [part],
     // Conditional spread ⇒ no explicit `undefined` under exactOptionalPropertyTypes; a user row never carries one.
     ...(modelCatalogId === undefined ? {} : { modelId: modelCatalogId }),
     timestamp: iso(),
@@ -311,7 +337,8 @@ export function createSessionPersister(
       sessionId: deps.sessionId,
       sequenceNumber,
       role: 'system',
-      content: summary.length > 0 ? [{ type: 'text', text: summary }] : [],
+      content:
+        summary.length > 0 ? [durableReply(summary, 'summary', origin, protection(origin))] : [],
       compaction: { droppedThroughSequence },
       timestamp: iso(),
     };
@@ -395,22 +422,30 @@ export function createSessionPersister(
    * inline; the ordering inside it is load-bearing and is documented where it happens.
    */
   const commitTurn = (
-    userText: string,
+    instruction: ReturnType<typeof stageInstruction>,
     userDisplayText: string | undefined,
     tokensUsed: { input: number; output: number },
     toolHistory: readonly SessionToolHistoryEntry[],
     interruption?: SessionInterruption,
   ): void => {
-    const nextTitle = title ?? deriveSessionTitle(userText);
+    const direct = instruction.type === 'session_evidence' ? instruction : undefined;
+    const scope = protection(origin, direct);
+    const titleSource =
+      instruction.type === 'text'
+        ? instruction.text
+        : instruction.type === 'session_instruction' || instruction.purpose === 'attachment'
+          ? instruction.instruction
+          : '';
+    const nextTitle = title ?? deriveSessionTitle(titleSource);
     // STAGE the whole turn against provisional sequence numbers, then write it in ONE transaction (#228).
     // Nothing in-memory moves until that write succeeds, so a failure leaves neither a half-written turn
     // in the transcript nor a phantom sequence in this process.
-    const user = stageText(sequenceNumber, 'user', userText);
+    const user = stageMessage(sequenceNumber, 'user', instruction);
     const staged: SessionMessage[] = [user];
     for (const entry of toolHistory) {
       for (const [role, content] of [
         ['assistant', [entry.call]],
-        ['tool', [entry.result]],
+        ['tool', [durableToolResult(entry.result, scope)]],
       ] as const) {
         staged.push({
           id: deps.uuid(),
@@ -425,7 +460,12 @@ export function createSessionPersister(
     if (interruption === undefined) {
       // An explicit terminal, even for empty text, distinguishes completion from an interrupted tool loop.
       staged.push(
-        stageText(sequenceNumber + staged.length, 'assistant', assistantText, turnModelCatalogId),
+        stageMessage(
+          sequenceNumber + staged.length,
+          'assistant',
+          durableReply(assistantText, 'answer', origin, scope),
+          turnModelCatalogId,
+        ),
       );
     } else {
       // ADR-0119: a RETAINED INTERRUPTED turn ends in an interruption row instead of an answer — role `system`
@@ -556,27 +596,28 @@ export function createSessionPersister(
         if (
           (event.interruption !== undefined ||
             (event.error === undefined && event.stopReason !== 'aborted')) &&
-          pendingUserText !== undefined
+          pendingUser !== undefined
         ) {
           // Derive the title HERE (not in beginUserTurn) — from the FIRST user message of an exchange that PERSISTS (a
           // completed one, or a turn retained as interrupted, ADR-0119) of a titleless session, so a rolled-back turn
           // never labels the row. A blank message yields
           // undefined, so the next non-blank completed message becomes the title; a resumed session keeps its own.
-          // A failed write already skipped the reset below by throwing, so `pendingUserText` survived — but
+          // A failed write already skipped the reset below by throwing, so `pendingUser` survived — but
           // only by ACCIDENT, and the next `beginUserTurn` overwrote it anyway, losing an exchange the
           // in-memory session still showed (#W15-4). The failure is now latched as well, which is what makes
           // `beginUserTurn` refuse the overwrite and the host refuse further egress.
-          // The guard above already narrowed it; capture it so the callback closes over a `string` rather
+          // The guard above already narrowed it. Capture the validated part rather
           // than re-asserting one (CLAUDE.md rule 1 — no unsafe `as`).
-          const userText = pendingUserText;
+          const instruction = pendingUser;
           persistDurably(() => {
             commitTurn(
-              userText,
+              instruction,
               pendingUserDisplayText,
               event.tokensUsed,
               event.toolHistory ?? [],
               event.interruption,
             );
+            if (pendingReceipt) pendingReceipt.saved = true;
           });
         } else {
           // A turn the engine did NOT retain persists no messages and accumulates no TOKENS, but the row is still
@@ -585,8 +626,13 @@ export function createSessionPersister(
             deps.store.updateSession(record('active'));
           });
         }
+        if (pendingReceipt && !durabilityFailure) {
+          pendingReceipt.sessionId = deps.sessionId;
+          pendingReceipt.sequenceNumber = event.sequenceNumber;
+        }
         skills?.discardTurn();
-        pendingUserText = undefined;
+        pendingUser = undefined;
+        pendingReceipt = undefined;
         pendingUserDisplayText = undefined;
         assistantText = '';
         turnModelCatalogId = undefined;
@@ -682,7 +728,7 @@ export function createSessionPersister(
       if (started) return;
       releaseSessionWriter = deps.claimSessionWriter?.();
       try {
-        deps.verifyAdoption?.();
+        const adoptedMessages = deps.verifyAdoption?.();
         // A resumed session's row already exists (the prior process inserted it); re-INSERTing would hit the
         // UNIQUE primary key and crash on start. Fresh owners use the atomic creation API; resume must
         // adopt an existing row and hydrate its running totals BEFORE any turn flushes — otherwise the first resumed
@@ -717,7 +763,7 @@ export function createSessionPersister(
           // `user` rolled back), NOT a bare role filter. A role-only seed would include a rolled-back trailing
           // `user` the engine dropped, making the next compaction's boundary off-by-one → a silent kept-message
           // loss (the step-3 review data-loss trap). One shared projection ⇒ the host + engine can never drift.
-          const messages = deps.store.loadMessages(deps.sessionId);
+          const messages = adoptedMessages ?? deps.store.loadMessages(deps.sessionId);
           hasSavedTurns = completedSessionTurns(messages, false).length > 0;
           realMessageSeqs.push(...resumableMessageSequences(messages));
           turnBoundarySeqs.push(...resumableTurnBoundarySequences(messages));
@@ -761,17 +807,28 @@ export function createSessionPersister(
     get hasSavedTurns(): boolean {
       return hasSavedTurns;
     },
-    beginUserTurn(text: string, userDisplayText?: string): void {
+    beginUserTurn(
+      text: string,
+      userDisplayText?: string,
+      binding?: SessionOriginBinding,
+      evidence?: SessionEvidenceInput,
+      receipt?: TurnReceipt,
+    ): void {
       // A staged turn that is still pending because its write FAILED must never be overwritten (#W15-4) —
       // that overwrite is how the durable transcript lost an exchange the in-memory session still had. The
       // host refuses new egress once `durabilityFailure` is set, so this is the backstop rather than the
-      // gate; on the healthy path `pendingUserText` is always cleared by the turn terminal above.
+      // gate; on the healthy path `pendingUser` is always cleared by the turn terminal above.
       if (durabilityFailure !== undefined) return;
       // Only STAGE the user text; the title is derived when (and if) the exchange COMPLETES + persists (see
       // `session:turn_completed`). Deriving it here would stamp the session row with a title from an ABORTED /
       // errored first turn whose message rows are rolled back (a turn the engine does not retain) — a label with no
       // transcript behind it.
-      pendingUserText = text;
+      if (binding && origin && origin !== binding)
+        throw new Error('Cannot change the live conversation owner.');
+      origin ??= binding;
+      pendingUser = stageInstruction(text, origin, evidence);
+      pendingReceipt = receipt;
+      if (receipt) receipt.earlier = hasSavedTurns;
       pendingUserDisplayText = userDisplayText;
       assistantText = '';
       turnModelCatalogId = undefined; // a fresh turn: attribute the assistant row to THIS turn's egress, never a prior one

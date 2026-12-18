@@ -115,6 +115,17 @@ export type {
   MergeStrategy,
 } from './run-plan.js';
 
+// ADR-0241 — opt-in assessment for an admitted job.
+export {
+  defineWorkflowDeliverable,
+  type ExpectedWorkflowDeliverable,
+  type WorkflowAssessment,
+  type WorkflowDeliverable,
+  type WorkflowDelivery,
+  type WorkflowInspection,
+  type WorkflowReviewReport,
+} from './engine/deliverable.js';
+
 // Expression sandbox (1.AB) — the deterministic, resource-capped QuickJS-wasm evaluator for the bare
 // JS condition / transform / merge_fn expressions (ADR-0027; expression-sandbox-spec.md). The 1.P node
 // handlers create one sandbox and call `evaluate`; failures surface as the typed `SandboxError` above.
@@ -391,6 +402,7 @@ export type { SessionHandle, SessionStreamHandleEvent } from './engine/session-h
 // emits a WorkflowDefinition as deterministic, round-trippable YAML; `serializeAgent` is its `.agent.yaml`
 // counterpart (the CLI authoring 2.J `create`/`import`/`export` path); `sessionToWorkflow` maps a persisted
 // session + transcript into a linear-chain scaffold (ADR-0026; agent-session-spec.md §"Export to workflow").
+export { SessionExportOriginError } from './export/session-origin.js';
 export { serializeWorkflow, serializeAgent, sessionToWorkflow } from './export/serializer.js';
 export { readSessionExportMarker } from './export/session-marker.js';
 

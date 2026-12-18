@@ -48,6 +48,7 @@ import {
   skillReadSummary,
 } from '../skills/tools.js';
 
+import { GLOB_EXAMPLE, LIST_GLOB_EXAMPLE } from './discovery-summary.js';
 import {
   ASK_USER_DESCRIPTION,
   ASK_USER_LLM_PARAMS,
@@ -68,6 +69,7 @@ import {
   ToolExecutionError,
   ToolPolicyError,
   ToolUnavailableError,
+  WorkflowPreparationRefusal,
   ToolPreparationError,
   ToolCancelledError,
 } from './errors.js';
@@ -423,7 +425,9 @@ const findFilesTool = defineBuiltin({
     fields: [{ name: 'glob', value: args.glob }],
   }),
   description:
-    'Find authorized files by a bounded in-house glob, respecting root ignore rules. Results are sorted newest first within the scanned set; incomplete traversal and limits are explicit.',
+    'Find authorized files by glob, respecting root ignore rules. ' +
+    GLOB_EXAMPLE +
+    ' Results are newest first within the scanned set. filesScanned counts candidates. Check stats.incomplete for skips or limits before inferring absence.',
   args: z.object({ path: utf8String(4096, 1).default('.'), glob: utf8String(4096, 1) }).strict(),
   llmVisibleParams: {
     type: 'object',
@@ -437,7 +441,8 @@ const findFilesTool = defineBuiltin({
         type: 'string',
         maxLength: 4096,
         description:
-          'File glob, at most 4096 UTF-8 bytes; supports *, ? and **, not regular expressions.',
+          'File glob up to 4096 UTF-8 bytes. Supports *, ? and **. No regular expressions. ' +
+          GLOB_EXAMPLE,
       },
     },
     required: ['glob'],
@@ -460,7 +465,9 @@ const searchFilesTool = defineBuiltin({
     fields: [{ name: 'pattern', value: args.pattern }],
   }),
   description:
-    'Search authorized UTF-8 text for a literal, with optional case and whole-word matching. The path is a directory, not a file. For one known file, use read_file, or search its containing directory with a filename glob. Respects root ignore rules and refuses confidentiality paths. Scan, match and line limits are explicit: when stats.incomplete is true the matches are only a partial answer, so narrow path or glob before concluding that the literal is absent. Results do not confer read-before-edit evidence.',
+    'Search authorized UTF-8 text for a literal, with optional case and whole-word matching. Set path to a directory. For a known file, use read_file or search its directory with a filename glob. ' +
+    GLOB_EXAMPLE +
+    ' Respects root ignore rules and refuses confidentiality paths. filesScanned counts candidates. When stats.incomplete is true the matches are only a partial answer. Check skips and narrow path or glob before concluding that the literal is absent. Results do not confer read-before-edit evidence.',
   args: z
     .object({
       path: utf8String(4096, 1).default('.'),
@@ -497,7 +504,8 @@ const searchFilesTool = defineBuiltin({
       glob: {
         type: 'string',
         maxLength: 4096,
-        description: 'Optional file glob, at most 4096 UTF-8 bytes; not a regular expression.',
+        description:
+          'Optional file glob up to 4096 UTF-8 bytes. No regular expressions. ' + GLOB_EXAMPLE,
       },
     },
     required: ['pattern'],
@@ -837,7 +845,9 @@ const listDirectoryTool = defineBuiltin({
   id: 'list_directory',
   preview: (args) => ({ kind: 'operation', target: args.path, fields: [] }),
   description:
-    'List directory contents, optionally recursive with a glob filter. CLI results normally cap at 200 entries. Results stopped by that cap state the entry limit; results stopped by another traversal bound state their incompleteness without an entry limit. Omitted-entry counts remain unknown.',
+    'List directory contents with an optional glob filter. ' +
+    LIST_GLOB_EXAMPLE +
+    ' CLI results normally cap at 200 entries. Results stopped by that cap state the entry limit. Other traversal bounds report incompleteness without an entry limit. Omitted-entry counts remain unknown.',
   args: z
     .object({
       path: utf8String(4096, 1),
@@ -856,13 +866,13 @@ const listDirectoryTool = defineBuiltin({
       },
       recursive: {
         type: 'boolean',
-        description: 'Include nested directory entries when true; defaults to false.',
+        description:
+          'Visit subdirectories when true. Defaults to false. A glob must also match the relative path.',
       },
       glob: {
         type: 'string',
         maxLength: 4096,
-        description:
-          'Optional glob pattern, at most 4096 UTF-8 bytes, used to filter the returned directory entries; empty is allowed.',
+        description: 'Optional glob up to 4096 UTF-8 bytes. Empty is allowed. ' + LIST_GLOB_EXAMPLE,
       },
     },
     required: ['path'],
@@ -1540,6 +1550,48 @@ const listAgentsTool = defineBuiltin({
   },
 });
 
+const workflowNames = z
+  .array(
+    z
+      .string()
+      .max(63)
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
+  )
+  .max(32);
+const listWorkflowsTool = defineBuiltin({
+  id: 'list_workflows',
+  description:
+    'List only project workflow names deliberately shared with this chat. Each page holds eight names. Use nextPage when present. An empty page says nothing about other workflows. This never starts a run.',
+  args: z.object({ page: z.number().int().min(1).max(4).optional() }).strict(),
+  llmVisibleParams: {
+    type: 'object',
+    properties: {
+      page: { type: 'integer', minimum: 1, maximum: 4, description: 'Page number, starting at 1.' },
+    },
+    additionalProperties: false,
+  },
+  policy: MEDIA_POLICY,
+  requiresDelegate: 'listWorkflows',
+  dispatch: async ({ page = 1 }, _host, ctx) => {
+    if (!ctx.listWorkflows) throw new ToolUnavailableError('list_workflows', 'listWorkflows');
+    try {
+      const parsed = workflowNames.safeParse(await ctx.listWorkflows(ctx.signal));
+      if (!parsed.success || ctx.signal?.aborted === true) return { status: 'unavailable' };
+      const sorted = [...new Set(parsed.data)].sort();
+      const end = 8 * page;
+      return {
+        status: 'ok',
+        names: sorted.slice(end - 8, end),
+        ...(sorted.length > end ? { nextPage: page + 1 } : {}),
+      };
+    } catch (cause) {
+      if (ctx.signal?.aborted === true || (cause instanceof Error && cause.name === 'AbortError'))
+        throw cause;
+      return { status: 'unavailable' };
+    }
+  },
+});
+
 const delegateTaskTool = defineBuiltin({
   id: 'delegate_task',
   description:
@@ -1559,7 +1611,7 @@ const delegateTaskTool = defineBuiltin({
         minLength: 1,
         maxLength: 4_000,
         description:
-          'Optional focus or expertise. It is bounded, clamped data; it cannot widen the specialist’s tools or authority.',
+          'Optional focus or expertise, labelled as user data. It cannot grant authority.',
       },
       task: {
         type: 'string',
@@ -1570,7 +1622,8 @@ const delegateTaskTool = defineBuiltin({
       context: {
         type: 'string',
         maxLength: 8_000,
-        description: 'Optional provenance-labelled context the specialist may read.',
+        description:
+          'Include task-specific context explicitly. No parent chat, Notes, skills or project instructions are inherited.',
       },
       files: {
         type: 'array',
@@ -1593,7 +1646,7 @@ const delegateTaskTool = defineBuiltin({
           description: 'One built-in tool id.',
         },
         description:
-          'Optional requested read tools. The host clamps them to the parent’s grant and the read-only floor.',
+          'Omit for all eligible tools. An empty list requests none. A list narrows the parent grant subject to read-only, relay and depth limits. Check the launch grant and use only tools offered this turn.',
       },
     },
     required: ['name', 'task'],
@@ -1664,12 +1717,18 @@ const delegationControlTool = defineBuiltin({
           'Queue a follow-up (send), answer the question the worker is waiting on (answer), or stop it (stop).',
       },
       id: { type: 'string', minLength: 1, description: 'The worker id from its receipt.' },
+      questionRevision: {
+        type: 'integer',
+        minimum: 1,
+        description:
+          'Required only for answer. Copy the revision from this pending question. Never reuse an answer for a different question.',
+      },
       message: {
         type: 'string',
         minLength: 1,
         maxLength: 8_000,
         description:
-          'The follow-up or the person’s answer; required for send and answer, rejected for stop.',
+          'For send, provide the follow-up. For answer, use the person’s exact answer on one line of at most 500 code points. For a multi-question or multi-select card use “Return all recorded answers” after the person answers. Omit for stop.',
       },
     },
     required: ['action', 'id'],
@@ -1692,7 +1751,7 @@ const delegationControlTool = defineBuiltin({
 const authorWorkflowTool = defineBuiltin({
   id: 'author_workflow',
   description:
-    "Create one new project workflow from strict YAML. The host validates it as a generated workflow: read-only project tools only, no secrets, no MCP servers, a manual trigger, text output only, and sandboxed project scope. Before authoring, open the `workflow-authoring` skill with use_skill when it is offered; it carries the exact generated subset, a valid example and the common rejection causes. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. This is a reviewed file write: the operator approves the destination, and an existing file is never overwritten. After it is saved, request a run with run_workflow.",
+    "Create one new project workflow from strict YAML. The host validates it as a generated workflow: read-only project tools only, no secrets, no MCP servers, a manual trigger, text output only, and sandboxed project scope. Before authoring, open the `workflow-authoring` skill with use_skill when it is offered; it carries the exact generated subset, a valid example and the common rejection causes. A minimal document is `schema_version: '1.0'` plus `workflow: { id, agents: [{ id, provider, model, system_prompt, tools }], nodes: [input, agent, output], edges }`; use inline agents and direct data references. This is a reviewed file write: the operator reviews the new file and its destination, and an existing file is never overwritten. Saving does not authorize a run.",
   args: z
     .object({
       slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u),
@@ -1734,6 +1793,26 @@ const authorWorkflowTool = defineBuiltin({
     fields: [{ name: 'workflow', value: args.slug }],
   }),
   requiresDelegate: 'authorWorkflow',
+  prepare: (args, _host, ctx) => {
+    const prepare = ctx.authorWorkflow?.prepare;
+    if (!prepare || !ctx.approval?.confirm)
+      throw new ToolUnavailableError('author_workflow', 'interactive workflow review');
+    const result = prepare(args);
+    if (result.status === 'refused') throw new WorkflowPreparationRefusal(result.reason);
+    const { review, publish } = result;
+    if (
+      review.kind !== 'operation' ||
+      !review.target ||
+      review.fields.at(-1)?.name !== 'YAML' ||
+      !review.fields.at(-1)?.value
+    )
+      throw new ToolUnavailableError('author_workflow', 'workflow document');
+    return Promise.resolve({
+      preview: review,
+      dispatch: (context) => publish(context.signal),
+      release: () => undefined,
+    });
+  },
   dispatch: (args, _host, ctx) => {
     if (ctx.authorWorkflow === undefined)
       throw new ToolUnavailableError('author_workflow', 'authorWorkflow');
@@ -1763,7 +1842,8 @@ const runWorkflowTool = defineBuiltin({
       workflow: {
         type: 'string',
         pattern: '^[a-z0-9][a-z0-9-]{0,62}$',
-        description: 'The catalog slug of a saved project workflow to queue for confirmation.',
+        description:
+          'Use a slug shared through list_workflows, supplied by the user or just saved in this chat. Never guess names.',
       },
       yaml: {
         type: 'string',
@@ -2125,6 +2205,7 @@ export const BUILTIN_TOOLS: readonly ToolDef[] = [
   readMediaTool,
   invokeAgentTool,
   listAgentsTool,
+  listWorkflowsTool,
   delegateTaskTool,
   delegationStatusTool,
   delegationControlTool,

@@ -50,6 +50,7 @@ not contain a `..` segment, and must not be an absolute path or a home alias.
     name: string;
     agentId: string;       // catalog id or ephemeral id
     source: 'catalog' | 'ephemeral';
+    grant?: DelegationGrant; // current host, absent on older receipts
     status: 'starting' | 'running';
     task: string;          // bounded display copy (280 chars)
     startedAt: number;     // wall-clock ms
@@ -57,6 +58,14 @@ not contain a `..` segment, and must not be an absolute path or a home alias.
   note: string;            // model source, result delivery and any omitted tools
 }
 ```
+
+The [grant](../../../packages/shared/src/delegation.ts) identifies inherited,
+explicitly requested or catalog selection, current and remaining depth,
+the question relay, up to 16 granted tools and up to 64 omissions.
+Each recognized omission has one reason (`depth`, `no_relay`, `not_granted`,
+`excluded` or `not_requested`). Count unknown names without echoing them.
+The operator can compare this decision to the tools actually wired after
+startup. An accepted launch alone proves neither use nor completion.
 
 A host refusal is a normal tool result, not a tool failure:
 `{ status: 'refused', reason: string }`. The model reads the reason and adapts; it is never invited to retry a
@@ -76,7 +85,7 @@ result marks it **consumed**: the host will not deliver the same result again as
 reading it in `/activity` or the agents dock does not consume it. A live worker's snapshot carries a bounded
 `question` while it waits on an answer.
 
-`delegation_control({ action: 'send' | 'stop' | 'answer', id, message? })`:
+`delegation_control({ action: 'send' | 'stop' | 'answer', id, message?, questionRevision? })`:
 
 - `send` queues one labelled follow-up (sender, order, delivery state). A follow-up is data; it is never approval
   and cannot widen a grant.
@@ -135,16 +144,21 @@ Result:
 ```
 
 - Delivery happens at the next safe boundary: after the current parent turn settles, or immediately when the
-  parent is idle. Results and questions that settle together are batched.
-- The parent transcript gets a notice (`Worker result: …`), not a user row; the durable user-role message still
-  carries the framed result for resume. A resumed transcript draws a `Worker result:`/`Worker question:` display
-  as a notice, not as a sentence the person appears to have written.
+  parent is idle. The root holds up to 32 deliveries and takes at most
+  eight frames fitting a combined 24 KiB envelope per turn. Preserve
+  the next eligible item for a later batch. Recheck ownership and expiry.
+- The live parent sees the framed payload. The transcript distinguishes
+  a worker delivery from an instruction. Store inert excerpts with
+  [typed origin](agent-session-spec.md#origin-of-delegated-messages).
+  A historical excerpt cannot reinstate a live parent or answer a question.
 - A worker that failed is delivered with its disposition and recorded error; the model must not invent a result.
   An **explicit stop** is not auto-delivered (it spends no parent turn); its recorded disposition and result stay
   readable in `/activity` and through `delegation_status`.
 - Check the result again when selecting a delivery inside the turn lock.
   A model read through `delegation_status` suppresses that exact completed
-  result, including one queued behind a user turn. A follow-up replaces
+  result only after the registry returns the complete matching item.
+  A cancelled, replayed, failed or truncated read cannot consume delivery.
+  This includes a result queued behind a user turn. A follow-up replaces
   the earlier result. Reading the running status cannot consume the next
   answer. The same rules apply to nested workers.
 - A one-off specialist's frame directs reuse requests to a separately reviewed
@@ -165,8 +179,13 @@ publishes a framed question to the **parent model**, which asks the person with 
 answer back with `delegation_control {action:'answer'}`.
 
 - The relay is framed as data; it cannot widen the child's tools.
-- The answer becomes the person's free text (`answers: [{ selected: [], other: '…' }]`) in the child's tool
-  result. The child still says any decision it relies on in its own reply.
+- Preserve the ordered questions, descriptions, choices and selection mode. The parent presents
+  the same card. Bind its answers to the pending worker, revision and turn. The answer action
+  includes the current positive `questionRevision`. For a single choice or a free answer,
+  provide the person's words on one line, up to 500 code points. For a card with multiple
+  questions or multiple selection, use `Return all recorded answers` after the person answers.
+  Only the host can supply those recorded values. Preserve each question's selections and free
+  text separately across nested relays. A stale card or a substituted answer cannot resolve it.
 - A question times out after ten minutes, or resolves as skipped when the host has no relay or the chat closes.
   A skipped question is a normal result, not an error.
 - A question is not approval. A governed action is still refused in a child.
@@ -288,7 +307,9 @@ A persistent definition must be reviewed through operator-owned authoring. A mod
 
 ## Viewing workers
 
-The interactive chat draws a compact one-line **work dock** whenever this chat has work. `Down` on an empty
+The [chat guide](../cli/chat-session.md) covers launch summaries and dock visibility.
+Live inspection distinguishes the tools granted at launch, those wired after construction
+and the reasons for omissions when available. `Down` on an empty
 composer opens the **work sheet** (also `/activity`): its **Agents** tab lists the delegated workers and its
 **Workflows** tab the inline runs plus the Home's saved run. `←/→` switches tabs, `↑/↓` selects, `Enter` opens
 the selected item, `[r]` refreshes and `[s]` stops a live worker, inline run or hosted leg. A worker opens its
@@ -298,6 +319,11 @@ sheet opens through a running turn as an inspection; its actions keep the turn g
 Workflows tab has no Home-owned saved run. After `chat resume`, the bounded session journal restores settled
 workers and inline runs under **Earlier in this session**: their recorded result or summary opens read-only, and
 the live chat flow, node detail and stop action are not offered for work from the previous process.
+
+The operator can inspect descendants on their own branches and stop
+a reviewed live subtree. These actions use the owner of that branch.
+The model can see and control only its own direct workers. Loading the
+journal confers no live grant. See [Activity and attachment](../cli/chat-session.md#review-and-use-a-worker-result).
 
 ## What is not in this increment
 

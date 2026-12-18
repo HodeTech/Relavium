@@ -786,9 +786,19 @@ it('a missing parent permits correction only during write preparation', async ()
     const failure = new ToolPreparationError('missing_parent');
     if (beforeEffect) f.prepareWrite.mockRejectedValue(failure);
     else f.execute.mockRejectedValue(failure);
-    await expect(f.registry.dispatch(f.call, context({ effects }))).rejects.toMatchObject({
+    const live: ToolLiveEvent[] = [];
+    await expect(
+      f.registry.dispatch(
+        f.call,
+        context({ effects, onToolLiveEvent: (event) => live.push(event) }),
+      ),
+    ).rejects.toMatchObject({
       recoverable: beforeEffect,
       retryable: false,
+    });
+    expect(live.at(-1)).toMatchObject({
+      phase: 'completed',
+      writeOutcome: beforeEffect ? 'missing_parent' : 'uncertain',
     });
     if (beforeEffect) {
       expect(effects.prepare).not.toHaveBeenCalled();

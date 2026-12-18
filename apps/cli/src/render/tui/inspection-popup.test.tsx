@@ -267,6 +267,48 @@ describe('the popup on the grid', () => {
     expect(frame.some((row) => BOTTOM.test(row))).toBe(true);
   });
 
+  it.each([true, false])(
+    'opens a stopped turn in /details and steps back without an approval (alternate %s)',
+    async (alternate) => {
+      const m = mount(alternate, { cols: 80, rows: 24 });
+      const stamp = { sessionId: 'chat', timestamp: '2026-12-18T00:00:00.000Z' };
+      m.store.stageTurnDetails(
+        { saved: true, earlier: true, sessionId: 'chat', sequenceNumber: 2 },
+        'ask',
+        true,
+      );
+      m.store.apply({ ...stamp, type: 'session:turn_started', sequenceNumber: 1 });
+      m.store.apply({
+        ...stamp,
+        type: 'session:turn_completed',
+        sequenceNumber: 2,
+        stopReason: 'aborted',
+        interruption: { reason: 'aborted' },
+        tokensUsed: { input: 21, output: 1 },
+        toolStop: { uncertain: true },
+      });
+      m.store.openDetails();
+      await vi.waitFor(() => expect(m.rowsWith('Stopped turn').length).toBeGreaterThan(1));
+      await pause(80);
+      m.input.push('\r');
+      await vi.waitFor(() => expect(m.store.getSnapshot().review?.screen).toBe('full'));
+      await vi.waitFor(() =>
+        expect(m.rowsWith('Earlier chat').join(' ')).toContain('Saved through the stop'),
+      );
+      const frame = m.rowsWith('Earlier chat').join(' ');
+      expect(frame).toContain('The file may have changed.');
+      expect(frame).toContain('Worker results');
+      expect(frame).toContain('/activity');
+      expect(frame).toContain('What a new message can include');
+      expect(frame).not.toMatch(/Details expired|Ctrl\+Y|outcome unknown/u);
+      m.input.push(ESC);
+      await vi.waitFor(() => expect(m.store.getSnapshot().review?.screen).toBe('list'));
+      expect(m.store.getSnapshot().review?.selected).toBe(0);
+      m.input.push(ESC);
+      await vi.waitFor(() => expect(m.store.getSnapshot().review).toBeUndefined());
+    },
+  );
+
   it('/details opens the call list in the same container, from chat, with no answer rows', async () => {
     const m = mount(true, { cols: 80, rows: 24 });
     await pause(40);

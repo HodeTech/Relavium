@@ -21,11 +21,14 @@ import { z } from 'zod';
 import { offlineResolution, scriptedProvider } from '../chat/test-support.js';
 import { runInlineWorkflow } from '../chat/inline-workflow.js';
 import { createSessionPersister } from '../chat/persister.js';
+import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { loadChatConfig } from '../config/load.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { executeCommand } from '../commands/dispatch.js';
 import { captureIo, parseNdjson } from '../test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createProviderResolver } from '../engine/providers.js';
+import { bundledFeatures, bundledProviderSetup } from '../engine/signed-catalog/setup-proposals.js';
 import { withPackagedChat } from '../home/packaged-chat.test-support.js';
 import { noInstructions } from '../instructions/options.js';
 import { DelegationHost } from './host.js';
@@ -100,6 +103,8 @@ async function savantSession(home: string, db: Db, workflows: boolean) {
     },
     ...(workflows
       ? {
+          startingMode: createStartingModeRuntime(loadChatConfig({ home, cwd }), true).forBuild(cwd)
+            .startingMode,
           delegation: {
             invokeAgent: () =>
               Promise.resolve({ status: 'refused' as const, reason: 'no catalog' }),
@@ -117,7 +122,7 @@ async function savantSession(home: string, db: Db, workflows: boolean) {
     operatorHomeDir: home,
     agentRef: undefined,
     instructions: noInstructions,
-    requestContext: 'none',
+    requestContext: workflows ? 'chat' : 'none',
     outputStoreFactory: () => Promise.resolve(undefined),
   });
   const store = createSessionStore(db);
@@ -453,6 +458,7 @@ type CatalogAccount = Parameters<Parameters<typeof withPackagedChat>[1]>[0];
 function observeAccountContext(
   { opened, providerUuid, approvalRevision }: CatalogAccount,
   id: string,
+  maxOutputTokens?: number,
 ) {
   const key = { providerUuid, approvalRevision, routeId: 'default', bindingRevision: 1 };
   const accounts = createProviderObservationStore(opened.db);
@@ -462,11 +468,155 @@ function observeAccountContext(
       start: accounts.start(key, () => undefined),
       checkedAt: Date.now(),
       status: 'complete',
-      models: [{ id, contextTokens: 8192, capabilities: {} }],
+      models: [
+        {
+          id,
+          contextTokens: 8192,
+          ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+          capabilities: {},
+        },
+      ],
     },
     () => undefined,
   );
 }
+
+// Simulate the same package with the new normalized limits + cache evidence.
+// This does not grant signed or user-edited definitions packaged authority.
+function useRefreshedSavant() {
+  const entry = bundledProviderSetup(provider)?.models?.find((item) => item.id === model);
+  const facts = bundledFeatures(provider, 'default', model);
+  if (!entry || !facts) throw new Error('Expected Savant evidence');
+  const { limits, capabilities } = entry;
+  const { cache } = facts;
+  onTestFinished(() => {
+    Object.assign(entry, { limits, capabilities });
+    facts.cache = cache;
+  });
+  Object.assign(entry, {
+    limits: { ...limits, max_output_tokens: 4_000_000 },
+    capabilities: { ...capabilities, prompt_cache: true },
+  });
+  facts.cache = 'automatic';
+}
+
+it.each([
+  ['low', undefined, false, 16_384, 'low'],
+  ['medium', undefined, false, 16_384, undefined],
+  ['high', undefined, false, 16_384, 'high'],
+  ['max', undefined, false, 16_384, 'max'],
+  ['high', 16_384, false, 16_384, 'high'],
+  ['high', 512, false, 512, 'high'],
+  ['high', 16_384, 'output', 2048, 'high'],
+  ['high', undefined, 'output', 2048, 'high'],
+  ['high', undefined, 'context', 4096, 'high'],
+  ['high', 16_384, 'context', undefined, 'high'],
+  ['high', 4_000_000, false, undefined, 'high'],
+  ['high', 32_768, false, 32_768, 'high'],
+  ['high', undefined, 'refresh', 16_384, 'high'],
+  ['high', 512, 'refresh', 512, 'high'],
+  ['high', 32_768, 'refresh', 32_768, 'high'],
+  ['high', 4_000_000, 'refresh', undefined, 'high'],
+  ['high', 8000, 'tools', undefined, 'high'],
+  ['high', 8000, 'framing', undefined, 'high'],
+] as const)(
+  'checks Savant workflow effort %s, cap %s and fixture %s',
+  async (effort, limit, narrowed, cap, sentEffort) => {
+    if (narrowed === 'refresh') useRefreshedSavant();
+    await withPackagedChat(provider, async (account) => {
+      if (narrowed && narrowed !== 'refresh')
+        observeAccountContext(account, model, narrowed === 'output' ? 2048 : undefined);
+      const { home } = account;
+      const cwd = join(home, 'workspace');
+      mkdirSync(cwd);
+      const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
+        reviewedRoutes: { home, cwd },
+      });
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() =>
+        Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+          location: undefined,
+          body: workerReply(false),
+          dispose: () => undefined,
+        }),
+      );
+      try {
+        const yaml = savantWorkflow(narrowed === 'tools')
+          .replace(
+            'Summarize the project.',
+            narrowed === 'framing' ? '🧭'.repeat(90) : 'Summarize the project.',
+          )
+          .replace('system_prompt:', 'reasoning_effort: ' + effort + '\n      system_prompt:')
+          .replace(
+            'agent_ref: writer',
+            limit === undefined
+              ? 'agent_ref: writer'
+              : 'agent_ref: writer, max_tokens: ' + String(limit),
+          );
+        const onCost = vi.fn();
+        const result = await runInlineWorkflow({
+          yaml,
+          providers,
+          workspaceDir: cwd,
+          fsScopeTier: 'sandboxed',
+          homeDir: home,
+          parentSessionId: randomUUID(),
+          parentTools: tools,
+          parentSpentMicrocents: () => 0,
+          onUsagePending: vi.fn(),
+          onCost,
+        });
+        if (cap === undefined) {
+          expect(result.status).toBe('failed');
+          if (result.status === 'failed' && narrowed === 'framing')
+            expect(result.reason).toContain('approved route input limit');
+          expect(resolve).not.toHaveBeenCalled();
+          expect(connect).not.toHaveBeenCalled();
+          return;
+        }
+        expect(result).toMatchObject({
+          status: 'completed',
+          usageComplete: true,
+          costComplete: false,
+        });
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(onCost).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ priced: false, inputTokens: 30, outputTokens: 12 }),
+        );
+        const wire: unknown = JSON.parse(connect.mock.calls[0]?.[0].body ?? '{}');
+        const adapter = createProviderResolver({}, undefined, {
+          reviewedRoutes: { home, cwd, workflow: true },
+        }).resolveProvider(provider, model);
+        if (!adapter) throw new Error('Expected Savant deployment');
+        const plan = prepareOutputCapPlan({
+          provider,
+          model,
+          endpoint: 'custom',
+          maxTokens: limit,
+          providerOptions: undefined,
+        });
+        const quote = quoteScopedSpend(
+          adapter,
+          { model, messages: [], ...(limit === undefined ? {} : { maxTokens: limit }) },
+          plan,
+          { kind: 'run', id: randomUUID(), runNodeId: 'summarize', runStartedAt: Date.now() },
+        );
+        expect(quote?.outputLimit).toBe(cap);
+        expect(wire).toHaveProperty('messages.0');
+        expect(wire).toMatchObject({ model, stream: true, max_tokens: cap });
+        expect(wire).not.toHaveProperty('max_completion_tokens');
+        if (sentEffort === undefined) expect(wire).not.toHaveProperty('reasoning_effort');
+        else expect(wire).toHaveProperty('reasoning_effort', sentEffort);
+      } finally {
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    });
+  },
+);
 
 it('bounds workflow tool requests by the narrower EVREN account context', async () => {
   await withPackagedChat('evren', async (account) => {
@@ -578,7 +728,7 @@ function priceSavant({ opened, providerUuid, routeKey, approvalRevision }: Catal
   );
 }
 
-function savantAnswer(requestRun: boolean, yaml = savantWorkflow(false)) {
+function savantAnswer(requestRun: boolean, yaml = savantWorkflow(false), inputTokens = 30) {
   const message = requestRun
     ? {
         role: 'assistant',
@@ -600,9 +750,9 @@ function savantAnswer(requestRun: boolean, yaml = savantWorkflow(false)) {
     model,
     choices: [{ index: 0, message, finish_reason: requestRun ? 'tool_calls' : 'stop' }],
     usage: {
-      prompt_tokens: 30,
+      prompt_tokens: inputTokens,
       completion_tokens: 12,
-      total_tokens: 42,
+      total_tokens: inputTokens + 12,
       prompt_tokens_details: { cached_tokens: 3 },
       completion_tokens_details: { reasoning_tokens: 0 },
     },
@@ -616,10 +766,72 @@ function savantAnswer(requestRun: boolean, yaml = savantWorkflow(false)) {
   };
 }
 
-it('freezes and resumes a priced catalog attempt at the approved account context', async () => {
+it.each([false, true])(
+  'stops after a shared context receipt overflow (priced=%s)',
+  async (priced) => {
+    await withPackagedChat(provider, async (account) => {
+      observeAccountContext(account, model);
+      if (priced) priceSavant(account);
+      const { home, opened } = account;
+      const cwd = join(home, 'workspace');
+      mkdirSync(cwd);
+      const providers = createProviderResolver({}, undefined, {
+        credentialSurface: 'home',
+        reviewedRoutes: { home, cwd },
+      });
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      // Each counter fits separately. With twelve output tokens the total exceeds 8192.
+      const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation(() =>
+        Promise.resolve(
+          priced
+            ? savantAnswer(false, undefined, 8181)
+            : {
+                status: 200,
+                headers: { 'content-type': 'text/event-stream' },
+                location: undefined,
+                body: workerReply(false, model, 8181),
+                dispose: () => undefined,
+              },
+        ),
+      );
+      try {
+        const result = await runInlineWorkflow({
+          yaml: savantWorkflow(false),
+          providers,
+          workspaceDir: cwd,
+          fsScopeTier: 'sandboxed',
+          homeDir: home,
+          parentSessionId: randomUUID(),
+          parentTools: tools,
+          parentSpentMicrocents: () => 0,
+          onUsagePending: vi.fn(),
+          onCost: vi.fn(),
+        });
+        expect(connect).toHaveBeenCalledOnce();
+        if (priced)
+          expect(
+            opened.db.$client.prepare('SELECT status, realized FROM route_spend_attempts').all(),
+          ).toEqual([{ status: 'uncertain', realized: null }]);
+        expect(result).toMatchObject({
+          status: 'failed',
+          usageComplete: false,
+          costComplete: false,
+        });
+      } finally {
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    });
+  },
+);
+
+it.each(['account', 'packaged', 'refresh'])('resumes quoted Savant on %s', async (source) => {
+  if (source === 'refresh') useRefreshedSavant();
+  const narrowed = source === 'account';
+  const outputLimit = narrowed ? 512 : 16_384;
   await withPackagedChat(provider, async (account) => {
     priceSavant(account);
-    observeAccountContext(account, model);
+    if (narrowed) observeAccountContext(account, model);
     const { home } = account;
     const cwd = join(home, 'workspace');
     mkdirSync(cwd);
@@ -631,7 +843,7 @@ it('freezes and resumes a priced catalog attempt at the approved account context
           '  agents:',
           '  budget: {max_cost_microcents: 1, on_exceed: pause_for_approval, strict_cost_cap: true}\n  agents:',
         )
-        .replace('      tools:', '      max_tokens: 512\n      tools:'),
+        .replace('      tools:', narrowed ? '      max_tokens: 512\n      tools:' : '      tools:'),
     );
     const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
     const connect = vi
@@ -665,9 +877,9 @@ it('freezes and resumes a priced catalog attempt at the approved account context
           model,
           estimate: {
             kind: 'scoped_route',
-            inputLimit: 8192,
-            outputLimit: 512,
-            microcents: 921600,
+            inputLimit: narrowed ? 8192 : 4_000_000,
+            outputLimit,
+            microcents: narrowed ? 921600 : 403_276_800,
           },
         },
       ]);
@@ -684,8 +896,14 @@ it('freezes and resumes a priced catalog attempt at the approved account context
         ctx,
       );
       expect(resumed, err() + out()).toBe(0);
-      expect(quote.mock.calls[0]?.[3]).toMatchObject({ kind: 'run', id: runId, runNodeId: nodeId });
+      expect(quote.mock.calls[0]?.[3]).toMatchObject({
+        kind: 'run',
+        id: runId,
+        runNodeId: nodeId,
+      });
       expect(connect).toHaveBeenCalledOnce();
+      const wire: unknown = JSON.parse(connect.mock.calls[0]?.[0].body ?? '{}');
+      expect(wire).toMatchObject({ model, stream: false, max_tokens: outputLimit });
       expect(out()).toContain('Checked.');
     } finally {
       vi.unstubAllEnvs();

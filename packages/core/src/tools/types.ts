@@ -15,6 +15,7 @@ import type {
   DurableMediaPart,
   EffectDispatchPort,
   EffectAttemptId,
+  SessionTurnCompletedEvent,
   EffectSlot,
   EffectTier,
   FsScopeTier,
@@ -122,6 +123,8 @@ export interface DirEntry {
   readonly lastModified: string;
 }
 export interface DirListing {
+  /** Fixed guidance for an empty result. Never contains the supplied pattern. */
+  readonly scopeHint?: string;
   readonly entries: readonly DirEntry[];
   readonly truncated?: boolean;
   /** Count only known omitted entries; incomplete traversal must not invent a total. */
@@ -159,8 +162,17 @@ export type FsScanLimit =
   | 'work';
 export interface FsScanStats {
   readonly entriesVisited: number;
+  /** Regular candidates before final open, skip and read checks. */
   readonly filesScanned: number;
+  /** Search source bytes read, including reads later skipped as binary. Excludes find probes. */
   readonly bytesScanned: number;
+  /** Find results returned in this call. */
+  readonly filesReturned?: number;
+  /** UTF-8 text candidates searched to completion. */
+  readonly textFilesSearched?: number;
+  /** Matching lines returned in this call and the distinct paths they represent. */
+  readonly matchingLines?: number;
+  readonly matchingFiles?: number;
   readonly skippedBinary: number;
   readonly skippedOversize: number;
   /**
@@ -208,6 +220,8 @@ export interface FsFoundFile {
   readonly lastModified: string;
 }
 export interface FsFindResult {
+  /** Fixed guidance for an empty result. Never contains the supplied pattern. */
+  readonly scopeHint?: string;
   readonly files: readonly FsFoundFile[];
   readonly stats: FsScanStats;
 }
@@ -218,6 +232,8 @@ export interface FsSearchMatch {
   readonly omittedBytes: number;
 }
 export interface FsSearchResult {
+  /** Fixed guidance for an empty result. Never contains the supplied pattern. */
+  readonly scopeHint?: string;
   readonly matches: readonly FsSearchMatch[];
   readonly stats: FsScanStats;
 }
@@ -361,6 +377,11 @@ export interface ToolApprovalLiveContext {
   readonly callId: string;
   readonly preview: ToolPreview;
 }
+export type FileWriteOutcome =
+  | NonNullable<NonNullable<SessionTurnCompletedEvent['toolStop']>['refusal']>
+  | 'written'
+  | 'uncertain';
+
 export type ToolLiveEvent =
   | { readonly phase: 'started'; readonly callId: string; readonly toolId: string }
   | {
@@ -374,8 +395,10 @@ export type ToolLiveEvent =
       readonly callId: string;
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      readonly writeOutcome?: FileWriteOutcome;
       /** The host workflow result's status. A queued launch still awaits confirmation. */
       readonly workflowStatus?: RunWorkflowResult['status'];
+      readonly workflowCause?: import('@relavium/shared').WorkflowAttemptEvidence['cause'];
       /** The registry or host confirmed that this reviewed request was not sent. */
       readonly networkNotSent?: true;
       /** Display only. Local exhaustion stopped the request before review. */
@@ -806,10 +829,7 @@ export type RunWorkflowRequest =
   | { readonly workflow: string };
 
 /** One node's terminal state in an inline run, in run order. */
-export interface InlineWorkflowNodeStatus {
-  readonly nodeId: string;
-  readonly status: 'completed' | 'failed' | 'skipped';
-}
+export type InlineWorkflowNodeStatus = import('@relavium/shared').InlineWorkflowNodeReceipt;
 
 export type RunWorkflowResult =
   | {
@@ -878,6 +898,9 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly secretArgKeys?: ReadonlySet<string>;
   /** Engine delegate for `invoke_agent` — pure orchestration, not a ToolHost I/O capability. */
   readonly invokeAgent?: (nodeId: string, input: unknown) => Promise<unknown>;
+  /** Selected, available project names for this interactive root. Undefined means unavailable. */
+  readonly listWorkflows?: (signal?: AbortSignalLike) => Promise<readonly string[] | undefined>;
+
   /** Engine delegate for `list_agents` — the catalog the main model may address. */
   readonly listAgents?: () => Promise<readonly DelegatedAgentSummary[]>;
   /** Engine delegate for `delegate_task` — start one ephemeral, clamped specialist. */
@@ -895,10 +918,17 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
     destination: DelegationSaveDestination,
   ) => Promise<DelegationSaveResult>;
   /** Engine delegate for `author_workflow` — validate YAML as a generated workflow and publish it once. */
-  readonly authorWorkflow?: (
-    request: AuthorWorkflowRequest,
-    signal?: AbortSignalLike,
-  ) => Promise<AuthorWorkflowResult>;
+  readonly authorWorkflow?: {
+    (request: AuthorWorkflowRequest, signal?: AbortSignalLike): Promise<AuthorWorkflowResult>;
+    /** Interactive writes require this side-effect-free preparation. Only publish can write. */
+    readonly prepare?: (request: AuthorWorkflowRequest) =>
+      | Extract<AuthorWorkflowResult, { status: 'refused' }>
+      | {
+          readonly status: 'ready';
+          readonly review: ToolPreview;
+          readonly publish: (signal?: AbortSignalLike) => Promise<AuthorWorkflowResult>;
+        };
+  };
   /** Engine delegate for `run_workflow` — run generated YAML inline, or queue a saved workflow's launch. */
   readonly runWorkflow?: (
     request: RunWorkflowRequest,
@@ -996,6 +1026,7 @@ export function modelVisibleDescription(def: {
 export type ToolDelegateName =
   | 'invokeAgent'
   | 'listAgents'
+  | 'listWorkflows'
   | 'delegateTask'
   | 'delegationStatus'
   | 'delegationControl'
@@ -1212,6 +1243,7 @@ export interface ToolDispatchOutcome {
   /** The question record of an `ask_user` call that showed a card (ADR-0133); absent for every other call. */
   readonly ask?: SessionAskRecord;
   readonly workflowStatus?: RunWorkflowResult['status'];
+  readonly workflowCause?: import('@relavium/shared').WorkflowAttemptEvidence['cause'];
   /** Sanitized payloads the bus envelopes into `agent:tool_call` / `agent:tool_result`. */
   readonly events: { readonly call: ToolCallEventData; readonly result: ToolResultEventData };
 }

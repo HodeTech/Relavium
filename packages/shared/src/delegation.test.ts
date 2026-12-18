@@ -91,6 +91,20 @@ describe('the standardized delegation I/O contract', () => {
 });
 
 describe('delegation control and receipts', () => {
+  it('binds an answer to a live question and keeps its character limit separate from send', () => {
+    const answer = { action: 'answer', id: 'w1', message: '🟢'.repeat(500) };
+    expect(DelegationControlSchema.safeParse(answer).success).toBe(false);
+    const valid = { ...answer, questionRevision: 1 };
+    expect(DelegationControlSchema.parse(valid)).toEqual(valid);
+    for (const message of ['🟢'.repeat(501), ' ', 'a\nb', '\u001b', '\ud800']) {
+      expect(DelegationControlSchema.safeParse({ ...valid, message }).success).toBe(false);
+    }
+    expect(DelegationControlSchema.safeParse({ ...valid, action: 'send' }).success).toBe(false);
+    expect(
+      DelegationControlSchema.safeParse({ action: 'send', id: 'w1', message: 'a'.repeat(8000) })
+        .success,
+    ).toBe(true);
+  });
   it('requires a message for send and refuses one for stop', () => {
     expect(
       DelegationControlSchema.safeParse({ action: 'send', id: 'w1', message: 'also check x' })

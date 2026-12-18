@@ -28,6 +28,7 @@ import { openSkillsPopup } from './skills-session.js';
 import { openUndoPopup } from './undo-session.js';
 import { macrotask, startPopupWork } from './popup-work.js';
 import type { ReportKind, ReportOpenRequest, ReportsPort } from './report-port.js';
+import { openWorkflowNames, SHARE_NAMES } from './workflow-names.js';
 import {
   workflowsContent,
   workflowsFailedContent,
@@ -81,10 +82,18 @@ function openWorkflows(request: ReportOpenRequest): PopupOpenResult {
   const pause = request.yieldToLoop ?? macrotask;
   // What the step shows now, for `[c] copy`: the catalog once it has landed (the control is offered only then).
   let shown: PopupContent = WORKFLOWS_LOADING_CONTENT;
+  const sharing = workflows.sharing;
+  // Withdrawal remains reachable even when the ordinary catalog scan fails.
+  const present = (context: PopupContext) => {
+    const controls = copyControlsFor(shown);
+    context.setContent(0, shown, sharing === undefined ? controls : [...controls, SHARE_NAMES]);
+  };
   const opened = host.openForUser(workflowsSpec(origin), {
     control: (context, key) => {
       if (key === 'c' && shown.kind === 'report')
         copyReport(context, port, 'Workflows', shown.lines);
+      if (key === SHARE_NAMES.key && sharing !== undefined)
+        openWorkflowNames(context, request, sharing);
     },
   });
   if (!opened.opened) return opened;
@@ -98,12 +107,12 @@ function openWorkflows(request: ReportOpenRequest): PopupOpenResult {
       const reading = await workflows.read();
       if (!live()) return;
       shown = workflowsContent(reading);
-      context.setContent(0, shown, copyControlsFor(shown));
+      present(context);
     },
     () => {
       if (!live()) return;
       shown = workflowsFailedContent();
-      context.setContent(0, shown, copyControlsFor(shown));
+      present(context);
     },
   );
   return opened;

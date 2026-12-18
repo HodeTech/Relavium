@@ -242,7 +242,7 @@ export interface ResumeRunDeps {
   readonly io: CliIo;
   /** Where the warnings a leg writes to {@link io} are READ: the shell names shell commands, a hosted leg names the Home's actions. REQUIRED (see `PrepareRunDeps`). */
   readonly noticeSurface: NoticeSurface;
-  readonly global: Pick<GlobalOptions, 'cwd'> & Partial<Pick<GlobalOptions, 'configPath'>>;
+  readonly global: Pick<GlobalOptions, 'cwd'> & Partial<Pick<GlobalOptions, 'configPath' | 'json'>>;
   readonly buildEngine?: (options?: BuildEngineOptions) => Promise<WorkflowEngine>;
   readonly providers?: ProviderResolver;
   /** After selection/amount refusal, production reads providers from the command's existing db. */
@@ -815,6 +815,7 @@ async function buildResumeEngine(
   const resolvePrice = readUserPricingOverlay(db);
   lifetime.checkpoint();
   return (deps.buildEngine ?? defaultBuildEngine)({
+    ...(deps.global.json ? { includeAttemptEvidence: false } : {}),
     ...(mcpRuntime === undefined
       ? {}
       : {

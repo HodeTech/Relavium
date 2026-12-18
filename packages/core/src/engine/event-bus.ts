@@ -77,6 +77,8 @@ export interface RunEventBusOptions {
    * `sequenceNumber`/envelope are still stamped — only the Zod check is skipped.
    */
   readonly validate?: boolean;
+  /** Older event consumers can opt out of optional attempt diagnostics. */
+  readonly includeAttemptEvidence?: boolean;
   /**
    * Sink for a subscriber that throws. If unset, the error is re-thrown out-of-band (on a microtask)
    * so it surfaces as an unhandled rejection rather than being swallowed — the producer and sibling
@@ -117,6 +119,7 @@ function correlationKey(draft: BusEventDraft): string {
 export class RunEventBus {
   readonly #now: () => string;
   readonly #validate: boolean;
+  readonly #includeAttemptEvidence: boolean;
   readonly #onListenerError: ((error: unknown, event: RunOrSessionEvent) => void) | undefined;
   readonly #listeners = new Set<BusEventListener>();
   /** Per-correlation-key sequence counters — the single authoritative monotonic source. */
@@ -125,6 +128,7 @@ export class RunEventBus {
   constructor(options: RunEventBusOptions) {
     this.#now = options.now;
     this.#validate = options.validate ?? true;
+    this.#includeAttemptEvidence = options.includeAttemptEvidence ?? true;
     this.#onListenerError = options.onListenerError;
   }
 
@@ -146,6 +150,13 @@ export class RunEventBus {
     // union back, so no assertion is needed; the optional Zod parse (the combined run+session gate) is
     // the runtime check.
     const candidate = { ...draft, timestamp: this.#now(), sequenceNumber };
+    if (
+      !this.#includeAttemptEvidence &&
+      (candidate.type === 'node:completed' ||
+        candidate.type === 'node:failed' ||
+        candidate.type === 'node:retrying')
+    )
+      delete candidate.evidence;
     const event = this.#validate ? RunOrSessionEventSchema.parse(candidate) : candidate;
     this.#sequence.set(key, sequenceNumber + 1);
     return event;

@@ -1150,6 +1150,66 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
     });
   });
 
+  it.each(['completed', 'failed'])(
+    'keeps terminal evidence separate from the retried attempt on %s',
+    async (end) => {
+      const retry = AGENT.replace(
+        "prompt_template: 'go'",
+        "prompt_template: 'go', retry: { max: 2, backoff: linear, backoff_ms: 100 }",
+      );
+      const definition = workflow(retry);
+      const store = new InMemoryRunStore(JSON.stringify(definition));
+      const host = createInMemoryHost({ store });
+      let calls = 0;
+      const first = { stage: 'generation', send: 'invoked' } as const;
+      const last = {
+        stage: 'generation',
+        send: 'received',
+        delivery: 'truncated',
+        stopReason: 'length',
+        requestEvidence: { effort: 'medium', outputTokens: 4096 },
+      } as const;
+      const engine = engineWith(
+        {
+          work: () => {
+            if (++calls === 1)
+              return {
+                kind: 'failed',
+                evidence: first,
+                error: { code: 'provider_unavailable', message: 'retry', retryable: true },
+              };
+            return end === 'completed'
+              ? { kind: 'completed', output: 'part', evidence: last }
+              : {
+                  kind: 'failed',
+                  error: { code: 'validation', message: 'partial', retryable: false },
+                  evidence: last,
+                };
+          },
+        },
+        host,
+      );
+      const handle = engine.start({ workflow: definition });
+      const events: RunEvent[] = [];
+      for await (const event of handle.events) {
+        events.push(event);
+        if (event.type === 'node:retrying') await fireBackoff(host);
+      }
+      expect(calls).toBe(2);
+      for (const rows of [events, store.eventsFor(handle.runId)]) {
+        expect(rows.find((row) => row.type === 'node:retrying')).toMatchObject({
+          attemptNumber: 1,
+          evidence: first,
+        });
+        expect(
+          rows.find(
+            (row) => row.type === 'node:' + end && 'nodeId' in row && row.nodeId === 'work',
+          ),
+        ).toMatchObject({ attemptNumber: 2, evidence: last });
+      }
+    },
+  );
+
   it('parks an unentered retry with its original absolute node deadline and next attempt', async () => {
     const retry = AGENT.replace(
       "prompt_template: 'go'",

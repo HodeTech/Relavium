@@ -170,6 +170,8 @@ export function approvalKeyRefusal(
 }
 
 export interface ToolReviewState {
+  /** Stable read-only row identity. Never alias a tool call or an approval. */
+  readonly stop?: import('./session-view-model.js').TurnSummary | undefined;
   readonly kind: 'approval' | 'details';
   readonly detailsOrigin?: 'transcript' | undefined;
   readonly screen: 'card' | 'full' | 'list';
@@ -237,8 +239,16 @@ export function inspectionPending(
   return {
     target:
       (target !== undefined && !seen(target)) ||
-      (state.document?.network === true &&
-        state.document.lines.some((line) => line.field !== 0 && !seen(line))),
+      (state.document?.wholeRequest === true &&
+        state.document.fields.some(
+          (field, index) =>
+            index !== 0 &&
+            !seen({
+              field: index,
+              start: 0,
+              end: field.text.length,
+            }),
+        )),
     masks: (state.document?.required ?? []).filter((required) => !seen(required)).length,
   };
 }
@@ -298,7 +308,7 @@ export function acknowledgeToolReview(state: ToolReviewState, page: ReviewPage):
       }),
     );
   const needed =
-    state.document?.network === true
+    state.document?.wholeRequest === true
       ? page.visibleSource
       : state.screen !== 'full'
         ? []

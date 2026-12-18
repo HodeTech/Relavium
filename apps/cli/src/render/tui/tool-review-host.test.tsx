@@ -971,6 +971,70 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
       },
     );
 
+    it.each([true, false])(
+      'requires every workflow page before saving once (alternate %s)',
+      async (alternate) => {
+        const f = fixture(host, alternate, false);
+        await f.ready();
+        const path = '.relavium/workflows/review.relavium.yaml';
+        const preview: ToolPreview = { kind: 'operation', target: path, fields: [] };
+        const approval = {
+          ...request,
+          toolId: 'author_workflow',
+          preview: { path },
+          unredactedPreview: { path },
+        };
+        await expect(
+          f.store.requestApproval(approval, true, undefined, { callId: 'missing', preview }),
+        ).resolves.toMatchObject({ outcome: 'reject' });
+        const privateReview = {
+          ...preview,
+          fields: [
+            { name: 'Save', value: 'Create one file. No overwrite or run.' },
+            { name: 'Steps', value: 'start (input), result (output)' },
+            { name: 'Inputs', value: 'none' },
+            { name: 'Tools', value: 'none' },
+            { name: 'Models', value: 'none' },
+            { name: 'Assumptions', value: 'Manual launch.' },
+            {
+              name: 'YAML',
+              value:
+                "schema_version: '1.0'\nworkflow:\n  id: review\n  name: \u202ePreview\n" +
+                '  # Detail\n'.repeat(18) +
+                '  # End-of-review\n',
+            },
+          ],
+        };
+        const answer = f.store.requestApproval(approval, true, undefined, {
+          callId: 'save1',
+          preview,
+          privateReview,
+        });
+        await vi.waitFor(() => expect(f.lastFrameWith('Create file')).toContain(path));
+        expect(f.lastFrameWith('Create file')).not.toContain('Ctrl+G');
+        f.input.push(CTRL_Y);
+        await settle();
+        expect(f.store.getSnapshot().approval).toBeDefined();
+        f.input.push('v');
+        await vi.waitFor(() =>
+          expect(f.rawFrameWith('Full view')).toContain('Read the whole request'),
+        );
+        for (let i = 0; i < 8 && !f.lastFrameWith('[Ctrl+Y] Allow'); i++) {
+          f.input.push('\x1b[6~');
+          await settle();
+        }
+        await vi.waitFor(() =>
+          expect(f.lastFrameWith('[Ctrl+Y] Allow')).toContain('End-of-review'),
+        );
+        expect(f.text()).toContain('<U+202E>');
+        expect(f.text()).not.toContain('\u202e');
+        expect(f.lastFrameWith('[Ctrl+Y] Allow')).not.toContain('Ctrl+G');
+        f.input.push(CTRL_Y);
+        await expect(answer).resolves.toMatchObject({ outcome: 'approve' });
+        expect(f.store.getSnapshot().review).toBeUndefined();
+      },
+    );
+
     it('keeps the port, recipient count and remote effect visible on later HTTP pages', async () => {
       const f = fixture(host, true, false);
       await f.ready();

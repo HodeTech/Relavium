@@ -58,6 +58,7 @@ const SHAPES: readonly Shape[] = [
   { id: 'notify', properties: ['title', 'body'], required: ['title', 'body'] },
   { id: 'read_media', properties: ['handle'], required: ['handle'] },
   { id: 'invoke_agent', properties: ['nodeId', 'input'], required: ['nodeId'] },
+  { id: 'list_workflows', properties: ['page'], required: [] },
   { id: 'list_agents', properties: [], required: [] },
   {
     id: 'delegate_task',
@@ -67,7 +68,7 @@ const SHAPES: readonly Shape[] = [
   { id: 'delegation_status', properties: ['ids', 'wait_ms'], required: [] },
   {
     id: 'delegation_control',
-    properties: ['action', 'id', 'message'],
+    properties: ['action', 'id', 'message', 'questionRevision'],
     required: ['action', 'id'],
   },
   { id: 'save_agent', properties: ['id', 'destination'], required: ['id', 'destination'] },

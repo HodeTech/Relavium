@@ -77,7 +77,8 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
         );
         const check = (step: number, root: boolean) => {
           const page = r.content(step);
-          if (page.kind !== 'list') throw new Error('missing list');
+          if (page.kind !== 'list' && page.kind !== 'report')
+            throw new Error('missing activity view');
           for (const plain of [true, false]) {
             for (const innerWidth of [66, 67, 68, 69, 70, 71, 72, 73, 74, 82, 108]) {
               const body = withGlyphForm(plain, () =>
@@ -111,7 +112,12 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
         await settleWork();
         r.clock.advance(600);
         if (r.step() !== 0) r.press('', { escape: true });
-        check(0, false);
+        if (kind === 'worker') {
+          // The worker summary leads with the task. Its Result report carries the full estimate.
+          r.press('', { return: true });
+          expect(r.step()).toBe(1);
+          check(1, false);
+        } else check(0, false);
       }
     },
   );
@@ -448,7 +454,10 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
       pendingMessages: 0,
       resultAvailable: false,
     };
-    let workers: DelegationSnapshot[] = [worker];
+    let workers: DelegationSnapshot[] = [
+      { ...worker, question: 'Which branch?' },
+      { ...worker, id: 'older', status: 'completed' },
+    ];
     let inlineRuns = [
       {
         id: 'run-1',
@@ -468,6 +477,7 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
           snapshot: () => ({ launching: false, active: undefined, last: undefined }),
           watch: () => Promise.resolve(),
           stop: () => Promise.resolve(),
+          history: { workers: new Set(['older']), inline: new Set() },
           delegations: {
             list: () => workers,
             result: () => ({ status: 'ok', worker }),
@@ -482,6 +492,7 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(first.kind).toBe('list');
     if (first.kind !== 'list') return;
     expect(first.tabs?.labels).toEqual(['Agents 1', 'Workflows 1']);
+    expect(first.lead).toBe('1 waiting · 1 earlier');
     expect(first.tabs?.selected).toBe(0);
     expect(first.rows.map((row) => row.id)).toContain('delegate:work-1');
     expect(first.rows.map((row) => row.id)).not.toContain('inline:run-1');

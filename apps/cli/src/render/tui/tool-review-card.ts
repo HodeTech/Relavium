@@ -120,6 +120,7 @@ export function cardVerb(
   action: string,
   preview: ToolPreview | undefined,
 ): CardVerb {
+  if (toolId === 'author_workflow') return 'Create file';
   if (toolId === 'delete_file') return 'Delete file';
   const diff = preview?.diff;
   if (diff !== undefined) {
@@ -426,7 +427,7 @@ export function cardScopePhrase(toolId: string): string {
 }
 
 export interface CardKeyInput {
-  readonly network?: boolean;
+  readonly wholeRequest?: boolean;
   /** `false` while Allow is locked behind an inspection. */
   readonly inspected: boolean;
   /** Whether an "always" answer would be remembered. */
@@ -501,8 +502,8 @@ function grantItems(input: CardKeyInput): readonly LegendItem[] {
 }
 
 /** The first key row while Allow is locked: what the person has to do first. */
-function lockedAllowRow(command: boolean, network: boolean): LegendRender {
-  if (network) return sentenceRow('(Read the whole request to unlock Allow once)');
+function lockedAllowRow(command: boolean, wholeRequest: boolean): LegendRender {
+  if (wholeRequest) return sentenceRow('(Read the whole request to unlock Allow once)');
   return sentenceRow(
     command
       ? '(Allow is locked until you read the whole command)'
@@ -538,14 +539,14 @@ export function cardKeyLegend(input: CardKeyInput): readonly [LegendRender, Lege
   const command = input.command === true;
   const grants = input.inspected
     ? legendItems(grantItems(input), plainFormInForce())
-    : lockedAllowRow(command, input.network === true);
+    : lockedAllowRow(command, input.wholeRequest === true);
   return [
     grants,
     exitRow(
       [
         { keys: 'Ctrl+N', verb: 'Deny', role: 'danger' },
         { keys: 'Ctrl+R', verb: 'Deny + why' },
-        { keys: 'v', verb: command || input.network === true ? 'view' : 'diff' },
+        { keys: 'v', verb: command || input.wholeRequest === true ? 'view' : 'diff' },
       ],
       stop,
       plainFormInForce(),

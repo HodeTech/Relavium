@@ -1,4 +1,8 @@
+import { countWorkers, workerCountsText } from '../../delegation/worker-counts.js';
 import { Box } from 'ink';
+import type { WorkerPage } from '../../delegation/worker-activity.js';
+import type { HostedActivityPort } from '../../home/hosted-activity.js';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactElement } from 'react';
 import type { DelegationSnapshot } from '@relavium/shared';
 
@@ -12,7 +16,7 @@ import { formatElapsed, formatWorkerCost } from '../notation.js';
 import { flowLine } from './flow-text.js';
 import { glyphOf, toneOf, wordOf, type StatusGlyphRole } from './glyphs.js';
 
-/** How long a settled worker stays in the dock after it ends; `/activity` keeps the full history. */
+/** Visibility window after the last current settlement. */
 export const AGENTS_PANEL_RECENT_MS = 60_000;
 
 /** The rows the dock draws at once. The full `/activity` popup lists every worker. */
@@ -44,24 +48,74 @@ function isLive(worker: DelegationSnapshot): boolean {
   return worker.status === 'starting' || worker.status === 'running';
 }
 
-/**
- * The workers the dock keeps: live work first (oldest first, as started), then the most recently settled ones
- * within {@link AGENTS_PANEL_RECENT_MS}. A worker older than the window remains reachable through `/activity`.
- */
+/** Age controls visibility only. While open, count the same current workers as Activity. */
 export function visibleAgents(
   workers: readonly DelegationSnapshot[],
   nowMs: number,
 ): readonly DelegationSnapshot[] {
-  const live = workers.filter(isLive);
-  const recent = workers
-    .filter(
-      (worker) =>
-        !isLive(worker) &&
-        worker.endedAt !== undefined &&
-        nowMs - worker.endedAt <= AGENTS_PANEL_RECENT_MS,
-    )
-    .sort((left, right) => (right.endedAt ?? 0) - (left.endedAt ?? 0));
-  return [...live, ...recent];
+  return workers.some(
+    (worker) =>
+      isLive(worker) ||
+      (worker.endedAt !== undefined && nowMs - worker.endedAt <= AGENTS_PANEL_RECENT_MS),
+  )
+    ? workers
+    : [];
+}
+
+export function workflowCount(port: HostedActivityPort | undefined): number {
+  if (!port) return 0;
+  const hosted = port.snapshot();
+  return (
+    (port.inline?.liveCount?.() ??
+      port.inline?.list().filter((row) => !port.history?.inline.has(row.id)).length ??
+      0) + (hosted.active !== undefined || hosted.last !== undefined || hosted.launching ? 1 : 0)
+  );
+}
+
+export function dockExpiresAt(page: WorkerPage): number | undefined {
+  const { running, waiting, failed } = page.counts;
+  if (running || waiting || (page.unresolved ?? failed)) return;
+  return page.latestEndedAt === undefined ? 0 : page.latestEndedAt + AGENTS_PANEL_RECENT_MS + 1;
+}
+
+function visiblePage(page: WorkerPage, now: number): boolean {
+  const expiry = dockExpiresAt(page);
+  return page.counts.current > 0 && (expiry === undefined || now < expiry);
+}
+
+export function activityAvailable(
+  port: HostedActivityPort | undefined,
+  fallback: (() => readonly DelegationSnapshot[]) | undefined,
+  now: number,
+): boolean {
+  if (!port) return false;
+  const page = port.delegations?.operator?.snapshot();
+  return (
+    (page ? visiblePage(page, now) : visibleAgents(fallback?.() ?? [], now).length > 0) ||
+    workflowCount(port) > 0
+  );
+}
+
+const noSubscription = () => () => undefined;
+const noPage = () => undefined;
+
+/** One stable snapshot per change, with a single cancellable expiry wake-up. */
+export function useWorkerDock(port: HostedActivityPort | undefined): WorkerPage | undefined {
+  const op = port?.delegations?.operator;
+  const page = useSyncExternalStore(op?.subscribe ?? noSubscription, op?.snapshot ?? noPage);
+  const [, wake] = useState(0);
+  // The dock uses just the current count. A node update may repaint the inspector, never an idle dock.
+  useSyncExternalStore(port?.subscribe ?? noSubscription, () => workflowCount(port));
+  useSyncExternalStore(port?.inline?.subscribe ?? port?.inline?.observe ?? noSubscription, () =>
+    workflowCount(port),
+  );
+  const expiry = page && dockExpiresAt(page);
+  useEffect(() => {
+    if (!expiry) return;
+    const timeout = setTimeout(() => wake((value) => value + 1), Math.max(0, expiry - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [expiry]);
+  return page;
 }
 
 /** The number of rows the dock would occupy, for the prompt's own row budget. */
@@ -78,14 +132,6 @@ export function agentsPanelHeight(
     Math.min(visibleCount, AGENTS_PANEL_MAX_ROWS) +
     (visibleCount > AGENTS_PANEL_MAX_ROWS ? 1 : 0)
   );
-}
-
-function countWords(working: number, waiting: number, settled: number, separator: string): string {
-  const parts: string[] = [];
-  if (working > 0) parts.push(`${String(working)} working`);
-  if (waiting > 0) parts.push(`${String(waiting)} waiting`);
-  if (settled > 0) parts.push(`${String(settled)} settled`);
-  return parts.length === 0 ? 'no live workers' : parts.join(separator);
 }
 
 function WorkerRow(
@@ -129,19 +175,28 @@ function WorkerRow(
   );
 }
 
-/**
- * The delegated-agents dock (Phase 2.6.N): a one-line status above the composer, expanded by `Down` on an empty
- * composer into a small selectable list. It reads live snapshots every frame; it never starts or steers work. The
- * full result, the stop action and the untruncated task stay in `/activity`, which is why `Enter` opens that popup;
- * that one inspection is allowed through a running turn (ADR-0148 §2's turn gate has the activity exception).
- */
+export function visibleWorkerCount(
+  page: WorkerPage | undefined,
+  fallback: readonly DelegationSnapshot[],
+  now: number,
+): number {
+  return page
+    ? visiblePage(page, now)
+      ? page.counts.current
+      : 0
+    : visibleAgents(fallback, now).length;
+}
+
+/** One status line above the composer. Down opens the Activity popup. */
 export function AgentsPanel(
   props: Readonly<{
     workers: readonly DelegationSnapshot[];
+    page?: WorkerPage | undefined;
     /** Inline workflow runs and the hosted saved run this chat holds, for the one-line work status. */
     workflows?: number | undefined;
     state: AgentsPanelState;
     nowMs: number;
+    columns?: number;
     color: boolean;
     /** A turn is streaming: `Esc` is the abort, not the dock's close key. */
     running?: boolean;
@@ -149,21 +204,35 @@ export function AgentsPanel(
 ): ReactElement | undefined {
   const plain = usePlainGlyphs(props.color);
   const separator = legendSeparator(plain);
-  const visible = visibleAgents(props.workers, props.nowMs);
+  const visible = props.page
+    ? visiblePage(props.page, props.nowMs)
+      ? props.page.workers
+      : []
+    : visibleAgents(props.workers, props.nowMs);
   const workflows = props.workflows ?? 0;
   if (visible.length === 0 && workflows === 0) return undefined;
-  const active = visible.filter(isLive);
-  const waiting = active.filter((worker) => worker.question !== undefined).length;
-  const working = active.length - waiting;
-  const settled = visible.length - active.length;
+  const counts = (visible.length ? props.page?.counts : undefined) ?? countWorkers(visible);
+  const summary = workerCountsText(counts, separator);
   const selected = Math.max(0, Math.min(props.state.selected, Math.max(visible.length - 1, 0)));
   const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
-  const header =
+  const detailed =
     visible.length === 0
-      ? `Workflows${separator}${workflowWords}`
-      : workflows === 0
-        ? `Agents${separator}${countWords(working, waiting, settled, separator)}`
-        : `Agents${separator}${countWords(working, waiting, settled, separator)}${separator}${workflowWords}`;
+      ? `Activity${separator}${workflowWords}`
+      : ['Activity', summary, ...(workflows ? [workflowWords] : [])].join(separator);
+  const attention = counts.waiting + (props.page?.unresolved ?? counts.failed);
+  const compact = [
+    'Activity',
+    ...(attention ? [String(attention) + ' alert' + (attention === 1 ? '' : 's')] : []),
+    String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
+    ...(workflows ? [workflowWords] : []),
+  ].join(separator);
+  // Counts and labels above are fixed single-cell text. Keep the opener on the same line.
+  const header =
+    visible.length &&
+    !props.state.open &&
+    detailed.length + (plain ? 12 : 9) > (props.columns ?? 80)
+      ? compact
+      : detailed;
   const hint = props.state.open
     ? legendItems(
         [
@@ -178,7 +247,9 @@ export function AgentsPanel(
   return (
     <Box flexDirection="column" paddingLeft={1} paddingRight={1}>
       <Box>
-        <EmphText emphasis="bold">{header}</EmphText>
+        <EmphText emphasis="bold" wrap="truncate-end">
+          {header}
+        </EmphText>
         <Box flexGrow={1} />
         <Box flexShrink={0}>
           <DecisionLegend row={hint} color={props.color} />

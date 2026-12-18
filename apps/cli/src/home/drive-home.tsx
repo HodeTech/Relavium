@@ -253,8 +253,6 @@ import type { HomeStatusReader } from './home-status-facts.js';
 import { nextChatFacts, nextChatSettings, statusDirectory } from './next-chat-facts.js';
 import { RunHost } from './run-host.js';
 import { createHostedActivityPort } from './hosted-activity.js';
-import { activityWithHistory } from './activity-history.js';
-import { loadSessionActivitySafe } from '../chat/session-activity.js';
 import { runMediaContinue } from './media-continue.js';
 import { reviewDispatchAbandon } from './dispatch-abandon.js';
 import { readRunGates } from './run-gates.js';
@@ -1369,6 +1367,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             ...(deps.global.configPath === undefined ? {} : { configPath: deps.global.configPath }),
             resolver: providers,
             agentMcpServers: built.agent.mcp_servers ?? [],
+            wiredTools: () => built.wiredTools,
             mcpSkipped: built.mcpSkipped,
             mcpAttachmentObservations: built.mcpAttachmentObservations,
             confinement: built.confinement,
@@ -1456,6 +1455,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           setAnnouncer,
           resumeAfterFailedClear,
           delegationHost,
+          activityHistory: homeActivityHistory,
+          closeDelegations,
+          releaseActivityHistory,
         } = createChatLineHandler(
           {
             built,
@@ -1628,7 +1630,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               };
         const finishTeardown = async (): Promise<void> => {
           setAnnouncer(undefined);
-          await (delegationHost?.close() ?? Promise.resolve());
+          await closeDelegations();
           if (ownedTeardown !== undefined) return ownedTeardown();
           cancelOnce(); // the session's sole terminal — persister marks the row 'ended'
           closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
@@ -1654,6 +1656,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           retiringChats.set(id, (retiringChats.get(id) ?? 0) + 1);
           teardownWork = Promise.resolve()
             .then(finishTeardown)
+            .finally(releaseActivityHistory)
             .then(() => {
               const count = retiringChats.get(id) ?? 1;
               if (count === 1) retiringChats.delete(id);
@@ -1662,18 +1665,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           announceRestart(restart);
           return teardownWork;
         };
-        const homeActivityHistory = activityWithHistory(
-          delegationHost === undefined
-            ? undefined
-            : {
-                list: () => delegationHost.list(),
-                result: (id: string) => delegationHost.result(id),
-                transcript: (id: string) => delegationHost.transcript(id),
-                stop: (id: string) => delegationHost.stop(id),
-              },
-          built.inlineWorkflows,
-          loadSessionActivitySafe(opened.db, built.sessionId),
-        );
         const chat: HomeChatSession = {
           buildCurrent: opts.current,
           clear: (signal) => startChat(built, undefined, signal),
@@ -2346,7 +2337,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             writerResume: {
               spend: built.resumeState,
               nextSequence: built.nextSequenceNumber,
-              observed: loaded.session,
+              observed: loaded,
             },
             ...(retainWriterForReseat === undefined ? {} : { retainWriterForReseat }),
             delegationPort,
@@ -2719,6 +2710,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const before = hostedRuns.snapshot();
         let newRunId: string | undefined;
         const message = await runLaunch.open(request.workflow, undefined, {
+          ...request.review,
           leaveOnBack: true,
           onStarted: (runId) => {
             newRunId = runId;

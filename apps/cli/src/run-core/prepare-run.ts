@@ -215,7 +215,7 @@ export interface PrepareRunDeps {
    * §6, MVP-11 OD-20). REQUIRED, so a host that forgets it fails the typecheck instead of printing a command that does not exist there.
    */
   readonly noticeSurface: NoticeSurface;
-  readonly global: Pick<GlobalOptions, 'cwd' | 'configPath'>;
+  readonly global: Pick<GlobalOptions, 'cwd' | 'configPath'> & Partial<Pick<GlobalOptions, 'json'>>;
   /**
    * The operator home the configuration is loaded from (`~/.relavium` lives under it). Absent, the OS home: that is what the shell uses.
    * A host that was handed one (the Home's tests) forwards it, so a start reads the same home a resume does and no test needs a module
@@ -768,7 +768,9 @@ export async function prepareRun(
   const engineOptions = durable?.engineOptions ?? baseOptions;
   const mediaCasRoot = durable?.mediaCasRoot;
   lifetime.checkpoint();
-  const engine = await build(engineOptions);
+  const engine = await build(
+    deps.global.json ? { ...engineOptions, includeAttemptEvidence: false } : engineOptions,
+  );
   lifetime.adoptEngine(engine);
   lifetime.checkpoint();
   // **Reconcile before starting (ADR-0078 §4/§5, ADR-0079 §7; 2.6.G liveness).** This is "the next

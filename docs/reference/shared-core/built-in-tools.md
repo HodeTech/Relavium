@@ -135,39 +135,80 @@ literal patterns are at most 1,024 and hold no line break. Case-insensitive sear
 per-code-point lowercase with source-offset mapping; it is not full Unicode
 case folding. Word boundaries are tested on the original source.
 
-Find returns `{ files: [{ path, sizeBytes, lastModified }], stats }`; search
-returns `{ matches: [{ path, line, content, omittedBytes }], stats }`. Stats
-contain visited entries, scanned files/bytes, the files skipped without being
-read by cause (`skippedBinary`, `skippedOversize`, `skippedHardLink`,
-`skippedVanished`, `skippedSymlink`), unreadable count, `incomplete` and optional
-limiting category. `incomplete` is true when a ceiling stopped the walk (`limit`
-names it) or when something inside the scope was reached and not read: a file
-over the 1 MiB per-file search ceiling (`skippedOversize`), refused by the jail's
-hard-link guard (`skippedHardLink`), gone or no longer the listed regular file
-when it was read (`skippedVanished`; an `ENOENT` on any entry the walk reached
-counts here), a link the walk did not follow (`skippedSymlink`), or a file or
-directory it could not read for a permission or I/O failure (`unreadable`). A
-skip alone sets no `limit` and does not stop the walk, so the rest is still
-searched, and the skips are summed into `incomplete` once, after the walk. Only a
-ceiling or an ignore input the walk cannot apply (`limit: 'ignore'`) ends it.
-`skippedSymlink` counts every link the walk did not follow, whatever its target
-(a directory, a file outside the scope or a protected one, or nothing) and never
-says which; a link to a regular file inside the scope is read as that file and is
-not counted. Binary and invalid UTF-8 files are the one skip that leaves
-`incomplete` false: the tool searches UTF-8 text, so they lie outside what a
-result claims, and `skippedBinary` still counts them (a literal inside a
-non-UTF-8 file is not found, and the count says that such files were passed
-over). Files, and links, hidden by an ignore rule or whose own name is
-confidential are likewise outside the claim, as they always were, and are counted
-nowhere. `skippedHardLink`, `skippedVanished` and `skippedSymlink` are optional
-in the contract: a host that does not report them omits them. `find_files` counts
-the same skips, since a hard-linked file is left out of its list. Search byte accounting charges
-actual source reads, including skipped binary/invalid UTF-8 candidates; every
-descriptor read observes the remaining aggregate budget. Capped traversal does not
-invent an unvisited total or global-newest claim. Each clipped line states its
-exact omitted byte count. Root ignore files use the declared subset; unreadable
-or unsupported rules/nested ignore files produce incomplete results rather than
-pretending to apply those rules.
+#### Which files can match?
+
+Globs match paths relative to the selected directory. A single `*` or
+`?` stays inside one path segment. A whole segment `**` can span zero
+or more directories. Use `/` between segments.
+
+| Tool | Selected directory only | Include subdirectories |
+|---|---|---|
+| `find_files` | `glob: "SKILL.md"` | `glob: "**/SKILL.md"` |
+| `search_files` with a literal `pattern` | `glob: "SKILL.md"` | `glob: "**/SKILL.md"` |
+| `list_directory` | `glob: "SKILL.md"` | `recursive: true` and `glob: "**/SKILL.md"` |
+
+Find and search may visit subdirectories even with a single-level filter.
+Listing defaults to one level. With a filter, listing a nested entry
+requires both recursion and a matching relative path. Listing applies
+its own access checks and filter. Discovery ignore rules apply to find
+and search only.
+
+An empty CLI result for a single-level glob can include a fixed
+`scopeHint`, such as “No match at this level. Use `**/name` to include
+subdirectories.” An unfinished scan qualifies the observation as partial.
+A filtered one-level listing also explains how to enable recursion.
+The hint never copies the supplied pattern or runs another search.
+
+#### How much did the scan cover?
+
+Find returns `files` with a path, size and modification time. Search
+returns `matches` with a path, line number, excerpt and omitted byte
+count. Both include `stats`. In live chat, `/details` shows the selected
+scope, examples and measured counts. A partial result describes only
+what this call reached or returned. An absent count is unknown.
+
+| Field in `stats` | What the CLI counts |
+|---|---|
+| `entriesVisited` | Entries encountered before filtering. When the entry limit stops the walk, this includes the entry that triggered the stop. |
+| `filesScanned` | Regular file candidates before the final open, read and skip checks. |
+| `filesReturned` | File records returned by find. |
+| `textFilesSearched` | UTF-8 text files searched through the last line. A file stopped partway through can contribute hits. |
+| `matchingLines` | Lines returned by search, at most one hit per line. |
+| `matchingFiles` | Distinct paths among the returned lines. |
+| `bytesScanned` | Source bytes read by search, including reads later skipped as binary or invalid UTF-8. |
+
+Find opens candidates to check their identity. The CLI reader can probe up
+to 8 KiB of a nonempty file for binary content before checking the zero
+size limit that find passes. Find never searches those bytes. Its
+`bytesScanned` stays zero because that field tracks search reads.
+
+`incomplete: false` applies only within the admitted scope. It tells
+you nothing about ignored paths, confidential entries, files outside
+the glob or text inside a binary file. A true value means a
+limit ended the walk, an ignore input could not be applied, or an
+in-scope entry was skipped. The first two cases set `limit`. Skips
+alone allow the walk to continue and leave `limit` absent.
+
+- `skippedOversize` counts files over the 1 MiB search ceiling.
+- `skippedHardLink` counts files refused by the jail’s alias check.
+- `skippedVanished` counts entries that disappeared or changed type
+  before the reader could check them.
+- `skippedSymlink` counts links the walk did not follow without
+  disclosing their targets. A link to an admitted regular file can be
+  read as a file. The walk never descends a directory link.
+- `unreadable` counts permission or I/O failures for files or directories.
+
+Hosts may omit the hard link, vanished and symlink counts if unmeasured.
+Find also reports skips, including refused hard links. Search counts
+binary and invalid UTF-8 files in `skippedBinary`. They are outside
+its text scope, so that counter alone leaves `incomplete` false. Files
+and links hidden by ignore or confidentiality rules can count toward
+`entriesVisited` without adding to a skip counter.
+
+Each search read observes the remaining aggregate byte budget.
+Each clipped line states its exact omitted byte count. Unsupported
+rules, unreadable ignore inputs and nested ignore files cause an
+incomplete result.
 Ignore matching uses canonical workspace-relative candidates, including an
 invocation whose working directory is a permitted symlink. A present but
 unresolvable root ignore entry is unreadable input, not a proven absent file.
@@ -186,7 +227,7 @@ An exhausted ancestor check reports the depth limit rather than a complete scan.
 |---|---|
 | Visited entries / directories / depth | 10,000 / 1,000 / 32 |
 | Additional admitted ancestor directories checked for ignore files | 32; up to two fixed-name presence probes per directory |
-| Candidate files / results (search: files scanned; find: files opened) | search 10,000, find 1,000 / 200 |
+| File candidates / returned records | search 10,000, find 1,000 / 200 |
 | Search bytes per file / call | 1 MiB / 64 MiB |
 | Literal search work units per call (`search_files`, ADR-0142) | 67,108,864 |
 | Conservative matcher work units (ignore and glob rules) | 16,777,216 per call, including failed matches. The same limit applies to `list_directory` and `read_file` globs. Those tools refuse an exhausted walk. |
@@ -452,11 +493,11 @@ changes no permission; and know that the question and the answer are kept with t
 | Tool id | Purpose | Returns (shape) | Notes |
 | --- | --- | --- | --- |
 | `read_file` | Read UTF-8 text, optionally by line/byte range or multi-file glob. | `{ content, mimeType, sizeBytes, lastModified, range? }`; generic media-capable hosts may use durable handles, while CLI hosts refuse binary/invalid UTF-8 text | Respects FS scope; source evidence requires an untruncated result and a later model response. A multi-file glob read grants **no** edit evidence — re-read a file by its own path before `edit_file`. In a glob view each file's header name has control characters, line separators and Unicode format characters (bidi controls, zero-width marks, a BOM, tag characters) written as `\uXXXX` (`\u{XXXXX}` above the BMP). |
-| `search_files` | Bounded literal single-line content search with case/word options and root ignore rules. | `{ matches: [{ path, line, content, omittedBytes }], stats }` | Idempotent; no edit evidence from snippets. |
-| `find_files` | Find by bounded glob, newest-first within the scanned set. | `{ files: [{ path, sizeBytes, lastModified }], stats }` | Idempotent; incomplete traversal is explicit. |
+| `search_files` | Bounded literal single-line content search with case/word options and root ignore rules. | `{ matches: [{ path, line, content, omittedBytes }], stats, scopeHint? }` | Idempotent. Snippets give no edit evidence. |
+| `find_files` | Find by bounded glob, newest-first within the scanned set. | `{ files: [{ path, sizeBytes, lastModified }], stats, scopeHint? }` | Idempotent. Incomplete traversal is explicit. |
 | `write_file` | Write or append content to a file. Optionally creates parent directories. | `{ path, bytesWritten }` | Within the allowed scope only. |
 | `edit_file` | Replace exact text in a previously observed unchanged UTF-8 file. | `{ path, bytesWritten }` | Scoped read evidence, exact matching, bounded diff approval and durable effect admission; binary or stale sources refuse. |
-| `list_directory` | List directory contents, optional recursive + glob filter. | `{ entries: [{ name, type, sizeBytes, lastModified }] }`; `type` is `file`, `directory` or `symlink` (a link is reported from its own directory entry; its target is never resolved or followed; any other kind of entry, a FIFO, a socket or a device, is reported as `file`, because the type has no fourth value) | Respects FS scope. |
+| `list_directory` | List directory contents with optional recursion and a glob filter. | `{ entries: [{ name, type, sizeBytes, lastModified }], scopeHint? }` with optional [truncation fields](#how-much-did-the-scan-cover). `type` is `file`, `directory` or `symlink`. Links use their own entries without resolving or following the target. Other entries such as FIFOs, sockets and devices use `file`. | Respects FS scope. |
 | `run_command` | Spawn an OS process with **`shell: false`** (no shell interpretation) and return its byte-bounded captured output. | `{ exitCode, stdout, stderr, durationMs }` | **Exact-match allowlist required** in a workflow — see below; a headless chat surface refuses every governed call, and in an interactive chat a command outside it needs a person's approval ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1). |
 | `http_request` | HTTPS request. The [built-in chat page reader](#interactive-web-tools) accepts a URL only. | response body or bounded page evidence | Block private, loopback, link-local and metadata addresses. Enforce the applicable host policy below. |
 | `web_search` | Search a host-selected endpoint. [Interactive chat](#interactive-web-tools) uses the fixed account-free Exa MCP route or a selected Exa key. | bounded search results | The host controls the route and any credential. Guided MCP search has a separate namespaced tool. |
@@ -470,8 +511,9 @@ changes no permission; and know that the question and the answer are kept with t
 | `delegate_task` | Start one ephemeral read-only specialist from a bounded `{ name, role?, task, context?, files?, tools? }` spec. | a launch receipt or a typed refusal | Tools are clamped to the parent grant and the depth-appropriate floor; the role is bounded data in the first user message and cannot widen authority. |
 | `delegation_status` | Inspect delegated workers, optionally waiting up to 30 s for them to settle. | `DelegationResult[]` | A model read consumes the automatic delivery, so a result is never delivered twice. A live snapshot carries a pending `question`. |
 | `delegation_control` | Send a labelled follow-up to a live worker, answer the question it waits on, or stop it. | the worker's current snapshot/result | Follow-ups and answers are data with sender and ordering; they are never approval and cannot widen a tool grant. A stop spends no parent turn. |
-| `save_agent` | Save a completed ephemeral specialist as a reusable agent definition. | `{ status: 'saved', destination, path }` or a typed refusal | `fs_write`-governed, but chat cannot supply the separate human gate: model-driven saves **fail closed in every chat mode** with `gate_required`. A persistent definition comes from operator-owned authoring. Project accepts any validated definition; the personal library accepts a tool-free generated definition only. |
-| `author_workflow` | Create one new project workflow from strict model-supplied YAML. | `{ status: 'saved', slug, path, display, note }` or a typed refusal | `fs_write`-governed reviewed write to the protected `.relavium/workflows/<slug>.relavium.yaml`, so the approval card is shown in every acting mode, including `auto`; an existing file is never overwritten. It declares the tier-3 native-write effect. The YAML is parsed and validated as a **generated** workflow: read-only project tools only, no secrets, no MCP servers, manual trigger, text output only, sandboxed project scope. Before authoring, the model is told to open the `workflow-authoring` built-in skill for the generated subset. The approval card names the destination; review the saved YAML with `/workflows`. |
+| `save_agent` | Save a completed ephemeral specialist as a reusable agent definition. | `{ status: 'saved', destination, path }` or a typed refusal | `fs_write`-governed, but the built-in chat omits this offer because it has no separate human gate. An older definition that reaches the gate without approval receives `gate_required`. A persistent definition comes from operator-owned authoring. Project accepts any validated definition; the personal library accepts a tool-free generated definition only. |
+| `author_workflow` | Create one new project workflow from strict model-supplied YAML. | `{ status: 'saved', slug, path, display, note }` or a typed refusal | `fs_write`-governed reviewed write to the protected `.relavium/workflows/<slug>.relavium.yaml`, so the approval card is shown in every acting mode, including `auto`; an existing file is never overwritten. It declares the tier-3 native-write effect. The YAML is parsed and validated as a **generated** workflow: read-only project tools only, no secrets, no MCP servers, manual trigger, text output only, sandboxed project scope. Before authoring, the model is told to open the `workflow-authoring` built-in skill for the generated subset. The [chat review](../cli/chat-session.md#model-authored-workflows-in-chat) covers the destination and exact file before publication. Saving grants no run. |
+| `list_workflows` | Read a page of project names explicitly shared with the current chat. | `{ status: 'ok', names, nextPage? }` or `{ status: 'unavailable' }` | Root chat delegate, read-only. [Selection and limits](#workflow-name-sharing). |
 | `run_workflow` | Run a generated workflow inline, or request a saved project workflow by its catalog slug. | `{ status: 'completed', workflowId, outputs, summary, costMicrocents, costComplete?, usageComplete?, tokens, durationMs, note }`, `{ status: 'failed', reason, cancelled?, partialOutputs?, summary?, tokens?, costMicrocents?, costComplete?, usageComplete? }`, `{ status: 'queued', workflow, note }` or a typed refusal | With `yaml`, the YAML is validated as a **generated** read-only workflow, its tool grants are clamped to the read-only tools this chat itself offers, and it runs inside the turn on a `chat-read-only` host (no write, command, egress or MCP), returning its output nodes and node summary; a human gate, secret, output write, effectful grant or a tool outside the parent's offer is refused. It creates no project file and the host records its spend in the parent session's durable ledger, so the cap and a resume both see it. Before authoring, the model is told to open the `workflow-authoring` built-in skill. With `workflow`, it is a catalog slug, never a path: the host queues it and the ordinary launch view takes the operator's confirmation, inputs and secret prompts after the turn. |
 | `text_perspectives` | Two or three distinct fixed benign text assessment perspectives on the host-captured current literal user turn. | `{ status, results }` with bounded per-perspective text/status; [chat behavior](../cli/chat-session.md#independent-text-perspectives-in-auto-chat) | One batch per interactive built-in Auto turn, no model-supplied source or instructions, tool-free accounted requests, no general child-session authority (ADR-0199). |
 | `ask_user` | Ask the person one to four structured questions mid-turn (two to four options each, multi-select, always a type-your-own row) and return the selection. | `{ status: 'answered', answers }`, `{ status: 'skipped' }` or `{ status: 'not_asked' }` — see [Ask the user](#ask-the-user--mvp-3d) | **Not governed** (no approval, effect or cache) and never a permission. Dispatches through the `askUser` engine delegate, so it is offered **only** on a surface with a person at it (the standalone chat and the Home); a workflow node or a one-shot run never sees it. A delegated worker's `ask_user` is a host relay to its parent model (ADR-0203), not a direct card. |
@@ -489,10 +531,10 @@ changes no permission; and know that the question and the answer are kept with t
 > the model, so a grant of it is inert rather than failing. `ask_user` is delegate-backed and wired only by the
 > interactive chat surfaces, so a grant of it on a workflow node is inert in the same way. The six delegation tools
 > (`list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`, `delegation_control`, `save_agent`) are wired only
-> by an interactive chat's delegation host; `save_agent` is never offered to a worker. A worker below the depth ceiling
+> through a chat delegation host. Chat hides `save_agent` because there is no separate save gate. A worker below the depth ceiling
 > receives the other five and a nested host; a workflow host still wires none of them, so a workflow grant is inert.
 > A worker's `ask_user` is a host relay: the child asks, its parent model asks the person, and the answer returns through
-> `delegation_control {action:'answer'}` (ADR-0203). The two workflow tools are wired by the same interactive chat host
+> `delegation_control {action:'answer'}` (ADR-0203). Authoring, inline execution and optional workflow name discovery belong to that interactive chat host
 > (they are absent wherever delegation is absent, including every worker). `run_workflow` runs a generated read-only
 > workflow inline, clamps its grants to the chat's own offered read tools, and returns its outputs; a saved slug still
 > reaches the operator's own launch confirmation
@@ -508,6 +550,24 @@ For prepared `write_file`, `bytesWritten` is the UTF-8 byte size of the supplied
 `content` payload. With append, it counts only the appended fragment and excludes
 the retained prefix. For `edit_file`, it is the UTF-8 byte size of the complete
 published file. Neither value counts filesystem write syscalls.
+
+## Workflow name sharing
+
+`list_workflows` requires a grant, an interactive root delegate and the
+operator's explicit [selection in this chat](../cli/chat-session.md#model-authored-workflows-in-chat).
+The catalog scan returns only eligible project workflows. Exclude ambiguous
+slugs, credential-shaped names and personal library items. Use the optional
+integer `page` from 1 through 4. Each page lists up to eight selected names in
+code-unit order. An empty page is a successful read. A missing or changed
+recipient, inaccessible catalog or unusable response cannot supply names.
+Recheck source identity and remove stale selections. Do not include paths,
+descriptions, definitions or inputs. The worker host receives no delegate.
+
+`run_workflow` accepts a literal user-supplied name, a name saved in this
+chat or a shared name. The launch view rechecks the reviewed source, project
+and references. A request cannot enumerate the rest of the catalog.
+An abandoned turn clears its pending requests. A generated draft retains
+its isolation requirement even if a later message mentions its name.
 
 ## Interactive Web tools
 
@@ -1044,10 +1104,10 @@ not restate; field names are final only when the owning unit's design review has
 
 The catalog afterwards, in code order (`BUILTIN_TOOL_IDS`, sorted by code unit): `ask_user`, `author_workflow`,
 `delegate_task`, `delegation_control`, `delegation_status`, `delete_file`, `edit_file`, `find_files`, `git_commit`,
-`git_inspect`, `git_status`, `http_request`, `invoke_agent`, `list_agents`, `list_directory`, `make_directory`,
+`git_inspect`, `git_status`, `http_request`, `invoke_agent`, `list_agents`, `list_directory`, `list_workflows`, `make_directory`,
 `mcp_call`, `move_file`, `notify`, `propose_note`, `read_clipboard`, `read_file`, `read_media`, `read_skill_file`,
 `recall_note`, `run_command`, `run_workflow`, `save_agent`, `search_files`, `text_perspectives`, `use_skill`,
-`web_search`, `write_file` (33).
+`web_search`, `write_file` (34).
 `git_status` stays. The ADR-0128 receipt labels and the `approval_decisions.tool_label` set derive from this list
 automatically, so the eight ids become closed labels with no second list to edit. The pins that count or order the catalog
 change in the same commit (`builtins-identifier-order.test.ts`, `builtins.test.ts`, `registry.test.ts` and
@@ -1065,6 +1125,7 @@ owns the modes):
 | `list_agents`, `invoke_agent`, `delegate_task`, `delegation_status`, `delegation_control` | none (delegate) | offered | offered | offered | offered |
 | `save_agent` | `fs_write` | hidden and refused (`plan mode is read-only`) | refused (`gate_required`) | refused (`gate_required`) | refused (`gate_required`) |
 | `author_workflow` | `fs_write` | hidden and refused (`plan mode is read-only`) | once for each call | once for each call (the `.relavium` target is protected) | always asks (the `.relavium` target is protected) |
+| `list_workflows` | none, needs explicit sharing | read selected names | read selected names | read selected names | read selected names |
 | `run_workflow` | none (generated YAML runs read-only inline; a saved slug is only a request) | offered; inline runs read-only, a saved slug still confirms | offered; inline runs read-only, a saved slug still confirms | offered; inline runs read-only, a saved slug still confirms | offered; inline runs read-only, a saved slug still confirms |
 | `recall_note`, `use_skill`, `read_skill_file` | none | runs | runs | runs | runs |
 | `propose_note` | none; the capture policy decides, never a card | inbox | inbox | inbox | saved at once when the auto-save content gate passes (project scope only), else inbox |

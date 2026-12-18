@@ -18,7 +18,8 @@ same tool registry, `@relavium/llm` seam, and event bus. See
 [ADR-0024](docs/decisions/0024-agent-first-entry-point-agentsession.md) and
 [ADR-0026](docs/decisions/0026-session-export-to-workflow.md).
 
-It is a **Turborepo + pnpm monorepo**:
+The [project structure](docs/project-structure.md#packages) lists the six shared
+packages with manifests in this **Turborepo + pnpm monorepo** and the planned UI library.
 
 | Package / App | What it is |
 |---------------|-----------|
@@ -28,10 +29,10 @@ It is a **Turborepo + pnpm monorepo**:
 | `packages/db` (`@relavium/db`) | Drizzle schema + migrations — same schema for SQLite (local) and Postgres (cloud). |
 | `packages/mcp` (`@relavium/mcp`) | The inbound MCP client — the SDK-fenced package and the `http`/`sse`/`websocket` transports behind the SSRF floor. (The dependency-free JSON-Schema→Zod compiler moved to `@relavium/shared` — [ADR-0092](docs/decisions/0092-output-schema-is-validated-by-the-compiler-we-already-own.md) §1.) |
 | `packages/authoring` (`@relavium/authoring`) | Shared validation and review of generated agents and workflows. |
-| `packages/ui` (`@relavium/ui`) | Placeholder for shared React components. |
-| `apps/desktop` | Tauri v2 desktop app — the agent-management center (canvas, run monitoring). |
+| `packages/ui` | Planned shared React components. This placeholder has no manifest. |
+| `apps/desktop` | Placeholder for the Tauri v2 agent-management center with a canvas and run monitoring. |
 | `apps/cli` | Terminal CLI (`commander.js` + `ink`). The engine's first real consumer + regression harness. |
-| `apps/vscode-extension` | Standalone VS Code extension (bundles the engine). |
+| `apps/vscode-extension` | Placeholder for the standalone extension that will bundle the engine. |
 | `apps/api`, `apps/portal` | **Phase 2** — backend + **control-plane** web portal (not a second canvas). |
 
 A run executes in one of **three execution modes** behind the one `LLMProvider` seam —
@@ -231,7 +232,7 @@ remain explicit; this instruction does not rewrite published Git history.
 | Exact contracts/specs | [docs/reference/](docs/reference/) |
 | Binding rules (code/test/security/commits) | [docs/standards/](docs/standards/) |
 | What's active + the phase plan | [docs/roadmap/current.md](docs/roadmap/current.md) · [docs/roadmap/phases/](docs/roadmap/phases/) |
-| Recurring agent procedures | [.claude/skills/](.claude/skills/) |
+| Recurring agent procedures | [Source](.agents/skills/) · [Index and compatibility copies](.claude/skills/README.md) |
 | Project terms | [docs/glossary.md](docs/glossary.md) |
 
 ## Reading order
@@ -242,7 +243,7 @@ remain explicit; this instruction does not rewrite published Git history.
 4. [docs/roadmap/current.md](docs/roadmap/current.md) — what's active now.
 5. The ADRs in [docs/decisions/](docs/decisions/) in numerical order.
 6. The [docs/standards/](docs/standards/) relevant to your task.
-7. The skill at [.claude/skills/&lt;slug&gt;/SKILL.md](.claude/skills/) matching your task.
+7. The matching procedure in the [skills index](.claude/skills/README.md).
 
 ## Build, test, lint
 
@@ -264,8 +265,9 @@ add an LLM adapter, review a diff — there is usually a **skill** at
 `.claude/skills/<slug>/SKILL.md` describing the correct procedure step by step.
 Read the skill in full and check its done-criteria before finishing. Skills are how
 the project keeps recurring work consistent; they cite the standards and ADRs,
-never duplicate them. See [.claude/skills/README.md](.claude/skills/README.md) for
-the index.
+never duplicate them. Edit shared procedures in [.agents/skills/](.agents/skills/)
+and [sync the compatibility copies](.claude/skills/README.md#sync-the-compatibility-copies)
+under `.claude/skills/`.
 
 A project-aware reviewer subagent lives at
 [.claude/agents/relavium-reviewer.md](.claude/agents/relavium-reviewer.md).

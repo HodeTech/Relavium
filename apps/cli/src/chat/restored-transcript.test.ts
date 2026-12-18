@@ -16,6 +16,7 @@ import {
   initialSessionViewState,
 } from '../render/tui/session-view-model.js';
 import {
+  LEGACY_DISPLAY_EXPLANATION,
   LEGACY_USER_DISPLAY,
   restoreSessionTranscript,
   RestoredDisplayReadError,
@@ -86,6 +87,80 @@ describe('safe initial archive display', () => {
     });
     expect(entries.some((entry) => entry.role === 'user')).toBe(false);
   });
+
+  it.each([true, false])(
+    'keeps a synthetic delivery out of the user column with a recorded label %s',
+    (withLabel) => {
+      const scope = {
+        audience: 'a'.repeat(32),
+        retention: 'local',
+        reuse: 'live-parent',
+        export: 'omit',
+      } as const;
+      const messages: SessionMessage[] = [
+        {
+          ...row(0, 'user', ''),
+          content: [
+            {
+              type: 'session_evidence',
+              version: 1,
+              purpose: 'automatic',
+              frames: [
+                {
+                  source: 'worker-result',
+                  assignment: 'c'.repeat(32),
+                  revision: 1,
+                  excerpt: 'not a display label',
+                  clipped: false,
+                  scope,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          ...row(1, 'assistant', ''),
+          content: [
+            {
+              type: 'session_derivative',
+              version: 1,
+              purpose: 'answer',
+              scope,
+              body: 'Recorded reply',
+            },
+          ],
+        },
+        {
+          ...row(2, 'user', ''),
+          content: [
+            {
+              type: 'session_instruction',
+              version: 1,
+              instruction: '[Delegated worker result] literal',
+            },
+          ],
+        },
+        row(3, 'assistant', 'Done'),
+      ];
+      const display = new Map([[2, 'Worker result: my own sentence']]);
+      if (withLabel) display.set(0, 'Worker results: 1 settled worker');
+      const entries = restore(messages, display);
+      expect(entries.filter((e) => e.role === 'user').map((e) => e.text)).toEqual([
+        'Worker result: my own sentence',
+      ]);
+      const notices = entries.filter((e) => e.role === 'notice').map((e) => e.text);
+      expect(notices).toContain(
+        withLabel ? 'Worker results: 1 settled worker' : 'Earlier worker delivery',
+      );
+      expect(notices.join(' ')).toContain('withheld from model context');
+      expect(notices.join(' ')).not.toContain(LEGACY_DISPLAY_EXPLANATION);
+      expect(entries.filter((e) => e.role === 'assistant').map((e) => e.text)).toEqual([
+        'Recorded reply',
+        'Done',
+      ]);
+      expect(JSON.stringify(entries)).not.toContain('not a display label');
+    },
+  );
 
   it('does not take a person’s own sentence that merely starts “Worker result:” as host text', () => {
     const entries = restore(
@@ -391,6 +466,29 @@ describe('MVP-3 restored structural tool groups', () => {
       row(start + 3, 'assistant', ''),
     ];
   }
+  it('labels recorded delegation calls without inferring acceptance or concealing failures', () => {
+    const messages = toolTurn(0, 1, 4).map((message) => ({
+      ...message,
+      content: message.content.map((part) =>
+        part.type === 'tool_call' ? { ...part, name: 'delegate_task' } : part,
+      ),
+    }));
+    const entries = restore(messages, new Map([[0, 'Delegation calls · 9 recorded']]));
+    expect(
+      entries.filter(
+        (entry) => entry.role === 'notice' && entry.text.startsWith('Delegation calls'),
+      ),
+    ).toEqual([{ role: 'notice', text: 'Delegation calls · 2 recorded · launch status unknown' }]);
+    expect(entries.find((entry) => entry.role === 'user')?.text).toBe(
+      'Delegation calls · 9 recorded',
+    );
+    expect(
+      entries.flatMap((entry) =>
+        entry.role === 'tools' ? entry.calls.map((call) => call.outcome) : [],
+      ),
+    ).toEqual(['denied', 'unknown']);
+    expect(JSON.stringify(entries)).not.toContain('Started ');
+  });
   it('joins ids inside the completed turn, preserves missing outcomes and excludes preambles/results/targets', () => {
     const messages = toolTurn(0, 1, 3);
     const entries = restore(messages, new Map([[0, 'safe display']]));
@@ -491,7 +589,10 @@ describe('ADR-0119 restored interrupted turns', () => {
     // notice, [user, assistant] for the answered turn, [user, tools, notice] for the interrupted one.
     expect(roles.slice(-5)).toEqual(['user', 'assistant', 'user', 'tools', 'notice']);
     const last = entries.at(-1);
-    expect(last).toEqual({ role: 'notice', text: 'Interrupted — the user stopped it' });
+    expect(last).toEqual({
+      role: 'notice',
+      text: 'Interrupted — the user stopped it. Stop marker saved. Unfinished answer omitted. Live previews expired. Check any effects before continuing.',
+    });
     const group = entries.find((entry) => entry.role === 'tools');
     expect(group?.role === 'tools' && group.calls.map((call) => call.outcome)).toEqual(['unknown']);
     // The canonical text never appears as a fallback, and nothing is invented for the missing answer.
@@ -508,7 +609,12 @@ describe('ADR-0119 restored interrupted turns', () => {
     ];
     for (const [interruption, expected] of cases) {
       const entries = restore(interrupted(0, interruption), new Map([[0, 'shown']]));
-      expect(entries.at(-1)).toEqual({ role: 'notice', text: expected });
+      expect(entries.at(-1)).toEqual({
+        role: 'notice',
+        text:
+          expected +
+          '. Stop marker saved. Unfinished answer omitted. Live previews expired. Check any effects before continuing.',
+      });
     }
   });
 

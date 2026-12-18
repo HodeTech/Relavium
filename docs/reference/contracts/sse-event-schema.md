@@ -228,6 +228,42 @@ when the connection becomes unavailable. Polling requires that original connecti
 
 The two do **not** join: on a node the budget retried, `node:completed.attemptNumber` may be `2` while the accompanying `cost:updated.attemptNumber` is `1`. To attribute cost to a node-retry attempt, **partition the `sequenceNumber`-ordered stream at each `node:started` / `node:retrying` boundary** — do not key by `(nodeId, attemptNumber)` across families. (Run totals are unaffected: `cost:updated.cumulativeCostMicrocents` is the engine's authoritative running total **for a LIVE reader**. A reader reconstructing a run's total from the durable log uses the three-way split above instead — `cost:updated` is never persisted, so it is not available to one.)
 
+### Workflow attempt evidence
+
+The optional `evidence` on `node:completed`, `node:failed` and `node:retrying`
+belongs to the reported node attempt. Older readers can ignore it.
+The shell's `run`, `gate` and `budget resume` commands use the original
+event shape under `--json` ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
+The bus omits this optional diagnostic before persistence and delivery.
+The NDJSON renderer continues to serialize the event verbatim.
+[The closed schema](../../../packages/shared/src/run-event.ts) carries
+the processing stage and what was observed at the model boundary.
+
+- `not-invoked` records a refusal before invocation. `invoked` alone cannot
+  prove receipt. `received` records a response. `unknown` makes no claim.
+- `stopReason` and [`requestEvidence`](../shared-core/llm-provider-seam.md#what-must-be-normalized)
+  describe a terminal response when available. An earlier tool round
+  cannot supply the terminal for a later failure.
+- `delivery` records the kind of answer observed. A reasoning-only
+  response can also have a length stop. A visible answer can still be
+  truncated. Ordinary workflows may accept empty output. A required
+  [deliverable](../../../packages/core/src/engine/deliverable.ts) checks
+  the task's requirements and host observations independently.
+- `cause` can distinguish the per-response call limit from a round,
+  tool or correction limit, a deadline and a route refusal over
+  admission, request size or reported usage. `deploymentIndex` identifies
+  the primary (zero) or the numbered fallback needing review. These
+  fields never contain error text.
+  `usageCoverage` is an attempt snapshot. The durable ledger owns
+  settlement and later corrections.
+
+Use `run:failed.error.nodeId` for the initiating task. Do not infer
+causality from event order or a correlation id. Siblings can finish,
+fail independently or be cancelled. Only a `node:skipped` event proves
+a skip. Inline summaries can also show admitted tasks that had no
+start or no terminal when the run stopped, with up to eight blocking
+dependencies and a count of further dependencies.
+
 ### A node's tool trace (`toolActivity`)
 
 `node:completed` and the terminal `node:failed` carry two fields, [ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §4: `toolActivity` (at most **50** entries, `{ toolId, ok, resultRecorded, durationMs? }`, in call order) and `toolActivityTruncated` (the count of calls beyond the kept 50). They record the tool calls of the **one attempt that produced that terminal**; `node:retrying` never carries them.
@@ -648,6 +684,31 @@ fallback follows an ordinary failed after-turn operation and is distinct from it
 terminal. Budget refusal and cancellation never trigger it.
 
 A turn that **fails** (a provider error, a rate limit, an exhausted budget cap) still emits `session:turn_completed` with an `error?: { code, message, retryable, correlationId? }` — the same closed [`ErrorCode`](#error-code-taxonomy) taxonomy and secret-free correlation id as run events (ADR-0036) — so a surface can render the failure rather than a silent stall. On such a failure `tokensUsed` carries the turn's **real accumulated usage** — non-zero when a provider had already engaged before the failure (e.g. a tool round or a later turn that then failed), and zero when the failure was pre-egress (a no-plan-entries / budget-pause / hard-cap block engaged no provider); EA2, [ADR-0055](../../decisions/0055-cli-host-capability-seam-tool-environment-factory.md). When the engine **retains** the turn — one the provider had accepted (it returned content) that ended by the abort or a classified error ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) — the event also carries `interruption`, the user's message stays in the transcript and the persister writes one interruption row; every other failed turn is rolled back as before. A **cancellation** is distinct: it emits `session:cancelled` (not `turn_completed`) and the in-flight user message is rolled back from the transcript, so a cancelled turn leaves no partial assistant turn behind (see [agent-session-spec.md](agent-session-spec.md)). A **mid-turn abort** (ADR-0057 EA7, the `Esc` interrupt) is distinct from BOTH: it settles **one** `session:turn_completed` with `stopReason: 'aborted'` and **no** `error` (it is user-initiated, not a failure), and **keeps the session alive** (→ idle); a turn the provider had already accepted (returned content) is **retained** as an interrupted turn (`interruption: { reason: 'aborted' }`, [ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)), while an abort before the provider returned anything rolls its pending user message back (the rules are in the session spec's *Not retained* list) — it is **not** `session:cancelled` (the session continues). `'aborted'` is a session-only stop-reason (the `@relavium/llm` `StopReason` stays its five values).
+
+On an error or mid-turn abort, `session:turn_completed.toolStop` may carry a
+strict, nonempty object of content-free observations (ADR-0222). Older
+readers can ignore this optional field. Missing evidence is unknown.
+This live projection changes neither error codes nor tool history. It
+does not enter durable receipts, grant retry authority or prove a chat save.
+
+- `limit?` records which tool limit ended an error turn with `tool_failed`.
+  `corrections_disabled` means zero corrections were allowed.
+  `correction_limit` means the consecutive correction budget was exceeded.
+  `stopped_commands` means a limit specific to stopped commands ended the turn.
+- `refusal?` describes **only the last call** of a stopped dispatch or
+  exhausted round, when that call was a built-in file write or edit refused
+  before execution. `missing_parent` requires a verified preparation refusal
+  of `write_file`. `declined` includes an identical repeat of a declined
+  call. `mode` and `protected` record a mode decision and a lexical refusal
+  respectively. Never infer a refusal from text or an earlier round.
+- `written?: true` records at least one successful, fresh built-in file
+  write or edit in this turn. `uncertain?: true` flags an unresolved
+  publication or effect that needs inspection. Both can hold for distinct
+  calls. Neither refers to the contents or current state of a file.
+
+The in-process tool observer can carry the corresponding per-call
+`writeOutcome` on completion (one of the four refusal labels, `written`
+or `uncertain`). No new event or call identifier is added to the stream.
 
 The optional `deliveryUncertain: true` on `session:turn_completed`
 means the provider may have received an attempt without a confirmed

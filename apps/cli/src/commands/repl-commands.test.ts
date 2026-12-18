@@ -273,7 +273,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     '  /agent  Show the agent this chat is bound to.',
     '  /skills  Browse skills and rules, or use a skill by name.',
     '  /workflows  List the workflows and agents discovered in this project.',
-    '  /activity  Open this chat’s work: delegated agents and inline workflows.',
+    '  /activity  Inspect workers and workflows in this chat.',
     '  /doctor  Check your setup; --deep also validates keys and MCP.',
     '  /help  List the available slash commands.',
     '  /copy  Request a clipboard copy of this view’s transcript via OSC 52.',

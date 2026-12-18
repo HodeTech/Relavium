@@ -94,7 +94,7 @@ export function projectSessionHistory(
     rows.push(message);
     const terminal =
       message.role === 'assistant' &&
-      message.content.some((part) => part.type === 'text') &&
+      message.content.some((part) => part.type === 'text' || part.type === 'session_derivative') &&
       !message.content.some((part) => part.type === 'tool_call');
     if (!terminal) continue;
     if (user.sequenceNumber > boundary)
@@ -120,7 +120,12 @@ export function resumableSessionMessages(messages: readonly SessionMessage[]): S
     ...projection.turns.flatMap((turn) => [
       ...turn.legacyUserPrefix,
       turn.user,
-      ...(textOf(turn.terminal.content).length === 0 ? [] : [turn.terminal]),
+      ...(textOf(turn.terminal.content).length === 0 &&
+      !turn.terminal.content.some(
+        (part) => part.type === 'session_derivative' && part.body.length > 0,
+      )
+        ? []
+        : [turn.terminal]),
     ]),
     ...projection.trailingLegacyUsers,
   ];

@@ -1,3 +1,4 @@
+import { requestEvidenceFields } from './request-evidence.js';
 import {
   geminiUsage,
   nativeFieldPresent,
@@ -1101,6 +1102,7 @@ function foldGeminiResponse(response: GeminiResponse, state: GeminiStreamState):
 async function* streamChunks(
   transport: GeminiTransport | undefined,
   signal: AbortSignalLike | undefined,
+  evidence: ReturnType<typeof requestEvidenceFields>,
   request: GeminiRequest,
   key: string,
   applicability: UsageApplicability,
@@ -1159,7 +1161,7 @@ async function* streamChunks(
   const stopReason: StopReason = state.blocked
     ? 'content_filter'
     : mapStopReason(state.finishReason, state.hasToolCalls);
-  yield { type: 'stop', stopReason, usage: state.usage };
+  yield { type: 'stop', stopReason, ...evidence, usage: state.usage };
 }
 
 // --- Generative media (Imagen, sync) ---------------------------------------------------------
@@ -1415,6 +1417,13 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       let usage: UsageEvidence | undefined;
       try {
         const lowered = lowerGeminiRequest(mutableOwnedRequest(req), owned.plan);
+        const evidence = requestEvidenceFields(
+          req,
+          Object.hasOwn(lowered.config, 'maxOutputTokens')
+            ? lowered.config['maxOutputTokens']
+            : undefined,
+          Object.hasOwn(lowered.config, 'thinkingConfig'),
+        );
         const applicable = billingApplicability(req, lowered);
         const active = transport ?? (await loadTransport());
         requireLiveTransport(req.signal);
@@ -1454,6 +1463,7 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
               ? 'error'
               : mapStopReason(candidate?.finishReason, hasToolCalls),
           usage,
+          ...evidence,
           raw: response,
         };
       } catch (err) {
@@ -1497,6 +1507,13 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
       return streamChunks(
         transport,
         req.signal,
+        requestEvidenceFields(
+          req,
+          Object.hasOwn(lowered.config, 'maxOutputTokens')
+            ? lowered.config['maxOutputTokens']
+            : undefined,
+          Object.hasOwn(lowered.config, 'thinkingConfig'),
+        ),
         lowered,
         key,
         billingApplicability(req, lowered),

@@ -1,9 +1,11 @@
+import { requestEvidenceFields } from './request-evidence.js';
 import { z } from 'zod';
 import { RESPONSE_PROTOCOL_NOTICES } from '@relavium/shared';
 import type { ContentPart, ReasoningEffort, StopReason } from '@relavium/shared';
 import { UpstreamModelIdSchema } from '@relavium/shared/provider-definition';
 
 import { assertStreamable, assertSupported, mediaSupportReason } from '../capabilities.js';
+import { LlmProviderError } from '../llm-error.js';
 import { prepareOwnedRequest } from '../output-cap.js';
 import { toWire } from '../tool-normalizer.js';
 import type { LlmProvider, LlmRequest, UsageEvidence } from '../types.js';
@@ -27,6 +29,7 @@ import {
 import { mapStopReason, profiledChatMessages } from './openai.js';
 import {
   assertReportedUsageLimits,
+  assertRetainedUsageLimits,
   decodeRouteJson,
   failedRouteCall,
   postProfiledRoute,
@@ -139,7 +142,7 @@ function reasoningSetting(
 function requestPayload(request: LlmRequest, binding: ProfiledRouteBinding, stream: boolean) {
   const { request: req, plan } = prepareOwnedRequest(request, binding.id, 'custom');
   const compat = binding.profile.compat;
-  const requestedCap = plan.mappedValue ?? binding.outputLimit ?? binding.defaultChatOutput;
+  const requestedCap = plan.mappedValue ?? binding.defaultChatOutput ?? binding.outputLimit;
   if (
     req.model !== binding.model ||
     requestedCap === undefined ||
@@ -414,9 +417,10 @@ function chatUsage(
   authoritative: boolean,
   guard: ProviderOutputGuard,
   outputLimit: number,
+  cumulative?: { input: number; output: number },
 ): UsageEvidence {
   guard.assertClean(raw);
-  assertReportedUsageLimits(binding, raw, 'chat', outputLimit);
+  assertReportedUsageLimits(binding, raw, 'chat', outputLimit, cumulative);
   // The request was already qualified. Off can have several wire spellings (e.g. no_think).
   const applicable = usageApplicability(
     req,
@@ -490,7 +494,13 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           content.push(...fold.tools());
           output.assertClean(content);
           usage = chatUsage(reply.usage, binding, req, true, output, cap);
-          return { content, stopReason: fold.stop ?? 'error', usage, raw: undefined };
+          return {
+            content,
+            stopReason: fold.stop ?? 'error',
+            ...requestEvidenceFields(req, cap),
+            usage,
+            raw: undefined,
+          };
         } catch (error) {
           throw failedRouteCall(binding.id, error, work, usage);
         } finally {
@@ -512,8 +522,39 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
             work = active;
             setWork(active);
             const fold = new ChatFold(binding, req);
+            const cumulative =
+              binding.sharedContextLimit === undefined ? undefined : { input: 0, output: 0 };
+            const readUsage = (raw: unknown, authoritative: boolean) => {
+              try {
+                const candidate = chatUsage(
+                  raw,
+                  binding,
+                  req,
+                  authoritative,
+                  output,
+                  cap,
+                  cumulative,
+                );
+                const retained = retainUsageObservation(usage, candidate);
+                if (cumulative) assertRetainedUsageLimits(binding, cumulative, retained);
+                return { candidate, retained };
+              } catch (error) {
+                // A conflicting footer can arrive in the same read as a valid
+                // receipt. Withdraw its authority before exposing queued text.
+                if (
+                  cumulative &&
+                  error instanceof LlmProviderError &&
+                  error.llmError.code === 'route_usage_limit'
+                ) {
+                  usage = contradictoryTerminalUsage(usage);
+                  observeReceipt?.(usage);
+                  throw new LlmProviderError({ ...error.llmError, usage });
+                }
+                throw error;
+              }
+            };
             const recordTerminalUsage = (raw: unknown, mayConfirm = true) => {
-              const candidate = chatUsage(raw, binding, req, true, output, cap);
+              const { candidate, retained } = readUsage(raw, true);
               const report = terminalOpenAiUsage(candidate, raw, 'chat');
               if (finalUsage !== undefined && terminalUsageConflicts(finalReport, report)) {
                 usage = contradictoryTerminalUsage(finalUsage);
@@ -532,7 +573,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                 return;
               finalUsage = candidate;
               finalReport = report ?? finalReport;
-              usage = retainUsageObservation(usage, candidate);
+              usage = retained;
               observeReceipt?.(usage);
             };
             let sawDone = false;
@@ -566,10 +607,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
                 const wire = decodeRouteJson(data, binding.id);
                 const observed = usageFrame.safeParse(wire);
                 if (finalUsage === undefined && observed.success && observed.data.usage != null)
-                  usage = retainUsageObservation(
-                    usage,
-                    chatUsage(observed.data.usage, binding, req, false, output, cap),
-                  );
+                  usage = readUsage(observed.data.usage, false).retained;
                 const reply = completion(wire, binding);
                 fold.expectResponse(reply.id);
                 const choice = reply.choices[0];
@@ -680,7 +718,12 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
               };
               yield { type: 'tool_call_end', id: tool.id };
             }
-            yield { type: 'stop', stopReason: fold.stop, usage };
+            yield {
+              type: 'stop',
+              stopReason: fold.stop,
+              ...requestEvidenceFields(req, cap),
+              usage,
+            };
           } catch (error) {
             yield {
               type: 'error',

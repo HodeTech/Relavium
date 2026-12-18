@@ -99,3 +99,96 @@ describe('live tool groups keep the selected preview and row together', () => {
     expect(store.getSnapshot().review).toBeUndefined();
   });
 });
+
+describe('stopped turns in /details', () => {
+  it.each([
+    [{ saved: true, earlier: true, sessionId: 'other', sequenceNumber: 2 }, 'Save unconfirmed.'],
+    [{ saved: true, earlier: true, sessionId: 's', sequenceNumber: 1 }, 'Save unconfirmed.'],
+    [{ saved: false, earlier: false }, 'Save unconfirmed.'],
+    [{ saved: false }, 'History unavailable.'],
+    [{ saved: false, earlier: true, sessionId: 's', sequenceNumber: 2 }, 'Save unconfirmed.'],
+  ] as const)('requires a writer stamp matching the exact marker (%j)', (receipt, expected) => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    store.bindReviewVisibility(() => true);
+    store.setMemoryPolicy({ type: 'none' });
+    store.stageTurnDetails(receipt, 'plan');
+    const stamp = { sessionId: 's', timestamp: '2026-12-18T00:00:00.000Z' };
+    store.apply({ ...stamp, type: 'session:turn_started', sequenceNumber: 1 });
+    store.apply({
+      ...stamp,
+      type: 'session:turn_completed',
+      sequenceNumber: 2,
+      error: { code: 'tool_failed', message: 'PRIVATE RAW FAILURE', retryable: false },
+      interruption: { reason: 'failed', code: 'tool_failed' },
+      toolStop: { refusal: 'mode' },
+      stopReason: 'error',
+      tokensUsed: { input: 13, output: 2 },
+      toolHistory: Array.from({ length: 20 }, (_, slot) => ({
+        call: { type: 'tool_call', id: 'session-tool:1:' + slot, name: 'read_file', argsBytes: 6 },
+        result: {
+          type: 'tool_result',
+          toolCallId: 'session-tool:1:' + slot,
+          resultBytes: 3,
+          outcome: 'error',
+        },
+      })),
+    });
+    store.setMode('ask');
+    store.openDetails();
+    store.handleReviewInput('', { return: true });
+    const fields = store
+      .getSnapshot()
+      .review?.document?.preview.fields.map((field) => field.value)
+      .join(' ');
+    expect(fields).toContain(expected);
+    expect(fields).toContain('Mode at start · plan');
+    expect(fields).toContain('Recorded calls  read_file x20');
+    expect(fields).toContain('Memory was off.');
+    expect(fields).not.toContain('/activity');
+    expect(fields).not.toMatch(/Saved through the stop|PRIVATE RAW FAILURE|session-tool:/u);
+  });
+
+  it('distinguishes rollback and keeps stops separate when a later stop arrives', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    store.bindReviewVisibility(() => true);
+    const stamp = { sessionId: 's', timestamp: '2026-12-18T00:00:00.000Z' };
+    store.stageTurnDetails(
+      { saved: false, earlier: true, sessionId: 's', sequenceNumber: 2 },
+      'ask',
+    );
+    store.apply({ ...stamp, type: 'session:turn_started', sequenceNumber: 1 });
+    store.apply({
+      ...stamp,
+      type: 'session:turn_completed',
+      sequenceNumber: 2,
+      stopReason: 'aborted',
+      tokensUsed: { input: 0, output: 0 },
+    });
+    store.openDetails();
+    store.handleReviewInput('', { return: true });
+    const first = store.getSnapshot().review;
+    expect(JSON.stringify(first?.document?.preview)).toContain(
+      'Earlier chat saved. This turn was not kept',
+    );
+    store.stageTurnDetails(
+      { saved: true, earlier: true, sessionId: 's', sequenceNumber: 4 },
+      'auto',
+    );
+    store.apply({ ...stamp, type: 'session:turn_started', sequenceNumber: 3 });
+    store.apply({
+      ...stamp,
+      type: 'session:turn_completed',
+      sequenceNumber: 4,
+      stopReason: 'aborted',
+      interruption: { reason: 'aborted' },
+      tokensUsed: { input: 8, output: 0 },
+    });
+    store.handleReviewInput('', { escape: true });
+    expect(store.getSnapshot().review?.stop).toBe(first?.stop);
+    store.handleReviewInput('', { downArrow: true });
+    store.handleReviewInput('', { return: true });
+    const second = store.getSnapshot().review;
+    expect(second?.stop).not.toBe(first?.stop);
+    expect(JSON.stringify(second?.document?.preview)).toContain('Saved through the stop');
+  });
+});

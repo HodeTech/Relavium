@@ -378,6 +378,8 @@ section owns the contract.
 against the hard cap), that ended by the turn-level abort or a classified error. The engine says so on the event:
 `session:turn_completed.interruption = { reason, code? }`, together with the additive `toolHistory`. The
 persister writes the interruption row **iff** the event carries `interruption`.
+[Live tool stop observations](sse-event-schema.md#session-event-namespace)
+are independent of this retention decision and never become receipts.
 
 | Terminal event | `reason` | `code` |
 |---|---|---|
@@ -810,6 +812,28 @@ activation with a fixed safe diagnostic and retry/return action; it never causes
 fallback to canonical user text. Presentation metadata is not read by canonical
 machine resume and does not change its failure behavior.
 
+### Origin of delegated messages
+
+Under [ADR-0245](../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md)
+the host can submit evidence to a live parent. An automatic delivery
+contains no personal instruction. An explicit attachment accompanies
+one separable instruction. Both use the user role at the model seam.
+The private submission carries their [typed source](../shared-core/database-schema.md#session-content-parts)
+before projection. A public event, display label or quoted wrapper cannot
+supply this distinction.
+
+Keep protected text out of titles, recall, accounting, labels and ordinary
+exported prompts. A model response or compaction can quote the same text.
+Apply all applicable restrictions to each inseparable derivative, including
+a separately stored summary. When a question could reveal protected text,
+keep its structural tool receipt without the optional question record.
+
+The reader checks whole exchanges before applying the memory policy. A
+withheld message occupies its original slot and cannot retrieve an older
+turn or summary. Preserve separable instructions and interruption markers.
+A local reader can display a permitted historical answer. Resuming a
+conversation restores no live recipient authority.
+
 ## Proposed context region, tail observation and session events — MVP-5
 
 **U1 is implemented on `development`.** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)
@@ -1214,15 +1238,21 @@ in Phase 1; the steering channel narrative lives in
 Per [ADR-0026](../../decisions/0026-session-export-to-workflow.md), a session exports to a
 `.relavium.yaml` **scaffold** that the author reviews before committing:
 
-- completed logical turns become a **linear chain of `agent` nodes**, in order, carrying the
+- eligible completed logical turns become a **linear chain of `agent` nodes**, in order, carrying the
   agent binding, resolved prompts and the deduplicated union of resolved structural tool names,
   per [ADR-0095](../../decisions/0095-what-an-agent-session-remembers-across-turns.md) §1 and §3.
   An empty terminal assistant text still completes a turn; tool preambles do not create extra nodes;
-- the **full transcript is preserved in the workflow's durable `metadata` field**, including
+- the **eligible transcript is preserved in the workflow's durable `metadata` field**, including
   content-free tool structure and user/terminal assistant text. It survives parse → serialize
   round-trips. Tool arguments/results are excluded, while user-authored and assistant text can
   contain sensitive content. Prompt interpolation neutralisation does not redact that text;
 - parallel / conditional / loop structure is **not** auto-inferred — the author adds it on the canvas.
+
+Apply [the origin check](#origin-of-delegated-messages) to intact exchanges first.
+Skip automatic deliveries and omit direct evidence and typed derivatives from
+metadata. For a message with attachments, the step uses only the person's
+instruction. Refuse a broken binding, an explicit export restriction or an
+ambiguous legacy delivery. A retained reply can still quote a report.
 
 Successful CLI `chat-export` writes a fixed continuity/review notice to stderr, including
 in JSON mode. It also warns that historical agent snapshots may need edits to pass current
@@ -1243,12 +1273,12 @@ The CLI refuses to write a scaffold above the [workflow node ceiling](workflow-y
 exporter builds a `WorkflowDefinition` deterministically (no wall-clock / randomness, so the artifact is
 reproducible; snapshots satisfying current authored validation round-trip):
 
-- **Nodes** — a single `input` node (`id: input`), then **one `agent` node per COMPLETED logical turn** in
+- **Nodes** — a single `input` node (`id: input`), then **one `agent` node per eligible completed logical turn** in
   `sequenceNumber` order (`id: turn-1`, `turn-2`, … — 1-based), then one `output` node (`id: output`). A
   *logical turn* begins at its user row and ends at its terminal assistant text part (empty text counts).
   Preserved nontrailing legacy bare-user text prefixes the next completed prompt; it creates no extra node.
   Structural tool preambles/results do not create nodes. An interrupted exchange is omitted from the chain
-  and remains in the full metadata. Each `agent` node carries `agent_ref` = the session's `agentSlug`;
+  and remains in metadata when eligible. Each `agent` node carries `agent_ref` = the session's `agentSlug`;
   `prompt_template` = the user text, with interpolation openers neutralised (omitted if empty);
   `tools` contains the distinct exportable names in the structural calls.
   Exclude private context and interactive capabilities, including
@@ -1262,7 +1292,7 @@ reproducible; snapshots satisfying current authored validation round-trip):
   counts. An interactive-only turn emits an explicit empty tool list.
   A prose turn also emits an empty list if omission would inherit Web tools
   from the saved agent.
-  Preserve the saved agent definition in `workflow.agents`.
+  Remove interactive and private context tools from the embedded agent too. Preserve an explicit empty list when all grants were removed.
   The fixed unresolved `unknown_tool` marker never becomes a grant. No
   `model`/`temperature`/`max_tokens`/`retry`/`output_schema` are emitted — those are authoring concerns the
   user adds on the canvas, not replay fields.

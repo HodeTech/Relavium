@@ -280,13 +280,13 @@ describe('the preview names the file the write then goes to, and writes nothing'
 describe('the review notice (the plain, --json and one-shot paths print it unchanged)', () => {
   it('is byte for byte what it was', () => {
     expect(SESSION_EXPORT_REVIEW_NOTICE).toBe(
-      'note: exported workflow is a scaffold; conversation context is not reproduced. Compaction summaries, trimming and omitted context may not transfer. Review retained user/assistant text, @-attached files, !-shell output and authored agent literals before committing. Historical agent snapshots may require edits to pass current validation before running.\n',
+      'note: exported workflow is a scaffold; conversation context is not reproduced. Compaction summaries, trimming and omitted context may not transfer. Direct worker evidence is omitted. Replies or summaries can still quote it. Review retained user/assistant text, @-attached files, !-shell output and authored agent literals before committing. Historical agent snapshots may require edits to pass current validation before running.\n',
     );
   });
 
   it('the popup’s sentence is the same words, as a sentence of their own', () => {
     expect(SESSION_EXPORT_REVIEW_SENTENCE).toBe(
-      'Exported workflow is a scaffold; conversation context is not reproduced. Compaction summaries, trimming and omitted context may not transfer. Review retained user/assistant text, @-attached files, !-shell output and authored agent literals before committing. Historical agent snapshots may require edits to pass current validation before running.',
+      'Exported workflow is a scaffold; conversation context is not reproduced. Compaction summaries, trimming and omitted context may not transfer. Direct worker evidence is omitted. Replies or summaries can still quote it. Review retained user/assistant text, @-attached files, !-shell output and authored agent literals before committing. Historical agent snapshots may require edits to pass current validation before running.',
     );
   });
 });

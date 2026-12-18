@@ -1,0 +1,143 @@
+import type { InlineWorkflowNodeStatus as Row, WorkflowDefinition } from '@relavium/core';
+import type { RunEvent, RunFailedEvent } from '@relavium/shared';
+import { sanitizeUntrustedInline } from '../render/sanitize.js';
+
+type Stop = NonNullable<Row['stoppedBy']>;
+type Settlement = Extract<RunEvent, { type: 'node:completed' | 'node:failed' | 'node:retrying' }>;
+
+// Retain only the bounded facts. An absent terminal is not a skip. A
+// cancelled sibling may settle earlier than the node which stopped it.
+function observation(event: Settlement) {
+  const lastTool =
+    event.type === 'node:retrying' || event.toolActivityTruncated
+      ? undefined
+      : event.toolActivity?.at(-1)?.toolId;
+  return {
+    ...(event.attemptNumber || event.evidence || event.type === 'node:failed'
+      ? { attemptNumber: event.attemptNumber ?? 1 }
+      : {}),
+    ...(event.evidence ? { evidence: event.evidence } : {}),
+    ...(lastTool && sanitizeUntrustedInline(lastTool) === lastTool ? { lastTool } : {}),
+  };
+}
+
+export class InlineReceipts {
+  readonly #rows = new Map<string, Row>();
+  observe(event: RunEvent): void {
+    switch (event.type) {
+      case 'node:started':
+        this.#rows.set(event.nodeId, {
+          nodeId: event.nodeId,
+          status: 'unsettled',
+          attemptNumber: event.attemptNumber ?? 1,
+        });
+        break;
+      case 'node:completed':
+        this.#rows.set(event.nodeId, {
+          nodeId: event.nodeId,
+          status: 'completed',
+          ...observation(event),
+        });
+        break;
+      case 'node:skipped':
+        this.#rows.set(event.nodeId, {
+          nodeId: event.nodeId,
+          status: 'skipped',
+          skipReason: event.reason,
+        });
+        break;
+      case 'node:retrying':
+      case 'node:failed': {
+        const cancelled = event.error.code === 'cancelled';
+        this.#rows.set(event.nodeId, {
+          nodeId: event.nodeId,
+          status: event.type === 'node:retrying' ? 'unsettled' : cancelled ? 'cancelled' : 'failed',
+          ...observation(event),
+          code: event.error.code,
+          retryable: event.error.retryable,
+        });
+        break;
+      }
+    }
+  }
+  finish(
+    spec: WorkflowDefinition['workflow'],
+    stop: Stop | undefined,
+    initiator?: string,
+  ): readonly Row[] {
+    const pending = new Map<string, Set<string>>();
+    for (const { from, to } of spec.edges) {
+      const parent = from.split(':', 1)[0];
+      if (!parent || this.#rows.get(parent)?.status === 'completed') continue;
+      const ids = pending.get(to) ?? new Set<string>();
+      ids.add(parent);
+      pending.set(to, ids);
+    }
+    const result: Row[] = [];
+    for (const { id } of spec.nodes) {
+      const row = this.#rows.get(id);
+      const stoppedBy = stop ?? 'unknown';
+      if (!row) {
+        const waiting = pending.get(id);
+        result.push({
+          nodeId: id,
+          status: 'not-started',
+          stoppedBy,
+          ...(waiting?.size ? { waitingFor: [...waiting].slice(0, 8) } : {}),
+          ...(waiting && waiting.size > 8 ? { moreDependencies: waiting.size - 8 } : {}),
+        });
+      } else if (row.status === 'failed') {
+        if (row.nodeId === initiator) result.unshift({ ...row, failure: 'initiating' });
+        else result.push({ ...row, failure: initiator ? 'independent' : 'unattributed' });
+      } else if (row.status === 'cancelled') {
+        result.push({ ...row, failure: 'cancelled', stoppedBy });
+      } else if (row.status === 'unsettled') result.push({ ...row, stoppedBy });
+      else result.push(row);
+    }
+    return result;
+  }
+}
+
+// Never embed a provider message, tool arguments or a path in a failure hint.
+export function inlineFailure(failed: RunFailedEvent, rows: readonly Row[]): string {
+  const first = rows.find((row) => row.failure === 'initiating');
+  const code = failed.error.code;
+  const label = first
+    ? 'Task ' +
+      sanitizeUntrustedInline(first.nodeId).slice(0, 128) +
+      ' (attempt ' +
+      String(first.attemptNumber ?? 1) +
+      ')'
+    : 'The inline workflow';
+  const deployment = first?.evidence?.deploymentIndex;
+  if (deployment !== undefined)
+    return (
+      label +
+      ' failed. Review the saved deployment for ' +
+      (deployment === 0 ? 'the primary model' : 'fallback ' + String(deployment)) +
+      ' before continuing.'
+    );
+  switch (first?.evidence?.cause) {
+    case 'route_admission_limit':
+      return label + ' failed. Review the price and token limits for this exact provider route.';
+    case 'route_request_limit':
+      return (
+        label + ' exceeds the approved route input limit. Shorten the prompt or lower max_tokens.'
+      );
+    case 'route_usage_limit':
+      return 'internal: The provider reported token usage above the approved route limits.';
+  }
+  const remedy =
+    first?.evidence?.cause === 'response_call_limit'
+      ? 'Too many tool calls in one response. Request smaller batches.'
+      : code === 'budget_exceeded'
+        ? 'Review /cost before starting another run.'
+        : code === 'context_overflow'
+          ? 'Split the input into smaller tasks.'
+          : code === 'provider_auth'
+            ? 'Check the selected connection.'
+            : code === 'turn_limit'
+              ? 'Split the work into smaller tasks.'
+              : 'Review the settled tasks in /activity before trying again.';
+  return label + ' failed (' + code + '). ' + remedy;
+}

@@ -27,7 +27,7 @@ import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession, buildResumedChatSession } from '../chat/session-host.js';
-import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { scriptedResolver, textTurn, toolUseTurn } from '../chat/test-support.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadChatConfig } from '../config/load.js';
 import { resolveConfig } from '../config/resolve.js';
@@ -73,6 +73,8 @@ function latch() {
 }
 
 it.each([
+  'standalone-chat',
+  'home-chat',
   'immediate',
   'journal',
   'serialized',
@@ -127,7 +129,18 @@ it.each([
   }
   const requests: LlmRequest[] = [];
   const providers = scriptedResolver(
-    [textTurn('deliberate only'), textTurn('after checking')],
+    phase === 'home-chat' || phase === 'standalone-chat'
+      ? [
+          textTurn('earlier'),
+          toolUseTurn('read', 'read_file'),
+          [
+            {
+              type: 'error',
+              error: { kind: 'auth', retryable: false, provider: 'openai', message: 'refused' },
+            },
+          ],
+        ]
+      : [textTurn('deliberate only'), textTurn('after checking')],
     'openai',
     (req) => requests.push(req),
   );
@@ -194,14 +207,32 @@ it.each([
         configPath,
         verbosity: 'normal',
       },
-      surface: 'home-chat',
+      surface: phase === 'standalone-chat' ? phase : 'home-chat',
     },
   );
+  // The Home registers its view first. Standalone starts persistence first.
+  if (phase === 'standalone-chat') persister.start();
   const unsubscribe = built.handle.subscribe((event) => chat.apply(event));
   try {
     persister.start();
     built.session.start();
 
+    if (phase === 'home-chat' || phase === 'standalone-chat') {
+      await handler.processLine('first');
+      await handler.processLine('read it');
+      expect(store.loadMessages(built.sessionId).at(-1)?.interruption?.reason).toBe('failed');
+      chat.bindReviewVisibility(() => true);
+      await handler.processLine('/details');
+      chat.handleReviewInput('', { return: true });
+      const fields = chat
+        .getSnapshot()
+        .review?.document?.preview.fields.map((field) => field.value);
+      expect(fields).toContain('Earlier exchanges saved.');
+      expect(fields).toContain('Saved through the stop.');
+      expect(fields).toContain('Recorded calls  read_file x1');
+      expect(requests).toHaveLength(3);
+      return;
+    }
     if (phase === 'immediate' || phase === 'journal' || phase === 'serialized') {
       const waiting = latch(),
         release = latch();

@@ -9,6 +9,7 @@ import {
   DEFAULT_CHAT_MODEL,
   DEFAULT_CHAT_TOOLS,
   builtInNetworkPrompt,
+  builtInWiredPrompt,
   RECOGNISED_BUILT_IN_DEFINITIONS,
   buildDefaultChatAgent,
   inferProviderFromModel,
@@ -75,9 +76,9 @@ describe('buildDefaultChatAgent', () => {
       'delegate_task',
       'delegation_status',
       'delegation_control',
-      'save_agent',
       'author_workflow',
       'run_workflow',
+      'list_workflows',
     ]);
     expect(agent.system_prompt).toContain('same turn');
     // ADR-0132: the prompt prefers the question tool only where it exists, and never promises it.
@@ -222,6 +223,7 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 it('recognises all frozen prompts and grants alongside the current definition', () => {
   const [
     latest,
+    beforeWired,
     beforeNetwork,
     beforeSaveGate,
     beforeWorkflow,
@@ -236,6 +238,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   ] = RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforeWired === undefined ||
     beforeNetwork === undefined ||
     beforeSaveGate === undefined ||
     beforeWorkflow === undefined ||
@@ -248,26 +251,37 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     foundation === undefined ||
     legacy === undefined
   )
-    throw new Error('Expected twelve built-in definitions');
+    throw new Error('Expected thirteen built-in definitions');
   expect(createHash('sha256').update(legacy.systemPrompt).digest('hex')).toBe(
     '96d40ca32d8aed31878cf7b62e4e0a3b5f7ca8d760678826746f361e2dbf3e2c',
   );
   const current = buildDefaultChatAgent(DEFAULT_CHAT_MODEL);
   expect(current.system_prompt).toBe(latest.systemPrompt);
   expect(beforeNetwork.systemPrompt).toContain('You have no network');
-  expect(isBuiltInChatAgent({ ...current, system_prompt: beforeNetwork.systemPrompt })).toBe(true);
+  expect(beforeWired.systemPrompt).toBe(builtInNetworkPrompt(beforeNetwork.systemPrompt));
   for (const definition of RECOGNISED_BUILT_IN_DEFINITIONS) {
+    expect(
+      isBuiltInChatAgent({
+        ...current,
+        tools: [...definition.tools],
+        system_prompt: definition.systemPrompt,
+      }),
+    ).toBe(true);
     const prompt = builtInNetworkPrompt(definition.systemPrompt);
     expect(prompt).not.toContain('You have no network');
     expect(prompt).toContain('Only use network tools in the current tool list.');
   }
   expect(current.tools).toEqual(latest.tools);
-  expect(isBuiltInChatAgent({ ...current, system_prompt: beforeSaveGate.systemPrompt })).toBe(true);
-  expect(current.system_prompt).toContain('Chat does not supply the required save gate');
+  expect(beforeSaveGate.systemPrompt).toContain('then use save_agent');
+  expect(beforeWired.systemPrompt).toContain('Chat does not supply the required save gate');
   // The release before delegation is still the built-in one for a session saved with it; the current grant is
   // that release plus the six delegation tools.
   expect(beforeDelegation.tools).toEqual([...beforePerspectives.tools, 'text_perspectives']);
-  expect(latest.tools).toEqual([...beforeWorkflow.tools, 'author_workflow', 'run_workflow']);
+  expect(beforeWired.tools).toEqual([...beforeWorkflow.tools, 'author_workflow', 'run_workflow']);
+  expect(latest.tools).toEqual([
+    ...beforeWired.tools.filter((id) => id !== 'save_agent'),
+    'list_workflows',
+  ]);
   expect(beforeWorkflow.tools).toEqual([
     ...beforeDelegation.tools,
     'list_agents',
@@ -277,9 +291,17 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     'delegation_control',
     'save_agent',
   ]);
-  expect(latest.systemPrompt).toContain('Delegation:');
-  expect(latest.systemPrompt).toContain('Workflows:');
-  expect(latest.systemPrompt).toContain('Inline workflows:');
+  expect(builtInWiredPrompt([])).toBe(latest.systemPrompt);
+  expect(latest.systemPrompt).not.toMatch(
+    /save_agent|delegate_task|run_workflow|text_perspectives/,
+  );
+  const guided = builtInWiredPrompt(latest.tools);
+  expect(guided).toContain('delegate_task');
+  expect(guided).toContain('run_workflow');
+  expect(guided).toContain('text_perspectives');
+  expect(guided).not.toContain('save_agent');
+  expect(guided).toContain('task-specific brief');
+  expect(guided).toContain('unresolved if checking is restricted');
   expect(
     isBuiltInChatAgent({
       ...current,

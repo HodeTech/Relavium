@@ -17,6 +17,7 @@ import {
   createReviewDocument,
   maskedReviewTarget,
   networkReviewDocument,
+  workflowReviewDocument,
   reviewBytes,
   type ReviewPage,
 } from './tool-review-projection.js';
@@ -87,7 +88,9 @@ import {
   type QueueState,
   type QueuedMessage,
 } from './type-ahead-queue.js';
-import { sanitizeUntrustedInline } from '../sanitize.js';
+import type { LaunchObservation } from '../../delegation/port.js';
+import { createLaunchSummary } from './launch-summary.js';
+import { redactSourceExcerpt, sanitizeUntrustedInline } from '../sanitize.js';
 import {
   REVIEWER_BOUNDS,
   type AbortSignalLike,
@@ -104,7 +107,11 @@ import {
   type ApprovalPrompt,
   type ChatMode,
 } from '../../chat/chat-mode.js';
-import { formatSessionFooter, hasUnconfirmedProviderOutcome } from './chat-projection.js';
+import {
+  formatSessionFooter,
+  hasUnconfirmedProviderOutcome,
+  stoppedTurnFields,
+} from './chat-projection.js';
 import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
 import { withGlyphForm } from './glyphs.js';
 import { ScreenStream, screenText } from './screen-text.js';
@@ -121,6 +128,7 @@ import {
   type SessionViewSeed,
   type SessionViewState,
   type TranscriptBound,
+  type TurnStage,
   type WarningLifetime,
 } from './session-view-model.js';
 
@@ -173,7 +181,9 @@ export interface PendingApproval {
 }
 
 /** The immutable snapshot the ink component reads each frame (a stable reference between flushes). */
+import type { ResultChips } from '../../delegation/report-selection.js';
 export interface ChatStoreSnapshot {
+  readonly resultChips?: ResultChips | undefined;
   readonly queue: QueueState;
   readonly queueControls: QueueControls | undefined;
   readonly markdown: Pick<MarkdownStream, 'tail' | 'plainTail' | 'sourceTail' | 'elided'>;
@@ -244,6 +254,7 @@ export interface ChatStore {
 
 /** The store plus the control surface the renderer's frame loop + REPL drive. */
 export interface ChatStoreController extends ChatStore {
+  readonly showReports?: (value: ResultChips | undefined) => void;
   updateQueue: (update: (queue: QueueState) => QueueState) => void;
   beginComposerStop: (canContinue: boolean, repeat: boolean) => boolean;
   pauseQueueForStop: () => void;
@@ -265,6 +276,8 @@ export interface ChatStoreController extends ChatStore {
   bindSources?: (sources: import('../../web/live-sources.js').LiveSources) => void;
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
+  observeLaunch: (callId: string, launch: LaunchObservation) => boolean;
+  launchAttention: (workerId: string) => void;
   applyToolLiveEvent: (event: ToolLiveEvent) => void;
   /**
    * The reviewer's memory of this chat (ADR-0158 section 11). It rides the store because the store is what a `/models` reseat carries to
@@ -312,6 +325,8 @@ export interface ChatStoreController extends ChatStore {
   /** Bind actual endpoint capacity; undefined deliberately clears a catalog alias. */
   setChatTokenCap?: (cap: number | 'unverified' | undefined) => void;
   setContextWindow?: (window: number | undefined) => void;
+  /** One private conversation receipt, policy at submission and the actual inspection route. */
+  stageTurnDetails: (receipt: TurnStage['receipt'], mode: ChatMode, activity?: boolean) => void;
   /** Stage the next accounting event. A forwarded request belongs to a worker or inline call. */
   stageUsage: (snapshot: { readonly rows: readonly UsageRow[] }, forwarded?: boolean) => void;
   apply: (event: SessionStreamHandleEvent) => void;
@@ -472,9 +487,13 @@ export function createChatStore(
   // width, so the tail must be laid out from the text as it is drawn. Chunk-safe: it holds back what a later chunk could still change.
   const screen = new ScreenStream();
   let state = initialSessionViewState(seed, transcriptBound);
+  const launches = createLaunchSummary();
+  const refusalReasons = new Map<string, string>();
   let recorded: Meter | undefined;
   const turnUsage = new TurnUsage();
+  let stage: TurnStage | undefined;
   let forwarded = false;
+  let reports: ResultChips | undefined;
   let queue = EMPTY_QUEUE;
   let readReachedCap: (() => number | undefined) | undefined;
   let turnStopRequested = false;
@@ -680,7 +699,12 @@ export function createChatStore(
     if (review) {
       const rows = listCalls();
       const selected = rows.findIndex((item) => item.group?.id === id);
-      review = { ...review, selected: Math.max(0, selected), callId: rows[selected]?.callId };
+      review = {
+        ...review,
+        selected: Math.max(0, selected),
+        callId: rows[selected]?.callId,
+        stop: undefined,
+      };
       reviewPage = undefined;
     }
     flush();
@@ -792,6 +816,7 @@ export function createChatStore(
       queueControls = undefined;
     }
     snapshot = {
+      resultChips: reports,
       queue,
       queueControls,
       state,
@@ -889,8 +914,12 @@ export function createChatStore(
     if (review?.screen !== 'list') return;
     const rows = listCalls();
     const previous = review.callId;
-    if (previous !== undefined) {
-      const selected = revealListCall(rows, previous);
+    if (previous !== undefined || review.stop) {
+      const stop = review.stop;
+      const selected =
+        previous === undefined
+          ? rows.findIndex((row) => row.stop === stop)
+          : revealListCall(rows, previous);
       if (selected < 0) {
         dismissDetails();
         return;
@@ -905,7 +934,7 @@ export function createChatStore(
         group && !group.expanded ? rows.findIndex((row) => row.group?.id === group.id) : -1;
       const index =
         selected < 0 ? Math.max(0, Math.min(rows.length - 1, review.selected)) : selected;
-      review = { ...review, callId: rows[index]?.callId, selected: index };
+      review = { ...review, callId: rows[index]?.callId, stop: rows[index]?.stop, selected: index };
     }
     reviewPage = undefined;
   };
@@ -958,7 +987,12 @@ export function createChatStore(
     calls: readonly DetailRow[],
   ): ToolReviewState | undefined => {
     if (next.screen !== 'list') return next;
-    if (previous.screen === 'list') return { ...next, callId: calls[next.selected]?.callId };
+    if (previous.screen === 'list')
+      return { ...next, callId: calls[next.selected]?.callId, stop: calls[next.selected]?.stop };
+    if (previous.stop) {
+      const selected = calls.findIndex((row) => row.stop === previous.stop);
+      return selected < 0 ? undefined : { ...next, selected, stop: previous.stop };
+    }
     const callId = previous.callId;
     if (callId === undefined) return undefined;
     const selected = revealListCall(calls, callId);
@@ -1010,7 +1044,7 @@ export function createChatStore(
     flush();
   };
 
-  // Every input owner, including a popup, can precede an HTTP card.
+  // Every input owner, including a popup, can precede a private review.
   // Keep the stamp on the shared history across host replacements.
   const observeAllowChord = (
     now: number,
@@ -1021,7 +1055,7 @@ export function createChatStore(
     if (input !== 'y' || key?.ctrl !== true || key.meta === true) return;
     const previous = keyHistory.lastAllowChordAt;
     keyHistory.lastAllowChordAt = now;
-    if (review?.document?.network !== true || approvalGuard.lockoutMs === 0) return;
+    if (review?.document?.wholeRequest !== true || approvalGuard.lockoutMs === 0) return;
     // Only the owner of an actual grant decision can compare against the
     // previous press. Every other consumer starts the wait immediately,
     // including search, denial text, popup input and reported repeats.
@@ -1083,6 +1117,11 @@ export function createChatStore(
   };
 
   return {
+    showReports: (next) => {
+      if (sealed || reports === next) return;
+      reports = next;
+      flush();
+    },
     updateQueue: (update) => {
       if (sealed) return;
       const next = update(queue);
@@ -1212,6 +1251,24 @@ export function createChatStore(
       retainToolDisplays();
       flush();
     },
+    observeLaunch: (callId, launch) => {
+      if (sealed) return false;
+      const next = launches.observe(state, callId, launch);
+      if (next === state) return false;
+      state = next;
+      if (launch.status === 'refused')
+        refusalReasons.set(callId, boundedDisplayText(redactSourceExcerpt(launch.reason), 500));
+      flush();
+      return true;
+    },
+    launchAttention: (workerId) => {
+      if (sealed) return;
+      const next = launches.attention(state, workerId);
+      if (next !== state) {
+        state = next;
+        flush();
+      }
+    },
     applyToolLiveEvent: (event) => {
       if (sealed) return;
       const observation = event.phase === 'completed' ? sources?.display(event.callId) : undefined;
@@ -1226,11 +1283,20 @@ export function createChatStore(
         terminal.reset();
         screen.reset();
       }
+      const refusal = refusalReasons.get(event.callId);
       toolDisplays = new Map(toolDisplays).set(
         event.callId,
         // A read-only turn refuses a governed call, so no card ever shows its preview: do not project it.
-        updateToolDisplay(toolDisplays.get(event.callId), event, mode !== 'plan', observation),
+        updateToolDisplay(
+          toolDisplays.get(event.callId),
+          event.phase === 'completed' && event.outcome === 'success' && refusal !== undefined
+            ? { ...event, summary: refusal }
+            : event,
+          mode !== 'plan',
+          observation,
+        ),
       );
+      if (event.phase === 'completed') refusalReasons.delete(event.callId);
       retainToolDisplays();
       if (
         event.phase === 'completed' &&
@@ -1262,6 +1328,7 @@ export function createChatStore(
       sources = undefined;
       if (sealed) return;
       sealed = true;
+      stage = undefined;
       queue = EMPTY_QUEUE;
       toolDisplays = new Map();
       review = undefined;
@@ -1311,11 +1378,12 @@ export function createChatStore(
           }
           return;
         }
-        // The list opens on the newest call: the one the person has just seen happen is the one they are asking about.
-        const ids = listCalls().map((row) => row.callId);
+        // Open on the newest call or stopped turn.
+        const rows = listCalls();
         review = {
-          ...initialToolReview('details', ids.at(-1)),
-          selected: Math.max(0, ids.length - 1),
+          ...initialToolReview('details', rows.at(-1)?.callId),
+          stop: rows.at(-1)?.stop,
+          selected: Math.max(0, rows.length - 1),
         };
         flush();
       }
@@ -1653,8 +1721,8 @@ export function createChatStore(
       // on a frame not yet acknowledged is no answer either, and it must not let the window run out.
       const affirmative = isAffirmativeReviewKey(review, input, key);
       // Untagged CSI-u repeats can arrive as 'press'. Treat every refused
-      // network grant as the start of a hold, even before a frame is painted.
-      const networkGrant = review.document?.network === true && affirmative;
+      // private review grant as the start of a hold, even before a frame is painted.
+      const privateGrant = review.document?.wholeRequest === true && affirmative;
       const restartLock = (): void => {
         keyHistory.lastResolvedAt = now;
         answerLock.sync();
@@ -1662,7 +1730,7 @@ export function createChatStore(
       if (
         affirmative &&
         approvalGuard.lockoutMs > 0 &&
-        ((networkGrant && action.kind !== 'approve') ||
+        ((privateGrant && action.kind !== 'approve') ||
           now - keyHistory.lastResolvedAt < approvalGuard.lockoutMs)
       )
         restartLock();
@@ -1700,7 +1768,7 @@ export function createChatStore(
           ...review,
           message:
             refusal === 'lockout'
-              ? networkGrant
+              ? privateGrant
                 ? 'Release the keys and wait for (wait) to clear before approving.'
                 : CARD_LOCKOUT_NOTE
               : CARD_TYPEAHEAD_NOTE,
@@ -1755,7 +1823,7 @@ export function createChatStore(
             lastResolvedAt: keyHistory.lastResolvedAt,
           });
           if (refusal !== undefined) {
-            if (networkGrant && approvalGuard.lockoutMs > 0) restartLock();
+            if (privateGrant && approvalGuard.lockoutMs > 0) restartLock();
             refuse(refusal);
             break;
           }
@@ -1788,6 +1856,20 @@ export function createChatStore(
           break;
         }
         case 'select': {
+          const stop = review.stop;
+          if (
+            review.kind === 'details' &&
+            stop?.recovery &&
+            calls[review.selected]?.stop === stop
+          ) {
+            const document = createReviewDocument({
+              kind: 'operation',
+              fields: stoppedTurnFields(stop, stop.recovery),
+            });
+            review = { ...initialToolReview('details', undefined, document), stop };
+            flush();
+            break;
+          }
           const selected =
             review.callId === undefined ? undefined : toolDisplays.get(review.callId);
           if (selected !== undefined) {
@@ -1846,6 +1928,9 @@ export function createChatStore(
       state = { ...state, sessionTurnCap: cap };
       flush();
     },
+    stageTurnDetails: (receipt, mode, activity = false) => {
+      if (!sealed) stage = { receipt, mode, activity };
+    },
     stageUsage: ({ rows }, otherOwner = false) => {
       forwarded = otherOwner;
       // No independent repaint or attempt count here. The next accounting
@@ -1856,12 +1941,24 @@ export function createChatStore(
       observeQueuedTurn?.();
       const fresh =
         state.lastSequenceNumber === undefined || event.sequenceNumber > state.lastSequenceNumber;
+      if (
+        fresh &&
+        (event.type === 'session:turn_completed' ||
+          event.type === 'session:cancelled' ||
+          event.type === 'session:turn_started')
+      ) {
+        state = launches.finish(state);
+        refusalReasons.clear();
+      }
+      const projected = fresh
+        ? turnUsage.project(event, !forwarded && state.status === 'running' && !state.compacting)
+        : event;
       const next = reduceSessionEvent(
         state,
-        fresh
-          ? turnUsage.project(event, !forwarded && state.status === 'running' && !state.compacting)
-          : event,
+        stage && event.type === 'session:turn_completed' ? { ...projected, stage } : projected,
       );
+      if (fresh && (event.type === 'session:turn_completed' || event.type === 'session:cancelled'))
+        stage = undefined;
       if (event.type === 'cost:usage_pending') forwarded = false;
       if (fresh) {
         if (event.type === 'session:turn_started') {
@@ -2064,8 +2161,22 @@ export function createChatStore(
           });
           return;
         }
+        const workflow =
+          request.toolId === 'author_workflow' && live?.preview.kind !== 'saved-result';
+        if (workflow && !live?.privateReview) {
+          resolve({
+            outcome: 'reject',
+            denialClass: 'mode',
+            reason: 'The workflow is unavailable for review.',
+          });
+          return;
+        }
         const disclosure =
-          live?.privateReview === undefined ? undefined : networkReviewDocument(live.privateReview);
+          live?.privateReview === undefined
+            ? undefined
+            : workflow
+              ? workflowReviewDocument(live.privateReview)
+              : networkReviewDocument(live.privateReview);
         if (
           disclosure !== undefined &&
           (!disclosure.valid || disclosure.masks.length !== 0 || !disclosure.preview.target)
@@ -2073,7 +2184,9 @@ export function createChatStore(
           resolve({
             outcome: 'reject',
             denialClass: 'mode',
-            reason: 'The network request cannot be reviewed safely.',
+            reason: workflow
+              ? 'The workflow cannot be reviewed safely.'
+              : 'The network request cannot be reviewed safely.',
           });
           return;
         }

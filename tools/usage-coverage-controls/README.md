@@ -76,8 +76,9 @@ when evidence is incomplete. Its witness distinguishes that zero from a
 confirmed zero estimate.
 
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 639 cases and 71 joined native children, including Wave 2's two DB readiness
-controls. MVP-12 adds two repeated-dispatch cases in `render/tui/session-view-model`,
+cohort pins 644 cases and 71 joined native children, including Wave 2's two DB readiness
+controls. MVP-12 Step 4 adds four write refusals and a smaller batch hint
+in `render/tui/session-view-model` without extra children. Step 3 adds two repeated-dispatch cases in `render/tui/session-view-model`,
 two cases in `chat/repl-info` for the usage hold and connection disclosure and
 one exit case and two pinned drag-copy cases in `commands/chat`. A session listing case in `commands/chat-list`
 checks the interactive accounting projection. These add no native children. PR #108 adds two plain chat diagnostic cases in `commands/chat` for HTTP 400

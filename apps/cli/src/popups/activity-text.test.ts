@@ -79,6 +79,31 @@ describe('activity text', () => {
     expect(lines.every((line) => line.length <= ACTIVITY_TEXT_WIDTH)).toBe(true);
   });
 
+  it('distinguishes launch grants from the narrower wiring and names the omitted tool', () => {
+    const lines = workerReportLines(
+      {
+        ...worker,
+        grant: {
+          selection: 'requested',
+          depth: 1,
+          remainingDepth: 2,
+          relay: false,
+          granted: ['read_file'],
+          omitted: [{ tool: 'write_file', reason: 'excluded' }],
+          unknown: 1,
+        },
+        wiredTools: [],
+      },
+      undefined,
+      'completed',
+    )
+      .join(' ')
+      .replace(/\s+/gu, ' ');
+    expect(lines).toContain('Granted read_file');
+    expect(lines).toContain('Wired none');
+    expect(lines).toContain('Omitted write_file · outside worker permissions');
+    expect(lines).toContain('Unknown 1 unrecognized tool');
+  });
   it('does not repeat a bare success or failure under the tool heading', () => {
     expect(
       workerChatLines([{ role: 'tool_result', toolId: 'read_file', ok: true, text: 'ok' }]),
@@ -205,4 +230,163 @@ describe('activity text', () => {
     expect(lines.join(' ')).toContain('end');
     expect(lines.every((line) => line.length <= ACTIVITY_TEXT_WIDTH)).toBe(true);
   });
+});
+
+it('leads with the initiating task and distinguishes a stopped run from a dependency or a skip', () => {
+  const lines = inlineWorkflowReportLines(
+    {
+      id: 'r',
+      workflowId: 'review',
+      status: 'failed',
+      startedAt: 1,
+      elapsedMs: 10,
+      costMicrocents: 0,
+      tokens: { input: 0, output: 0 },
+      summary: [
+        { nodeId: 'done', status: 'completed' },
+        { nodeId: 'other', status: 'failed', failure: 'independent', code: 'tool_denied' },
+        {
+          nodeId: 'check',
+          status: 'failed',
+          failure: 'initiating',
+          attemptNumber: 2,
+          code: 'turn_limit',
+          retryable: false,
+          lastTool: 'read_file',
+          evidence: {
+            stage: 'tools',
+            send: 'received',
+            cause: 'tool_limit',
+            stopReason: 'tool_use',
+            delivery: 'tool-calls',
+            requestEvidence: { effort: 'high', outputTokens: 4096 },
+            usageCoverage: { unverified: false, pendingInvocations: 1, unknownCalls: 0 },
+          },
+        },
+        { nodeId: 'join', status: 'not-started', waitingFor: ['check'], moreDependencies: 2 },
+        { nodeId: 'later', status: 'not-started', stoppedBy: 'run-failure' },
+        { nodeId: 'optional', status: 'skipped' },
+      ],
+      outputs: { scout: 'report' },
+    },
+    32,
+  );
+  const text = lines.join(' ').replace(/\s+/gu, ' ');
+  expect(text).toContain('First failure');
+  expect(text.indexOf('check')).toBeLessThan(text.indexOf('other'));
+  for (const word of [
+    'attempt 2',
+    'tool limit',
+    'read_file',
+    'response received',
+    'tool use',
+    'effort high',
+    'output cap 4,096',
+    '1 pending',
+    'not retryable',
+    'Independent failure',
+    'Waiting for check',
+    '2 more',
+    'Run failed',
+    'skipped optional',
+    'scout: report',
+  ])
+    expect(text).toContain(word);
+  expect(lines.every((line) => line.length <= 32)).toBe(true);
+});
+
+it('warns about uncertain sends without inferring a retry or a provider setting', () => {
+  const key = 'sk-ant-api03-' + 'a'.repeat(40);
+  const lines = inlineWorkflowReportLines({
+    id: 'r',
+    workflowId: 'review',
+    status: 'failed',
+    startedAt: 1,
+    elapsedMs: 10,
+    costMicrocents: 0,
+    tokens: { input: 0, output: 0 },
+    summary: [
+      {
+        nodeId: 'research',
+        status: 'failed',
+        failure: 'initiating',
+        retryable: true,
+        evidence: {
+          stage: 'generation',
+          send: 'invoked',
+          requestEvidence: { effort: 'omitted', outputTokens: 'omitted' },
+        },
+      },
+      { nodeId: 'join', status: 'not-started', waitingFor: [key, 'a\u001b[2J\nCtrl+Y'] },
+    ],
+  });
+  const text = lines.join(' ').replace(/\s+/gu, ' ');
+  expect(text).toContain('delivery unconfirmed');
+  expect(text).toContain('Check provider usage');
+  expect(text).toContain('effort omitted');
+  expect(text).toContain('output cap omitted');
+  expect(text).not.toContain(key);
+  expect(text).not.toContain('Ctrl+Y');
+  expect(text).not.toContain('\u001b');
+});
+
+it('distinguishes cancellation, missing evidence and a known output limit without guessing at send or cost', () => {
+  const lines = inlineWorkflowReportLines({
+    id: 'r',
+    workflowId: 'review',
+    status: 'failed',
+    startedAt: 1,
+    elapsedMs: 10,
+    costMicrocents: 0,
+    tokens: { input: 0, output: 0 },
+    summary: [
+      {
+        nodeId: 'cut',
+        status: 'failed',
+        failure: 'initiating',
+        evidence: {
+          stage: 'validation',
+          send: 'received',
+          stopReason: 'length',
+          delivery: 'truncated',
+          usageCoverage: { unverified: false, unknownCalls: 0, pendingInvocations: 0 },
+        },
+      },
+      {
+        nodeId: 'pending',
+        status: 'unsettled',
+        stoppedBy: 'timeout',
+        evidence: {
+          stage: 'generation',
+          send: 'unknown',
+          usageCoverage: { unverified: false, unknownCalls: 2, pendingInvocations: 0 },
+        },
+      },
+      { nodeId: 'report', status: 'cancelled', stoppedBy: 'operator' },
+      {
+        nodeId: 'setup',
+        status: 'failed',
+        failure: 'unattributed',
+        evidence: { stage: 'admission', send: 'not-invoked' },
+      },
+    ],
+  });
+  const text = lines.join(' ').replace(/\s+/gu, ' ');
+  for (const phrase of [
+    'length limit',
+    'answer cut short',
+    'Usage complete',
+    'Review the output limit',
+    'unsettled pending',
+    'Time limit reached',
+    'send unknown',
+    'Usage unverified',
+    '2 unknown',
+    'cancelled report',
+    'Stopped by operator',
+    'Cause unknown',
+    'provider not called',
+  ])
+    expect(text).toContain(phrase);
+  expect(text).not.toContain('retryable');
 });

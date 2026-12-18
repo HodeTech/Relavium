@@ -376,7 +376,7 @@ export function ToolReviewHost(
           ? 'Tool details'
           : inspectionTitle(
               review.kind,
-              review.facts !== undefined || review.document?.network === true,
+              review.facts !== undefined || review.document?.wholeRequest === true,
             )
       }
       origin={inspectionOrigin(review.kind)}
@@ -595,9 +595,9 @@ function buildFullChrome(
   const cacheable = reviewOffersAlways(review, page, snapshot.approval?.cacheable === true);
   // Keep the full destination, port, effect and model count above every
   // later page. Project them through the same escaping as the body.
-  const networkTitle =
-    document?.network === true && (review.cursor.line > 0 || review.cursor.offset > 0);
-  const targetRows = networkTitle ? (toolReviewTarget(review, columns, undefined)?.rows ?? []) : [];
+  const pinnedTitle =
+    document?.wholeRequest === true && (review.cursor.line > 0 || review.cursor.offset > 0);
+  const targetRows = pinnedTitle ? (toolReviewTarget(review, columns, undefined)?.rows ?? []) : [];
   const chrome = fullChrome({
     kind: review.kind,
     title: reviewTitle(review, snapshot.approval?.request.toolId),
@@ -608,7 +608,7 @@ function buildFullChrome(
     // A row is kept for the target whatever the cursor does, so the body's height never depends on where it is: the target is
     // drawn there while the body is scrolled away from it, and the row is blank at the top, where the body's own first row IS the
     // target (and, when it was shortened, the only place to read all of it).
-    hasTarget: !networkTitle && document?.preview.target !== undefined,
+    hasTarget: !pinnedTitle && document?.preview.target !== undefined,
     pending,
     nav: {
       hasChanges: (document?.changeStarts.length ?? 0) > 0,
@@ -623,7 +623,7 @@ function buildFullChrome(
           cacheable,
           scope: escaped(cardScopePhrase(snapshot.approval?.request.toolId ?? '')),
           confirmAlways: snapshot.alwaysConfirm && cacheable,
-          network: review.document?.network === true,
+          wholeRequest: review.document?.wholeRequest === true,
           ...commandKeys(review),
           locked,
           columns: Math.max(1, columns - 2),
@@ -933,7 +933,7 @@ function ReviewCardBody({
     confirmAlways:
       snapshot.alwaysConfirm &&
       reviewOffersAlways(review, page, snapshot.approval?.cacheable === true),
-    network: review.document?.network === true,
+    wholeRequest: review.document?.wholeRequest === true,
     ...commandKeys(review),
     locked,
     columns: Math.max(1, columns - 2),
@@ -1041,7 +1041,7 @@ function reviewIdentity(
   columns: number,
 ): Pick<ReviewPage, 'rows' | 'valid'> | undefined {
   const review = snapshot.review;
-  if (review === undefined || review.screen === 'list') return undefined;
+  if (review === undefined || review.screen === 'list' || review.stop) return undefined;
   if (review.kind === 'approval' && snapshot.approval !== undefined)
     return toolReviewIdentity(
       snapshot.approval.request.toolId,
@@ -1061,10 +1061,12 @@ function reviewIdentity(
   );
 }
 function reviewTitle(review: ToolReviewState, toolId: string | undefined): string {
+  if (review.stop) return 'Stopped turn';
   if (review.kind !== 'approval') return 'Details';
   if (review.document?.preview.kind === 'saved-result')
     return 'Deliver saved result — no new filesystem operation';
   const preview = review.document?.preview;
+  if (toolId === 'author_workflow') return 'Review workflow';
   if (toolId === 'delete_file' || (toolId === 'write_file' && preview?.diff !== undefined))
     return `Review${legendSeparator(plainFormInForce())}${cardVerb(toolId, 'fs_write', preview)}`;
   return 'Review';

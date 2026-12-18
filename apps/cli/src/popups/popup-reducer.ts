@@ -231,6 +231,8 @@ export interface PopupFrame {
 
 /** The `ink` `Key` fields the popup reads (a structural subset, so a test needs no ink import). */
 export interface PopupKey {
+  readonly super?: boolean;
+  readonly hyper?: boolean;
   readonly upArrow?: boolean;
   readonly downArrow?: boolean;
   /** The wheel's own buttons, parsed by the host that owns the screen, never `ink` key flags. */
@@ -657,6 +659,49 @@ function plainEnter(key: PopupKey): boolean {
 function deleteControlOf(key: PopupKey, step: PopupStep): PopupControl | undefined {
   if (step.filter === true || key.ctrl === true || key.meta === true) return undefined;
   return step.controls?.find((entry) => entry.deleteKey === true);
+}
+
+function atActivityStart(state: PopupStepState): boolean {
+  return (
+    state.content.kind === 'list' &&
+    state.content.tabs !== undefined &&
+    state.selected >= 0 &&
+    visibleRows(state).findIndex(canAct) === state.selected
+  );
+}
+
+/** Only a fresh, literal Up may cross the boundary of the top Activity list.
+ * Neither generic move reducers nor a synthetic wheel event close a popup. */
+export function activityBoundary(
+  frame: PopupFrame,
+  input: string,
+  key: PopupKey,
+): 'previous' | 'chat' | undefined {
+  if (
+    frame.spec.id !== 'activity' ||
+    frame.stepIndex !== 0 ||
+    !key.upArrow ||
+    input !== '' ||
+    key.downArrow ||
+    key.leftArrow ||
+    key.rightArrow ||
+    key.wheelUp ||
+    key.wheelDown ||
+    key.super ||
+    key.hyper ||
+    key.return ||
+    key.pageUp ||
+    key.pageDown ||
+    key.home ||
+    key.end ||
+    key.escape ||
+    !plainEnter(key)
+  )
+    return;
+  const { spec, state } = currentStep(frame);
+  if (spec.filter || spec.textEntry || spec.integerEntry || spec.chord || !atActivityStart(state))
+    return;
+  return highlightedRow(frame)?.id === 'previous-workers' ? 'previous' : 'chat';
 }
 
 /** Map one key to what it means on `step` (see the module header). */
@@ -1157,7 +1202,13 @@ export function popupLegend(
   const page = (): number => pageRows ?? floorPageRows(frame);
   const width = (): number => innerWidth ?? floorInnerWidth(frame);
   if (spec.chord !== undefined) return chordLegend(spec, state, back, page, width, locked);
-  const items = stepItems(spec, state, page, width, locked);
+  const boundary = activityBoundary(frame, '', { upArrow: true });
+  const items = [
+    ...(boundary === undefined
+      ? []
+      : [{ keys: '↑', verb: boundary === 'previous' ? 'previous page' : 'return to chat' }]),
+    ...stepItems(spec, state, page, width, locked),
+  ];
   const keep =
     spec.legendKeep ??
     (spec.integerEntry === true ? [POPUP_KEYS.enter, POPUP_KEYS.select] : undefined);
@@ -1440,7 +1491,14 @@ export function withContent(
       };
       // A form keeps the options the person chose, by id, when its content is replaced (a step that becomes a form opens on its initial options).
       if (content.kind === 'form') return { ...next, ...formChoices(content, state), offset: 0 };
-      return { ...next, selected: selectionAfter(state, next, content), offset: 0 };
+      // An inline node can settle while its operator reads a later page.
+      const offset =
+        frame.spec.id.startsWith('activity-inline-') &&
+        state.content.kind === 'report' &&
+        content.kind === 'report'
+          ? Math.min(state.offset, Math.max(0, content.lines.length - 1))
+          : 0;
+      return { ...next, selected: selectionAfter(state, next, content), offset };
     }),
   };
 }
@@ -1473,6 +1531,7 @@ function selectionAfter(
     state.content.kind === 'list' &&
     content.tabs.selected !== state.content.tabs?.selected;
   const heldId =
+    (content.kind === 'list' ? content.focusRow : undefined) ??
     (switchedTab ? content.initialRow : visibleRows(state)[state.selected]?.id) ??
     (state.content.kind !== 'list' && content.kind === 'list' ? content.initialRow : undefined);
   const rows = visibleRows(next);

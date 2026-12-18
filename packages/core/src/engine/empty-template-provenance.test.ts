@@ -187,6 +187,7 @@ describe('empty public templates retain the required provenance boundary (ADR-01
       },
     );
 
+    const rejectedAgent = { ...VALIDATION, evidence: { stage: 'admission', send: 'not-invoked' } };
     for (const executorName of ['agent', 'standard'] as const) {
       it.each(INVALID_METADATA)(
         `${executorName} execution refuses $name with ${text} before provider invocation`,
@@ -194,7 +195,7 @@ describe('empty public templates retain the required provenance boundary (ADR-01
           const run = fixture();
           const ctx = context(vertex('agent', explicitEmpty));
           expect(corrupt(ctx)).toBe(true);
-          expect(await run[executorName].execute(ctx)).toEqual(VALIDATION);
+          expect(await run[executorName].execute(ctx)).toEqual(rejectedAgent);
           expect(run.requests).toEqual([]);
           expect(run.keyReads()).toBe(0);
         },
@@ -208,7 +209,7 @@ describe('empty public templates retain the required provenance boundary (ADR-01
           expect(corrupt(ctx)).toBe(true);
           const prepare = run[executorName].prepareBudgetDispatch?.bind(run[executorName]);
           if (prepare === undefined) throw new Error('agent preparation is required');
-          expect(await prepare(ctx)).toEqual(VALIDATION);
+          expect(await prepare(ctx)).toEqual(rejectedAgent);
           expect(run.requests).toEqual([]);
           expect(run.keyReads()).toBe(0);
         },

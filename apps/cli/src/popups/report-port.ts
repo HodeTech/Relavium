@@ -104,8 +104,36 @@ export type WorkflowsReading =
   /** The fault's own words (a catalog cap, a code), already as a transcript may carry them: never an absolute path. The popup scrubs it again. */
   | { readonly kind: 'fault'; readonly reason: string };
 
+/** Bounds for one chat-local workflow name review (ADR-0222). */
+export const WORKFLOW_NAME_LIMITS = {
+  names: 256,
+  selected: 32,
+  slug: 63,
+  destination: 512,
+} as const;
+
+/** Only host-eligible project slugs, independent of the catalog report. */
+export interface WorkflowNamesReview {
+  readonly destination: string;
+  readonly names: readonly string[];
+  readonly selected: readonly string[];
+  /** If discovery failed, only previous choices remain, for withdrawal. */
+  readonly unavailable?: true;
+}
+
+export interface WorkflowNamesPort {
+  readonly review: () => WorkflowNamesReview | undefined | Promise<WorkflowNamesReview | undefined>;
+  /** Revalidate the exact review and route before replacing this chat's selection. */
+  readonly apply: (
+    review: WorkflowNamesReview,
+    selected: readonly string[],
+    signal: AbortSignal,
+  ) => boolean | Promise<boolean>;
+}
+
 /** What the `/workflows` popup reads: the project's catalog, a synchronous disk scan done in the popup's own work. */
 export interface WorkflowsPort {
+  readonly sharing?: WorkflowNamesPort | undefined;
   readonly read: () => WorkflowsReading | Promise<WorkflowsReading>;
 }
 

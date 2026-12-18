@@ -1,0 +1,436 @@
+import type { DelegationSnapshot } from '@relavium/shared';
+import type {
+  ActivityWorker,
+  WorkerAssignment,
+  WorkerStopPreview,
+  WorkerAttachmentPreview,
+} from '../delegation/worker-activity.js';
+import { displayText } from '../delegation/worker-assignment.js';
+import type { HostedActivityPort } from '../home/hosted-activity.js';
+import { flowLine } from '../render/tui/flow-text.js';
+import { clipLine } from '../render/tui/sheet-frame.js';
+import { workerChatLines, workerReportLines, workerSummaryLines } from './activity-text.js';
+import {
+  completedDirectWorker,
+  attachmentForm,
+  attachmentOffer,
+  attachmentReview,
+} from './attachment-review.js';
+import { refreshControl, stopControl, workerParent, workerStatus } from './activity-tree.js';
+import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
+import { copyReport } from './popup-copy.js';
+import type { PopupContext } from './popup-host.js';
+import { POPUP_TEXT_COLUMNS } from './popup-text.js';
+import type { ReportOpenRequest } from './report-port.js';
+
+function block(name: string, text: string): string[] {
+  return [
+    name,
+    ...displayText(text)
+      .split('\n')
+      .flatMap((line) => wrapRows(flowLine(line), POPUP_TEXT_COLUMNS - 2).map((row) => '  ' + row)),
+  ];
+}
+
+function omitted(bytes: number | undefined): string[] {
+  return bytes === undefined ? [] : [String(bytes) + ' UTF-8 bytes omitted'];
+}
+
+export function assignmentLines(assignment: WorkerAssignment): string[] {
+  return [
+    assignment.sent ? 'Sent to the worker session' : 'Submitted · not sent to the worker session',
+    'No inherited chat, instructions, skills or Notes.',
+    ...(assignment.truncated ? ['Display incomplete'] : []),
+    ...block('Task', assignment.task),
+    ...omitted(assignment.omittedTaskBytes),
+    ...(assignment.omittedRoleBytes !== undefined
+      ? ['Role', ...omitted(assignment.omittedRoleBytes)]
+      : block('Role', assignment.role ?? 'None')),
+    ...(assignment.omittedContextBytes !== undefined
+      ? ['Context', ...omitted(assignment.omittedContextBytes)]
+      : block('Context', assignment.context ?? 'None')),
+    'Workspace files',
+    ...assignment.files.flatMap((file) => block('', file).slice(1)),
+    ...(assignment.omittedFiles ? [String(assignment.omittedFiles) + ' references omitted'] : []),
+    ...(!assignment.files.length && !assignment.omittedFiles ? ['  None'] : []),
+    ...(assignment.omittedFollowUps
+      ? [String(assignment.omittedFollowUps) + ' earlier follow-ups omitted']
+      : []),
+    ...assignment.followUps.flatMap((item) =>
+      block(
+        'Follow-up ' + String(item.order) + ' · ' + item.status,
+        item.omitted ? 'Text omitted' : item.text,
+      ),
+    ),
+  ];
+}
+
+function facts(row: ActivityWorker, parent: string): string[] {
+  const before = row.turns - row.turnModels.length;
+  return [
+    ...block('Immediate parent', parent),
+    'Level ' + String(row.depth) + ' · revision ' + String(row.revision),
+    ...block('Launch model', row.provider + ' / ' + row.model),
+    'Effort requested · ' + (row.effort ?? 'unset') + ' · sent unknown',
+    ...(before > 0 ? [String(before) + ' earlier turns omitted'] : []),
+    ...row.turnModels.flatMap((model, i) =>
+      block('Turn ' + String(before + i + 1) + ' model', model ?? 'unknown'),
+    ),
+    'Observed tool calls ' +
+      String(row.calls) +
+      ' · ' +
+      String(row.successes) +
+      ' OK · ' +
+      String(row.errors) +
+      ' errors',
+    'Refusal count unknown. A successful call can return a refusal.',
+    'Worker usage only. Root totals already include this work.',
+  ];
+}
+
+const SUMMARY = 0;
+const REPORT = 1;
+const CONFIRM = 2;
+const REVIEW = 3;
+const ATTACH = 4;
+
+/** One child popup. Loading a report never calls a model delegate or grants
+ * ownership. In particular, a restored id can never become a live target. */
+export function inspectWorker(
+  request: ReportOpenRequest,
+  context: PopupContext,
+  port: HostedActivityPort,
+  worker: DelegationSnapshot,
+  historical: boolean,
+  reviewStop: boolean,
+  children: (fold: boolean) => void,
+): void {
+  const id = worker.id;
+  const host = port.delegations;
+  const op = historical ? undefined : host?.operator;
+  const attachment = op?.attachment;
+  const idle = () =>
+    !request.turnInFlight() &&
+    context.activityIdle?.() === true &&
+    port.delegations?.operator === op &&
+    op?.attachment === attachment;
+  const saved = historical ? port.history?.workerEvidence?.get(id) : undefined;
+  // Hold the recorded view still, even if a new live worker reuses its id.
+  const recorded = historical ? host?.result(id) : undefined;
+  const detail = () => {
+    const live = op?.worker(id);
+    const evidence = live ?? saved?.activity;
+    const read = historical ? recorded : op ? op.result(id) : host?.result(id);
+    const ok = read?.status === 'ok' && read.worker.id === id ? read : undefined;
+    const shown = evidence ?? ok?.worker ?? worker;
+    const result = ok?.result === undefined ? undefined : displayText(ok.result);
+    const transcript = historical ? undefined : op ? op.transcript(id) : host?.transcript?.(id);
+    const assignment = op?.inspect(id);
+    const parent =
+      evidence === undefined
+        ? 'Parent unavailable'
+        : historical && evidence.parentId !== undefined
+          ? (port.history?.workerEvidence?.get(evidence.parentId)?.activity?.name ??
+            'Parent unavailable')
+          : workerParent(op, evidence);
+    const delivery = live ? op?.delivery?.(id, live.revision) : saved?.delivery;
+    const status = workerStatus(shown);
+    const task = clipLine(flowLine(shown.task), 48);
+    const source = shown.source === 'catalog' ? 'Catalog agent' : 'One-off worker';
+    const lead = [
+      historical ? 'Recorded earlier · read-only' : status,
+      ...(evidence
+        ? ['Level ' + String(evidence.depth), 'from ' + clipLine(flowLine(parent), 21)]
+        : []),
+      source,
+      ...(evidence
+        ? [
+            clipLine(flowLine(evidence.model), 22),
+            'Effort ' + (evidence.effort ?? 'unset') + ' requested',
+          ]
+        : []),
+      'Task · ' + task,
+      ...(shown.question && !historical
+        ? ['Awaiting relay through ' + clipLine(flowLine(parent), 20)]
+        : []),
+    ].join(' · ');
+    const rows: PopupListRow[] = [];
+    if (op)
+      rows.push({
+        id: 'assignment',
+        label: 'Assignment',
+        detail: assignment
+          ? assignment.sent
+            ? 'Sent to worker session'
+            : 'Submitted · not sent'
+          : 'Live copy unavailable',
+      });
+    if (transcript !== undefined)
+      rows.push({
+        id: 'chat',
+        label: 'Chat flow',
+        detail: String(transcript.length) + ' recorded entries',
+      });
+    rows.push({
+      id: 'read',
+      label: historical && result !== undefined ? 'Read recorded result' : 'Result',
+      detail: clipLine(flowLine(delivery ?? 'Delivery unknown'), 40),
+    });
+    const offer = attachment && idle() ? attachmentOffer(op, live) : undefined;
+    if (offer?.review)
+      rows.push({
+        id: 'reuse',
+        label: 'Use result in next message',
+        detail: 'Review revision ' + String(offer.review.revision),
+      });
+    else if (offer?.reason)
+      rows.push({
+        id: 'unavailable',
+        label: 'Reuse unavailable',
+        enabled: false,
+        reason: offer.reason,
+      });
+    if (live?.descendants.current && op?.branch)
+      rows.push(
+        {
+          id: 'children',
+          label: 'Children',
+          detail: String(live.descendants.current) + ' descendants',
+        },
+        { id: 'fold', label: 'Fold or expand branch' },
+      );
+    const canStop = op?.previewStop(id) !== undefined;
+    if (canStop) rows.push({ id: 'stop', label: 'Stop worker', detail: 'Review affected work' });
+    const alert = op?.alert?.(id);
+    if (alert)
+      rows.push({
+        id: 'acknowledge',
+        label: 'Mark alert seen',
+        detail: alert.reason,
+        deliberateEnter: true,
+      });
+    if (op) rows.push({ id: 'refresh', label: 'Refresh' });
+    rows.push({ id: 'close', label: 'Back to Activity' });
+    const summary: PopupContent = {
+      kind: 'list',
+      lead,
+      heading: {
+        status:
+          status === 'failed'
+            ? 'failed'
+            : status === 'completed'
+              ? 'completed'
+              : status === 'stopped'
+                ? 'cancelled'
+                : 'pending',
+        statusWord: status,
+        text: flowLine(shown.name),
+      },
+      rows,
+    };
+    const report = (section: string): readonly string[] => {
+      if (section === 'assignment')
+        return assignment
+          ? [...block('Worker', shown.name), ...assignmentLines(assignment)]
+          : ['Assignment unavailable. The live copy was not retained.'];
+      if (section === 'chat' && transcript === undefined) return ['Live chat flow unavailable.'];
+      if (section === 'chat' && transcript !== undefined)
+        return [
+          ...workerSummaryLines(shown, status),
+          '',
+          ...(transcript.length === 0
+            ? ['No messages recorded yet.']
+            : workerChatLines(transcript)),
+        ];
+      return [
+        ...(historical
+          ? [
+              'Recorded earlier in this session · read-only',
+              'Assignment and live chat flow unavailable.',
+            ]
+          : []),
+        ...block('Delivery', delivery ?? 'Delivery unknown'),
+        ...(offer?.reason ? block('Reuse unavailable', offer.reason) : []),
+        ...(evidence
+          ? facts(evidence, parent)
+          : ['Parent unavailable', 'Model and effort unavailable.']),
+        ...(result === undefined
+          ? ['Result unavailable']
+          : result === ''
+            ? ['Empty result']
+            : shown.status === 'stopped'
+              ? ['Previous result · worker stopped']
+              : shown.status === 'completed'
+                ? ['Final result']
+                : ['Partial result']),
+        ...(ok?.truncated ? ['Result truncated at capture'] : []),
+        ...workerReportLines(shown, result, status),
+      ];
+    };
+    return { summary, report, canStop, transcript, offer, alert };
+  };
+  let view = detail();
+  let section = !op && view.transcript !== undefined ? 'chat' : 'read';
+  let lines: readonly string[] = !op ? view.report(section) : [];
+  let preview: WorkerStopPreview | undefined;
+  let reviewed: WorkerAttachmentPreview | undefined;
+  function current(review: WorkerAttachmentPreview): boolean {
+    const row = op?.worker(id);
+    return idle() && completedDirectWorker(row) && row.revision === review.revision;
+  }
+  function unavailable(child: PopupContext, reason = 'Work or chat changed. Review again.'): void {
+    reviewed = undefined;
+    child.goToStep(SUMMARY);
+    refresh(child);
+    child.notify(flowLine(displayText(reason)));
+  }
+  function reviewResult(child: PopupContext): void {
+    const offer = view.offer;
+    if (!offer?.review || !current(offer.review)) return unavailable(child);
+    const content = attachmentReview(offer.name, offer.review);
+    if (!content) return unavailable(child, 'An exact review is unavailable.');
+    reviewed = offer.review;
+    child.setContent(REVIEW, content);
+    child.goToStep(REVIEW);
+  }
+  function chooseAttachment(child: PopupContext): void {
+    if (!reviewed || !current(reviewed)) return unavailable(child);
+    if (!child.reportRead()) return child.notify('Read the entire review before choosing.');
+    child.discardNotices();
+    child.setContent(ATTACH, attachmentForm(reviewed));
+    child.goToStep(ATTACH);
+  }
+  function attach(child: PopupContext): void {
+    const review = reviewed;
+    reviewed = undefined;
+    if (!attachment || !review || !current(review)) return unavailable(child);
+    const result = attachment.attach(review);
+    if (!result.ok) return unavailable(child, result.reason);
+    context.close('Result attached to draft. Nothing sent.');
+  }
+  const controls = () => (view.canStop ? [refreshControl, stopControl] : [refreshControl]);
+  function show(child: PopupContext): void {
+    lines = view.report(section);
+    child.setContent(REPORT, { kind: 'report', lines, page: true });
+    child.goToStep(REPORT);
+  }
+  function refresh(child: PopupContext): void {
+    view = detail();
+    child.setContent(SUMMARY, view.summary, controls());
+    if (child.stepIndex() === REPORT) show(child);
+  }
+  function confirm(child: PopupContext, changed = false): void {
+    preview = op?.previewStop(id);
+    if (!preview) {
+      child.close('Already finished.');
+      return;
+    }
+    const count = preview.activeDescendants;
+    const warning =
+      String(count) +
+      ' active descendant' +
+      (count === 1 ? '' : 's') +
+      ' affected. Other branches keep running.';
+    child.goToStep(SUMMARY);
+    child.setContent(CONFIRM, {
+      kind: 'form',
+      guarded: true,
+      summary: 'Stop ' + clipLine(flowLine(worker.name), 24) + ' · ' + clipLine(flowLine(id), 25),
+      radio: {
+        verb: 'choose',
+        label: 'Revision ' + String(preview.revision),
+        initial: 'cancel',
+        options: [
+          { id: 'cancel', label: 'Cancel' },
+          { id: 'stop', label: 'Stop worker' },
+        ],
+      },
+      warning:
+        (changed ? 'Work changed. Review again. ' : '') + warning + ' Worker ID · ' + flowLine(id),
+    });
+    child.goToStep(CONFIRM);
+  }
+  const opened = context.openChild(
+    {
+      id: 'activity-worker-' + id,
+      title: 'Activity',
+      origin: request.origin,
+      presentation: 'bottom',
+      rail: 'path',
+      initialStep: !op && view.transcript !== undefined ? REPORT : SUMMARY,
+      steps: [
+        { name: 'Worker', content: view.summary, controls: controls(), enter: 'open' },
+        {
+          name: 'Inspect',
+          content: { kind: 'report', lines, page: true },
+          back: SUMMARY,
+          controls: [{ key: 'c', verb: 'copy', firstPressOnly: true }, refreshControl],
+        },
+        { name: 'Stop', content: { kind: 'form' }, enter: 'choose', back: SUMMARY },
+        {
+          name: 'Review',
+          content: { kind: 'report', lines: [], page: true },
+          enter: 'continue',
+          back: SUMMARY,
+        },
+        { name: 'Attach', content: { kind: 'form' }, enter: 'choose', back: REVIEW },
+      ],
+    },
+    {
+      enter: (child, row) => {
+        if (child.stepIndex() === REVIEW) return chooseAttachment(child);
+        if (row?.id === 'reuse') return reviewResult(child);
+        if (row?.id === 'stop') return confirm(child);
+        if (row?.id === 'acknowledge') {
+          if (view.alert && op?.acknowledge?.(view.alert))
+            child.notify('Alert seen. Result and delivery unchanged.');
+          else child.notify('This alert changed. Review it again.');
+          return refresh(child);
+        }
+        if (row?.id === 'refresh') return refresh(child);
+        if (row?.id === 'children' || row?.id === 'fold') {
+          child.close();
+          children(row.id === 'fold');
+          return;
+        }
+        if (!row || row.id === 'close') return child.close();
+        section = row.id;
+        view = detail();
+        show(child);
+      },
+      control: (child, key) => {
+        if (key === 's') confirm(child);
+        else if (key === 'r') refresh(child);
+        else if (key === 'c' && child.stepIndex() === REPORT)
+          copyReport(child, request.port, 'Worker ' + section, lines);
+      },
+      apply: (child, values) => {
+        if (child.stepIndex() === ATTACH) {
+          if (values.radio === 'attach') return attach(child);
+          child.goToStep(REVIEW);
+          return;
+        }
+        if (values.radio !== 'stop' || !preview || !op) {
+          child.close();
+          return;
+        }
+        const result = op.confirmStop(preview);
+        preview = undefined;
+        if (result === 'changed') return confirm(child, true);
+        child.close(result === 'requested' ? 'Stop requested.' : 'Already finished.');
+      },
+      stepChanged: (child, from, to) => {
+        if (from === REVIEW) reviewed = undefined;
+        if (from === CONFIRM) preview = undefined;
+        if (to === SUMMARY) refresh(child);
+      },
+    },
+  );
+  if (!opened.opened) return;
+  if (reviewStop) confirm(opened.context);
+  if (opened.context.signal.aborted) return;
+  const unsubscribe = op?.subscribe(() => {
+    if (opened.context.stepIndex() === SUMMARY) refresh(opened.context);
+  });
+  if (unsubscribe) opened.context.signal.addEventListener('abort', unsubscribe, { once: true });
+}

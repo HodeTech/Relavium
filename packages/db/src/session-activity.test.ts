@@ -62,3 +62,27 @@ describe('the bounded session activity journal', () => {
     });
   });
 });
+
+it('rolls back an insertion if pruning cannot finish', () => {
+  for (let index = 0; index < SESSION_ACTIVITY_LIMIT; index++) record(String(index), index);
+  client.sqlite.exec(
+    "CREATE TRIGGER block_removal BEFORE DELETE ON session_activity BEGIN SELECT RAISE(ABORT, 'busy'); END",
+  );
+  expect(() => record('new', 99)).toThrow();
+  expect(client.sqlite.prepare('SELECT count(*) AS n FROM session_activity').get()).toEqual({
+    n: SESSION_ACTIVITY_LIMIT,
+  });
+  expect(listSessionActivity(client.db, 'session-1')[0]?.refId).not.toBe('new');
+});
+
+it('caps the read before decoding oversized legacy data or materializing excess old rows', () => {
+  record('large', 100);
+  client.db.run('UPDATE session_activity SET payload_json = hex(zeroblob(200000))');
+  const add = client.sqlite.prepare(
+    "INSERT INTO session_activity (id,session_id,kind,ref_id,status,payload_json,created_at,updated_at) VALUES (?1, 'session-1', 'worker', ?1, 'completed','{}', 1, 1)",
+  );
+  for (let i = 0; i < SESSION_ACTIVITY_LIMIT; i++) add.run({ '1': String(i) });
+  const rows = listSessionActivity(client.db, 'session-1');
+  expect(rows).toHaveLength(SESSION_ACTIVITY_LIMIT);
+  expect(rows[0]).toMatchObject({ refId: 'large', payloadJson: '' });
+});

@@ -1,4 +1,8 @@
-import { UsageCoverageFold, type UsageInvocation } from '@relavium/shared';
+import {
+  UsageCoverageFold,
+  type UsageInvocation,
+  type WorkflowAttemptEvidence,
+} from '@relavium/shared';
 /**
  * `WorkflowEngine` (1.N) — the run loop that walks a `RunPlan` (1.M), dispatches every vertex whose
  * dependencies are satisfied, and emits the canonical `RunEvent` stream
@@ -610,6 +614,8 @@ export interface WorkflowEngineDeps {
   readonly executor: NodeExecutor;
   /** Validate every emitted event against `RunEventSchema` (default `true`; off only for a hot path). */
   readonly validateEvents?: boolean;
+  /** Keep legacy event streams byte-compatible without filtering the delivered events. */
+  readonly includeAttemptEvidence?: boolean;
   /** Per-consumer event-buffer high-water mark before the producer is asked to await a drain. */
   readonly eventBufferCapacity?: number;
   /**
@@ -3803,6 +3809,7 @@ class RunExecution {
           vertex,
           {
             kind: 'failed',
+            ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
             error: {
               code: 'turn_limit',
               message: `the run made ${this.#nodeDispatches} node dispatches, its limit of ${ADMISSION_CEILINGS.nodeDispatchesPerRun}`,
@@ -3817,6 +3824,7 @@ class RunExecution {
       const delayMs = this.#backoffMs(retry, attempt);
       await this.#emitDurable({
         type: 'node:retrying',
+        ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
         runId: this.runId,
         nodeId: vertex.id,
         attemptNumber: attempt,
@@ -4275,7 +4283,7 @@ class RunExecution {
           await this.#settleCompleted(vertex, outcome, startedAtMs, attemptNumber);
           break;
         case 'failed':
-          await this.#settleFailed(vertex, outcome.error, attemptNumber);
+          await this.#settleFailed(vertex, outcome.error, attemptNumber, outcome.evidence);
           break;
         case 'paused':
           await this.#settlePaused(vertex, outcome.gate);
@@ -4323,6 +4331,9 @@ class RunExecution {
         vertex,
         { code: 'validation', message: describeBreach(breach), retryable: false },
         attemptNumber,
+        outcome.kind === 'completed' && outcome.evidence
+          ? { ...outcome.evidence, stage: 'settlement' }
+          : undefined,
       );
       return;
     }
@@ -4347,6 +4358,7 @@ class RunExecution {
     this.#totalOutputTokens += tokens.output;
     await this.#emitDurable({
       type: 'node:completed',
+      ...(outcome.kind === 'completed' && outcome.evidence ? { evidence: outcome.evidence } : {}),
       runId: this.runId,
       nodeId: vertex.id,
       // The same pinned value the run scope holds — see the note above.
@@ -4400,7 +4412,12 @@ class RunExecution {
 
   /** A `failed` outcome (terminal — the node-retry budget is exhausted or the failure is fatal): record the
    *  root cause (cancel wins), then emit the single terminal `node:failed`. */
-  async #settleFailed(vertex: PlanVertex, error: NodeFailure, attemptNumber = 1): Promise<void> {
+  async #settleFailed(
+    vertex: PlanVertex,
+    error: NodeFailure,
+    attemptNumber = 1,
+    evidence?: WorkflowAttemptEvidence,
+  ): Promise<void> {
     const state = this.#states.get(vertex.id);
     if (state !== undefined) {
       state.status = 'failed';
@@ -4414,6 +4431,7 @@ class RunExecution {
     }
     await this.#emitDurable({
       type: 'node:failed',
+      ...(evidence ? { evidence } : {}),
       runId: this.runId,
       nodeId: vertex.id,
       // Stamp a secret-free correlation id at this single translation point (ADR-0036) so a surface
@@ -6853,6 +6871,7 @@ export class WorkflowEngine {
   readonly #host: ExecutionHost;
   readonly #executor: NodeExecutor;
   readonly #validateEvents: boolean;
+  readonly #includeAttemptEvidence: boolean;
   readonly #capacity: number;
   readonly #resolverCapabilities: ResolverCapabilities;
   readonly #maxTokensEstimate: number;
@@ -6911,6 +6930,7 @@ export class WorkflowEngine {
     this.#host = deps.host;
     this.#executor = deps.executor;
     this.#validateEvents = deps.validateEvents ?? true;
+    this.#includeAttemptEvidence = deps.includeAttemptEvidence ?? true;
     this.#capacity = deps.eventBufferCapacity ?? 256;
     this.#resolverCapabilities = deps.resolverCapabilities ?? {};
     this.#maxTokensEstimate = deps.maxTokensEstimate ?? DEFAULT_MAX_TOKENS_ESTIMATE;
@@ -6985,7 +7005,11 @@ export class WorkflowEngine {
       );
     }
     const runId = admittedRunId ?? this.#host.ids.newId();
-    const bus = new RunEventBus({ now: this.#host.clock.now, validate: this.#validateEvents });
+    const bus = new RunEventBus({
+      now: this.#host.clock.now,
+      validate: this.#validateEvents,
+      includeAttemptEvidence: this.#includeAttemptEvidence,
+    });
     const execution: RunExecution = new RunExecution({
       runId,
       plan,
@@ -7321,7 +7345,11 @@ export class WorkflowEngine {
             this.#prepareCheckpointGate(input, checkpoint, plan, identity.inputs, preparingSignal),
           )
         : undefined;
-    const bus = new RunEventBus({ now: this.#host.clock.now, validate: this.#validateEvents });
+    const bus = new RunEventBus({
+      now: this.#host.clock.now,
+      validate: this.#validateEvents,
+      includeAttemptEvidence: this.#includeAttemptEvidence,
+    });
     const execution: RunExecution = await this.#releaseFenceOnThrow(
       input.runId,
       fence,

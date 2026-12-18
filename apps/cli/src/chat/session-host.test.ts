@@ -269,8 +269,16 @@ async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> 
   return built;
 }
 
+function workflowRoot(cwd: string, interactive = true) {
+  const { startingMode } = createStartingModeRuntime(
+    loadChatConfig({ cwd, home: cwd }),
+    interactive,
+  ).forBuild(cwd);
+  return { requestContext: 'chat' as const, startingMode };
+}
+
 describe('buildChatSession', () => {
-  it('offers the delegation tools only when a delegation port is wired', async () => {
+  it('only an interactive root with a delegation port can own workflow tools', async () => {
     const without = await build();
     expect(without.wiredTools).not.toContain('delegate_task');
     expect(without.wiredTools).not.toContain('invoke_agent');
@@ -278,7 +286,22 @@ describe('buildChatSession', () => {
     expect(without.wiredTools).not.toContain('run_workflow');
     expect(without.workflows).toBeUndefined();
 
+    const delegation = createDelegationPort().delegates;
+    for (const scenario of [
+      { delegation },
+      { ...workflowRoot('/workspace', false), delegation },
+      { ...workflowRoot('/workspace'), requestContext: 'none' as const, delegation },
+      { ...workflowRoot('/workspace'), oneShot: true, delegation },
+    ]) {
+      const other = await build(scenario);
+      expect(other.wiredTools).not.toContain('save_agent');
+      expect(other.wiredTools).not.toContain('run_workflow');
+      expect(other.wiredTools).not.toContain('author_workflow');
+      expect(other.workflows).toBeUndefined();
+      expect(other.inlineWorkflows).toBeUndefined();
+    }
     const withDelegation = await build({
+      ...workflowRoot('/workspace'),
       delegation: {
         invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'no catalog' }),
         listAgents: () => Promise.resolve([]),
@@ -295,11 +318,11 @@ describe('buildChatSession', () => {
         'delegate_task',
         'delegation_status',
         'delegation_control',
-        'save_agent',
         'author_workflow',
         'run_workflow',
       ]),
     );
+    expect(withDelegation.wiredTools).not.toContain('save_agent');
     expect(withDelegation.workflows?.queue).toBeDefined();
     expect(withDelegation.inlineWorkflows).toBeDefined();
   });
@@ -333,6 +356,7 @@ workflow:
           textTurn('the inline answer'),
           textTurn('parent summary'),
         ]),
+        ...workflowRoot(base),
         delegation: {
           invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'no catalog' }),
           listAgents: () => Promise.resolve([]),
@@ -434,6 +458,7 @@ workflow:
           callWithArgs('call-inline', 'run_workflow', { yaml: 'fixture' }),
           textTurn('summary'),
         ]),
+        ...workflowRoot(base),
         delegation: createDelegationPort().delegates,
       });
       built.session.start();
@@ -494,6 +519,7 @@ workflow:
           commitmentTurn,
           textTurn('parent summary'),
         ]),
+        ...workflowRoot(base),
         delegation: {
           invokeAgent: () => Promise.resolve({ status: 'refused', reason: 'no catalog' }),
           listAgents: () => Promise.resolve([]),
@@ -2671,7 +2697,7 @@ workflow:
           record: saved,
           messages: [],
           operatorHomeDir: base,
-          requestContext: 'none',
+          ...workflowRoot(base),
           instructions: noInstructions,
           chat: EMPTY_CHAT,
           now: () => Date.parse(ISO),
@@ -3682,6 +3708,77 @@ describe('buildChatSession + 2.5.A tool-host wiring (ADR-0055)', () => {
       rmSync(workspace, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ['not-created/report.md', 'missing_parent', 'The folder is missing.'],
+    ['.git/report.md', 'protected', 'This path is protected.'],
+  ] as const)(
+    '4B keeps a published file separate from the last refusal %s',
+    async (path, refusal, copy) => {
+      const workspace = mkdtempSync(join(tmpdir(), 'relavium-stop-'));
+      const agentRef = writeAgent(['read_file', 'write_file']);
+      onTestFinished(() => {
+        rmSync(workspace, { recursive: true, force: true });
+        rmSync(dirname(agentRef), { recursive: true, force: true });
+      });
+      const { providers, requests } = capturingResolver([
+        callWithArgs('c1', 'write_file', { path: 'first.txt', content: 'first' }),
+        callWithArgs('c2', 'read_file', { path: 'absent.txt' }),
+        callWithArgs('c3', 'write_file', { path, content: 'private second report' }),
+      ]);
+      const built = await build({
+        cwd: workspace,
+        operatorHomeDir: workspace,
+        agentRef,
+        providers,
+        outputStoreFactory: () => Promise.resolve(undefined),
+        chat: { ...EMPTY_CHAT, maxToolCorrections: 1 },
+      });
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      const unsubscribe = built.handle.subscribe((event) => store.apply(event));
+      try {
+        createChatModeControl(built, store, { commandPaths: undefined });
+        built.session.start();
+        const turn = built.session.sendMessage('Write reports');
+        await vi.waitFor(
+          () => expect(store.getSnapshot().approval?.request.toolId).toBe('write_file'),
+          { timeout: 30_000 },
+        );
+        store.answerApproval({ outcome: 'approve', scope: 'once' });
+        await turn;
+        store.flush();
+        const { state, toolDisplays } = store.getSnapshot();
+        const text = wrapTranscript(state.transcript, 200, false, toolDisplays)
+          .map((line) => line.text)
+          .join(' ');
+        expect(text).toContain(copy);
+        expect(text).toContain('File written. A later step failed.');
+        expect(text).not.toMatch(/private second report|outside this session/u);
+        expect(readFileSync(join(workspace, 'first.txt'), 'utf8')).toBe('first');
+        expect(existsSync(join(workspace, dirname(path)))).toBe(false);
+        expect(requests).toHaveLength(3);
+        built.session.cancel();
+        const events = await built.recordedEvents;
+        const completed = events.filter((event) => event.type === 'session:turn_completed');
+        expect(completed).toHaveLength(1);
+        expect(completed[0]?.toolStop).toEqual({
+          written: true,
+          limit: 'correction_limit',
+          refusal,
+        });
+        expect(completed[0]?.toolHistory?.map((pair) => pair.result.outcome)).toEqual([
+          'ok',
+          'error',
+          refusal === 'protected' ? 'denied' : 'error',
+        ]);
+        expect(events.filter((event) => event.type === 'agent:approval_requested')).toHaveLength(1);
+      } finally {
+        unsubscribe();
+        built.session.cancel();
+        await built.whenHostSafeToClose();
+      }
+    },
+  );
 
   it('threads [chat].max_tool_corrections: a zero budget ends the turn on the first round in which nothing ran (ADR-0136)', async () => {
     const workspace = mkdtempSync(join(tmpdir(), 'relavium-ws-'));
@@ -6130,7 +6227,8 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
             agentSnapshot: {
               ...fresh.agent,
               system_prompt:
-                RECOGNISED_BUILT_IN_DEFINITIONS[1]?.systemPrompt ?? fresh.agent.system_prompt,
+                RECOGNISED_BUILT_IN_DEFINITIONS[2]?.systemPrompt ?? fresh.agent.system_prompt,
+              tools: [...(RECOGNISED_BUILT_IN_DEFINITIONS[2]?.tools ?? [])],
             },
             context: fresh.context,
             status: 'ended',

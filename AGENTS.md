@@ -14,10 +14,12 @@ a desktop chat tab, a VS Code coding-assistant) — and graduate it into a multi
 multi-model **workflow** authored as git-committable YAML. Both entry points (`AgentSession`
 and `WorkflowEngine`) sit on one pure-TypeScript engine shared by a Tauri desktop app, a VS
 Code extension, and a CLI ([ADR-0024](docs/decisions/0024-agent-first-entry-point-agentsession.md),
-[ADR-0026](docs/decisions/0026-session-export-to-workflow.md)). It is a
-Turborepo + pnpm monorepo (`packages/shared`, `packages/llm`, `packages/core`, `packages/mcp`, `packages/authoring`,
-`packages/db`, `packages/ui`; `apps/desktop`, `apps/cli`, `apps/vscode-extension`;
-`apps/api` + the control-plane `apps/portal` are Phase 2). A run executes in one of three
+[ADR-0026](docs/decisions/0026-session-export-to-workflow.md)). The
+[project structure](docs/project-structure.md#packages) lists the six shared packages
+that `apps/cli` uses in this Turborepo and pnpm workspace. They include
+`packages/authoring` and `packages/mcp`. `packages/ui`, `apps/desktop` and
+`apps/vscode-extension` are placeholders without manifests. `apps/api` and
+`apps/portal` are planned for **Phase 2**. A run executes in one of three
 **execution modes** behind the one `LLMProvider` seam — **local** (BYOK, Phase-1 default),
 **cloud** (BYOK-central, Phase 2), and **managed** (Relavium's own keys via a metered egress
 gateway; engine stays local, Phase 2) — split across build phase 5 (managed inference) and
@@ -116,8 +118,8 @@ See [docs/roadmap/current.md](docs/roadmap/current.md) for live status.
 2. Read [docs/glossary.md](docs/glossary.md) and [docs/roadmap/current.md](docs/roadmap/current.md).
 3. Read the ADRs in [docs/decisions/](docs/decisions/) in numerical order.
 4. Read the [docs/standards/](docs/standards/) relevant to your task.
-5. If the task matches a skill in [.claude/skills/](.claude/skills/), follow that
-   skill's procedure step by step.
+5. Follow the matching procedure in [.agents/skills/](.agents/skills/) step by step.
+   Edit shared skills there and [sync the compatibility copies](.claude/skills/README.md#sync-the-compatibility-copies).
 
 ## Build, test, lint
 

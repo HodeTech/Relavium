@@ -84,3 +84,23 @@ describe('merging the activity journal into a chat’s live views', () => {
     expect(activityWithHistory(undefined, undefined, restored())).toBeUndefined();
   });
 });
+
+it('does not fall back to a prior result when the same live id refuses a read', () => {
+  const active = worker('same', 'running');
+  const old = worker('same', 'completed');
+  const merged = activityWithHistory(
+    {
+      list: () => [active],
+      result: () => ({ status: 'refused', reason: 'busy' }),
+      stop: () => false,
+    },
+    undefined,
+    restored({
+      workers: [old],
+      workerResults: new Map([['same', 'old answer']]),
+      workerEvidence: new Map([['same', { delivery: 'earlier' }]]),
+    }),
+  );
+  expect(merged?.delegations.result('same')).toEqual({ status: 'refused', reason: 'busy' });
+  expect(merged?.history.workerEvidence?.has('same')).toBe(false);
+});

@@ -18,6 +18,7 @@ import {
   extractHttpsHost,
   isEffectConflictError,
   SessionAskRecordSchema,
+  InlineWorkflowNodeSchema,
   type SessionAskRecord,
   type ToolActionClass,
   argvMatchesCommandLine,
@@ -48,9 +49,11 @@ import {
   ToolDispatchError,
   ToolExecutionError,
   ToolPolicyError,
+  WorkflowPreparationRefusal,
   ToolPreparationError,
   UnknownToolError,
 } from './errors.js';
+import { discoverySummary } from './discovery-summary.js';
 import { takeMediaAttachment } from './media-attachment.js';
 import { markUntrusted } from './untrusted.js';
 import {
@@ -74,6 +77,7 @@ import {
   type ToolPreparedCall,
   type ToolApprovalLiveContext,
   type ToolLiveEvent,
+  type FileWriteOutcome,
 } from './types.js';
 import { journaledTier } from './effect-predicate.js';
 
@@ -183,13 +187,23 @@ function questionRecord(
   }
 }
 let nextLiveCall = 0;
-function observe(ctx: ToolDispatchContext, event: ToolLiveEvent): void {
+function observe(ctx: Pick<ToolDispatchContext, 'onToolLiveEvent'>, event: ToolLiveEvent): void {
   // This display-only observer cannot influence admission, receipts or effect truth.
   try {
     ctx.onToolLiveEvent?.(Object.freeze(event));
   } catch {
     /* Ephemeral display failure. */
   }
+}
+
+/** The turn vetoed this identical call before re-entering the registry. No preview or approval. */
+export function observeRepeatedWriteDenial(
+  ctx: Pick<ToolDispatchContext, 'onToolLiveEvent'>,
+  callId: string,
+  toolId: string,
+): void {
+  observe(ctx, { phase: 'started', callId, toolId });
+  observe(ctx, { phase: 'completed', callId, toolId, outcome: 'denied', writeOutcome: 'declined' });
 }
 
 function failedLiveOutcome(
@@ -239,7 +253,7 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
       // Never promote a provider/model supplied id to the engine's live correlation domain.
       const callId = ctx.effectAttempt?.toolCallId ?? `registry-call:${String(++nextLiveCall)}`;
       // Local to this call. Approval and journal preparation precede entry into the tool itself.
-      const progress = { callId, dispatchStarted: false };
+      const progress: DispatchProgress = { callId, dispatchStarted: false };
       observe(ctx, { phase: 'started', callId, toolId: toolCall.name });
       try {
         const result = await dispatch(tools, host, toolCall, ctx, progress);
@@ -248,8 +262,15 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
           callId,
           toolId: toolCall.name,
           outcome: result.events.result.success ? 'success' : 'failure',
-          summary: result.events.result.outputSummary,
+          ...reportWrite(
+            ctx,
+            progress.fileWrite && progress.dispatchStarted && result.events.result.success
+              ? 'written'
+              : undefined,
+          ),
+          summary: progress.liveSummary ?? result.events.result.outputSummary,
           ...(result.workflowStatus ? { workflowStatus: result.workflowStatus } : {}),
+          ...(result.workflowCause ? { workflowCause: result.workflowCause } : {}),
         });
         return result;
       } catch (error) {
@@ -282,6 +303,15 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
           callId,
           toolId: toolCall.name,
           outcome: failedLiveOutcome(error, networkNotSent),
+          ...reportWrite(
+            ctx,
+            progress.fileWrite &&
+              (progress.dispatchStarted ||
+                error instanceof ToolEffectConflictError ||
+                error instanceof ToolEffectNeedsAttentionError)
+              ? 'uncertain'
+              : progress.writeRefusal,
+          ),
           ...(networkNotSent ? { networkNotSent: true as const } : {}),
           ...(networkNotSent &&
           error instanceof ToolDeniedByUserError &&
@@ -610,19 +640,66 @@ async function releasePreparation(
   }
 }
 
+// A session dispatch allocates this object once per attempted call, even when the
+// provider reuses an id. Never infer a write from an error identity or a live row.
+const writeOutcomes = new WeakMap<
+  NonNullable<ToolDispatchContext['effectAttempt']>,
+  FileWriteOutcome
+>();
+export function takeWriteOutcome(
+  attempt: NonNullable<ToolDispatchContext['effectAttempt']>,
+): FileWriteOutcome | undefined {
+  const outcome = writeOutcomes.get(attempt);
+  writeOutcomes.delete(attempt);
+  return outcome;
+}
+
+function reportWrite(ctx: ToolDispatchContext, writeOutcome: FileWriteOutcome | undefined) {
+  if (!writeOutcome || !ctx.effectAttempt) return {};
+  writeOutcomes.set(ctx.effectAttempt, writeOutcome);
+  return { writeOutcome };
+}
+
+interface DispatchProgress {
+  fileWrite?: true;
+  writeRefusal?: Exclude<FileWriteOutcome, 'written' | 'uncertain'>;
+  readonly callId: string;
+  dispatchStarted: boolean;
+  liveSummary?: string | undefined;
+}
+
 async function dispatch(
   tools: ReadonlyMap<ToolId, ToolDef>,
   host: ToolHost,
   toolCall: ToolCallPart,
   ctx: ToolDispatchContext,
-  progress: { readonly callId: string; dispatchStarted: boolean },
+  progress: DispatchProgress,
 ): Promise<ToolDispatchOutcome> {
   const { callId } = progress;
   throwIfAborted(ctx, undefined);
   const def = resolveGrantedTool(tools, toolCall, ctx);
   const network = def.policy.egress === undefined ? undefined : ctx.reviewNetwork;
+  const workflowWrite = def.source === 'builtin' && def.id === 'author_workflow';
+  if (
+    def.source === 'builtin' &&
+    def.policy.fsWrite &&
+    def.prepare &&
+    (def.id === 'write_file' || def.id === 'edit_file')
+  )
+    progress.fileWrite = true;
+  // Chat worker references and returns belong to the current turn. Even a clipped
+  // response must stay out of the output store and general event stream.
+  const delegation =
+    def.source === 'builtin' &&
+    (def.id === 'delegation_status' ||
+      def.id === 'delegation_control' ||
+      def.id === 'delegate_task' ||
+      (def.id === 'invoke_agent' && ctx.delegationStatus !== undefined));
   const privatePayload =
-    network !== undefined || (def.source === 'builtin' && isPrivateContextTool(def.id));
+    delegation ||
+    workflowWrite ||
+    network !== undefined ||
+    (def.source === 'builtin' && isPrivateContextTool(def.id));
   if (def.source === 'builtin' && def.id === PROPOSE_NOTE && ctx.noteProposal?.admit() === false) {
     const result = NOTE_PROPOSAL_RESULTS.limit;
     return {
@@ -663,6 +740,7 @@ async function dispatch(
   let failedResponse = false;
   let saveSummary: string | undefined;
   let workflowStatus: ToolDispatchOutcome['workflowStatus'];
+  let workflowCause: ToolDispatchOutcome['workflowCause'];
   let mediaAttachments: readonly DurableMediaPart[] = [];
   let ask: SessionAskRecord | undefined;
   const publish = (value: ToolPreview): ToolApprovalLiveContext => {
@@ -712,6 +790,48 @@ async function dispatch(
           try {
             prepared = await prepare(args, host, ctx);
           } catch (cause) {
+            // Only this pre-effect branch can attribute a verified missing parent.
+            if (progress.fileWrite) {
+              if (
+                def.id === 'write_file' &&
+                cause instanceof ToolPreparationError &&
+                cause.reason === 'missing_parent'
+              )
+                progress.writeRefusal = 'missing_parent';
+              else if (
+                cause instanceof ToolDispatchError &&
+                cause.recoverable &&
+                Object.getOwnPropertyDescriptor(cause, 'protectedWrite')?.value === true
+              )
+                progress.writeRefusal = 'protected';
+            }
+            if (workflowWrite && cause instanceof WorkflowPreparationRefusal) {
+              // A draft that cannot be reviewed has no effect to journal. Preserve
+              // its typed refusal and never put the diagnostic on a durable event.
+              const result = { status: 'refused', reason: cause.message };
+              const boundedRefusal = await boundForModel(
+                result,
+                ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS,
+                {},
+                ctx.signal,
+              );
+              throwIfAborted(ctx, def.id);
+              return {
+                output: applyOutputMapping(result, outputMapping ?? undefined),
+                toolResult: markUntrusted({
+                  type: 'tool_result',
+                  toolCallId: toolCall.id,
+                  result: boundedRefusal.value,
+                  isError: true,
+                }),
+                mediaAttachments: markUntrusted([]),
+                truncated: boundedRefusal.truncated,
+                events: {
+                  call: { toolId: def.id, toolInput: {} },
+                  result: { toolId: def.id, success: false, outputSummary: WORKFLOW_SAVE_REFUSED },
+                },
+              };
+            }
             if (cause instanceof ToolPreparationError)
               throw new ToolExecutionError(def.id, cause.message, undefined, {
                 recoverable: true,
@@ -720,7 +840,12 @@ async function dispatch(
             throw cause;
           }
           throwIfAborted(ctx, def.id);
-          publish(prepared.preview);
+          // Only the pending decision receives the generated workflow. Ordinary live
+          // observers retain the built-in slug preview, never the pending YAML.
+          if (workflowWrite) {
+            if (!def.preview) throw new ToolUnavailableError(def.id, 'workflow preview');
+            publish(def.preview(args));
+          } else publish(prepared.preview);
         } else if (def.preview !== undefined && def.source === 'builtin')
           publish(def.preview(args));
         if (
@@ -732,7 +857,7 @@ async function dispatch(
           throwIfAborted(ctx, def.id);
         }
         if (network && def.source === 'mcp') publish({ kind: 'operation', fields: [] });
-        const privateReview = network?.(args, target);
+        const privateReview = workflowWrite ? prepared?.preview : network?.(args, target);
         if (
           network !== undefined &&
           (!privateReview || preview === undefined || ctx.approval?.confirm === undefined)
@@ -755,6 +880,7 @@ async function dispatch(
               }),
           preparedCommand?.facts,
           prepared,
+          progress,
         );
         commandDisposition = decision?.commandDisposition;
         if (commandDisposition !== undefined && preparedCommand === undefined)
@@ -847,6 +973,8 @@ async function dispatch(
           output = dispatched.value;
           // A workflow can settle normally with failed nodes. Classify the host
           // result before mapping or bounding can hide its status or reason.
+          if (def.source === 'builtin' && def.id === 'list_workflows')
+            failedResponse = !isRecord(output) || output['status'] !== 'ok';
           if (def.source === 'builtin' && def.id === 'run_workflow') {
             const status = isRecord(output) ? output['status'] : undefined;
             workflowStatus =
@@ -854,6 +982,21 @@ async function dispatch(
                 ? status
                 : 'failed';
             failedResponse = workflowStatus === 'failed' || workflowStatus === 'refused';
+            // The host places the initiating failure first. Never infer
+            // causality from a sibling, model text or a preview.
+            if (
+              workflowStatus === 'failed' &&
+              isRecord(output) &&
+              Array.isArray(output['summary'])
+            ) {
+              const first = InlineWorkflowNodeSchema.safeParse(output['summary'][0]);
+              if (
+                first.success &&
+                first.data.status === 'failed' &&
+                first.data.failure === 'initiating'
+              )
+                workflowCause = first.data.evidence?.cause;
+            }
           }
           if (def.source === 'builtin' && def.id === 'author_workflow') {
             saveSummary = workflowSaveSummary(output, effective['slug']);
@@ -907,12 +1050,28 @@ async function dispatch(
           privatePayload ? {} : host,
           ctx.signal,
         );
+        if (ctx.onToolLiveEvent && def.source === 'builtin')
+          progress.liveSummary = discoverySummary(def.id, args, output, bounded.truncated);
         // A tool whose result carries a person's own words supplies its own content-free summary (ADR-0132 §6); the
         // derived one would be a masked, truncated COPY of those words. It replaces the summary only — never the
         // value the model receives.
         if (def.displaySummary !== undefined && def.source === 'builtin')
           bounded = { ...bounded, summary: contentFreeSummary(def.displaySummary, output) };
+        if (delegation)
+          bounded = {
+            ...bounded,
+            summary: bounded.truncated
+              ? 'Delegation response truncated.'
+              : 'Delegation response returned.',
+          };
         if (saveSummary !== undefined) bounded = { ...bounded, summary: saveSummary };
+        if (def.source === 'builtin' && def.id === 'list_workflows')
+          bounded = {
+            ...bounded,
+            summary: failedResponse
+              ? 'Shared workflow names unavailable.'
+              : 'Shared workflow names returned.',
+          };
         if (workflowStatus) bounded = { ...bounded, summary: 'Workflow ' + workflowStatus };
         // The person's own words are kept with the session (ADR-0133) — in the typed tool history only, never on an event.
         ask = questionRecord(def, args, output);
@@ -979,6 +1138,8 @@ async function dispatch(
         }
       }
       throwIfAborted(ctx, def.id);
+      if (saveSummary === WORKFLOW_SAVED)
+        progress.liveSummary = 'Workflow saved. Inspect with /workflows.';
       const toolResult: ToolResultPart = {
         type: 'tool_result',
         toolCallId: toolCall.id,
@@ -993,6 +1154,7 @@ async function dispatch(
         truncated: bounded.truncated,
         ...(ask === undefined ? {} : { ask }),
         ...(workflowStatus ? { workflowStatus } : {}),
+        ...(workflowCause ? { workflowCause } : {}),
         events: {
           call: {
             toolId: def.id,
@@ -1282,6 +1444,7 @@ async function confirmDispatch(
   live?: ToolApprovalLiveContext,
   preparedCommand?: PreparedCommandFacts,
   prepared?: ToolPreparedCall,
+  progress?: DispatchProgress,
 ): Promise<Extract<ToolApprovalDecision, { outcome: 'approve' }> | undefined> {
   const approval = ctx.approval;
   if (approval === undefined) {
@@ -1354,6 +1517,12 @@ async function confirmDispatch(
       decision.reason !== undefined && decision.reason.length > 0
         ? `: ${decision.reason}`
         : ' by the user';
+    // A saved-result delivery never carries fresh dispatch progress.
+    if (progress?.fileWrite) {
+      if (decision.denialClass === 'mode') progress.writeRefusal = 'mode';
+      else if (decision.denialClass === undefined || decision.denialClass === 'user')
+        progress.writeRefusal = 'declined';
+    }
     throw new ToolDeniedByUserError(def.id, 'user_rejected', `tool \`${def.id}\` denied${why}`, {
       denialClass: decision.denialClass ?? 'user',
       ...(decision.steer === 'file_ops_use_typed_tools' ? { steer: decision.steer } : {}),

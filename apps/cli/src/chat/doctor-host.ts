@@ -1,3 +1,4 @@
+import { assignmentSupport, assignmentWords } from './assignment-support.js';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ManagerSkippedTool } from '@relavium/mcp';
 import { globalArtifactsNotice } from '../authoring/global-artifacts.js';
@@ -62,6 +63,7 @@ export interface DoctorHostInputs {
   readonly resolver: ProviderResolver;
   /** The bound agent's declared `mcp_servers` — the `--deep` MCP tier REPORTS these (all connected in a live
    *  session), never connects them. Empty (default) ⇒ "none configured". */
+  readonly wiredTools?: () => readonly string[];
   readonly agentMcpServers?: readonly McpServerRef[];
   /** The tools the MCP manager dropped at discovery (`built.mcpSkipped`) — surfaced as warnings. */
   readonly mcpSkipped?: readonly ManagerSkippedTool[];
@@ -82,7 +84,19 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
   const reviewer = inputs.reviewer;
   const deployment = inputs.modelDeployment;
   const display = inputs.display;
+  const wiredTools = inputs.wiredTools;
   return {
+    ...(wiredTools && inputs.noticeSurface === 'tui'
+      ? {
+          assignments: () =>
+            okCheck(
+              'assignments',
+              'assignment wiring',
+              assignmentWords(assignmentSupport(wiredTools())) +
+                ' Check /agent for the current mode.',
+            ),
+        }
+      : {}),
     ...(display && inputs.noticeSurface === 'tui'
       ? {
           renderer: () => {

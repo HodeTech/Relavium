@@ -206,10 +206,16 @@ interface ToolDef {
   parameters: JSONSchema7;       // single canonical schema; adapters reshape
 }
 
+interface LlmRequestEvidence {
+  readonly effort: ReasoningEffort | 'omitted';
+  readonly outputTokens: number | 'omitted';
+}
+
 // Normalized non-streaming result
 interface LlmResult {
   content: ContentPart[];        // text + any tool_call parts
   stopReason: StopReason;
+  requestEvidence?: LlmRequestEvidence;
   usage: UsageEvidence;
   raw: unknown;                  // provider response, for debugging/escape hatch
 }
@@ -252,7 +258,7 @@ type StreamChunk =
   | { type: 'media_end'; id: string; media: DurableMediaPart }       // closes the media block — the finished media as a handle-only durable part
   | { type: 'tool_result'; id: string; name: string; result: unknown; isError?: boolean; providerExecuted: true;
       media?: DurableMediaPart[] }  // ADR-0030 provider-run tool (engine records, never runs); media: ADR-0031 #7
-  | { type: 'stop'; stopReason: StopReason; usage: UsageEvidence }
+  | { type: 'stop'; stopReason: StopReason; requestEvidence?: LlmRequestEvidence; usage: UsageEvidence }
   | { type: 'error'; error: LlmError };
 
 interface LlmInvocationOptions {
@@ -1404,6 +1410,26 @@ triad is part of the frozen union but **emitted by no adapter** — non-streamin
 media output landed at **1.AG** (inline via `generate()` + the generative
 endpoint, [ADR-0046](../../decisions/0046-inline-media-out-via-generate-streaming-triad-deferred.md)); the
 **streaming triad is deferred to 1.AH** (ADR-0046 §4).
+
+A generated result and a stream's confirmed `stop` can also carry
+`requestEvidence` ([ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md)).
+It records the normalized effort control applied by the adapter and the
+positive safe integer output allowance on the resulting request. Use the
+final attempt after filtering, account limits, mapped defaults and any
+permitted parameter repair. A mapped effort can select a budget or a
+provider-specific tier. It does not measure the provider's actual reasoning.
+An `omitted` value means that control was absent from the request. A
+provider default remains unknown unless separately established. An absent
+object means the adapter lacks reliable evidence, for example on a custom
+implementation or an ambiguous native override.
+
+The fallback chain owns these fields before pricing callbacks or the
+confirming stream read. Buffered metered calls preserve the same evidence.
+Optional diagnostics cannot change dispatch, reservations or settlement.
+Use `usage` for observed quantities and its coverage. Reported reasoning
+tokens are a subset of output tokens. Neither a length stop nor missing
+text alone establishes reasoning-only output. Error terminals retain their
+existing failure and accounting contract.
 
 ### 5. Stop reasons
 

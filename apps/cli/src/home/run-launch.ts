@@ -1064,6 +1064,7 @@ export interface LaunchOpener {
 
 /** What a caller may say about how a launch is opened. */
 export interface LaunchOptions {
+  readonly reviewedReferences?: string | null | undefined;
   readonly expectedSourceDigest?: string | undefined;
   readonly expectedArtifactIdentity?: AuthoredLaunchIdentity | undefined;
   readonly requireSandboxed?: boolean | undefined;
@@ -1266,6 +1267,7 @@ export function createRunLaunch(deps: RunLaunchDeps): RunLaunch {
       preselect: slug,
       skipped: pickerNote,
       leaveOnBack,
+      reviewedReferences: options.reviewedReferences,
       expectedSourceDigest: options.expectedSourceDigest,
       expectedArtifactIdentity: options.expectedArtifactIdentity,
       requireSandboxed: options.requireSandboxed,
@@ -1356,6 +1358,7 @@ interface SessionRun {
 
 /** The machine and the loop that runs its effects. */
 function runSession(options: {
+  readonly reviewedReferences?: string | null | undefined;
   readonly expectedSourceDigest?: string | undefined;
   readonly expectedArtifactIdentity?: AuthoredLaunchIdentity | undefined;
   readonly requireSandboxed?: boolean | undefined;
@@ -1495,12 +1498,16 @@ function runSession(options: {
       );
     }
     if (
-      options.expectedSourceDigest !== undefined &&
-      fresh.sourceDigest !== options.expectedSourceDigest
+      (options.expectedSourceDigest !== undefined &&
+        fresh.sourceDigest !== options.expectedSourceDigest) ||
+      (options.reviewedReferences !== undefined &&
+        (fresh.referenceDigest ?? null) !== options.reviewedReferences)
     )
       throw new CliError(
         'invalid_invocation',
-        'The saved draft changed. Open /workflows to review it again.',
+        options.reviewedReferences === undefined
+          ? 'The saved draft changed. Open /workflows to review it again.'
+          : 'The selected workflow changed. Open /workflows to review it again.',
       );
     if (options.requireSandboxed === true && fresh.fsScope?.tier !== 'sandboxed')
       throw new CliError(

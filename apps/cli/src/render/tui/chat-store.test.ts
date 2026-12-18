@@ -2,7 +2,10 @@ import type { SessionStreamHandleEvent } from '@relavium/core';
 import { describe, expect, it } from 'vitest';
 
 import { createChatStore } from './chat-store.js';
-import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
+import { formatToolCall } from './chat-projection.js';
+import { launchText } from './launch-summary.js';
+import { detailRows } from './tool-fold.js';
+import { FULLSCREEN_TRANSCRIPT_BOUND, INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 
 const started: SessionStreamHandleEvent = {
   type: 'session:started',
@@ -491,5 +494,84 @@ describe('createChatStore — chat mode + per-tool approval coordination (ADR-00
     expect(err).toBeInstanceOf(Error);
     if (err instanceof Error) expect(err.name).toBe('AbortError');
     expect(store.getSnapshot().approval).toBeUndefined(); // no prompt was ever shown
+  });
+});
+
+describe('operator launch summary', () => {
+  it.each([INLINE_TRANSCRIPT_BOUND, FULLSCREEN_TRANSCRIPT_BOUND] as const)(
+    'handles the interrupt and late failure in view %s',
+    (bound) => {
+      const store = createChatStore(false, undefined, bound);
+      store.apply(started);
+      store.apply(turnStarted);
+      const initial = { workerId: 'one', status: 'accepted' as const, omitted: true };
+      expect(store.observeLaunch('session-tool:2:0', initial)).toBe(false);
+      for (let index = 0; index < 20; index++) {
+        const callId = 'session-tool:2:' + String(index);
+        const toolId = index % 2 ? 'delegate_task' : 'invoke_agent';
+        store.applyToolLiveEvent({ phase: 'started', callId, toolId });
+        const receipt = { ...initial, workerId: 'worker-' + String(index), omitted: index === 0 };
+        expect(store.observeLaunch(callId, receipt)).toBe(true);
+        expect(store.observeLaunch(callId, receipt)).toBe(false);
+        store.applyToolLiveEvent({ phase: 'completed', callId, toolId, outcome: 'success' });
+        if (index === 0) store.notice('Keep this notice');
+      }
+      const before = store.getSnapshot();
+      const inline = bound === INLINE_TRANSCRIPT_BOUND;
+      expect(before.state.transcript.map((item) => item.text)).toEqual([
+        ...(inline ? [] : ['Started 20 workers · 1 needs attention · /activity']),
+        'Keep this notice',
+      ]);
+      expect(before.state.inlineLaunches).toEqual(inline ? { count: 20, attention: 1 } : undefined);
+      expect(detailRows(before.state.transcript, new Set(), before.toolDisplays)).toHaveLength(20);
+      store.apply({
+        type: 'session:turn_completed',
+        sessionId: 'sess-1',
+        sequenceNumber: 2,
+        timestamp: '2026-06-25T00:00:03.000Z',
+        stopReason: 'aborted',
+        tokensUsed: { input: 0, output: 0 },
+      });
+      const printed = store.getSnapshot().state;
+      expect(printed.inlineLaunches).toBeUndefined();
+      store.launchAttention('worker-1');
+      store.launchAttention('worker-1');
+      store.launchAttention('not-ours');
+      const after = store.getSnapshot().state;
+      if (inline) expect(after.transcript).toBe(printed.transcript);
+      expect(after.transcript.filter((item) => item.role === 'notice' && item.launches)).toEqual([
+        expect.objectContaining({ launches: { count: 20, attention: inline ? 1 : 2 } }),
+      ]);
+      expect(launchText({ count: 20, attention: 2 }, 32)).toBe('2 alerts /activity');
+    },
+  );
+
+  it('preserves unlinked calls and an error after acceptance, and marks a successful refusal', () => {
+    const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    store.apply(started);
+    store.apply(turnStarted);
+    const toolId = 'delegate_task';
+    const launch = { status: 'accepted' as const, workerId: 'w1', omitted: false };
+    for (const callId of ['model-call', 'session-tool:2:1', 'session-tool:2:2']) {
+      store.applyToolLiveEvent({ phase: 'started', callId, toolId });
+      const refused = callId.endsWith('2:2');
+      expect(
+        store.observeLaunch(
+          callId,
+          refused ? { status: 'refused', reason: 'No such catalog agent.' } : launch,
+        ),
+      ).toBe(callId !== 'model-call');
+      store.applyToolLiveEvent({
+        phase: 'completed',
+        callId,
+        toolId,
+        outcome: callId.endsWith('2:1') ? 'failure' : 'success',
+      });
+    }
+    const { state, toolDisplays } = store.getSnapshot();
+    const calls = state.transcript.flatMap((row) => (row.role === 'tools' ? row.calls : []));
+    expect(calls.map((call) => call.outcome)).toEqual(['success', 'failure', 'success']);
+    expect(calls.map((call) => formatToolCall(call)).join(' ')).toContain('launch refused');
+    expect(toolDisplays.get('session-tool:2:2')?.summary).toContain('No such catalog agent.');
   });
 });

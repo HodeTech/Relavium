@@ -224,9 +224,8 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
  *
  * **`delegates` defaults to NONE, and that default is the fix.** Omitting it means "this caller wires no
  * dispatch delegates", so a delegate-backed tool is dropped rather than falsely advertised. An interactive
- * chat passes its delegation delegates (the `DelegationPort`); a workflow host and a delegated child pass
- * none, which is exactly the boundary that keeps delegation depth one. The opposite default would have
- * re-created `CR-73` for the next caller that forgot.
+ * chat supplies the delegates from its delegation port. A child can supply its own narrower port
+ * while depth remains. Neither presence nor nesting grants a workflow or save delegate.
  */
 export function wiredToolIds(
   grantedIds: Iterable<string>,

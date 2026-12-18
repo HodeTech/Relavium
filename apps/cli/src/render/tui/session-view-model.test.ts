@@ -94,10 +94,15 @@ function events() {
       cumulativeCostMicrocents: cumulative,
     }),
     turnCompleted: (
-      opts: { stopReason?: SessionStopReason; error?: { code: ErrorCode; message: string } } = {},
+      opts: {
+        toolStop?: import('@relavium/shared').SessionTurnCompletedEvent['toolStop'];
+        stopReason?: SessionStopReason;
+        error?: { code: ErrorCode; message: string };
+      } = {},
     ): SessionStreamHandleEvent => ({
       type: 'session:turn_completed',
       ...stamp(),
+      ...(opts.toolStop ? { toolStop: opts.toolStop } : {}),
       stopReason: opts.error === undefined ? (opts.stopReason ?? 'stop') : 'error',
       tokensUsed: { input: 10, output: 5 },
       ...(opts.error === undefined
@@ -351,6 +356,25 @@ describe('session-view-model', () => {
       expect(shown).toEqual([2, 'denied', 'failure', 2]);
     },
   );
+  it('points to a smaller batch after an initiating workflow call limit', () => {
+    const e = events(),
+      call = { callId: 'run', toolId: 'run_workflow' };
+    const started = reduceToolLiveEvent(reduceAll([e.started(), e.turnStarted()]), {
+      ...call,
+      phase: 'started',
+    });
+    const row = reduceToolLiveEvent(started, {
+      ...call,
+      phase: 'completed',
+      outcome: 'failure',
+      workflowStatus: 'failed',
+      workflowCause: 'response_call_limit',
+    }).liveToolCalls[0];
+    if (!row) throw new Error('Missing call');
+    expect(toolCallText(row)).toContain('smaller batches');
+    expect(toolCallText(row)).toContain('/activity');
+  });
+
   it.each(['completed', 'queued', 'failed', 'refused'] as const)(
     'shows the live workflow status %s',
     (workflowStatus) => {
@@ -376,6 +400,43 @@ describe('session-view-model', () => {
     },
   );
 
+  it.each([
+    ['declined', 'Write declined.'],
+    ['mode', 'The current mode does not allow this write.'],
+    ['protected', 'This path is protected.'],
+    ['missing_parent', 'File not written. The folder is missing.'],
+  ] as const)('uses the same %s evidence on the call and the turn', (refusal, expected) => {
+    const e = events();
+    const call = { callId: 'a', toolId: 'write_file' };
+    let state = reduceToolLiveEvent(reduceAll([e.started(), e.turnStarted()]), {
+      ...call,
+      phase: 'started',
+    });
+    state = reduceToolLiveEvent(state, {
+      ...call,
+      phase: 'completed',
+      outcome: 'failure',
+      writeOutcome: refusal,
+    });
+    const row = state.liveToolCalls[0];
+    if (!row) throw new Error('missing write row');
+    expect(toolCallText(row)).toContain(expected);
+    state = reduceSessionEvent(
+      state,
+      e.turnCompleted({
+        toolStop: { limit: 'corrections_disabled', refusal },
+        error: { code: 'tool_failed', message: 'private' },
+      }),
+    );
+    const entry = state.transcript.at(-1);
+    if (!entry) throw new Error('missing turn summary');
+    const rendered = entryLines(entry)
+      .map((r) => r.text)
+      .join(' ');
+    expect(rendered).toContain(expected);
+    expect(rendered).not.toMatch(/private|repeated|resend/u);
+  });
+
   it.each(['search', 'page'] as const)(
     'explains a spent correction budget after a skipped %s',
     (kind) => {
@@ -395,8 +456,9 @@ describe('session-view-model', () => {
         e.turnCompleted({
           error: {
             code: 'tool_failed',
-            message: 'agent exceeded the 0-round tool-correction budget',
+            message: 'the message format can change',
           },
+          toolStop: { limit: 'corrections_disabled' },
         }),
       );
       const entry = state.transcript.at(-1);

@@ -212,18 +212,16 @@ describe('chat-projection', () => {
       expect(line).not.toContain('model-derived context');
     });
 
-    it('shows a STATIC actionable hint for a tool_failed turn, never echoing the (context-carrying) message', () => {
-      // ADR-0057 (A): a tool_failed message MAY carry model/MCP-server context (so it stays OUT of
-      // SAFE_MESSAGE_CODES), but a bare `error: tool_failed` is unhelpful — render a host-authored STATIC hint
-      // at the #1 real cause (a path outside the session workspace) WITHOUT echoing errorMessage.
+    it('keeps the cause unknown without direct evidence and never echoes diagnostics', () => {
       const line = formatTurnSummary({
         stopReason: 'error',
         tokensUsed: { input: 0, output: 0 },
         errorCode: 'tool_failed',
         errorMessage: 'some model/MCP-derived context that must not be shown',
       });
-      expect(line).toContain('error: tool_failed —'); // an actionable hint, not the bare code
-      expect(line).toContain("outside this session's workspace");
+      expect(line).toContain('error: tool_failed'); // an actionable hint, not the bare code
+      expect(line).toContain('A tool failed. The outcome is unclear.');
+      expect(line).not.toContain('workspace');
       expect(line).not.toContain('model/MCP-derived context'); // the raw message is NOT echoed (F4 constraint)
     });
 
@@ -240,16 +238,17 @@ describe('chat-projection', () => {
           { toolId: `${ESC}]0;pwn\u0007${'x'.repeat(80)}`, count: 1 },
         ],
       });
-      expect(line).toContain('failed calls ended the turn: read_file \u00d72, search_files, ');
+      expect(line).toContain('Unsuccessful calls read_file \u00d72, search_files, ');
       expect(line).not.toContain('must not be shown');
       // eslint-disable-next-line no-control-regex -- asserting NO control byte survives the sanitizer
       expect(/[\u0000-\u001f\u007f]/.test(line)).toBe(false);
-      expect(line).toContain("outside this session's workspace");
+      expect(line).toContain('A tool failed. The outcome is unclear.');
+      expect(line).not.toContain('workspace');
       // A hostile tool name is cut to 40 code points, never echoed whole.
       expect(line).not.toContain('x'.repeat(41));
     });
 
-    it('names the time limit, not a path, when a command was one of the calls that ended the turn', () => {
+    it('does not diagnose a timeout from command failure counts', () => {
       const line = formatTurnSummary({
         stopReason: 'error',
         tokensUsed: { input: 0, output: 0 },
@@ -257,10 +256,9 @@ describe('chat-projection', () => {
         errorMessage: 'must not be shown',
         failedTools: [{ toolId: 'run_command', count: 4 }],
       });
-      expect(line).toContain('failed calls ended the turn: run_command \u00d74');
-      expect(line).toContain(
-        'a command may have run past its time limit: /settings > Command time limit',
-      );
+      expect(line).toContain('Unsuccessful calls run_command \u00d74');
+      expect(line).not.toContain('time limit');
+      expect(line).toContain('outcome is unclear');
       expect(line).not.toContain("outside this session's workspace");
       expect(line).not.toContain('must not be shown');
     });
@@ -272,8 +270,46 @@ describe('chat-projection', () => {
         errorCode: 'tool_failed',
         failedTools: [],
       });
-      expect(line).toContain('a tool call failed (');
+      expect(line).toContain('A tool failed. The outcome is unclear.');
       expect(line).not.toContain('failed calls ended the turn');
+    });
+
+    it('separates a final refusal from an earlier committed write and earlier failed reads', () => {
+      const line = formatTurnSummary({
+        stopReason: 'error',
+        tokensUsed: { input: 10, output: 7 },
+        errorCode: 'tool_failed',
+        errorMessage: 'wrong context',
+        failedTools: [{ toolId: 'read_file', count: 1 }],
+        toolStop: { written: true, refusal: 'missing_parent', limit: 'correction_limit' },
+      });
+      expect(line).toContain('File written. A later step failed.');
+      expect(line).toContain('Last write attempt — File not written. The folder is missing.');
+      expect(line).toContain('Stopped after repeated tool errors.');
+      expect(line).toContain('Unsuccessful calls read_file');
+      expect(line).not.toMatch(/workspace|wrong context/u);
+    });
+
+    it('warns on an aborted write without inventing a failure, receipt or retry', () => {
+      const line = formatTurnSummary({
+        stopReason: 'aborted',
+        tokensUsed: { input: 0, output: 0 },
+        toolStop: { uncertain: true },
+      });
+      expect(line.startsWith('The file may have changed. Check it before continuing.')).toBe(true);
+      expect(line).not.toMatch(/resend|saved|failed/u);
+    });
+
+    it('distinguishes an uncertain publication from a different, completed write', () => {
+      const line = formatTurnSummary({
+        stopReason: 'error',
+        errorCode: 'effect_needs_attention',
+        tokensUsed: { input: 5, output: 4 },
+        toolStop: { uncertain: true, written: true },
+      });
+      expect(line).toContain('The file may have changed.');
+      expect(line).toContain('An earlier write completed.');
+      expect(line).toContain('effect_needs_attention');
     });
 
     it('shows the time the system took and, separately, the time spent waiting for the person', () => {

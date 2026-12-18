@@ -1,5 +1,5 @@
 import { parseSessionToolCallId } from '@relavium/shared';
-import type { TranscriptEntry, ToolCallView } from './session-view-model.js';
+import type { TranscriptEntry, ToolCallView, TurnSummary } from './session-view-model.js';
 import type { ToolDisplay } from './tool-display.js';
 
 export const NO_EXPANDED_GROUPS: ReadonlySet<string> = new Set();
@@ -29,6 +29,8 @@ function foldable(call: ToolCallView, display?: ToolDisplay): boolean {
     toolOutcome(call, display) === 'success' &&
     !display?.reviewed &&
     !display?.undoUncovered &&
+    call.toolId !== 'delegate_task' &&
+    call.toolId !== 'invoke_agent' &&
     !call.reviewed &&
     !call.undoUncovered &&
     !call.networkNotSent &&
@@ -120,6 +122,7 @@ export function groupToolCalls(
 // calls may still have a single inspectable member after preview eviction.
 export interface DetailRow extends Pick<ToolDisplay, 'toolId' | 'outcome' | 'target' | 'stats'> {
   readonly callId?: string | undefined;
+  readonly stop?: TurnSummary;
   readonly group?: { id: string; size: number; expanded: boolean } | undefined;
 }
 
@@ -131,6 +134,10 @@ export function detailRows(
   const result: DetailRow[] = [];
   const recorded = new Set<string>();
   for (const item of groupToolCalls(transcript, expanded, displays)) {
+    if (item.role === 'assistant' && item.summary?.recovery) {
+      result.push({ toolId: 'Stopped turn', outcome: 'unknown', stop: item.summary });
+      continue;
+    }
     if (item.role !== 'tools') continue;
     const group = item.group && { ...item.group, size: item.calls.length };
     const calls = item.calls;

@@ -29,6 +29,7 @@ import { createProviderRouteTransport, ProviderRouteCapacityError } from './rout
 import { prepareProviderRouteReview } from './route-preview.js';
 
 import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
+import { fitsSharedWindow, type SharedOutputWindow } from './shared-output-window.js';
 import { chatControls } from './catalog-chat-controls.js';
 
 type DeclaredModel = NonNullable<ProviderDefinitionV1['models']>[number];
@@ -133,6 +134,7 @@ export function buildProviderRouteAdapter(
   accountContextLimit?: number,
   accountCapabilities?: DeclaredModel['capabilities'],
   facts?: CatalogFeatures,
+  sharedWindow?: SharedOutputWindow,
 ): LlmProvider | undefined {
   return connection.operation === 'generate'
     ? buildRouteAdapter(
@@ -143,6 +145,7 @@ export function buildProviderRouteAdapter(
           ? {}
           : {
               maxRequestBytes: maxInputTokens,
+              ...(sharedWindow === undefined ? {} : { sharedWindow }),
               ...(facts === undefined ? {} : { facts }),
               reportedInputLimit: maxInputTokens,
               ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
@@ -164,7 +167,9 @@ function buildRouteAdapter(
     accountContextLimit,
     accountCapabilities,
     facts,
+    sharedWindow,
   }: {
+    readonly sharedWindow?: SharedOutputWindow;
     readonly facts?: CatalogFeatures;
     readonly maxRequestBytes?: number;
     readonly reportedInputLimit?: number;
@@ -261,10 +266,14 @@ function buildRouteAdapter(
         ? { defaultChatOutput: Math.min(DEFAULT_OUTPUT_TOKENS_ESTIMATE, reportedInputLimit) }
         : {}
       : { outputLimit: entry.limits.max_output_tokens }),
+    ...(sharedWindow === undefined ? {} : { sharedContextLimit: sharedWindow.context }),
+    ...(sharedWindow?.preferred === undefined ? {} : { defaultChatOutput: sharedWindow.preferred }),
     ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
     async fetch(...args) {
       try {
+        if (sharedWindow && !fitsSharedWindow(sharedWindow, args[1]?.body))
+          throw new ProviderRequestLimitError();
         return await transport(...args);
       } catch (error) {
         if (error instanceof ProviderRequestLimitError)

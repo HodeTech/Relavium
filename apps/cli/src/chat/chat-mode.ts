@@ -26,6 +26,7 @@ import {
   type ConfinementAvailability,
 } from '../engine/tool-host/confinement/state.js';
 
+import type { LiveEvidence } from './live-evidence.js';
 import type { DisplayPathRoots } from '../render/notation.js';
 import type { InstructionWriteFloor } from '../instructions/write-floor.js';
 import { commandCardFacts, type CommandCardFacts } from './command-facts.js';
@@ -415,6 +416,7 @@ export function governedToolIds(defs: readonly ToolDef[]): ReadonlySet<string> {
 
 /** The inputs {@link buildTurnPolicy} needs beyond the mode itself — the session-scoped consent machinery. */
 export interface TurnPolicyDeps {
+  readonly liveEvidence?: LiveEvidence | undefined;
   readonly onToolLiveEvent?: ToolLiveObserver;
   /** Governed tool ids (from {@link governedToolIds}) — hidden by the `plan` advertise-filter. */
   readonly governed: ReadonlySet<string>;
@@ -529,6 +531,7 @@ export function buildTurnPolicy(requested: ChatMode, deps: TurnPolicyDeps): Sess
     deps.automaticDelivery,
   );
   const confirm = confirmFor(mode, deps);
+  if (deps.liveEvidence) evidenceOwners.set(confirm, deps.liveEvidence);
   const live = deps.onToolLiveEvent === undefined ? {} : { onToolLiveEvent: deps.onToolLiveEvent };
   return advertise === undefined ? { confirm, ...live } : { advertise, confirm, ...live };
 }
@@ -1110,13 +1113,26 @@ function structuralWrite(request: ToolApprovalRequest): boolean {
   return request.action === 'fs_write' && STRUCTURAL_TOOLS.has(request.toolId);
 }
 
-function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHook {
+// Keep the exact hook identity used by network admission and starting-mode revocation.
+const evidenceOwners = new WeakMap<ConfirmActionHook, LiveEvidence>();
+export function reviewsEvidence(hook: ConfirmActionHook | undefined, owner: LiveEvidence): boolean {
+  return hook !== undefined && evidenceOwners.get(hook) === owner;
+}
+
+function confirmFor(builtMode: ChatMode, original: TurnPolicyDeps): ConfirmActionHook {
   return async (request, signal, live): Promise<ToolApprovalDecision> => {
+    // A tool may introduce evidence after policy capture. A write, process,
+    // notification or network call can carry model-selected text outside
+    // this parent. Require a fresh person for that call alone. Reading the
+    // clipboard sends no arguments and retains its existing mode checks.
+    const disclose =
+      original.liveEvidence?.restricted() === true && request.toolId !== 'read_clipboard';
+    const deps = disclose ? { ...original, ignoreStandingGrants: true } : original;
     // The acceptance is read on every decision (ADR-0174 §3): a withdrawal, here or in another process, narrows the very next call of a running
     // turn, and an `auto` policy built before the acceptance was withdrawn decides as `ask` from then on.
     const lost = builtMode === 'auto' && !deps.autoAccepted();
     if (lost) deps.onAutoLost?.();
-    const mode: ChatMode = lost ? 'ask' : builtMode;
+    const mode: ChatMode = lost || (disclose && builtMode !== 'plan') ? 'ask' : builtMode;
     const argv = commandArgv(request);
     let trace: DecisionTrace = {
       scope: 'once',
@@ -1126,13 +1142,15 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       classification: argv === undefined ? undefined : commandClassification(request, argv, deps),
       reviewer: undefined,
     };
-    const denyNetwork = (reason: string): ToolApprovalDecision => {
+    const denyReview = (reason: string): ToolApprovalDecision => {
       const denied: ToolApprovalDecision = { outcome: 'reject', denialClass: 'mode', reason };
       recordDecision(deps, request, trace, denied);
       return denied;
     };
+    if (request.toolId === 'author_workflow' && (deps.automaticDelivery === true || lost))
+      return denyReview('A new interactive workflow review is required.');
     if (deps.automaticDelivery === true && (live?.privateReview || reviewedWeb(request.toolId)))
-      return denyNetwork('This network tool is unavailable during automatic delivery.');
+      return denyReview('This network tool is unavailable during automatic delivery.');
     if (
       reviewedWeb(request.toolId) &&
       builtMode === 'auto' &&
@@ -1141,8 +1159,8 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
         (request.toolId !== 'web_search' &&
           (!pagePolicies.has(deps.governed) || !isPagePreview(live.privateReview))))
     )
-      return denyNetwork('This Web tool is unavailable in Auto.');
-    if (live?.privateReview && lost) return denyNetwork('Network approval is no longer current.');
+      return denyReview('This Web tool is unavailable in Auto.');
+    if (live?.privateReview && lost) return denyReview('Network approval is no longer current.');
     let decision = await modeDecision(request, deps, trace, argv, signal, live);
     // Deciding a call can take a while (a command's confinement and its availability are looked up first). An approval `auto` gave
     // without showing a card (a pass, or a session-approved command) is therefore confirmed against the record once more: withdrawn meanwhile, the
@@ -1156,7 +1174,12 @@ function confirmFor(builtMode: ChatMode, deps: TurnPolicyDeps): ConfirmActionHoo
       trace.settleReviewer?.(false);
       delete trace.settleReviewer;
       deps.onAutoLost?.();
-      if (live?.privateReview) return denyNetwork('Network approval is no longer current.');
+      if (live?.privateReview)
+        return denyReview(
+          request.toolId === 'author_workflow'
+            ? 'A new interactive workflow review is required.'
+            : 'Network approval is no longer current.',
+        );
       trace = {
         ...trace,
         scope: 'once',
@@ -1272,6 +1295,18 @@ function modeDecision(
     return askPerson(request, deps, trace, signal, live);
   if (trace.mode === 'plan')
     return { outcome: 'reject', denialClass: 'mode', reason: PLAN_REFUSAL };
+  // A generated file always needs a fresh, once-only review, even without a path classifier.
+  if (request.toolId === 'author_workflow' && live?.preview.kind !== 'saved-result') {
+    if (!live?.privateReview || deps.canAsk === false)
+      return {
+        outcome: 'reject',
+        denialClass: 'mode',
+        reason: 'Interactive workflow review is unavailable.',
+      };
+    return promptDecision(deps, trace, 'protected_path', request, false, signal, live).then(
+      (answer) => toDecision(answer, request, deps.cache, false),
+    );
+  }
   if (argv !== undefined) return askAboutCommand(request, argv, deps, trace, signal, live);
   const structural = structuralWrite(request);
   if (structural && deps.isProtectedTarget?.(request) === true) {

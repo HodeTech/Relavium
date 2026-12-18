@@ -142,8 +142,8 @@ node apps/cli/dist/index.js
 
 The [CLI](apps/cli/) runs chat sessions and workflows through one
 [TypeScript engine](packages/core/). It uses [shared schemas](packages/shared/),
-[model adapters](packages/llm/), [MCP connections](packages/mcp/) and
-[local storage](packages/db/).
+[model adapters](packages/llm/), [MCP connections](packages/mcp/),
+[authoring checks](packages/authoring/) and [local storage](packages/db/).
 
 [Repository map](docs/project-structure.md) ·
 [Architecture](docs/architecture/) ·

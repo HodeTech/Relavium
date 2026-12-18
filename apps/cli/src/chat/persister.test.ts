@@ -156,6 +156,129 @@ describe('createSessionPersister', () => {
     }
   });
 
+  it('retains typed worker evidence without persisting its live wrapper, title or reference', async () => {
+    const { built, persister } = await setup(
+      scriptedResolver([textTurn('report from LIVE_ID'), textTurn('received')]),
+    );
+    const scope = {
+      audience: 'a'.repeat(32),
+      reuse: 'live-parent',
+      retention: 'local',
+      export: 'omit',
+    } as const;
+    const excerpt = 'inert report';
+    const frame = {
+      source: 'worker-result',
+      assignment: 'b'.repeat(32),
+      revision: 1,
+      scope,
+      excerpt,
+      clipped: false,
+    } as const;
+    const evidence = {
+      type: 'session_evidence',
+      purpose: 'automatic',
+      version: 1,
+      frames: [frame],
+    } as const;
+    const binding = {
+      current: () => scope,
+      inert: (text: string) => text.replaceAll('LIVE_ID', '[worker]'),
+    };
+    try {
+      persister.start();
+      built.session.start();
+      const live = '[Delegated worker result] LIVE_ID ' + excerpt;
+      persister.beginUserTurn(live, 'Worker result', binding, { ...evidence, frames: [frame] });
+      await built.session.sendMessage(live);
+      const first = store.loadFull(built.sessionId);
+      expect(first?.messages.map((m) => m.content)).toEqual([
+        [evidence],
+        [
+          {
+            type: 'session_derivative',
+            version: 1,
+            purpose: 'answer',
+            scope,
+            body: 'report from [worker]',
+          },
+        ],
+      ]);
+      expect(first?.session.title).toBeUndefined();
+      const typed = '[Delegated worker result] I typed';
+      persister.beginUserTurn(typed, undefined, binding);
+      await built.session.sendMessage(typed);
+      const saved = store.loadFull(built.sessionId);
+      expect(saved?.session.title).toBe(typed);
+      expect(saved?.messages[2]?.content).toEqual([
+        { type: 'session_instruction', version: 1, instruction: typed },
+      ]);
+      expect(saved?.messages[3]?.content[0]).toMatchObject({
+        type: 'session_derivative',
+        body: 'received',
+      });
+      const rows = client.db.$client
+        .prepare('SELECT * FROM session_messages WHERE session_id = ? ORDER BY sequence_number')
+        .all(built.sessionId);
+      expect(JSON.stringify(rows)).not.toContain('LIVE_ID');
+      expect(rows[0]).toMatchObject({ content: null, user_display_text: 'Worker result' });
+      expect(listenerNotes).toEqual([]);
+    } finally {
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      persister.close();
+    }
+  });
+
+  it('binds an attachment to its instruction and combines all frame restrictions before the write', async () => {
+    const { built, persister } = await setup(scriptedResolver([textTurn('answer')]));
+    const scope = {
+      audience: 'a'.repeat(32),
+      reuse: 'live-parent',
+      retention: 'local',
+      export: 'omit',
+    } as const;
+    const frame = {
+      source: 'worker-result',
+      assignment: 'c'.repeat(32),
+      revision: 1,
+      scope,
+      excerpt: 'bounded',
+      clipped: false,
+    } as const;
+    const stronger = { ...scope, export: 'refuse' } as const;
+    const evidence = {
+      type: 'session_evidence' as const,
+      purpose: 'attachment' as const,
+      version: 1 as const,
+      instruction: 'Compare',
+      frames: [frame, { ...frame, assignment: 'd'.repeat(32), scope: stronger }],
+    };
+    try {
+      persister.start();
+      built.session.start();
+      persister.beginUserTurn(
+        'combined wrapper',
+        'Compare',
+        { current: () => scope, inert: (value) => value },
+        evidence,
+      );
+      await built.session.sendMessage('combined wrapper');
+      const saved = store.loadFull(built.sessionId);
+      expect(saved?.session.title).toBe('Compare');
+      expect(saved?.messages[0]?.content).toEqual([evidence]);
+      expect(saved?.messages[1]?.content[0]).toMatchObject({
+        type: 'session_derivative',
+        scope: stronger,
+      });
+      expect(listenerNotes).toEqual([]);
+    } finally {
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      persister.close();
+    }
+  });
+
   it('keeps reasoning live-only while durably recording the completed answer', async () => {
     const privateThinking = 'live reasoning sentinel';
     const { built, persister } = await setup(
@@ -1209,9 +1332,16 @@ describe('createSessionPersister', () => {
       const { built, persister } = await setup(scriptedResolver(toolThenFailure()));
       persister.start();
       built.session.start();
-      persister.beginUserTurn('read it', 'read it (display)');
+      const receipt = { saved: false };
+      persister.beginUserTurn('read it', 'read it (display)', undefined, undefined, receipt);
       await built.session.sendMessage('read it');
 
+      expect(receipt).toMatchObject({
+        saved: true,
+        earlier: false,
+        sessionId: 'sess-1',
+      });
+      expect(receipt).toHaveProperty('sequenceNumber');
       const full = store.loadFull('sess-1');
       expect(full?.messages.map((message) => message.role)).toEqual([
         'user',
@@ -1260,12 +1390,14 @@ describe('createSessionPersister', () => {
       vi.spyOn(store, 'writeTurn').mockImplementationOnce(() => {
         throw boom;
       });
-      persister.beginUserTurn('read it', 'read it (display)');
+      const receipt = { saved: false };
+      persister.beginUserTurn('read it', 'read it (display)', undefined, undefined, receipt);
       await built.session.sendMessage('read it');
       // All of the turn or none of it: not the user row, not the call/result pairs, not the interruption row, and
       // not the display text that would have ridden the same transaction.
       expect(store.loadMessages('sess-1')).toHaveLength(0);
       expect([...store.loadUserDisplayTexts('sess-1', [0])]).toEqual([]);
+      expect(receipt).toEqual({ saved: false, earlier: false });
       expect(persister.durabilityFailure).toBe(boom);
       expect(listenerNotes.join('\n')).toMatch(/database is locked/);
       expect(persister.hasSavedTurns).toBe(false);

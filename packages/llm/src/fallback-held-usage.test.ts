@@ -160,3 +160,50 @@ describe('held terminal accounting survives the real attempt race', () => {
     }
   }
 });
+
+describe('terminal request evidence through the fallback chain', () => {
+  it.each(['generated', 'streamed'] as const)(
+    'owns the %s evidence before callbacks can mutate it',
+    async (mode) => {
+      const evidence = { effort: 'high' as const, outputTokens: 16384 };
+      const receipt = {
+        stopReason: 'length' as const,
+        requestEvidence: evidence,
+        usage: {
+          kind: 'complete' as const,
+          usage: { inputTokens: 30, outputTokens: 12, reasoningTokens: 12 },
+        },
+      };
+      const provider: LlmProvider = {
+        id: 'anthropic',
+        supports,
+        generate: () => Promise.resolve({ ...receipt, content: [], raw: undefined }),
+        async *stream() {
+          await Promise.resolve();
+          yield { type: 'stop', ...receipt };
+          evidence.outputTokens = 1;
+        },
+      };
+      const model = 'synthetic';
+      const chain = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+        keyFor: () => '',
+        sleep: () => Promise.resolve(),
+        onAttempt: () => {
+          evidence.outputTokens = 2;
+        },
+      });
+      const request = {
+        model,
+        messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
+      };
+      const observed = [];
+      if (mode === 'generated') observed.push((await chain.generate(request)).requestEvidence);
+      else
+        for await (const chunk of chain.stream(request))
+          if (chunk.type === 'stop') observed.push(chunk.requestEvidence);
+      expect(evidence.outputTokens).toBe(2);
+      expect(observed).toEqual([{ effort: 'high', outputTokens: 16384 }]);
+      expect(Object.isFrozen(observed[0])).toBe(true);
+    },
+  );
+});

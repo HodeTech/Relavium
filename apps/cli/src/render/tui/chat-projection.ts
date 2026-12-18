@@ -1,4 +1,5 @@
 import { tokenComponents } from '../receipt-text.js';
+import { launchText } from './launch-summary.js';
 import { toolOutcome } from './tool-fold.js';
 import { NETWORK_RESULT_WITHHELD, NETWORK_TOOL_UNAVAILABLE } from '@relavium/core';
 import type { ToolDisplay } from './tool-display.js';
@@ -37,6 +38,7 @@ import type {
   ToolCallView,
   TranscriptEntry,
   TurnSummary,
+  StopDetails,
 } from './session-view-model.js';
 import { exitKey, keyToken, legend, legendSeparator, type LegendExit } from './legend.js';
 import type { ScrollGeometry } from './scroll.js';
@@ -174,6 +176,122 @@ export function hasUnconfirmedProviderOutcome(code: string | undefined, message?
   );
 }
 
+const WRITE_FACTS = {
+  missing_parent: 'File not written. The folder is missing.',
+  mode: 'The current mode does not allow this write.',
+  protected: 'This path is protected. Ask for the report in chat.',
+  declined: 'Write declined.',
+  uncertain: 'The file may have changed. Check it before continuing.',
+  written: 'File written.',
+} satisfies Record<NonNullable<ToolCallView['writeOutcome']>, string>;
+
+function writeNotice(summary: TurnSummary, dash: string): string | undefined {
+  const facts = summary.toolStop;
+  if (!facts) return undefined;
+  const messages: string[] = [];
+  if (facts.uncertain) messages.push(WRITE_FACTS.uncertain);
+  if (facts.written) {
+    messages.push(
+      facts.uncertain
+        ? 'An earlier write completed. Inspect that change too.'
+        : summary.stopReason === 'aborted'
+          ? 'File written before the stop. Inspect the change.'
+          : 'File written. A later step failed. Inspect the change.',
+    );
+  }
+  if (facts.refusal) {
+    const scope = facts.written || facts.uncertain ? `Last write attempt ${dash} ` : '';
+    messages.push(scope + WRITE_FACTS[facts.refusal]);
+    if (facts.refusal === 'missing_parent')
+      messages.push('Review the destination before asking to create the folders.');
+    if (facts.refusal === 'mode')
+      messages.push('Ask for the report in chat or choose a writing mode.');
+  }
+  return messages.length > 0 ? messages.join(' ') : undefined;
+}
+
+function saveStatus(detail: StopDetails): string {
+  switch (detail.history()) {
+    case 'saved':
+      return 'Saved through the stop';
+    case 'not-kept':
+      return (detail.earlier ? 'Earlier chat saved. ' : '') + 'This turn was not kept';
+    case 'unconfirmed':
+      return 'Save unconfirmed';
+    case 'unavailable':
+      return 'History unavailable';
+  }
+}
+
+/** Frozen at the stop. A conversation receipt never proves a later model
+ * invocation, a worker delivery, or a file effect. No error body is copied. */
+export function stoppedTurnFields(summary: TurnSummary, detail: StopDetails) {
+  const memory = summary.memoryPolicy;
+  const eligible = !detail.retained
+    ? 'This exchange is absent from history.'
+    : memory?.type === 'none'
+      ? 'Memory was off. Prior turns are excluded.'
+      : memory?.type === 'window'
+        ? 'Only turns in the history window are eligible.'
+        : memory?.type === 'summary'
+          ? 'A summary may replace earlier text and omit details.'
+          : 'History selection is unknown.';
+  const earlier =
+    detail.earlier === undefined
+      ? 'History unavailable.'
+      : detail.earlier
+        ? 'Earlier exchanges saved.'
+        : 'No earlier saved exchanges.';
+  const records = detail.retained
+    ? (detail.history() === 'saved' ? 'Saved' : 'In memory at the stop') +
+      ' · ' +
+      detail.records +
+      (detail.records === 1 ? ' call record.' : ' call records.')
+    : 'No call records kept with the chat. Check effects separately.';
+  const incomplete =
+    summary.incomplete !== undefined ||
+    hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage) ||
+    providerRejectionNotice(summary.errorCode, summary.errorMessage) !== undefined ||
+    scopedRefusalNotice(summary.errorMessage) !== undefined;
+  const metrics = turnMetrics(summary, true, incomplete).filter(Boolean).join(' | ');
+  return [
+    {
+      name: '',
+      value:
+        writeNotice(summary, '-') ??
+        (summary.toolsRan
+          ? 'Check any changes. Repeating a request can repeat actions.'
+          : 'Review the stop before continuing.'),
+    },
+    { name: 'Earlier chat', value: earlier },
+    { name: 'This request', value: saveStatus(detail) + '.' },
+    ...(detail.retained
+      ? [{ name: '', value: 'Kept the request and stop marker. Unfinished answer omitted.' }]
+      : []),
+    { name: 'Tool records', value: records },
+    {
+      name: 'Worker results',
+      value: detail.activity
+        ? 'Check /activity for each result and its delivery status.'
+        : 'Delivery unknown. No Activity view in this chat.',
+    },
+    { name: 'What a new message can include', value: eligible },
+    ...(detail.retained && memory?.type !== 'none'
+      ? [
+          { name: '', value: 'Selected turns may include receipts and answered questions.' },
+          { name: '', value: 'Ordinary arguments and results stay out of receipts.' },
+        ]
+      : []),
+    { name: '', value: 'Later request contents are unknown here.' },
+    {
+      name: 'Turn details',
+      value: (summary.errorCode ?? summary.stopReason) + ' · Mode at start · ' + detail.mode,
+    },
+    { name: '', value: metrics },
+    { name: 'Calls', value: detail.calls },
+  ];
+}
+
 /**
  * A one-line per-turn summary: counts/codes and selected diagnostic families, with tool denials protected
  * as mixed-origin text. The finite backstop does not promise arbitrary user content is nonsensitive.
@@ -183,7 +301,6 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
   const dash = plain ? '-' : '—';
   const rejection = providerRejectionNotice(summary.errorCode, summary.errorMessage);
   const refusal = scopedRefusalNotice(summary.errorMessage);
-  const partial = summary.incomplete && tokenComponents(summary.incomplete).replaceAll(' · ', gap);
   const unconfirmed =
     refusal !== undefined || hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage);
   const incomplete = summary.incomplete !== undefined || unconfirmed || rejection !== undefined;
@@ -227,26 +344,33 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
   } else if (summary.errorCode === 'tool_failed' && summary.exhaustedWeb) {
     head = `error: tool_failed ${dash} ${webLimitLabel(summary.exhaustedWeb)}. No tool corrections remain.`;
   } else if (summary.errorCode === 'tool_failed') {
-    // A tool call ended the turn (a repeated failure spent the correction budget, or a non-recoverable tool
-    // error). On the chat surface a file-not-found is usually fed back to the model (ADR-0057 recoverToolFailures)
-    // so it seldom reaches here — but when the turn DOES die on tool_failed we owe the user more than a bare code.
-    // We must NOT echo `errorMessage` (a tool_failed message MAY carry model/prompt/MCP-server context — the very
-    // reason it is outside SAFE_MESSAGE_CODES); instead a STATIC, host-authored hint at the most common real
-    // cause: a path outside the session workspace (the #1 launch-cwd gotcha) or an unavailable target.
+    // Counts name the observed failures. They cannot establish why the turn stopped.
     const failed = (summary.failedTools ?? [])
       .map(({ toolId, count }) => {
         const name = [...sanitizeInline(toolId)].slice(0, 40).join('');
         return count > 1 ? `${name} ${plain ? 'x' : '×'}${count}` : name;
       })
       .filter((entry) => entry.length > 0);
-    // A command that kept running ends the turn with the same code (ADR-0174 §3.6): its cause is the time limit, not a path.
-    const cause = (summary.failedTools ?? []).some(({ toolId }) => toolId === 'run_command')
-      ? 'a command may have run past its time limit: /settings > Command time limit'
-      : "a path may be outside this session's workspace, or the target was unavailable";
-    head =
-      failed.length === 0
-        ? `error: tool_failed ${dash} a tool call failed (${cause})`
-        : `error: tool_failed ${dash} failed calls ended the turn: ${failed.join(', ')} (${cause})`;
+    const limit = summary.toolStop?.limit;
+    const cause =
+      limit === 'correction_limit'
+        ? 'Stopped after repeated tool errors.'
+        : limit === 'corrections_disabled'
+          ? 'Tool error. Corrections are disabled.'
+          : limit === 'stopped_commands'
+            ? 'Too many commands stopped.'
+            : summary.toolStop?.uncertain || summary.toolStop?.refusal
+              ? undefined
+              : 'A tool failed. The outcome is unclear.';
+    head = [
+      cause,
+      'error: tool_failed',
+      failed.length
+        ? 'Unsuccessful calls ' + (summary.recovery ? '(recent) ' : '') + failed.join(', ')
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join(gap);
   } else {
     head = `error: ${summary.errorCode}`;
   }
@@ -254,10 +378,26 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
     head += ` ${contextOverflowRemedy(summary.memoryPolicy, summary.toolsRan ?? true)}`;
   }
   const parts = [
+    writeNotice(summary, dash),
     head,
+    summary.recovery ? 'History in /details' : undefined,
     // The producing model (2.5.H) — present ONLY on a within-turn failover (the view-model omits it when it equals
     // the bound model), so it surfaces exactly when attribution differs from the footer. Sanitized like every id.
     summary.model === undefined ? undefined : `via ${sanitizeInline(summary.model)}`,
+    ...(summary.recovery
+      ? incomplete
+        ? ['usage incomplete']
+        : []
+      : turnMetrics(summary, plain, incomplete)),
+  ].filter((part): part is string => part !== undefined);
+  return parts.join(gap);
+}
+
+function turnMetrics(summary: TurnSummary, plain: boolean, incomplete: boolean) {
+  const partial =
+    summary.incomplete &&
+    tokenComponents(summary.incomplete).replaceAll(' · ', legendSeparator(plain));
+  return [
     incomplete && summary.tokensUsed.input === 0 && summary.tokensUsed.output === 0
       ? partial
         ? undefined
@@ -276,8 +416,7 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
     summary.waitedMs === undefined
       ? undefined
       : `${formatDuration(summary.waitedMs)} waiting for you`,
-  ].filter((part): part is string => part !== undefined);
-  return parts.join(gap);
+  ];
 }
 
 /** One policy-aware remedy for classified overflows and the legacy endpoint-message heuristic. */
@@ -313,13 +452,23 @@ export function errorRecoveryHint(
   message?: string,
   context?: Pick<
     TurnSummary,
-    'memoryPolicy' | 'toolsRan' | 'stoppedAtCheckpoint' | 'sessionTurnCap' | 'exhaustedWeb'
+    | 'memoryPolicy'
+    | 'toolsRan'
+    | 'stoppedAtCheckpoint'
+    | 'sessionTurnCap'
+    | 'exhaustedWeb'
+    | 'toolStop'
   >,
 ): string | undefined {
   if (scopedRefusalNotice(message) !== undefined)
     return 'Review open receipts with /cost --receipts.';
   if (hasUnconfirmedProviderOutcome(code, message))
     return 'The provider may have processed the request. Check its request history if available before sending again.';
+  if (
+    (code === 'tool_failed' || code === 'tool_denied') &&
+    (context?.toolStop?.refusal || context?.toolStop?.uncertain)
+  )
+    return undefined;
   if (code === 'tool_failed' && context?.exhaustedWeb)
     return 'Review completed calls in /details before continuing. Repeating the request could repeat an action.';
   const check = 'Check the target before continuing. Repeating the request could repeat an action.';
@@ -375,11 +524,7 @@ export function errorRecoveryHint(
         ? `The request exceeded the model context window. ${contextOverflowRemedy(context?.memoryPolicy, context?.toolsRan ?? true)}`
         : undefined;
     case 'tool_failed':
-      // A tool_failed reaching a completed turn is a NON-recoverable failure (a side-effecting or budget-exhausted
-      // tool) — the summary line already names the likely cause (a path / an unavailable target, e.g. an MCP
-      // server). Do NOT promise a retry (there is no session-level tool retry) or a blind "try again" (a
-      // side-effecting failure is fail-fast BECAUSE a re-run is unsafe); guide to fixing the cause.
-      return 'A tool call failed. The session is still active; fix the path or target (or check the MCP server) and resend.';
+      return 'The session is still active. Check the target before continuing. Repeating the request could repeat an action.';
     case 'tool_unavailable':
       // A network tool can be configured but unable to send. Do not suggest replacing the session.
       if (message === NETWORK_TOOL_UNAVAILABLE)
@@ -678,7 +823,12 @@ function entryRows(
       'yourTurn',
     );
   if (entry.role === 'notice')
-    return noticeLines(first, entry.hostLead).flatMap((line, index) =>
+    return noticeLines(
+      entry.launches
+        ? launchText(entry.launches, cols, legendSeparator(plainFormInForce()))
+        : first,
+      entry.hostLead,
+    ).flatMap((line, index) =>
       hangingRows(line.text, 'notice', cols, line.margin ?? (index === 0 ? 'notice' : undefined)),
     );
   // A reply with no words of its own (a turn stopped or failed before its first token, a restored empty final) draws no body row: its summary is
@@ -1591,6 +1741,8 @@ export function describeCall(
       outcome: { start, end: start + status.length, role },
     };
   };
+  if (call.launch === 'refused' && outcome === 'success')
+    return label('launch refused · /details', '', 'attention');
   // History retains only success/error. A successful saved launch request
   // can still be waiting for confirmation, so never infer execution there.
   if (call.toolId === 'run_workflow') {
@@ -1601,6 +1753,13 @@ export function describeCall(
         '',
         'attention',
       );
+    if (outcome === 'failure' && call.workflowStatus === 'failed') {
+      const action = call.workflowCause === 'response_call_limit' ? 'Use smaller batches. ' : '';
+      return label(
+        glyph('failed') + ' failed',
+        legendSeparator(plainFormInForce()) + action + 'See /activity',
+      );
+    }
     if (outcome === 'failure' && call.workflowStatus === 'refused')
       return label(glyph('failed') + ' refused');
   }
@@ -1625,7 +1784,11 @@ export function describeCall(
   const undo = uncovered === undefined ? '' : `${gap}not undoable${gap}${UNDO_REASON[uncovered]}`;
   // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
   const reviewed = display?.reviewed === true || call.reviewed === true ? gap + 'reviewed' : '';
-  return label(marks[outcome], target + limit + stats + undo + reviewed);
+  const write =
+    call.writeOutcome && call.writeOutcome !== 'written'
+      ? gap + WRITE_FACTS[call.writeOutcome]
+      : '';
+  return label(marks[outcome], write + target + limit + stats + undo + reviewed);
 }
 
 function toolTarget(

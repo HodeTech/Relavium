@@ -1,3 +1,12 @@
+import {
+  DEFAULT_TOOL_RESULT_LIMITS,
+  unwrapUntrusted,
+  type AskUserRequest,
+  type AskUserQuestionAnswer,
+  type ToolDispatchOutcome,
+  type ToolRegistry,
+} from '@relavium/core';
+import { parseSessionToolCallId } from '@relavium/shared';
 import type {
   DelegatedAgentSummary,
   DelegationControl,
@@ -8,6 +17,39 @@ import type {
   EphemeralAgentSpec,
 } from '@relavium/shared';
 
+export interface QuestionOwner {
+  readonly id: string;
+  readonly revision: number;
+  readonly current: () => boolean;
+}
+
+export interface RelayCard {
+  readonly owner: QuestionOwner;
+  readonly answers: readonly AskUserQuestionAnswer[];
+}
+
+// Only the current dispatch can take the answer. It never travels with model
+// arguments, live events, tool receipts or the stored representation.
+type DispatchContext = Parameters<ToolRegistry['dispatch']>[1];
+const relayCards = new WeakMap<DispatchContext, RelayCard>();
+export function withRelayCard(ctx: DispatchContext, card: RelayCard): DispatchContext {
+  const dispatch = { ...ctx };
+  relayCards.set(dispatch, {
+    ...card,
+    owner: { ...card.owner, current: () => !ctx.signal?.aborted && card.owner.current() },
+  });
+  return dispatch;
+}
+
+/** Lives only for one dispatch. Pass no callbacks or receipt identifiers into model data. */
+export interface PendingToolRead {
+  readonly recipientSessionId: string;
+  readonly card?: RelayCard;
+  readonly current?: () => boolean;
+  readonly maxLines: number;
+  readonly stage: (item: DelegationResult, consume: () => void) => void;
+}
+
 /**
  * The stable seam between a chat session and the delegation host that is built just after it.
  *
@@ -17,14 +59,26 @@ import type {
  * fault, never a silent no-op: a background action cannot start before the surface is wired.
  */
 export interface DelegationDelegates {
-  readonly invokeAgent: (nodeId: string, input: unknown) => Promise<DelegationLaunch>;
+  readonly questionOwner?: (
+    request: AskUserRequest,
+    recipientSessionId: string,
+  ) => QuestionOwner | undefined;
+  readonly invokeAgent: (
+    nodeId: string,
+    input: unknown,
+    callId?: string,
+  ) => Promise<DelegationLaunch>;
   readonly listAgents: () => Promise<readonly DelegatedAgentSummary[]>;
-  readonly delegateTask: (spec: EphemeralAgentSpec) => Promise<DelegationLaunch>;
+  readonly delegateTask: (spec: EphemeralAgentSpec, callId?: string) => Promise<DelegationLaunch>;
   readonly delegationStatus: (
     ids: readonly string[] | undefined,
     waitMs: number | undefined,
+    read?: PendingToolRead,
   ) => Promise<readonly DelegationResult[]>;
-  readonly delegationControl: (control: DelegationControl) => Promise<DelegationResult>;
+  readonly delegationControl: (
+    control: DelegationControl,
+    read?: PendingToolRead,
+  ) => Promise<DelegationResult>;
   readonly saveAgent: (
     id: string,
     destination: DelegationSaveDestination,
@@ -36,6 +90,7 @@ export interface DelegationDelegates {
  * fake instead of constructing the whole `DelegationHost` (the class satisfies it).
  */
 export interface DelegationHostHandle {
+  readonly operator?: import('./worker-activity.js').WorkerActivity;
   readonly delegates: DelegationDelegates;
   readonly list: () => readonly import('@relavium/shared').DelegationSnapshot[];
   readonly result: (id: string) => DelegationResult;
@@ -58,22 +113,125 @@ export interface DelegationPort {
 
 export function createDelegationPort(): DelegationPort {
   let host: DelegationHostHandle | undefined;
+  let generation = 0;
   const hostOrThrow = (): DelegationHostHandle => {
     if (host === undefined) throw new Error('delegation is not ready for this chat');
     return host;
   };
+  const boundRead = (read?: PendingToolRead): PendingToolRead | undefined => {
+    if (!read) return;
+    const bound = generation;
+    return { ...read, current: () => bound === generation };
+  };
   return {
     delegates: {
-      invokeAgent: (nodeId, input) => hostOrThrow().delegates.invokeAgent(nodeId, input),
+      questionOwner: (request, recipient) => {
+        const bound = generation;
+        const match = host?.delegates.questionOwner?.(request, recipient);
+        return match && { ...match, current: () => generation === bound && match.current() };
+      },
+      invokeAgent: (nodeId, input, callId) =>
+        hostOrThrow().delegates.invokeAgent(nodeId, input, callId),
       listAgents: () => hostOrThrow().delegates.listAgents(),
-      delegateTask: (spec) => hostOrThrow().delegates.delegateTask(spec),
-      delegationStatus: (ids, waitMs) => hostOrThrow().delegates.delegationStatus(ids, waitMs),
-      delegationControl: (control) => hostOrThrow().delegates.delegationControl(control),
+      delegateTask: (spec, callId) => hostOrThrow().delegates.delegateTask(spec, callId),
+      delegationStatus: (ids, waitMs, read) =>
+        hostOrThrow().delegates.delegationStatus(ids, waitMs, boundRead(read)),
+      delegationControl: (control, read) =>
+        hostOrThrow().delegates.delegationControl(control, boundRead(read)),
       saveAgent: (id, destination) => hostOrThrow().delegates.saveAgent(id, destination),
     },
     bind: (next) => {
+      if (host !== next) generation++;
       host = next;
     },
     host: () => host,
+  };
+}
+
+/** Only bind the engine's own live identity, and never supply a delegate
+ * the dispatch context did not already have. The port belongs to one session. */
+export function launchDispatch(
+  tool: string,
+  ctx: Parameters<ToolRegistry['dispatch']>[1],
+  delegates: DelegationDelegates | undefined,
+) {
+  const callId = ctx.effectAttempt?.toolCallId;
+  if (!delegates || !ctx.onToolLiveEvent || !callId || !parseSessionToolCallId(callId)) return {};
+  if (tool === 'delegate_task' && ctx.delegateTask === delegates.delegateTask)
+    return { delegateTask: (spec: EphemeralAgentSpec) => delegates.delegateTask(spec, callId) };
+  if (tool === 'invoke_agent' && ctx.invokeAgent === delegates.invokeAgent)
+    return {
+      invokeAgent: (nodeId: string, input: unknown) => delegates.invokeAgent(nodeId, input, callId),
+    };
+  return {};
+}
+
+export type LaunchObservation =
+  | { readonly status: 'accepted'; readonly workerId: string; readonly omitted: boolean }
+  | { readonly status: 'refused'; readonly reason: string };
+
+/** The registry returns the original value intact or a preview string. Match only the actual
+ * returned objects. Both the string and a partial or waiting row still restrict the next request. */
+export function delegationDispatch(
+  call: Parameters<ToolRegistry['dispatch']>[0],
+  ctx: Parameters<ToolRegistry['dispatch']>[1],
+  delegates: DelegationDelegates | undefined,
+  recipientSessionId: string,
+) {
+  if (!delegates) return;
+  const status =
+    call.name === 'delegation_status' && ctx.delegationStatus === delegates.delegationStatus;
+  const control =
+    call.name === 'delegation_control' && ctx.delegationControl === delegates.delegationControl;
+  const launch =
+    (call.name === 'delegate_task' && ctx.delegateTask === delegates.delegateTask) ||
+    (call.name === 'invoke_agent' && ctx.invokeAgent === delegates.invokeAgent);
+  if (!status && !control && !launch) return;
+  const pending = new Map<unknown, () => void>();
+  const card = control ? relayCards.get(ctx) : undefined;
+  if (card) relayCards.delete(ctx);
+  const read: PendingToolRead = {
+    ...(card ? { card } : {}),
+    recipientSessionId,
+    maxLines: (ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS).maxLines,
+    stage: (item, consume) => pending.set(item, consume),
+  };
+  const context: Partial<DelegationDelegates> = status
+    ? { delegationStatus: (ids, waitMs) => delegates.delegationStatus(ids, waitMs, read) }
+    : control
+      ? { delegationControl: (input) => delegates.delegationControl(input, read) }
+      : launchDispatch(call.name, ctx, delegates);
+  return {
+    context,
+    returned(outcome: ToolDispatchOutcome, protect: () => void) {
+      const part = unwrapUntrusted(outcome.toolResult);
+      // No worker or payload crossed the boundary on a fresh, empty status read.
+      if (
+        !(
+          status &&
+          !outcome.truncated &&
+          !part.isError &&
+          outcome.events.result.success &&
+          Array.isArray(part.result) &&
+          part.result.length === 0
+        )
+      )
+        protect();
+      if (
+        launch ||
+        ctx.signal?.aborted ||
+        outcome.replayed ||
+        outcome.truncated ||
+        !outcome.events.result.success ||
+        part.isError ||
+        part.toolCallId !== call.id ||
+        outcome.events.result.toolId !== call.name ||
+        outcome.events.call.toolId !== call.name
+      )
+        return;
+      if (status && Array.isArray(part.result)) {
+        for (const item of part.result) pending.get(item)?.();
+      } else if (control) pending.get(part.result)?.();
+    },
   };
 }

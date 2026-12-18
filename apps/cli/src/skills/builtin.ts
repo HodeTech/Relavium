@@ -32,7 +32,7 @@ const WORKFLOW_AUTHORING = lines(
   '',
   '# Workflow authoring',
   '',
-  'Use this skill before calling `author_workflow` or `run_workflow`. The tool descriptions are a summary; this is the effective contract for model-authored workflows.',
+  'Check which tools are offered this turn. When a workflow tool is missing, explain the limitation and work directly within scope. Use this skill before calling `author_workflow` or `run_workflow`. The tool descriptions are a summary; this is the effective contract for model-authored workflows.',
   '',
   '## Choose the form',
   '',

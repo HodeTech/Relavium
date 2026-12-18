@@ -119,9 +119,13 @@ describe('the fields', () => {
     expect(body).toMatch(/Temperature\s+not set/u);
     expect(body).toMatch(/Reasoning effort\s+not set/u);
     expect(body).toContain(`1 of 25 offered: read_file,`);
-    // Twenty-two tools are marked, and a mark is never split from its name over two lines. The mark's own
+    // Twenty-four tools are marked, and a mark is never split from its name over two lines. The mark's own
     // words may wrap, so the count is on its opening phrase.
     expect(body.split('(not available').length - 1).toBe(24);
+    expect(body.replace(/\s+/gu, ' ')).toContain(
+      'No worker launch in this chat. Work directly within scope.',
+    );
+    expect(body).not.toContain('save_agent');
     expect(body).not.toMatch(/File\s/u);
   });
 

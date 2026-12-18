@@ -6,10 +6,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { LlmProviderError } from '../llm-error.js';
 import { CostTracker } from '../cost-tracker.js';
+import { bindReviewedEfforts } from '../reasoning-wire.js';
 import { FallbackChain } from '../fallback-chain.js';
 import { protectScopedProvider, scopedChargeUncertainty } from '../scoped-spending.js';
 import type { LlmRequest, StreamChunk } from '../types.js';
-import type { ProviderFetch } from './invocation-work.js';
+import { withChatDispatchObserver, type ProviderFetch } from './invocation-work.js';
+import type { ProfiledRouteBinding } from './profiled-route-call.js';
 import { createProfiledChatAdapter } from './profiled-chat.js';
 
 const model = 'family/specific';
@@ -29,6 +31,14 @@ function adapter(
   named: boolean | 'deepseek' | 'evren' | 'buffered' | 'nested' | 'tokenhub' = false,
   authenticated = false,
   singleToolCallOnly = false,
+  limits: Pick<
+    ProfiledRouteBinding,
+    | 'defaultChatOutput'
+    | 'outputLimit'
+    | 'accountOutputLimit'
+    | 'reportedInputLimit'
+    | 'sharedContextLimit'
+  > = {},
 ) {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
@@ -60,6 +70,7 @@ function adapter(
   const profile = resolveProviderProfile(definition, 'default', model);
   if (profile === undefined) throw new Error('Fixture profile unavailable.');
   return createProfiledChatAdapter({
+    ...limits,
     id: definition.id,
     model,
     baseUrl: definition.base_url,
@@ -141,6 +152,173 @@ function heldRoute(fetch: ProviderFetch, buffered = false, amount?: number) {
 }
 
 describe('portable Chat Completions wire', () => {
+  it('uses the preferred bound only for omitted output, independently of the hard ceiling', async () => {
+    const send = vi.fn<ProviderFetch>(() => Promise.resolve(Response.json(structuredReply)));
+    const chat = adapter(send, false, false, false, { defaultChatOutput: 16, outputLimit: 32 });
+    await chat.generate({ model, messages: request.messages }, '');
+    await chat.generate(request, '');
+    await expect(chat.generate({ ...request, maxTokens: 33 }, '')).rejects.toBeInstanceOf(
+      LlmProviderError,
+    );
+    expect(send).toHaveBeenCalledTimes(2);
+    const wires = send.mock.calls.map(([, init]): unknown =>
+      JSON.parse(typeof init?.body === 'string' ? init.body : '{}'),
+    );
+    expect(wires).toMatchObject([{ max_tokens: 16 }, { max_tokens: 28 }]);
+  });
+
+  it.each([
+    ['stop', '', 0],
+    ['length', null, 28],
+    ['length', 'fragment', 20],
+    ['stop', 'complete', 20],
+  ] as const)(
+    'keeps the terminal reason and usage for JSON and SSE (%s, content %s)',
+    async (finish_reason, content, reasoning) => {
+      const usage = {
+        prompt_tokens: 12,
+        prompt_tokens_details: { cached_tokens: 0 },
+        completion_tokens: 28,
+        completion_tokens_details: { reasoning_tokens: reasoning },
+        total_tokens: 40,
+      };
+      const json = adapter(() =>
+        Promise.resolve(
+          Response.json({
+            ...structuredReply,
+            choices: [{ index: 0, finish_reason, message: { content } }],
+            usage,
+          }),
+        ),
+      );
+      const stream = adapter(() =>
+        Promise.resolve(
+          events([
+            event({ content }, finish_reason),
+            { id: 'fixture-stream', model, choices: [], usage },
+          ]),
+        ),
+      );
+      const expected = {
+        requestEvidence: { effort: 'omitted', outputTokens: 28 },
+        stopReason: finish_reason,
+        usage: {
+          kind: 'complete',
+          usage: { inputTokens: 12, outputTokens: 28, reasoningTokens: reasoning },
+        },
+      };
+      const result = await json.generate(request, '');
+      expect(result).toMatchObject(expected);
+      expect(result.content).toEqual(content ? [{ type: 'text', text: content }] : []);
+      const chunks = await collect(stream.stream(request, ''));
+      expect(chunks.at(-1)).toMatchObject({ type: 'stop', ...expected });
+      expect(chunks.slice(0, -1)).toEqual(content ? [{ type: 'text_delta', text: content }] : []);
+    },
+  );
+
+  it.each([
+    [undefined, 4096, 'high'],
+    [16384, 16384, 'high'],
+    [512, 512, 'high'],
+    [32768, 16384, 'omitted'],
+  ] as const)(
+    'matches both terminal receipts to the reviewed wire for %s requested tokens',
+    async (maxTokens, outputTokens, effort) => {
+      const usage = {
+        prompt_tokens: 30,
+        prompt_tokens_details: { cached_tokens: 0 },
+        completion_tokens: 12,
+        completion_tokens_details: { reasoning_tokens: 12 },
+        total_tokens: 42,
+      };
+      const message = { content: null };
+      const send = vi
+        .fn<ProviderFetch>()
+        .mockResolvedValueOnce(
+          Response.json({
+            ...structuredReply,
+            choices: [{ index: 0, finish_reason: 'length', message }],
+            usage,
+          }),
+        )
+        .mockResolvedValueOnce(
+          events([event(message, 'length'), { id: 'fixture-stream', model, choices: [], usage }]),
+        );
+      const provider = bindReviewedEfforts(
+        adapter(send, 'nested', false, false, {
+          defaultChatOutput: 4096,
+          outputLimit: 65536,
+          accountOutputLimit: 16384,
+        }),
+        model,
+        { high: 'high' },
+      );
+      const chain = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+        keyFor: () => '',
+        sleep: () => Promise.resolve(),
+      });
+      const req: LlmRequest = {
+        model,
+        messages: request.messages,
+        maxTokens,
+        reasoningEffort: effort === 'omitted' ? 'medium' : effort,
+      };
+      const result = await chain.generate(req);
+      const chunks = await collect(chain.stream(req));
+      const expected = {
+        stopReason: 'length',
+        requestEvidence: { effort, outputTokens },
+        usage: {
+          kind: 'complete',
+          usage: { inputTokens: 30, outputTokens: 12, reasoningTokens: 12 },
+        },
+      };
+      expect(result).toMatchObject({ ...expected, content: [] });
+      expect(chunks).toMatchObject([{ type: 'stop', ...expected }]);
+      expect(send).toHaveBeenCalledTimes(2);
+      for (const [, init] of send.mock.calls) {
+        const body: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
+        expect(body).toMatchObject({ max_completion_tokens: outputTokens });
+        if (effort === 'omitted') expect(body).not.toHaveProperty('reasoning');
+        else expect(body).toMatchObject({ reasoning: { effort } });
+      }
+    },
+  );
+
+  it('keeps refusals distinct from empty answers when neither transport has usage', async () => {
+    const message = { content: null, refusal: 'private refusal' };
+    const send = vi
+      .fn<ProviderFetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          ...structuredReply,
+          choices: [{ index: 0, finish_reason: 'stop', message }],
+        }),
+      )
+      .mockResolvedValueOnce(events([event(message, 'stop')]));
+    const chat = adapter(send);
+    const expected = {
+      stopReason: 'content_filter',
+      requestEvidence: { effort: 'omitted', outputTokens: 28 },
+      usage: { kind: 'missing' },
+    };
+    expect(await chat.generate(request, '')).toMatchObject({ ...expected, content: [] });
+    expect(await collect(chat.stream(request, ''))).toMatchObject([{ type: 'stop', ...expected }]);
+  });
+
+  it('refuses cap omission without a reviewed output bound in either transport', async () => {
+    const send = vi.fn<ProviderFetch>();
+    const provider = adapter(send);
+    const uncapped = { model, messages: request.messages };
+    await expect(provider.generate(uncapped, '')).rejects.toMatchObject({
+      llmError: { kind: 'bad_request' },
+    });
+    expect(await collect(provider.stream(uncapped, ''))).toMatchObject([
+      { type: 'error', error: { kind: 'bad_request' } },
+    ]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it.each([
     { error: { code: 'failure' } },
     { choice: { error: {} } },
@@ -406,7 +584,11 @@ describe('portable Chat Completions wire', () => {
       'tool_call_end',
       'stop',
     ]);
-    expect(chunks.at(-1)).toMatchObject({ stopReason: 'tool_use', usage: { kind: 'complete' } });
+    expect(chunks.at(-1)).toMatchObject({
+      stopReason: 'tool_use',
+      requestEvidence: { effort: 'omitted', outputTokens: 28 },
+      usage: { kind: 'complete' },
+    });
     expect(recordScopedUsd).not.toHaveBeenCalled();
     expect(onAttempt).toHaveBeenCalledWith(
       expect.objectContaining({ outcome: 'succeeded', priced: false }),
@@ -779,6 +961,186 @@ describe('portable Chat Completions wire', () => {
       'max_completion_tokens',
     ])
       expect(wire).not.toHaveProperty(option);
+  });
+
+  const windowLimits = { reportedInputLimit: 8192, sharedContextLimit: 8192 };
+  const windowRequest = { ...request, maxTokens: 4096 };
+  const atWindow = {
+    prompt_tokens: 8000,
+    prompt_tokens_details: { cached_tokens: 300 },
+    completion_tokens: 192,
+    completion_tokens_details: { reasoning_tokens: 180 },
+    total_tokens: 8192,
+  };
+
+  it.each([
+    { ...atWindow, completion_tokens: 500, total_tokens: 8500 },
+    { total_tokens: 8193 },
+    { prompt_tokens: 8000, completion_tokens: 193 },
+    {
+      prompt_tokens_details: { cached_tokens: 8000 },
+      completion_tokens_details: { reasoning_tokens: 193 },
+    },
+  ])('rejects usage above a shared context before settlement (%j)', async (usage) => {
+    const send = vi
+      .fn<ProviderFetch>()
+      .mockResolvedValueOnce(Response.json({ ...structuredReply, usage }))
+      .mockResolvedValueOnce(events([{ ...event({ content: 'pong' }, 'stop'), usage }]));
+    const provider = adapter(send, false, false, false, windowLimits);
+    const error = { code: 'route_usage_limit', kind: 'unknown', retryable: false };
+    await expect(provider.generate(windowRequest, '')).rejects.toMatchObject({ llmError: error });
+    expect((await collect(provider.stream(windowRequest, ''))).at(-1)).toMatchObject({
+      type: 'error',
+      error,
+    });
+  });
+
+  it('counts cache and reasoning once and keeps separate limits on other routes', async () => {
+    const send = vi
+      .fn<ProviderFetch>()
+      .mockResolvedValueOnce(Response.json({ ...structuredReply, usage: atWindow }))
+      .mockResolvedValueOnce(events([{ ...event({ content: 'pong' }, 'stop'), usage: atWindow }]))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...structuredReply,
+          usage: { ...atWindow, completion_tokens: 500, total_tokens: 8500 },
+        }),
+      );
+    const provider = adapter(send, false, false, false, windowLimits);
+    const expected = {
+      usage: {
+        kind: 'complete',
+        usage: {
+          inputTokens: 7700,
+          cacheReadTokens: 300,
+          outputTokens: 192,
+          reasoningTokens: 180,
+        },
+      },
+    };
+    await expect(provider.generate(windowRequest, '')).resolves.toMatchObject(expected);
+    expect((await collect(provider.stream(windowRequest, ''))).at(-1)).toMatchObject({
+      type: 'stop',
+      ...expected,
+    });
+    const other = adapter(send, false, false, false, { reportedInputLimit: 8192 });
+    await expect(other.generate(windowRequest, '')).resolves.toMatchObject({
+      usage: { kind: 'complete', usage: { outputTokens: 500 } },
+    });
+  });
+
+  it('checks shared context usage split across partial stream receipts', async () => {
+    const provider = adapter(
+      () =>
+        Promise.resolve(
+          events([
+            {
+              ...event({ content: 'pong' }),
+              usage: { prompt_tokens: 8000, prompt_tokens_details: { cached_tokens: 20 } },
+            },
+            { ...event({}, 'stop'), usage: { completion_tokens: 193 } },
+          ]),
+        ),
+      false,
+      false,
+      false,
+      windowLimits,
+    );
+    expect((await collect(provider.stream(windowRequest, ''))).at(-1)).toMatchObject({
+      type: 'error',
+      error: { code: 'route_usage_limit', retryable: false },
+    });
+  });
+
+  const originalInput = { prompt_tokens: 8181, prompt_tokens_details: { cached_tokens: 300 } };
+  const revisedInput = { prompt_tokens: 1, prompt_tokens_details: { cached_tokens: 0 } };
+  const inputSubset = { prompt_tokens_details: { cached_tokens: 8181 } };
+  const smallCompletion = { completion_tokens: 12 };
+  const finalInput = { prompt_tokens: 4202, prompt_tokens_details: { cached_tokens: 0 } };
+  async function sequence(first: object, revision: object, terminal: object) {
+    const send = () =>
+      Promise.resolve(
+        events([
+          { ...event({}), usage: first },
+          { ...event({}), usage: revision },
+          { ...event({}, 'stop'), usage: terminal },
+        ]),
+      );
+    const provider = adapter(send, false, false, false, windowLimits);
+    return (await collect(provider.stream(windowRequest, ''))).at(-1);
+  }
+
+  it.each([
+    [originalInput, { prompt_tokens: 1 }, smallCompletion],
+    [inputSubset, { prompt_tokens: 1 }, smallCompletion],
+    [originalInput, { prompt_tokens: 1 }, { completion_tokens_details: { reasoning_tokens: 12 } }],
+    [
+      { completion_tokens: 3991 },
+      { completion_tokens_details: { reasoning_tokens: 1 } },
+      finalInput,
+    ],
+  ])(
+    'checks retained quantities after incomplete shared context updates (%#)',
+    async (first, revision, last) => {
+      expect(await sequence(first, revision, last)).toMatchObject({
+        type: 'error',
+        error: { code: 'route_usage_limit', retryable: false },
+      });
+    },
+  );
+
+  it.each([
+    [{ prompt_tokens: 8181 }, { prompt_tokens: 1 }, smallCompletion, 'partial'],
+    [originalInput, revisedInput, smallCompletion, 'partial'],
+    [inputSubset, { prompt_tokens_details: { cached_tokens: 1 } }, smallCompletion, 'partial'],
+    [{ completion_tokens: 3991 }, { completion_tokens: 1 }, finalInput, 'partial'],
+    [
+      { completion_tokens_details: { reasoning_tokens: 3991 } },
+      { completion_tokens_details: { reasoning_tokens: 1 } },
+      finalInput,
+      'partial',
+    ],
+    [originalInput, { prompt_tokens: 1 }, { ...revisedInput, ...smallCompletion }, 'complete'],
+    [
+      { completion_tokens: 3991 },
+      { completion_tokens: 1 },
+      { ...finalInput, completion_tokens: 1 },
+      'complete',
+    ],
+  ] as const)('allows valid shared context revisions (%#)', async (first, revision, last, kind) => {
+    expect(await sequence(first, revision, last)).toMatchObject({ type: 'stop', usage: { kind } });
+  });
+
+  it('withdraws a shared context receipt before a consumer can stop on queued text', async () => {
+    const send = () =>
+      Promise.resolve(
+        events([
+          { ...event({ content: 'pong' }, 'stop'), usage: atWindow },
+          { id: 'fixture-stream', model, choices: [], usage: { total_tokens: 8193 } },
+        ]),
+      );
+    const provider = adapter(send, false, false, false, windowLimits);
+    const observe = vi.fn();
+    const options = withChatDispatchObserver(
+      { retainWork: (factory) => factory() },
+      undefined,
+      undefined,
+      observe,
+    );
+    const partial = {
+      kind: 'partial',
+      reason: 'contradictory_fields',
+      known: { outputTokens: 192 },
+    };
+    const seen: StreamChunk[] = [];
+    for await (const chunk of provider.stream(windowRequest, '', options)) {
+      expect(observe.mock.calls.at(-1)?.[0]).toMatchObject(partial);
+      seen.push(chunk);
+    }
+    expect(seen).toMatchObject([
+      { type: 'text_delta', text: 'pong' },
+      { type: 'error', error: { code: 'route_usage_limit', usage: partial } },
+    ]);
   });
 
   it('requires terminal usage evidence and retains counters when shape verification fails', async () => {

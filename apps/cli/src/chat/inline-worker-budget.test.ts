@@ -8,6 +8,7 @@ import { WorkflowEngine, createInMemoryEffectJournal } from '@relavium/core';
 import type { LlmProvider } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
+import { loadChatConfig } from '../config/load.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createDelegationPort } from '../delegation/port.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
@@ -19,6 +20,7 @@ import {
   type BuiltChatSession,
   type SessionUsageWriter,
 } from './session-host.js';
+import { createStartingModeRuntime } from './starting-mode.js';
 import { scriptedProvider, stop, textTurn } from './test-support.js';
 
 const workflow = `schema_version: '1.0'
@@ -39,6 +41,14 @@ workflow:
     - { from: start, to: review }
     - { from: review, to: result }
 `;
+
+function interactiveRoot(cwd: string) {
+  const { startingMode } = createStartingModeRuntime(
+    loadChatConfig({ cwd, home: cwd }),
+    true,
+  ).forBuild(cwd);
+  return { requestContext: 'chat' as const, startingMode };
+}
 
 function gate() {
   let release = (): void => undefined;
@@ -112,7 +122,7 @@ async function overlap(
   try {
     const root = await buildChatSession({
       ...common,
-      requestContext: 'none',
+      ...interactiveRoot(cwd),
       instructions: noInstructions,
       agentRef: undefined,
       outputStoreFactory: () => Promise.resolve(undefined),
@@ -269,7 +279,7 @@ it('settles a cancelled inline call during departure against its original parent
       maxCostMicrocents: 20_000_000,
       onExceed: 'fail',
     },
-    requestContext: 'none',
+    ...interactiveRoot(cwd),
     instructions: noInstructions,
     agentRef: undefined,
     outputStoreFactory: () => Promise.resolve(undefined),

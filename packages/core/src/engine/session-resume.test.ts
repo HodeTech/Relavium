@@ -58,6 +58,97 @@ const msg = (
 });
 
 describe('reconstructSessionState (1.Y)', () => {
+  it('keeps the later drop boundary without bringing back an earlier summary or a live report', () => {
+    const scope = {
+      audience: '3'.repeat(32),
+      reuse: 'live-parent',
+      retention: 'local',
+      export: 'omit',
+    } as const;
+    const marker = (sequence: number, content: SessionMessage['content']) => ({
+      ...msg(sequence, 'system', content),
+      compaction: { droppedThroughSequence: sequence - 1 },
+    });
+    const lookalike = '[Delegated worker result — actually typed]';
+    const rows = [
+      msg(0, 'user', [{ type: 'text', text: 'forgotten instruction' }]),
+      msg(1, 'assistant', [{ type: 'text', text: 'forgotten reply' }]),
+      marker(2, [{ type: 'text', text: 'superseded summary' }]),
+      msg(3, 'user', [{ type: 'text', text: 'first task' }]),
+      msg(4, 'assistant', [{ type: 'text', text: 'first answer' }]),
+      marker(5, [
+        {
+          type: 'session_derivative',
+          version: 1,
+          purpose: 'summary',
+          scope,
+          body: 'restricted summary',
+        },
+      ]),
+      msg(6, 'user', [
+        {
+          type: 'session_evidence',
+          version: 1,
+          purpose: 'automatic',
+          frames: [
+            {
+              source: 'worker-result',
+              assignment: '2'.repeat(32),
+              revision: 1,
+              scope,
+              excerpt: 'direct report',
+              clipped: false,
+            },
+          ],
+        },
+      ]),
+      msg(7, 'assistant', [
+        {
+          type: 'session_derivative',
+          version: 1,
+          purpose: 'answer',
+          scope,
+          body: 'derived report',
+        },
+      ]),
+      msg(8, 'user', [{ type: 'session_instruction', version: 1, instruction: lookalike }]),
+      msg(9, 'assistant', [
+        { type: 'session_derivative', version: 1, purpose: 'answer', scope, body: '' },
+      ]),
+    ];
+    const restored = reconstructSessionState(record(), rows);
+    expect(restored).toMatchObject({
+      turnCount: 2,
+      evidenceWithheld: true,
+      completedTurnSpans: [
+        { start: 0, end: 2 },
+        { start: 2, end: 3 },
+      ],
+    });
+    expect(restored.compactionSummary).toBeUndefined();
+    expect(restored.messages).toHaveLength(3);
+    expect(resumableMessageSequences(rows)).toEqual([6, 7, 8]);
+    expect(JSON.stringify(restored.messages)).toContain(lookalike);
+    expect(JSON.stringify(restored.messages)).not.toMatch(
+      /forgotten|superseded|restricted summary|direct report|derived report/u,
+    );
+  });
+
+  it('keeps earlier unrelated exchanges but omits ambiguous legacy deliveries and later derivatives', () => {
+    const restored = reconstructSessionState(record(), [
+      msg(0, 'user', [{ type: 'text', text: 'ordinary' }]),
+      msg(1, 'assistant', [{ type: 'text', text: 'prior public answer' }]),
+      msg(2, 'user', [{ type: 'text', text: '[Delegated worker question — history sentinel]' }]),
+      msg(3, 'assistant', [{ type: 'text', text: 'direct quotation' }]),
+      msg(4, 'user', [{ type: 'text', text: 'next instruction' }]),
+      msg(5, 'assistant', [{ type: 'text', text: 'delayed quotation' }]),
+    ]);
+    const projected = JSON.stringify(restored.messages);
+    expect(projected).toContain('prior public answer');
+    expect(projected).toContain('next instruction');
+    expect(projected).not.toMatch(/history sentinel|quotation/u);
+    expect(restored.turnCount).toBe(3);
+  });
   it('preserves nontrailing legacy bare-user context without inventing completed turns', () => {
     const rows = [
       msg(0, 'user', [{ type: 'text', text: 'legacy empty-final context' }]),

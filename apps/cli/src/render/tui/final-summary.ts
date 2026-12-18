@@ -6,6 +6,7 @@ import { receiptParts, RunReceiptText } from '../receipt-text.js';
 import { displayWidth } from './viewport.js';
 import { homeRailWidth } from './home-layout.js';
 import { nodeSuffix } from './projection.js';
+import { runFailureRows } from './run-failure.js';
 import type { RunViewState } from './run-view-model.js';
 import { resumeCommandBase } from '../../gate/budget.js';
 import { displayRunId, relaviumRunCommand } from '../../home/hosted-run-terminal.js';
@@ -181,6 +182,8 @@ export function renderFinalSummary(state: RunViewState): string {
     lines.push(...formatRunOutputs(summary.outputs, '  ', state.runId, undefined, plain));
   }
 
+  // Keep the cause and next action visible even after a long list of siblings.
+  lines.push(...runFailureRows(state, plain));
   return `${lines.join('\n')}\n`;
 }
 

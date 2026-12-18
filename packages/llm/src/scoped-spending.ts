@@ -12,6 +12,7 @@ import {
 } from './adapters/invocation-work.js';
 import { LlmProviderError, makeLlmError } from './llm-error.js';
 import type { PreparedOutputCapPlan } from './output-cap.js';
+import { ownRequestEvidenceFields } from './request-evidence.js';
 import { transferReviewedEfforts } from './reasoning-wire.js';
 import type {
   LlmError,
@@ -248,7 +249,12 @@ function* chatResponseChunks(result: LlmResult): Iterable<StreamChunk> {
       yield { type: 'tool_call_end', id: part.id };
     }
   }
-  yield { type: 'stop', stopReason: result.stopReason, usage: result.usage };
+  yield {
+    type: 'stop',
+    stopReason: result.stopReason,
+    ...ownRequestEvidenceFields(result),
+    usage: result.usage,
+  };
 }
 
 /** A governed route accepts only the locally admitted single-use call from the chain. */

@@ -26,6 +26,7 @@ import type {
   MediaBilledModality,
   TokensUsed,
   ToolPolicy,
+  WorkflowAttemptEvidence,
 } from '@relavium/shared';
 
 import type { LlmInvocationOptions, MediaJobStatus } from '@relavium/llm';
@@ -141,8 +142,17 @@ export interface MediaJobSubmission {
  *   parks the node (reusing the gate suspend machinery), and drives the poll loop to terminal (1.AG Section D).
  */
 export type NodeOutcome =
-  | { readonly kind: 'completed'; readonly output: unknown; readonly tokensUsed?: TokensUsed }
-  | { readonly kind: 'failed'; readonly error: NodeFailure }
+  | {
+      readonly kind: 'completed';
+      readonly output: unknown;
+      readonly tokensUsed?: TokensUsed;
+      readonly evidence?: WorkflowAttemptEvidence;
+    }
+  | {
+      readonly kind: 'failed';
+      readonly error: NodeFailure;
+      readonly evidence?: WorkflowAttemptEvidence;
+    }
   | {
       readonly kind: 'branch';
       readonly output?: unknown;

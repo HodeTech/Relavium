@@ -6,7 +6,7 @@ import type { AgentSessionRecord, SessionMessage } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { globalConfigDir } from '../config/paths.js';
-import { openSessionStore } from './session-open.js';
+import { openSessionStore, sessionWriterFor } from './session-open.js';
 
 /**
  * 2.M end-to-end: {@link openSessionStore} opens the durable session store over a real `history.db` under a
@@ -79,6 +79,60 @@ describe('openSessionStore (2.M)', () => {
       expect(full?.messages[1]?.content[0]).toEqual({ type: 'text', text: 'hi there' });
     } finally {
       second.close();
+    }
+  });
+
+  it('refuses changed evidence under the writer claim even when spend and sequence are unchanged', () => {
+    const opened = openSessionStore(home);
+    const id = 'sess-adoption';
+    try {
+      opened.store.createSession(makeSession(id));
+      opened.store.appendMessage(makeMessage(id, 0, 'user', 'hello'));
+      opened.store.appendMessage(makeMessage(id, 1, 'assistant', 'response'));
+      const loaded = opened.store.loadFull(id);
+      if (!loaded) throw new Error('missing fixture');
+      const writer = sessionWriterFor(opened, id, {
+        spend: { cumulativeCostMicrocents: 0, conservativeCostMicrocents: 0 },
+        nextSequence: 2,
+        observed: loaded,
+      });
+      const release = writer.claimSessionWriter?.();
+      try {
+        expect(writer.verifyAdoption).toBeDefined();
+        expect(() => writer.verifyAdoption?.()).not.toThrow();
+      } finally {
+        release?.();
+      }
+      const protectedReply: SessionMessage['content'] = [
+        {
+          type: 'session_derivative',
+          version: 1,
+          purpose: 'answer',
+          body: 'response',
+          scope: {
+            audience: 'a'.repeat(32),
+            export: 'refuse',
+            retention: 'local',
+            reuse: 'live-parent',
+          },
+        },
+      ];
+      opened.db.$client
+        .prepare(
+          'UPDATE session_messages SET content_parts = ? WHERE session_id = ? AND sequence_number = 1',
+        )
+        .run(JSON.stringify(protectedReply), id);
+      expect(opened.store.loadMessages(id)[1]?.content).toEqual(protectedReply);
+      const reclaim = writer.claimSessionWriter?.();
+      try {
+        expect(() => writer.verifyAdoption?.()).toThrow(
+          'The conversation changed while it was opening',
+        );
+      } finally {
+        reclaim?.();
+      }
+    } finally {
+      opened.close();
     }
   });
 

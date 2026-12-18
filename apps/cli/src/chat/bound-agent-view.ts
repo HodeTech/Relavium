@@ -1,3 +1,4 @@
+import { assignmentSupport, type AssignmentSupport } from './assignment-support.js';
 import type { Agent, ReasoningEffort } from '@relavium/shared';
 
 import { AGENT_TOOLS_MAX, agentDetailOf, type AgentDetail } from '../history/agents-model.js';
@@ -51,6 +52,7 @@ export interface ToolOffer {
 }
 
 export interface BoundAgentView {
+  readonly assignments?: AssignmentSupport;
   /** The agent's id, sanitized and bounded. */
   readonly id: string;
   /** The agent's own name, sanitized and bounded; absent when it declares none. */
@@ -118,7 +120,8 @@ export function boundAgentView(
     detail: agentDetailOf(agent),
     sessionEffort,
     toolOffer: wired === undefined ? undefined : toolOfferOf(agent, wired),
-    ...(facts.wiredTools?.includes('text_perspectives') === true
+    ...(facts.wiredTools ? { assignments: assignmentSupport(facts.wiredTools, wired) } : {}),
+    ...(wired?.includes('text_perspectives') === true
       ? { textPerspectivesAvailable: true as const }
       : {}),
     sourceLabel:

@@ -1,0 +1,448 @@
+import type {
+  DelegationResult,
+  DelegationSnapshot,
+  DelegationTranscriptEntry,
+  ReasoningEffort,
+} from '@relavium/shared';
+import { countWorkers } from './worker-counts.js';
+import { WorkerAssignments, displayText, type WorkerAssignment } from './worker-assignment.js';
+
+export type { WorkerAssignment };
+export const ACTIVITY_PAGE_SIZE = 100;
+type Counts = Readonly<ReturnType<typeof countWorkers>>;
+
+export interface ActivityWorker extends DelegationSnapshot {
+  readonly parentId?: string;
+  readonly rootId: string;
+  readonly depth: number;
+  /** Result revision, independent of the page's change counter. */
+  readonly revision: number;
+  readonly toolRead?: true;
+  readonly reducedGrant?: true;
+  readonly descendants: Counts;
+  readonly provider: string;
+  readonly model: string;
+  readonly effort?: ReasoningEffort;
+  readonly usageComplete: boolean;
+  readonly turns: number;
+  readonly turnModels: readonly (string | undefined)[];
+  readonly calls: number;
+  readonly successes: number;
+  readonly errors: number;
+}
+
+export interface WorkerAlert {
+  readonly id: string;
+  readonly revision: number;
+  readonly reason: string;
+}
+export interface WorkerPage {
+  /** Unacknowledged outcomes. Live questions are counted separately. */
+  readonly unresolved?: number;
+  readonly revision: number;
+  readonly workers: readonly ActivityWorker[];
+  readonly counts: Counts;
+  readonly latestEndedAt?: number;
+  readonly offset: number;
+  readonly omitted: number;
+}
+
+export interface WorkerStopPreview {
+  readonly id: string;
+  readonly revision: number;
+  readonly activeDescendants: number;
+}
+
+/** The live host issues a frozen review and accepts only that exact object.
+ * Inspection never collects or dispatches a result. */
+export interface WorkerAttachmentPreview {
+  readonly id: string;
+  readonly revision: number;
+  readonly excerpt: string;
+  readonly clipped: boolean;
+  readonly destination: string;
+  readonly delivery: string;
+  readonly mayHaveSeen: boolean;
+  readonly mode: 'ask' | 'plan';
+}
+
+export interface WorkerAttachmentPort {
+  readonly preview: (
+    id: string,
+    revision: number,
+  ) => WorkerAttachmentPreview | { readonly reason: string };
+  /** Revalidate the issuing session, source, revision, route and policy.
+   * Success changes only the local draft. */
+  readonly attach: (
+    preview: WorkerAttachmentPreview,
+  ) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
+}
+
+export interface WorkerActivity {
+  readonly attachment?: WorkerAttachmentPort;
+  /** One stable root order per inspector. Later arrivals append without moving a selection. */
+  readonly openRoots?: () => (offset: number) => WorkerPage;
+  readonly alert?: (id: string) => WorkerAlert | undefined;
+  readonly acknowledge?: (alert: WorkerAlert) => boolean;
+  readonly branch?: (parentId: string | undefined, offset?: number) => WorkerPage;
+  readonly delivery?: (id: string, revision: number) => string | undefined;
+  readonly snapshot: (offset?: number) => WorkerPage;
+  readonly worker: (id: string) => ActivityWorker | undefined;
+  readonly inspect: (id: string) => WorkerAssignment | undefined;
+  readonly result: (id: string) => DelegationResult;
+  readonly transcript: (id: string) => readonly DelegationTranscriptEntry[] | undefined;
+  readonly previewStop: (id: string) => WorkerStopPreview | undefined;
+  readonly confirmStop: (preview: WorkerStopPreview) => 'requested' | 'changed' | 'finished';
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+interface Owner {
+  readonly result: () => DelegationResult;
+  readonly transcript: () => readonly DelegationTranscriptEntry[];
+  readonly stop: () => boolean;
+  readonly canStop: () => boolean;
+}
+
+type WorkerUpdate = Omit<ActivityWorker, 'rootId' | 'descendants' | 'parentId'>;
+interface Entry {
+  delivery?: { revision: number; label: string; final: boolean; warning: boolean };
+  seen?: WorkerAlert;
+  readonly parent: Entry | undefined;
+  readonly children: Entry[];
+  row: ActivityWorker;
+  owner: Owner | undefined;
+  stopGeneration: number;
+}
+
+function adjust(counts: Counts, before: Counts, after: Counts): Counts {
+  return Object.freeze({
+    current: counts.current - before.current + after.current,
+    running: counts.running - before.running + after.running,
+    waiting: counts.waiting - before.waiting + after.waiting,
+    finished: counts.finished - before.finished + after.finished,
+    failed: counts.failed - before.failed + after.failed,
+    idle: counts.idle - before.idle + after.idle,
+  });
+}
+
+const empty = Object.freeze(countWorkers([]));
+
+/** Keep every mutable model-facing array outside a published operator snapshot. */
+function immutable(row: ActivityWorker): ActivityWorker {
+  const copy = structuredClone(row);
+  Object.freeze(copy.tokens);
+  Object.freeze(copy.tools);
+  Object.freeze(copy.wiredTools);
+  Object.freeze(copy.descendants);
+  Object.freeze(copy.turnModels);
+  if (copy.grant) {
+    Object.freeze(copy.grant.granted);
+    for (const omission of copy.grant.omitted) Object.freeze(omission);
+    Object.freeze(copy.grant.omitted);
+    Object.freeze(copy.grant);
+  }
+  return Object.freeze(copy);
+}
+
+/** One per root host. Only the host wiring passes this registry to nested owners.
+ * Each new id can attach to one existing parent, so no cycles or cross-root links.
+ * The operator gets only the frozen read/confirmation interface, never the registry. */
+export class WorkerProjection {
+  readonly assignments = new WorkerAssignments();
+  readonly #entries = new Map<string, Entry>();
+  readonly #order: Entry[] = [];
+  #roots: Entry[] = [];
+  readonly #alerts = new Map<string, WorkerAlert>();
+  readonly #listeners = new Set<() => void>();
+  readonly #previews = new WeakMap<WorkerStopPreview, number>();
+  #counts: Counts = empty;
+  #revision = 0;
+  #latestEndedAt: number | undefined;
+  #firstPage: WorkerPage | undefined;
+  #page: WorkerPage | undefined;
+  #scheduled = false;
+
+  readonly operator: WorkerActivity = Object.freeze({
+    snapshot: (offset = 0) => this.#snapshot(offset),
+    openRoots: () => this.#openRoots(),
+    alert: (id: string) => this.#alerts.get(id),
+    acknowledge: (alert: WorkerAlert) => {
+      const entry = this.#entries.get(alert.id);
+      if (!entry || this.#alerts.get(alert.id) !== alert) return false;
+      entry.seen = alert;
+      this.#alerts.delete(alert.id);
+      this.#invalidate();
+      return true;
+    },
+    branch: (parentId: string | undefined, offset = 0) =>
+      this.#snapshot(
+        offset,
+        parentId === undefined ? this.#roots : (this.#entries.get(parentId)?.children ?? []),
+      ),
+    worker: (id: string) => this.#entries.get(id)?.row,
+    delivery: (id: string, revision: number) => {
+      const entry = this.#entries.get(id);
+      return entry?.row.revision === revision && entry.delivery?.revision === revision
+        ? entry.delivery.label
+        : undefined;
+    },
+    inspect: (id: string) => this.assignments.get(id),
+    result: (id: string) => this.#result(id),
+    transcript: (id: string) =>
+      this.#entries
+        .get(id)
+        ?.owner?.transcript()
+        .map((entry) => ({
+          ...entry,
+          text: displayText(entry.text),
+          ...(entry.toolId === undefined ? {} : { toolId: displayText(entry.toolId) }),
+        })),
+    previewStop: (id: string) => this.#preview(id),
+    confirmStop: (preview: WorkerStopPreview) => this.#confirm(preview),
+    subscribe: (listener: () => void) => {
+      this.#listeners.add(listener);
+      return () => {
+        this.#listeners.delete(listener);
+      };
+    },
+  });
+
+  #openRoots() {
+    const roots = this.#roots;
+    // One rank per root on explicit open. Do not copy worker records,
+    // descendant trees, or transcripts. Refresh reads just the visible page.
+    const priority = (entry: Entry) => {
+      const row = entry.row;
+      return Number(
+        row.status === 'failed' ||
+          row.question !== undefined ||
+          row.descendants.waiting + row.descendants.failed > 0,
+      );
+    };
+    const initial = roots
+      .slice()
+      .sort(
+        (a, b) =>
+          priority(b) - priority(a) ||
+          a.row.startedAt - b.row.startedAt ||
+          a.row.id.localeCompare(b.row.id),
+      );
+    return (offset: number) =>
+      this.#snapshot(offset, this.#roots, roots === this.#roots ? initial : undefined);
+  }
+  #snapshot(start: number, entries = this.#order, initial?: readonly Entry[]): WorkerPage {
+    // Admission order and sibling membership are indexed once. A branch
+    // lookup never walks the tree or evicts the dock's stable snapshot.
+    const cache = entries === this.#order;
+    const offset = Number.isSafeInteger(start) ? Math.max(0, Math.min(entries.length, start)) : 0;
+    if (cache && offset === 0 && this.#firstPage) return this.#firstPage;
+    if (cache && this.#page?.offset === offset) return this.#page;
+    const workers = Object.freeze(
+      entries
+        .slice(offset, offset + ACTIVITY_PAGE_SIZE)
+        .map((entry, index) => (initial?.[offset + index] ?? entry).row),
+    );
+    const page = Object.freeze({
+      revision: this.#revision,
+      workers,
+      counts: this.#counts,
+      unresolved: this.#alerts.size,
+      offset,
+      omitted: entries.length - workers.length,
+      ...(this.#latestEndedAt === undefined ? {} : { latestEndedAt: this.#latestEndedAt }),
+    });
+    if (cache) {
+      this.#page = page;
+      if (offset === 0) this.#firstPage = page;
+    }
+    return page;
+  }
+
+  register(row: WorkerUpdate, parentId: string | undefined, owner: Owner): boolean {
+    if (this.#entries.has(row.id)) return false;
+    const parent = parentId === undefined ? undefined : this.#entries.get(parentId);
+    if (
+      parentId !== undefined &&
+      (!parent?.owner || !parent.owner.canStop() || row.depth !== parent.row.depth + 1)
+    )
+      return false;
+    const entry: Entry = {
+      parent,
+      children: [],
+      owner,
+      stopGeneration: 0,
+      row: immutable({
+        ...row,
+        rootId: parent?.row.rootId ?? row.id,
+        ...(parentId === undefined ? {} : { parentId }),
+        descendants: empty,
+      }),
+    };
+    this.#entries.set(row.id, entry);
+    this.#order.push(entry);
+    (parent?.children ?? this.#roots).push(entry);
+    this.#publish(entry, undefined);
+    return true;
+  }
+
+  #attention(entry: Entry) {
+    const { id, revision, status, reducedGrant } = entry.row;
+    const receipt = entry.delivery?.revision === revision ? entry.delivery : undefined;
+    const reason = [
+      ...(status === 'failed' ? ['worker failed'] : []),
+      ...(reducedGrant ? ['grant reduced'] : []),
+      ...(receipt?.warning ? ['check delivery'] : []),
+    ].join(' · ');
+    const prior = this.#alerts.get(id) ?? entry.seen;
+    if (prior?.revision === revision && prior.reason === reason) return;
+    delete entry.seen;
+    if (!reason) this.#alerts.delete(id);
+    else this.#alerts.set(id, Object.freeze({ id, revision, reason }));
+  }
+  recordDelivery(
+    id: string,
+    revision: number,
+    label: string,
+    final: boolean,
+    warning = false,
+  ): boolean {
+    const entry = this.#entries.get(id);
+    if (
+      !entry ||
+      entry.row.revision !== revision ||
+      (entry.delivery?.revision === revision && entry.delivery.final)
+    )
+      return false;
+    entry.delivery = { revision, label, final, warning };
+    this.#attention(entry);
+    this.#invalidate();
+    return true;
+  }
+
+  update(row: WorkerUpdate): void {
+    const entry = this.#entries.get(row.id);
+    if (!entry || entry.row.revision > row.revision) return;
+    if (!entry.owner) {
+      // Only the final settlement of an outstanding shutdown may reach a detached row.
+      if (
+        entry.row.endedAt !== undefined ||
+        row.endedAt === undefined ||
+        row.revision !== entry.row.revision
+      )
+        return;
+      row = { ...row, resultAvailable: false };
+    }
+    const previous = entry.row;
+    entry.row = immutable({
+      ...row,
+      rootId: previous.rootId,
+      descendants: previous.descendants,
+      ...(previous.parentId === undefined ? {} : { parentId: previous.parentId }),
+    });
+    this.#publish(entry, previous);
+  }
+
+  #publish(entry: Entry, previous: ActivityWorker | undefined): void {
+    const row = entry.row;
+    this.#attention(entry);
+    const before = previous ? countWorkers([previous]) : empty;
+    const after = countWorkers([row]);
+    this.#counts = adjust(this.#counts, before, after);
+    if (row.endedAt !== undefined)
+      this.#latestEndedAt = Math.max(this.#latestEndedAt ?? 0, row.endedAt);
+    const changed =
+      previous?.revision !== row.revision ||
+      row.status !== previous.status ||
+      before.waiting !== after.waiting;
+    if (changed) {
+      entry.stopGeneration++;
+      for (let ancestor = entry.parent; ancestor; ancestor = ancestor.parent) {
+        ancestor.stopGeneration++;
+        ancestor.row = Object.freeze({
+          ...ancestor.row,
+          descendants: adjust(ancestor.row.descendants, before, after),
+        });
+      }
+    }
+    this.#invalidate();
+  }
+
+  #invalidate(): void {
+    this.#revision++;
+    this.#firstPage = undefined;
+    this.#page = undefined;
+    if (!this.#listeners.size || this.#scheduled) return;
+    this.#scheduled = true;
+    // Never re-enter an incomplete host transition from the display.
+    queueMicrotask(() => {
+      this.#scheduled = false;
+      for (const listener of this.#listeners) {
+        try {
+          listener();
+        } catch {
+          // A failed display must not break settlement or suppress other observers.
+          this.#listeners.delete(listener);
+        }
+      }
+    });
+  }
+
+  #result(id: string): DelegationResult {
+    const entry = this.#entries.get(id);
+    if (!entry) return { status: 'refused', reason: 'Worker unavailable.' };
+    const read = entry.owner?.result();
+    if (read?.status === 'ok' && read.result !== undefined)
+      return {
+        status: 'ok',
+        worker: entry.row,
+        result: displayText(read.result),
+        ...(read.truncated ? { truncated: true } : {}),
+      };
+    return { status: 'ok', worker: entry.row };
+  }
+
+  #preview(id: string): WorkerStopPreview | undefined {
+    const entry = this.#entries.get(id);
+    if (!entry?.owner?.canStop()) return undefined;
+    const { revision, descendants } = entry.row;
+    const preview = Object.freeze({
+      id,
+      revision,
+      activeDescendants: descendants.running + descendants.waiting,
+    });
+    this.#previews.set(preview, entry.stopGeneration);
+    return preview;
+  }
+
+  #confirm(preview: WorkerStopPreview): 'requested' | 'changed' | 'finished' {
+    const entry = this.#entries.get(preview.id);
+    if (!entry?.owner?.canStop()) return 'finished';
+    if (
+      this.#previews.get(preview) !== entry.stopGeneration ||
+      entry.row.revision !== preview.revision
+    )
+      return 'changed';
+    this.#previews.delete(preview);
+    return entry.owner.stop() ? 'requested' : 'finished';
+  }
+
+  detach(id: string): void {
+    this.assignments.remove(id);
+    const entry = this.#entries.get(id);
+    if (!entry) return;
+    entry.owner = undefined;
+    entry.row = Object.freeze({ ...entry.row, resultAvailable: false });
+    this.#invalidate();
+  }
+
+  clear(): void {
+    this.#entries.clear();
+    this.#order.length = 0;
+    this.#roots = [];
+    this.#alerts.clear();
+    this.#counts = empty;
+    this.#latestEndedAt = undefined;
+    this.#invalidate();
+    this.#listeners.clear();
+  }
+}

@@ -423,6 +423,14 @@ describe.each([0, 10000])('real workflow lifecycle totals (known input=%i)', (kn
         const state = view.getSnapshot().state;
         expect(state.cumulativeCostMicrocents).toBe(knownInput * 100);
         const summary = view.summaryText();
+        if (outcome === 'failed') {
+          if (terminal?.type !== 'run:failed') throw new Error('Missing failure terminal');
+          expect(terminal.error.nodeId).toBe('uncertain');
+          expect(summary).toContain('Failed at uncertain | ' + terminal.error.code);
+          expect(summary).toContain('Attempt 1');
+          expect(summary).toContain('attempt usage incomplete');
+          expect(summary).not.toContain('offline refusal');
+        }
         expect(summary).toContain('usage unknown for 1 call');
         expect(summary).toContain(knownInput === 0 ? '0 known tokens' : '10,000 known tokens');
         if (knownInput === 0) expect(summary).not.toContain('$');

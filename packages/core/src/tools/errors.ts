@@ -20,6 +20,12 @@ export { ToolDispatchError } from './dispatch-error.js';
 export type { ToolErrorCode } from './dispatch-error.js';
 import { ToolDispatchError } from './dispatch-error.js';
 
+/** A safe model-facing validation result, caught only before workflow approval and effect admission. */
+export class WorkflowPreparationRefusal extends RelaviumError {
+  override readonly name = 'WorkflowPreparationRefusal';
+  readonly code = 'workflow_preparation_refused';
+}
+
 /** The id was not an exact registry match. The message lists the available ids (names, not secrets). */
 export class UnknownToolError extends ToolDispatchError {
   readonly code = 'unknown_tool';

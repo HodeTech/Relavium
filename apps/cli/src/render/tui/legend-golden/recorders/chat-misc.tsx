@@ -124,6 +124,7 @@ interface ChatCase {
   readonly host?: ChatHost;
   /** A sheet is docked below the chat (ADR-0147 §1): it takes the prompt block's place, so the chat draws no hint of its own. */
   readonly cardDocked?: boolean;
+  readonly reports?: boolean;
   readonly queue?: QueueState;
   readonly queueControls?: QueueControls['kind'];
 }
@@ -133,6 +134,7 @@ if (typeof queued === 'string') throw new Error(queued);
 
 const CHAT_CASES: readonly ChatCase[] = [
   { state: 'idle, empty draft' },
+  { state: 'draft with selected report', reports: true, text: 'Compare' },
   { state: 'idle, a draft', text: 'hello' },
   { state: 'idle, armed', armed: true },
   { state: 'running, before the first token', running: true, patch: { turnStartedAtMs: 0 } },
@@ -244,6 +246,18 @@ const chatView = (item: ChatCase, color: boolean) => {
       }
       running={item.running === true}
       {...(item.queue === undefined ? {} : { queue: item.queue })}
+      resultChips={
+        item.reports
+          ? {
+              labels: ['Review'],
+              mode: 'ask',
+              phase: 'draft',
+              remove: () => undefined,
+              clear: () => undefined,
+              submit: () => Promise.resolve(),
+            }
+          : undefined
+      }
       queueStore={store}
       queueControls={
         head === undefined || item.queueControls === undefined

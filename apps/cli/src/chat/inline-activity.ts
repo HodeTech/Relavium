@@ -1,11 +1,8 @@
 import type { RunWorkflowResult } from '@relavium/core';
+import { InlineWorkflowNodeSchema, type InlineWorkflowNodeReceipt } from '@relavium/shared';
 import { z } from 'zod';
 
-/** One node's terminal state, as the activity view reads it. */
-export interface InlineWorkflowNode {
-  readonly nodeId: string;
-  readonly status: 'completed' | 'failed' | 'skipped';
-}
+type LiveNodeStatus = 'completed' | 'failed' | 'skipped';
 
 /** What the generated document contained, bounded and operator-facing. */
 export interface InlineWorkflowDefinition {
@@ -38,7 +35,7 @@ export interface InlineWorkflowSnapshot {
   readonly costComplete?: boolean;
   readonly usageComplete?: boolean;
   readonly tokens: { readonly input: number; readonly output: number };
-  readonly summary: readonly InlineWorkflowNode[];
+  readonly summary: readonly InlineWorkflowNodeReceipt[];
   readonly definition?: InlineWorkflowDefinition;
   readonly outputs?: Readonly<Record<string, unknown>>;
   readonly reason?: string;
@@ -64,14 +61,7 @@ export const InlineWorkflowSnapshotSchema = z
         output: z.number().int().nonnegative(),
       })
       .strict(),
-    summary: z.array(
-      z
-        .object({
-          nodeId: z.string().min(1),
-          status: z.enum(['completed', 'failed', 'skipped']),
-        })
-        .strict(),
-    ),
+    summary: z.array(InlineWorkflowNodeSchema),
     definition: z
       .object({
         agents: z.array(
@@ -105,6 +95,12 @@ export const InlineWorkflowSnapshotSchema = z
 
 /** The read-only half the activity popup gets; `stop` is a cooperative cancel of the run. */
 export interface InlineWorkflowActivityView {
+  /** Display changes only. The journal's observe callback still receives settlements alone. */
+  readonly subscribe?: (listener: () => void) => () => void;
+  readonly omitted?: () => number;
+  readonly liveCount?: () => number;
+  /** Observe an existing live run settling. No historical replay. */
+  readonly observe?: (listener: (run: InlineWorkflowSnapshot) => void) => () => void;
   readonly list: () => readonly InlineWorkflowSnapshot[];
   readonly detail: (id: string) => InlineWorkflowSnapshot | undefined;
   readonly stop: (id: string) => boolean;
@@ -118,7 +114,7 @@ export interface InlineWorkflowActivity extends InlineWorkflowActivityView {
     readonly stop: () => void;
     readonly definition?: InlineWorkflowDefinition | undefined;
   }) => void;
-  readonly node: (id: string, nodeId: string, status: InlineWorkflowNode['status']) => void;
+  readonly node: (id: string, nodeId: string, status: LiveNodeStatus) => void;
   readonly finish: (id: string, result: RunWorkflowResult) => void;
   /** Observe each settled run for the session's bounded history; returns an unsubscribe. */
   readonly observe: (listener: (run: InlineWorkflowSnapshot) => void) => () => void;
@@ -134,7 +130,8 @@ interface RunRecord {
   costComplete?: boolean;
   usageComplete?: boolean;
   tokens: { input: number; output: number };
-  summary: Map<string, InlineWorkflowNode['status']>;
+  readonly progress: Map<string, LiveNodeStatus>;
+  summary?: readonly InlineWorkflowNodeReceipt[];
   outputs?: Readonly<Record<string, unknown>>;
   definition?: InlineWorkflowDefinition;
   reason?: string;
@@ -152,6 +149,17 @@ export function createInlineWorkflowActivity(input: {
   readonly now: () => number;
 }): InlineWorkflowActivity {
   const runs: RunRecord[] = [];
+  let omitted = 0;
+  const displays = new Set<() => void>();
+  const changed = (): void => {
+    for (const display of displays) {
+      try {
+        display();
+      } catch {
+        // A detached display cannot interrupt a foreground workflow or its settlement.
+      }
+    }
+  };
   const listeners = new Set<(run: InlineWorkflowSnapshot) => void>();
   const find = (id: string): RunRecord | undefined => runs.find((run) => run.id === id);
   const snapshot = (run: RunRecord): InlineWorkflowSnapshot => {
@@ -167,7 +175,7 @@ export function createInlineWorkflowActivity(input: {
       ...(run.costComplete === undefined ? {} : { costComplete: run.costComplete }),
       ...(run.usageComplete === undefined ? {} : { usageComplete: run.usageComplete }),
       tokens: { ...run.tokens },
-      summary: [...run.summary].map(([nodeId, status]) => ({ nodeId, status })),
+      summary: run.summary ?? [...run.progress].map(([nodeId, status]) => ({ nodeId, status })),
       ...(run.definition === undefined ? {} : { definition: run.definition }),
       ...(run.outputs === undefined ? {} : { outputs: run.outputs }),
       ...(run.reason === undefined ? {} : { reason: run.reason }),
@@ -182,13 +190,23 @@ export function createInlineWorkflowActivity(input: {
         // A history recorder cannot change the run's own result.
       }
     }
+    changed();
   };
   return {
+    subscribe: (listener) => {
+      displays.add(listener);
+      return () => {
+        displays.delete(listener);
+      };
+    },
+    omitted: () => omitted,
+    liveCount: () => runs.length,
     start: (started) => {
       if (runs.length >= MAX_RUNS) {
         // Drop the oldest settled run before a live one; a running row is what the operator may still need to stop.
         const settledIndex = runs.findIndex((run) => run.status !== 'running');
         runs.splice(Math.max(0, settledIndex), 1);
+        omitted++;
       }
       runs.push({
         id: started.id,
@@ -197,28 +215,36 @@ export function createInlineWorkflowActivity(input: {
         startedAt: started.startedAt,
         costMicrocents: 0,
         tokens: { input: 0, output: 0 },
-        summary: new Map(),
+        progress: new Map(),
         ...(started.definition === undefined ? {} : { definition: started.definition }),
         stop: started.stop,
       });
+      changed();
     },
     node: (id, nodeId, status) => {
-      find(id)?.summary.set(nodeId, status);
+      const run = find(id);
+      if (run?.status !== 'running' || run.progress.get(nodeId) === status) return;
+      run.progress.set(nodeId, status);
+      changed();
     },
     finish: (id, result) => {
       const run = find(id);
-      if (run === undefined) return;
+      if (run?.status !== 'running') return;
       run.endedAt = input.now();
       if (result.status === 'completed' || result.status === 'failed') {
         run.costComplete = result.costComplete === true;
         run.usageComplete = result.usageComplete === true;
+        // Settlement is authoritative, including nodes with no live callback.
+        if (result.summary !== undefined) {
+          run.summary = result.summary;
+          run.progress.clear();
+        }
       }
       if (result.status === 'completed') {
         run.status = 'completed';
         run.costMicrocents = result.costMicrocents;
         run.tokens = { ...result.tokens };
         run.outputs = result.outputs;
-        run.summary = new Map(result.summary.map((entry) => [entry.nodeId, entry.status]));
         settled(run);
         return;
       }
@@ -230,8 +256,6 @@ export function createInlineWorkflowActivity(input: {
         if (result.tokens) run.tokens = { ...result.tokens };
         run.reason = result.reason;
         if (result.partialOutputs !== undefined) run.outputs = result.partialOutputs;
-        if (result.summary !== undefined)
-          run.summary = new Map(result.summary.map((entry) => [entry.nodeId, entry.status]));
         settled(run);
         return;
       }

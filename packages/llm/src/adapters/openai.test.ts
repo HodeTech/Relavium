@@ -234,6 +234,7 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     });
     // Turn 1: sent with reasoning_effort → 400 → stripped retry → SUCCESS (no thrown validation error).
     const r1 = await oai.generate({ model: 'luna', messages, reasoningEffort: 'high' }, 'k');
+    expect(r1.requestEvidence).toEqual({ effort: 'omitted', outputTokens: 'omitted' });
     expect(r1.content).toEqual([{ type: 'text', text: 'ok' }]);
     expect(bodies).toHaveLength(2);
     expect(bodies[0]?.['reasoning_effort']).toBe('high'); // first attempt carried it
@@ -282,6 +283,10 @@ describe('param-rejection self-healing — a wrong models.dev tier the live API 
     const chunks = await collect(
       oai.stream({ model: 'luna-s', messages, reasoningEffort: 'high' }, 'k'),
     );
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'stop',
+      requestEvidence: { effort: 'omitted', outputTokens: 'omitted' },
+    });
     // Self-healed: the create 400 was stripped-and-retried, so the stream yields content, NOT an error chunk.
     expect(chunks.some((c) => c.type === 'error')).toBe(false);
     expect(chunks.some((c) => c.type === 'stop')).toBe(true);

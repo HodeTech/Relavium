@@ -419,6 +419,29 @@ describe('a double submit starts one run', () => {
 });
 
 describe('one executing leg at a time', () => {
+  it('publishes lifecycle changes only and isolates detached or failing readers', async () => {
+    const s = scriptedRig({ terminal: 'cancelled', holdUntilCancel: true });
+    const states: ReturnType<typeof s.host.snapshot>[] = [];
+    const observe = vi.fn(() => states.push(s.host.snapshot()));
+    const detach = s.host.subscribe(observe);
+    s.host.subscribe(() => {
+      throw new Error('display failed');
+    });
+    const launch = await s.host.start({ workflow: s.path, rawInputs: { n: '3' } });
+    if (launch.kind !== 'started') throw new Error('missing run');
+    s.host.cancel();
+    await launch.ended;
+    expect(states).toMatchObject([
+      { launching: true },
+      { launching: false, active: { runId: 'run-scripted', cancelling: false } },
+      { active: { cancelling: true } },
+      { active: undefined, last: { terminal: { disposition: 'cancelled' } } },
+    ]);
+    detach();
+    observe.mockClear();
+    await s.host.close();
+    expect(observe).not.toHaveBeenCalled();
+  });
   it('refuses, and never queues, a start or a resume while a leg executes, naming the hosted run', async () => {
     const s = scriptedRig({ terminal: 'cancelled', holdUntilCancel: true });
     const launch = await s.host.start({ workflow: s.path, rawInputs: { n: '3' } });
@@ -774,6 +797,7 @@ describe('a pause hands off', () => {
     });
     expect(end.terminal).toMatchObject({ disposition: 'paused', safety: undefined });
     expect(runStatus(end.runId)).toBe('paused');
+    expect(r.host.decision()).toBe('pending');
     expect(r.f.registry.activeOwners).toBe(0);
     expect(r.f.registry.observations.exitCode(), 'a pause is view state, not an exit').toBe(0);
     expect(r.sweepMedia, 'a pause keeps the run`s media').not.toHaveBeenCalled();
@@ -785,6 +809,7 @@ describe('a pause hands off', () => {
     );
     expect(next).toMatchObject({ leg: 'resume', handedOff: false });
     expect(next.terminal.disposition).toBe('completed');
+    expect(r.host.decision()).toBe('none');
     expect(r.sweepMedia, 'the terminal leg swept').toHaveBeenCalledTimes(1);
   });
 });

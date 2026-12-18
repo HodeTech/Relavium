@@ -23,6 +23,8 @@ export abstract class ToolDispatchError extends RelaviumError {
   /** Only a trusted egress host that refused before any send may attest
    * this. A generic denial can follow a remote effect. */
   readonly refusedBeforeSend?: true;
+  /** Display only. The host rejected a file write lexically, before resolution. */
+  readonly protectedWrite?: true;
   /** The tool-error discriminant. */
   abstract readonly code: ToolErrorCode;
   /** The closed run `ErrorCode` this maps to (sse-event-schema.md). */
