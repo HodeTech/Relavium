@@ -67,7 +67,8 @@ interface Grant {
   readonly current: (entries?: InventoryPage) => boolean;
   turn?: object;
   owner?: object;
-  borrowers?: WeakSet<object>;
+  borrowers?: Set<object>;
+  revoked?: boolean;
   closed?: boolean;
 }
 // A single synchronous status projection may touch every worker. Reuse
@@ -104,9 +105,12 @@ class InventoryPage {
   }
 }
 type CatalogRead = Map<Inventory, InventoryPage>;
+const projections = new WeakMap<object, CatalogRead>();
 export function inspectRoutes() {
   const pages: CatalogRead = new Map();
-  return (route: WorkerRoute) => route.inspect(pages);
+  const inspect = (route: WorkerRoute) => route.inspect(pages);
+  projections.set(inspect, pages);
+  return inspect;
 }
 
 export interface WorkerRoute {
@@ -119,7 +123,9 @@ export interface WorkerRoute {
   readonly scope: 'inherited' | 'task' | 'chat';
   readonly valid: () => boolean;
   readonly returns: () => boolean;
-  readonly retainFacts: (keys: Iterable<string>) => void;
+  readonly unchanged: (page: InventoryPage) => boolean;
+  readonly owner: object;
+  readonly releaseReturn: () => void;
   readonly receivesFacts: (source: string, check?: object) => boolean;
   readonly releaseClaim: () => void;
   readonly finish: () => void;
@@ -316,6 +322,7 @@ export class WorkerChoices {
   readonly #grants = new Map<string, Grant>();
   readonly #stops = new Map<() => void, Grant | undefined>();
   readonly #aliases = new Map<string, Grant>();
+  readonly #watchers = new Set<(inspect: ReturnType<typeof inspectRoutes>) => void>();
   readonly #checks = new WeakMap<object, InventoryPage>();
   #mode: string;
   observeMode() {
@@ -336,8 +343,8 @@ export class WorkerChoices {
       this.#turn = undefined;
       for (const grant of this.#grants.values())
         if (grant.turn === turn && !grant.owner) {
-          if (grant.borrowers) grant.closed = true;
-          else this.#withdraw(grant);
+          grant.closed = true;
+          this.#retire(grant);
         }
     };
   }
@@ -666,6 +673,91 @@ export class WorkerChoices {
     }
   }
 
+  recipient(parent = this.#host.parent) {
+    const fallback = [parent.provider, parent.deployment?.route, parent.model]
+      .filter(Boolean)
+      .join(' · ');
+    try {
+      const matches = this.#load().filter(
+        (entry) =>
+          entry.provider === parent.provider &&
+          entry.modelId === parent.model &&
+          isDeepStrictEqual(entry.deployment, parent.deployment),
+      );
+      const entry = matches[0];
+      if (matches.length === 1 && entry)
+        return local(entry, undefined).connection + ' · ' + entry.modelId;
+    } catch {
+      /* Missing local metadata must not prevent opening the operator view. */
+    }
+    return fallback;
+  }
+  // A comparison witness does not grant access. No handle is reissued,
+  // and no row in the permission list survives its final return.
+  retained(keys: Iterable<string>, route?: WorkerRoute) {
+    const epoch = this.#epoch;
+    const sources = [...keys].map((id) => this.#grants.get(id) ?? this.#aliases.get(id));
+    return (inspect = inspectRoutes()) => {
+      try {
+        if (epoch !== this.#epoch || this.#closed) return false;
+        const pages = projections.get(inspect);
+        const page = pages?.get(this.#host) ?? new InventoryPage(this.#load());
+        pages?.set(this.#host, page);
+        return (
+          page.live(this.#host) &&
+          (!route || route.unchanged(page)) &&
+          sources.every((source) => !!source && !source.revoked && source.current(page))
+        );
+      } catch {
+        return false;
+      }
+    };
+  }
+  taskFacts(keys: Iterable<string>) {
+    for (const key of keys)
+      if ((this.#grants.get(key) ?? this.#aliases.get(key))?.scope === 'task') return true;
+    return false;
+  }
+  // A task can consume facts about more than one reviewed choice. Each
+  // admission owns its references through its own terminal receipt only.
+  retainFacts(keys: Iterable<string>, owner: object) {
+    const held = new Set<Grant>();
+    for (const key of keys) {
+      const source = this.#grants.get(key) ?? this.#aliases.get(key);
+      if (
+        source?.scope !== 'task' ||
+        source.purpose !== 'worker' ||
+        !this.#turn ||
+        source.turn !== this.#turn
+      )
+        continue;
+      (source.borrowers ??= new Set()).add(owner);
+      held.add(source);
+    }
+    return () => {
+      for (const grant of held) {
+        grant.borrowers?.delete(owner);
+        this.#retire(grant);
+      }
+      held.clear();
+    };
+  }
+  #retire(grant: Grant) {
+    if (
+      grant.scope === 'task' &&
+      grant.turn &&
+      grant.turn !== this.#turn &&
+      !grant.owner &&
+      !grant.borrowers?.size
+    )
+      this.#remove(grant);
+  }
+  watch(onChange: (inspect: ReturnType<typeof inspectRoutes>) => void) {
+    this.#watchers.add(onChange);
+    return () => {
+      this.#watchers.delete(onChange);
+    };
+  }
   inheritedLimit(purpose: ModelPurpose) {
     return [...this.#grants.values()].find(
       (grant) =>
@@ -683,9 +775,15 @@ export class WorkerChoices {
     receiver?: object,
   ) {
     const grant = this.#grants.get(key) ?? this.#aliases.get(key);
-    let page = check ? this.#checks.get(check) : undefined;
+    const projection = check ? projections.get(check) : undefined;
+    let page = check ? (projection?.get(this.#host) ?? this.#checks.get(check)) : undefined;
     if (check && !page) {
-      page = new InventoryPage(this.#load());
+      try {
+        page = new InventoryPage(this.#load());
+      } catch {
+        return false;
+      }
+      projection?.set(this.#host, page);
       this.#checks.set(check, page);
     }
     if (
@@ -697,12 +795,11 @@ export class WorkerChoices {
     )
       return false;
     if (purpose === 'turn' || purpose === 'summary') return true;
-    if (purpose !== 'delegate') return false;
+    if (purpose !== 'delegate' || grant.scope === 'discover' || grant.purpose !== 'worker')
+      return false;
     if (target === 'inherit') return true;
     const destination = target ? this.#grants.get(target) : undefined;
     return (
-      grant.scope !== 'discover' &&
-      grant.purpose === 'worker' &&
       destination?.purpose === 'worker' &&
       destination.scope !== 'discover' &&
       (!destination.closed || (!!receiver && destination.owner === receiver)) &&
@@ -782,18 +879,18 @@ export class WorkerChoices {
           (!grant || grant.scope !== 'task' || grant.owner === owner) &&
           !grant?.closed &&
           !reason(entry, inquiry, this.#host.capped(), this.#parent(entry)),
-        retainFacts: (keys) => {
-          // Close unclaimed dispatch at turn end. Only already admitted
-          // participants retain the revocable facts used by their brief.
-          if (scope !== 'task' || !grant?.turn || grant.owner !== owner) return;
-          for (const id of keys) {
-            const source = this.#grants.get(id) ?? this.#aliases.get(id);
-            if (
-              source?.turn === grant.turn &&
-              source.scope === 'task' &&
-              source.purpose === purpose
-            )
-              (source.borrowers ??= new WeakSet()).add(owner);
+        unchanged: (page) =>
+          !grant?.revoked &&
+          epoch === this.#epoch &&
+          !this.#closed &&
+          current(page) &&
+          !reason(entry, inquiry, this.#host.capped(), this.#parent(entry)),
+        owner,
+        releaseReturn: () => {
+          if (grant?.scope === 'task' && grant.owner === owner) {
+            grant.closed = true;
+            delete grant.owner;
+            this.#retire(grant);
           }
         },
         receivesFacts: (source, check) =>
@@ -802,7 +899,7 @@ export class WorkerChoices {
         releaseClaim: () => {
           if (grant?.scope === 'task' && grant.owner === owner && !grant.closed) {
             delete grant.owner;
-            if (grant.turn !== this.#turn) this.#withdraw(grant);
+            this.#retire(grant);
           }
         },
         finish: () => {
@@ -819,14 +916,20 @@ export class WorkerChoices {
       return { reason: 'Choice unavailable. Review Models.' };
     }
   }
-  #withdraw(grant: Grant) {
+  #remove(grant: Grant) {
     if (!this.#grants.delete(grant.key)) return false;
     for (const [alias, value] of this.#aliases) if (value === grant) this.#aliases.delete(alias);
+    return true;
+  }
+  #withdraw(grant: Grant) {
+    if (!this.#remove(grant)) return false;
+    grant.revoked = true;
     for (const [stop, item] of [...this.#stops]) {
       if (item !== grant) continue;
       this.#stops.delete(stop);
       stop();
     }
+    this.#notifyWithdrawal();
     return true;
   }
   readonly actions: ChoiceActions = {
@@ -853,6 +956,10 @@ export class WorkerChoices {
   get active() {
     return this.#grants.size > 0;
   }
+  #notifyWithdrawal() {
+    const inspect = inspectRoutes();
+    for (const watch of [...this.#watchers]) watch(inspect);
+  }
   withdraw() {
     this.#epoch++;
     this.#aliases.clear();
@@ -861,6 +968,7 @@ export class WorkerChoices {
     this.#review?.abort();
     for (const stop of [...this.#stops.keys()]) stop();
     this.#stops.clear();
+    this.#notifyWithdrawal();
   }
   close() {
     this.#closed = true;

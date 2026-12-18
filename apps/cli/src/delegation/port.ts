@@ -47,6 +47,7 @@ export function withRelayCard(ctx: DispatchContext, card: RelayCard): DispatchCo
 
 /** Lives only for one dispatch. Pass no callbacks or receipt identifiers into model data. */
 export interface PendingToolRead {
+  readonly reviewed?: WorkTarget;
   readonly observed?: ReturnType<NonNullable<DelegationDelegates['observe']>>;
   readonly recipientSessionId: string;
   readonly card?: RelayCard;
@@ -261,7 +262,7 @@ export function delegationDispatch(
                 message: target.instruction,
                 assignmentRevision: target.revision,
               },
-              read,
+              { ...read, reviewed: target },
             );
           },
         }

@@ -110,6 +110,7 @@ type Access =
   | 'selected-key'
   | 'changed'
   | 'lookup'
+  | 'service-error'
   | 'write'
   | 'no-pages'
   | 'no-team-auto'
@@ -144,6 +145,8 @@ async function setup(
       argumentsSent.push(args);
       sends.push(tool);
       if (access === 'disconnected') throw new Error('Offline disconnect after admission.');
+      if (access === 'service-error')
+        return { isError: true, content: [{ type: 'text', text: 'PRIVATE_SERVICE_DIAGNOSTIC' }] };
       return {
         content: [
           {
@@ -873,6 +876,40 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
     expect(names).not.toContain(target === 'page' ? 'http_request' : 'web_search');
     expect(f.sends).toEqual([]);
     expect(f.mcp.methods).toEqual([]);
+  });
+  it('keeps a returned service error with its reviewed recipient even when the service marks it failed', async () => {
+    const { deps, f } = await fixture(
+      false,
+      true,
+      [
+        call('lookup', team, { query }),
+        call('worker', 'delegate_task', {
+          name: 'Review',
+          task: 'Investigate PRIVATE_SERVICE_DIAGNOSTIC',
+          tools: [],
+        }),
+        textTurn(answer),
+      ],
+      'service-error',
+    );
+    const result = await research(deps, f);
+    expect(f.sends).toEqual(['lookup']);
+    expect(f.requests[1]?.tools?.some((t) => t.name === 'delegate_task')).toBe(true);
+    expect(JSON.stringify(f.requests[1]?.messages)).toContain('PRIVATE_SERVICE_DIAGNOSTIC');
+    expect(f.requests).toHaveLength(3);
+    expect(JSON.stringify(f.requests.at(-1)?.messages)).not.toContain('Worker started');
+    expect(result.toolRows.join(' ')).toContain('failed');
+    expect(JSON.stringify(f.requests.at(-1)?.messages.at(-1))).toContain('Nothing was run');
+    expect(f.requests.at(-1)?.messages.at(-1)).toMatchObject({
+      role: 'tool',
+      content: [
+        {
+          type: 'tool_result',
+          toolCallId: 'worker',
+          isError: true,
+        },
+      ],
+    });
   });
   it('rechecks a withdrawal while a card is visible before discovery', async () => {
     const { home, cwd, deps, f } = await fixture(

@@ -132,7 +132,10 @@ export class ReportSelection implements WorkerAttachmentPort {
     const receipt = this.#host.delivery(report.id, report.revision);
     return (
       !this.#closed &&
-      (report.intent === 'independent' || !this.#host.operator.shareRefusal?.(report.id)) &&
+      report.destination === attachmentDisplay(this.#host.destination) &&
+      (report.intent === 'independent' ||
+        (report.intent === 'continue' && !!this.#host.operator.continuationRefusal) ||
+        !this.#host.operator.shareRefusal?.(report.id)) &&
       (report.intent !== 'continue' || !this.#continuationRefusal(report.id)) &&
       (!report.workerDestination ||
         report.workerDestination ===
@@ -175,7 +178,12 @@ export class ReportSelection implements WorkerAttachmentPort {
     if ((intent && this.#reports.length) || this.#reports.some((item) => item.intent))
       return { reason: 'Remove the current selection before choosing a worker.' };
     const permission = this.#host.operator.shareRefusal?.(id);
-    if (intent !== 'independent' && permission) return { reason: permission };
+    if (
+      intent !== 'independent' &&
+      !(intent === 'continue' && this.#host.operator.continuationRefusal) &&
+      permission
+    )
+      return { reason: permission };
     if (intent === 'continue') {
       const reason = this.#continuationRefusal(id);
       if (reason) return { reason };

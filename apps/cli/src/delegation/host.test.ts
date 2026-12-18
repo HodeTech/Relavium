@@ -3430,9 +3430,8 @@ it('withholds a handoff derivative on source withdrawal, including a later reque
   }
 });
 
-it('withholds an expired task child from the still-running lead on every read path', async () => {
+async function taskChoices() {
   const { WorkerChoices } = await import('./worker-choices.js');
-  let now = 1000;
   const choices = new WorkerChoices({
     catalog: {
       load: () => ({
@@ -3461,6 +3460,12 @@ it('withholds an expired task child from the still-running lead on every read pa
     current: () => true,
     parentCurrent: () => true,
   });
+
+  return choices;
+}
+it('withholds an expired task child from the still-running lead on every read path', async () => {
+  let now = 1000;
+  const choices = await taskChoices();
   const { host, built, children } = rig({
     choices,
     hangFirstOnly: true,
@@ -3501,6 +3506,176 @@ it('withholds an expired task child from the still-running lead on every read pa
     expect(
       owner.grants.allows(owner.grants.issue([{ source: 'worker-tool', revision: 1, id }]), 'turn'),
     ).toBe(false);
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+it.each(['skip', 'answer', 'timeout'])(
+  'ends task question access on %s while the original worker remains active',
+  async (disposition) => {
+    const choices = await taskChoices();
+    const relays: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built } = rig({
+      choices,
+      hang: true,
+      onQuestion: (q) => relays.push(q),
+      questionTimeoutMs: disposition === 'timeout' ? 20 : 10000,
+    });
+    try {
+      const evidence = new LiveEvidence(
+        { model: 'claude-test', provider: 'anthropic' },
+        () => true,
+        () => {},
+      );
+      host.bindEvidence(evidence);
+      const turn = {};
+      const end = choices.beginTurn(turn);
+      const offer = await choices.browse({ purpose: 'worker', tools: true, review: true }, 1, turn);
+      if (!('models' in offer) || !offer.models[0]) throw new Error('Expected choice');
+      const worker = await host.delegateTask({
+        name: 'Asker',
+        task: 'Ask',
+        choice: { key: offer.models[0].choice },
+        tools: ['ask_user'],
+      });
+      const ask = built[0]?.options.askUser;
+      if (worker.status !== 'accepted' || !ask) throw new Error('Expected worker');
+      end();
+      const request: AskUserRequest = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Where?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+
+      const question = ask(request);
+      const id = worker.worker.id;
+      const permission = evidence.grants.issue([{ id, revision: 1, source: 'worker-question' }]);
+      const delivery = host.trackDeliveries([...relays]);
+      expect(evidence.grants.allows(permission, 'turn')).toBe(true);
+      if (disposition === 'skip')
+        host.delegates.questionOwner?.(request, 'owner-session')?.skip?.();
+      if (disposition === 'answer')
+        await host.control({ action: 'answer', id, questionRevision: 1, message: 'Left' });
+      await question;
+      expect(evidence.grants.allows(permission, 'turn')).toBe(disposition !== 'timeout');
+      delivery.end();
+      expect(host.operator.worker(id)?.status).toBe('running');
+      expect(evidence.grants.allows(permission, 'turn')).toBe(false);
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it('shares one catalog read across 16 active workers and stops dependent work and questions on withdrawal', async () => {
+  const { WorkerChoices } = await import('./worker-choices.js');
+  let loads = 0;
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => {
+        loads++;
+        return {
+          refreshedAt: undefined,
+          entries: [
+            'first',
+            'second',
+            ...Array.from({ length: 798 }, (_, i) => 'unused' + String(i)),
+          ].map((modelId) => ({
+            modelId,
+            provider: 'anthropic',
+            displayName: modelId,
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none' as const,
+            deprecated: false,
+          })),
+        };
+      },
+      captureConnection: () => () => true,
+    },
+    parent: { provider: 'anthropic', model: 'claude-test' },
+    review: (review) => {
+      review.decision([0, 1], 'chat');
+      return Promise.resolve(true);
+    },
+    capped: () => false,
+    mode: () => 'ask',
+    current: () => true,
+    parentCurrent: () => true,
+  });
+  const { host, children, built } = rig({
+    choices,
+    hang: true,
+    maxActive: 16,
+    onQuestion: () => {},
+  });
+  try {
+    const evidence = new LiveEvidence(
+      { model: 'claude-test', provider: 'anthropic' },
+      () => true,
+      () => {},
+    );
+    host.bindEvidence(evidence);
+    const reply = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+    if (!('models' in reply) || !reply.models[1]) throw new Error('No choice');
+    evidence.protect(
+      reply.models.map((model) => ({
+        source: 'model-discovery' as const,
+        id: model.choice,
+        revision: 1,
+      })),
+    );
+
+    const key = reply.models[1].choice;
+    for (let i = 0; i < 16; i++) {
+      const result = await host.delegateTask({
+        name: 'Active',
+        task: 'Review',
+        tools: ['ask_user'],
+        ...(i % 2 ? {} : { choice: { key } }),
+      });
+      expect(result.status).toBe('accepted');
+    }
+    const read = { recipientSessionId: 'owner-session', maxLines: 100, stage: () => {} };
+    loads = 0;
+    await host.lookup('contexts', 1, read);
+    expect(loads).toBe(1);
+    loads = 0;
+    expect(await host.status(undefined, 0, read)).toHaveLength(16);
+    expect(loads).toBe(1);
+    const ask = built[0]?.options.askUser;
+    if (!ask) throw new Error('Missing question path');
+    const request: AskUserRequest = {
+      questions: [
+        {
+          header: 'Path',
+          question: 'Where?',
+          multiSelect: false,
+          options: [
+            { label: 'Left', description: 'Try left.' },
+            { label: 'Right', description: 'Try right.' },
+          ],
+        },
+      ],
+    };
+
+    const question = ask(request);
+    expect(host.list().some((worker) => worker.question)).toBe(true);
+    choices.actions.inspect()[0]?.withdraw();
+    await question;
+    expect(host.list().filter((row) => row.status === 'stopped')).toHaveLength(16);
+    expect(children).toHaveLength(16);
   } finally {
     await host.close();
     choices.close();

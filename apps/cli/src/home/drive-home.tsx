@@ -1563,6 +1563,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             store,
             persister,
             doctorProbes: chatDoctorProbes,
+            modelCatalog: { ...modelCatalog, boundModel: built.agent.model },
             driverLimits: opts.driverLimits,
             startingModes,
             sendGuard,

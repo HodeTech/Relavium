@@ -5101,7 +5101,10 @@ export function createChatLineHandler(
       ? new ReportSelection({
           operator: delegationHost.operator,
           binding: built.liveEvidence,
-          destination: built.agent.provider + '/' + built.agent.model,
+          get destination() {
+            // A disconnected Resume opens before any connection checks.
+            return workerChoices?.recipient() ?? built.agent.provider + '/' + built.agent.model;
+          },
           idle: () => {
             const snap = store.getSnapshot();
             return (
@@ -5501,7 +5504,7 @@ export function createChatLineHandler(
           // writer of its `modelCatalog`); the switch is the host's (`bindModelSwitch`). Only where the catalog is wired (a stand-alone chat:
           // the chat the Home hosts gets its member from the Home's controller).
           models: chatModelsSettings(
-            wiring.modelCatalog,
+            deps.surface === 'home-chat' ? undefined : wiring.modelCatalog,
             built,
             store,
             modeControl.onSetEffort,

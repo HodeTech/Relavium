@@ -318,7 +318,15 @@ it('does not widen a network result into a worker grant or a mixed report into a
   expect(() => send()).toThrow();
   expect(live.allows(metadata, 'turn', 'main', 'test')).toBe(false);
   current = true;
+  const follow = () =>
+    tools.context(
+      action('delegation_control', { id: 'child', action: 'send', message: 'Review' }),
+      ctx,
+      live,
+    );
+  expect(follow()).toBe(ctx);
   live.protect([{ id: 'network', revision: 1, source: 'network' }]);
+  expect(() => follow()).toThrow(ToolDeniedByUserError);
   expect(() => send()).toThrow();
   expect(live.inert('echo choice-' + 'a'.repeat(10) + '\u001b[0m' + 'a'.repeat(22))).toBe(
     'echo [model choice]',

@@ -125,7 +125,13 @@ An answer can resolve the existing question. Only the automatic turn
 already handling that question can finish with its resolution.
 A grouped permission preserves the facts already admitted for each
 assignment even when a sibling choice is unused. A separate withdrawal
-still applies to these facts. Settlement closes dispatch at each hop.
+still applies to these facts. A model-derived brief needs a worker
+permission on every contributing choice, including when it goes to the
+inherited connection. Discovery or a different purpose cannot authorize
+that transfer. Withdrawing one choice stops active assignments that
+depend on its facts, including a pending question. Settlement closes
+dispatch at each hop. Retire unclaimed choices at the turn boundary
+and release expired grants when the last admitted return ends.
 The reviewed return to the immediate
 parent has at most five minutes, subject to the earlier deadline,
 cancellation and explicit consumption. A chat permission can outlive a
@@ -171,6 +177,18 @@ assignment retains the restrictions of the model information used in
 its brief, through follow-ups and return. A reviewed handoff also depends
 on the source assignment. Temporary choice handles belong only in
 the selection field. Remove them from free text before dispatch.
+
+After a one-task return, the parent cannot discover or reopen that
+assignment. The operator can select **Continue with this agent** in
+Activity while the earlier context is still available. Review the
+revision, earlier conversation scope, both destinations and one new
+assignment. Back or clearing the draft leaves the agent closed. Only
+submitting the new instruction can authorize the same retained agent.
+The host compares the original account, model facts, effort and
+permissions again. A changed destination, lost context, spent budget
+or uncertain delivery prevents that send. The worker receives the
+submitted instruction. A model cannot substitute its own text, read
+the expired report again or use the earlier choice for another job.
 
 A catalog specialist with several routes can use eligible local read
 tools. It cannot start a nested worker or relay a question. Its earlier

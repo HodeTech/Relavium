@@ -1567,6 +1567,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false), { timeout: WAIT_MS });
     const first = snapshot().session;
     if (!first) throw Error('Missing chat.');
+    expect(first.reports?.activity?.delegations?.operator?.choices?.inspect()).toEqual([]);
     const result = [...first.store.getSnapshot().toolDisplays.values()];
     expect(requests, result.map((d) => d.outcome).join(',')).toHaveLength(3);
     expect(result[0]?.outcome).toBe('success');

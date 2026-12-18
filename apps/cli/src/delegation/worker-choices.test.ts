@@ -430,7 +430,7 @@ it.each([true, false])(
     if (both)
       expect(choices.admit({ key: second }, 'worker', true, {})).not.toHaveProperty('reason');
     expect(a.receivesFacts(second)).toBe(true);
-    a.retainFacts([first, second]);
+    choices.retainFacts([first, second], a.owner);
     end();
     expect(a.receivesFacts(second)).toBe(true);
     expect(choices.allowsDiscovery(second, 'turn')).toBe(false);
@@ -447,3 +447,57 @@ it.each([true, false])(
     expect(a.receivesFacts(second)).toBe(false);
   },
 );
+
+it('does not transfer discovery or another role to an inherited worker', async () => {
+  const { choices } = inventory('discover');
+  const key = await keyOf(choices);
+  expect(choices.allowsDiscovery(key, 'delegate', 'inherit')).toBe(false);
+  const chat = inventory('chat').choices;
+  const result = await chat.browse(
+    { ...query, purpose: 'workflow', review: true, query: 'm-01' },
+    1,
+    {},
+  );
+  if (!('models' in result) || !result.models[0]) throw new Error('Expected workflow model');
+  expect(chat.allowsDiscovery(result.models[0].choice, 'delegate', 'inherit')).toBe(false);
+});
+
+it('releases grouped permissions after the last return in each of 65 consecutive reviews', async () => {
+  const { choices } = inventory('task');
+  for (let i = 0; i < 65; i++) {
+    const turn = {};
+    const end = choices.beginTurn(turn);
+    const reply = await choices.browse({ ...query, review: true }, 1, turn);
+    if (!('models' in reply) || !reply.models[1] || !reply.models[2])
+      throw new Error('Missing options');
+    const first = reply.models[1].choice,
+      second = reply.models[2].choice;
+    const a = choices.admit({ key: first }, 'worker', true, {});
+    const b = choices.admit({ key: second }, 'worker', true, {});
+    if ('reason' in a || 'reason' in b) throw new Error('Expected both choices');
+    const ids = reply.models.slice(1).map((row) => row.choice);
+    const releaseA = choices.retainFacts(ids, a.owner),
+      releaseB = choices.retainFacts(ids, b.owner);
+    end();
+    a.finish();
+    releaseA();
+    a.releaseReturn();
+    expect(b.receivesFacts(first)).toBe(true);
+    b.finish();
+    b.releaseReturn();
+    releaseB();
+    expect(choices.actions.inspect()).toHaveLength(0);
+    expect(a.returns() || b.returns()).toBe(false);
+  }
+});
+
+it('shows the exact local account label to the operator and falls back safely for an ambiguous match', () => {
+  const { choices, entries } = inventory('chat');
+  const root = entries[0];
+  if (!root) throw new Error('Expected parent entry');
+  entries[0] = { ...root, alias: 'Parent operator only' };
+  expect(choices.recipient()).toContain('Parent operator only');
+  entries.push({ ...root, alias: 'Other account' });
+  expect(choices.recipient()).not.toContain('Parent operator only');
+  expect(choices.recipient()).toContain('parent');
+});

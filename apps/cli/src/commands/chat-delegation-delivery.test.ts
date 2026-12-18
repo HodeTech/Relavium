@@ -1583,11 +1583,15 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
 
 it.each(
   [true, false].flatMap((inline) =>
-    (['task', 'chat'] as const).map((permission) => ({ inline, permission })),
+    (['task', 'chat'] as const).flatMap((permission) =>
+      [true, false].map((omitted) => ({ inline, permission, omitted })),
+    ),
   ),
 )(
-  'uses reviewed model and effort on the physical worker and owns its cost once ($permission, inline $inline)',
-  async ({ inline, permission }) => {
+  'uses reviewed model and effort on the physical worker and owns its cost once ($permission, inline $inline, omitted $omitted)',
+  async ({ inline, permission, omitted }) => {
+    const model = omitted ? 'gpt-6.1-terra' : 'gpt-5.4';
+    const effort = omitted ? 'max' : 'low';
     const workers: LlmRequest[] = [];
     const parents: LlmRequest[] = [];
     const discovery = workerToolRound([
@@ -1622,7 +1626,12 @@ it.each(
         workerToolRound([
           'start',
           'delegate_task',
-          { name: 'Local check', task: 'Review queue', tools: [], choice: { key, effort: 'low' } },
+          {
+            name: 'Local check',
+            task: 'Review queue',
+            tools: [],
+            ...(omitted ? {} : { choice: { key, effort: 'low' } }),
+          },
         ]),
         textTurn('Launched'),
         textTurn('Reviewed'),
@@ -1678,7 +1687,7 @@ it.each(
       expect(network).not.toHaveBeenCalled();
       expect(JSON.stringify(parents)).not.toContain('PRIVATE_CONNECTION');
       expect(workers).toHaveLength(1);
-      expect(workers[0]).toMatchObject({ model: 'gpt-5.4', reasoningEffort: 'low' });
+      expect(workers[0]).toMatchObject({ model, reasoningEffort: effort });
       const tree = handler.reports?.activity?.delegations?.operator;
       const row = handler.delegationHost?.list()[0];
       if (!row || !tree) throw new Error('Missing worker');
@@ -1686,13 +1695,12 @@ it.each(
         timeout: 3000,
       });
       if (permission === 'task')
-        for (const action of ['continue', 'handoff'] as const)
-          expect(tree.attachment?.preview(row.id, 1, action)).toHaveProperty('reason');
+        expect(tree.attachment?.preview(row.id, 1, 'handoff')).toHaveProperty('reason');
       expect(tree.attachment?.preview(row.id, 1, 'independent')).toMatchObject({
         intent: 'independent',
       });
       expect(tree.attempts?.(row.id)).toMatchObject([
-        { purpose: 'turn', effort: 'low', provider: 'openai', model: 'gpt-5.4', revision: 1 },
+        { purpose: 'turn', effort, provider: 'openai', model, revision: 1 },
       ]);
       const records = store.loadSessionCostBreakdown(built.sessionId).rows;
       expect(records.reduce((total, r) => total + r.inputTokens + r.outputTokens, 0)).toBe(
@@ -1702,7 +1710,7 @@ it.each(
       if (permission === 'chat') {
         const preview = tree.attachment?.preview(row.id, 1, 'continue');
         if (!preview || 'reason' in preview) throw new Error('Missing review');
-        expect(preview.workerDestination).toContain('PRIVATE_CONNECTION');
+        expect(preview.workerDestination).toContain(omitted ? model : 'PRIVATE_CONNECTION');
         expect(preview.destination).toContain('gpt-6.1-terra');
         scripts.push(
           workerToolRound([
@@ -1715,11 +1723,11 @@ it.each(
         );
         await handler.processLine('Have the same reviewer verify the fix.');
         await vi.waitFor(() => expect(workers).toHaveLength(2));
-        expect(workers[1]).toMatchObject({ model: 'gpt-5.4', reasoningEffort: 'low' });
+        expect(workers[1]).toMatchObject({ model, reasoningEffort: effort });
         expect(JSON.stringify(workers[1]?.messages)).toContain('MODEL_REPORT');
         expect(JSON.stringify(workers[1]?.messages)).toContain('findings are historical');
         expect(tree.worker(row.id)?.task).toContain('Check the fix');
-        expect(tree.attempts?.(row.id)?.at(-1)).toMatchObject({ revision: 2, model: 'gpt-5.4' });
+        expect(tree.attempts?.(row.id)?.at(-1)).toMatchObject({ revision: 2, model });
         expect(tree.history?.(row.id)).toMatchObject([{ revision: 1, task: 'Review queue' }]);
         return;
       }
@@ -1727,6 +1735,52 @@ it.each(
       await handler.processLine('Switch to another subject');
       expect(JSON.stringify(parents.at(-1)?.messages)).not.toContain('MODEL_REPORT');
       expect(workers).toHaveLength(1);
+      const reviewOnce = () => {
+        const view = tree.attachment?.preview(row.id, 1, 'continue');
+        if (!view || 'reason' in view) throw new Error(view?.reason ?? 'No task review');
+        expect(tree.attachment?.attach(view).ok).toBe(true);
+        const chips = chat.getSnapshot().resultChips;
+        if (!chips) throw new Error('No draft');
+        return chips;
+      };
+      const refuse = async (revision: number) => {
+        expect(
+          await handler.delegationHost?.control({
+            action: 'send',
+            id: row.id,
+            message: 'No approval',
+            assignmentRevision: revision,
+          }),
+        ).toHaveProperty('reason');
+      };
+      await refuse(1);
+      reviewOnce().clear();
+      await refuse(1);
+      expect(workers).toHaveLength(1);
+      scripts.push(
+        workerToolRound([
+          'resume',
+          'delegation_control',
+          { action: 'send', id: 'selected', message: 'MODEL_SUBSTITUTION' },
+        ]),
+        textTurn('Resumed'),
+        textTurn('Another review'),
+      );
+      const text = 'Review the fix with the prior analysis.';
+      const sent = vi.fn();
+      await reviewOnce().submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
+      expect(sent).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(workers).toHaveLength(2));
+      expect(workers[1]).toMatchObject({ model, reasoningEffort: effort });
+      expect(JSON.stringify(workers[1]?.messages)).toContain('MODEL_REPORT');
+      expect(JSON.stringify(workers[1]?.messages)).toContain(text);
+      expect(JSON.stringify(workers[1]?.messages)).not.toContain('MODEL_SUBSTITUTION');
+      await vi.waitFor(() => expect(tree.delivery?.(row.id, 2)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      await refuse(2);
+      expect(tree.attachment?.preview(row.id, 1, 'continue')).toHaveProperty('reason');
+      expect(tree.attachment?.preview(row.id, 2, 'handoff')).toHaveProperty('reason');
     } finally {
       await close();
     }

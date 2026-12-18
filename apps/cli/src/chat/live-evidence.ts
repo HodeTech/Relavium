@@ -217,10 +217,10 @@ export class LiveEvidence implements SessionOriginBinding {
         revision,
         excerpt,
         clipped,
-        // The independent selector contains only a fixed host instruction.
-        // No text or authority from the earlier worker goes to the new job.
+        // Both selectors contain only fixed host instructions. The exact
+        // target is held outside the messages until a single reviewed send.
         scope:
-          intent === 'independent'
+          intent === 'independent' || intent === 'continue'
             ? this.#scope
             : this.grants.issue([{ id, revision, source: 'worker-result' }]),
       })),

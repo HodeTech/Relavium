@@ -93,7 +93,7 @@ export function attachmentReview(
             intentLabels[review.intent],
             'Prepare a draft. Nothing is sent until you submit.',
             review.intent === 'continue'
-              ? 'Your new instruction goes to the same agent with its eligible earlier conversation. Recheck changed files.'
+              ? 'Approve one new assignment with the same agent. It uses your new instruction, retained conversation and earlier model facts. Existing tool and effort limits apply. Recheck changed files.'
               : review.intent === 'independent'
                 ? 'Write a clean task yourself. The new worker receives only that task and local read tools. No previous report, prior chat or relay. This separates inputs only.'
                 : 'Your new instruction and the excerpt below go to a fresh reviewer with local read tools. This is not a blind review.',

@@ -3348,3 +3348,80 @@ All 28 lint, type and test tasks and seven builds passed. CLI passed
 The 177 bootstrap controls and finite closure passed at 252 outputs,
 1,181 inputs and 18 dependencies. The pinned CLI workload stayed at
 571 and all 23 usage and 141 secrets mutation sites matched once.
+### Step 7a · Second cumulative review
+
+At `ebad7284f` the general review returned three high and four
+medium findings. The independent security sitting returned one high
+and three medium. Neither found a blocker. Both requested changes.
+
+**Host and destination.** Home created a connected catalog without
+passing it to the chat handler. The two handler fixtures supplied it
+themselves. Wire the actual Home session, keeping its own Models writer.
+The mounted Home test checks the permission surface, an inline charge
+and switching the chat model. Show the operator the exact local
+connection labels at both ends of a continuation, with a provider,
+route and model fallback when a unique local entry is unavailable.
+A duplicated entry must not substitute somebody else's alias.
+
+**Inherited and explicit jobs.** In the independent reproductions an
+implicit worker could spend on the inherited account and lose delivery
+after the permission turn. With chat scope it could instead lose a
+later follow-up. Exercise discovery, grouped approval of two choices,
+omitted and explicit selection on both chat layouts. Inherited requests
+ran on the parent at Max. The selected request used the other model at
+Low. Check the actual request, assignment history, one owner per charge,
+the automatic answer and a second request. A task grant allows one
+return even if peers in the group were never selected. Discovery and
+other roles cannot authorize a derived brief on the inherited account.
+
+**Renewal.** Unit 3J requires the person to be able to request another
+assignment after one-task access ends. Keep a comparison with the
+retained worker. Its former permission stays closed. The existing
+guarded Continue review now covers the earlier context, its model facts,
+the exact revision, both recipients and one new task. Check the live
+draft again at admission. The four task cases refused a direct send,
+cleared a reviewed draft and refused again. A new submission placed the
+prior finding and the exact user instruction on the same conversation,
+excluding substituted model text. Revision two returned once and
+refused further work. The old review and an unrelated handoff stayed
+unavailable.
+
+**Withdrawal and lifetime.** Before correction the three task
+question controls all replayed a resolved question while its worker
+was still active. Check the current request or the short receipt for
+the resolving turn. Cover answer, skip and timeout. A withdrawal also
+stops other jobs that rely on a withdrawn choice. In the mounted host
+fixture 16 active workers share two choices in an 800-entry catalog.
+One of the jobs had a pending question. Withdrawal stopped all 16.
+A contexts page and a no-wait status went from 25 and 34 catalog reads
+in the review probe to one each. Never carry that snapshot across a
+wait. In 65 consecutive grouped reviews two borrowers released in
+sequence. The second could still use the first choice's facts. The
+permission list returned to zero after each group.
+
+**Returned network data.** An approved general network MCP call
+can return diagnostic text with an error flag. The offline endpoint
+returned a marker through that path. The root received the marker and
+a derived launch was refused. The tool guard also refused a follow-up
+after network data joined an eligible scope. Consult the send receipt
+on a failed result to distinguish an unsent refusal.
+**Regression checks.** The first full run caught an eager catalog
+read on a disconnected Resume. Stopped that run, resolved the parent
+label only at review and compared it again before sending. The Resume
+control passed without checking keys. In a private copy with the earlier
+Home assembly and network guard restored, both integration checks
+failed. Home had no worker permission control and the diagnostic case
+made four requests instead of three. Both passed with the corrections.
+The following full run caught an unsafe matcher type in the test.
+Check the error receipt and the refusal text separately.
+In a further isolated integration probe the approved connection
+changed after preparing Continue but before submitting the instruction.
+All four combinations of host and implicit or selected model refused
+submission without a new parent or child call. Revision one remained
+current. The existing permission still could not dispatch.
+The corrected tree passed all 28 lint, type and test tasks and seven
+builds. CLI passed 36,955 tests with 84 skipped. Core passed 6,795 with
+one skipped and DB passed 1,566. All 177 bootstrap controls passed.
+Bundle closure held at 252 outputs, 1,181 inputs and 18 dependencies.
+The 571 pinned CLI cases and the 23 usage and 141 secrets mutation
+sites matched. The updated references resolved locally.
