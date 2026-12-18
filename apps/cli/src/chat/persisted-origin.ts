@@ -11,6 +11,7 @@ import {
  * after the person's message was staged, before the terminal event. */
 export interface SessionOriginBinding {
   current(): SessionEvidenceScope | undefined;
+  covers?: (scope: SessionEvidenceScope, part: SessionEvidenceScope) => boolean;
   inert(text: string): string;
 }
 
@@ -37,7 +38,13 @@ export function protection(
 ): SessionEvidenceScope | undefined {
   const scope = binding?.current();
   if (!source) return scope;
-  if (!scope || source.frames.some((frame) => frame.scope.audience !== scope.audience))
+  if (
+    !scope ||
+    source.frames.some(
+      (frame) =>
+        frame.scope.audience !== scope.audience && binding?.covers?.(scope, frame.scope) !== true,
+    )
+  )
     throw new Error('The recipient of this evidence changed.');
   return source.frames.some((frame) => frame.scope.export === 'refuse')
     ? { ...scope, export: 'refuse' }

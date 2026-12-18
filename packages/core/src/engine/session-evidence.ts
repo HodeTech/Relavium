@@ -18,6 +18,9 @@ type Purpose = 'turn' | 'summary';
  * its result. Losing permission must not clear the scope of an active item. */
 export interface LiveEvidence {
   current(): Scope | undefined;
+  /** The live host may intersect its own opaque restrictions. Missing
+   * authority never falls back to a broader audience. */
+  intersect?(left: Scope, right: Scope): Scope | undefined;
   select(scope: Scope | undefined): void;
   inert(text: string): string;
   allows(scope: Scope, purpose: Purpose, model: string, provider: string): boolean;
@@ -34,15 +37,16 @@ function refuse(): never {
   );
 }
 
-function combine(previous: Scope | undefined, next: Scope): Scope {
-  if (previous && previous.audience !== next.audience) refuse();
+function combine(previous: Scope | undefined, next: Scope, host: LiveEvidence): Scope {
+  if (previous && previous.audience !== next.audience)
+    next = host.intersect?.(previous, next) ?? refuse();
   return Object.freeze({ ...next, export: previous?.export === 'refuse' ? 'refuse' : next.export });
 }
 
-function restriction(part: SessionEvidenceInput | SessionDerivative): Scope {
+function restriction(part: SessionEvidenceInput | SessionDerivative, host: LiveEvidence): Scope {
   if (part.type === 'session_derivative') return part.scope;
   let scope: Scope | undefined;
-  for (const frame of part.frames) scope = combine(scope, frame.scope);
+  for (const frame of part.frames) scope = combine(scope, frame.scope, host);
   return scope ?? refuse();
 }
 
@@ -109,7 +113,7 @@ export class EvidenceProjection {
     source?: SessionEvidenceInput,
   ) {
     if (source) {
-      const scope = restriction(source);
+      const scope = restriction(source, archive.host);
       if (!this.#allows(scope)) refuse();
       this.#scope = scope;
     }
@@ -130,7 +134,7 @@ export class EvidenceProjection {
       this.#missing = true;
       return false;
     }
-    this.#scope = combine(this.#scope, scope);
+    this.#scope = combine(this.#scope, scope, this.archive.host);
     return true;
   }
 
@@ -140,7 +144,7 @@ export class EvidenceProjection {
 
   message = (slot: LlmMessage): LlmMessage => {
     const part = this.archive.messages.get(slot);
-    if (!part || !this.#include(restriction(part))) return slot;
+    if (!part || !this.#include(restriction(part, this.archive.host))) return slot;
     if (part.type === 'session_derivative') return textMessage('assistant', part.body);
     const frames = part.frames.map((frame) => frame.excerpt);
     if (part.purpose === 'attachment') frames.unshift(part.instruction);
@@ -159,7 +163,7 @@ export class EvidenceProjection {
   /** Revocation blocks egress, but can never declassify a settled item. */
   settle(): Scope | undefined {
     const live = this.archive.host.current();
-    if (live) this.#scope = combine(this.#scope, live);
+    if (live) this.#scope = combine(this.#scope, live, this.archive.host);
     if (this.#scope) this.archive.host.select(this.#scope);
     return this.#scope;
   }
@@ -174,7 +178,7 @@ export class EvidenceProjection {
   check(): boolean {
     const live = this.archive.host.current();
     if (!live) return this.#scope ? refuse() : false;
-    this.#scope = combine(this.#scope, live);
+    this.#scope = combine(this.#scope, live, this.archive.host);
     if (live.export !== this.#scope.export || !this.#allows(this.#scope)) refuse();
     return true;
   }

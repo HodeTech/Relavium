@@ -1,4 +1,4 @@
-import { titleCapacity } from './route-transport.js';
+import { hasRouteCapacity, titleCapacity } from './route-transport.js';
 import { titleSpendOwner } from '../chat/title-accounting.js';
 import { prepareProviderRouteReview } from './route-preview.js';
 import {
@@ -169,7 +169,23 @@ export function chatTitleRecipient(provider: LlmProvider): TitleRecipient | unde
   }
 }
 
-const chatConnections = new WeakMap<LlmProvider, { id: string; current: ChatConnectionCheck }>();
+const chatConnections = new WeakMap<
+  LlmProvider,
+  { id: string; current: ChatConnectionCheck; available: () => boolean }
+>();
+
+export type WorkerConnection = () => 'ready' | 'changed' | 'busy' | 'pending';
+
+/** A local snapshot of the pinned adapter, never a search by model name. */
+export function workerConnection(adapter: LlmProvider): WorkerConnection | undefined {
+  const check = chatConnections.get(adapter);
+  if (!check) return;
+  return () => {
+    const current = check.current();
+    if (current !== true) return current === 'pending' ? 'pending' : 'changed';
+    return check.available() ? 'ready' : 'busy';
+  };
+}
 
 export function chatConnectionCurrent(adapter: LlmProvider): ChatConnectionCheck | undefined {
   return chatConnections.get(adapter)?.current;
@@ -900,6 +916,7 @@ export function createGovernedRouteAdapter(
   );
   chatConnections.set(adapter, {
     id: connectionId,
+    available: () => hasRouteCapacity(provider, route, connection.limits?.max_concurrency),
     current: () => {
       try {
         connection.assertCurrent(new AbortController().signal);

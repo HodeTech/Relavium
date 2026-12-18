@@ -88,6 +88,7 @@ import {
   structuralHistory,
   type LiveEvidence,
 } from './session-evidence.js';
+import { serialisedByteLength } from './size-bounds.js';
 import { buildTurnMessages, type RequestMessageDecoration } from './turn-messages.js';
 import {
   noRequestContext,
@@ -552,6 +553,8 @@ export interface SessionDeps {
   readonly listWorkflows?: ToolDispatchContext['listWorkflows'];
   readonly listAgents?: ToolDispatchContext['listAgents'];
   readonly delegateTask?: ToolDispatchContext['delegateTask'];
+  readonly checkToolBatch?: ToolDispatchContext['checkToolBatch'];
+  readonly delegationLookup?: ToolDispatchContext['delegationLookup'];
   readonly delegationStatus?: ToolDispatchContext['delegationStatus'];
   readonly delegationControl?: ToolDispatchContext['delegationControl'];
   readonly saveAgent?: ToolDispatchContext['saveAgent'];
@@ -1054,6 +1057,36 @@ export class AgentSession {
   /** Frozen at construction/resume; callers cannot alter the author's memory contract mid-session. */
   get memoryPolicy(): Readonly<Memory> | undefined {
     return this.#memory;
+  }
+
+  /** Host-only retention evidence. Do not expose message or summary bodies.
+   * The omission slots are small. Charge their separate protected values too. */
+  get retainedConversation() {
+    const evidence = this.#evidence;
+    const summary = this.#compactionSummary;
+    const bytes = serialisedByteLength([
+      this.#messages,
+      this.#completedTurnSpans,
+      summary,
+      summary && evidence?.summaries.get(summary),
+      evidence && this.#messages.map((message) => evidence.messages.get(message)),
+      this.#requestContext,
+      this.#requestSuffix,
+      this.#lastRequestComposition,
+      this.#nextInvocationData,
+      this.#invocationData,
+    ]);
+    const memory = this.#memory;
+    const n = this.#completedTurnSpans.length;
+    const visible =
+      memory?.type === 'none' ? 0 : memory?.type === 'window' ? Math.min(memory.window_size, n) : n;
+    const summarized = !!summary && memory?.type !== 'none' && memory?.type !== 'window';
+    return {
+      bytes,
+      visible,
+      summarized,
+      complete: this.#turnCount > 0 && visible === this.#turnCount && !summarized,
+    };
   }
 
   /** Index of the next decision within this session, including decisions from a user command. */
@@ -1747,6 +1780,10 @@ export class AgentSession {
         : { listWorkflows: this.#deps.listWorkflows }),
       ...(this.#deps.listAgents === undefined ? {} : { listAgents: this.#deps.listAgents }),
       ...(this.#deps.delegateTask === undefined ? {} : { delegateTask: this.#deps.delegateTask }),
+      ...(this.#deps.checkToolBatch ? { checkToolBatch: this.#deps.checkToolBatch } : {}),
+      ...(this.#deps.delegationLookup === undefined
+        ? {}
+        : { delegationLookup: this.#deps.delegationLookup }),
       ...(this.#deps.delegationStatus === undefined
         ? {}
         : { delegationStatus: this.#deps.delegationStatus }),

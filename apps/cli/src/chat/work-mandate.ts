@@ -1,0 +1,101 @@
+import type { WorkTarget } from '../delegation/report-selection.js';
+import type { ToolRegistry } from '@relavium/core';
+import { DelegationControlSchema } from '@relavium/shared';
+import type { DelegationDelegates } from '../delegation/port.js';
+
+type Call = Parameters<ToolRegistry['dispatch']>[0];
+const launches = new Set(['delegate_task', 'invoke_agent', 'run_workflow', 'author_workflow']);
+type Origin = 'assignment' | 'user' | 'automatic' | 'attachment' | 'derived';
+
+/** Bound by the host holding the turn lock. Model text, tool results,
+ * project instructions and relay cards cannot manufacture an origin. */
+export class WorkMandate {
+  #origin: Origin | undefined;
+  #target: WorkTarget | undefined;
+  #taken = false;
+  get targeted() {
+    return !!this.#target;
+  }
+  get submitted() {
+    return this.#taken;
+  }
+  take() {
+    if (
+      this.#taken ||
+      !this.#target?.current() ||
+      this.#observe?.(this.#target.id) !== this.#target.revision
+    )
+      return;
+    this.#taken = true;
+    return this.#target;
+  }
+  #observe: ReturnType<NonNullable<DelegationDelegates['observe']>> | undefined;
+  get user() {
+    return this.#origin === 'user';
+  }
+  begin(origin: Origin, target?: WorkTarget) {
+    this.#target = target;
+    this.#taken = false;
+    this.#origin = origin;
+    this.#observe = undefined;
+    return () => {
+      this.#origin = undefined;
+      this.#target = undefined;
+      this.#taken = false;
+      this.#observe = undefined;
+    };
+  }
+
+  offered(delegation?: DelegationDelegates) {
+    this.#observe = delegation?.observe?.();
+  }
+
+  check(calls: readonly Call[]): string | undefined {
+    const target = this.#target;
+    if (target) {
+      const [only] = calls;
+      const blocked =
+        'Use only the selected worker action in a single call. Review the selection in Activity if it changed.';
+      if (
+        this.#taken ||
+        !only ||
+        calls.length !== 1 ||
+        only.providerExecuted ||
+        !target.current() ||
+        this.#observe?.(target.id) !== target.revision
+      )
+        return blocked;
+      if (target.intent !== 'continue') return only.name === 'delegate_task' ? undefined : blocked;
+      const parsed = DelegationControlSchema.safeParse(only.args);
+      if (only.name !== 'delegation_control' || !parsed.success) return blocked;
+      const { id, action, assignmentRevision } = parsed.data;
+      return action === 'send' &&
+        (id === target.id || id === 'selected') &&
+        (assignmentRevision === undefined || assignmentRevision === target.revision)
+        ? undefined
+        : blocked;
+    }
+    const changed = new Set<string>();
+    for (const call of calls) {
+      if (call.name === 'delegation_control') {
+        const result = DelegationControlSchema.safeParse(call.args);
+        if (!result.success) continue;
+        const { action, id, assignmentRevision } = result.data;
+        const observed = this.#observe?.(id);
+        if (
+          this.#observe &&
+          (observed === undefined ||
+            (assignmentRevision !== undefined && observed !== assignmentRevision))
+        )
+          return 'Worker changed. Refresh delegation_status with view contexts before trying again.';
+        if (action === 'report') continue;
+        if (changed.has(id)) return 'Send only one change per worker per response.';
+        changed.add(id);
+        if (action !== 'send') continue;
+      } else if (!launches.has(call.name)) continue;
+      if (this.#origin !== undefined && this.#origin !== 'assignment' && !this.user)
+        return 'Only a new user instruction can authorize this work.';
+    }
+    return;
+  }
+}

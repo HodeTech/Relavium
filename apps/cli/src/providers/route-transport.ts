@@ -85,6 +85,18 @@ export class ProviderRouteDiagnosticsError extends SafeEgressError {
   }
 }
 
+// Advisory only. The transport acquires a permit again at each physical request.
+export function hasRouteCapacity(
+  provider: string,
+  route: string,
+  maximum: number | undefined,
+): boolean {
+  return (
+    (activeRoutes.get(JSON.stringify([provider, route])) ?? 0) <
+    withinLimit(MAX_ROUTE_CONCURRENCY, maximum)
+  );
+}
+
 // Optional naming must leave room for a foreground review or turn.
 // The final check runs after this attempt has acquired its own slot.
 export function titleCapacity(

@@ -113,7 +113,12 @@ export function workerData(item: WorkerDelivery, nested = false): WorkerData {
         ' If the person skips, ask how to proceed or stop.]',
     };
   }
-  const lines = [who, 'Status: ' + worker.status, 'Task: ' + worker.task];
+  const lines = [
+    who,
+    ...(item.revision === undefined ? [] : ['Earlier report ' + String(item.revision)]),
+    'Status: ' + worker.status,
+    'Task: ' + worker.task,
+  ];
   if (item.result !== undefined)
     lines.push('Result:', item.result.trim() ? item.result : '(the worker returned no final text)');
   if (worker.error !== undefined) lines.push('Error: ' + worker.error);

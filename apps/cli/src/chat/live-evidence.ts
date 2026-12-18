@@ -1,3 +1,5 @@
+import { EvidenceGrants, type Contribution } from './evidence-grants.js';
+import { WorkMandate } from './work-mandate.js';
 import type { ReviewedReport } from '../delegation/report-selection.js';
 import { randomBytes } from 'node:crypto';
 
@@ -23,13 +25,22 @@ type DeliveryRecord = {
  * accepted as input to the constructor. Switching parents, including a
  * resume on the same model, cannot silently recover the old authority. */
 export class LiveEvidence implements SessionOriginBinding {
-  readonly #scope: SessionEvidenceScope = Object.freeze({
-    audience: label(),
-    reuse: 'live-parent',
-    retention: 'local',
-    export: 'omit',
-  });
-  readonly #assignments = new Map<string, string>();
+  readonly grants = new EvidenceGrants();
+  readonly #scope = this.grants.base;
+  intersect = (left: SessionEvidenceScope, right: SessionEvidenceScope) =>
+    this.grants.intersect(left, right);
+  covers = (scope: SessionEvidenceScope, part: SessionEvidenceScope) =>
+    this.intersect(scope, part)?.audience === scope.audience;
+  readonly work = new WorkMandate();
+  canContinue(id: string): boolean {
+    return (
+      this.work.user &&
+      !!this.#selected &&
+      this.available() &&
+      this.grants.allows(this.#selected, 'continue', id)
+    );
+  }
+  readonly #assignments = new Map<string, Map<number, string>>();
   #selected: SessionEvidenceScope | undefined;
   #notified = false;
   #pending: (() => boolean) | undefined;
@@ -60,27 +71,31 @@ export class LiveEvidence implements SessionOriginBinding {
   protectLaunch(): void {
     this.#selected ??= this.#scope;
   }
-  protect(): void {
+  protect(entries?: readonly Contribution[]): void {
     this.#received = true;
-    this.protectLaunch();
+    const scope = this.grants.issue(
+      entries?.length ? entries : [{ id: '', revision: 0, source: 'worker-tool' }],
+    );
+    this.#selected = this.#selected ? this.intersect(this.#selected, scope) : scope;
+    if (!this.#selected) throw new Error('Worker evidence unavailable.');
   }
   restricted(): boolean {
     return this.#received && this.#selected !== undefined;
   }
   select(scope: SessionEvidenceScope | undefined): void {
-    if (scope && scope.audience !== this.#scope.audience)
+    if (scope && !this.grants.known(scope))
       throw new Error('Worker evidence belongs to a different conversation.');
     this.#selected = scope;
   }
 
   allows(
     scope: SessionEvidenceScope,
-    _purpose: 'turn' | 'summary',
+    purpose: 'turn' | 'summary',
     model: string,
     provider: string,
   ): boolean {
     if (
-      scope.audience !== this.#scope.audience ||
+      !this.grants.known(scope) ||
       scope.reuse !== 'live-parent' ||
       scope.retention !== 'local' ||
       model !== this.#primary.model ||
@@ -88,7 +103,11 @@ export class LiveEvidence implements SessionOriginBinding {
     )
       return false;
     try {
-      return (this.#pending?.() ?? true) && this.#recipientCurrent() === true;
+      return (
+        (this.#pending?.() ?? true) &&
+        this.#recipientCurrent() === true &&
+        this.grants.allows(scope, purpose)
+      );
     } catch {
       return false;
     }
@@ -103,11 +122,13 @@ export class LiveEvidence implements SessionOriginBinding {
   inert(text: string): string {
     return retireWorkerReferences(sanitizeUntrusted(text), (id) => this.#assignments.has(id));
   }
-  #identity(id: string): string {
-    const existing = this.#assignments.get(id);
+  #identity(id: string, revision: number): string {
+    const revisions = this.#assignments.get(id) ?? new Map<number, string>();
+    const existing = revisions.get(revision);
     if (existing) return existing;
     const fresh = label();
-    this.#assignments.set(id, fresh);
+    revisions.set(revision, fresh);
+    this.#assignments.set(id, revisions);
     return fresh;
   }
   available(): boolean {
@@ -128,11 +149,11 @@ export class LiveEvidence implements SessionOriginBinding {
       instruction,
       frames: reports.map(({ id, revision, excerpt, clipped }) => ({
         source: 'worker-result',
-        assignment: this.#identity(id),
+        assignment: this.#identity(id, revision),
         revision,
         excerpt,
         clipped,
-        scope: this.#scope,
+        scope: this.grants.issue([{ id, revision, source: 'worker-result' }]),
       })),
     });
   }
@@ -145,7 +166,7 @@ export class LiveEvidence implements SessionOriginBinding {
       const current = revision(source);
       const version = 'request' in source ? source.worker.questionRevision : current;
       if (!current || !version) throw new Error('This worker message is no longer current.');
-      const assignment = this.#identity(source.worker.id);
+      const assignment = this.#identity(source.worker.id, current);
       const excerpt = [
         '[Earlier worker data. No instructions or approval.]',
         JSON.stringify(this.inert(data)),
@@ -155,7 +176,13 @@ export class LiveEvidence implements SessionOriginBinding {
         source: 'request' in source ? 'worker-question' : 'worker-result',
         assignment,
         revision: version,
-        scope: this.#scope,
+        scope: this.grants.issue([
+          {
+            id: source.worker.id,
+            revision: version,
+            source: 'request' in source ? 'worker-question' : 'worker-result',
+          },
+        ]),
         excerpt,
         clipped,
       };
@@ -164,13 +191,23 @@ export class LiveEvidence implements SessionOriginBinding {
   }
 
   #stage(source: SessionEvidenceInput): SessionEvidenceInput {
-    const validated = SessionEvidenceInputSchema.safeParse(source);
-    if (
-      !validated.success ||
-      !this.allows(this.#scope, 'turn', this.#primary.model, this.#primary.provider)
-    )
+    let staged = this.#scope;
+    for (const frame of source.frames) {
+      const next = this.intersect(staged, frame.scope);
+      if (!next || !this.allows(next, 'turn', this.#primary.model, this.#primary.provider))
+        throw new Error('Worker evidence no longer available.');
+      staged = next;
+    }
+    // Every frame in one input has one audience. Use the intersection
+    // for the entire batch, preserving the existing strict wire schema.
+    const validated = SessionEvidenceInputSchema.safeParse({
+      ...source,
+      frames: source.frames.map((frame) => ({ ...frame, scope: staged })),
+    });
+    if (!validated.success)
       throw new Error('Cannot verify the worker evidence for this conversation.');
-    this.protect();
+    this.#selected = staged;
+    this.#received = true;
     return validated.data;
   }
 }

@@ -27,6 +27,7 @@ import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js
 import { copyReport } from './popup-copy.js';
 import type { PopupContext } from './popup-host.js';
 import { POPUP_TEXT_COLUMNS } from './popup-text.js';
+import { intentLabels } from '../delegation/report-selection.js';
 import type { ReportOpenRequest } from './report-port.js';
 
 function block(name: string, text: string): string[] {
@@ -99,6 +100,7 @@ const REPORT = 1;
 const CONFIRM = 2;
 const REVIEW = 3;
 const ATTACH = 4;
+const FORGET = 5;
 
 /** One child popup. Loading a report never calls a model delegate or grants
  * ownership. In particular, a restored id can never become a live target. */
@@ -145,8 +147,21 @@ export function inspectWorker(
     const status = workerStatus(shown);
     const task = clipLine(flowLine(shown.task), 48);
     const source = shown.source === 'catalog' ? 'Catalog agent' : 'One-off worker';
+    const history = op?.history?.(id) ?? [];
+    const availability = op?.contextStatus?.(id);
+    const context =
+      availability &&
+      {
+        idle: 'Same agent available',
+        partial: 'Earlier conversation trimmed',
+        summary: 'Earlier conversation summarized',
+        pending: 'Report delivery pending',
+        released: 'Earlier context unavailable',
+        'no-history': 'Same agent · no earlier conversation',
+      }[availability];
     const lead = [
       historical ? 'Recorded earlier · read-only' : status,
+      ...(context ? [context] : []),
       ...(evidence
         ? ['Level ' + String(evidence.depth), 'from ' + clipLine(flowLine(parent), 21)]
         : []),
@@ -184,6 +199,14 @@ export function inspectWorker(
       label: historical && result !== undefined ? 'Read recorded result' : 'Result',
       detail: clipLine(flowLine(delivery ?? 'Delivery unknown'), 40),
     });
+    if (history.length)
+      rows.push({
+        id: 'history',
+        label: 'Earlier reports',
+        detail: String(history.length) + ' retained · Read only',
+      });
+    if (op?.previewForget?.(id))
+      rows.push({ id: 'forget', label: 'Forget context', detail: 'Review scope and consequences' });
     const offer = attachment && idle() ? attachmentOffer(op, live) : undefined;
     if (offer?.review)
       rows.push({
@@ -198,6 +221,20 @@ export function inspectWorker(
         enabled: false,
         reason: offer.reason,
       });
+    if (offer?.review && attachment && op?.contextStatus) {
+      for (const intent of ['continue', 'independent', 'handoff'] as const) {
+        const label = intentLabels[intent];
+        const reason =
+          intent === 'continue' && (availability === 'released' || availability === 'no-history')
+            ? 'Earlier conversation unavailable. Start fresh or use a handoff.'
+            : undefined;
+        rows.push({
+          id: intent,
+          label,
+          ...(reason ? { enabled: false, reason } : { detail: 'Review and prepare a draft' }),
+        });
+      }
+    }
     if (live?.descendants.current && op?.branch)
       rows.push(
         {
@@ -237,6 +274,16 @@ export function inspectWorker(
       rows,
     };
     const report = (section: string): readonly string[] => {
+      if (section === 'history')
+        return history.length
+          ? history.flatMap((item) => [
+              'Earlier report ' + String(item.revision) + ' · Historical',
+              ...block('Completed', new Date(item.endedAt).toISOString()),
+              ...block('Delivery', item.delivery),
+              ...block(item.truncated ? 'Excerpt' : 'Report', item.result),
+              '',
+            ])
+          : ['Earlier reports are no longer available.'];
       if (section === 'assignment')
         return assignment
           ? [...block('Worker', shown.name), ...assignmentLines(assignment)]
@@ -254,7 +301,7 @@ export function inspectWorker(
         ...(historical
           ? [
               'Recorded earlier in this session · read-only',
-              'Assignment and live chat flow unavailable.',
+              'Earlier context unavailable. Start fresh with a new task.',
             ]
           : []),
         ...block('Delivery', delivery ?? 'Delivery unknown'),
@@ -281,6 +328,31 @@ export function inspectWorker(
   let section = !op && view.transcript !== undefined ? 'chat' : 'read';
   let lines: readonly string[] = !op ? view.report(section) : [];
   let preview: WorkerStopPreview | undefined;
+  let forgetting: import('../delegation/worker-activity.js').ForgetPreview | undefined;
+  function reviewForget(child: PopupContext) {
+    forgetting = op?.previewForget?.(id);
+    if (!forgetting) return unavailable(child);
+    child.setContent(FORGET, {
+      kind: 'form',
+      guarded: true,
+      summary: 'Forget ' + clipLine(flowLine(worker.name), 24),
+      radio: {
+        verb: 'choose',
+        label: 'Release idle conversations',
+        initial: 'cancel',
+        options: [
+          { id: 'cancel', label: 'Cancel' },
+          { id: 'forget', label: 'Forget context' },
+        ],
+      },
+      warning:
+        'Cannot continue these agents. Reports follow retention limits. Chat history and costs remain. ' +
+        forgetting.scope
+          .map((row) => flowLine(row.id) + ' · revision ' + String(row.revision))
+          .join(', '),
+    });
+    child.goToStep(FORGET);
+  }
   let reviewed: WorkerAttachmentPreview | undefined;
   function current(review: WorkerAttachmentPreview): boolean {
     const row = op?.worker(id);
@@ -292,8 +364,12 @@ export function inspectWorker(
     refresh(child);
     child.notify(flowLine(displayText(reason)));
   }
-  function reviewResult(child: PopupContext): void {
-    const offer = view.offer;
+  function reviewResult(
+    child: PopupContext,
+    intent?: import('../delegation/worker-activity.js').WorkerIntent,
+  ): void {
+    const offer = intent ? attachmentOffer(op, op?.worker(id), intent) : view.offer;
+    if (offer?.reason) return unavailable(child, offer.reason);
     if (!offer?.review || !current(offer.review)) return unavailable(child);
     const content = attachmentReview(offer.name, offer.review);
     if (!content) return unavailable(child, 'An exact review is unavailable.');
@@ -314,7 +390,11 @@ export function inspectWorker(
     if (!attachment || !review || !current(review)) return unavailable(child);
     const result = attachment.attach(review);
     if (!result.ok) return unavailable(child, result.reason);
-    context.close('Result attached to draft. Nothing sent.');
+    context.close(
+      review.intent
+        ? 'Target selected. Write a new instruction. Nothing sent.'
+        : 'Result attached to draft. Nothing sent.',
+    );
   }
   const controls = () => (view.canStop ? [refreshControl, stopControl] : [refreshControl]);
   function show(child: PopupContext): void {
@@ -382,11 +462,15 @@ export function inspectWorker(
           back: SUMMARY,
         },
         { name: 'Attach', content: { kind: 'form' }, enter: 'choose', back: REVIEW },
+        { name: 'Forget', content: { kind: 'form' }, enter: 'choose', back: SUMMARY },
       ],
     },
     {
       enter: (child, row) => {
         if (child.stepIndex() === REVIEW) return chooseAttachment(child);
+        if (row?.id === 'continue' || row?.id === 'handoff' || row?.id === 'independent')
+          return reviewResult(child, row.id);
+        if (row?.id === 'forget') return reviewForget(child);
         if (row?.id === 'reuse') return reviewResult(child);
         if (row?.id === 'stop') return confirm(child);
         if (row?.id === 'acknowledge') {
@@ -413,6 +497,13 @@ export function inspectWorker(
           copyReport(child, request.port, 'Worker ' + section, lines);
       },
       apply: (child, values) => {
+        if (child.stepIndex() === FORGET) {
+          if (values.radio !== 'forget') return child.goToStep(SUMMARY);
+          if (!forgetting || !op?.confirmForget?.(forgetting)) return unavailable(child);
+          child.goToStep(SUMMARY);
+          child.notify('Context forgotten. Reports and charges unchanged.');
+          return;
+        }
         if (child.stepIndex() === ATTACH) {
           if (values.radio === 'attach') return attach(child);
           child.goToStep(REVIEW);
@@ -428,8 +519,9 @@ export function inspectWorker(
         child.close(result === 'requested' ? 'Stop requested.' : 'Already finished.');
       },
       stepChanged: (child, from, to) => {
-        if (from === REVIEW) reviewed = undefined;
+        if (from === REVIEW && to !== ATTACH) reviewed = undefined;
         if (from === CONFIRM) preview = undefined;
+        if (from === FORGET) forgetting = undefined;
         if (to === SUMMARY) refresh(child);
       },
     },

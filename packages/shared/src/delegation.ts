@@ -298,7 +298,10 @@ export type DelegationSaveResult = z.infer<typeof DelegationSaveResultSchema>;
 /** The control actions the main model may take on a worker. */
 export const DelegationControlSchema = z
   .object({
-    action: z.enum(['send', 'stop', 'answer']),
+    action: z.enum(['send', 'stop', 'answer', 'report']),
+    assignmentRevision: z.number().int().positive().safe().optional(),
+    reportRevision: z.number().int().positive().safe().optional(),
+    deliverable: z.enum(['replacement', 'additional']).optional(),
     questionRevision: z.number().int().positive().safe().optional(),
     id: z.string().min(1),
     /**
@@ -309,6 +312,22 @@ export const DelegationControlSchema = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (
+      value.action === 'report'
+        ? value.reportRevision === undefined || value.message !== undefined
+        : value.reportRevision !== undefined
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['reportRevision'],
+        message: 'Only report takes a required report revision and no message.',
+      });
+    if (value.action !== 'send' && value.deliverable !== undefined)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['deliverable'],
+        message: 'Only send specifies replacement or additional work.',
+      });
     if (value.action === 'send' && value.message === undefined)
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

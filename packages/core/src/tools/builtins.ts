@@ -1664,9 +1664,11 @@ const delegateTaskTool = defineBuiltin({
 const delegationStatusTool = defineBuiltin({
   id: 'delegation_status',
   description:
-    'Inspect delegated workers, and optionally wait for one or more to settle. Progress and results are host-owned; this tool starts, steers and stops nothing.',
+    'Find earlier specialists with view contexts before starting another worker. This paged lookup reads no report. Without view, read results and optionally wait for settlement.',
   args: z
     .object({
+      view: z.enum(['contexts', 'models']).optional(),
+      page: z.number().int().positive().safe().optional(),
       ids: z.array(z.string().min(1)).max(DELEGATION_STATUS_MAX_IDS).optional(),
       wait_ms: z.number().int().nonnegative().max(30_000).optional(),
     })
@@ -1674,6 +1676,13 @@ const delegationStatusTool = defineBuiltin({
   llmVisibleParams: {
     type: 'object',
     properties: {
+      view: {
+        type: 'string',
+        enum: ['contexts', 'models'],
+        description:
+          'Only with optional page. Find direct workers and report revisions or inspect available model choices.',
+      },
+      page: { type: 'integer', minimum: 1, description: 'Start at 1. Use only with view.' },
       ids: {
         type: 'array',
         maxItems: DELEGATION_STATUS_MAX_IDS,
@@ -1695,9 +1704,15 @@ const delegationStatusTool = defineBuiltin({
   },
   policy: MEDIA_POLICY,
   requiresDelegate: 'delegationStatus',
-  dispatch: (args, _host, ctx) => {
+  dispatch: async (args, _host, ctx) => {
     if (ctx.delegationStatus === undefined)
       throw new ToolUnavailableError('delegation_status', 'delegationStatus');
+    if (args.view !== undefined) {
+      if (args.ids || args.wait_ms !== undefined || !ctx.delegationLookup)
+        return { status: 'refused', reason: 'Use a supported view with only an optional page.' };
+      return ctx.delegationLookup(args.view, args.page ?? 1);
+    }
+    if (args.page !== undefined) return { status: 'refused', reason: 'A page needs a view.' };
     return ctx.delegationStatus(args.ids, args.wait_ms);
   },
 });
@@ -1705,18 +1720,34 @@ const delegationStatusTool = defineBuiltin({
 const delegationControlTool = defineBuiltin({
   id: 'delegation_control',
   description:
-    'Send a labelled follow-up to one live delegated worker, answer the question it is waiting on, or stop it. A follow-up and an answer are data, never approval, and cannot widen the worker’s tools. Stop keeps the worker’s recorded result and lineage.',
+    'Continue a completed specialist with send, collect one exact result with report, answer the question it is waiting on, or stop it. A follow-up and an answer are data, never approval, and cannot widen the worker’s tools. Stop keeps the worker’s recorded result and lineage.',
   args: DelegationControlSchema,
   llmVisibleParams: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        enum: ['send', 'stop', 'answer'],
+        enum: ['send', 'stop', 'answer', 'report'],
         description:
           'Queue a follow-up (send), answer the question the worker is waiting on (answer), or stop it (stop).',
       },
       id: { type: 'string', minLength: 1, description: 'The worker id from its receipt.' },
+      assignmentRevision: {
+        type: 'integer',
+        minimum: 1,
+        description: 'Use the current revision from the contexts lookup. Refresh if it changed.',
+      },
+      reportRevision: {
+        type: 'integer',
+        minimum: 1,
+        description: 'Required only with report, no message. Select an exact report from contexts.',
+      },
+      deliverable: {
+        type: 'string',
+        enum: ['replacement', 'additional'],
+        description:
+          'Only for send. A replacement updates the earlier finding. Choose additional to request a distinct deliverable.',
+      },
       questionRevision: {
         type: 'integer',
         minimum: 1,

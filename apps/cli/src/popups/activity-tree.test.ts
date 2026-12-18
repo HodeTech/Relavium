@@ -75,6 +75,42 @@ function arrange() {
 }
 
 describe('Activity worker inspection', () => {
+  it('reviews the affected context and defaults to cancel before local disposal', async () => {
+    const { projection, owner, rig: r, open } = arrange();
+    const forget = vi.fn();
+    projection.register(
+      { ...worker('root'), status: 'completed', resultAvailable: true, endedAt: 2 },
+      undefined,
+      {
+        ...owner,
+        canStop: () => false,
+        contextStatus: () => 'idle',
+        forgetScope: () => [
+          { id: 'root', revision: 1 },
+          { id: 'leaf', revision: 2 },
+        ],
+        forget,
+      },
+    );
+    open();
+    await painted(r);
+    r.press('', { return: true });
+    await painted(r);
+    for (let i = 0; i < 8 && select(r) !== 'forget'; i++) r.press('', { downArrow: true });
+    expect(select(r)).toBe('forget');
+    r.press('', { return: true });
+    await painted(r);
+    expect(r.words()).toContain('leaf');
+    expect(r.host.getSnapshot().frame?.steps[5]?.selected).toBe(0);
+    r.press('', { downArrow: true });
+    await painted(r);
+    r.press('', { return: true, eventType: 'repeat' });
+    expect(forget).not.toHaveBeenCalled();
+    await painted(r);
+    r.press('', { return: true });
+    expect(forget).toHaveBeenCalledOnce();
+  });
+
   it.each(['chat', 'read'] as const)(
     'samples live elapsed time on opening and refreshing %s',
     async (section) => {

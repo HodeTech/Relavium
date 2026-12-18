@@ -1992,6 +1992,7 @@ async function dispatchToolCalls(
   // so the correlation alone cannot tell two effects of one turn apart — the second legitimate effect would
   // collide with the first on the journal's UNIQUE identity. The provider's return order is the ordinal.
   let refusal: ToolStop['refusal'];
+  const batchRefusal = params.dispatchContext.checkToolBatch?.(toolCalls);
   for (const [slot, call] of toolCalls.entries()) {
     refusal = undefined;
     throwIfAborted(params.signal);
@@ -2002,6 +2003,10 @@ async function dispatchToolCalls(
     // is cut is on the node's trace; the events below come later (and a fatal failure emits no result at all).
     announceToolStart(params, call);
     try {
+      if (batchRefusal !== undefined)
+        throw new ToolDeniedByUserError(call.name, 'user_rejected', batchRefusal, {
+          denialClass: 'mode',
+        });
       const repeatKey = invocationKey(call);
       if (repeatKey !== undefined && denied.has(repeatKey)) {
         if (denied.get(repeatKey)) {

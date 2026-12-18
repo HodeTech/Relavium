@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,7 +8,13 @@ import {
   GeneratedPolicyError,
 } from '@relavium/authoring';
 import { WorkflowEngine } from '@relavium/core';
-import { makeLlmError, ownUsageEvidence, type LlmProvider, type StreamChunk } from '@relavium/llm';
+import {
+  makeLlmError,
+  ownUsageEvidence,
+  type LlmProvider,
+  type LlmRequest,
+  type StreamChunk,
+} from '@relavium/llm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as engineBuilder from '../engine/build-engine.js';
@@ -709,4 +715,64 @@ describe('the built-in workflow-authoring skill on the inline host', () => {
     expect(build.mock.calls[0]?.[0]?.toolProfile).toBe('chat-read-only');
     expect(offered).toEqual([['read_file']]);
   });
+});
+
+it.each([
+  { reads: false, ref: false },
+  { reads: true, ref: false },
+  { reads: false, ref: true },
+  { reads: true, ref: true },
+])('keeps fixed prompts separate $reads $ref', async ({ reads, ref }) => {
+  const { cwd: path, home } = root();
+  mkdirSync(path);
+  mkdirSync(home, { mode: 0o700 });
+  const cwd = realpathSync(path);
+  for (const i of ['1', '2', '3']) writeFileSync(join(cwd, i + '.md'), 'FIXED_RAW_' + i);
+  const round: StreamChunk[] = [];
+  for (const id of ['1', '2', '3'])
+    round.push(
+      { type: 'tool_call_start', id, name: 'read_file' },
+      { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path: id + '.md' }) },
+      { type: 'tool_call_end', id },
+    );
+  round.push(stop('tool_use'));
+  const yaml = WORKFLOW.replace('tools: []', reads ? 'tools: [read_file]' : 'tools: []')
+    .replace(
+      'agent_ref: reviewer }',
+      'agent_ref: reviewer, tools: ' +
+        (reads ? '[read_file]' : '[]') +
+        ", prompt_template: 'FIRST_JOB' }\n    - { id: later, type: agent, agent_ref: reviewer, prompt_template: 'SECOND_JOB " +
+        (ref ? '{{run.outputs["review"]}}' : '') +
+        "' }",
+    )
+    .replace(
+      'from: review, to: result',
+      'from: review, to: later }\n    - { from: later, to: result',
+    );
+  const requests: LlmRequest[] = [];
+  const result = await runInlineWorkflow({
+    yaml,
+    providers: scriptedResolver(
+      [...(reads ? [round] : []), textTurn('FIRST_REPORT'), textTurn('Done')],
+      'anthropic',
+      (r) => {
+        requests.push(r);
+      },
+    ),
+    workspaceDir: cwd,
+    fsScopeTier: 'sandboxed',
+    homeDir: home,
+    parentSpentMicrocents: () => 0,
+    parentTools: ['read_file'],
+  });
+  expect(result.status).toBe('completed');
+  expect(requests).toHaveLength(reads ? 3 : 2);
+  const final = requests.at(-1);
+  expect(final?.messages.map((m) => m.role)).toEqual(['user']);
+  const wire = JSON.stringify(final?.messages);
+  expect(wire).toContain('SECOND_JOB');
+  expect(wire.includes('FIRST_REPORT')).toBe(ref);
+  expect(wire).not.toContain('FIRST_JOB');
+  expect(wire).not.toContain('FIXED_RAW_');
+  if (reads) expect(JSON.stringify(requests[1]?.messages)).toContain('FIXED_RAW_3');
 });

@@ -152,6 +152,8 @@ import { CliError } from '../process/errors.js';
 import {
   chatTitleRecipient,
   chatConnectionId,
+  workerConnection,
+  type WorkerConnection,
   chatConnectionCurrent,
   type ChatConnectionCheck,
 } from '../providers/route-spending.js';
@@ -459,6 +461,7 @@ interface TitleBilling {
   failure(): void;
 }
 export interface BuiltChatSession {
+  readonly workerConnection?: WorkerConnection | undefined;
   readonly titleBilling?: TitleBilling;
   readonly titleRecipient?: () =>
     | import('../providers/route-spending.js').TitleRecipient
@@ -1083,7 +1086,7 @@ function buildSessionRuntime(
       typeof call.args.url === 'string'
         ? extractChatHttpAuthority(call.args.url)?.host
         : undefined;
-    const mediation = delegationDispatch(call, ctx, opts.delegation, sessionId);
+    const mediation = delegationDispatch(call, ctx, opts.delegation, sessionId, liveEvidence.work);
     const outcome = await innerRegistry
       .dispatch(call, {
         ...ctx,
@@ -1175,7 +1178,13 @@ function buildSessionRuntime(
     mediation?.returned(outcome, () => {
       if (call.name === 'delegate_task' || call.name === 'invoke_agent')
         liveEvidence.protectLaunch();
-      else liveEvidence.protect();
+      else if (
+        call.name === 'delegation_status' &&
+        !mediation?.contributions.length &&
+        !outcome.truncated
+      )
+        liveEvidence.protectLaunch();
+      else liveEvidence.protect(mediation?.contributions);
     });
     return summary === undefined
       ? outcome
@@ -1741,9 +1750,12 @@ function buildSessionRuntime(
   );
   const deps: SessionDeps = {
     liveEvidence,
-    ...(toolChoice
-      ? { describeCommand: toolChoice.describeCommand, onToolsOffered: toolChoice.offered }
-      : {}),
+    ...(toolChoice ? { describeCommand: toolChoice.describeCommand } : {}),
+    onToolsOffered: (offered) => {
+      liveEvidence.work.offered(opts.delegation);
+      toolChoice?.offered(offered);
+    },
+    checkToolBatch: (calls) => liveEvidence.work.check(calls),
     ...liveMcpAdvertisement(mcp, pages ?? http, keyed, opts.workflows?.sharing),
     ...(network
       ? {
@@ -1987,6 +1999,7 @@ function buildSessionRuntime(
           invokeAgent: opts.delegation.invokeAgent,
           listAgents: opts.delegation.listAgents,
           delegateTask: opts.delegation.delegateTask,
+          delegationLookup: opts.delegation.delegationLookup,
           delegationStatus: opts.delegation.delegationStatus,
           delegationControl: opts.delegation.delegationControl,
           saveAgent: opts.delegation.saveAgent,
@@ -2765,8 +2778,14 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   // cwd is the session working dir, so a relative server path resolves against the workspace. `disableMcp`
   // (fixture/offline replay) bypasses the path entirely — no config build, no spawn, no dial.
   const mcpOptions = mcpOptionsFor(opts, mcpArtifact, context.workingDir);
-  const { boundToolSupport, boundReasoning, rootChatDeployment, accountCurrent, titleRecipient } =
-    reviewedChatSupport(agent, providers, deployment, opts.delegationParent === undefined);
+  const {
+    boundToolSupport,
+    boundReasoning,
+    rootChatDeployment,
+    accountCurrent,
+    titleRecipient,
+    workerRoute,
+  } = reviewedChatSupport(agent, providers, deployment, opts.delegationParent === undefined);
   const attachedMcp =
     opts.disableMcp !== true && builtInChat && boundToolSupport !== false
       ? await managedChatMcp(
@@ -2937,6 +2956,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       agent,
       ...freshSessionFeatures(runtime),
       liveEvidence: runtime.liveEvidence,
+      workerConnection: workerRoute,
       toolChoice: runtime.toolChoice,
       hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
@@ -3189,7 +3209,7 @@ function reviewedChatSupport(
 ) {
   const builtIn = isBuiltInChatAgent(agent);
   const primary =
-    !isBuiltInLlmProviderId(agent.provider) && (builtIn || (root && deployment !== undefined))
+    !isBuiltInLlmProviderId(agent.provider) && (builtIn || deployment !== undefined)
       ? providers.resolveProvider(agent.provider, agent.model)
       : undefined;
   const connectionId = root && primary ? chatConnectionId(primary) : undefined;
@@ -3210,7 +3230,8 @@ function reviewedChatSupport(
     },
     boundToolSupport: builtIn ? primary?.supports.tools : undefined,
     boundReasoning: primary?.supports.reasoning,
-    accountCurrent: root && primary ? chatConnectionCurrent(primary) : undefined,
+    accountCurrent: primary ? chatConnectionCurrent(primary) : undefined,
+    workerRoute: !root && primary ? workerConnection(primary) : undefined,
     rootChatDeployment:
       deployment && connectionId !== undefined
         ? Object.freeze({ ...deployment, connectionId })

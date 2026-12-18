@@ -3537,6 +3537,7 @@ export function createChatLineHandler(
             ? {}
             : { maxDepth: wiring.delegation.maxDepth }),
           parentMaxCostMicrocents: wiring.delegation.parentMaxCostMicrocents,
+          parentCostWarn: wiring.delegation.parentCostWarn === true,
           ...(wiring.delegation.childMaxCostMicrocents === undefined
             ? {}
             : { childMaxCostMicrocents: wiring.delegation.childMaxCostMicrocents }),
@@ -4511,11 +4512,10 @@ export function createChatLineHandler(
           if (!owner) throw new Error('Worker delivery is unavailable in this session.');
           owner.bindRevision(
             () =>
-              sent() ||
-              (built.session.canContinueRecipient() &&
-                attempt.frames.every(
-                  ({ source }) => delegationHost?.isDeliveryPending(source) === true,
-                )),
+              built.session.canContinueRecipient() &&
+              attempt.frames.every(
+                ({ source }) => delegationHost?.isDeliveryPending(source) === true,
+              ),
           );
         }
         if (reportTurn) {
@@ -4524,7 +4524,10 @@ export function createChatLineHandler(
             return;
           }
           owner.bindRevision(
-            () => sent() || (reportTurn.current() && built.session.canContinueRecipient()),
+            () =>
+              (owner.work.submitted && reportTurn.target?.intent === 'continue'
+                ? reportTurn.destinationCurrent?.() === true
+                : reportTurn.current()) && built.session.canContinueRecipient(),
           );
         }
         const evidence = reportTurn
@@ -4532,7 +4535,7 @@ export function createChatLineHandler(
           : attempt
             ? owner?.automatic(attempt.frames, (source) =>
                 delegationHost?.isDeliveryPending(source)
-                  ? delegationHost.operator.worker(source.worker.id)?.revision
+                  ? delegationHost.deliveryRevision(source)
                   : undefined,
               )
             : undefined;
@@ -4596,6 +4599,18 @@ export function createChatLineHandler(
             deliveryPaused = false;
         });
         const finishInstruction = prepareInstruction?.();
+        const finishMandate = owner?.work.begin(
+          attempt
+            ? 'automatic'
+            : reportTurn
+              ? 'attachment'
+              : kind === 'user' &&
+                  !skillName &&
+                  (admit ? admit.manualInstruction === true : source?.attachmentOnly !== true)
+                ? 'user'
+                : 'derived',
+          reportTurn?.target,
+        );
         try {
           if (reportTurn && evidence) {
             const wire = [line, ...evidence.frames.map((frame) => frame.excerpt)].join('\n\n');
@@ -4604,6 +4619,11 @@ export function createChatLineHandler(
           else if (perspectives === undefined) await built.session.sendMessage(line);
           else await built.session.sendMessage(line, perspectives);
         } finally {
+          if (reportTurn?.target && !owner?.work.submitted)
+            emitOutput(
+              'Selected worker action was not started. Review Activity before trying again.',
+            );
+          finishMandate?.();
           finishInstruction?.();
           if (attempt) attempt.saved = receipt.saved;
           retainedForTitle = receipt.retainedForTitle === true && sent();

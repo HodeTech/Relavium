@@ -2271,9 +2271,16 @@ describe('AgentSession — authored memory request projection (ADR-0095)', () =>
     expect(Object.isFrozen(s.memoryPolicy)).toBe(true);
     expect(s.automaticCompactionAllowed).toBe(false);
     s.start();
+    const empty = s.retainedConversation;
+    expect(empty).toMatchObject({ visible: 0, complete: false, summarized: false });
     await s.sendMessage('q1');
+    expect(s.retainedConversation).toMatchObject({ visible: 1, complete: true, summarized: false });
     await s.sendMessage('q2');
     await s.sendMessage('q3');
+    const retained = s.retainedConversation;
+    expect(retained).toMatchObject({ visible: 1, complete: false, summarized: false });
+    expect(retained.bytes).toBeGreaterThan(empty.bytes ?? 0);
+    expect(JSON.stringify(retained)).not.toContain('q3');
     expect(captured.requests[2]?.messages.map((message) => message.content)).toEqual([
       [{ type: 'text', text: 'q2' }],
       [{ type: 'text', text: 'a2' }],
@@ -2401,6 +2408,12 @@ describe('AgentSession — context compaction + trim (ADR-0062)', () => {
     expect(result.kind).toBe('compacted');
     if (result.kind === 'compacted') {
       expect(result.summary).toBe('SUMMARY-TEXT');
+      expect(s.retainedConversation).toMatchObject({
+        visible: 1,
+        summarized: true,
+        complete: false,
+      });
+      expect(JSON.stringify(s.retainedConversation)).not.toContain('SUMMARY-TEXT');
       expect(result.keptMessageCount).toBe(2); // the last user+assistant exchange stays verbatim
     }
     // The summariser call used the AUTHORED compaction system prompt, and the conversation to summarise rode

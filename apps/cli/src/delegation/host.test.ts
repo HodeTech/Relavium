@@ -77,6 +77,8 @@ class FakeChild implements DelegatedChildSession {
     'ask_user',
   ];
   policy: SessionTurnPolicy | undefined;
+  readonly closeOutputStore = vi.fn(() => Promise.resolve());
+  readonly closeMcp = vi.fn(() => Promise.resolve());
   cancelled = false;
   #listener: ((event: SessionStreamHandleEvent) => void) | undefined;
   #release: ((error?: string) => void) | undefined;
@@ -178,7 +180,9 @@ function rig(options?: {
   readonly cwd?: string;
   readonly maxCostMicrocents?: number;
   readonly parentCost?: number;
+  readonly warn?: boolean;
   readonly childMaxTotalTokens?: number;
+  readonly childCostLimit?: number;
   readonly maxActive?: number;
   readonly maxDepth?: number;
   readonly onQuestion?: (question: import('./host.js').DelegatedQuestion) => void;
@@ -187,6 +191,7 @@ function rig(options?: {
   readonly hangNestedOnly?: boolean;
   readonly hangSecondTurnOnly?: boolean;
   readonly workerTimeoutMs?: number;
+  readonly now?: () => number;
 }) {
   const children: FakeChild[] = [];
   const built: { agent: AgentDefinition; options: Parameters<DelegationSessionFactory>[1] }[] = [];
@@ -217,6 +222,10 @@ function rig(options?: {
       ...(options?.onQuestion ? ['ask_user', 'delegate_task', 'delegation_control'] : []),
     ],
     parentMaxCostMicrocents: options?.maxCostMicrocents,
+    parentCostWarn: options?.warn === true,
+    ...(options?.childCostLimit === undefined
+      ? {}
+      : { childMaxCostMicrocents: options.childCostLimit }),
     ...(options?.childMaxTotalTokens === undefined
       ? {}
       : { childMaxTotalTokens: options.childMaxTotalTokens }),
@@ -230,10 +239,12 @@ function rig(options?: {
     parentCostMicrocents: () => options?.parentCost ?? 0,
     mode: () => 'ask',
     route: () => ({ provider: 'anthropic', model: 'claude-test' }),
-    now: () => {
-      clock += 10;
-      return clock;
-    },
+    now:
+      options?.now ??
+      (() => {
+        clock += 10;
+        return clock;
+      }),
     uuid:
       options?.uuid ??
       (() => {
@@ -881,6 +892,93 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
+  it.each(['parent', 'child'])(
+    'preserves an unread report at the exact %s spending limit',
+    async (scope) => {
+      const { host, children, outcomes } = rig(
+        scope === 'parent' ? { maxCostMicrocents: 34 } : { childCostLimit: 34 },
+      );
+      try {
+        const first = await host.delegateTask({ name: 'reader', task: 'first assignment' });
+        if (first.status !== 'accepted') throw new Error('launch refused');
+        const id = first.worker.id;
+        const [report] = await host.status([id], 1000);
+        const pending = outcomes[0];
+        if (!pending) throw new Error('Missing first result');
+        expect(host.isDeliveryPending(pending)).toBe(true);
+        const hold = await host.control({ action: 'send', id, message: 'check changes' });
+        if (hold.status !== 'refused') throw new Error('Unexpected follow-up');
+        expect(hold.reason).toContain('budget');
+        expect(host.isDeliveryPending(pending)).toBe(true);
+        expect(host.resultWasRead(id)).toBe(false);
+        expect((await host.status([id], 0))[0]).toEqual(report);
+        expect(children[0]?.sent).toHaveLength(1);
+        expect(outcomes).toHaveLength(1);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('keeps a warning separate from hard continuation limits without weakening the launch threshold', async () => {
+    const { host, children } = rig({ maxCostMicrocents: 34, warn: true });
+    try {
+      const first = await host.delegateTask({ name: 'reader', task: 'review' });
+      if (first.status !== 'accepted') throw new Error('Missing initial task');
+      const id = first.worker.id;
+      await host.status([id], 1000);
+      expect((await host.delegateTask({ name: 'reviewer', task: 'new' })).status).toBe('refused');
+      expect((await host.control({ action: 'send', id, message: 'one more' })).status).toBe('ok');
+      await host.status([id], 1000);
+      expect(children[0]?.sent).toHaveLength(2);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('retires idle conversations without losing their reports or a pinned delivery', async () => {
+    const { host, children, outcomes } = rig();
+    const ids: string[] = [];
+    try {
+      for (let n = 0; n < 18; n++) {
+        const first = await host.delegateTask({ name: 'reader', task: 'Review ' + String(n) });
+        if (first.status !== 'accepted') throw new Error('Missing initial task');
+        const id = first.worker.id;
+        ids.push(id);
+        await host.status([id], 1000);
+        const source = outcomes[n];
+        if (!source) throw new Error('Missing result');
+        if (n !== 0) host.recordDelivery(source, { state: 'dropped' });
+      }
+      const [pending, old, recent] = ids;
+      const first = outcomes[0];
+      if (!pending || !old || !recent || !first) throw new Error('Missing history');
+      expect(host.isDeliveryPending(first)).toBe(true);
+      expect(host.operator.contextStatus?.(pending)).toBe('pending');
+      expect(host.operator.contextStatus?.(old)).toBe('released');
+      expect(children[1]?.cancelled).toBe(true);
+      expect(children[0]?.cancelled).toBe(false);
+      expect(host.result(old)).toMatchObject({
+        worker: { status: 'completed', resultAvailable: true },
+        result: children[1]?.reply,
+      });
+      expect((await host.control({ action: 'send', id: old, message: 'again' })).status).toBe(
+        'refused',
+      );
+      expect(host.operator.contextStatus?.(recent)).toBe('idle');
+      host.recordDelivery(first, { state: 'dropped' });
+      expect(host.operator.contextStatus?.(recent)).toBe('released');
+      expect(host.operator.contextStatus?.(pending)).toBe('idle');
+      expect((await host.control({ action: 'send', id: pending, message: 'again' })).status).toBe(
+        'ok',
+      );
+      await host.status([pending], 1000);
+      expect(children[0]?.sent).toHaveLength(2);
+    } finally {
+      await host.close();
+    }
+  });
+
   it('queues a follow-up on a completed worker and settles the second turn', async () => {
     const { host, children, outcomes } = rig();
     const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
@@ -1064,6 +1162,60 @@ describe('the delegation host (2.6.N)', () => {
     expect(failed?.status === 'ok' ? failed.worker.error : undefined).toContain('time limit');
     expect(children[0]?.sent).toHaveLength(2);
     await host.close();
+  });
+
+  it('reserves bounded return capacity for questions and failures before promising delivery', async () => {
+    const questions: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built, children, outcomes } = rig({
+      hang: true,
+      onQuestion: (q) => questions.push(q),
+    });
+    try {
+      for (let i = 0; i < 33; i++) {
+        const launch = await host.delegateTask({ name: 'worker', task: 'check' });
+        if (launch.status !== 'accepted') throw new Error('missing child');
+        children[i]?.release('failed');
+        await host.status([launch.worker.id], 1000);
+      }
+      expect(outcomes).toHaveLength(32);
+      const first = outcomes[0];
+      if (!first) throw new Error('Missing outcome');
+      expect(host.isDeliveryPending(first)).toBe(true);
+      const launch = await host.delegateTask({ name: 'expert', task: 'choose' });
+      const ask = built[33]?.options.askUser;
+      if (!ask || launch.status !== 'accepted') throw new Error('Missing control');
+      const request: AskUserRequest = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Which way?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+      const refused = ask(request);
+      expect(questions).toHaveLength(0);
+      await expect(refused).resolves.toMatchObject({ kind: 'skipped' });
+      host.recordDelivery(first, { state: 'dropped' });
+      const admitted = ask(request);
+      expect(questions).toHaveLength(1);
+      await host.control({
+        action: 'answer',
+        id: launch.worker.id,
+        questionRevision: questions[0]?.worker.questionRevision,
+        message: 'Left',
+      });
+      await expect(admitted).resolves.toMatchObject({ kind: 'answered' });
+      children[33]?.release();
+      await host.status([launch.worker.id], 1000);
+      expect(outcomes).toHaveLength(33);
+    } finally {
+      await host.close();
+    }
   });
 
   it('accepts only a valid answer to the exact pending worker question', async () => {
@@ -1372,6 +1524,7 @@ describe('the delegation host (2.6.N)', () => {
         hang: true,
         maxDepth: 3,
         workerTimeoutMs: 100,
+        now: Date.now,
         childMaxTotalTokens: end === 'token limit' ? 17 : 0,
       });
       try {
@@ -1538,6 +1691,87 @@ describe('the delegation host (2.6.N)', () => {
     );
   });
 
+  it.each(['stop', 'error', 'timeout'] as const)(
+    'releases terminal child resources once after %s',
+    async (end) => {
+      vi.useFakeTimers();
+      const { host, children } = rig({ hang: true, now: Date.now, workerTimeoutMs: 1000 });
+      try {
+        const launch = await host.delegateTask({ name: 'audit', task: 'check' });
+        if (launch.status !== 'accepted') throw new Error('launch failed');
+        await vi.advanceTimersByTimeAsync(0);
+        const child = children[0];
+        if (!child) throw new Error('Missing child');
+        const { id } = launch.worker;
+        if (end === 'stop') host.stop(id);
+        if (end === 'error') child.release('failed');
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(host.operator.contextStatus?.(id)).toBe('released');
+        expect(host.result(id)).toMatchObject({
+          status: 'ok',
+          worker: { status: end === 'stop' ? 'stopped' : 'failed' },
+        });
+        expect(child.closeOutputStore).toHaveBeenCalledOnce();
+        expect(child.closeMcp).toHaveBeenCalledOnce();
+        await host.close();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(child.closeOutputStore).toHaveBeenCalledOnce();
+        expect(child.closeMcp).toHaveBeenCalledOnce();
+      } finally {
+        await host.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('honours the earlier assignment limit even before the event loop drains', async () => {
+    vi.useFakeTimers();
+    const { host, outcomes } = rig({ now: Date.now, workerTimeoutMs: 3500 });
+    try {
+      const launch = await host.delegateTask({ name: 'deadline', task: 'inspect' });
+      if (launch.status !== 'accepted') throw new Error('launch failed');
+      await vi.advanceTimersByTimeAsync(0);
+      const item = outcomes[0];
+      if (!item) throw new Error('Missing report');
+      vi.setSystemTime(Date.now() + 3499);
+      expect(host.isDeliveryPending(item)).toBe(true);
+      vi.setSystemTime(Date.now() + 1);
+      expect(host.isDeliveryPending(item)).toBe(false);
+      expect(host.delivery(item.worker.id, 1)?.state).toBe('dropped');
+      expect(host.result(item.worker.id)).toMatchObject({ result: item.result });
+    } finally {
+      await host.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])(
+    'retires delayed delivery at five minutes, preserving inspection (started %s)',
+    async (started) => {
+      vi.useFakeTimers();
+      const { host, outcomes } = rig({ now: Date.now });
+      try {
+        const launch = await host.delegateTask({ name: 'probe', task: 'inspect' });
+        if (launch.status !== 'accepted') throw new Error('launch failed');
+        await vi.advanceTimersByTimeAsync(0);
+        const item = outcomes[0];
+        if (!item) throw new Error('Missing report');
+        if (started) host.beginDelivery(item);
+        await vi.advanceTimersByTimeAsync(299999);
+        expect(host.isDeliveryPending(item)).toBe(true);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(host.isDeliveryPending(item)).toBe(false);
+        host.recordDelivery(item, { state: 'ready' });
+        expect(host.delivery(item.worker.id, 1)?.state).toBe(started ? 'unknown' : 'dropped');
+        expect(host.result(item.worker.id)).toMatchObject({ result: item.result });
+        expect(host.resultWasRead(item.worker.id)).toBe(false);
+        expect(outcomes).toHaveLength(1);
+      } finally {
+        await host.close();
+        vi.useRealTimers();
+      }
+    },
+  );
   it('keeps a complete tool read after losing queued delivery', async () => {
     const { host, outcomes, deliveries } = rig();
     try {
@@ -1964,7 +2198,7 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
-  it('bounds a worker’s descendant frame queue and drops the oldest result', async () => {
+  it('bounds a worker’s descendant frame queue and holds back overflow without displacing promised results', async () => {
     const { host, children, built } = rig({ hangFirstOnly: true, maxDepth: 2 });
     const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
     if (lead.status !== 'accepted') throw new Error('launch refused');
@@ -1977,7 +2211,7 @@ describe('the delegation host (2.6.N)', () => {
     }
     // Do NOT read them through delegation_status: a model read suppresses the automatic frame, so the
     // bounded queue must be filled by the nine settled results themselves. The lead's transcript receives
-    // every posted frame even when the delivery queue evicts one.
+    // every posted frame even when the delivery queue declines a new one.
     await vi.waitFor(() =>
       expect(
         host
@@ -1993,7 +2227,7 @@ describe('the delegation host (2.6.N)', () => {
     );
     expect(frames.match(/Result from a worker you started/gu)).toHaveLength(8);
     const delivered = [...frames.matchAll(/Worker: (g\d) \(/gu)].map((match) => match[1]);
-    expect(delivered).toHaveLength(8);
+    expect(delivered).toEqual(['g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6', 'g7']);
     expect(delivered.every((name) => name !== undefined)).toBe(true);
     await host.close();
   });
@@ -2502,6 +2736,186 @@ async function toolRead(
 }
 
 describe('bounded delegation tool reads', () => {
+  it('forgets one idle conversation only after the exact preview without losing reports or charges', async () => {
+    const { host, port, children } = rig();
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+      if (launch.status !== 'accepted') throw new Error('missing worker');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      expect(host.operator.previewForget?.(id)).toBeUndefined();
+      await toolRead(port.delegates, 'delegation_status', { ids: [id] });
+      const first = host.operator.previewForget?.(id);
+      if (!first) throw new Error('No forget action');
+      expect(host.operator.confirmForget?.({ ...first })).toBe(false);
+      await host.control({ action: 'send', id, message: 'Compare changes' });
+      await host.status([id], 1000);
+      await toolRead(port.delegates, 'delegation_status', { ids: [id] });
+      expect(host.operator.confirmForget?.(first)).toBe(false);
+      const next = host.operator.previewForget?.(id);
+      if (!next) throw new Error('No new forget action');
+      const result = host.result(id);
+      expect(next.scope).toEqual([{ id, revision: 2 }]);
+      expect(host.operator.confirmForget?.(next)).toBe(true);
+      expect(host.operator.confirmForget?.(next)).toBe(false);
+      expect(host.operator.contextStatus?.(id)).toBe('released');
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, result: 'found 3 issues' },
+      ]);
+      expect(await host.control({ action: 'send', id, message: 'Again' })).toMatchObject({
+        status: 'refused',
+      });
+      expect(children[0]?.sent).toHaveLength(2);
+      expect(host.result(id)).toEqual(result);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('retains idle nested reports separately when forgetting the lead and its child', async () => {
+    const { host, built, children, port } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    try {
+      const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw new Error('missing lead');
+      const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+      if (child.status !== 'accepted') throw new Error('missing child');
+      const id = lead.worker.id;
+      const childId = child.worker.id;
+      await nested.delegationStatus([childId], 1000);
+      children[0]?.release();
+      await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+      children[0]?.release();
+      await host.status([id], 1000);
+      await toolRead(port.delegates, 'delegation_status', { ids: [id] });
+      const scope = host.operator.previewForget?.(id);
+      if (!scope) throw new Error('No idle lead');
+      expect(scope.scope).toMatchObject([{ id }, { id: childId }]);
+      expect(host.operator.confirmForget?.(scope)).toBe(true);
+      expect(host.operator.contextStatus?.(childId)).toBe('released');
+      expect(host.operator.history?.(childId)).toMatchObject([
+        { revision: 1, result: 'found 3 issues' },
+      ]);
+      expect(
+        await host.control({ action: 'report', id: childId, reportRevision: 1 }),
+      ).toMatchObject({ status: 'refused' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it.each(['additional', 'replacement'] as const)(
+    'discovers without consumption and keeps each %s report attached to its assignment',
+    async (deliverable) => {
+      const { host, port, reads, outcomes } = rig();
+      try {
+        const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+        if (launch.status !== 'accepted') throw new Error('Launch failed');
+        const id = launch.worker.id;
+        await host.status([id], 1000);
+        const first = outcomes[0];
+        if (!first) throw new Error('No result');
+        const tool = (name: string, args: unknown) => toolRead(port.delegates, name, args);
+        const listing = await tool('delegation_status', { view: 'contexts' });
+        expect(listing.part.result).toMatchObject({
+          page: 1,
+          contexts: [{ id, assignmentRevision: 1, eligible: true, reports: [{ revision: 1 }] }],
+        });
+        expect(JSON.stringify(listing.part.result)).not.toContain('found 3 issues');
+        expect(host.isDeliveryPending(first)).toBe(true);
+        const control = {
+          id,
+          action: 'send',
+          assignmentRevision: 1,
+          message: 'Verify patch',
+          deliverable,
+        };
+        expect((await tool('delegation_control', control)).part.result).toMatchObject({
+          status: 'ok',
+        });
+        await host.status([id], 1000);
+        expect((await tool('delegation_control', control)).part.result).toMatchObject({
+          status: 'refused',
+        });
+        expect(host.isDeliveryPending(first)).toBe(false);
+        host.recordDelivery(first, { state: 'sent' });
+        expect(host.operator.history?.(id)).toMatchObject([
+          {
+            revision: 1,
+            delivery: deliverable === 'additional' ? 'Ready for parent' : 'Superseded',
+          },
+        ]);
+        expect(outcomes).toHaveLength(deliverable === 'additional' ? 3 : 2);
+        const current = outcomes.at(-1);
+        if (!current) throw new Error('Missing settlement');
+        const prior = outcomes[1];
+        if (!prior) throw new Error('Missing frame');
+        if (deliverable === 'additional') expect(host.deliveryRevision(prior)).toBe(1);
+        const report = { action: 'report', id, reportRevision: 1, assignmentRevision: 2 };
+        const preview = await toolRead(
+          port.delegates,
+          'delegation_control',
+          report,
+          'owner-session',
+          { maxBytes: 110, maxLines: 10 },
+        );
+        expect(preview.truncated).toBe(true);
+        expect(reads).not.toHaveBeenCalled();
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        expect((await tool('delegation_control', report)).part.result).toMatchObject({
+          status: 'ok',
+          result: 'found 3 issues',
+        });
+        await tool('delegation_control', report);
+        expect(reads.mock.calls).toEqual([
+          [{ recipientSessionId: 'owner-session', workerId: id, revision: 1 }],
+        ]);
+        if (deliverable === 'additional') expect(host.isDeliveryPending(prior)).toBe(false);
+        expect(host.deliveryRevision(current)).toBe(2);
+        expect(host.isDeliveryPending(current)).toBe(true);
+        expect(host.resultWasRead(id)).toBe(false);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('preserves the prior report for explicit collection when the next task fails', async () => {
+    const { host, port, outcomes, children } = rig({ hangSecondTurnOnly: true });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+      if (launch.status !== 'accepted') throw new Error('Launch failed');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      await host.control({ action: 'send', message: 'Check patch', id, assignmentRevision: 1 });
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Paused during follow-up' },
+      ]);
+      children[0]?.release('second turn failed');
+      const [failed] = await host.status([id], 1000);
+      expect(failed).toMatchObject({
+        status: 'ok',
+        worker: { status: 'failed', resultAvailable: false },
+      });
+      expect(failed).not.toHaveProperty('result');
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Earlier report · Read explicitly' },
+      ]);
+      expect(outcomes).toHaveLength(2);
+      const { part } = await toolRead(port.delegates, 'delegation_control', {
+        id,
+        action: 'report',
+        reportRevision: 1,
+      });
+      expect(part.result).toMatchObject({
+        result: 'found 3 issues',
+        worker: { status: 'completed' },
+      });
+    } finally {
+      await host.close();
+    }
+  });
+
   it.each(['delegation_status', 'delegation_control'])(
     'acknowledges only the complete, current %s response',
     async (name) => {

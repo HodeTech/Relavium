@@ -59,7 +59,9 @@ export interface WorkerStopPreview {
 
 /** The live host issues a frozen review and accepts only that exact object.
  * Inspection never collects or dispatches a result. */
+export type WorkerIntent = 'continue' | 'independent' | 'handoff';
 export interface WorkerAttachmentPreview {
+  readonly intent?: WorkerIntent;
   readonly id: string;
   readonly revision: number;
   readonly excerpt: string;
@@ -74,6 +76,7 @@ export interface WorkerAttachmentPort {
   readonly preview: (
     id: string,
     revision: number,
+    intent?: WorkerIntent,
   ) => WorkerAttachmentPreview | { readonly reason: string };
   /** Revalidate the issuing session, source, revision, route and policy.
    * Success changes only the local draft. */
@@ -82,7 +85,16 @@ export interface WorkerAttachmentPort {
   ) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
 }
 
+export type ContextStatus = 'idle' | 'pending' | 'released' | 'no-history' | 'summary' | 'partial';
+export interface ForgetPreview {
+  readonly id: string;
+  readonly scope: readonly { readonly id: string; readonly revision: number }[];
+}
 export interface WorkerActivity {
+  readonly previewForget?: (id: string) => ForgetPreview | undefined;
+  readonly confirmForget?: (preview: ForgetPreview) => boolean;
+  readonly history?: (id: string) => readonly import('./report-history.js').PreviousReport[];
+  readonly contextStatus?: (id: string) => ContextStatus | undefined;
   readonly attachment?: WorkerAttachmentPort;
   /** One stable root order per inspector. Later arrivals append without moving a selection. */
   readonly openRoots?: () => (offset: number) => WorkerPage;
@@ -101,6 +113,9 @@ export interface WorkerActivity {
 }
 
 interface Owner {
+  readonly forgetScope?: () => ForgetPreview['scope'] | undefined;
+  readonly forget?: () => void;
+  readonly contextStatus?: () => ContextStatus | undefined;
   readonly result: () => DelegationResult;
   readonly transcript: () => readonly DelegationTranscriptEntry[];
   readonly stop: () => boolean;
@@ -161,6 +176,11 @@ export class WorkerProjection {
   #roots: Entry[] = [];
   readonly #alerts = new Map<string, WorkerAlert>();
   readonly #listeners = new Set<() => void>();
+  readonly #history: import('./report-history.js').ReportHistory | undefined;
+  constructor(history?: import('./report-history.js').ReportHistory) {
+    this.#history = history;
+  }
+  readonly #forget = new WeakSet<ForgetPreview>();
   readonly #previews = new WeakMap<WorkerStopPreview, number>();
   #counts: Counts = empty;
   #attentionCount = 0;
@@ -193,6 +213,38 @@ export class WorkerProjection {
       return entry?.row.revision === revision && entry.delivery?.revision === revision
         ? entry.delivery.label
         : undefined;
+    },
+    history: (id: string) => (this.#entries.has(id) ? (this.#history?.summaries(id) ?? []) : []),
+    previewForget: (id: string) => {
+      const scope = this.#entries.get(id)?.owner?.forgetScope?.();
+      if (!scope?.length) return;
+      const preview = Object.freeze({
+        id,
+        scope: Object.freeze(scope.map((row) => Object.freeze(row))),
+      });
+      this.#forget.add(preview);
+      return preview;
+    },
+    confirmForget: (preview: ForgetPreview) => {
+      if (!this.#forget.delete(preview)) return false;
+      const owner = this.#entries.get(preview.id)?.owner;
+      const current = owner?.forgetScope?.();
+      if (
+        !owner?.forget ||
+        !current ||
+        current.length !== preview.scope.length ||
+        !current.every(
+          ({ id, revision }, i) =>
+            id === preview.scope[i]?.id && revision === preview.scope[i]?.revision,
+        )
+      )
+        return false;
+      owner.forget();
+      return true;
+    },
+    contextStatus: (id: string) => {
+      const entry = this.#entries.get(id);
+      return entry && !entry.owner ? 'released' : entry?.owner?.contextStatus?.();
     },
     inspect: (id: string) => this.assignments.get(id),
     result: (id: string) => this.#result(id),

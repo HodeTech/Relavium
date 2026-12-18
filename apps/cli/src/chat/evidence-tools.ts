@@ -59,6 +59,16 @@ export class EvidenceTools {
     // Preserve the registry's provider-executed and grant denials.
     // A child can already be waiting while its parent still has only the
     // launch receipt. Answer checks do not depend on receiving its report.
+    if (evidence.work.check([call])) return refuse(call.name);
+    // The port replaces model wording with the host-owned, reviewed input.
+    if (
+      evidence.work.targeted &&
+      this.#delegation &&
+      ((call.name === 'delegation_control' &&
+        ctx.delegationControl === this.#delegation.delegationControl) ||
+        (call.name === 'delegate_task' && ctx.delegateTask === this.#delegation.delegateTask))
+    )
+      return ctx;
     const restricted = evidence.restricted();
     if (
       (!restricted && call.name !== 'delegation_control') ||
@@ -104,7 +114,12 @@ export class EvidenceTools {
       const parsed = DelegationControlSchema.safeParse(call.args);
       if (!parsed.success) return ctx; // existing validation failure
       const control = parsed.data;
-      if (control.action === 'stop' || (control.action === 'send' && !restricted)) return ctx;
+      if (
+        control.action === 'report' ||
+        control.action === 'stop' ||
+        (control.action === 'send' && (!restricted || evidence.canContinue(control.id)))
+      )
+        return ctx;
       const answer = turn && this.#answers.get(turn)?.get(control.id);
       if (
         control.action === 'answer' &&

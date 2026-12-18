@@ -1,3 +1,4 @@
+import { intentLabels } from '../delegation/report-selection.js';
 import { attachmentDisplay } from '../delegation/attachment-display.js';
 import { displayText } from '../delegation/worker-assignment.js';
 import type {
@@ -28,12 +29,14 @@ export function completedDirectWorker(row: ActivityWorker | undefined): row is A
 export function attachmentOffer(
   operator: WorkerActivity | undefined,
   row: ActivityWorker | undefined,
+  intent?: import('../delegation/worker-activity.js').WorkerIntent,
 ) {
   if (!operator?.attachment || !completedDirectWorker(row)) return;
-  const review = operator.attachment.preview(row.id, row.revision);
+  const review = operator.attachment.preview(row.id, row.revision, intent);
   if ('reason' in review) return { reason: flowLine(displayText(review.reason)) };
   if (
     !Object.isFrozen(review) ||
+    review.intent !== intent ||
     review.id !== row.id ||
     review.revision !== row.revision ||
     !review.excerpt.trim() ||
@@ -79,12 +82,27 @@ export function attachmentReview(
       ...field('Prior delivery', review.delivery),
       ...(review.mayHaveSeen ? ['This model may already have seen the result.'] : []),
       review.mode === 'plan' ? 'This message · Plan' : 'This message · Ask',
-      'Attach adds to your draft. It sends nothing.',
+      ...(review.intent
+        ? [
+            intentLabels[review.intent],
+            'Prepare a draft. Nothing is sent until you submit.',
+            review.intent === 'continue'
+              ? 'Your new instruction goes to the same agent with its eligible earlier conversation. Recheck changed files.'
+              : review.intent === 'independent'
+                ? 'Write a clean task yourself. The new worker receives only that task and local read tools. No previous report, prior chat or relay. This separates inputs only.'
+                : 'Your new instruction and the excerpt below go to a fresh reviewer with local read tools. This is not a blind review.',
+            'The main agent receives the answer. Both requests may cost money.',
+          ]
+        : ['Attach adds to your draft. It sends nothing.']),
       'Sending may cost money and keep this text in chat history.',
       'Replies and summaries may quote it, including in exports.',
-      review.clipped ? 'Clipped excerpt' : 'Full excerpt · no clipping',
-      'Worker text · original lines numbered',
-      ...excerpt,
+      ...(review.intent === 'continue' || review.intent === 'independent'
+        ? []
+        : [
+            review.clipped ? 'Clipped excerpt' : 'Full excerpt · no clipping',
+            'Worker text · original lines numbered',
+            ...excerpt,
+          ]),
     ],
   };
 }
@@ -93,7 +111,7 @@ export function attachmentForm(review: WorkerAttachmentPreview): PopupContent {
   return {
     kind: 'form',
     guarded: true,
-    summary: 'Use result in next message',
+    summary: review.intent ? intentLabels[review.intent] : 'Use result in next message',
     radio: {
       verb: 'choose',
       label:
@@ -103,7 +121,7 @@ export function attachmentForm(review: WorkerAttachmentPreview): PopupContent {
       initial: 'back',
       options: [
         { id: 'back', label: 'Back' },
-        { id: 'attach', label: 'Attach' },
+        { id: 'attach', label: review.intent ? 'Prepare draft' : 'Attach' },
       ],
     },
     warning: 'Nothing is sent until you send your instructions.',

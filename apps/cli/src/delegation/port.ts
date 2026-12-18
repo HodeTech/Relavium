@@ -6,6 +6,8 @@ import {
   type ToolDispatchOutcome,
   type ToolRegistry,
 } from '@relavium/core';
+import type { WorkMandate } from '../chat/work-mandate.js';
+import type { WorkTarget } from './report-selection.js';
 import { parseSessionToolCallId } from '@relavium/shared';
 import type {
   DelegatedAgentSummary,
@@ -46,6 +48,7 @@ export function withRelayCard(ctx: DispatchContext, card: RelayCard): DispatchCo
 export interface PendingToolRead {
   readonly recipientSessionId: string;
   readonly card?: RelayCard;
+  readonly contributing?: (id: string, revision: number) => void;
   readonly current?: () => boolean;
   readonly maxLines: number;
   readonly stage: (item: DelegationResult, consume: () => void) => void;
@@ -60,6 +63,7 @@ export interface PendingToolRead {
  * fault, never a silent no-op: a background action cannot start before the surface is wired.
  */
 export interface DelegationDelegates {
+  readonly observe?: () => (id: string) => number | undefined;
   readonly questionOwner?: (
     request: AskUserRequest,
     recipientSessionId: string,
@@ -71,6 +75,12 @@ export interface DelegationDelegates {
   ) => Promise<DelegationLaunch>;
   readonly listAgents: () => Promise<readonly DelegatedAgentSummary[]>;
   readonly delegateTask: (spec: EphemeralAgentSpec, callId?: string) => Promise<DelegationLaunch>;
+  readonly freshTask?: (target: WorkTarget, callId?: string) => Promise<DelegationLaunch>;
+  readonly delegationLookup?: (
+    view: 'contexts' | 'models',
+    page: number,
+    read?: PendingToolRead,
+  ) => Promise<unknown>;
   readonly delegationStatus: (
     ids: readonly string[] | undefined,
     waitMs: number | undefined,
@@ -126,6 +136,11 @@ export function createDelegationPort(): DelegationPort {
   };
   return {
     delegates: {
+      observe: () => {
+        const bound = generation;
+        const snapshot = host?.delegates.observe?.();
+        return (id) => (bound === generation ? snapshot?.(id) : undefined);
+      },
       questionOwner: (request, recipient) => {
         const bound = generation;
         const match = host?.delegates.questionOwner?.(request, recipient);
@@ -142,7 +157,17 @@ export function createDelegationPort(): DelegationPort {
       invokeAgent: (nodeId, input, callId) =>
         hostOrThrow().delegates.invokeAgent(nodeId, input, callId),
       listAgents: () => hostOrThrow().delegates.listAgents(),
+      freshTask: async (target, callId) =>
+        hostOrThrow().delegates.freshTask?.(target, callId) ?? {
+          status: 'refused',
+          reason: 'This assignment is unavailable.',
+        },
       delegateTask: (spec, callId) => hostOrThrow().delegates.delegateTask(spec, callId),
+      delegationLookup: async (view, page, read) =>
+        hostOrThrow().delegates.delegationLookup?.(view, page, boundRead(read)) ?? {
+          status: 'refused',
+          reason: 'Lookup unavailable.',
+        },
       delegationStatus: (ids, waitMs, read) =>
         hostOrThrow().delegates.delegationStatus(ids, waitMs, boundRead(read)),
       delegationControl: (control, read) =>
@@ -186,6 +211,7 @@ export function delegationDispatch(
   ctx: Parameters<ToolRegistry['dispatch']>[1],
   delegates: DelegationDelegates | undefined,
   recipientSessionId: string,
+  mandate?: WorkMandate,
 ) {
   if (!delegates) return;
   const status =
@@ -196,22 +222,63 @@ export function delegationDispatch(
     (call.name === 'delegate_task' && ctx.delegateTask === delegates.delegateTask) ||
     (call.name === 'invoke_agent' && ctx.invokeAgent === delegates.invokeAgent);
   if (!status && !control && !launch) return;
+  const contributions: { id: string; revision: number; source: 'worker-tool' }[] = [];
   const pending = new Map<unknown, () => void>();
   const card = control ? relayCards.get(ctx) : undefined;
   if (card) relayCards.delete(ctx);
   const read: PendingToolRead = {
     ...(card ? { card } : {}),
     recipientSessionId,
+    contributing: (id, revision) => contributions.push({ id, revision, source: 'worker-tool' }),
     maxLines: (ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS).maxLines,
     stage: (item, consume) => pending.set(item, consume),
   };
-  const context: Partial<DelegationDelegates> = status
-    ? { delegationStatus: (ids, waitMs) => delegates.delegationStatus(ids, waitMs, read) }
-    : control
-      ? { delegationControl: (input) => delegates.delegationControl(input, read) }
-      : launchDispatch(call.name, ctx, delegates);
+  const unavailable = {
+    status: 'refused',
+    reason: 'This reviewed assignment is no longer current.',
+  } as const;
+  const context: Partial<DelegationDelegates> =
+    mandate?.targeted && control
+      ? {
+          delegationControl: async () => {
+            const target = mandate.take();
+            if (!target || target.intent !== 'continue') return unavailable;
+            return delegates.delegationControl(
+              {
+                action: 'send',
+                id: target.id,
+                message: target.instruction,
+                assignmentRevision: target.revision,
+              },
+              read,
+            );
+          },
+        }
+      : mandate?.targeted && launch
+        ? {
+            delegateTask: async () => {
+              const target = mandate.take();
+              if (!target || target.intent === 'continue' || !delegates.freshTask)
+                return unavailable;
+              return delegates.freshTask(target, ctx.effectAttempt?.toolCallId);
+            },
+          }
+        : status
+          ? {
+              delegationStatus: (ids, waitMs) => delegates.delegationStatus(ids, waitMs, read),
+              ...(delegates.delegationLookup && ctx.delegationLookup === delegates.delegationLookup
+                ? {
+                    delegationLookup: (view: 'contexts' | 'models', page: number) =>
+                      delegates.delegationLookup?.(view, page, read) ?? Promise.resolve(undefined),
+                  }
+                : {}),
+            }
+          : control
+            ? { delegationControl: (input) => delegates.delegationControl(input, read) }
+            : launchDispatch(call.name, ctx, delegates);
   return {
     context,
+    contributions,
     returned(outcome: ToolDispatchOutcome, protect: () => void) {
       const part = unwrapUntrusted(outcome.toolResult);
       // No worker or payload crossed the boundary on a fresh, empty status read.

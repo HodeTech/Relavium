@@ -1,4 +1,8 @@
-import { DELEGATION_DELIVERY_MAX_CHARS } from '@relavium/shared';
+import {
+  DELEGATION_DELIVERY_MAX_CHARS,
+  DELEGATION_CONTEXT_MAX_CHARS,
+  DELEGATION_FOLLOW_UP_MAX_CHARS,
+} from '@relavium/shared';
 import type { LiveEvidence } from '../chat/live-evidence.js';
 import type { SubmittedNoteSource } from '../notes/quote-sources.js';
 import type { OnBudgetPause } from '../popups/report-port.js';
@@ -7,14 +11,31 @@ import type {
   WorkerActivity,
   WorkerAttachmentPreview,
   WorkerAttachmentPort,
+  WorkerIntent,
 } from './worker-activity.js';
 
 export type ReviewedReport = WorkerAttachmentPreview & { readonly title: string };
 export type ReportTurn = {
   readonly reports: readonly ReviewedReport[];
   readonly current: () => boolean;
+  readonly target?: WorkTarget;
+  readonly destinationCurrent?: () => boolean;
   readonly dispatched: () => void;
 };
+export interface WorkTarget {
+  readonly intent: WorkerIntent;
+  readonly id: string;
+  readonly revision: number;
+  readonly instruction: string;
+  readonly handoff?: string;
+  readonly current: () => boolean;
+}
+export const intentLabels = {
+  continue: 'Continue with this agent',
+  independent: 'Start independently',
+  handoff: 'New agent with handoff',
+} as const;
+
 export interface ReportSubmit {
   readonly text: string;
   readonly display: string;
@@ -98,11 +119,16 @@ export class ReportSelection implements WorkerAttachmentPort {
     this.#unsubscribe = host.operator.subscribe(() => this.refresh());
   }
 
+  #continuable(id: string) {
+    const context = this.#host.operator.contextStatus?.(id);
+    return context === 'idle' || context === 'summary' || context === 'partial';
+  }
   #valid(report: WorkerAttachmentPreview): boolean {
     const row = this.#host.operator.worker(report.id);
     const receipt = this.#host.delivery(report.id, report.revision);
     return (
       !this.#closed &&
+      (report.intent !== 'continue' || this.#continuable(report.id)) &&
       row?.revision === report.revision &&
       row.status === 'completed' &&
       row.resultAvailable === true &&
@@ -121,7 +147,11 @@ export class ReportSelection implements WorkerAttachmentPort {
     );
   }
 
-  preview = (id: string, revision: number): WorkerAttachmentPreview | { reason: string } => {
+  preview = (
+    id: string,
+    revision: number,
+    intent?: WorkerIntent,
+  ): WorkerAttachmentPreview | { reason: string } => {
     if (this.#closed || !this.#host.idle() || this.#phase !== 'draft') return { reason: waiting };
     if (!this.#host.valid()) return { reason: changed };
     const row = this.#host.operator.worker(id);
@@ -134,6 +164,10 @@ export class ReportSelection implements WorkerAttachmentPort {
       row.question
     )
       return { reason: unavailable };
+    if ((intent && this.#reports.length) || this.#reports.some((item) => item.intent))
+      return { reason: 'Remove the current selection before choosing a worker.' };
+    if (intent === 'continue' && !this.#continuable(id))
+      return { reason: 'Earlier conversation unavailable. Start fresh or use a handoff.' };
     if (this.#reports.some((report) => report.id === id))
       return { reason: 'Already attached to your draft.' };
     const delivery = this.#host.delivery(id, revision);
@@ -144,10 +178,26 @@ export class ReportSelection implements WorkerAttachmentPort {
     const data = attachmentDisplay(this.#host.binding.inert(result.result));
     if (!data.trim()) return { reason: unavailable };
     const mode = this.#host.mode();
+    const excerpt = frame(data, result.truncated === true);
+    if (intent === 'handoff' && excerpt.excerpt.length > DELEGATION_CONTEXT_MAX_CHARS)
+      return { reason: 'Report is too large for a handoff. Use a shorter reviewed brief.' };
     const issued: WorkerAttachmentPreview = Object.freeze({
       id,
       revision,
-      ...frame(data, result.truncated === true),
+      ...(intent ? { intent } : {}),
+      ...(intent === 'continue'
+        ? {
+            excerpt:
+              '[Selected agent. Use delegation_control send with id "selected". Only the new user instruction will reach this agent. Do not launch a replacement.]',
+            clipped: false,
+          }
+        : intent === 'independent'
+          ? {
+              excerpt:
+                '[Independent review requested. Use delegate_task once. The host supplies only the new user instruction and read tools. Do not continue another worker.]',
+              clipped: false,
+            }
+          : excerpt),
       delivery: delivery.label,
       mayHaveSeen: delivery.state !== 'dropped' || delivery.toolRead === true,
       destination: attachmentDisplay(this.#host.destination),
@@ -170,7 +220,9 @@ export class ReportSelection implements WorkerAttachmentPort {
       return { ok: false as const, reason: changed };
     if (!this.#host.idle() || this.#phase !== 'draft')
       return { ok: false as const, reason: waiting };
-    const title = attachmentDisplay(this.#host.operator.worker(preview.id)?.name ?? 'Worker');
+    const title =
+      (preview.intent ? intentLabels[preview.intent] + ' · ' : '') +
+      attachmentDisplay(this.#host.operator.worker(preview.id)?.name ?? 'Worker');
     const next = [...this.#reports, { ...preview, title }];
     if (next.length > 8 || !fits(next.map((report) => report.excerpt).join('\n\n')))
       return { ok: false as const, reason: limit };
@@ -229,6 +281,19 @@ export class ReportSelection implements WorkerAttachmentPort {
       return;
     }
     const reports = this.#reports;
+    const first = reports[0];
+    if (
+      first?.intent &&
+      ((input.source?.text ?? input.display).trim() !== input.text.trim() ||
+        input.source?.fileMarkers?.length ||
+        input.source?.fileTouches?.length ||
+        input.text.length > DELEGATION_FOLLOW_UP_MAX_CHARS)
+    ) {
+      this.#host.note(
+        'Write a fresh instruction of up to 8,000 characters without attachments or expansions.',
+      );
+      return;
+    }
     let sent = false;
     this.#phase = 'preparing';
     this.#publish();
@@ -236,8 +301,31 @@ export class ReportSelection implements WorkerAttachmentPort {
     try {
       await this.#host.send(
         {
-          reports,
+          reports:
+            first?.intent === 'handoff'
+              ? [
+                  {
+                    ...first,
+                    excerpt:
+                      '[Start a new worker with the reviewed handoff. Use delegate_task once. The host supplies the new instruction and the reviewed report.]',
+                  },
+                ]
+              : reports,
+          ...(first?.intent
+            ? {
+                target: {
+                  intent: first.intent,
+                  id: first.id,
+                  revision: first.revision,
+                  instruction: input.text,
+                  ...(first.intent === 'handoff' ? { handoff: first.excerpt } : {}),
+                  current,
+                },
+              }
+            : {}),
           current,
+          destinationCurrent: () =>
+            !this.#closed && this.#host.mode() === this.#mode && this.#host.valid(),
           dispatched: () => {
             if (this.#phase !== 'preparing') return;
             sent = true;

@@ -906,6 +906,9 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   /** Engine delegate for `delegate_task` — start one ephemeral, clamped specialist. */
   readonly delegateTask?: (spec: EphemeralAgentSpec) => Promise<DelegationLaunch>;
   /** Engine delegate for `delegation_status` — inspect, and optionally wait for, delegated work. */
+  /** Host admission over an entire proposed response, before its first effect. */
+  readonly checkToolBatch?: (calls: readonly ToolCallPart[]) => string | undefined;
+  readonly delegationLookup?: (view: 'contexts' | 'models', page: number) => Promise<unknown>;
   readonly delegationStatus?: (
     ids: readonly string[] | undefined,
     waitMs: number | undefined,

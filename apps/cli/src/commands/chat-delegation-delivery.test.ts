@@ -79,9 +79,14 @@ async function openChat(
   providers: ReturnType<typeof scriptedResolver>,
   racing = false,
   withdrawn = false,
-  launches?: { readonly inline: boolean; readonly children: ReturnType<typeof scriptedResolver> },
+  launches?: {
+    readonly inline: boolean;
+    readonly cap?: number;
+    readonly children: ReturnType<typeof scriptedResolver>;
+  },
   interactiveReports = false,
 ) {
+  let childSequence = 0;
   const delegation = createDelegationPort();
   let accepted: number | undefined = AUTO_RISKS_VERSION;
   const acceptance = createAutoAcceptance({ initial: accepted, read: () => accepted });
@@ -156,12 +161,13 @@ async function openChat(
           providers: launches?.children ?? providers,
           chat: resolveConfig({}).chat,
           now: Date.now,
-          uuid: () => 'child-delivery',
+          uuid: () => 'child-delivery-' + String(++childSequence),
         }),
         projectConfigDir: launches ? join(cwd, '.relavium') : undefined,
         homeDir: home,
         providers,
         parentMaxCostMicrocents: undefined,
+        ...(launches?.cap === undefined ? {} : { childMaxTotalTokens: launches.cap }),
       },
     },
     {
@@ -475,6 +481,56 @@ function workerToolRound(...calls: [string, string, unknown][]): StreamChunk[] {
   }
   return [...chunks, stop('tool_use')];
 }
+
+it.each([true, false])(
+  'rechecks automatic return authority after the first parent request (inline %s)',
+  async (inline) => {
+    const real = Date.now;
+    let delay = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + delay);
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver(
+      [workerToolRound(['roster', 'list_agents', {}]), textTurn('unexpected second send')],
+      'openai',
+      (request) => {
+        requests.push(request);
+        delay = 300001;
+      },
+    );
+    const { built, persister, handler, delegation, close } = await openChat(
+      providers,
+      false,
+      true,
+      { inline, children: scriptedResolver([textTurn('EXACT_REPORT_MARKER')], 'openai') },
+    );
+    const ended = latch();
+    const detach = built.handle.subscribe((event) => {
+      if (event.type === 'session:turn_completed') ended.resolve();
+    });
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Lookup',
+        task: 'Read current files.',
+        tools: [],
+      });
+      if (launch.status !== 'accepted') throw new Error('Missing assignment');
+      await ended.promise;
+      expect(JSON.stringify(requests[0]?.messages)).toContain('EXACT_REPORT_MARKER');
+      expect(JSON.stringify(requests.slice(1).map((req) => req.messages))).not.toContain(
+        'EXACT_REPORT_MARKER',
+      );
+      expect(handler.delegationHost?.result(launch.worker.id)).toMatchObject({
+        result: 'EXACT_REPORT_MARKER',
+      });
+    } finally {
+      detach();
+      clock.mockRestore();
+      await close();
+    }
+  },
+);
 
 it.each([true, false])(
   'an empty status read allows the first worker in the same turn (inline %s)',
@@ -862,6 +918,8 @@ it.each([true, false])(
       expect(child).toMatchObject({ parentId: lead.id, depth: 2, turns: 1 });
       const earlier = loadSessionActivity(client.db, built.sessionId);
       expect(earlier.damaged).toBe(0);
+      expect(tree.contextStatus?.(child.id)).toBe('idle');
+      expect(earlier.workerEvidence?.get(child.id)?.activity).not.toHaveProperty('contextStatus');
       expect(earlier.workerEvidence?.get(child.id)?.activity).toEqual(child);
       expect(earlier.workerEvidence?.get(lead.id)?.activity).toEqual(lead);
       expect(earlier.workerResults.get(child.id)).toBe('nested observation');
@@ -1193,3 +1251,323 @@ it.each([true, false])(
   },
   10000,
 );
+
+function measured(chunks: StreamChunk[]): StreamChunk[] {
+  return chunks.map((chunk) =>
+    chunk.type === 'stop'
+      ? { ...chunk, usage: { kind: 'complete', usage: { inputTokens: 30, outputTokens: 12 } } }
+      : chunk,
+  );
+}
+describe.each([false, true])('worker conversation on the inline host %s', (inline) => {
+  it.each(['direct', 'catalog', 'none', 'window', 'cap', 'turn'])(
+    'checks %s continuity after an unrelated parent message',
+    async (mode) => {
+      const catalog = mode === 'catalog' || mode === 'none' || mode === 'window';
+      const dir = join(cwd, '.relavium', 'agents');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'reviewer.agent.yaml'),
+        [
+          'id: reviewer',
+          'provider: openai',
+          'model: gpt-6.1-terra',
+          'system_prompt: Check changes.',
+          ...(mode === 'window'
+            ? ['memory: {type: window, window_size: 1}']
+            : mode === 'none'
+              ? ['memory: {type: none}']
+              : []),
+          'tools: [read_file]',
+          '',
+        ].join('\n'),
+      );
+      for (const key of ['a', 'b', 'c']) writeFileSync(join(cwd, key + '.md'), 'RAW_MARKER_' + key);
+      const requests: LlmRequest[] = [];
+      const root = scriptedResolver(
+        Array.from({ length: 17 }, (_, i) => textTurn('Root ' + String(i))),
+        'openai',
+      );
+      const child = scriptedResolver(
+        [
+          workerToolRound(
+            ...['a', 'b', 'c'].map((key): [string, string, unknown] => [
+              key,
+              'read_file',
+              { path: key + '.md' },
+            ]),
+          ),
+          textTurn('REPORT_ZERO'),
+          ...Array.from({ length: 10 }, (_, i) => textTurn('Report ' + String(i))),
+        ].map(measured),
+        'openai',
+        (q) => requests.push(q),
+      );
+      const { delegation, built, persister, handler, close } = await openChat(root, false, false, {
+        children: child,
+        inline,
+        ...(mode === 'cap' ? { cap: 84 } : {}),
+      });
+      const { delegates } = delegation;
+      try {
+        persister.start();
+        built.session.start();
+        const first = catalog
+          ? await delegates.invokeAgent('reviewer', { task: 'ASSIGN_FIRST' })
+          : await delegates.delegateTask({
+              name: 'Reader',
+              task: 'ASSIGN_FIRST',
+              role: 'CHECK_ROLE',
+              tools: ['read_file'],
+            });
+        if (first.status !== 'accepted') throw new Error('Missing accepted first task');
+        const id = first.worker.id;
+        const tree = handler.reports?.activity?.delegations?.operator;
+        const delivered = async (n: number) => {
+          await vi.waitFor(() => expect(tree?.delivery?.(id, n)).toContain('frame saved'), {
+            timeout: 2200,
+          });
+        };
+        await delivered(1);
+        expect(requests).toHaveLength(2);
+        expect(JSON.stringify(requests[1]?.messages)).toContain('RAW_MARKER_c');
+        await handler.processLine('UNRELATED_PARENT');
+        const subsequent = (n: number) =>
+          delegates.delegationControl({ action: 'send', id, message: 'FOLLOW_' + String(n) });
+        const retry = await subsequent(2);
+        if (mode === 'cap') {
+          expect(retry.status).toBe('refused');
+          expect(requests).toHaveLength(2);
+          expect(tree?.worker(id)?.resultAvailable).toBe(true);
+          return;
+        }
+        await delivered(2);
+        const wire = JSON.stringify(requests[2]?.messages);
+        expect(wire.includes('ASSIGN_FIRST')).toBe(mode !== 'none');
+        expect(wire.includes('REPORT_ZERO')).toBe(mode !== 'none');
+        expect(wire).toContain('FOLLOW_2');
+        expect(wire).not.toContain('UNRELATED_PARENT');
+        expect(wire).not.toContain('RAW_MARKER_');
+        if (!catalog) expect(wire).toContain('CHECK_ROLE');
+        if (mode === 'none' || mode === 'window') {
+          expect((await subsequent(3)).status).toBe('ok');
+          await delivered(3);
+          const last = JSON.stringify(requests[3]?.messages);
+          expect(last).toContain('FOLLOW_3');
+          expect(last.includes('FOLLOW_2')).toBe(mode === 'window');
+          expect(last.includes('Report 0')).toBe(mode === 'window');
+          for (const excluded of ['ASSIGN_FIRST', 'REPORT_ZERO', 'RAW_MARKER_', 'UNRELATED_PARENT'])
+            expect(last).not.toContain(excluded);
+          return;
+        }
+        if (mode === 'turn') {
+          for (let n = 3; n <= 8; n++) {
+            await subsequent(n);
+            await delivered(n);
+          }
+          const ninth = await subsequent(9);
+          expect(ninth.status).toBe('refused');
+          expect(requests).toHaveLength(9);
+          expect(tree?.worker(id)).toMatchObject({ status: 'completed', resultAvailable: true });
+          expect(tree?.delivery?.(id, 8)).toContain('frame saved');
+        } else {
+          const fresh = await delegates.delegateTask({
+            name: 'Reader',
+            task: 'NEW_ASSIGNMENT',
+            tools: [],
+          });
+          if (fresh.status !== 'accepted') throw new Error('Missing accepted fresh task');
+          await vi.waitFor(() => expect(requests).toHaveLength(4), { timeout: 2200 });
+          expect(fresh.worker.id).not.toBe(id);
+          const next = JSON.stringify(requests.at(-1)?.messages);
+          expect(next).not.toContain('REPORT_ZERO');
+          expect(next).not.toContain('ASSIGN_FIRST');
+        }
+      } finally {
+        await close();
+      }
+    },
+    10000,
+  );
+});
+
+it.each([true, false])(
+  'finds the same reviewer after unrelated discussion without sending parent history (%s)',
+  async (inline) => {
+    const childRequests: LlmRequest[] = [];
+    const requests: LlmRequest[] = [];
+    const steps: StreamChunk[][] = [
+      workerToolRound([
+        'start',
+        'delegate_task',
+        { name: 'Code reader', task: 'Review queue', tools: [] },
+      ]),
+      textTurn('Started'),
+      textTurn('First delivery'),
+      textTurn('Other topic'),
+    ];
+    const parent = scriptedResolver(steps, 'openai', (r) => requests.push(r));
+    const { handler, built, persister, close } = await openChat(parent, false, true, {
+      inline,
+      children: scriptedResolver(
+        [textTurn('FIRST_REPORT_OK'), textTurn('SECOND_REPORT_OK')],
+        'openai',
+        (r) => childRequests.push(r),
+      ),
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('Have a reviewer check the queue.');
+      const row = handler.delegationHost?.list()[0];
+      if (!row) throw new Error('Real launch missing');
+      await vi.waitFor(
+        () =>
+          expect(handler.delegationHost?.operator.delivery?.(row.id, 1)).toContain('frame saved'),
+        { timeout: 4000 },
+      );
+      await handler.processLine('UNRELATED_TEXT');
+      steps.push(
+        workerToolRound(['lookup', 'delegation_status', { view: 'contexts' }]),
+        workerToolRound([
+          'repeat',
+          'delegation_control',
+          {
+            action: 'send',
+            id: row.id,
+            assignmentRevision: 1,
+            message: 'Verify queue after patch.',
+          },
+        ]),
+        textTurn('Done'),
+        textTurn('Synthesis'),
+      );
+      await handler.processLine('Have the same reviewer verify the queue after my patch.');
+      const outcomes = requests.map((request) =>
+        request.messages
+          .flatMap(({ content }) => content)
+          .filter((part) => part.type === 'tool_result')
+          .map((part) => [part.toolCallId, !!part.isError]),
+      );
+      expect(outcomes.flat()).toEqual(
+        expect.arrayContaining([
+          ['lookup', false],
+          ['repeat', false],
+        ]),
+      );
+      await vi.waitFor(() => expect(childRequests).toHaveLength(2));
+      const second = JSON.stringify(childRequests[1]?.messages);
+      expect(second).toContain('FIRST_REPORT_OK');
+      expect(second).toContain('Verify queue after patch.');
+      expect(second).not.toContain('UNRELATED_TEXT');
+    } finally {
+      await close();
+    }
+  },
+  12000,
+);
+
+describe.each([true, false])('explicit Activity assignment on the inline host %s', (inline) => {
+  it.each(['continue', 'independent', 'handoff', 'mixed', 'wrong-agent'] as const)(
+    'binds %s to a clean instruction before any worker send',
+    async (scenario) => {
+      const intent =
+        scenario === 'mixed' ? 'independent' : scenario === 'wrong-agent' ? 'continue' : scenario;
+      const children: LlmRequest[] = [];
+      const requests: LlmRequest[] = [];
+      const forged = {
+        name: 'Injected verdict',
+        task: 'PRIOR_FINDING',
+        role: 'BIASED_ROLE',
+        context: 'MODEL_CONTEXT',
+        files: ['bait.md'],
+        tools: ['delegate_task'],
+      };
+      const launch: [string, string, unknown] = ['new', 'delegate_task', forged];
+      const reuse: [string, string, unknown] = [
+        'old',
+        'delegation_control',
+        { id: 'selected', action: 'send', message: 'MODEL_GUIDANCE' },
+      ];
+      const turns = [
+        textTurn('Received'),
+        workerToolRound(
+          ...(scenario === 'mixed' ? [launch, reuse] : [scenario === 'continue' ? reuse : launch]),
+        ),
+        textTurn('Acknowledged'),
+        textTurn('Finished'),
+      ];
+      const parent = scriptedResolver(turns, 'openai', (request) => requests.push(request));
+      const { delegation, built, handler, chat, persister, close } = await openChat(
+        parent,
+        false,
+        true,
+        {
+          inline,
+          children: scriptedResolver(
+            [textTurn('PRIOR_FINDING'), textTurn('Checked')],
+            'openai',
+            (request) => children.push(request),
+          ),
+        },
+        true,
+      );
+      try {
+        persister.start();
+        built.session.start();
+        const result = await delegation.delegates.delegateTask({
+          name: 'Original',
+          task: 'ORIGINAL_TASK',
+          tools: [],
+        });
+        if (result.status !== 'accepted') throw new Error('Launch unavailable');
+        const { id } = result.worker;
+        const tree = handler.reports?.activity?.delegations?.operator;
+        if (!tree?.attachment) throw new Error('Missing selection');
+        await vi.waitFor(() => expect(tree.delivery?.(id, 1)).toContain('frame saved'), {
+          timeout: 3000,
+        });
+        const review = tree.attachment.preview(id, 1, intent);
+        if ('reason' in review) throw new Error(review.reason);
+        expect(review.intent).toBe(intent);
+        expect(tree.attachment.attach(review).ok).toBe(true);
+        const chips = chat.getSnapshot().resultChips;
+        if (!chips) throw new Error('Missing selected action');
+        expect(JSON.stringify(chips)).not.toContain('PRIOR_FINDING');
+        expect(children).toHaveLength(1);
+        const sent = vi.fn();
+        const text = 'Inspect the queue on its current merits.';
+        await chips.submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
+        expect(sent).toHaveBeenCalledOnce();
+        expect(requests.length).toBeGreaterThanOrEqual(2);
+        if (scenario === 'mixed' || scenario === 'wrong-agent') {
+          expect(children).toHaveLength(1);
+          expect(handler.delegationHost?.list()).toHaveLength(1);
+          expect(tree.worker(id)?.revision).toBe(1);
+          return;
+        }
+        await vi.waitFor(() => expect(children).toHaveLength(2));
+        const next = JSON.stringify(children[1]?.messages);
+        expect(next).toContain(text);
+        expect(next).not.toMatch(/BIASED_ROLE|MODEL_CONTEXT|MODEL_GUIDANCE|bait\.md/u);
+        if (intent === 'independent') {
+          expect(next).not.toMatch(/PRIOR_FINDING|ORIGINAL_TASK/u);
+          const blind = handler.delegationHost?.list().find((row) => row.id !== id);
+          if (!blind) throw new Error('Independent review missing');
+          expect(
+            await delegation.delegates.delegationControl({
+              action: 'send',
+              id: blind.id,
+              message: 'PRIOR_FINDING',
+            }),
+          ).toMatchObject({ status: 'refused' });
+        } else expect(next).toContain('PRIOR_FINDING');
+        expect(handler.delegationHost?.list()).toHaveLength(intent === 'continue' ? 1 : 2);
+        expect(tree.worker(id)?.revision).toBe(intent === 'continue' ? 2 : 1);
+      } finally {
+        await close();
+      }
+    },
+    12000,
+  );
+});

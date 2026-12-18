@@ -2956,3 +2956,115 @@ Both steps require two independent reviews and separate security
 sittings. The second step depends on the first for consent, billing
 and retention. Defining the plan and validating the measurements do
 not activate a new model or a new execution path.
+
+### Step 7a · Preflight results in isolation
+
+Of the initial 18 integrated controls, 14 passed. The two ninth-turn
+cases, account rotation and route saturation all failed. In all four
+cases the caller received an acceptance before the refusal. The early
+check uses the effective session turn count and limit, the original
+worker's receipts, the parent's cumulative cost, the exact adapter's
+current account and its live route capacity. The transport still
+acquires a permit on every request. Retest queued work at dispatch.
+All 18 cases then passed. The broader slice passed 529 tests with one
+skip. Two additional exact cost controls preserved the unread report
+and pending frame. A separate control kept a warning distinct from a
+binding parent limit without changing the 90% new-launch rule.
+
+For the idle ledger I exercised independent count and byte exhaustion,
+three fill-and-release cycles, a pinned first answer, 17 other completed
+agents, report lookup after eviction and a new turn after unpinning.
+Two nested integration cases flagged a difference between a durable
+row and live context availability. Moved availability to a separate
+live query and verified its absence in the persisted evidence. All 241
+checks then passed. The session measures encoded messages, protected
+values, turn spans and summaries without giving their text to the
+admission or display code.
+
+In a preliminary integration run I extended the unit 0 harness to
+19 agents per cycle. The three entries beyond 16 each released an
+older eligible conversation. At 16 the measured heap deltas were
+992, 900, 837 KiB for short responses and 1,969, 1,904, 1,866 KiB
+for long responses. At 19 those numbers were 1,053, 1,008, 909 and
+2,268, 2,196, 2,187 KiB. The parent also retained its history and
+separate reports. Do not treat the idle limit as a bound on all
+heap usage. All six cycles ended with four resources and no timers.
+Across 57 short and 57 long starts the p95 to the first request was
+5.14 and 5.00 ms. The p95 to parent synthesis was 97.03 and 112.84 ms.
+
+The original host left automatic delivery eligible after five minutes.
+The two return tests failed, one before and one after invocation. Added
+a per-frame clock capped by the earlier assignment deadline and checked
+it again at use. Unsent work becomes dropped, an unresolved invocation
+becomes unknown. Both remain locally readable. An event loop delay
+past the earlier deadline does not prolong a reservation. A report-free
+failure status can still announce a timeout after joining its subtree.
+The four subtree joins now use the same test clock for the deadline and
+the host. All 91 host controls passed.
+
+Three more controls exercised cleanup after Stop, provider error
+and timeout before chat closure. Release the terminal session once the
+run releases its slot. Join registered work before removing the receipt
+listener. All three passed including another close. The ten-file
+integration slice passed 248 cases. The final test assertion matches
+the tagged result, since the refusal variant has no worker.
+
+The integrated clock test advanced the clock beyond the return
+window inside the first parent request. In both hosts the second
+request, after a tool round, still carried the probe report because
+a first invocation stood in for a current check. Repeating the check
+on the immediate and nested paths removed this second disclosure.
+Both cases and seven existing delivery scenarios passed.
+
+The extra capacity probes found two distinct failures. A ninth nested
+result displaced the first, and 33 pending failures occupied a queue
+with 32 reservations. Refuse the newest excess frame. Hold a separate
+reservation for a question and for a failure until disposition.
+Neither a settled agent slot nor a failed session can stand in for a
+reservation. At saturation, a question is skipped with a local notice.
+After releasing a reservation, a new question and the subsequent result
+used that capacity in order. Both controls passed.
+
+The broader rerun passed 251 tests. I separately put the parent
+through a complete interactive exchange with a proposed non-consuming
+`delegation_status` context view and a follow-up. The initial
+`delegate_task` succeeded and the first answer was saved. After
+unrelated discussion both hosts refused the new lookup and the send.
+There was only one child request. The earlier successful follow-ups
+through the delegate port do not establish parent-tool admission.
+Keep the evidence guard for every unrelated worker, including the
+existing second-turn refusal. Require a specific authorized path to
+the same current agent.
+
+### Step 7a · Direct assignments and bounded returns
+
+The first implementation checkpoint adds a non-consuming contexts view,
+versioned collection, a separate live history and idle conversation
+accounting. The report ledger keeps up to eight earlier answers per
+worker and 64 across the tree within 4 MiB of encoded records including
+a 1 KiB allowance per entry. It reclaims the oldest unpinned records.
+An unexpired automatic return holds a separate reservation. Only a
+successful intact replacement can supersede it. A distinct output keeps
+its earlier deadline. Failure leaves the older answer available for
+deliberate collection. The existing persisted summary stays compatible.
+
+The same two-host journey that failed at baseline now continues the
+original reviewer after unrelated parent discussion. Ten additional
+real-host cases cover a targeted continuation, a clean independently
+submitted task, a reviewed handoff and conflicting tool proposals. A new
+independent child receives a literal operator brief and local reads. It
+cannot take a model-written clarification or further delegation. The
+result can still be read. The controls also exercise an idle subtree,
+stale and copied Forget previews and preserved charges. A failure test
+now signals an actual child error separately from return expiry. A
+multi-worker control caught an invalid mixed audience. The whole packet
+now carries the intersection, with distinct opaque labels for assignments.
+
+The first repository run found ten outdated exact tool-property expectations.
+After updating the shared projection tests, all 28 lint, type and test
+tasks and all seven builds passed. CLI passed 36,897 with 84 skipped,
+core passed 6,795 with one skipped and DB passed 1,566. The compiled
+bootstrap and finite closure passed with 251 outputs, 1,178 inputs and
+18 external dependencies. The pinned CLI workload remains 571 cases.
+Live choice, attempt admission and the cumulative Step 7a reviews still
+follow this checkpoint. No acceptance is inferred from these local tests.
