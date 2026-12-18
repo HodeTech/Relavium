@@ -115,6 +115,19 @@ export type {
   MergeStrategy,
 } from './run-plan.js';
 
+export {
+  AdaptiveRun,
+  type AdaptiveAdmission,
+  type AdaptiveAssignment,
+  type AdaptiveAttempt,
+  type AdaptiveDecision,
+  type AdaptiveSettlement,
+} from './engine/adaptive-run.js';
+export type {
+  AdaptiveReply,
+  AdaptiveWorkflowHost,
+  AdaptiveAttemptGuard,
+} from './tools/adaptive-workflow.js';
 // ADR-0241 — opt-in assessment for an admitted job.
 export {
   defineWorkflowDeliverable,

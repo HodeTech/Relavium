@@ -426,6 +426,7 @@ export interface FsCapability {
   findFiles?(path: string, opts: FsFindOpts, signal?: AbortSignalLike): Promise<FsFindResult>;
   searchFiles?(path: string, opts: FsSearchOpts, signal?: AbortSignalLike): Promise<FsSearchResult>;
   /** Only an untruncated model-facing result can acknowledge its host-owned source read. */
+  acknowledgeInspection?(scope: ToolReadScope, result: unknown): void;
   acknowledgeReadResult?(scope: ToolReadScope, result: unknown): void;
   /** Promote prior-batch reads only after the next model response proves the result was sent. */
   promoteReadScope?(scope: ToolReadScope): void;
@@ -938,6 +939,7 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
         };
   };
   /** Engine delegate for `run_workflow` — run generated YAML inline, or queue a saved workflow's launch. */
+  readonly adaptive?: import('./adaptive-workflow.js').AdaptiveWorkflowHost;
   readonly runWorkflow?: (
     request: RunWorkflowRequest,
     signal?: AbortSignalLike,

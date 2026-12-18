@@ -79,6 +79,7 @@ import {
   type ToolLiveEvent,
   type FileWriteOutcome,
 } from './types.js';
+import { workflowVariant } from './adaptive-workflow.js';
 import { journaledTier } from './effect-predicate.js';
 
 /**
@@ -677,7 +678,9 @@ async function dispatch(
 ): Promise<ToolDispatchOutcome> {
   const { callId } = progress;
   throwIfAborted(ctx, undefined);
-  const def = resolveGrantedTool(tools, toolCall, ctx);
+  const def = workflowVariant(resolveGrantedTool(tools, toolCall, ctx), ctx.adaptive);
+  const adaptive =
+    ctx.adaptive !== undefined && def.source === 'builtin' && def.id === 'run_workflow';
   const network = def.policy.egress === undefined ? undefined : ctx.reviewNetwork;
   const workflowWrite = def.source === 'builtin' && def.id === 'author_workflow';
   if (
@@ -696,6 +699,7 @@ async function dispatch(
       def.id === 'delegate_task' ||
       (def.id === 'invoke_agent' && ctx.delegationStatus !== undefined));
   const privatePayload =
+    adaptive ||
     delegation ||
     workflowWrite ||
     network !== undefined ||
@@ -984,7 +988,8 @@ async function dispatch(
             failedResponse = true;
           if (def.source === 'builtin' && def.id === 'list_workflows')
             failedResponse = !isRecord(output) || output['status'] !== 'ok';
-          if (def.source === 'builtin' && def.id === 'run_workflow') {
+          if (adaptive) failedResponse = !isRecord(output) || output['status'] !== 'ok';
+          else if (def.source === 'builtin' && def.id === 'run_workflow') {
             const status = isRecord(output) ? output['status'] : undefined;
             workflowStatus =
               status === 'completed' || status === 'queued' || status === 'refused'
@@ -1091,6 +1096,13 @@ async function dispatch(
           ctx.readScope
         )
           host.fs?.acknowledgeReadResult?.(ctx.readScope, output);
+        if (
+          def.source === 'builtin' &&
+          !bounded.truncated &&
+          ctx.readScope &&
+          ['read_file', 'list_directory', 'find_files', 'search_files'].includes(def.id)
+        )
+          host.fs?.acknowledgeInspection?.(ctx.readScope, output);
         if (network !== undefined) {
           // A remote refusal consumes the attempt. Commit the content-free
           // effect separately from whether the service supplied a useful result.

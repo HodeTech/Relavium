@@ -147,6 +147,7 @@ export function takeMediaJobAdmission(job: MediaJobSubmission): BudgetAdmission 
  * `CostTracker` and `onAttempt`→event are the turn core's, never the host's (ADR-0038).
  */
 export interface AgentRunnerDeps {
+  readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
   readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
   readonly resolveModelEntry?: ModelPlanResolver;
@@ -618,8 +619,15 @@ async function prepareDispatch(
   }
 
   const messages = assembleMessages(agent, node, prompt.text);
+  for (const exchange of [...(deps.adaptiveAttempt?.history ?? [])].reverse()) {
+    messages.messages.unshift(
+      { role: 'user', content: [{ type: 'text', text: exchange.assignment }] },
+      { role: 'assistant', content: [{ type: 'text', text: exchange.response }] },
+    );
+  }
   const outputSchema = node.output_schema ?? agent.output_schema;
-  const responseFormat = lowerOutputSchema(outputSchema);
+  // Adaptive jobs require local JSON validation even on adapters without a tool + schema mode.
+  const responseFormat = deps.adaptiveAttempt ? undefined : lowerOutputSchema(outputSchema);
 
   const previewDispatch = makeAgentDispatchContext(ctx, node.id, grantedToolIds, deps);
   const llmTools = buildLlmTools(deps.tools, grantedToolIds, previewDispatch);
@@ -692,6 +700,7 @@ async function prepareDispatch(
             ...(execution.whenReady === undefined ? {} : { whenReady: execution.whenReady }),
             ...(execution.elapsedMs === undefined ? {} : { elapsedMs: execution.elapsedMs }),
             ...(execution.onToolStart === undefined ? {} : { onToolStart: execution.onToolStart }),
+            ...(deps.adaptiveAttempt ? { adaptiveAttempt: deps.adaptiveAttempt } : {}),
             ...(preEgress === undefined ? {} : { preEgress }),
             ...(money === undefined ? {} : { money }),
             ...(deps.resolvePrice === undefined ? {} : { resolvePrice: deps.resolvePrice }),

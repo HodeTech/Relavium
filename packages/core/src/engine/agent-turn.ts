@@ -289,6 +289,7 @@ export type ChainCapabilities = Pick<
 
 /** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
+  readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
   /** Session-only recipient gate. The binding can tighten after a tool call. */
   readonly evidence?: {
     readonly protected: boolean;
@@ -1567,7 +1568,10 @@ function sessionToolHistoryEntry(
   outcome: SessionToolHistoryEntry['result']['outcome'] = result.isError === true ? 'error' : 'ok',
   ask?: SessionAskRecord,
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(params, resolvedName);
+  const privatePayload =
+    (resolvedName === 'run_workflow' && !!params.dispatchContext.adaptive) ||
+    isPrivateContextTool(resolvedName) ||
+    isChatWebTool(params, resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -2261,7 +2265,10 @@ function unfinishedToolHistoryEntry(
   call: ToolCallPart,
   outcome: SessionToolHistoryEntry['result']['outcome'],
 ): SessionToolHistoryEntry {
-  const privatePayload = isPrivateContextTool(resolvedName) || isChatWebTool(params, resolvedName);
+  const privatePayload =
+    (resolvedName === 'run_workflow' && !!params.dispatchContext.adaptive) ||
+    isPrivateContextTool(resolvedName) ||
+    isChatWebTool(params, resolvedName);
   const parsed = SessionToolHistoryEntrySchema.safeParse({
     call: {
       type: 'tool_call',
@@ -3314,12 +3321,16 @@ async function driveAgentTurn(
           },
         }),
     ...(catalogDraft === undefined &&
+    !params.adaptiveAttempt &&
+    !params.dispatchContext.adaptive &&
     params.captureToolAdvertisement === undefined &&
     params.networkRecipientsCurrent === undefined &&
     !params.evidence
       ? {}
       : {
           admitRequest: (request: LlmRequest) => {
+            const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
+            if (guard && !guard.current()) return false;
             if (catalogDraft !== undefined) {
               try {
                 catalogDraft.assertCurrent();
@@ -3412,7 +3423,11 @@ async function driveAgentTurn(
     // was — is one of the three barrier holes ADR-0077 §5 names: `#makePreEgressHook()` returns `undefined`
     // without a governor, and `budgetApproved` drops it even WITH one, so an unbudgeted run (or an approved
     // re-dispatch) would have got no B1 at all while still spending real money.
-    ...(preEgress === undefined && params.money === undefined && !params.evidence
+    ...(preEgress === undefined &&
+    params.money === undefined &&
+    !params.evidence &&
+    !params.adaptiveAttempt &&
+    !params.dispatchContext.adaptive
       ? {}
       : {
           preAttempt: async (info: PreAttemptInfo, selected: LlmRequest) => {
@@ -3438,6 +3453,21 @@ async function driveAgentTurn(
               // agent-turn-money-admission.test.ts, including turns with no budget hook.
               await params.money?.join();
               settleUnreportedAttemptAdmission();
+              const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
+              if (
+                guard &&
+                !guard.reserve(
+                  currentRound,
+                  info.provider,
+                  selected.model,
+                  selected.reasoningEffort,
+                )
+              )
+                throw new AgentTurnError(
+                  'validation',
+                  'Workflow permissions or attempt limits changed. Review Activity.',
+                  false,
+                );
               if (params.evidence) checkRecipient();
               // The money join can suspend a budgetless turn too. Observe cancellation before returning from
               // that branch, so an aborted wait reaches neither credential resolution nor provider egress.

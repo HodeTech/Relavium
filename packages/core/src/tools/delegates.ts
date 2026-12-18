@@ -17,6 +17,7 @@ export type ToolDelegates = Pick<
   | 'delegationControl'
   | 'saveAgent'
   | 'authorWorkflow'
+  | 'adaptive'
   | 'runWorkflow'
   | 'mediaRead'
   | 'askUser'

@@ -130,6 +130,7 @@ import type {
   ToolId,
   ToolRegistry,
 } from '../tools/types.js';
+import { workflowVariant } from '../tools/adaptive-workflow.js';
 import { modelVisibleDescription } from '../tools/types.js';
 import { newAskUserTurnState, type AskUserDelegate } from '../tools/ask-user.js';
 import type { NotesSessionPort } from '../notes/tools.js';
@@ -560,6 +561,7 @@ export interface SessionDeps {
   readonly saveAgent?: ToolDispatchContext['saveAgent'];
   /** Model-facing workflow authoring/run requests (2.6.O safe precursor); absent ⇒ neither tool is offered. */
   readonly authorWorkflow?: ToolDispatchContext['authorWorkflow'];
+  readonly adaptiveWorkflow?: () => ToolDispatchContext['adaptive'];
   readonly runWorkflow?: ToolDispatchContext['runWorkflow'];
   readonly notes?: NotesSessionPort;
   readonly skills?: SkillSessionPort;
@@ -1767,7 +1769,9 @@ export class AgentSession {
     grantedToolIds: ReadonlySet<ToolId>,
     turnPolicy: SessionTurnPolicy | undefined,
   ): Omit<ToolDispatchContext, 'signal'> {
+    const adaptive = this.#deps.adaptiveWorkflow?.();
     return {
+      ...(adaptive ? { adaptive } : {}),
       ...(this.#memory?.type === 'none' ? {} : this.#deps.notes?.beginTurn()),
       ...(this.#memory?.type === 'none' ? {} : this.#deps.skills?.beginTurn()),
       // A monotonic host-issued key, independent of the reconstructed max_turns counter.
@@ -3544,7 +3548,8 @@ function buildLlmTools(
   advertise?: (toolId: string) => boolean,
 ): LlmToolDef[] {
   const out: LlmToolDef[] = [];
-  for (const def of defs) {
+  for (const original of defs) {
+    const def = workflowVariant(original, delegates.adaptive);
     if (!granted.has(def.id)) continue;
     // A tool whose dispatch DELEGATE is absent cannot succeed, so it is never offered (`CR-73`). Before the
     // mode filter: this one is not best-effort and not mode-dependent — the delegate is either there or the

@@ -1,0 +1,408 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ADAPTIVE_LIMITS as cap, type AdaptiveTask, type AdaptivePlan } from '@relavium/shared';
+import { AdaptiveRun } from './adaptive-run.js';
+
+const run = 'adaptive-' + 'a'.repeat(32);
+const choice = { key: 'inherit', effort: 'low' as const };
+const first = {
+  instruction: 'Read the project.',
+  reason: 'Discover files.',
+  choice,
+  inputs: [{ id: 'root', path: '.', kind: 'directory' as const }],
+  tools: ['list_directory' as const],
+};
+function task(id: string, dependsOn = ['scout']): AdaptiveTask {
+  return { id, role: 'review', ...first, dependsOn, covers: ['quality'] };
+}
+const plan: AdaptivePlan = {
+  goal: 'Assess this project',
+  required: [{ id: 'quality', deliverable: 'Review changes.' }],
+  scout: first,
+  reviewers: [choice],
+  synthesis: choice,
+};
+const start = { action: 'start', operation: 'begin', plan };
+const admission = { authorize: () => true };
+function claim(r: AdaptiveRun) {
+  const token = r.claim(0);
+  if (!token) throw new Error('Expected a job');
+  return token;
+}
+function success(r: AdaptiveRun, token = claim(r)) {
+  expect(r.settle(token, { state: 'usable', bytes: 20 }, 0)).toBe(true);
+  return token;
+}
+function launch() {
+  const r = new AdaptiveRun(run, 0);
+  expect(r.decide(start, 0, admission)).toEqual({ accepted: true, revision: 1 });
+  success(r);
+  return r;
+}
+function revise(r: AdaptiveRun, tasks: AdaptiveTask[], operation = 'revise') {
+  return r.decide(
+    { run, base: r.revision, action: 'revise', operation, reason: 'New discovery', tasks },
+    0,
+    admission,
+  );
+}
+function join(
+  r: AdaptiveRun,
+  omissions: string[] = [],
+  reviewedOmissions: string[] = [],
+  operation = 'join',
+) {
+  return r.decide({ run, base: r.revision, action: 'join', operation, omissions }, 0, {
+    ...admission,
+    reviewedOmissions,
+  });
+}
+describe('interactive workflow ordering', () => {
+  it.each([0, 2, 4, 7])('waits for actual discovery before admitting %i reviews', (count) => {
+    const r = launch();
+    expect(r.observe(0).jobs.map((job) => job.id)).toEqual(['scout']);
+    if (!count) {
+      expect(join(r).accepted).toBe(false);
+      expect(
+        r.decide({ action: 'join', run, base: 1, operation: 'empty', omissions: [] }, 0, {
+          ...admission,
+          verifiedEmpty: true,
+        }).accepted,
+      ).toBe(true);
+    } else {
+      expect(
+        revise(
+          r,
+          Array.from({ length: count }, (_, i) => task('t' + String(i))),
+        ).accepted,
+      ).toBe(true);
+      const firstWave = Array.from({ length: Math.min(count, 4) }, () => claim(r));
+      expect(r.claim(0)).toBeUndefined();
+      for (const token of firstWave.reverse()) success(r, token);
+      for (let i = firstWave.length; i < count; i++) success(r);
+      expect(join(r).accepted).toBe(true);
+      expect(success(r).assignment.role).toBe('synthesis');
+    }
+    expect(r.observe(0).status).toBe('complete');
+    expect(r.decide(start, 0, admission).accepted).toBe(false);
+  });
+  it('holds stale or changed commands, seals the original input and rechecks admission atomically', () => {
+    const r = new AdaptiveRun(run, 0);
+    const authorize = vi.fn(() => true);
+    const input = structuredClone(start);
+    r.decide(input, 0, { authorize });
+    expect(r.decide(start, 0, { authorize })).toEqual({
+      accepted: true,
+      revision: 1,
+      replayed: true,
+    });
+    input.plan.goal = 'Something else';
+    expect(r.decide(input, 0, { authorize }).accepted).toBe(false);
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(r.plan?.goal).toBe(start.plan.goal);
+    expect(revise(r, [task('a')], 'early').accepted).toBe(false);
+    success(r);
+    expect(revise(r, [task('a')]).accepted).toBe(true);
+    expect(
+      r.decide({ run, base: 1, operation: 'wrong', action: 'stop' }, 0, admission).accepted,
+    ).toBe(false);
+    expect(
+      r.decide(
+        {
+          run,
+          base: 2,
+          operation: 'change',
+          action: 'revise',
+          reason: 'reason',
+          tasks: [task('b')],
+        },
+        0,
+        {
+          authorize: () => {
+            r.stop();
+            return true;
+          },
+        },
+      ).accepted,
+    ).toBe(false);
+    expect(r.observe(0).jobs.map((job) => job.id)).toEqual(['scout', 'a']);
+    expect(r.claim(0)).toBeUndefined();
+  });
+  it.each(
+    [
+      [task('a'), task('a')],
+      [task('a', ['b']), task('b', ['a'])],
+      [task('a', ['missing'])],
+      [task('a', [])],
+      [{ ...task('a'), covers: ['other'] }],
+      [{ ...task('a'), choice: { key: 'inherit', effort: 'high' as const } }],
+      [{ ...task('a'), tools: ['read_file' as const] }],
+      [{ ...task('a'), inputs: [...first.inputs, ...first.inputs] }],
+    ].map((tasks) => ({ tasks })),
+  )('refuses a whole malformed revision %#', ({ tasks }) => {
+    const r = launch();
+    expect(revise(r, tasks).accepted).toBe(false);
+    expect(r.revision).toBe(1);
+    expect(r.claim(0)).toBeUndefined();
+  });
+  it('requires review of an exact repair and runs only the failed job again', () => {
+    const r = launch();
+    revise(
+      r,
+      ['a', 'b', 'c', 'd'].map((id) => task(id)),
+    );
+    const a = claim(r);
+    const b = claim(r);
+    const c = claim(r);
+    const d = claim(r);
+    success(r, d);
+    success(r, c);
+    r.settle(b, { state: 'failed', reason: 'Empty answer' }, 0);
+    success(r, a);
+    expect(join(r).accepted).toBe(false);
+    const repair = {
+      run,
+      base: 2,
+      operation: 'fix',
+      action: 'repair',
+      id: 'b',
+      attempt: 1,
+      instruction: 'Narrow the scope',
+      reason: 'Empty answer',
+    };
+    expect(r.decide(repair, 0, admission).accepted).toBe(false);
+    expect(
+      r.decide({ ...repair, operation: 'approved' }, 0, { ...admission, reviewedRepair: true })
+        .accepted,
+    ).toBe(true);
+    const retry = claim(r);
+    expect(retry).toMatchObject({ assignment: { id: 'b' }, attempt: 2 });
+    expect(r.settle(b, { state: 'usable', bytes: 20 }, 0)).toBe(false);
+    success(r, retry);
+    expect(join(r, [], [], 'finish').accepted).toBe(true);
+    expect(success(r).assignment.dependsOn).toEqual(['a', 'b', 'c', 'd']);
+    expect(r.observe(0).jobs.map((job) => job.attempt)).toEqual([1, 1, 2, 1, 1, 1]);
+  });
+  it('never replays an unknown task, and only allows an explicitly reviewed partial join', () => {
+    const r = launch();
+    revise(r, [task('a'), task('b')]);
+    r.settle(claim(r), { state: 'unknown', reason: 'Check delivery' }, 0);
+    success(r);
+    const op = {
+      run,
+      base: 2,
+      operation: 'fix',
+      action: 'repair',
+      id: 'a',
+      attempt: 1,
+      instruction: 'Read again',
+      reason: 'Unknown',
+    };
+    expect(r.decide(op, 0, { ...admission, reviewedRepair: true }).accepted).toBe(false);
+    expect(join(r, ['job:a']).accepted).toBe(false);
+    expect(join(r, ['job:a'], ['job:a'], 'partial').accepted).toBe(true);
+    expect(success(r).assignment.dependsOn).toEqual(['b']);
+    expect(r.observe(0)).toMatchObject({ status: 'partial', gaps: ['job:a'] });
+  });
+  it('addresses questions by attempt and lets unrelated jobs settle during pause', () => {
+    const r = launch();
+    revise(r, [task('a'), task('b'), task('c')]);
+    const a = claim(r);
+    const b = claim(r);
+    r.settle(a, { state: 'question', question: 'which' }, 0);
+    r.pause(true);
+    success(r, b);
+    expect(r.claim(0)).toBeUndefined();
+    r.pause(false);
+    const answer = {
+      action: 'answer',
+      run,
+      base: 2,
+      operation: 'reply',
+      id: 'a',
+      attempt: 1,
+      question: 'which',
+      answer: 'Only the docs',
+    };
+    expect(r.decide({ ...answer, operation: 'bad', attempt: 2 }, 0, admission).accepted).toBe(
+      false,
+    );
+    expect(r.decide(answer, 0, admission).accepted).toBe(true);
+    expect(r.decide(answer, 0, admission).replayed).toBe(true);
+    expect(success(r)).toMatchObject({ answer: answer.answer, attempt: 2 });
+    expect(r.cancel('c')).toBe(true);
+    expect(r.claim(0)).toBeUndefined();
+  });
+  it('invalidates affected dependants and fences late callbacks even during stop', () => {
+    const r = launch();
+    revise(r, [task('a'), task('b', ['a']), task('c')]);
+    success(r);
+    const b = claim(r);
+    const c = claim(r);
+    r.invalidate('a');
+    expect(r.current(b)).toBe(false);
+    expect(r.current(c)).toBe(true);
+    expect(r.settle(b, { state: 'usable', bytes: 99 }, 0)).toBe(false);
+    expect(r.observe(0).jobs.map((job) => job.state)).toEqual([
+      'usable',
+      'stale',
+      'stale',
+      'running',
+    ]);
+    r.stop();
+    expect(r.current(c)).toBe(false);
+    expect(r.observe(0).status).toBe('settling');
+    r.settle(c, { state: 'unknown', reason: 'Lost receipt' }, 0);
+    expect(r.observe(0)).toMatchObject({ status: 'cancelled' });
+    expect(r.observe(0).jobs.at(-1)?.state).toBe('unknown');
+  });
+  it('retains the earlier vertex for an explicit same-agent assignment', () => {
+    const r = launch();
+    revise(r, [task('a')]);
+    success(r);
+    expect(
+      revise(r, [{ ...task('b', ['a']), continueFrom: { id: 'a', attempt: 1 } }], 'next').accepted,
+    ).toBe(true);
+    expect(success(r).assignment.continueFrom).toEqual({ id: 'a', attempt: 1 });
+    expect(r.observe(0).jobs.map((j) => j.state)).toEqual(['usable', 'usable', 'usable']);
+  });
+
+  it('counts all physical attempts, including the planner, and keeps one safe retry and two closing slots', () => {
+    const r = new AdaptiveRun(run, 0);
+    const request = {};
+    expect(r.request(0, request, 'planner')).toBe(true);
+    expect(r.request(0, request, 'planner')).toBe(true);
+    expect(r.request(0, request, 'planner')).toBe(false);
+    r.decide(start, 0, admission);
+    const scout = claim(r);
+    for (let n = 1; n < cap.retries; n++) {
+      const pair = {};
+      expect(r.request(0, pair, scout)).toBe(true);
+      expect(r.request(0, pair, scout)).toBe(true);
+    }
+    const last = {};
+    expect(r.request(0, last, scout)).toBe(true);
+    expect(r.request(0, last, scout)).toBe(false);
+    for (let i = 17; i < 30; i++) expect(r.request(0, {}, scout)).toBe(true);
+    expect(r.request(0, {}, scout)).toBe(false);
+    expect(r.request(0, {}, 'reply')).toBe(false);
+    success(r, scout);
+    expect(
+      r.decide({ action: 'join', run, base: 1, operation: 'empty', omissions: [] }, 0, {
+        ...admission,
+        verifiedEmpty: true,
+      }).accepted,
+    ).toBe(true);
+    const final = {};
+    expect(r.request(0, final, 'reply')).toBe(true);
+    // All eight retries have already been used, including the planner.
+    expect(r.request(0, final, 'reply')).toBe(false);
+    expect(r.request(0, {}, 'reply')).toBe(false);
+    expect(r.observe(0).requests).toBe(cap.perRevision - 1);
+  });
+  it('checks deadline, concurrency, operation count and evidence boundaries', () => {
+    expect(() => new AdaptiveRun(run, 0, { concurrency: 5 })).toThrow();
+    expect(() => new AdaptiveRun(run, 0, { durationMs: cap.maximumMs + 1 })).toThrow();
+    const r = new AdaptiveRun(run, 0, { durationMs: cap.maximumMs });
+    expect(r.request(cap.maximumMs - 1, {}, 'planner')).toBe(true);
+    expect(r.request(cap.maximumMs, {}, 'planner')).toBe(false);
+    const ops = launch();
+    for (let n = 1; n <= cap.operations; n++)
+      expect(
+        ops.decide(
+          { action: 'observe', run, base: 1, after: 0, operation: 'op' + String(n) },
+          0,
+          admission,
+        ).accepted,
+      ).toBe(n < cap.operations);
+    expect(ops.terminal).toBe(true);
+    const sizes = launch();
+    revise(sizes, [task('a'), task('b')]);
+    expect(sizes.settle(claim(sizes), { state: 'usable', bytes: cap.perTaskBytes }, 0)).toBe(true);
+    expect(sizes.settle(claim(sizes), { state: 'usable', bytes: cap.perTaskBytes + 1 }, 0)).toBe(
+      false,
+    );
+  });
+  it('accepts depth and fan-out eight and rejects nine', () => {
+    for (const kind of ['depth', 'width']) {
+      const n = kind === 'depth' ? 7 : 8;
+      const tasks = Array.from({ length: n + 1 }, (_, i) =>
+        task('t' + String(i), kind === 'depth' && i ? ['t' + String(i - 1)] : ['scout']),
+      );
+      expect(revise(launch(), tasks.slice(0, n)).accepted).toBe(true);
+      expect(revise(launch(), tasks).accepted).toBe(false);
+    }
+  });
+});
+
+describe('shared limits across revisions', () => {
+  it('uses all remaining task slots and verifies cumulative evidence before a join', () => {
+    const r = new AdaptiveRun(run, 0);
+    r.decide(start, 0, admission);
+    const full = { state: 'usable' as const, bytes: cap.perTaskBytes };
+    expect(r.settle(claim(r), full, 0)).toBe(true);
+    const tasks = Array.from({ length: 14 }, (_, i) =>
+      task('j' + String(i), i < 7 ? ['scout'] : ['j' + String(i - 7)]),
+    );
+    expect(revise(r, tasks).accepted).toBe(true);
+    expect(revise(r, [task('extra')], 'extra').accepted).toBe(false);
+    for (let i = 0; i < 14; i++) expect(r.settle(claim(r), full, 0)).toBe(true);
+    expect(join(r).accepted).toBe(true);
+    expect(r.settle(claim(r), full, 0)).toBe(true);
+    expect(r.observe(0).jobs).toHaveLength(cap.tasks);
+  });
+  it('counts every revision and every request against one original budget', () => {
+    const r = launch();
+    for (let n = 1; n <= cap.revisions; n++) {
+      const entry = { ...task('pending'), instruction: 'Inspection ' + String(n) };
+      if (n < cap.revisions - 1)
+        expect(revise(r, [entry], 'revision' + String(n)).accepted).toBe(true);
+      if (n === cap.revisions - 1) {
+        success(r);
+        expect(join(r).accepted).toBe(true);
+        expect(revise(r, [entry], 'extra').accepted).toBe(false);
+      }
+      for (let i = 0; i < (n === cap.revisions ? 6 : 8); i++)
+        expect(r.request(0, {}, 'planner')).toBe(true);
+    }
+    expect(r.request(0, {}, 'planner')).toBe(false);
+    const final = claim(r);
+    expect(r.request(0, {}, final)).toBe(true);
+    success(r, final);
+    expect(r.request(0, {}, 'reply')).toBe(true);
+    expect(r.request(0, {}, 'reply')).toBe(false);
+    expect(r.observe(0)).toMatchObject({ requests: 128, revision: 16 });
+  });
+  it('bounds repairs across the plan and repeated attempts on one assignment', () => {
+    const r = launch();
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    revise(
+      r,
+      ids.map((id) => task(id)),
+    );
+    for (const id of ids) {
+      const token = claim(r);
+      expect(token.assignment.id).toBe(id);
+      r.settle(token, { state: 'failed', reason: 'Empty' }, 0);
+    }
+    const repair = (id: string, attempt = 1) =>
+      r.decide(
+        {
+          run,
+          base: r.revision,
+          action: 'repair',
+          operation: 'fix' + id + String(attempt),
+          id,
+          attempt,
+          instruction: 'Retry',
+          reason: 'Empty result',
+        },
+        0,
+        { ...admission, reviewedRepair: true },
+      );
+    for (const id of ids) {
+      expect(repair(id).accepted).toBe(id !== 'e');
+      if (id !== 'e') r.settle(claim(r), { state: 'failed', reason: 'Empty' }, 0);
+      if (id === 'a') expect(repair(id, 2).accepted).toBe(false);
+    }
+  });
+});
