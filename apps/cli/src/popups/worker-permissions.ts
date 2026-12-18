@@ -1,6 +1,8 @@
 import type { ChoiceActions, ModelPurpose } from '../delegation/worker-choices.js';
 import { flowLine } from '../render/tui/flow-text.js';
+import { formFits, wrapRows, type PopupForm } from './frame-model.js';
 import type { PopupContext } from './popup-host.js';
+import { POPUP_TEXT_COLUMNS } from './popup-text.js';
 import type { ReportOpenRequest } from './report-port.js';
 
 const purposes: readonly ModelPurpose[] = ['worker', 'workflow', 'synthesis', 'authoring'];
@@ -39,11 +41,23 @@ export function workerPermissions(
             ],
           },
         },
+        {
+          name: 'Details',
+          enter: 'continue',
+          back: 0,
+          content: { kind: 'report', lines: [], page: true },
+        },
         { name: 'Withdraw', enter: 'choose', back: 0, content: { kind: 'form' } },
       ],
     },
     {
       enter: (child, row) => {
+        if (child.stepIndex() === 1) {
+          if (!current || !child.reportRead())
+            return child.notify('Read the complete permission first.');
+          child.goToStep(2);
+          return;
+        }
         if (!row || row.id === 'back') return child.close();
         const purpose = purposes.find((item) => item === row.id);
         if (purpose) {
@@ -56,13 +70,16 @@ export function workerPermissions(
         }
         current = grants.find((_entry, i) => row.id === 'grant-' + String(i));
         if (!current) return;
-        child.setContent(1, {
+        // The summary is a single clipped row. Two valid model ids may
+        // differ only at the end. Wrap the entire identity before choosing.
+        const title = flowLine(current.title);
+        const details = flowLine(current.details);
+        const consequence =
+          'Stop affected work and withhold pending results. Already sent data and charges remain.';
+        const form: PopupForm = {
           kind: 'form',
           guarded: true,
-          summary: flowLine(current.title),
-          warning:
-            flowLine(current.details) +
-            ' · Stop affected work and withhold pending results. Already sent data and charges remain.',
+          warning: [title, details, consequence].join(' · '),
           radio: {
             label: 'Withdraw this permission?',
             verb: 'choose',
@@ -72,7 +89,23 @@ export function workerPermissions(
               { id: 'withdraw', label: 'Withdraw' },
             ],
           },
+        };
+        // Leave room for the transcript and composer in inline chat.
+        if (formFits(form, 10, POPUP_TEXT_COLUMNS)) {
+          child.setContent(2, form);
+          child.goToStep(2);
+          return;
+        }
+        child.setContent(1, {
+          kind: 'report',
+          page: true,
+          lines: [
+            'Model permission',
+            ...wrapRows(title, POPUP_TEXT_COLUMNS),
+            ...wrapRows(details, POPUP_TEXT_COLUMNS),
+          ],
         });
+        child.setContent(2, { ...form, warning: title + ' · ' + consequence });
         child.goToStep(1);
       },
       apply: (child, values) => {

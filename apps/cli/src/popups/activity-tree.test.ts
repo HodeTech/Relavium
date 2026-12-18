@@ -6,6 +6,8 @@ import { WorkerProjection } from '../delegation/worker-activity.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { activityAvailable, visibleWorkerCount } from '../render/tui/agents-panel.js';
 import { displayWidth } from '../render/tui/viewport.js';
+import { reportLinesFit } from './frame-model.js';
+import { POPUP_TEXT_COLUMNS } from './popup-text.js';
 import { highlightedRow, popupLegend } from './popup-reducer.js';
 import { reportRig, settleWork, type ReportRig } from './report.test-support.js';
 import { assignmentLines } from './worker-inspector.js';
@@ -95,6 +97,10 @@ describe('Activity worker inspection', () => {
     await painted(r);
     const text = r.words();
     expect(text).toContain('Request ' + String(total) + ' · turn');
+    expect(reportLinesFit(text.split('\n'), POPUP_TEXT_COLUMNS)).toBe(true);
+    expect(
+      text.split('\n').filter((line) => line.includes('Provider setting unverified')),
+    ).toHaveLength(64);
     if (total === 64) expect(text).not.toContain('earlier request');
     else
       expect(text).toContain(

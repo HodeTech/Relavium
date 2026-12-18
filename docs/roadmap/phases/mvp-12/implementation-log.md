@@ -3680,3 +3680,40 @@ CLI passed 36,997 with 84 skipped. All 177 bootstrap controls passed.
 Bundle closure held at 252 outputs, 1,181 inputs and 18 dependencies.
 The pinned count stayed at 571. Usage and secrets mutation sites
 matched, 23 and 141 respectively.
+
+### Step 7a · Eighth cumulative D64 review
+
+Two fresh reviewers examined `fc5718189..56d80c97d`. General review
+reported one high and one low finding. The separate defensive security
+review reported none.
+
+The high finding affected every new Activity draft. At the minimum
+80-column terminal the popup has 66 text columns. Even at its maximum
+width it could never show one entire row of the action explanation.
+The read check therefore kept refusing Enter. All six mounted journeys
+failed on the previous revision. Wrap the explanation at the popup
+floor and preserve the exact numbered excerpt and the read check.
+At 80 by 24, Home in the alternate screen and standalone inline now
+reach Prepare draft for Continue, Start independently and Handoff.
+Each uses the live report selection, refuses an early Enter, shows the
+draft and sends nothing.
+
+The low finding concerned a clipped provider caveat. Give it its own
+line and wrap the client request separately. Reports with 64, 65 and
+66 requests failed the original width check. All rows now fit and all
+64 retained caveats are visible. The three focused suites passed
+109 cases, including delivery and both mounted hosts.
+
+A related inspection found two valid model names with the same long
+prefix looked identical when withdrawing a permission. Reproduced on
+the mounted 80 by 24 standalone host. The confirmation now wraps the
+whole name and pages oversized details before the guarded choice.
+Short confirmations still go directly to Cancel or Withdraw. Both
+forms visibly distinguish the suffix and withdraw only the selected
+grant. Five focused suites passed 70 cases.
+
+All 28 workspace tasks and seven builds passed. CLI passed 37,005
+with 84 skipped across 1,438 files. All 177 bootstrap controls passed.
+Bundle closure held at 252 outputs, 1,181 inputs and 18 dependencies.
+The pinned count stayed at 571. Usage and secrets mutation sites
+matched, 23 and 141 respectively.

@@ -358,13 +358,11 @@ export function inspectWorker(
                 displayText(provider + ' / ' + model),
               )
             : []),
-          'Request ' +
-            String(ordinal) +
-            ' · ' +
-            purpose +
-            ' · Client effort ' +
-            effort +
-            ' · Provider setting unverified',
+          ...wrapRows(
+            'Request ' + String(ordinal) + ' · ' + purpose + ' · Client effort ' + effort,
+            POPUP_TEXT_COLUMNS,
+          ),
+          '  Provider setting unverified',
         ]),
         ...(offer?.reason ? block('Reuse unavailable', offer.reason) : []),
         ...(evidence

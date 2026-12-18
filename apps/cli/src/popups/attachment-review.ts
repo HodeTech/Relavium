@@ -9,7 +9,7 @@ import type {
 import { flowLine } from '../render/tui/flow-text.js';
 import { wrapWords } from '../render/tui/viewport.js';
 import { popupText, wrapRows, type PopupContent } from './frame-model.js';
-import { POPUP_TEXT_COLUMNS } from './popup-text.js';
+import { POPUP_TEXT_COLUMNS, wrapPopupText } from './popup-text.js';
 
 export function completedDirectWorker(row: ActivityWorker | undefined): row is ActivityWorker {
   return (
@@ -92,11 +92,13 @@ export function attachmentReview(
         ? [
             intentLabels[review.intent],
             'Prepare a draft. Nothing is sent until you submit.',
-            review.intent === 'continue'
-              ? 'Approve one new assignment with the same agent. It uses your new instruction, retained conversation and earlier model facts. Existing tool and effort limits apply. Recheck changed files. For one-task access, withdraw in Activity until delivery. This return expires within five minutes of completion.'
-              : review.intent === 'independent'
-                ? 'Write a clean task yourself. The new worker receives only that task and local read tools. No previous report, prior chat or relay. This separates inputs only.'
-                : 'Your new instruction and the excerpt below go to a fresh reviewer with local read tools. This is not a blind review.',
+            ...wrapPopupText(
+              review.intent === 'continue'
+                ? 'Approve one new assignment with the same agent. It uses your new instruction, retained conversation and earlier model facts. Existing tool and effort limits apply. Recheck changed files. For one-task access, withdraw in Activity until delivery. This return expires within five minutes of completion.'
+                : review.intent === 'independent'
+                  ? 'Write a clean task yourself. The new worker receives only that task and local read tools. No previous report, prior chat or relay. This separates inputs only.'
+                  : 'Your new instruction and the excerpt below go to a fresh reviewer with local read tools. This is not a blind review.',
+            ),
             'The main agent receives the answer. Both requests may cost money.',
           ]
         : ['Attach adds to your draft. It sends nothing.']),
