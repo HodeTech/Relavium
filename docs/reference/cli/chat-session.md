@@ -1796,8 +1796,10 @@ A tool row whose write undo could not cover says so itself, each time ([ADR-0155
 
 The `Shift+Tab` skip of `auto` is a notification on the hint row (`auto needs your one-time acceptance first · /mode`), not a transcript line.
 
-A note waiting in the inbox is also the status segment `notes +N` ([surface-language.md](surface-language.md#proposed-surface-additions--mvp-5): the ladder gives up `instr` first, then `notes`). A normal build with nothing notable
-draws **no** notice line at all; the status segment `instr N` and `/context` are the always-available facts, and `session:context_loaded` is the machine one.
+The [status line](surface-language.md#4-the-status-line) keeps the instruction
+warning even when the source and Notes counts do not fit. Check `/context`
+for the source list and `/notes` for pending proposals. A normal build with
+nothing notable draws no notice. The machine event is `session:context_loaded`.
 
 ### 4. The mode text when OS confinement is active
 

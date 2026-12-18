@@ -386,45 +386,42 @@ consent-surface scrub, **not** the display sanitiser (S14).
 
 ### 4. The status line
 
-The chat's status line ([`status-line.ts`](../../../apps/cli/src/render/tui/status-line.ts)) has a 74-column budget at 80 columns and **it is full**: a typical line (`anthropic · claude-sonnet-4-6 · auto mode · 12 turns · $0.1234 · ctx 18% used`) is
-77 columns before anything is added, and the ladder already drops the turns for it. The Home's line is unchanged.
+The [chat grid](../../../apps/cli/src/render/tui/chat-grid.ts) gives the
+[status line](../../../apps/cli/src/render/tui/status-line.ts) the same width
+as the draft and rule. At 80 columns that leaves 68 cells. The host subtracts
+the margins once. The Home has its own layout.
 
-**Two segments are added to the chat line only**, after the existing ones. **No segment is added for OS confinement or for the reviewer**: each is a fact about commands, stated where commands are decided (the card, `/permissions`, `/mode`, `/doctor`) and never as a second source that could drift from the card.
+In order, the line can show the provider, model, mode, effort, turn count,
+[usage and qualified estimate](commands.md#qualified-usage-and-cost-totals),
+`Chat cap <n>` or `Chat cap unverified`, `Window used <p>%`, instruction
+status and the Notes inbox. The cap is the saved chat limit. The window
+percentage describes the most recent observed input against model capacity.
+Use `/cost` for the usage breakdown and `/context` for instruction details.
+Confinement and reviewer decisions appear where commands are reviewed.
 
-| Segment | Reads | Shown when | Wide form |
-| --- | --- | --- | --- |
-| `instr <n>` | the number of instruction sources loaded (`session:context_loaded.instructions.sources`) | at least one source was loaded or skipped (it is **absent** in a directory with no instruction file, and under `--no-instructions`) | `instr <n> · <tokens>`: the instruction tokens in [the compact notation](#5-the-compact-token-notation), as a segment of its own (`instr 3 · 7.4k`). *Wide* means the whole line fits with it; there is no column threshold |
-| `notes +<n>` | the inbox's pending count | `n > 0` | none |
+| Instruction or Notes segment | When it appears |
+| --- | --- |
+| `instr partial` | The last load skipped or shortened a source. This takes precedence over a pending decision. |
+| `instr pending` | An instruction decision is open. |
+| `instr 3` | Three sources loaded. When a warning is present, the optional count reads `3 sources` or `1 source`. A zero count is omitted. |
+| `7.4k` after a count | Instruction tokens in [compact notation](#5-the-compact-token-notation). |
+| `notes +2` | Two proposals await review. An empty inbox has no segment. |
 
-When a source was skipped, truncated or is pending, `instr` is followed by the `warning` role of the glyph table (`⚠`, plain `!`): `instr 2 ⚠`, `instr 2 !`. The glyph is a **shape marker**, never the only carrier: the same moment's notice line and
-`/context` carry the words ([chat-session.md](chat-session.md#3-notice-lines-a-closed-set)). §3 says a status carries its word; this marker is not a status cell, and whether the unit writes words instead (`instr 2 (1 skipped)`) when the width allows is open *(proposed — OD-SL2)*. **This page is the one home of the segment's strings and widths**: [instruction-files.md](instruction-files.md), [chat-session.md](chat-session.md) and the unit plans link here and do not restate them.
+Both glyph profiles keep the instruction warning in words at supported
+sizes. Counts may disappear independently. For a narrower line the model
+removes the instruction tokens, source count, Notes count, turn count and
+window percentage in that order. It then tries the shorter usage form,
+shortens the model and provider and may omit the cap. It can remove the
+provider, shorten or remove the model and substitute `unavailable` for
+a qualified amount. It never cuts a qualification off a figure. Below
+the supported floor only, the usage and then the warning can disappear
+to keep the mode and effort intact.
 
-**The line, in order:** `<provider> · <model> · <mode> mode[ · effort <e>] · <turns> · <cost>[ · ctx <p>% used][ · instr <n>[ · <tokens>]][ · notes +<n>]`.
-
-**What it gives up, first to last** (the new `StatusPart` names are `instrTokens`, `instr` and `notes`; the rest are the built ones). [Unit 3](../../roadmap/phases/mvp-5/unit-3-instruction-files.md) fixes `instr` as the first whole segment to go and unit 4 puts `notes +<n>` right below it, so **neither displaces a signal the line already had**:
-
-| Step | Gives up | Why here |
-| --- | --- | --- |
-| 1 | `instrTokens` (`· 7.4k`) | the figure is in `/context`; the segment says the fact |
-| 2 | `instr` | a standing fact, also in the notice line, `/context` and `session:context_loaded`; **the first whole segment to go** |
-| 3 | `notes` | the inbox is also in the notice line (`note proposed · /notes to review`) and in `/notes`; a new segment gives way before `turns` and `ctx` |
-| 4 | `turns` | as built |
-| 5 | `context` (`ctx <p>% used`) | as built |
-| 6 to 10 | the cost's short form, the model cut in its middle, the provider cut, then the last resort | as built |
-
-**What it takes back** after the ladder, each while the line still fits and the cost is in a form its caller wrote: `context`, `turns`, `notes`, `instr`, `instrTokens` (the reverse of the loss order; `RESTORE_ORDER` grows from
-`['context', 'turns']`). The mode word and the effort are never cut or dropped, as built. **Computed from this model for ASCII values** (an illustration, not the shipped code's output; the unit's tests pin the real widths):
-
-| State | 80 columns (74) | 100 columns (92) | 120 columns (112) |
-| --- | --- | --- | --- |
-| 3 instruction files, 2 notes pending | `anthropic · claude-sonnet-4-6 · auto mode · $0.1234 · ctx 18% used` | `… · 12 turns · $0.1234 · ctx 18% used · notes +2` | `… · 12 turns · $0.1234 · ctx 18% used · instr 3 · 7.4k · notes +2` |
-| 3 instruction files, no notes pending | `anthropic · claude-sonnet-4-6 · auto mode · $0.1234 · ctx 18% used` | `… · 12 turns · $0.1234 · ctx 18% used · instr 3` | `… · 12 turns · $0.1234 · ctx 18% used · instr 3 · 7.4k` |
-
-So at 80 columns with a long model id **neither `instr <n>` nor `notes +<n>` is drawn**: the guaranteed channels for the facts are the notice line when something is notable, `/context`, `/notes` and the event. A short provider or model id, or a wider terminal, shows them.
-
-**Rules.** The line stays one pure model with no clock, disk or keychain read; the controller passes the three new facts in (proposed names `instructionSources`, `instructionTokens`, `instructionsPartial` and `notesPending`, fixed by
-the unit), refreshed at a session build or reload and when the inbox changes, never on a render path; no repaint source is added (none above 1 Hz). Every number is formatted by a notation function, never inline; a free string
-still goes through `flowLine`.
+When the original or short usage form still fits, the model tries to
+restore the cap, window percentage, turn count, Notes count, source count
+and instruction tokens in order. A token count always requires its source
+count. The controller provides cached facts. Rendering reads no disk,
+keychain or clock and adds no timer.
 
 ### 5. The compact token notation
 
@@ -506,8 +503,7 @@ A plain composer `Esc` advances waiting messages after the turn stops. An empty 
 1. The three orders, lengths and classes match the [registry tests](../../../apps/cli/src/commands/repl-registry.test.ts). `/context` has no alias. None of the five commands is dim.
 2. Every approval card's rule carries `· <mode> mode`; the widest label fits beside the clock at 80 columns; each reason row is at most 77 columns; with a card of ten rows no row is lost at 80×24.
 3. The instruction consent sheet: label, title, rows and the two legend lines byte-exact (`[Ctrl+Y] Approve this text`; `[Ctrl+N] Skip for now · [v] read the text · Esc skips for now`); a file that spells `[Ctrl+Y]` cannot forge a key (scrubbed); the exit class is `decide`.
-4. The status line: the ladder's new steps in order (`instrTokens`, `instr`, `notes`, then `turns` and `context` as built), the restore order, the states of the table above at 80, 100 and 120 columns (with the real widths), `instr` absent without a source and under `--no-instructions`,
-   the glyph present exactly when a source is skipped, truncated or pending, **no segment for confinement or the reviewer**, and **no new render-path read**.
+4. Check [the status line](#4-the-status-line) at the actual grid widths for 80, 100 and 120 columns. Verify removal and restoration order, partial and pending instructions in both glyph profiles, and the absence of source counts without instructions. Rendering must add no I/O or reviewer or confinement segment.
 5. `formatTokensCompact`: every row of the table, the boundaries (`999`/`1000`, `9999`/`10000`, `999999`/`1000000`), an integer-arithmetic mutation, and `unavailable` for every non-integer input.
 6. The mounted key tests match §8's state conditions and the real-terminal spike's chosen keys. Chords are bracketed, plain keys stay plain and help describes the hosted chat's return to Home.
 7. The popup keys: `/context` (`[r]`, `[a]`, `[t]`, `[c]`), `/skills` (`[u]`, `[d]`, `[a]`, `[c]`, `[t]` on an eligible detail), `/notes` (`[a]`, `[n]`, `[e]`, `[p]`, `[k]`, `[m]`, `[d]` or `Delete`, `[x]`) are each pressed on a mounted popup in the state where they are live; one letter has one meaning on a surface; no key of `/notes` collides with `/workflows` `[x]`, and delete and move are never a single key; the applicable `Risk:` rows of the `/mode` `auto` view match the canonical strings and fit with the choice keys at the popup floor.
@@ -518,7 +514,7 @@ A plain composer `Esc` advances waiting messages after the turn stops. An empty 
 | Id | Question | Smallest choice made here |
 | --- | --- | --- |
 | `OD-SL1` | In what order do `/context`'s legend items drop at the popup's 68 columns? | `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never |
-| `OD-SL2` | Does the `instr` segment carry words (`instr 2 (1 skipped)`) instead of the warning marker when the width allows? | No: the marker, with the words in the notice line and in `/context` |
+| `OD-SL2` | How does an incomplete instruction load stay visible? | Resolved by [MVP-12 unit 2](../../roadmap/phases/mvp-12/transcript.md). Keep the warning in words independently of the count. |
 | `OD-SL3` | Does a status segment drop the word `estimated` that the report shows? | Yes, for width |
 
 See [ADR-0157](../../decisions/0157-input-typed-ahead-is-queued-and-never-answers-a-card.md#10-keys-and-evidence) for the pending key evidence and [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md) for `OD-U9-11`. The drafting-pass choices that need the maintainer are in [Awaiting the maintainer](../../roadmap/phases/mvp-5.md#73-awaiting-the-maintainer).

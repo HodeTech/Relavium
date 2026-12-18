@@ -6,7 +6,7 @@ import {
   PATH_ELLIPSIS,
 } from '../notation.js';
 import { flowLine } from './flow-text.js';
-import { glyph, plainFormInForce } from './glyphs.js';
+import { plainFormInForce } from './glyphs.js';
 import { homeMargin } from './home-layout.js';
 import { legendSeparator } from './legend.js';
 import { displayWidth, fitColumns } from './viewport.js';
@@ -83,6 +83,7 @@ export type StatusPart =
   | 'cost'
   | 'limit'
   | 'notes'
+  | 'instructionWarning'
   | 'instr'
   | 'instrTokens';
 
@@ -117,6 +118,7 @@ export interface ChatStatusInput {
   readonly notesInbox?: number | undefined;
   readonly instructionSources?: number | undefined;
   readonly instructionTokens?: number | undefined;
+  readonly instructionsPending?: boolean | undefined;
   readonly instructionsPartial?: boolean | undefined;
 }
 
@@ -391,6 +393,7 @@ interface ChatShape {
   /** Whether the cost is a qualified figure: the last resort then writes the fixed word instead of a figure it cannot fit. */
   readonly qualified: boolean;
   readonly context: string | undefined;
+  readonly instructionWarning: string | undefined;
   readonly instr: string | undefined;
   readonly notes: string | undefined;
   readonly instrTokens: string | undefined;
@@ -406,6 +409,7 @@ function chatText(shape: ChatShape): string {
     shape.cost,
     shape.limit,
     shape.context,
+    shape.instructionWarning,
     shape.instr,
     shape.instr === undefined ? undefined : shape.instrTokens,
     shape.notes,
@@ -459,6 +463,9 @@ const CHAT_STEPS: readonly CutStep<ChatShape>[] = [
     apply: (shape) => (shape.qualified ? { ...shape, cost: AMOUNT_UNAVAILABLE } : shape),
   },
   { part: 'cost', apply: (shape) => ({ ...shape, cost: '' }) },
+  // Only below the supported floor, when even mode, effort and the
+  // warning alone no longer fit. Counts never displace this warning.
+  { part: 'instructionWarning', apply: (shape) => ({ ...shape, instructionWarning: undefined }) },
 ];
 
 /**
@@ -542,9 +549,16 @@ function chatStatus(input: ChatStatusInput, budget: number): StatusLine {
       input.notesInbox !== undefined && input.notesInbox > 0
         ? `notes +${input.notesInbox}`
         : undefined,
+    instructionWarning: partial
+      ? 'instr partial'
+      : input.instructionsPending
+        ? 'instr pending'
+        : undefined,
     instr:
-      sources > 0 || partial
-        ? `instr ${String(sources)}${partial ? ` ${glyph('warning')}` : ''}`
+      sources > 0
+        ? partial || input.instructionsPending
+          ? String(sources) + (sources === 1 ? ' source' : ' sources')
+          : 'instr ' + String(sources)
         : undefined,
     instrTokens:
       input.instructionTokens === undefined || sources === 0

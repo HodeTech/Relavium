@@ -336,6 +336,7 @@ export interface AttemptRowView {
 
 /** One line of the node's event timeline. */
 export interface TimelineRowView {
+  readonly price?: string;
   readonly sequenceNumber: number;
   readonly timestamp: string;
   readonly label: string;
@@ -397,6 +398,7 @@ export interface NodeDetailModel {
  * the page scrubs the rows it shows (at most {@link MAX_TIMELINE_ROWS}) and never the rest of a long log.
  */
 interface TimelineDraft {
+  readonly price?: () => string;
   readonly sequenceNumber: number;
   readonly timestamp: string;
   readonly label: string;
@@ -438,7 +440,8 @@ function timelineDraft(event: RunEvent, nodeId: string): TimelineDraft | undefin
       return {
         ...base,
         label: 'Model call settled',
-        detail: () => `${scrubbedBounded(model)} · ${settledPrice(event)}`,
+        detail: () => scrubbedBounded(model),
+        price: () => settledPrice(event),
       };
     }
     case 'human_gate:paused': {
@@ -464,8 +467,8 @@ function timelineDraft(event: RunEvent, nodeId: string): TimelineDraft | undefin
 
 /** A timeline row with its text built: the only place a draft's `detail` runs. */
 function timelineRow(draft: TimelineDraft): TimelineRowView {
-  const { detail, ...rest } = draft;
-  return detail === undefined ? rest : { ...rest, detail: detail() };
+  const { detail, price, ...rest } = draft;
+  return { ...rest, ...(detail ? { detail: detail() } : {}), ...(price ? { price: price() } : {}) };
 }
 
 /**

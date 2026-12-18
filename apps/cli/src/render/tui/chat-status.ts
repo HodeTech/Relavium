@@ -45,8 +45,8 @@ export function chatStatusLine(
       notesInbox: state.notesInbox,
       instructionSources: state.instructionUsage?.sources,
       instructionTokens: state.instructionUsage?.tokens,
-      instructionsPartial:
-        state.instructionsPending === true || state.instructionUsage?.partial === true,
+      instructionsPartial: state.instructionUsage?.partial,
+      instructionsPending: state.instructionsPending,
     },
     columns,
     leftMargin,

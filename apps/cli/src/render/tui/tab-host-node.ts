@@ -330,13 +330,18 @@ function timelineLines(model: NodeDetailModel): readonly NodeLine[] {
   const more = model.timelineOmitted > 0 ? `+${String(model.timelineOmitted)}` : '';
   return [
     { kind: 'heading', left: `Timeline (${String(model.timeline.length)}${more})` },
-    ...model.timeline.map(
-      (row): NodeLine => ({
-        kind: 'row',
-        left: `${INDENT}#${String(row.sequenceNumber)}  ${row.label}`,
-        ...(row.detail === undefined ? {} : { right: row.detail }),
-      }),
-    ),
+    ...model.timeline.flatMap((row): NodeLine[] => {
+      const left = INDENT + '#' + String(row.sequenceNumber) + '  ' + row.label;
+      if (row.price === undefined)
+        return [{ kind: 'row', left, ...(row.detail === undefined ? {} : { right: row.detail }) }];
+      // The model can fill a line by itself. Give the host price and its
+      // qualification their own line, independent of the model's width.
+      return [
+        { kind: 'row', left },
+        { kind: 'row', left: INDENT + INDENT + 'Model ' + (row.detail ?? '') },
+        { kind: 'row', left: INDENT + INDENT + row.price },
+      ];
+    }),
   ];
 }
 

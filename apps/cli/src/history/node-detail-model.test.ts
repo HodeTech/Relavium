@@ -994,14 +994,21 @@ describe('buildNodeDetailModel', () => {
         settled(8, 'x', 42, { model: 'token-floor', priced: false }),
       ],
     });
-    expect(model.timeline.map((row) => [row.sequenceNumber, row.label, row.detail])).toEqual([
+    expect(
+      model.timeline.map((row) => [
+        row.sequenceNumber,
+        row.label,
+        row.detail,
+        ...(row.price ? [row.price] : []),
+      ]),
+    ).toEqual([
       [1, 'Started', 'attempt 1'],
-      [2, 'Model call settled', 'primary · Est. $0.0100'],
+      [2, 'Model call settled', 'primary', 'Est. $0.0100'],
       [4, 'Retrying', 'attempt 1 failed (tool_failed); next in 2.0s'],
       [5, 'Started', 'attempt 2'],
-      [6, 'Model call settled', 'free-ish · price unknown'],
+      [6, 'Model call settled', 'free-ish', 'price unknown'],
       [7, 'Completed', '1.5s'],
-      [8, 'Model call settled', 'token-floor · Est. $0.00000042 recorded · price unknown'],
+      [8, 'Model call settled', 'token-floor', 'Est. $0.00000042 recorded · price unknown'],
     ]);
     expect(model.timeline.some((row) => /schedul/i.test(row.label))).toBe(false);
     expect(model.timelineOmitted).toBe(0);
@@ -1339,7 +1346,7 @@ describe('buildNodeDetailModel', () => {
       ],
     });
     const rows = model.timeline.filter((row) => row.label === 'Model call settled');
-    expect(rows[0]?.detail?.split(' · ')[0]).toBe(`${'m'.repeat(MAX_IDENTIFIER_CHARS)}…`);
+    expect(rows[0]?.detail).toBe(`${'m'.repeat(MAX_IDENTIFIER_CHARS)}…`);
     expect(rows[1]?.detail).not.toContain('sk-ant-api03');
     expect(rows[1]?.detail).toContain('leaky');
     // The same field in the models list gets the same treatment (it is the one stored value).
@@ -1351,16 +1358,14 @@ describe('buildNodeDetailModel', () => {
       attempts: [],
       events: [started(1, 'x'), settled(2, 'x', 1, { model: 'claude\u001b[31m\nmodel' })],
     });
-    expect(plain.timeline[1]?.detail?.split(' · ')[0]).toBe('claude model');
+    expect(plain.timeline[1]?.detail).toBe('claude model');
     // Above the scrub bound the name is neither scrubbed nor shown in part, in the row and in the list alike.
     const refused = buildNodeDetailModel({
       detail: stepDetail(),
       attempts: [],
       events: [started(1, 'x'), settled(2, 'x', 1, { model: 'm'.repeat(200_000) })],
     });
-    expect(refused.timeline[1]?.detail?.split(' · ')[0]).toBe(
-      'text too large to show (200000 bytes)',
-    );
+    expect(refused.timeline[1]?.detail).toBe('text too large to show (200000 bytes)');
     expect(refused.modelsUsed).toEqual(['text too large to show (200000 bytes)']);
   });
 
@@ -1451,8 +1456,11 @@ describe('buildNodeDetailModel', () => {
     const model = buildNodeDetailModel({ detail: stepDetail(), attempts: [], events });
     expect(model.timeline).toHaveLength(MAX_TIMELINE_ROWS);
     expect(model.timelineOmitted).toBe(501 - MAX_TIMELINE_ROWS);
-    expect(model.timeline[1]?.detail).toBe('model-0 · Est. $0.00000001');
-    expect(model.timeline.at(-1)?.detail).toBe(`model-${MAX_TIMELINE_ROWS - 2} · Est. $0.00000001`);
+    expect(model.timeline[1]).toMatchObject({ detail: 'model-0', price: 'Est. $0.00000001' });
+    expect(model.timeline.at(-1)).toMatchObject({
+      detail: `model-${MAX_TIMELINE_ROWS - 2}`,
+      price: 'Est. $0.00000001',
+    });
     expect(scrubbedModelNames()).toEqual(
       new Set(Array.from({ length: MAX_TIMELINE_ROWS - 1 }, (_, index) => `model-${index}`)),
     );

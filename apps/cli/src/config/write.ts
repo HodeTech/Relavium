@@ -467,6 +467,9 @@ export type TurnLimitPreferencePatch = Readonly<Partial<Record<ChatLimitKey, num
 
 export interface OperatorSettingWriteOptions {
   readonly cwd: string;
+  /** A live session rechecks its directory identity at every use of
+   * the reviewed spelling, including immediately before publication. */
+  readonly preferenceDirectory?: () => string;
   readonly targetDirectories?: readonly string[];
   readonly home?: string;
   readonly configPath?: string;
@@ -702,6 +705,8 @@ function validateSettingContext(
 ): ReturnType<typeof loadRepositoryConfig> {
   let repository: ReturnType<typeof loadRepositoryConfig>;
   try {
+    if (options.preferenceDirectory && options.preferenceDirectory() !== options.cwd)
+      throw new CliError('invalid_invocation', 'Workspace changed. Review the settings again.');
     repository = loadRepositoryConfig(options.cwd, options.home ?? homedir(), policy);
   } catch (cause) {
     options.observer?.failed();

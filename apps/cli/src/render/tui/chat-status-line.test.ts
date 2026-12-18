@@ -6,6 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { chatGrid } from './chat-grid.js';
+import { withGlyphForm } from './glyphs.js';
 import { chatCostForms, contextFullnessPercent } from './chat-projection.js';
 import { chatStatusLine } from './chat-status.js';
 import {
@@ -117,6 +119,38 @@ describe('the context figure', () => {
 
 describe('the chat’s status line from the state', () => {
   const FACTS = { mode: 'ask', provider: 'anthropic' } as const;
+
+  it.each([false, true])(
+    'preserves the instruction warning when counts are optional (plain %s)',
+    (plain) => {
+      const state = fresh({
+        turnCount: 1,
+        meter: { tokens: 1900, calls: 1, incomplete: false },
+        cumulativeCostMicrocents: usd(0.01),
+        usageCoverage: VERIFIED,
+        lastInputTokens: 1000,
+        contextWindowTokens: 100000,
+        instructionUsage: { sources: 2, tokens: 500, partial: true },
+      });
+      for (const columns of [80, 81, 87, 100, 120, 160]) {
+        const width = chatGrid(columns).content;
+        const render = (snapshot: SessionViewState) =>
+          withGlyphForm(plain, () => chatStatusLine(snapshot, FACTS, width).text);
+        const line = render(state);
+        expect(line).toContain('instr partial');
+        expect(line).toContain('ask mode');
+        expect(line).toContain('1,900 tokens');
+        expect(displayWidth(line)).toBeLessThanOrEqual(width);
+        const complete = {
+          ...state,
+          instructionUsage: { sources: 2, tokens: 500, partial: false },
+        };
+        expect(render(complete)).not.toMatch(/instr (partial|pending)/u);
+        expect(render({ ...complete, instructionsPending: true })).toContain('instr pending');
+        expect(render({ ...state, instructionsPending: true })).toContain('instr partial');
+      }
+    },
+  );
 
   it('reads provider, model, mode, turns, cost and context, in that order', () => {
     const state = fresh({

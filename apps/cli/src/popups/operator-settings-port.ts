@@ -210,6 +210,7 @@ export function createOperatorSettingsPort(
     const directory = preferenceDirectory();
     return {
       cwd: directory,
+      preferenceDirectory,
       targetDirectories: runtime.configWriteDirectories(directory),
       home: runtime.homeDir,
       ...(explicit ? { configPath: runtime.configPath } : {}),

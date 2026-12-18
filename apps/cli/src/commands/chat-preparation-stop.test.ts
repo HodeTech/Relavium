@@ -1,5 +1,6 @@
 import {
   mkdirSync,
+  readFileSync,
   writeFileSync,
   mkdtempSync,
   realpathSync,
@@ -7,6 +8,7 @@ import {
   rmSync,
   symlinkSync,
 } from 'node:fs';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -79,13 +81,15 @@ it.each([
   'policy read',
   'different launch directory',
   'aliased workspace',
+  'aliased edit',
+  'aliased restore',
   'global link',
   'project link',
   ...(process.platform === 'win32' ? [] : ['file link']),
   'known',
   'unpriced',
 ])('user turn admission and explicit retry (%s)', async (phase) => {
-  const alias = phase === 'aliased workspace';
+  const alias = phase.startsWith('aliased ');
   const projectRoot = alias ? join(cwd, 'project') : cwd;
   const workspace = alias ? join(projectRoot, 'workspace') : cwd;
   if (alias) {
@@ -299,9 +303,27 @@ it.each([
       expect(notices.mock.calls.at(-1)?.[0]).toContain('Next message paused');
       expect(requests).toHaveLength(1);
       if (alias) {
-        expect(handler.settings?.operator?.load().config.chat.maxTotalTokens).toBe(15);
+        const operator = handler.settings?.operator;
+        if (!operator) throw new Error('Expected the live operator settings.');
+        expect(operator.load().config.chat.maxTotalTokens).toBe(15);
+        // Keep the same policy, lexical parent and configuration revision.
+        // Only the identity of the live session's workspace changes.
+        const original = '[preferences]\nchat_max_total_tokens = 15\n';
+        const stage = () => {
+          if (phase === 'aliased workspace') return;
+          writeFileSync(operator.target, original, { mode: 0o600 });
+          return phase === 'aliased edit'
+            ? operator.prepare('preferences.chat_max_total_tokens', 30)
+            : operator.prepareRestore();
+        };
+        if (phase === 'aliased restore') await preparePermissionState();
+        const pending = stage();
         renameSync(workspace, join(projectRoot, 'original'));
         mkdirSync(workspace);
+        if (pending) {
+          expect(() => pending.publish()).toThrow();
+          expect(readFileSync(operator.target, 'utf8')).toBe(original);
+        }
         await handler.processLine('the launch directory changed');
         expect(notices.mock.calls.at(-1)?.[0]).toContain('Cannot verify the token budget');
         expect(requests).toHaveLength(1);

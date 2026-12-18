@@ -702,7 +702,7 @@ describe('the node order follows the frozen snapshot', () => {
           {
             type: 'cost:attempt_settled',
             nodeId: 'build',
-            model: 'builder',
+            model: 'anthropic/claude-3-5-sonnet-20241022',
             attemptNumber: 1,
             inputTokens: input,
             outputTokens: output,
@@ -783,6 +783,17 @@ describe('the node order follows the frozen snapshot', () => {
         const end = lines.findIndex((line) => line.includes('Tool activity'));
         expect(end).toBeGreaterThan(0);
         check(lines.slice(0, end), 2, undefined, ascii);
+        const settlement = lines.findIndex((line) => line.includes('Model call settled'));
+        expect(settlement).toBeGreaterThan(end);
+        const receipt = lines.slice(settlement, settlement + 3);
+        expect(receipt.join(' ')).toContain('anthropic/claude-3-5-sonnet-20241022');
+        expect(
+          receipt.some(
+            (line) => line.includes('Est. $0.00000001 recorded') && line.includes('price unknown'),
+          ),
+        ).toBe(true);
+        for (const line of receipt)
+          expect(displayWidth(line)).toBeLessThanOrEqual(usableColumns(80));
         expect(
           lines.some((line) => line.includes('attempt 1') && line.includes('shown below')),
         ).toBe(true);

@@ -764,10 +764,6 @@ The final integrated check passed all 28 tasks (24 cached) and seven builds (six
 
 ### Step 3 · Seventh cumulative review and separate security sitting
 
-The independent reviews of `4feefe458..af608b383` each identified one Medium finding.
-
-### Step 3 · Seventh cumulative review and separate security sitting
-
 Both independent reviews requested changes on `4feefe458..af608b383`. Each reported one medium finding.
 
 - **Delayed budget refusals and recall.** During a late check the person can keep typing. The first item then moves to the paused queue. Ctrl+R found it before release in all eight mounted cases across Home and standalone, with both renderers. Defer recall until admission and let a queued group enter history only on confirmed dispatch. Check removal as well as release. Preserve the editable skill command while waiting for admission and keep pending command attachments. Six explicit and palette skill cases check recall while held, then edit and submit again. The first extension sent the edit before the search reader handled Escape. Wait for the search to close and the editor to reappear. All 14 mounted controls passed.
@@ -778,3 +774,16 @@ The first usage adjustment passed 223 focused tests in isolation. A combined sli
 Two prefix tests still failed with the initial adjustment. A pending invocation can follow a settled call, and a media job can have its own disposition. Use each attempt's coverage to distinguish pending usage from missing usage, preserve partial totals, and clear pending status after late settlement. All 254 tests in the expanded eight-file slice passed. A disk-backed Activity compatibility probe for the next step used its own private build and database.
 
 All 28 integrated tasks passed (24 cached), including 35,910 CLI tests with 84 skipped. The 257-round replay took 8.170 seconds. Seven builds passed (six cached).
+
+### Step 3 · Eighth cumulative review and separate security sitting
+
+The cumulative review of `4feefe458..68b304e01` returned two medium findings and a duplicate review introduction. Removed the repeated introduction and corrected both rendering paths.
+
+- A mixed-price receipt combined its stored model name with a longer estimate. At 80 columns the right cell dropped both. Two SQLite-backed node tests reproduced the missing model and qualified amount. Give each its own line, with the price and coverage qualification together. All 135 node model and tab tests passed.
+- The chat width changed to the content grid. An incomplete instruction load could disappear with the optional source count even with room for a turn count. Two profile tests showed only the model, mode, turns and meter. Keep the warning in words separately from source and token counts, distinguish a pending decision and prioritize the incomplete load if both apply. Updated the status reference and its callers. Checked 80, 81, 87, 100, 120 and 160 columns, complete and partial loads, pending decisions and both glyph profiles. The combined slice passed 376 tests.
+
+The first full suite passed 28 tasks (24 cached), 35,912 CLI tests with 84 skipped, and seven builds (six cached). The separate security sitting on the same review range found a medium issue in budget publication.
+
+Settings checked the launch workspace while preparing a change. Publication looked up its saved spelling again without confirming that it still belonged to this chat. A replacement directory under the same lexical parent could show the same project budget and source. The first regression exposed the edit and stopped early for a missing native permission-state initialization on restore. After preparing that state, both tests demonstrated the unintended publication. Carry the original directory check into the shared setting validator. The identity and spelling must match on every read through final admission, including a restore. Both paths now refuse the write and leave the operator bytes unchanged. Eight relevant files passed 197 tests.
+
+The final integrated check passed all 28 tasks (24 cached) and seven builds (six cached). The CLI passed 35,914 tests with 84 skipped. The 257-round replay took 8.364 seconds. Formatting and changed documentation links passed.
