@@ -572,6 +572,12 @@ the independent generated execution and recipient reviews.
 Use `{ adaptive: { action, operation, … } }` with one decision per reply.
 The [strict request schema](../../../packages/shared/src/adaptive-workflow.ts)
 defines the fields for each action. A preview binding offers only `preview`.
+The project turn limits `delegation_status` to `view: "models"` and an
+inquiry for `workflow` or `synthesis`. The initial execution offer takes
+`start` or `preview` with a complete plan. After host admission the tool
+offers live actions without a second plan. Keep input IDs and paths
+distinct within each job. Use an object for `adaptive` and supply only
+the fields that belong to the action.
 A `start` proposes a goal, required coverage, discovery assignment,
 eligible reviewers and optional synthesis. The host verifies the user's
 intent, available read tools and [recipient choices](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md).
@@ -603,7 +609,10 @@ can park the next planning request until progress or intervention.
 The [model-facing result](../../../packages/core/src/tools/types.ts)
 limits each delivery. Leave 20 KiB for the observation and refuse an
 individual report that needs more than the remaining 30 KiB after JSON
-string encoding. `revise` names dependent tasks, input scopes and
+string encoding. If project inputs change during planning, the host can
+drop the current turn's intermediate messages before building the next
+request. It retains the cost and tool record. Use `lookup` and then
+`observe` from sequence zero to collect current evidence again. `revise` names dependent tasks, input scopes and
 coverage. Adding a new eligible reviewer choice or effort after discovery
 requires approval on the affected revision and keeps the original limit
 of eight reviewer options. Reserve a synthesis edge even on an intermediate

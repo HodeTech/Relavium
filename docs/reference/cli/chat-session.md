@@ -1747,6 +1747,13 @@ task can receive it on a future attempt. Sent requests stay unchanged. Review a 
 repair or named omissions before agreeing. Check the final coverage
 and unknown charges even if some branches succeeded.
 
+If an input changes, the planner discards the affected evidence and
+refreshes the task list. Independent reviewers can finish. Check the
+changed task before approving a repair. The earlier answer to a
+question about the changed file does not carry over. A new effort
+limit for the workflow or the final model can also halt further calls
+for that role.
+
 To discuss a completed report in the same chat, choose **Use result
 in next message** on the workflow. Check the excerpt, recording notice
 and destination before attaching. Add instructions in the composer and
@@ -1768,6 +1775,12 @@ a fresh request. If **Save a fixed workflow** is available,
 select it and type `Save fixed workflow` to inspect the destination and
 exact file. A fixed run uses the reviewed tasks without discovering a
 new team. Saving does not start a run.
+
+A successful follow-up retires the previous conversation. If the
+combined assignment and reply history exceeds 64 KiB, Activity says
+that the conversation is too long to continue. Start fresh or review
+an available report. A refused follow-up leaves the earlier context
+eligible while its inputs and permissions remain current.
 
 ## Delegated work in chat
 

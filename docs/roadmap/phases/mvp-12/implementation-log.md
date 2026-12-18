@@ -4185,3 +4185,154 @@ wire bodies and ledger reconciliation. The earlier attempts to use
 the packaged draft helper with OpenAI or DeepSeek did not get past
 fixture setup and do not count as qualifications. All these checks
 used simulated storage and transport. Activation remains off.
+
+### Step 7b · Second D64 check
+
+The fresh general and separate defensive reviews both held
+`a6a79a5dc..8458bb399`. The independent mutable-input and cumulative
+history probes established two of the failure paths. The additional
+chat handler controls reproduced the failed join after a changed file
+in both hosts. The new effort and capacity checks also failed before
+correction. The isolated search fixture removes its deliberately
+unreadable link before the accounting check. Keeping it prevented a
+completed read and tested an unrelated refusal.
+
+- Keep the original prompt, operation count, tool history and charges
+  when a file invalidates part of the graph. Before quoting a new root
+  round, remove current-turn tool responses and their derivative
+  messages together. A fixed notice asks the planner to recover the
+  current run. Offer surviving evidence and usage again. Do not repeat
+  a stale question or its answer. Keep the late send check and the
+  operator pause. The two handlers each settled the unchanged sibling
+  once, repaired only the changed branch after review and joined.
+- Reject aliases for the same input path before dispatch. A single
+  inspection cannot satisfy multiple distinct claims on that path.
+  Recheck the current inherited effort against the actual purpose on
+  each route. Introducing a first chat-wide effort restriction after
+  admission invalidates a conflicting choice. A workflow restriction
+  alone does not disqualify a different synthesis effort.
+- Charge encoded inspection options and the source assignment on each
+  witness, including prior questions. Retire the previous conversation
+  after a successful linked result even if a new history would exceed
+  64 KiB. Keep separately eligible reports. Activity explains when the
+  conversation no longer fits. Exercise both manual release and a
+  successful continuation under pressure, along with a refused attempt.
+- Separate the initial offer from active controls. Limit the model
+  inquiry to the same two purposes as the host. The instructions
+  selected for a project turn are fixed product text. Never promote
+  a brief or observed result into the system role. Show a bounded
+  field correction without echoing rejected values or additional keys.
+  The two focused engine suites passed 47 cases and five CLI suites
+  passed the 35 selected checks.
+
+### Step 7b · Account checks under contention
+
+The next combined workspace check failed one of 37,123 executed CLI
+cases. An additional reviewer failed before the intended repair in
+the standalone Savant and Grok journey. Home passed. Repeating in
+isolated test trees under concurrent load moved the failure between
+tasks. The failing tool was `read_file` after a confirmed request.
+A disposable diagnostic build narrowed the refusal to the filesystem
+staging inventory. Its scan has a two-second wall-clock ceiling.
+No limit or refusal changed. This was a failure of the combined path,
+even though the independent task and transport controls had passed.
+
+A CPU profile under load attributed about 9.8 s of a 14 s failed
+packaged case to synchronous project validity checks, with repeated
+SQLite route approvals and connected catalog reads. These are inclusive
+samples. Do not add the times for nested calls. A focused performance
+review independently located duplicate loads for live routes, discovery
+grants, retained reports and the Activity menu.
+
+- Share one catalog and parent check inside one synchronous projection.
+  Pass the current history-read token through the workflow grant.
+  Check both the root account and session lifetime. Within one resolution,
+  equivalent inherited choices can share the connection witness. Their
+  effort, purpose, ownership and current route remain separate.
+- Build one action group per Activity menu event. Evaluate the same
+  retained check once per group. Selection, a later event, preparation,
+  approval, handoff and subsequent provider attempts still take fresh
+  checks. Yield to pending I/O and operator input between groups.
+- A new control checks one catalog load for a parent and two route
+  reads in the same projection and a fresh load on the next check.
+  Another counts a shared retained check and changes its answer between
+  display and selection. A second profiled run after the first group of
+  changes passed in 6.9 s with 4.3 s in validity checks. The load was
+  different. Use these profiles to locate work, not as a matched
+  latency comparison. After the subsequent corrections both packaged
+  cases passed in 7.4 and 5.9 s in the focused run, alongside the other
+  36 selected cases.
+
+The first retry passed both packaged journeys together in 25.9 s.
+One other check failed. A direct provider admission had lost the wait
+for a parked observation when the wait moved to preparation. Share the
+same wait between preparation and admission. A restored Ctrl+Y check
+passed all 13 project tests. An unconfirmed direction did not wake a
+request.
+
+### Step 7b · Local performance checks
+
+Apple M5 Max, 36 GiB, macOS arm64, Node 22.23.1. Disposable copies of
+the real handlers on this host used scripted providers without a service
+delay. The earlier copies used the source and compiled packages for
+`3b1785eb0` and `8458bb399`. For each revision, alternate both chat hosts
+over 41 passes of each fixture. Discard five warmups and keep 36 samples
+per row. Four reviews include one selective repair. Seven use the same
+normal-sized synthesis as the earlier builds. Keep the separate large
+response control in the integration suite. Each build passed 164 cases.
+
+Elapsed time covers the user submission through settlement, including
+temporary file I/O. Core timing sums proposal, decision, claim, settlement
+and request reservation. Times are median / p95 / maximum milliseconds.
+Token figures are median estimates using `estimateRequestTokens` across
+the repeated requests, not billed usage or distinct tokens.
+
+| Reviews | Earlier elapsed | Before this correction | Corrected elapsed | Corrected core | Planner / all requests | Planner / all tokens |
+|---|---|---|---|---|---|---|
+| 0 | 24.88 / 29.31 / 30.55 | 26.57 / 29.77 / 32.53 | 29.77 / 40.80 / 46.14 | 0.17 / 0.24 / 0.25 | 4 / 6 | 12,175 / 13,340 |
+| 2 | 60.90 / 80.07 / 99.12 | 72.36 / 81.83 / 115.83 | 78.64 / 91.57 / 98.94 | 0.33 / 0.41 / 0.45 | 6 / 13 | 21,558 / 26,148 |
+| 4 | 106.66 / 144.25 / 146.48 | 129.80 / 148.55 / 189.53 | 144.72 / 158.40 / 163.78 | 0.49 / 0.57 / 0.78 | 8 / 21 | 34,146 / 43,698 |
+| 7 | 120.67 / 154.50 / 156.89 | 154.20 / 182.58 / 182.94 | 168.93 / 188.83 / 195.47 | 0.44 / 0.53 / 0.57 | 7 / 24 | 30,911 / 44,428 |
+
+The serialized opening tool list fell from 7,738 to 3,726 bytes.
+The live list used 4,952 bytes. In the four-review fixture the previous
+root estimate was 36,614 tokens. Timing includes host work and is
+sensitive to concurrent load. The first comparison shared part of
+its run with a focused test.
+
+**Visible updates.** Use the 16-task Activity detail on a 100×32
+monochrome Ink mount, with 12 settled tasks. Require visible text for
+every new request count. Discarded the early timing probes because
+their wait predicate was not asserted. The validated run passed all
+four mounts with five warmups and 36 measured changes per mount.
+The first sample is the first observed update, not process startup.
+
+| Host | Renderer | First ms | Median / p95 / max ms |
+|---|---|---|---|
+| Standalone | Alternate | 16.09 | 4.39 / 7.91 / 8.20 |
+| Standalone | Inline | 6.16 | 3.87 / 8.00 / 8.19 |
+| Home | Alternate | 18.15 | 3.69 / 6.83 / 6.96 |
+| Home | Inline | 12.99 | 3.48 / 6.79 / 6.90 |
+
+**Model choice.** The same process measured one first-page lookup
+and one grouped local review on synthetic catalog entries. Then
+measure the first page 36 times after five warmups. Each six-choice
+payload occupied 2,515 bytes. Heap change is the post-GC delta from
+before constructing the inventory. No failed samples. The mounts
+and local data do not measure physical terminals or live model latency.
+
+| Role | Entries | First / review ms | Median / p95 / max ms | Heap change KiB |
+|---|---|---|---|---|
+| Worker | 150 | 2.76 / 16.40 | 3.35 / 3.80 / 4.05 | 857 |
+| Workflow | 150 | 1.05 / 12.61 | 3.22 / 3.48 / 3.61 | 403 |
+| Worker | 1,000 | 1.29 / 87.67 | 21.96 / 22.68 / 22.96 | 2,034 |
+| Workflow | 1,000 | 1.40 / 86.92 | 21.94 / 24.79 / 25.00 | 1,925 |
+
+The integrated retry passed all 28 checks, including 24 cached tasks,
+and all seven builds. CLI ran 37,124 passing cases with 84 skips across
+1,442 files. Both packaged journeys passed in 17.3 s combined. Core
+passed 6,833 cases with one skip. The 177 bootstrap controls and the
+252-output closure passed with 1,191 inputs and 18 declared externals.
+The unchanged 571 CLI controls and all 23 usage and 141 secrets
+mutation anchors were checked again. The independent activation
+decision still applies.
