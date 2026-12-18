@@ -993,8 +993,12 @@ export class WorkerChoices {
       // A first chat-wide effort restriction can arrive after the
       // assignment. Inspect the current pin for this exact role too.
       const withinLimit = (page?: InventoryPage) => {
-        if (!inherited || (purpose !== 'workflow' && purpose !== 'synthesis')) return true;
-        const latest = this.inheritedLimit(purpose);
+        if (purpose !== 'workflow' && purpose !== 'synthesis') return true;
+        const latest = this.inheritedLimit(purpose, {
+          provider: entry.provider,
+          model: entry.modelId,
+          ...(entry.deployment ? { deployment: entry.deployment } : {}),
+        });
         return (
           !latest ||
           (!latest.expired &&

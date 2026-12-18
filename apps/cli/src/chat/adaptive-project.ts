@@ -221,7 +221,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   readonly #usage: ProjectUsage[] = [];
   #shownUsage = 0;
   readonly #guidance = new Map<string, string>();
-  readonly #newDirections = new Set<string>();
+  // The reviewer can finish between two planner observations. Keep the
+  // planner copy independently until the next observation is issued.
+  readonly #newDirections = new Map<string, string>();
   #stale = false;
   readonly #issued = new WeakSet<AcceptedReport>();
   readonly #confirmed = new WeakSet<AcceptedReport>();
@@ -327,7 +329,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       this.#shownUsage = 0;
       this.#shownQuestions.clear();
       for (const record of this.#receipts.values()) this.#issued.delete(record);
-      for (const id of this.#guidance.keys()) this.#newDirections.add(id);
+      for (const [id, text] of this.#guidance) this.#newDirections.set(id, text);
       return true;
     },
     ready: async () => {
@@ -402,6 +404,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     if (!this.#state.cancel(id)) return false;
     this.#questions.delete(id);
     this.#guidance.delete(id);
+    this.#newDirections.delete(id);
     this.#publish();
     return true;
   }
@@ -443,12 +446,15 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       text.length > 2000 ||
       /[\p{Cc}\p{Cf}]|(?:work|choice|adaptive)-[a-f0-9]{32}/iu.test(text) ||
       this.#guidance.has(id) ||
-      [...this.#guidance.values()].join('').length + text.length > 2000 ||
+      this.#newDirections.has(id) ||
+      [...new Map([...this.#guidance, ...this.#newDirections]).values()].join('').length +
+        text.length >
+        2000 ||
       containsCredentialText(text)
     )
       return false;
     this.#guidance.set(id, text);
-    this.#newDirections.add(id);
+    this.#newDirections.set(id, text);
     this.#parkedObservation = undefined;
     this.#publish();
     return true;
@@ -501,11 +507,6 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     const results: ProjectResult[] = [];
     const observation = this.view.observation;
     const jobs: AdaptiveOccurrence[] = [];
-    const used = new Set(
-      [...this.#assignments.values()].flatMap((job) =>
-        job.continueFrom ? [job.continueFrom.id] : [],
-      ),
-    );
     for (const [id, assignment] of this.#assignments) {
       const report = this.#receipts.get(id);
       const route = this.#routes.route(assignment);
@@ -549,7 +550,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       const history = this.#history.get(id);
       if (
         history &&
-        !used.has(id) &&
+        !this.#state.continued(id) &&
         (assignment.role === 'review' || assignment.role === 'verify')
       )
         contexts.push({
@@ -713,6 +714,16 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         );
       const empty = this.#receipts.get('scout')?.empty === true;
       const jobs = this.#state.proposal(op, empty);
+      const conflicts = () =>
+        op.action === 'revise' &&
+        jobs?.some(
+          (job) =>
+            this.#guidance.has(job.id) &&
+            JSON.stringify(job) !== JSON.stringify(this.#assignments.get(job.id)),
+        );
+      const held =
+        'A task has operator guidance. Keep its assignment or request cancellation in Activity.';
+      if (conflicts()) return refused(held);
       const extension =
         op.action === 'revise' && jobs ? this.#routes.extend(jobs, this.options.brief) : undefined;
       const newChoice =
@@ -796,6 +807,11 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       // A person may have taken the pause during the asynchronous checks.
       if ((this.#operatorHold || epoch !== this.#pauseEpoch) && op.action === 'resume')
         return refused('Resume in Activity.');
+      // Activity remains available while a new recipient or scope is reviewed.
+      if (conflicts()) {
+        approved = false;
+        issue = held;
+      }
       const decision = this.#state.decide(op, this.#clock(), {
         authorize: (_op, assignments) =>
           approved &&
@@ -818,9 +834,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         const state = this.view.observation;
         const offset = (op.page - 1) * 4;
         const contexts = state.jobs.slice(offset, offset + 4).map((job) => {
-          const continued = state.jobs.some(
-            (next) => this.#assignments.get(next.id)?.continueFrom?.id === job.id,
-          );
+          const continued = this.#state.continued(job.id);
           const eligible =
             !continued &&
             job.state === 'usable' &&
@@ -860,7 +874,6 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           this.#routes.watch(() => this.stop('interrupted'));
         }
         for (const job of jobs ?? []) {
-          if (op.action === 'revise') this.#guidance.delete(job.id);
           this.#assignments.set(job.id, job);
         }
         if (op.action === 'pause' || op.action === 'resume') {
@@ -904,7 +917,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
 
   #pending() {
     return (
-      [...this.#newDirections].some((id) => this.#guidance.has(id)) ||
+      this.#newDirections.size > 0 ||
       this.#shownUsage < this.#usage.length ||
       [...this.#receipts.values()].some((r) => !this.#issued.has(r)) ||
       [...this.#questions.keys()].some((id) => !this.#shownQuestions.has(id))
@@ -930,7 +943,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     const information = {
       reports,
       questions: questions.slice(0, 0),
-      guidance: [...this.#guidance].filter(([id]) => this.#newDirections.has(id)),
+      guidance: [...this.#newDirections],
+      requiredIds: this.#state.plan?.required.map((item) => item.id),
       usage: new Array<Omit<ProjectUsage, 'recipient'> & { choice: string }>(),
       moreReports: false,
     };
@@ -1001,13 +1015,14 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       return;
     }
     while (this.#inflight.size < cap.concurrent) {
-      const job = this.#state.claim(this.#clock(), () => this.options.slots.admit());
+      let waitingForSlot = false;
+      const job = this.#state.claim(this.#clock(), () => {
+        const admitted = this.options.slots.admit();
+        waitingForSlot = !admitted;
+        return admitted;
+      });
       if (!job) {
-        if (
-          !this.#pumpTimer &&
-          !this.#inflight.size &&
-          this.view.observation.jobs.some((j) => j.state === 'queued')
-        ) {
+        if (!this.#pumpTimer && waitingForSlot) {
           this.#pumpTimer = setTimeout(() => {
             this.#pumpTimer = undefined;
             this.#pump();

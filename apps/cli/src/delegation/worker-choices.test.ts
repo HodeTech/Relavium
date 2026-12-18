@@ -748,3 +748,40 @@ it('distinguishes mandatory reasoning, optional reasoning and unknown controls w
     choices.admit({ key: mandatory.choice, effort: 'off' }, 'worker', false, {}),
   ).toHaveProperty('reason');
 });
+
+it.each(['workflow', 'synthesis'] as const)(
+  'applies a later %s pin to the exact retained choice',
+  async (purpose) => {
+    const { choices, review } = inventory('task', 'high');
+    const turn = {};
+    choices.beginTurn(turn);
+    const browse = (model: string, role = purpose) =>
+      choices.browse(
+        { purpose: role, tools: role === 'workflow', review: true, query: model },
+        1,
+        turn,
+      );
+    const offered = await browse('m-01');
+    if (!('models' in offered) || !offered.models[0]) throw new Error('Missing choice');
+    const key = offered.models[0].choice;
+    const route = choices.admit({ key }, purpose, purpose === 'workflow', {});
+    if ('reason' in route) throw new Error(route.reason);
+    expect(route.effort).toBe('high');
+    const valid = choices.retained([key], route);
+    route.releaseReturn();
+    expect(valid()).toBe(true);
+    review.mockImplementation(async (card) => {
+      await card.prepare?.([0]);
+      card.decision([0], 'chat', 'low');
+      return true;
+    });
+    await browse('parent');
+    await browse('m-01', purpose === 'workflow' ? 'synthesis' : 'workflow');
+    expect(valid()).toBe(true);
+    await browse('m-01');
+    expect(choices.inheritedLimit(purpose, { provider: 'openai', model: 'm-01' })?.effort).toBe(
+      'low',
+    );
+    expect(valid()).toBe(false);
+  },
+);

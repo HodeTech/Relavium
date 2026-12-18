@@ -130,6 +130,9 @@ export class WorkMandate {
           fields.join(', ') +
           '. Use one adaptive object, a fresh operation ID and the fields for this action.' +
           (extra ? ' Remove extra fields. Only start and preview take plan.' : '') +
+          (fields.some((field) => field.includes('.covers'))
+            ? ' Copy exact IDs from information.requiredIds into covers. File paths belong in inputs.'
+            : '') +
           (this.#adaptive.started
             ? ' Copy run and base from run and revision. Use lookup with page to recover them.'
             : '')

@@ -4,6 +4,7 @@ import type { ReviewedReport } from '../delegation/report-selection.js';
 import { randomBytes } from 'node:crypto';
 
 import {
+  type AbortSignalLike,
   SessionEvidenceInputSchema,
   type SessionEvidenceFrame,
   type SessionEvidenceInput,
@@ -117,8 +118,17 @@ export class LiveEvidence implements SessionOriginBinding {
   #selected: SessionEvidenceScope | undefined;
   #notified = false;
   #pending: ((check: object) => boolean) | undefined;
-  bindRevision(verify: ((check: object) => boolean) | undefined): void {
+  #sources: ((signal: AbortSignalLike) => Promise<boolean>) | undefined;
+  bindRevision(
+    verify: ((check: object) => boolean) | undefined,
+    sources?: (signal: AbortSignalLike) => Promise<boolean>,
+  ): void {
     this.#pending = verify;
+    this.#sources = sources;
+  }
+
+  verifySources(signal: AbortSignalLike) {
+    return this.#sources?.(signal);
   }
 
   readonly #primary: { readonly model: string; readonly provider: string };

@@ -1,3 +1,4 @@
+import type { AbortSignalLike } from '@relavium/shared';
 import { randomBytes } from 'node:crypto';
 import type { AdaptiveAssignment, AdaptiveAttemptGuard } from '@relavium/core';
 import type { AgentRetention } from '../delegation/agent-retention.js';
@@ -129,7 +130,7 @@ export class ProjectMemory {
     const item = this.#results.get(id)?.result;
     return item?.revision === revision && item.current() ? item : undefined;
   }
-  async fresh(id: string, revision: number, signal?: AbortSignal) {
+  async fresh(id: string, revision: number, signal?: AbortSignalLike) {
     const result = this.result(id, revision);
     if (!result) return false;
     for (const reader of result.sources)

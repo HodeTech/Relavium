@@ -2536,6 +2536,27 @@ it.each(
           expect(repeat.match(/Read the file\./gu)).toHaveLength(1);
           expect(repeat).toContain('Earlier evidence withheld');
           expect(repeat).not.toContain('Check the workflow.');
+          const last = await picker.workflow(
+            report.id,
+            report.revision,
+            new AbortController().signal,
+          );
+          if ('reason' in last) throw new Error(last.reason);
+          expect(picker.attach(last).ok).toBe(true);
+          const live = built.liveEvidence;
+          if (!live) throw new Error('Missing live evidence');
+          const verify = live.verifySources.bind(live);
+          const check = vi.spyOn(live, 'verifySources').mockImplementationOnce((signal) => {
+            writeFileSync(join(cwd, 'area0.txt'), 'Changed after preparation');
+            return verify(signal);
+          });
+          const prior = requests.length;
+          await chat
+            .getSnapshot()
+            .resultChips?.submit({ text, display: text, source: { text }, sent, pause: vi.fn() });
+          expect(check).toHaveBeenCalledOnce();
+          expect(requests).toHaveLength(prior);
+          check.mockRestore();
         }
       }
     } finally {

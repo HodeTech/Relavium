@@ -1,3 +1,4 @@
+import type { AbortSignalLike } from '@relavium/shared';
 import { savedChatActions } from '../home/saved-chat-actions.js';
 import { freshTitleGeneration, titleOperator } from '../chat/title-operator.js';
 import { liveTitles } from '../chat/title-live.js';
@@ -4384,6 +4385,13 @@ export function createChatLineHandler(
     }
   }
 
+  async function reportSourcesCurrent(turn: ReportTurn, signal: AbortSignalLike) {
+    for (const report of turn.reports)
+      if (report.workflow && !(await projects?.fresh(report.id, report.revision, signal)))
+        return false;
+    return !signal.aborted;
+  }
+
   async function sendUserTurnNow(
     line: string,
     display?: string,
@@ -4613,6 +4621,9 @@ export function createChatLineHandler(
               (owner.work.accepted && reportTurn.target?.intent === 'continue'
                 ? reportTurn.destinationCurrent?.() === true
                 : reportTurn.current()) && built.session.canContinueRecipient(),
+            reportTurn.reports.some((report) => report.workflow)
+              ? (signal) => reportSourcesCurrent(reportTurn, signal)
+              : undefined,
           );
         }
         const evidence = reportTurn
@@ -5382,14 +5393,10 @@ export function createChatLineHandler(
             const prepareInstruction = built.toolChoice?.prepare();
             const perform = () =>
               withTurnSlot(async () => {
-                for (const report of turn.reports)
-                  if (
-                    report.workflow &&
-                    !(await projects?.fresh(report.id, report.revision, signal))
-                  ) {
-                    emitOutput('Project inputs changed. Review the report again in Activity.');
-                    return;
-                  }
+                if (!(await reportSourcesCurrent(turn, signal))) {
+                  emitOutput('Project inputs changed. Review the report again in Activity.');
+                  return;
+                }
                 if (
                   !turn.current() ||
                   !input.text.trim() ||

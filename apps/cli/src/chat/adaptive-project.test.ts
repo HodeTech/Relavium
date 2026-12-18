@@ -1,5 +1,11 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DelegationTree } from '../delegation/host.js';
+import { runInlineWorkflow } from './inline-workflow.js';
+import { scriptedResolver, stop, textTurn } from './test-support.js';
 import { describe, expect, it, vi } from 'vitest';
-import type { AdaptivePlan } from '@relavium/shared';
+import { AdaptiveOperationSchema, type AdaptivePlan } from '@relavium/shared';
 import { AgentRetention } from '../delegation/agent-retention.js';
 import { WorkerChoices } from '../delegation/worker-choices.js';
 import { LiveEvidence } from './live-evidence.js';
@@ -408,4 +414,182 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
   release?.();
   expect(memory.result(id, 1)).toBeUndefined();
   expect(retention.usage.held).toBe(0);
+});
+
+function scheduling() {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'adaptive-scheduling-')));
+  const workspaceDir = join(home, 'project');
+  mkdirSync(join(workspaceDir, 'docs'), { recursive: true });
+  writeFileSync(join(workspaceDir, 'docs', 'file'), 'note');
+  const tree = new DelegationTree(2);
+  const retain = vi.fn<NonNullable<ProjectOptions['retain']>>();
+  const { project } = setup({
+    slots: tree,
+    retain,
+    execute: (job, signal) => execute(job, signal),
+  });
+  const execute = vi.fn<ProjectOptions['execute']>(async (job) => {
+    const packet = String(job.inputs['packet']);
+    const result = packet.includes('"jobId":"scout"')
+      ? { examined: ['folder'], areas: [{ input: 'folder', detail: 'docs' }], uncertainty: [] }
+      : {
+          scope: 'a',
+          examined: ['folder'],
+          conclusion: { kind: 'no-findings', basis: 'Checked the listing.' },
+          uncertainty: [],
+          omissions: [],
+        };
+    return runInlineWorkflow({
+      ...job,
+      providers: scriptedResolver(
+        [
+          [
+            { type: 'tool_call_start', name: 'list_directory', id: 'list' },
+            { type: 'tool_call_delta', id: 'list', argsJsonDelta: '{"path":"docs"}' },
+            { type: 'tool_call_end', id: 'list' },
+            stop('tool_use'),
+          ],
+          textTurn(JSON.stringify(result)),
+        ],
+        'openai',
+      ),
+      homeDir: home,
+      workspaceDir,
+      fsScopeTier: 'sandboxed',
+      parentSpentMicrocents: () => 0,
+      parentTools: ['list_directory'],
+    });
+  });
+  const task = (id: string) => ({
+    ...plan.scout,
+    id,
+    role: 'review' as const,
+    dependsOn: ['scout'],
+    covers: ['quality'],
+  });
+  const send = async (args: object) => {
+    const { run, revision } = project.view.observation;
+    const reply = await project.run(
+      AdaptiveOperationSchema.parse({ run, base: revision, ...args }),
+      undefined,
+    );
+    project.attempts.confirmed?.([reply]);
+    return reply;
+  };
+  const revise = (operation: string, tasks: object[]) =>
+    send({ action: 'revise', operation, reason: 'Review directory', tasks });
+  const settled = async (id: string) => {
+    await vi.waitFor(
+      () =>
+        expect(project.view.observation.jobs.find((job) => job.id === id)).toMatchObject({
+          state: 'usable',
+        }),
+      { timeout: 4000 },
+    );
+  };
+  const begin = async () => {
+    await project.run(start, undefined);
+    await settled('scout');
+  };
+  return {
+    retain,
+    tree,
+    project,
+    execute,
+    send,
+    task,
+    revise,
+    begin,
+    settled,
+    close: async () => {
+      await project.close();
+      rmSync(home, { recursive: true, force: true });
+    },
+  };
+}
+it('keeps queued guidance through a conflicting edit and a fast reviewer return', async () => {
+  const { project, tree, begin, execute, settled, task, revise, send, close } = scheduling();
+  try {
+    await begin();
+    expect(tree.admit() && tree.admit()).toBe(true);
+    expect((await revise('initial', [task('a')])).status).toBe('ok');
+    expect(project.guidance('a')?.submit('Check the listing')).toBe(true);
+    expect(
+      (await revise('change', [{ ...task('a'), instruction: 'Replace instruction' }])).reason,
+    ).toContain('operator guidance');
+    tree.release();
+    await settled('a');
+    expect(execute.mock.calls[1]?.[0].inputs['packet']).toContain('Check the listing');
+    const observe = (operation: string) =>
+      send({ action: 'observe', operation, after: 0, waitMs: 0 });
+    expect((await observe('first')).information).toMatchObject({
+      guidance: [['a', 'Check the listing']],
+    });
+    expect((await observe('second')).information).toMatchObject({ guidance: [] });
+  } finally {
+    await close();
+  }
+});
+it('dispatches a queued job on a freed shared slot while its sibling is running', async () => {
+  const { tree, begin, execute, task, revise, close } = scheduling();
+  try {
+    await begin();
+    expect(tree.admit()).toBe(true);
+    execute.mockImplementation(async (_job, signal) => {
+      if (!signal.aborted)
+        await new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve(), { once: true }),
+        );
+      return { status: 'refused', reason: 'Stopped' };
+    });
+    expect((await revise('initial', [task('a'), task('b')])).status).toBe('ok');
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2));
+    expect(tree.active).toBe(2);
+    tree.release();
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(3), { timeout: 3000 });
+    expect(tree.active).toBe(2);
+  } finally {
+    await close();
+  }
+  expect(tree.active).toBe(0);
+});
+it('keeps the exact reviewer available in lookup and Activity when its continuation never started', async () => {
+  const { tree, project, begin, task, settled, revise, send, close, retain } = scheduling();
+  try {
+    await begin();
+    await revise('initial', [task('a')]);
+    await settled('a');
+    expect(tree.admit() && tree.admit()).toBe(true);
+    expect(
+      (
+        await revise('next', [
+          { ...task('b'), dependsOn: ['a'], continueFrom: { id: 'a', attempt: 1 }, optional: true },
+        ])
+      ).status,
+    ).toBe('ok');
+    expect(project.cancel('b')).toBe(true);
+    const lookup = await project.run(
+      { action: 'lookup', operation: 'inspect', page: 1 },
+      undefined,
+    );
+    expect(lookup.information).toMatchObject({
+      contexts: [
+        { id: 'scout' },
+        { id: 'a', attempt: 1, eligible: true, availability: 'retained' },
+        { id: 'b', state: 'cancelled', attempt: 0 },
+      ],
+    });
+    const reply = await send({ action: 'join', operation: 'finish', omissions: [] });
+    expect(reply.observation?.status).toBe('complete');
+  } finally {
+    await close();
+  }
+  expect(retain.mock.calls[0]?.[0].contexts[0]?.history[0]?.response).toContain(
+    'Checked the listing',
+  );
+  expect(retain.mock.calls[0]?.[0].contexts).toMatchObject([
+    {
+      assignment: { id: 'a' },
+    },
+  ]);
 });
