@@ -64,7 +64,7 @@ describe('fixed project snapshot', () => {
       assignment: { ...job.assignment, inputs, tools: ['list_directory' as const] },
     };
     const yaml = fixedProjectWorkflow('example', [scout, review]);
-    expect(yaml).toContain('run.outputs["task-1"]');
+    expect(yaml).toContain('run.outputs["task-1"].report');
     expect(yaml).not.toMatch(/private|inherit|workspace|adaptive-/u);
     expect(detectAndParse(yaml, 'test', 'fixed.relavium.yaml').kind).toBe('workflow');
     expect(() => fixedProjectWorkflow('example', [scout, job])).toThrow();
