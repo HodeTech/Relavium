@@ -15,7 +15,7 @@ import {
   type ChordStamp,
 } from './chord-guard.js';
 import { createHeldOpener, type HeldOpener } from './held-opener.js';
-import { exitKey, keyToken, legend, type LegendExit, type LegendItem } from './legend.js';
+import { exitKey, keyLabel, legend, type LegendExit, type LegendItem } from './legend.js';
 import {
   cancelsPrompt,
   ignoredFieldChord,
@@ -54,6 +54,10 @@ export interface OrdinaryDraft {
   readonly value: string;
   readonly needsEdit: boolean;
 }
+
+// A retained prefix may begin or end at the caret. Name both remedies
+// without signalling cursor position or password length.
+const correctionKeys = ['Backspace', 'Delete'] as const;
 
 /**
  * What the keys that leave a native card say they do ([ADR-0145](../../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §2),
@@ -729,7 +733,9 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       selected,
       display: kind === 'text' ? secret : '',
       fieldCursor: cursor,
-      error: invalid ? 'Previous edit refused. Press ' + keyToken('Backspace') + ' to edit.' : '',
+      error: invalid
+        ? 'Previous edit refused. Press ' + keyLabel(correctionKeys) + ' to edit.'
+        : '',
       escape: extras?.escape ?? 'cancel',
       details: extras?.details === undefined ? NO_DETAILS : extras.details.map(sanitizeInline),
       ...(extras?.final === undefined ? {} : { final: extras.final }),
@@ -768,7 +774,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     invalid = true;
     publish({
       ...snapshot,
-      error: 'Character too wide. Press ' + keyToken('Backspace') + ' to edit.',
+      error: 'Character too wide. Press ' + keyLabel(correctionKeys) + ' to edit.',
     });
     return true;
   };
@@ -784,7 +790,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     // What `Esc` does here is what the person is told it does.
     const refused = (reason: string): string => {
       const { before, exit } = nativeLeave(snapshot.escape === 'back');
-      return legend([{ text: reason }, { keys: 'Backspace', verb: 'edit' }, ...before], exit);
+      return legend([{ text: reason }, { keys: correctionKeys, verb: 'edit' }, ...before], exit);
     };
     if (secret.length + text.length > fieldLimit) {
       invalid = true;

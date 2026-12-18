@@ -484,3 +484,11 @@ The cumulative inspection through `25cfe1b74` found one medium and one low issue
 The second control paired U+261D with the literal characters `<U+261D>`. Two tests reproduced the ambiguity. A literal opener gets its own code point token, with the caret still on the original cell. Review now also offers full answers for rewritten free text. Use the same projection for the overview and detail in a single paint. The test for the exact string accounts for both angle brackets because the second bracket is also a host mark. All 247 gate, field and question checks passed, including the two original values at submission. The integrated run was restarted to include both changes.
 
 All 28 tasks passed (24 cached), including 34,902 passing CLI tests and 84 skipped. The 257-round replay took 8.35 seconds. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.
+
+### Step 2b cumulative assessment and field recovery
+
+The new full review of `e8e20e0bd..6d6d8de87` passed with one low finding and no blocker, high or medium finding. The separate defensive sitting passed by inspection. Both included the complete changes to gate replay, consent, approval, ordinary drafts and masked fields. This closes the two requested rounds and the D64 inspections. The later MCP management destination still belongs to unit 8. Participant, physical keyboard and assistive technology qualification remains separate.
+
+The low finding was confirmed at both ends of a retained value. Backspace has no effect at the start and Delete has no effect at the end. Name both remedies in one fixed hint, including a restored draft and an oversized cluster. Keep a failed deletion from clearing the refusal and never vary the password hint by caret position. Thirteen assertions failed on the old hint. The 308 focused checks passed after the change and seven legend checks passed with the revised text and frames.
+
+All 28 tasks passed (24 cached), including 34,902 passing CLI tests and 84 skipped. The 257-round replay took 8.03 seconds. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.

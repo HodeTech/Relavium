@@ -40,6 +40,7 @@ describe('a long ordinary field', () => {
       ui.paste(cluster);
       expect(ui.getSnapshot().display).toBe('east');
       expect(ui.getSnapshot().error).toContain('too wide');
+      expect(ui.getSnapshot().error).toContain('Backspace / Delete');
       ui.dispose();
       const gate = editGateInput(openGateInput(false), 'east', {});
       const next = editGateInput(gate, cluster, {});

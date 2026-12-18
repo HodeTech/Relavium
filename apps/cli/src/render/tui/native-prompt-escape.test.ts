@@ -299,8 +299,8 @@ describe('the sentence a refused paste leaves names the keys that work, and each
       const edited = fixture();
       const field = edited.flow.text({ message: 'Name' });
       edited.ui.paste(text);
-      expect(edited.ui.getSnapshot().error).toBe(`${reason} · Backspace edit · Esc close`);
-      // Backspace is the one key that takes the refusal away, and typing resumes where it left off.
+      expect(edited.ui.getSnapshot().error).toBe(`${reason} · Backspace / Delete edit · Esc close`);
+      // Backspace removes a character and takes the refusal away, and typing resumes where it left off.
       edited.ui.input('', backspace);
       expect(edited.ui.getSnapshot().error).toBe('');
       edited.ui.paste('ok');
@@ -322,7 +322,7 @@ describe('the sentence a refused paste leaves names the keys that work, and each
       const field = stepped.flow.password({ message: 'Token', escape: 'back' });
       stepped.ui.paste(text);
       expect(stepped.ui.getSnapshot().error).toBe(
-        `${reason === 'Input is too long' ? reason : 'Use one line without special spaces or controls.'} · Backspace edit · Esc back · [Ctrl+C] close`,
+        `${reason === 'Input is too long' ? reason : 'Use one line without special spaces or controls.'} · Backspace / Delete edit · Esc back · [Ctrl+C] close`,
       );
       stepped.ui.input('', esc);
       expect(await field).toBe(NATIVE_PROMPT_BACK);

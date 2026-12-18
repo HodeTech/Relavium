@@ -121,7 +121,7 @@ describe('a value the field could not show as it is, is refused whole', () => {
         f.ui.paste('ab');
         f.ui.paste(PROBE_D);
         const issue = f.ui.getSnapshot().error;
-        expect(issue).not.toBe('');
+        expect(issue).toContain('Backspace / Delete edit');
         f.ui.input('', boundary);
         f.ui.input('', ineffective);
         expect(f.ui.getSnapshot().error).toBe(issue);
@@ -158,6 +158,7 @@ describe('a value the field could not show as it is, is refused whole', () => {
       ui.input('', ineffective);
       ui.input('', enter);
       expect(ui.getSnapshot().error).toContain('Previous edit refused');
+      expect(ui.getSnapshot().error).toContain('Backspace / Delete');
       ui.input('', correction);
       ui.input('', enter);
       expect(await answer).toBe(edge === 'start' ? 'b' : 'a');
