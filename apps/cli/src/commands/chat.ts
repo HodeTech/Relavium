@@ -1256,7 +1256,7 @@ async function chatCommandBody(
         ownership,
         earlyOpened?.db,
         startingModeConfigObserver(startingModes.authority),
-        deps.global.cwd,
+        deps.global,
       );
       loadedConfig = readProjectModelDefault(
         applyStandaloneDefault(
@@ -1926,7 +1926,7 @@ async function chatResumeCommandBody(
           ownership,
           opened.db,
           startingModeConfigObserver(startingModes.authority),
-          deps.global.cwd,
+          deps.global,
         );
         assertResumeAdmitting();
         // Resume keeps the saved agent/model. Only current runtime settings are reloaded.
@@ -5618,7 +5618,7 @@ async function buildReseatWiring(
           ? target.recoverTools
             ? 'Tool refresh failed. Conversation reopened with attachments paused. Check /mcp.'
             : TOOL_REFRESH_NOTICE
-          : withGlyphForm(!deps.global.color, () =>
+          : withGlyphForm(deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color, () =>
               modelSwitchNotice(fromModel, resumed.agent.model, target.reapplyConnection, snapshot),
             );
     return snapshot.state.viewBoundary === undefined
@@ -6174,7 +6174,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
               ...(hatchPortsForClipboard === undefined
                 ? {}
                 : { clipboard: hatchPortsForClipboard.clipboard }),
-              plainGlyphs: !deps.global.color,
+              plainGlyphs: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
             },
           }
         : {}),
@@ -6216,7 +6216,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
               ...(hatchPortsForClipboard === undefined
                 ? {}
                 : { clipboard: hatchPortsForClipboard.clipboard }),
-              plainGlyphs: !deps.global.color,
+              plainGlyphs: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
             },
           }
         : {}),

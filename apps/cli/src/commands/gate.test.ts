@@ -972,7 +972,7 @@ describe('gateCommand', () => {
       it('refuses unapproved stdio after a real read despite stale TTY, without prompting or writing a grant', async () => {
         const { runId } = await setupPausedRun(mcpWorkflow(), { n: 7, api_key: opaque }, root);
         const captured = captureIo();
-        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: {} };
+        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: { TERM: 'xterm' } };
         const startMcpClient = vi.fn(() => realStartMcpClient([]));
         const before = reader().loadRunEvents(runId);
         const source = new Readable({ read() {} });
@@ -1015,7 +1015,7 @@ describe('gateCommand', () => {
       it('accepts only the exact explicit digest without a prompt or approval append and completes real resume', async () => {
         const { runId } = await setupPausedRun(mcpWorkflow(), { n: 7, api_key: opaque }, root);
         const captured = captureIo();
-        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: {} };
+        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: { TERM: 'xterm' } };
         const startMcpClient = vi.fn(() => realStartMcpClient([]));
         const spawn = await resolveStdioSpawn(
           { serverId: 'local', command: process.execPath, provenance: { kind: 'inline' } },
@@ -1059,8 +1059,16 @@ describe('gateCommand', () => {
         // Same real connector/gate, but omit the optional secret slot at start and use no stdin flag.
         const { runId } = await setupPausedRun(mcpWorkflow(), { n: 7 }, root);
         const captured = captureIo();
-        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: {} };
+        const io = { ...captured.io, stdinIsTty: true, stdoutIsTty: true, env: { TERM: 'xterm' } };
         const startMcpClient = vi.fn(() => realStartMcpClient([]));
+        await expect(
+          gateCommand(
+            { runId, approve: true },
+            { ...deps({ ...io, env: { TERM: 'unknown' } }), startMcpClient },
+          ),
+        ).rejects.toMatchObject({ code: 'invalid_invocation' });
+        expect(consentPrompt).not.toHaveBeenCalled();
+        expect(captured.err()).toMatch(/v1:[a-f0-9]{64}/);
         await expect(
           gateCommand({ runId, approve: true }, { ...deps(io), startMcpClient }),
         ).rejects.toMatchObject({ code: 'invalid_invocation' });

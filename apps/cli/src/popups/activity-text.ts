@@ -331,13 +331,16 @@ export function activityTokens(
   return complete ? text : text + ' known · token totals unverified';
 }
 
-/** An older journal's complete price proves coverage. An unpriced call
- * alone says nothing about usage, so prefer the live token evidence. */
+/** Older journals can omit a cancelled turn even with a complete price.
+ * Only infer coverage on normal completion when live evidence is absent. */
 export function workerTokens(
   worker: DelegationSnapshot & { readonly usageComplete?: boolean },
 ): string {
   if (worker.status === 'starting' || worker.status === 'running') return 'Usage pending';
-  return activityTokens(worker.tokens, worker.usageComplete ?? worker.costComplete);
+  return activityTokens(
+    worker.tokens,
+    worker.usageComplete ?? (worker.status === 'completed' && worker.costComplete),
+  );
 }
 
 function workerSummary(worker: DelegationSnapshot, status: string): string {

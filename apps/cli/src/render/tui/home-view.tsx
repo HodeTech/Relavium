@@ -135,7 +135,7 @@ interface HomeViewProps {
   readonly parkedRuns?: readonly ParkedRunRow[] | undefined;
   /** The work page's focused row (ADR-0140 §6), by its identity: marked `›` and always one of the rows drawn. `undefined`: no row. */
   readonly stripFocus?: StripFocus | undefined;
-  /** The one notification of the Home's channel, drawn on the hint row in place of the hint for its few seconds (ADR-0148 §2). */
+  /** The one notification of the Home's channel, drawn on the hint row, beside the exit inline (ADR-0148 §2). */
   readonly notification?: string | undefined;
   /** Which page is in front (MVP-11 unit 7): the landing, or the work page. Absent ⇒ the landing. */
   readonly page?: HomePage | undefined;
@@ -405,12 +405,13 @@ function urgentOf(input: PageInput): UrgentHead | undefined {
   return urgentHeadOf(items, view.snapshot.totals.attention, view.nowMs);
 }
 
-/** The landing's hint row: the one notification of the Home's channel in its place for its few seconds, else the hint of the draft and the Home's state. */
+/** The landing's hint row: inline feedback keeps the exit of the draft or the current Home state. */
 function landingHintOf(input: PageInput, editor: EditorState): HintRow {
   const { view } = input;
-  if (view.notification !== undefined) return { text: view.notification };
+  if (view.alternateScreen && view.notification !== undefined) return { text: view.notification };
   return landingHint(
     {
+      inlineNotice: view.notification,
       interruptArmed: view.interruptArmed === true,
       draft: editor,
       hasAttachments: view.hasAttachments,
@@ -593,9 +594,10 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
   const enterIsTaken =
     cue !== undefined || input.slashDraft || (input.runCanBeShown && view.editor.text.length === 0);
   const hint: HintRow =
-    view.notification === undefined
+    !view.alternateScreen || view.notification === undefined
       ? workHint(
           {
+            inlineNotice: view.notification,
             interruptArmed: view.interruptArmed === true,
             row: cue,
             draft: view.editor,

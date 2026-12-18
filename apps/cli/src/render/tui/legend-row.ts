@@ -17,11 +17,13 @@
 import {
   legend,
   legendSpans,
+  legendSeparator,
   type LegendExit,
   type LegendItem,
   type LegendRender,
 } from './legend.js';
-import type { SheetRole } from './sheet-frame.js';
+import { clipLine, type SheetRole } from './sheet-frame.js';
+import { displayWidth } from './viewport.js';
 
 /** The row of `items` and the key that leaves, exactly as {@link legend} and {@link legendSpans} write it. */
 export function exitRow(
@@ -30,6 +32,23 @@ export function exitRow(
   plain = false,
 ): LegendRender {
   return { text: legend(items, exit, plain), spans: legendSpans(items, exit, plain) };
+}
+
+/** A persistent notification may yield space to the action, never the other way round. */
+export function noticeWithExit(
+  notice: string,
+  exit: LegendExit,
+  columns: number,
+  plain: boolean,
+  canUseLead = false,
+): LegendRender & { readonly lead?: string } {
+  const action = exitRow([], exit, plain);
+  const room = columns - displayWidth(action.text) - displayWidth(legendSeparator(plain));
+  if (canUseLead && displayWidth(notice) > room)
+    return { ...action, lead: clipLine(notice, columns, plain ? '...' : '…') };
+  return room > 0 && notice
+    ? exitRow([{ text: clipLine(notice, room, plain ? '...' : '…') }], exit, plain)
+    : action;
 }
 
 /** A sentence drawn where a legend would be: normal foreground, no keys. */

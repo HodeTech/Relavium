@@ -210,12 +210,13 @@ async function resumeGateOwned(
             homeDir: consentHome,
             allowedDigests: args.allowMcpStdio ?? [],
             signal: lifetime.signal,
-            prompt: mayPrompt
-              ? (subject, options) => {
-                  const prompt = createBoundConsentPrompter(promptIo);
-                  return lifetime.terminal.runPrompt(() => prompt(subject, options));
-                }
-              : undefined,
+            prompt:
+              mayPrompt && headless === undefined
+                ? (subject, options) => {
+                    const prompt = createBoundConsentPrompter(promptIo);
+                    return lifetime.terminal.runPrompt(() => prompt(subject, options));
+                  }
+                : undefined,
           }),
       },
       lifetime,

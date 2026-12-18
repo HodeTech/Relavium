@@ -3480,6 +3480,7 @@ describe('chatCommand', () => {
         stop();
         return { kind: ctx.stopReason() };
       }
+      expect(ctx.intro).toContain('<-> model changed');
       expect(ctx.intro).toContain('This view starts at the model switch.');
       expect(ctx.intro).toContain('ask mode');
       expect(ctx.intro).toContain('Session approvals cleared');
@@ -3506,8 +3507,8 @@ describe('chatCommand', () => {
         writeControl: (sequence) => {
           writes.push(sequence);
         },
-        io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
-        global: { ...globalOptions(cwd), configPath: cfg },
+        io: { ...d.io, env: { ...d.io.env, LC_ALL: 'C' }, stdoutIsTty: true, stdinIsTty: true },
+        global: { ...globalOptions(cwd), color: true, configPath: cfg },
         drive: reseatThenExit,
       },
     );

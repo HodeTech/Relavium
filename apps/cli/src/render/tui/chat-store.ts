@@ -1184,6 +1184,9 @@ export function createChatStore(
     reviewerState,
     adoptReviewer(from) {
       reviewerState.adopt(from.reviewerState);
+      // An inline reseat keeps the reviewer policy but its transcript starts here.
+      // Summary-only displays without their rows would sort after the newest call.
+      if (state.viewBoundary !== undefined) return;
       const next = new Map(toolDisplays);
       for (const [id, display] of from.getSnapshot().toolDisplays) {
         if (display.reviewed !== true) continue;

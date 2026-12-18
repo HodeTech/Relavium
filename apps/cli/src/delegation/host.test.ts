@@ -168,6 +168,7 @@ function rig(options?: {
   const children: FakeChild[] = [];
   const built: { agent: AgentDefinition; options: Parameters<DelegationSessionFactory>[1] }[] = [];
   const outcomes: DelegatedOutcome[] = [];
+  const journal: DelegatedOutcome[] = [];
   const notices: string[] = [];
   let clock = 1_000;
   let id = 0;
@@ -224,10 +225,11 @@ function rig(options?: {
       children.push(child);
       return Promise.resolve(child);
     },
+    onSettledActivity: (outcome) => journal.push(outcome),
     onSettled: (outcome) => outcomes.push(outcome),
     onProgress: (notice) => notices.push(notice),
   });
-  return { host, children, built, outcomes, notices };
+  return { host, children, built, outcomes, notices, journal };
 }
 
 describe('the delegation host (2.6.N)', () => {
@@ -727,6 +729,42 @@ describe('the delegation host (2.6.N)', () => {
       .filter((entry) => entry.role === 'assistant');
     expect(assistant.map((entry) => entry.text)).toEqual(['found 3 issues', 'found 3 issues']);
     await host.close();
+  });
+
+  it('keeps paid tool rounds on Stop even without a turn completion', async () => {
+    const { host, children, journal } = rig({ hangSecondTurnOnly: true });
+    try {
+      const launch = await host.delegateTask({ name: 'reviewer', task: 'first' });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const id = launch.worker.id;
+      await vi.waitFor(() => expect(host.list()[0]?.status).toBe('completed'));
+      const child = children[0];
+      if (!child) throw new Error('missing worker');
+      await host.control({ action: 'send', id, message: 'next' });
+      await vi.waitFor(() => expect(child.sent).toHaveLength(2));
+      // AgentSession.cancel ends the session without emitting turn_completed.
+      vi.spyOn(child.session, 'cancel').mockImplementation(() => {
+        child.emit(base('session:cancelled', 'child-1'));
+      });
+      child.emit({
+        ...base('cost:updated', 'child-1'),
+        nodeId: 'worker',
+        model: PARENT.model,
+        inputTokens: 10,
+        outputTokens: 5,
+        costMicrocents: 20,
+        cumulativeCostMicrocents: 54,
+        usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+      });
+      expect(host.stop(id)).toBe(true);
+      const expected = { status: 'stopped', tokens: { input: 22, output: 10 }, costMicrocents: 54 };
+      expect(host.list()[0]).toMatchObject({ ...expected, usageComplete: true });
+      expect(host.result(id)).toMatchObject({ worker: expected });
+      expect(journal.at(-1)?.worker).toMatchObject(expected);
+    } finally {
+      children[0]?.release();
+      await host.close();
+    }
   });
 
   it('stops a live worker and retains its recorded result', async () => {

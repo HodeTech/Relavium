@@ -56,10 +56,10 @@ export function legacyMouseFilter() {
     flushDelay: () =>
       pasting || !partial
         ? undefined
-        : partial.startsWith(LEGACY)
-          ? 200
-          : partial.length < 3
-            ? 5
+        : partial === ESC
+          ? 20
+          : partial === ESC + '[' || partial.startsWith(LEGACY)
+            ? 200
             : undefined,
     flush: () => {
       const key = partial;
@@ -89,6 +89,8 @@ export function withoutLegacyMouse(input: NodeJS.ReadStream): NodeJS.ReadStream 
   function flush() {
     if (typeof wake !== 'function' || !input.isRaw || !input.listeners('readable').includes(wake))
       return;
+    // Preserve raw legacy keys. Converting Escape to CSI-u would invent a
+    // fresh press and bypass the held-key guards on queues and notices.
     ready = filter.flush();
     if (ready) Reflect.apply(wake, input, []);
   }

@@ -4518,7 +4518,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             .then(async () => {
               if (!isCurrentChat(built)) return;
               if (!waitingFirst.has(built)) return finishWithoutTurn(built);
-              const open = overlayCommandFor(built, message);
+              const open = overlayCommandFor(built, message, restore);
               if (open === undefined) {
                 await send();
                 return;
@@ -5480,6 +5480,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const overlayCommandFor = (
     active: HomeChatSession,
     trimmed: string,
+    restore?: () => void,
   ): (() => void) | undefined => {
     // `/doctor` (and `--deep`) and the reports open their popup over this chat (ADR-0148 §8, §10) before the line is a submit, so the open gate
     // never sees it as a turn; any other form goes to the chat's dispatch, which says what is wrong with it.
@@ -5488,14 +5489,18 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       reports: deps.openReport === undefined ? undefined : active.reports,
       settings: deps.openSettings === undefined ? undefined : chatSettings(active),
     });
-    return route === undefined ? undefined : () => openPopupOverChat(active, route);
+    return route === undefined ? undefined : () => openPopupOverChat(active, route, restore);
   };
 
   /**
    * The controller's one open adapter (ADR-0148 §2): the popup a routed line names, over the chat in front, through the host's open ports with
    * the chat's own. Reached only for a route {@link routePopupLine} gave for this chat, so the port it names is wired.
    */
-  const openPopupOverChat = (active: HomeChatSession, route: PopupRoute): void => {
+  const openPopupOverChat = (
+    active: HomeChatSession,
+    route: PopupRoute,
+    restore?: () => void,
+  ): void => {
     if (route.kind === 'doctor') {
       if (active.doctor !== undefined) deps.openDoctor?.({ deep: route.deep, chat: active.doctor });
       return;
@@ -5519,7 +5524,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         chat: active.reports,
         // The facts `homePopupRefusal` reads, read again by the release at the moment of its answer.
         turnInFlight: () => turnInFlight(homeTurnFacts(state)),
-        submitApprovedSkill: (line) => sendChatLine(active, line),
+        submitApprovedSkill: (line) =>
+          sendChatLine(active, line, undefined, undefined, undefined, restore),
       });
   };
 
@@ -5682,7 +5688,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       runShell(active, parsed); // a `!command` → the shell escape (carried outputs stay pending; a file goes with the line)
       return;
     }
-    const open = overlayCommandFor(active, trimmed);
+    const open = overlayCommandFor(active, trimmed, restore);
     if (open !== undefined) {
       history = recordHistory(history, line);
       set({ input: emptyEditor(), historyEntries: history.entries });

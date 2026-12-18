@@ -31,7 +31,8 @@ import { scanSkills } from '../skills/scan.js';
 import { popupLegend } from './popup-reducer.js';
 import { popupBody, popupFrameLines } from './frame-model.js';
 import { POPUP_FLOOR, popupInnerWidth, popupGeometry } from './geometry.js';
-import { reportRig, settleWork } from './report.test-support.js';
+import type { HomeChatSession } from '../render/tui/home-controller.js';
+import { fakeCost, reportRig, settleWork } from './report.test-support.js';
 import { openReportPopup } from './report-session.js';
 import { openSkillsPopup } from './skills-session.js';
 import {
@@ -598,6 +599,66 @@ describe('Skills popup on the real host', () => {
         m.key('staging');
         await m.settle();
         expect(m.text()).toContain('/release staging');
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'restores the invocation when a newly approved skill hits the token budget in %s',
+    async (surface) => {
+      manifest('Review the prepared checklist.');
+      const pending = settleSkillsScan(scanSkills(resolveWorkRoot(cwd, home), home), new Set());
+      let approved = false;
+      const approve = vi.fn(() => {
+        approved = true;
+        return Promise.resolve({ saved: true, text: 'Saved' });
+      });
+      const reports = {
+        surface,
+        skills: {
+          peek: () => pending,
+          read: () => pending,
+          needsApproval: () => !approved,
+          approve,
+        },
+        cost: { ...fakeCost().port, checkBudget: () => ({ kind: 'off' as const }) },
+      };
+      const line = '/skills release review staging';
+      const attempted: string[] = [];
+      const sent: string[] = [];
+      const submit: HomeChatSession['processLine'] = (text, _display, _source, _queue, pause) => {
+        if (text === line) {
+          attempted.push(text);
+          pause?.({ kind: 'reached', used: 17, cap: 17, message: '17 of 17 tokens used' });
+        } else if (text !== 'h') sent.push(text);
+        return Promise.resolve();
+      };
+      const variant = { renderer: 'alt', color: false, size: { cols: 80, rows: 24 } } as const;
+      const m =
+        surface === 'home-chat'
+          ? await mountHostedChat(variant, {
+              reports,
+              hosted: { session: { processLine: submit } },
+            })
+          : mountStandaloneChat(variant, { reports, standalone: { onSubmit: submit } });
+      try {
+        await m.typeLine(line);
+        await m.until(() => attempted.length > 0, 5000);
+        expect(approve).toHaveBeenCalledOnce();
+        await m.until(() => m.text().includes('17 of 17 tokens used'), 5000);
+        expect(m.text()).toContain('17 of 17 tokens used');
+        m.key('\x1b');
+        await m.until(() => !m.popups.getSnapshot().open && m.text().includes(line), 5000);
+        expect(attempted).toEqual([line]);
+        expect(sent).toEqual([]);
+        m.key('!');
+        await m.settle();
+        m.key('\r');
+        await m.until(() => sent.length > 0, 5000);
+        expect(sent).toEqual([line + '!']);
+        expect(approve).toHaveBeenCalledOnce();
       } finally {
         m.unmount();
       }

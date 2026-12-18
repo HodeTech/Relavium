@@ -1401,6 +1401,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             : retainSessionWriter(writer.claimSessionWriter));
         persister = createSessionPersister(
           {
+            onUsageSnapshot: store.stageUsage,
             usageStore: createSessionUsageStore(opened.db),
             mode: opts.open ? 'fresh' : 'adopt',
             ...writer,

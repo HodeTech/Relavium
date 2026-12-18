@@ -235,6 +235,8 @@ interface Worker {
   unpriced: boolean;
   usageComplete: boolean;
   tokens: { input: number; output: number };
+  /** A terminal cancellation can skip the turn event after one or more paid rounds. */
+  readonly receipts: { input: number; output: number };
   readonly pending: string[];
   assistantText: string;
   lastTurn?: TurnDisposition;
@@ -824,6 +826,7 @@ export class DelegationHost {
       unpriced: false,
       usageComplete: true,
       tokens: { input: 0, output: 0 },
+      receipts: { input: 0, output: 0 },
       pending: [],
       assistantText: '',
       truncated: false,
@@ -1322,6 +1325,8 @@ export class DelegationHost {
         worker.usageComplete =
           event.usageCoverage !== undefined && isUsageCoverageComplete(event.usageCoverage);
         if (event.type !== 'cost:updated') return;
+        worker.receipts.input += event.inputTokens;
+        worker.receipts.output += event.outputTokens;
         if (event.priced === false) worker.unpriced = true;
         if (
           Number.isSafeInteger(event.cumulativeCostMicrocents) &&
@@ -1564,7 +1569,14 @@ export class DelegationHost {
       elapsedMs,
       costMicrocents: worker.costMicrocents,
       costComplete: worker.usageComplete && !worker.unpriced,
-      tokens: { ...worker.tokens },
+      // Turn and receipt totals overlap. Keep the recorded floor on a terminal
+      // exit without changing the turn counter used to admit follow-ups.
+      tokens: isTerminated(worker)
+        ? {
+            input: Math.max(worker.tokens.input, worker.receipts.input),
+            output: Math.max(worker.tokens.output, worker.receipts.output),
+          }
+        : { ...worker.tokens },
       pendingMessages: worker.pending.length,
       resultAvailable: worker.settledOnce && worker.result !== undefined,
       ...(worker.agent.tools === undefined || worker.agent.tools.length === 0

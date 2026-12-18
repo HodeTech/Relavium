@@ -197,7 +197,9 @@ describe.each(HOSTS)('the popup in the %s host', (host) => {
         m.notifications.notify('Settings saved for this chat');
         await m.until(() => m.frame().join('\n').includes('Settings saved for this chat'));
         const hintRow = m.frame().find((row) => row.includes('Settings saved for this chat'));
-        expect(hintRow?.trim()).toBe('Settings saved for this chat');
+        const exit = host === 'home' ? 'exit' : host === 'chat' ? 'back to Home' : 'end';
+        const suffix = renderer === 'inline' ? ' | [Ctrl+C] ' + exit + ' (twice)' : '';
+        expect(hintRow?.trim()).toBe('Settings saved for this chat' + suffix);
         if ('store' in m) expect(m.store.getSnapshot().state.transcript).toBe(transcript);
         if ('controller' in m) expect(m.controller.getSnapshot().notice).toBeUndefined();
       } finally {

@@ -286,7 +286,7 @@ import {
   type OptionalItem,
 } from './legend.js';
 import { DecisionLegend } from './decision-legend.js';
-import { exitRow as renderExit, sentenceRow } from './legend-row.js';
+import { exitRow as renderExit, noticeWithExit, sentenceRow } from './legend-row.js';
 import { TranscriptViewport } from './transcript-viewport.js';
 import { clipLine } from './sheet-frame.js';
 import { displayWidth, wrapText, wrapWords } from './viewport.js';
@@ -1052,6 +1052,7 @@ interface PromptBlockProps {
   /** The idle prompt is drawn: nothing is running and no submode owns the bottom of the view. */
   readonly promptShown: boolean;
   readonly palette: ChatViewProps['palette'];
+  readonly inline: boolean;
   readonly notification: string | undefined;
   readonly copied: boolean;
   /** The most rows the idle prompt's editor may take ({@link promptEditorRows}); `undefined` ⇒ unbounded. */
@@ -1060,8 +1061,11 @@ interface PromptBlockProps {
   readonly live: ReactElement | undefined;
 }
 
-/** The hint row's words: a notification in place of the hint, else the hint of the state (running or idle); the open palette's block draws its own legend there. */
-function hintFor(props: PromptBlockProps, plain: boolean): LegendRender {
+/** The hint row's words: a notification or the hint of the state (running or idle), with the exit retained inline; the open palette's block draws its own legend there. */
+function hintFor(
+  props: PromptBlockProps,
+  plain: boolean,
+): LegendRender & { readonly lead?: string } {
   const exitRow = inProfile(plain);
   if (props.queueControls?.kind === 'prefix') return queuePrefixHint(plain);
   if (props.queueControls?.kind === 'remove')
@@ -1088,11 +1092,25 @@ function hintFor(props: PromptBlockProps, plain: boolean): LegendRender {
       ),
     );
   }
-  if (props.notification !== undefined && !props.running)
-    return sentenceRow(clipLine(props.notification, props.grid.content, plain ? '...' : '…'));
+  const empty = props.editor.text === '' && props.attachments.length === 0;
+  if (props.notification !== undefined && !props.running) {
+    if (!props.inline)
+      return sentenceRow(clipLine(props.notification, props.grid.content, plain ? '...' : '…'));
+    const exit = !empty
+      ? exitKey.close('Ctrl+C', 'review draft')
+      : hasQueue && props.queuePaused
+        ? exitKey.close('Ctrl+C', 'review queue')
+        : leavesTwice(props.host);
+    return noticeWithExit(
+      props.notification,
+      exit,
+      props.grid.content,
+      plain,
+      !props.copied && props.state.warnings.length === 0,
+    );
+  }
   if (props.running && !hasQueue && !props.notification)
     return runningHintRow(false, props.host, plain);
-  const empty = props.editor.text === '' && props.attachments.length === 0;
   if (!props.running && props.state.sessionTurnCap !== undefined) {
     const cap = { text: `Turn limit ${props.state.sessionTurnCap} reached` };
     if (empty && props.canTakeBack) {
@@ -1222,15 +1240,20 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
   // A picker can survive a checkpoint stop and the turn can settle
   // before the armed exit expires. The loss warning still owns its row.
   const showsHint = props.promptShown || props.running || props.interruptArmed;
+  const hint = showsHint ? hintFor(props, plain) : undefined;
   return (
     <Box flexDirection="column" flexShrink={0}>
       <ContentColumn grid={grid} budget="content">
-        <LeadRow
-          copied={props.copied}
-          warnings={props.state.warnings}
-          color={color}
-          columns={grid.content}
-        />
+        {hint?.lead !== undefined ? (
+          <Text>{hint.lead}</Text>
+        ) : (
+          <LeadRow
+            copied={props.copied}
+            warnings={props.state.warnings}
+            color={color}
+            columns={grid.content}
+          />
+        )}
       </ContentColumn>
       {props.live}
       <ContentColumn grid={grid} budget="content">
@@ -1272,7 +1295,7 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
         <Text>{status.text}</Text>
         {/* The context-aware hint (2.5.C S6): at an EMPTY idle prompt the `/` palette is the command-discovery entry point and the key that
           leaves says where it leads; with a draft it is the draft's own keys; while a turn runs it is the key that ends the chat. */}
-        {showsHint && <DecisionLegend color={color} row={hintFor(props, plain)} />}
+        {hint && <DecisionLegend color={color} row={hint} />}
       </ContentColumn>
     </Box>
   );
@@ -1807,6 +1830,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         />
       ) : (
         <PromptBlock
+          inline={viewport === undefined}
           state={state}
           color={color}
           host={host}
@@ -2415,7 +2439,19 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // controller), ref-shadowed like the editor so a coalesced stdin chunk reduces off the latest. The live geometry
   // (total wrapped lines + measured viewport rows) is lifted from `TranscriptViewport.onMeasure` into `scrollGeomRef`
   // so a scroll key reduces against the SAME geometry the viewport windows with. Inert in the inline renderer.
-  const groups = useToolGroups(props.store, () => liveToolFrameRef.current?.());
+  const groups = useToolGroups(
+    props.store,
+    () => liveToolFrameRef.current?.(),
+    (offset) => {
+      applySelection(undefined);
+      if (
+        offset !== undefined &&
+        !scrollRef.current.following &&
+        offset !== scrollRef.current.offset
+      )
+        applyScroll({ offset, following: false });
+    },
+  );
   const [scroll, setScroll] = useState<ScrollState>(INITIAL_SCROLL);
   const scrollRef = useRef<ScrollState>(INITIAL_SCROLL);
   // Survives an SGR mouse report SPLIT across two `useInput` calls (Step 6f). One reader per mount: it holds the
@@ -2878,7 +2914,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
    * The chat's one open adapter (ADR-0148 §2): the popup `route` names, on this chat's popup host with this chat's port. The popup's code is
    * loaded on first use, and a load that fails is a fault of the chat (`onError`), never swallowed.
    */
-  const openPopupRoute = (host: PopupHost, route: PopupRoute): void => {
+  const openPopupRoute = (host: PopupHost, route: PopupRoute, restore?: () => void): void => {
     let opening: Promise<void> | undefined;
     if (route.kind === 'doctor') {
       if (props.doctor !== undefined)
@@ -2903,7 +2939,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         origin: 'chat',
         // The facts the open gate read, read again by the release at the moment of its answer: the one predicate over the same facts.
         turnInFlight: () => turnInFlight(liveTurnFacts()),
-        submitApprovedSkill: (line) => submit(line),
+        submitApprovedSkill: (line) =>
+          submit(line, undefined, undefined, undefined, false, restore),
       });
     }
     void opening?.catch((cause: unknown) => {
@@ -2974,7 +3011,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             settings: settingsPort,
           });
     if (route !== undefined && popups !== undefined) {
-      openPopupRoute(popups, route);
+      openPopupRoute(popups, route, restore);
       return;
     }
     // Mark the submit in flight so input is gated + the spinner runs for the WHOLE operation (streaming AND any

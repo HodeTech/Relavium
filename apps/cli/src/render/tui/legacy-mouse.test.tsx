@@ -23,9 +23,11 @@ it('keeps paste, ordinary brackets, SGR and adjacent Escape intact at every spli
 
 it('does not create a key or a selection for legacy coordinates on a mounted terminal', async () => {
   const keys: string[] = [];
+  const escapes: unknown[] = [];
   const pastes: string[] = [];
   function Read() {
     useInput((input, key) => {
+      if (key.escape) escapes.push(key.eventType);
       keys.push(key.escape ? 'escape' : key.return ? 'enter' : input);
     });
     usePaste((text) => {
@@ -48,7 +50,28 @@ it('does not create a key or a selection for legacy coordinates on a mounted ter
     m.key(REPORT + '\r');
     await vi.waitFor(() => expect(keys).toEqual(['word', 'escape', 'enter']));
     expect(pastes).toEqual([REPORT]);
+    // Deliver a real gap inside Ink's Escape window, without scheduler jitter.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    for (const split of [1, 2, 3, 4, 5]) {
+      keys.length = 0;
+      pastes.length = 0;
+      m.key(REPORT.slice(0, split));
+      await vi.advanceTimersByTimeAsync(10);
+      m.key(REPORT.slice(split) + '\r' + PASTE + REPORT + '\x1b');
+      await vi.advanceTimersByTimeAsync(60);
+      expect(keys, 'split after byte ' + String(split)).toEqual(['enter', 'escape']);
+      expect(pastes).toEqual([REPORT]);
+    }
+    keys.length = 0;
+    m.key('\x1b');
+    await vi.advanceTimersByTimeAsync(41);
+    expect(keys).toEqual(['escape']);
+    m.key('[M #!');
+    await vi.advanceTimersByTimeAsync(20);
+    expect(keys).toEqual(['escape', '[M #!']);
+    expect(escapes).toEqual(Array.from({ length: 7 }, () => undefined));
   } finally {
+    vi.useRealTimers();
     m.unmount();
   }
 });

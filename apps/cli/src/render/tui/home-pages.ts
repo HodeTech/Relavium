@@ -6,6 +6,7 @@ import { plainFormInForce } from './glyphs.js';
 import { frameRows } from './home-layout.js';
 import { workListFloor } from './home-work-budget.js';
 import { PROMPT_WINDOW_MIN_ROWS } from './prompt-window.js';
+import { noticeWithExit } from './legend-row.js';
 import { clipLine } from './sheet-frame.js';
 import {
   exitKey,
@@ -461,6 +462,7 @@ function draftItems(
 
 /** What the landing's hint row reads (page 1). */
 export interface LandingHintState {
+  readonly inlineNotice?: string | undefined;
   readonly hasAttachments?: boolean | undefined;
   readonly recovery?: boolean | undefined;
   readonly interruptArmed: boolean;
@@ -693,6 +695,13 @@ function urgentHint(
  */
 export function landingHint(state: LandingHintState, width: (text: string) => number): HintRow {
   if (state.interruptArmed) return hintRow([], EXIT_AGAIN, []);
+  if (state.inlineNotice !== undefined)
+    return noticeWithExit(
+      state.inlineNotice,
+      landingInterrupt(state),
+      state.columns,
+      plainFormInForce(),
+    );
   if (state.urgent !== undefined) {
     const named = urgentHint(state, state.urgent, width);
     if (named !== undefined) return named;
@@ -751,6 +760,7 @@ function rowEnterItem(cue: WorkRowCue): LegendKey {
 
 /** What the work page's hint row reads (page 2). */
 export interface WorkHintState {
+  readonly inlineNotice?: string | undefined;
   readonly interruptArmed: boolean;
   /** The focused row's cue, or `undefined` when the docked prompt has the focus. */
   readonly row: WorkRowCue | undefined;
@@ -781,6 +791,8 @@ export function workHint(
   width: (text: string) => number,
 ): HintRow {
   if (state.interruptArmed) return hintRow([], EXIT_AGAIN, []);
+  if (state.inlineNotice !== undefined)
+    return noticeWithExit(state.inlineNotice, BACK_TO_START, state.columns, plainFormInForce());
   const parts: HintPart[] = [];
   if (state.row !== undefined) {
     parts.push(

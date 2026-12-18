@@ -114,6 +114,11 @@ describe('activity text', () => {
     ).toContain('Usage pending');
   });
 
+  it('does not infer a stopped worker’s token coverage from a historical price', () => {
+    const stopped = { ...worker, status: 'stopped' as const, tokens: { input: 0, output: 0 } };
+    expect(workerReportLines(stopped, '', 'stopped').join(' ')).toContain('Token usage unverified');
+  });
+
   it('separates the worker result into identity fields and full text sections', () => {
     const lines = workerReportLines(worker, 'found three issues', 'completed');
 

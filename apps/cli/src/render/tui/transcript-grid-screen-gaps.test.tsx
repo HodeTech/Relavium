@@ -181,8 +181,10 @@ describe('the hint row of both hosts draws a notification through the filter (A6
       expect(frame.join('\n')).not.toContain(FILLER);
       expect(frame.join('\n')).not.toContain(ACUTE);
       const grid = chatGrid(80);
+      const destination = host === 'standalone' ? 'end' : 'back to Home';
+      const exit = variant.renderer === 'inline' ? ' | [Ctrl+C] ' + destination + ' (twice)' : '';
       expect(frame.find((row) => row.includes('a refused popup'))?.trimEnd()).toBe(
-        `${' '.repeat(grid.margin)}you   a refused popup`,
+        `${' '.repeat(grid.margin)}you   a refused popup${exit}`,
       );
       expect(wrappedIntoMargin(frame, 80, grid.margin)).toEqual([]);
     },

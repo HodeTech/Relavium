@@ -663,3 +663,23 @@ Three independent reviewers inspected `4feefe458..3f0392082`. All three requeste
 The first combined run found nine stale expectations in four suites. One checkpoint legend in plain form changed its two separators. The golden regeneration passed seven checks and changed that row alone. Verify the muted gutter, neutral name, running range and colour on live tools. Keep the full outcome range on a name containing a blanked speaker mark. Compare empty replies with the matching screen form, keeping the external document assertion separate. The two marker and empty reply suites passed 112 checks. Test isolation passed with 1,907 files in seven workspaces.
 
 The corrected workspace passed 28 tasks (24 cached), including 35,800 passing CLI tests and 84 skipped. The 257-round replay took 7.856 seconds. All seven builds passed (six cached). Changed-source formatting, relative paths and section links passed.
+
+### Step 3 · Second review
+
+Three fresh reviewers inspected `4feefe458..3c6eb062e`. They requested changes on nine medium findings. The focused runs used the same cases as the combined run.
+
+| Finding | Correction and check |
+|---|---|
+| Home missed an inline workflow call | Publish the settled snapshot from Home's fresh session persister. With three calls of ten input and five output tokens each the live total was 30, although 45 were saved. The live, persisted and switched views now agree. |
+| Stop lost a paid worker round | Count the worker's own receipts alongside its turn events. On termination use the larger observed input and output totals, without adding overlapping evidence. The first turn plus interrupted follow-up shows 22 in and 10 out in the operator and journal snapshots. An older interrupted entry without coverage stays unverified. |
+| Approving a skill lost a held draft | Carry the draft restorer through the approval popup on both hosts, including entry from Home. At the ceiling the skill opens the budget review and sends nothing. Editing and sending later uses the restored arguments and the completed approval. |
+| A model switch left stale calls at the end of Details | Retain the review policy and drop summary-only calls outside the new inline view. The next read opens its own details instead of the older command. |
+| Keyboard expansion shifted the reading position | Observe group changes in both hosts. Rebase the paused top row within its transcript entry. Clear the highlight when the underlying lines move. Expansion and collapse keep the selected paragraph in view. |
+| A delayed mouse prefix reached the editor | Keep Escape undecided for 20 ms, including a 10 ms gap tested at all five boundaries. A partial X10 report after the opening bracket has a 200 ms window. Forward actual legacy keys to Ink with their original repeat ambiguity. Keep Return, bracketed paste, literal brackets and a real adjacent Escape. |
+| Inline notifications covered the exit indefinitely | Reserve the exit for the present host, page, queue or draft. Use the free leading chat row for a long message when possible. Preserve warning and copy priority. Both chats keep their feedback and exit after 3.2 seconds without input. |
+| Standalone setup ignored the invocation display | Pass the resolved options to setup on launch and resume, including the effective working directory. Apply the glyph selection to the model switch and the report and doctor views. An isolated 80×24 PTY ran the packaged chat command with colour enabled under the C locale. The prior build drew five Unicode marks. The revised selector and key row use ASCII. |
+| A plain workflow could still ask for local MCP consent | Supply the prompt only to an interactive renderer with an available input stream. Run with a dumb terminal and gate resume with an unknown terminal show the digest and refuse an undecided entry without invoking the prompter. Keep the consumed-input controls on a known terminal. |
+
+An initial PTY invocation overlapped the replacement of the bundle and returned a generic CLI error. Repeat with separate complete builds for the comparison. The first integrated test run failed 13 cases. Five asserted the former notification text alone. Four exposed lost double Escape handling and four exposed clipped feedback. Keep the complete feedback when there is a free row, check the exact trailing action and preserve the original input bytes. All 27 selected cases passed on rerun.
+
+The revised workspace passed 28 tasks (24 cached). The CLI passed 35,813 tests with 84 skipped. The 257-round replay took 7.929 seconds. All seven builds passed (six cached). The isolated setup, worker, skill and viewport tests above are included in those totals.

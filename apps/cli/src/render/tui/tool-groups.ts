@@ -1,4 +1,5 @@
-import { useRef } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
+import { reflowTranscriptOffset, transcriptAnchor } from './chat-projection.js';
 
 import type { ChatStoreController } from './chat-store.js';
 import { chatGrid } from './chat-grid.js';
@@ -87,6 +88,8 @@ export function selectionStillPinned(
   return true;
 }
 
+const noSubscription = () => () => {};
+
 /** Shared by both interactive chat hosts. A plain click acts; a drag always remains text selection. */
 export function useToolGroups(
   owner: ChatStoreController | undefined,
@@ -95,7 +98,8 @@ export function useToolGroups(
    * created in the same tick must pin that live row; otherwise the release compares against a frame that never
    * contained it and silently drops the copy.
    */
-  liveFrame?: () => ToolInteractionFrame | undefined,
+  liveFrame: () => ToolInteractionFrame | undefined,
+  reflow: (offset: number | undefined) => void,
 ) {
   const visible = useRef<ToolInteractionFrame | undefined>(undefined);
   const anchor = useRef<{ owner: ChatStoreController; frame: ToolInteractionFrame } | undefined>(
@@ -113,12 +117,24 @@ export function useToolGroups(
   >(undefined);
 
   const currentExpanded = () => owner?.getSnapshot().expandedGroups ?? NO_EXPANDED_GROUPS;
-  const expanded = currentExpanded();
+  // Home normally repaints only its chat region. The root also owns the
+  // selection and scroll position, so subscribe to just the disclosure set.
+  const expanded = useSyncExternalStore(owner?.subscribe ?? noSubscription, currentExpanded);
+  const displayedGroups = useRef(expanded);
   return {
     expanded,
     currentExpanded,
     onFrame: (frame: ToolInteractionFrame) => {
+      const before = visible.current;
+      const changed = displayedGroups.current !== expanded;
+      displayedGroups.current = expanded;
       visible.current = frame;
+      // Expansion changes the wrapped rows but leaves one entry per group.
+      // Map the first visible row within its entry, even when /details owns input.
+      if (changed && before?.source === frame.source) {
+        const point = transcriptAnchor(before.lines, before.firstRow);
+        reflow(point && reflowTranscriptOffset(frame.lines, point));
+      }
     },
     cancelClick: () => {
       pressed.current = undefined;
@@ -137,7 +153,7 @@ export function useToolGroups(
       }
       const action = frame === undefined ? undefined : toolActionAt(frame, geometry, event);
       if (event.kind === 'press') {
-        const pinned = liveFrame?.() ?? frame;
+        const pinned = liveFrame() ?? frame;
         anchor.current =
           owner !== undefined && frame !== undefined && event.button === 'left'
             ? { owner, frame: pinned ?? frame }

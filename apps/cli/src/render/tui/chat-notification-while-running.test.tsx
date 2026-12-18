@@ -112,6 +112,24 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
     },
   );
 
+  it('keeps the queue review action in the inline hint while paused', async () => {
+    const m = await mountIn(host, 'inline');
+    try {
+      m.store.updateQueue((queue) => ({
+        ...queue,
+        paused: true,
+        items: [{ text: 'next', attachments: [], noteEligible: true, bytes: 4 }],
+      }));
+      m.notifications.notify('Waiting for input');
+      expect(
+        await m.until(() => hintRow(m).includes('Waiting for input | [Ctrl+C] review queue')),
+        m.text(),
+      ).toBe(true);
+    } finally {
+      m.unmount();
+    }
+  });
+
   it('keeps inline feedback through silence, then advances once per paste or fresh key', async () => {
     const m = await mountIn(host, 'inline');
     try {
@@ -119,9 +137,13 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
       m.notifications.notify('Check this choice');
       expect(await m.until(() => hintRow(m).includes('Previous action saved'))).toBe(true);
       await new Promise<void>((resolve) => setTimeout(resolve, 3200));
-      expect(hintRow(m)).toContain('Previous action saved');
+      expect(hintRow(m)).toContain(
+        'Previous action saved | [Ctrl+C] ' +
+          (host === 'chat' ? 'back to Home (twice)' : 'end (twice)'),
+      );
       m.key('\u001b[200~hello\u001b[201~');
       expect(await m.until(() => hintRow(m).includes('Check this choice'))).toBe(true);
+      expect(hintRow(m)).toContain('Check this choice | [Ctrl+C] review draft');
       m.key('x');
       expect(await m.until(() => m.notifications.getSnapshot().current === undefined)).toBe(true);
       expect(m.text()).toContain('hellox');

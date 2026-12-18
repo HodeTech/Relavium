@@ -1385,6 +1385,77 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     expect(sessions.listSessions({ limit: 10 })[0]?.status).toBe('ended');
   });
 
+  it('counts an inline model request in the live Home meter and after reseating', async () => {
+    const yaml = JSON.stringify({
+      schema_version: '1.0',
+      workflow: {
+        id: 'review',
+        agents: [
+          {
+            id: 'reader',
+            provider: 'anthropic',
+            model: DEFAULT_CHAT_MODEL,
+            system_prompt: 'Summarize the input.',
+            tools: [],
+          },
+        ],
+        nodes: [
+          { id: 'start', type: 'input' },
+          { id: 'summary', type: 'agent', agent_ref: 'reader' },
+          { id: 'result', type: 'output' },
+        ],
+        edges: [
+          { from: 'start', to: 'summary' },
+          { from: 'summary', to: 'result' },
+        ],
+      },
+    });
+    const call = [
+      { type: 'tool_call_start', id: 'home-inline', name: 'run_workflow' },
+      { type: 'tool_call_delta', id: 'home-inline', argsJsonDelta: JSON.stringify({ yaml }) },
+      { type: 'tool_call_end', id: 'home-inline' },
+      stop('tool_use'),
+    ] satisfies StreamChunk[];
+    const { providers, requests } = capturingResolver([
+      call,
+      textTurn('inner reply'),
+      textTurn('combined response'),
+    ]);
+    let captured: RootAppProps | undefined;
+    const { deps } = makeDeps((props) => (captured = props), { providers });
+    const running = driveHome(deps);
+    const props = captured;
+    if (!props) throw Error('Home did not mount.');
+    type(props, 'Summarize these facts.');
+    props.controller.handleKey('', ENTER);
+    const snapshot = () => props.controller.getSnapshot();
+    await vi.waitFor(
+      () => expect(snapshot().session?.store.getSnapshot().state.turnCount).toBe(1),
+      { timeout: WAIT_MS },
+    );
+    await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false), { timeout: WAIT_MS });
+    const first = snapshot().session;
+    if (!first) throw Error('Missing chat.');
+    const result = [...first.store.getSnapshot().toolDisplays.values()];
+    expect(requests, result.map((d) => d.outcome).join(',')).toHaveLength(3);
+    expect(result[0]?.outcome).toBe('success');
+    const saved = createSessionStore(client.db).loadSessionCostBreakdown(first.sessionId);
+    expect(saved.rows.reduce((n, row) => n + row.callCount, 0)).toBe(3);
+    const meter = { tokens: 45, calls: 3, incomplete: false };
+    expect(first.store.getSnapshot().state.meter).toEqual(meter);
+    await answerModelsPopup(props, 'claude-opus-5-5', { waitMs: WAIT_MS });
+    await vi.waitFor(
+      () => expect(snapshot().session?.store.getSnapshot().state.model).toBe('claude-opus-5-5'),
+      { timeout: WAIT_MS },
+    );
+    expect(snapshot().session?.store.getSnapshot().state.meter).toEqual(meter);
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    await vi.waitFor(() => expect(snapshot().mode).toBe('home'), { timeout: WAIT_MS });
+    props.controller.handleKey('c', CTRL_C);
+    props.controller.handleKey('c', CTRL_C);
+    expect(await running).toBe(EXIT_CODES.success);
+  });
   it('keeps live tool details in the Home instance and clears them when returning Home', async () => {
     writeFileSync(join(cwd, 'notes.txt'), 'HOME_TOOL_DETAILS_READ_RESULT');
     let captured: RootAppProps | undefined;

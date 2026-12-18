@@ -1,6 +1,8 @@
 import './force-color.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createChatStore } from './chat-store.js';
+import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 import { chatGrid } from './chat-grid.js';
 import { transcriptDocument, transcriptRows, transcriptScrollGeometry } from './chat-projection.js';
 import type { TranscriptEntry } from './session-view-model.js';
@@ -128,6 +130,78 @@ describe('interactive tool groups in both chat hosts', () => {
     chat?.unmount();
     chat = undefined;
   });
+
+  it('keeps the newest call selected after an inline Home model switch with a reviewed command', async () => {
+    const old = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    const command = { callId: 'session-tool:1:0', toolId: 'run_command' };
+    old.applyToolLiveEvent({ ...command, phase: 'started' });
+    old.markReviewed(command.callId);
+    old.applyToolLiveEvent({ ...command, phase: 'completed', outcome: 'success' });
+    const m = await mountHostedChat(
+      { ...variant, renderer: 'inline' },
+      {
+        seed: { reseatReason: 'model switch', transcript: old.getSnapshot().state.transcript },
+      },
+    );
+    chat = m;
+    m.store.adoptReviewer(old);
+    old.sealToolPreviews();
+    const read = { callId: 'session-tool:2:0', toolId: 'read_file' };
+    m.store.applyToolLiveEvent({ ...read, phase: 'started' });
+    m.store.applyToolLiveEvent({
+      ...read,
+      phase: 'completed',
+      outcome: 'success',
+      summary: 'Read after switch',
+    });
+    m.store.openDetails();
+    await vi.waitFor(() => expect(m.text()).toContain('read_file'));
+    expect(m.store.getSnapshot().review?.callId).toBe(read.callId);
+    m.key('\r');
+    await vi.waitFor(() => expect(m.text()).toContain('Read after switch'));
+  });
+
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: a keyboard fold above a paused reader keeps the same paragraph and retires a shifted highlight',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount(variant, {
+        seed: {
+          transcript: [
+            ...Array.from({ length: 8 }, (_, i) => tool(i)),
+            ...Array.from({ length: 48 }, (_, i) => ({
+              role: 'notice' as const,
+              text: 'Paragraph ' + String(i),
+            })),
+          ],
+        },
+      });
+      chat = m;
+      await vi.waitFor(() => expect(m.text()).toContain('Paragraph 47'));
+      m.key('\x1b[5~');
+      await vi.waitFor(() => expect(m.text()).toContain('Paragraph 5\n'));
+      const before = m.frame().filter((row) => row.includes('Paragraph'));
+      expect(before.length).toBeGreaterThan(6);
+      const row = m.frame().findIndex((line) => line === before[4]);
+      const highlighted = () => m.cells()[row]?.[9]?.style.inverse;
+      m.key(`\x1b[<0;9;${row + 1}M`);
+      m.key(`\x1b[<32;13;${row + 1}M`);
+      m.key(`\x1b[<0;13;${row + 1}m`);
+      await vi.waitFor(() => expect(highlighted()).toBe(true));
+      for (const verb of ['Expand', 'Collapse']) {
+        m.store.openDetails();
+        await vi.waitFor(() => expect(m.text()).toContain('[t] ' + verb));
+        m.key('t');
+        const nextVerb = verb === 'Expand' ? 'Collapse' : 'Expand';
+        await vi.waitFor(() => expect(m.text()).toContain('[t] ' + nextVerb));
+        m.key('\x1b');
+        await vi.waitFor(() => expect(m.store.getSnapshot().review).toBeUndefined());
+        await m.settle();
+        expect(m.frame().filter((line) => line.includes('Paragraph'))).toEqual(before);
+        expect(highlighted()).toBe(false);
+      }
+    },
+  );
 
   it.each([
     ['hosted', 'alt'],

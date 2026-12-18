@@ -806,7 +806,19 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // NOT session state), ref-shadowed for coalesced-chunk safety, and the viewport's live geometry lifted into
   // `scrollGeomRef` via `onMeasure` so a scroll key reduces against the SAME geometry the viewport windows with.
   const liveToolFrameRef = useRef<(() => ToolInteractionFrame | undefined) | undefined>(undefined);
-  const groups = useToolGroups(state.session?.store, () => liveToolFrameRef.current?.());
+  const groups = useToolGroups(
+    state.session?.store,
+    () => liveToolFrameRef.current?.(),
+    (offset) => {
+      applySelection(undefined);
+      if (
+        offset !== undefined &&
+        !scrollRef.current.following &&
+        offset !== scrollRef.current.offset
+      )
+        applyScroll({ offset, following: false });
+    },
+  );
   liveToolFrameRef.current = () => {
     const store = state.session?.store;
     if (store === undefined) return undefined;
