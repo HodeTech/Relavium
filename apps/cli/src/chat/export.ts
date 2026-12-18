@@ -242,7 +242,7 @@ function publishProjectExport(
     assertExportLabel(id);
     const definition = withWorkflowId(scaffold, id);
     assertProjectArtifactPath(path, opts.homeDir);
-    const yaml = serializeWorkflow(definition);
+    const yaml = projectYaml(plan, definition);
     authorize();
     try {
       replaceFileForStorage(real, yaml, own.mode, own.identity, {
@@ -269,7 +269,7 @@ function publishProjectExport(
       assertProjectArtifactPath(path, opts.homeDir);
       const real = join(realDir, `${id}.relavium.yaml`);
       if (occupied(real)) continue;
-      const yaml = serializeWorkflow(definition);
+      const yaml = projectYaml(plan, definition);
       authorize();
       if (
         writeScaffold(real, yaml, false, label, () => guard(id + '.relavium.yaml')) === 'written'
@@ -406,6 +406,7 @@ export function prepareSessionExport(opts: ExportToProjectOptions): SessionExpor
   const plan = planProjectExport(opts);
   const ticket = reviewWrite(plan, opts.sessionId);
   const { workflowId, identity } = ticket;
+  projectYaml(plan, withWorkflowId(plan.scaffold, workflowId));
   const shown = Object.freeze({
     target: projectRelativeOf(plan.root, join(plan.dir, `${workflowId}.relavium.yaml`)),
     workflowId,
@@ -579,6 +580,22 @@ function exportScaffold(loaded: ReturnType<typeof loadExportSource>): WorkflowDe
     );
   }
   return definition;
+}
+
+/** The next project export must recognize this very scaffold. Use the
+ * ownership reader, not full workflow validation: old agents may need repair.
+ * A separate explicit shell export does not participate in project discovery. */
+function projectYaml(plan: ProjectExportPlan, definition: WorkflowDefinition): string {
+  const yaml = serializeWorkflow(definition);
+  if (yaml.length > MAX_SOURCE_CHARS || readSessionExportMarker(yaml) !== plan.loaded.session.id)
+    throw new CliError(
+      'invalid_invocation',
+      'This scaffold cannot be read back safely as a project workflow. The conversation is kept.',
+    );
+  const catalog = plan.legacy ?? plan.fixed;
+  if (!catalog) throw changedExport();
+  catalog.assertFits(definition.workflow.id + '.relavium.yaml', yaml);
+  return yaml;
 }
 
 function withWorkflowId(definition: WorkflowDefinition, id: string): WorkflowDefinition {

@@ -115,7 +115,7 @@ export function pickerEmptyText(snapshot: NativePromptSnapshot, plain = false): 
 /** Whether `Enter` resumes a session now: there is a row, and the page is not being read (the picker ignores `Enter` while it loads). */
 function pickerCanResume(snapshot: NativePromptSnapshot): boolean {
   return (
-    snapshot.options.length > 0 &&
+    snapshot.options[snapshot.selected] !== undefined &&
     snapshot.picker?.loading !== true &&
     !snapshot.options[snapshot.selected]?.otherFolder
   );

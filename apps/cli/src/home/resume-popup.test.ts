@@ -598,7 +598,7 @@ describe('bounded resume navigation and stale selection', () => {
     }
   }
 
-  it.each(['resize', 'paste', 'edit', 'stale', 'busy', 'keep'] as const)(
+  it.each(['resize', 'paste', 'edit', 'stale', 'busy', 'busy-change', 'keep'] as const)(
     'reviews a visible name and rechecks ownership on %s',
     async (mode) => {
       const client = createClient(':memory:');
@@ -617,7 +617,7 @@ describe('bounded resume navigation and stale selection', () => {
         const names = createChatNameStore(client.db);
         const close = vi.fn();
         const claim = vi.fn(() => {
-          if (mode === 'busy') throw new Error('fixture path');
+          if (mode === 'busy' || mode === 'busy-change') throw new Error('fixture path');
           return close;
         });
         const show = () => {
@@ -662,21 +662,30 @@ describe('bounded resume navigation and stale selection', () => {
           });
           expect(close).toHaveBeenCalledTimes(1);
         } else {
-          if (mode === 'stale' || mode === 'busy') {
+          if (mode === 'stale' || mode === 'busy' || mode === 'busy-change') {
             await until(
               r,
               (s) =>
                 s.kind === 'select' &&
-                s.message.startsWith(mode === 'busy' ? 'Name not saved' : 'Name changed elsewhere'),
+                s.message.startsWith(
+                  mode !== 'stale' ? 'Name not saved' : 'Name changed elsewhere',
+                ),
             );
             expect(claim).toHaveBeenCalledTimes(1);
             expect(JSON.stringify(r.published)).not.toContain('fixture path');
+            if (mode === 'busy-change') nameFixture(client.db, id, cwd, 'Other', 1);
             show();
             r.key(DOWN);
             show();
             r.key(ENTER);
-            if (mode === 'stale') {
+            if (mode === 'stale' || mode === 'busy-change') {
               await until(r, (s) => s.message === 'Current name');
+              expect(r.snapshot().details).toContain('Other');
+              if (mode === 'busy-change') {
+                ui.resized();
+                await until(r, (s) => s.kind === 'select' && s.message === 'Current name');
+                expect(r.snapshot().details).toContain('Other');
+              }
               show();
               r.key(ENTER);
             }
@@ -686,7 +695,9 @@ describe('bounded resume navigation and stale selection', () => {
           show();
           r.key(ESC);
           expect(await edit).toEqual({});
-          expect(names.read(id, cwd)?.title).toBe(mode === 'stale' ? 'Other' : 'x%_ review');
+          expect(names.read(id, cwd)?.title).toBe(
+            mode === 'stale' || mode === 'busy-change' ? 'Other' : 'x%_ review',
+          );
         }
         await flow.end();
       } finally {
@@ -811,6 +822,12 @@ describe('bounded resume navigation and stale selection', () => {
           await until(r, loaded);
           expect(r.snapshot().display).toBe('review');
           expect(r.snapshot().note).toContain('Chat renamed');
+          expect(r.snapshot().selected).toBe(-1);
+          expect(
+            pickerLegendParts(r.snapshot()).items.some(
+              (item) => 'keys' in item && item.keys === 'Enter',
+            ),
+          ).toBe(false);
           expect(r.snapshot().picker?.cursor).toBe(5);
           expect(memory.notice).toBeUndefined();
           expect(onNameChanged).toHaveBeenCalledOnce();
@@ -824,6 +841,11 @@ describe('bounded resume navigation and stale selection', () => {
           expect(r.snapshot().kind).toBe('picker');
           r.key(DOWN);
           expect(r.snapshot().note).not.toContain('Chat renamed');
+          expect(r.snapshot().selected).toBe(0);
+          expect(pickerLegendParts(r.snapshot()).items).toContainEqual({
+            keys: 'Enter',
+            verb: 'resume',
+          });
           show();
           ui.paste('界');
           await until(r, (s) => loaded(s) && s.display === 'revie界w');

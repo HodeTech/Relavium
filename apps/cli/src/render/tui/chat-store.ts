@@ -519,16 +519,20 @@ export function createChatStore(
   let reportedQueueEscapeClaimed = false;
   let reportedQueueInterruptClaimed = false;
   const reportedQueueLetters = new Set<'q' | 'd' | 'r'>();
-  let claimedQueueLetter: 'q' | 'd' | 'r' | undefined;
+  const claimedQueueLetters = new Set<string>();
   let claimedQueueLetterIsStale = false;
   const claimQueueEscape = (at: number): void => {
     reportedQueueEscapeClaimed = true;
     claimedQueueEscape.chosen(at);
   };
   const claimQueueLetter = (kind: QueueControls['kind'], stale = false): void => {
-    claimedQueueLetter = kind === 'prefix' ? 'q' : 'd';
+    const letter = kind === 'prefix' ? 'q' : 'd';
+    claimedQueueLetters.clear();
+    if (!stale || kind === 'remove' || queueControls?.head) claimedQueueLetters.add(letter);
+    if (stale && queueControls?.kind === 'prefix' && queueControls.rename)
+      claimedQueueLetters.add('r');
     claimedQueueLetterIsStale = stale;
-    if (!stale) reportedQueueLetters.add(claimedQueueLetter);
+    if (!stale) reportedQueueLetters.add(letter);
     claimedQueueInput.chosen(performance.now());
   };
   const claimedEnter = createPickEnterLock();
@@ -1113,10 +1117,10 @@ export function createChatStore(
         ? input
         : undefined;
     const heldQueueLetter =
-      claimedQueueLetter !== undefined &&
+      input[0] !== undefined &&
+      claimedQueueLetters.has(input[0]) &&
       (key.eventType !== 'press' || claimedQueueLetterIsStale) &&
-      input[0] === claimedQueueLetter &&
-      input === claimedQueueLetter.repeat(input.length) &&
+      input === input[0].repeat(input.length) &&
       plainQueueKey(key) &&
       claimedQueueInput.holds(now);
     if (reportedLetter !== undefined && key.eventType === 'press') {
@@ -1125,7 +1129,7 @@ export function createChatStore(
       claimedQueueLetterIsStale = false;
     }
     if (!heldQueueLetter) {
-      claimedQueueLetter = undefined;
+      claimedQueueLetters.clear();
       claimedQueueInput.typed();
     }
     const claimedInterrupt = reportedQueueInterruptClaimed && isInterruptKey(input, key);
@@ -1199,7 +1203,8 @@ export function createChatStore(
       if (!composerOwnsInput() || waitingOnPerson() || review !== undefined) return false;
       const launchRename = () => {
         queueControls = undefined;
-        claimedQueueLetter = 'r';
+        claimedQueueLetters.clear();
+        claimedQueueLetters.add('r');
         claimedQueueLetterIsStale = false;
         reportedQueueLetters.add('r');
         claimedQueueInput.chosen(performance.now());
@@ -2405,7 +2410,7 @@ export function createChatStore(
       observeAllowChord(now, input, key);
       if (!waitingOnPerson() && review === undefined && !key?.return) sheetEnter.typed();
       claimedQueueEscape.typed();
-      claimedQueueLetter = undefined;
+      claimedQueueLetters.clear();
       claimedQueueInput.typed();
       keyHistory.previousKeyAt = now;
       keyHistory.lastForeignKeyAt = now;

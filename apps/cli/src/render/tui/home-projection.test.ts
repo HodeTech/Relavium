@@ -123,7 +123,7 @@ describe('row labels', () => {
     const title = 'Ａ  Ödeme… 👩‍💻';
     expect(sessionLabel(sessionRow({ title }), NOW)).toContain(title + ' · planner');
     expect(sessionLabel(sessionRow({ title, titleClipped: true }), NOW)).toContain(
-      title + '… · planner',
+      title + '… #5acf0241d02c · planner',
     );
   });
   it('distinguishes missing names by a stable reference without the raw id', () => {

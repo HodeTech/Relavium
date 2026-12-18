@@ -100,6 +100,7 @@ export function fileStem(name: string): string {
  * rather than silently listing a prefix that hides the rest (a file the listing does not show cannot be told apart from one that is not there).
  */
 export const MAX_CATALOG_FILES = 500;
+export const MAX_CATALOG_DIRECTORY_ENTRIES = MAX_CATALOG_FILES * 8;
 
 /**
  * The most bytes of file text ONE catalog scan reads, 16 MiB. {@link MAX_CATALOG_FILES} bounds how many files a scan opens and the
@@ -146,9 +147,70 @@ export function discoverCatalog(opts: {
   return entries.sort((a, b) => byCodeUnit(a.slug, b.slug));
 }
 
+/** Listing can show skipped entries by stem. Publication needs every admitted
+ * document's slug, and must leave the next catalog scan within the same limits. */
+export function scanExportCatalog(opts: Parameters<typeof discoverCatalog>[0]) {
+  const room = exportCapacity();
+  const scan = scanCatalogDirectory(opts, { owners: new Map(), countEntries: room.countEntries });
+  const entries: CatalogEntry[] = [];
+  if (scan) {
+    for (const name of scan.names) {
+      const entry = readEntry(
+        join(scan.dir, name),
+        opts.cwd,
+        opts.kind,
+        scan.root,
+        scan.budget,
+        opts.homeDir,
+      );
+      if (scan.budget.spent()) throw catalogFull();
+      room.record(name, scan.budget);
+      entries.push(entry);
+    }
+  }
+  return { entries, assertFits: room.assertFits };
+}
+
+function catalogFull(): CliError {
+  return new CliError(
+    'invalid_invocation',
+    'The project catalog is too large to verify this export. Move some files out of the catalog and try again.',
+  );
+}
+
+/** Record the charges of the actual bounded reads, including malformed documents.
+ * Only the file at the proven replacement path can give back its slot and charges. */
+function exportCapacity() {
+  const files = new Map<string, { bytes: number; tokens: number }>();
+  let used = { bytes: 0, tokens: 0 };
+  let entries = 0;
+  return {
+    countEntries: (total: number) => {
+      entries = total;
+    },
+    record(name: string, budget: ScanBudget) {
+      const next = budget.used;
+      files.set(name, { bytes: next.bytes - used.bytes, tokens: next.tokens - used.tokens });
+      used = next;
+    },
+    assertFits: (name: string, yaml: string) => {
+      const prior = files.get(name);
+      if (
+        // A create briefly holds both the staging file and its exclusive link.
+        entries + (prior ? 1 : 2) > MAX_CATALOG_DIRECTORY_ENTRIES ||
+        (!prior && files.size >= MAX_CATALOG_FILES) ||
+        used.bytes - (prior?.bytes ?? 0) + Buffer.byteLength(yaml) > MAX_CATALOG_SCAN_BYTES ||
+        used.tokens - (prior?.tokens ?? 0) + countYamlTokens(yaml) > MAX_CATALOG_SCAN_TOKENS
+      )
+        throw catalogFull();
+    },
+  };
+}
+
 interface WorkflowScanProof {
   readonly owners: Map<string, string | undefined>;
-  readonly checks: (() => boolean)[];
+  readonly checks?: (() => boolean)[];
+  readonly countEntries?: (total: number) => void;
 }
 
 export interface WorkflowSelection {
@@ -246,13 +308,21 @@ export function legacyExportCatalog(
     );
   const taken = new Set<string>();
   let owner: string | undefined;
+  const room = exportCapacity();
   const guards: ((target?: string) => boolean)[] = [];
   function inspect(path: string, kind: CatalogKind) {
     assertProjectArtifactPath(path, homeDir);
     const exists = lstatSync(path, { throwIfNoEntry: false });
     const directory = exists ? referenceDirectoryIdentity(path) : undefined;
     const owners = new Map<string, string | undefined>();
-    const files = directory ? boundedWorkflowFiles(path, owners, true) : [];
+    const files = directory
+      ? boundedWorkflowFiles(
+          path,
+          owners,
+          true,
+          kind === 'workflows' ? room.countEntries : undefined,
+        )
+      : [];
     if (files.length > MAX_CATALOG_FILES) throw uncertain();
     const checks: (() => boolean)[] = [];
     const budget = newScanBudget(kind, checks);
@@ -269,6 +339,7 @@ export function legacyExportCatalog(
         claimWorkflowName(owners, agent.id.toLowerCase(), name);
         continue;
       }
+      room.record(name, budget);
       const definition = parseWorkflow(text.yaml);
       const slug = definition.workflow.id;
       claimWorkflowName(owners, slug.toLowerCase(), name);
@@ -313,7 +384,7 @@ export function legacyExportCatalog(
       }
     };
     verify();
-    return { owner, taken, verify };
+    return { owner, taken, verify, assertFits: room.assertFits };
   } catch {
     throw uncertain();
   }
@@ -419,14 +490,18 @@ function boundedWorkflowFiles(
   dir: string,
   owners: Map<string, string | undefined>,
   strict = false,
+  countEntries?: (total: number) => void,
 ): string[] {
   const files: string[] = [];
   const stream = opendirSync(dir);
   try {
     for (let count = 0; ; count += 1) {
       const entry = stream.readSync();
-      if (entry === null) return files;
-      if (count >= MAX_CATALOG_FILES * 8)
+      if (entry === null) {
+        countEntries?.(count);
+        return files;
+      }
+      if (count >= MAX_CATALOG_DIRECTORY_ENTRIES)
         throw new CliError('invalid_invocation', 'Too many workflow directory entries.');
       if (!/\.ya?ml$/iu.test(entry.name)) continue;
       if (entry.name.includes('\ufffd'))
@@ -520,6 +595,7 @@ interface CatalogScan {
 
 /** What one scan may still read and parse, kept per scan (never across scans) and handed to every file read of it. */
 interface ScanBudget {
+  readonly used: { readonly bytes: number; readonly tokens: number };
   /** When collecting names, recheck all source and reference identities before returning. */
   readonly checks: (() => boolean)[] | undefined;
   /** Charge `bytes` to the scan; `false` (and `false` for every later charge) when they would take it past {@link MAX_CATALOG_SCAN_BYTES}. */
@@ -542,6 +618,9 @@ function newScanBudget(kind: CatalogKind, checks?: (() => boolean)[]): ScanBudge
   };
   return {
     checks,
+    get used() {
+      return { bytes, tokens };
+    },
     charge: (count) => {
       if (why !== undefined) return false;
       if (bytes + count > MAX_CATALOG_SCAN_BYTES) {
@@ -593,7 +672,7 @@ function scanCatalogDirectory(
     if (!isWithinFsRoot(root, realDir)) throw new Error('outside catalog authority');
     names =
       proof !== undefined
-        ? boundedWorkflowFiles(realDir, proof.owners)
+        ? boundedWorkflowFiles(realDir, proof.owners, false, proof.countEntries)
         : readdirSync(realDir, { withFileTypes: true })
             // Include symlinks (a `.yaml` may be symlinked into the catalog) so `list` matches `run`, which
             // resolves a symlinked workflow path; a dangling/dir symlink simply fails the read → a flagged entry.

@@ -211,6 +211,11 @@ function sectionsIn(input: SectionsInput): SectionsModel {
   const listed = new Set(attention.map((item) => item.runId));
   const runs = snapshot.recentRuns.filter((run) => !listed.has(run.runId));
   const sessions = snapshot.recentSessions;
+  // Include loaded rows outside the window so scrolling does not change a chat's label.
+  const titleCounts = new Map<string, number>();
+  for (const { title } of sessions) {
+    if (title) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+  }
   const at = (index: number): number | undefined => (index >= 0 ? index : undefined);
   const windows = allocateWorkList({
     rows: input.budget,
@@ -246,7 +251,7 @@ function sectionsIn(input: SectionsInput): SectionsModel {
       (session) => ({
         kind: 'row',
         key: session.sessionId,
-        text: sessionLabel(session, nowMs, room),
+        text: sessionLabel(session, nowMs, room, (titleCounts.get(session.title ?? '') ?? 0) > 1),
         selected: sessionFocused(session.sessionId),
       }),
       { where: ELSEWHERE.sessions },

@@ -305,7 +305,7 @@ function sessionHead(row: HomeSessionRow): readonly RowField[] {
       { text: 'Untitled #' + chatReference(row.sessionId), role: 'keep' },
       { text: clipLine(agent, 20), role: 'name' },
     ];
-  const text = title + (row.titleClipped ? '…' : '');
+  const text = row.titleClipped ? title + (plainFormInForce() ? '...' : '…') : title;
   if (row.agentSlug === DEFAULT_CHAT_AGENT_ID) return [{ text, role: 'name' }];
   return [
     { text, role: 'name' },
@@ -318,18 +318,27 @@ function sessionHead(row: HomeSessionRow): readonly RowField[] {
  * chat agent is omitted only when a title is available, {@link sessionHead}). A narrow row gives up the cost, the age, the title's tail, then the agent
  * ({@link SESSION_ROW_FIT}).
  */
-export function sessionLabel(row: HomeSessionRow, nowMs: number, maxColumns?: number): string {
-  const head = sessionHead(row);
-  return fitRow(
-    undefined,
-    [
-      ...head,
-      { text: formatAgeOfIso(row.updatedAt, nowMs), role: 'age' },
-      { text: costOf(row), role: 'cost' },
-    ],
-    maxColumns,
-    SESSION_ROW_FIT,
-  );
+export function sessionLabel(
+  row: HomeSessionRow,
+  nowMs: number,
+  maxColumns?: number,
+  duplicateTitle = false,
+): string {
+  const fields: RowField[] = [
+    ...sessionHead(row),
+    { text: formatAgeOfIso(row.updatedAt, nowMs), role: 'age' },
+    { text: costOf(row), role: 'cost' },
+  ];
+  const title = fields[0];
+  const fit = () => fitRow(undefined, fields, maxColumns, SESSION_ROW_FIT);
+  // Untitled already carries its reference. Keep a unique name alone if it survived fitting whole.
+  if (title?.role !== 'name') return fit();
+  if (!duplicateTitle && !row.titleClipped) {
+    const label = fit();
+    if (label.startsWith(title.text)) return label;
+  }
+  fields.splice(1, 0, { text: '#' + chatReference(row.sessionId), role: 'keep', glued: true });
+  return fit();
 }
 
 /**

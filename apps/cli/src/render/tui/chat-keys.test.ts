@@ -1187,7 +1187,31 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
   },
   rename: async (host) => {
     for (const waiting of [true, false]) {
-      const { m } = await mount(host, { ...ALT, size: { cols: 80, rows: 24 } });
+      let size = { cols: 80, rows: 24 };
+      const variant = { ...ALT, size };
+      let resized = () => {};
+      const m =
+        host === 'chat'
+          ? await mountHostedChat(variant, {
+              hosted: {
+                home: {
+                  getSize: () => size,
+                  subscribeResize: (notify) => {
+                    resized = notify;
+                    return () => {
+                      resized = () => {};
+                    };
+                  },
+                },
+              },
+            })
+          : mountStandaloneChat(variant, {});
+      await m.settle();
+      const resize = (cols: number) => {
+        size = { cols, rows: 24 };
+        m.resize(cols, size.rows);
+        resized();
+      };
       try {
         const launch = vi.fn();
         m.store.bindRenameChat(launch);
@@ -1198,6 +1222,17 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
         const previous = m.store.getSnapshot().queue;
         m.key('review 仕様');
         m.key('\x1b[D');
+        await m.settle();
+        pressAll(m, 'rename', 0);
+        await vi.waitFor(() => expect(m.text()).toContain('[r] Rename chat'));
+        resize(81);
+        await m.settle();
+        expect(m.store.getSnapshot().queueControls).toBeUndefined();
+        pressAll(m, 'rename', 1);
+        await m.settle();
+        expect(launch).not.toHaveBeenCalled();
+        expect(m.text()).toContain('review 仕様');
+        resize(80);
         await m.settle();
         pressAll(m, 'rename', 0);
         await vi.waitFor(() => expect(m.text()).toContain('[r] Rename chat'));

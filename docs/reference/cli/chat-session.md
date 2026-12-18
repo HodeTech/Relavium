@@ -257,11 +257,14 @@ choose takes precedence. [ADR-0243](../../decisions/0243-keep-chat-names-separat
   Elsewhere in the composer `Ctrl+R` still searches input history.
 - Edit one line of 1–80 graphemes. The limits are 512 UTF-8 bytes and
   256 UTF-16 units, including a 256-unit limit on the search spelling.
-  Internal spaces and punctuation count. Enter alone writes nothing.
+  Internal spaces and punctuation count. Avoid terminal controls, menu
+  separators such as ` · `, key hints and text that resembles a credential.
+  Relavium hides rejected names in the editor. Enter alone writes nothing.
   Press `Tab`, check the entire proposed name, then press a fresh `Enter`
   on **Save name**. **Keep this name** makes an unchanged automatic label
   yours. `Esc` cancels. If another writer changed the name, reload and
-  compare your draft before saving again.
+  compare your draft before saving again. If the database is busy,
+  the draft stays available for another review.
 - Paste the name into the filter to find it again. Search treats `%`,
   `_` and backslash literally. When a row leaves the results the filter
   stays. Use the arrows to select again.
@@ -274,9 +277,12 @@ a fresh name. This does not erase earlier plaintext, files or exports.
 already exists. Review the sensitive transcript and scaffold warning
 before agreeing. Renaming keeps the [workflow identity](../contracts/agent-session-spec.md#export-to-workflow)
 unchanged. If the old filename could expose unverified text, or the
-project has conflicting exports, Relavium refuses a project write. Review
-the existing files privately. A shell export to a safe, separate destination
-still requires the same care with its contents.
+project has conflicting exports, Relavium refuses a project write.
+The catalog must have room for the workflow and its ownership marker
+must remain readable on the next export. An incomplete catalog scan or
+an oversized scaffold stops the project write. Review existing files
+privately. An explicit [shell export](commands.md#relavium-chat-export)
+to a safe, separate destination still requires the same care with its contents.
 
 `/rename` in a plain or JSON conversation reports that an interactive
 terminal is needed. A prompt passed explicitly with `-p` or `--print` is

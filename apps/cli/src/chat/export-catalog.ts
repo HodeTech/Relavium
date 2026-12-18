@@ -4,7 +4,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { canonicalProjectPath } from '../config/paths.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 import { CliError } from '../process/errors.js';
-import { discoverCatalog, fileStem, MAX_CATALOG_FILES } from '../workflows/catalog.js';
+import {
+  scanExportCatalog,
+  fileStem,
+  MAX_CATALOG_DIRECTORY_ENTRIES,
+} from '../workflows/catalog.js';
 
 export function changedExport(): CliError {
   return new CliError(
@@ -36,7 +40,7 @@ function inventory(root: string) {
         for (let i = 0; ; i++) {
           const entry = stream.readSync();
           if (!entry) break;
-          if (i >= MAX_CATALOG_FILES * 8) throw changedExport();
+          if (i >= MAX_CATALOG_DIRECTORY_ENTRIES) throw changedExport();
           if (!/\.ya?ml$/iu.test(entry.name)) continue;
           if (entry.name.includes('\ufffd')) throw changedExport();
           const file = join(dir, entry.name);
@@ -74,10 +78,13 @@ export function exportCatalog(root: string, cwd: string, homeDir: string) {
     owners.set(id, owners.has(id) && owners.get(id) !== path ? undefined : path);
   };
   for (const path of before.keys()) claim(fileStem(basename(path).toLowerCase()), path);
-  for (const kind of kinds) {
-    for (const entry of discoverCatalog({ projectConfigDir: root, kind, cwd, homeDir }))
-      claim(entry.slug, join(kind, basename(entry.path)));
-  }
+  const scan = (kind: (typeof kinds)[number]) => {
+    const catalog = scanExportCatalog({ projectConfigDir: root, kind, cwd, homeDir });
+    for (const entry of catalog.entries) claim(entry.slug, join(kind, basename(entry.path)));
+    return catalog;
+  };
+  const workflows = scan('workflows');
+  scan('agents');
   const current = (target?: string) => {
     const now = inventory(root);
     if (!target) return isDeepStrictEqual(before, now);
@@ -89,6 +96,7 @@ export function exportCatalog(root: string, cwd: string, homeDir: string) {
   };
   return {
     taken: new Set(owners.keys()),
+    assertFits: workflows.assertFits,
     owns: (id: string) => owners.get(id) === join('workflows', id + '.relavium.yaml'),
     current,
     verify: (target?: string) => {

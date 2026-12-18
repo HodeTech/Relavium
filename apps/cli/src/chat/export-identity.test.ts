@@ -555,3 +555,119 @@ describe('Q31 · saved, scripted and historical exports', () => {
     expect(existsSync(join(root, 'escape.relavium.yaml'))).toBe(false);
   });
 });
+
+describe('Q31 · the published project remains discoverable', () => {
+  it.each(['characters', 'tokens'])(
+    'refuses a generated scaffold past the marker reader’s %s limit',
+    (limit) => {
+      const { options, path, turn } = fixture();
+      turn('Large export');
+      if (limit === 'characters') {
+        for (let i = 1; i <= 20; i++) turn('x'.repeat(55000), i * 2);
+      } else turn(','.repeat(65000), 2);
+      const original = exportSession({ ...options, outPath: 'private.yaml', force: false });
+      expect(existsSync(original.path)).toBe(true);
+      expect(() => prepareSessionExport(options)).toThrow(/scaffold/i);
+      expect(() => exportSessionToProject(options)).toThrow(/scaffold/i);
+      expect(existsSync(path)).toBe(false);
+    },
+  );
+  it('keeps the previous file when a larger rewrite exceeds the marker reader budget', () => {
+    const { options, turn } = fixture();
+    turn('First task');
+    const first = exportSessionToProject(options);
+    const before = readFileSync(first.path);
+    turn(','.repeat(65000), 2);
+    expect(() => exportSessionToProject(options)).toThrow(/scaffold/i);
+    expect(readFileSync(first.path)).toEqual(before);
+  });
+  const document = (slug: string) =>
+    JSON.stringify({
+      schema_version: '1.0',
+      workflow: {
+        id: slug,
+        nodes: [
+          { id: 'start', type: 'input' },
+          { id: 'end', type: 'output' },
+        ],
+        edges: [{ from: 'start', to: 'end' }],
+      },
+    });
+  it.each(['workflows', 'agents'])('never treats a skipped %s file as a free slug', (kind) => {
+    const { options, turn } = fixture();
+    turn('Trial');
+    const dir = join(options.projectConfigDir, kind);
+    mkdirSync(dir, { recursive: true });
+    for (const prefix of ['a', 'b']) {
+      const padding = '#' + ','.repeat(100000) + '\n';
+      writeFileSync(join(dir, prefix + '.yaml'), padding + document(prefix));
+    }
+    writeFileSync(
+      join(dir, 'last.yaml'),
+      kind === 'agents'
+        ? 'id: trial\nmodel: gpt-5\nprovider: openai\nsystem_prompt: x\n'
+        : document('trial'),
+    );
+    expect(() => prepareSessionExport(options)).toThrow(/catalog/i);
+    expect(() => exportSessionToProject(options)).toThrow(/catalog/i);
+    expect(existsSync(join(options.projectConfigDir, 'workflows', 'trial.relavium.yaml'))).toBe(
+      false,
+    );
+  });
+  it.each([true, false])(
+    'allows a rewrite at 500 files but refuses file 501 before locking (legacy=%s)',
+    (legacy) => {
+      const { options, path, read } = fixture(undefined, legacy);
+      mkdirSync(path, { recursive: true });
+      for (let i = 1; i <= 500; i++)
+        writeFileSync(join(path, 'w' + String(i) + '.yaml'), document('w' + String(i)));
+      expect(() => prepareSessionExport(options)).toThrow(/catalog/i);
+      expect(() => exportSessionToProject(options)).toThrow(/catalog/i);
+      expect(read()?.seed).toBe(legacy ? 'legacy' : 'pending');
+      expect(readdirSync(path)).toHaveLength(500);
+      rmSync(join(path, 'w500.yaml'));
+      const first = exportSessionToProject(options);
+      const shown = prepareSessionExport(options);
+      expect(shown.overwrites).toBe(true);
+      expect(exportSessionToProject(options, shown).path).toBe(first.path);
+    },
+  );
+  it('budgets the new YAML and credits the previous version only for a rewrite', () => {
+    const { options, turn, path } = fixture();
+    turn('Trial');
+    const first = exportSessionToProject(options);
+    const before = readFileSync(first.path);
+    for (const prefix of ['a', 'b'])
+      writeFileSync(
+        join(path, prefix + '.yaml'),
+        '#' + ','.repeat(99500) + '\n' + document(prefix),
+      );
+    expect(prepareSessionExport(options).overwrites).toBe(true);
+    turn(','.repeat(2000), 2);
+    expect(() => exportSessionToProject(options)).toThrow(/catalog/i);
+    expect(readFileSync(first.path)).toEqual(before);
+  });
+});
+
+describe('Q31 · catalog admission around project placement', () => {
+  it('reserves directory entries for both the staged file and its exclusive link', () => {
+    const { options, path, read } = fixture();
+    mkdirSync(path, { recursive: true });
+    for (let i = 0; i < 3999; i++) writeFileSync(join(path, String(i)), '');
+    expect(() => prepareSessionExport(options)).toThrow(/catalog/i);
+    expect(() => exportSessionToProject(options)).toThrow(/catalog/i);
+    expect(read()?.seed).toBe('pending');
+    expect(readdirSync(path)).toHaveLength(3999);
+  });
+  it('keeps the next scan within the byte ceiling even for a multibyte scaffold', () => {
+    const { options, path, turn } = fixture();
+    turn('Large task');
+    turn('界'.repeat(10000), 2);
+    mkdirSync(path, { recursive: true });
+    for (const prefix of ['a', 'b'])
+      writeFileSync(join(path, prefix + '.yaml'), '#' + 'x'.repeat(8 * 1024 * 1024 - 20000));
+    expect(() => prepareSessionExport(options)).toThrow(/catalog/i);
+    expect(() => exportSessionToProject(options)).toThrow(/catalog/i);
+    expect(readdirSync(path)).toHaveLength(2);
+  });
+});

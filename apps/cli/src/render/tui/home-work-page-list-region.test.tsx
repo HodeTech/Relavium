@@ -14,6 +14,8 @@ vi.hoisted(() => {
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { DEFAULT_CHAT_AGENT_ID } from '../../chat/default-agent.js';
+import { chatReference } from '../../chat/session-title.js';
 import type { HomeRunRow, HomeSessionRow, HomeSnapshot } from '../../home/home-store.js';
 import type { ParkedRunRow } from './home-attention.js';
 import { HomeView } from './home-view.js';
@@ -65,6 +67,7 @@ function pageOf(
   snapshot: HomeSnapshot,
   parkedRuns: readonly ParkedRunRow[],
   size: readonly [number, number],
+  color = false,
 ): readonly string[] {
   const view = render(
     <HomeView
@@ -75,7 +78,7 @@ function pageOf(
       nowMs={NOW}
       cols={size[0]}
       rows={size[1]}
-      color={false}
+      color={color}
       alternateScreen
     />,
   );
@@ -86,6 +89,42 @@ function pageOf(
   view.unmount();
   return rows;
 }
+
+describe.each([false, true])('recent chat references, color=%s', (color) => {
+  it.each(['duplicate', 'clipped', 'stored prefix'])(
+    'keeps both references with their own rows in either order for a %s name',
+    (kind) => {
+      const pair = [1, 2].map((n) => ({
+        ...session(n, kind === 'clipped' ? 'Plan ' + '界'.repeat(50) + String(n) : 'Plan fixes'),
+        updatedAt: ago(5),
+        agentSlug: DEFAULT_CHAT_AGENT_ID,
+        ...(kind === 'stored prefix' ? { titleClipped: true as const } : {}),
+      }));
+      for (const order of [pair, pair.toReversed()]) {
+        const page = pageOf(
+          snapshotOf({
+            recentSessions: [...order, session(3, 'Other work')],
+            totals: { attention: 0, sessions: 3, runs: 0 },
+          }),
+          [],
+          [80, 24],
+          color,
+        );
+        const rows = page.filter((row) => row.includes('Plan '));
+        expect(rows).toHaveLength(2);
+        order.forEach(({ sessionId }, index) => {
+          const row = rows[index] ?? '';
+          const cut = kind === 'duplicate' ? '' : color ? '…' : '...';
+          expect(row).toContain(cut + ' #' + chatReference(sessionId));
+          expect(displayWidth(row)).toBeLessThanOrEqual(80);
+        });
+        const other = page.find((row) => row.includes('Other work'));
+        expect(other).toContain(color ? 'Other work · chat' : 'Other work | chat');
+        expect(other).not.toContain('#');
+      }
+    },
+  );
+});
 
 describe('a row that is cut fills the width of the page', () => {
   it.each([

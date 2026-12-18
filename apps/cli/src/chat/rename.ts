@@ -36,7 +36,8 @@ export interface EditName {
   readonly claim?: ((id: string) => () => void) | undefined;
 }
 
-const refused = 'Use 1–80 characters on one line. Avoid secrets and controls.';
+const refused =
+  'Use 1–80 characters on one line, up to 512 bytes. Avoid secrets, controls and menu symbols.';
 const unavailable = { notice: 'Chat unavailable. Reopen it from Resume.' };
 const invalid = (value: string) => (!editableChatName(value) ? refused : undefined);
 
@@ -150,11 +151,16 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
       escape: 'back',
     });
     if (retry !== 'retry') return {};
-    before = read();
-    if (!before) return unavailable;
-    if (stale) {
+    // A competing writer may finish while the busy menu owns the screen.
+    // Do not adopt its revision without showing the newly current value.
+    const latest = read();
+    if (!latest) return unavailable;
+    stale ||= latest.revision !== before.revision;
+    before = latest;
+    while (stale && active()) {
       const choice = await flow.select({
         message: 'Current name',
+        chatNameReview: true,
         details: [safeChatTitle(before.title) ?? 'Untitled'],
         options: [
           { value: 'draft', label: 'Review my draft' },
@@ -162,8 +168,12 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
         ],
         escape: 'back',
       });
-      if (typeof choice !== 'string') return {};
+      // Resize or typing disarms a name review. Neither means that
+      // the replacement value has been inspected.
+      if (choice === 'edit') continue;
+      if (choice !== 'new' && choice !== 'draft') return {};
       if (choice === 'new') draft = safeChatTitle(before.title) ?? '';
+      break;
     }
   }
   return {};

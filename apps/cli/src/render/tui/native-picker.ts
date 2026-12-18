@@ -58,6 +58,7 @@ export interface NativePickerSnapshot {
   readonly hasPrevious: boolean;
   readonly retryable: boolean;
   readonly options: readonly NativePromptOption[];
+  /** -1 while a changed result requires deliberate selection. */
   readonly selected: number;
   readonly error: string;
 }
@@ -123,7 +124,7 @@ export function createNativePicker(
       hasPrevious: current?.previous !== undefined,
       retryable: error !== '' && !invalid,
       options: current?.options ?? [],
-      selected,
+      selected: chooseAgain ? -1 : selected,
       error,
     });
   };

@@ -1961,3 +1961,92 @@ standalone backdrop tests passed.
 The repeat passed 28 workspace tasks and seven builds. CLI tests
 reported 36,758 passed and 84 skipped. The permanent CLI workload
 remains 571. All 23 usage and 141 secret control sites are unique.
+
+### Step 6a · Second review and corrections
+
+Three new reviewers examined `5cb8d373a..f86aed887`. They requested
+changes for one high, eight medium and four low findings. Two reports
+covered the same Home ambiguity and two covered the same gap in saved
+export tests. Each counts once at the higher reported severity.
+
+1. **Concurrent edits.** A writer that finished while the busy menu
+   was open could replace the baseline for the retry. The new test
+   reached the draft without showing the other writer's name. Compare
+   again after retry and show the current value before adopting it.
+   Require the comparison again if interrupted during review.
+2. **History and ownership.** Stale calls to update a session, append
+   a message, flush an incomplete turn, edit activity or change a model
+   could change hidden content and leave a removed chat active. This
+   was reproduced at the storage API. The sole-access check still
+   excluded another live CLI connection at publication. Verify visibility
+   inside each business transaction and check update counts. Keep the
+   separate one-shot and settlement paths. Require the same single
+   project field for name writes, export and maintenance. Roll back both
+   session creation paths if a simulated ignored insert skips name
+   initialization.
+3. **Contended local save.** A competing immediate writer stalled the
+   old editor for 5.2 seconds. Use zero wait only for the synchronous
+   attempt to start this manual edit. Restore the prior timeout before
+   invoking any owner check or on refusal. The two-connection test
+   observes the actual admission setting, retry, ownership and preserved
+   coverage. The combined seven-suite database run passed 180 cases.
+4. **Finding a chat.** Keep the reference for repeated names and for
+   prefixes shortened by capture or terminal width. Check the complete
+   bounded recent list including rows outside the scroll window. Six
+   mounted cases failed before correction. Reversed order, both glyph
+   forms and surrounding Home tests passed after the change.
+   When the selected chat no longer matches the filter, keep all
+   surviving rows unselected and remove Enter from the legend until a
+   fresh choice.
+5. **Keyboard and display.** Resizing between Ctrl+X and r could put
+   an r in the draft. Retain the offered letters while discarding that
+   stale prefix. Test both hosts with and without waiting work. The
+   first hosted fixture changed the screen size without notifying Home.
+   Connecting its real resize subscription exercised both paths.
+   Also require a derived label to fit the field's indivisible-cell
+   check. A 453-byte Indic cluster had turned into a question mark.
+   Five focused CLI suites passed 253 cases.
+6. **Export.** A generated 2,212,771-character scaffold exceeded its own
+   ownership reader. A listing that exhausted its aggregate budget
+   could also miss a declared ID. Verify the serialized project file
+   with the real reader before approval and publication. Require complete
+   workflow and agent scans, and account for the resulting directory,
+   file count, bytes and YAML tokens. A replacement earns back only its
+   prior slot and charges. A separate shell destination keeps its own
+   contract. Cover the final catalog slot, multibyte content and the
+   temporary file and link during placement. The actual Actions flow
+   now tests Esc, denial, approval before a measured frame, reported
+   repeat, a changed transcript, deliberate approval, and return to the
+   filtered selection on all three paths.
+
+**Additional terminal controls.** Both 80×24 renderers displayed and
+saved an 80-grapheme double-width name and an exactly 512-byte
+emoji and CJK name. The review held the full spelling. A 490-byte
+combining input with 280 UTF-16 units remained unsaved. Both a synthetic
+provider-key shape and a name with a reserved menu separator were
+hidden and left at revision zero.
+
+**Repeat at 1,001 chats.** On `f86aed887`, apart from the whole
+workspace test load, three independent file-backed runs with one
+existing writer file per chat gave 8.5–10.8 ms for a page, 59–62 ms
+for cancellation, 560–591 ms for a full preview and 663–692 ms
+for publication, across move and restore. The page, preview and
+publication prepared 3, 37 and 5,054 statements respectively on the
+history connection. The highest sampled incremental heap was 18,448
+KiB and RSS 11,408 KiB across those runs. An additional no-prior-claim
+run took 2.1 ms for a page and 3.5 ms to cancel. These observations
+include the native writer checks in elapsed time. The prepare counts
+exclude other database handles. They are diagnostic samples on one
+host, without a performance guarantee.
+
+The corrected terminal replay additionally preserved `Ödeme 👩‍💻 ｗｉｄｅ ...`
+through review and storage. With 1,001 identically named rows, the two
+Home renderers showed the same distinct references for the first three.
+Down moved the selection from the first reference to the second without
+changing either label. These are controlled product checks. Independent
+participant identification remains unmeasured.
+
+**Validation.** All 28 workspace tasks and seven builds passed. The CLI
+reported 36,779 passed and 84 skipped, the database 1,550 passed. The
+permanent CLI workload remains 571 across 11 files. All 164 targeted
+mutation sites remained unique.

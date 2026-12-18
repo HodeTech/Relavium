@@ -119,14 +119,15 @@ describe('a session', () => {
 
   it('narrow, it gives up its cost, then its age, then its title’s tail, then its agent: two titles that differ at their end stay apart', () => {
     const one = session({ title: 'Conversation about the billing module, part 1' });
-    const two = session({ title: 'Conversation about the billing module, part 2' });
+    const two = session({ sessionId: 's2', title: 'Conversation about the billing module, part 2' });
     expect(sessionLabel(one, NOW, 70)).toBe('Conversation about the billing module, part 1 · coder · 1h ago');
     expect(sessionLabel(one, NOW, 60)).toBe('Conversation about the billing module, part 1 · coder');
-    expect(sessionLabel(one, NOW, 50)).toBe('Conversation about the billing module, pa… · coder');
-    // the title down to its floor beside the agent (12 + 8), then the agent goes and the title has the row
-    expect(sessionLabel(one, NOW, 20)).toBe('Conversatio… · coder');
-    expect(sessionLabel(one, NOW, 15)).toBe('Conversation a…');
-    for (const columns of [60, 70, 88]) expect(sessionLabel(one, NOW, columns)).not.toBe(sessionLabel(two, NOW, columns));
+    expect(sessionLabel(one, NOW, 50)).toBe('Conversation about the bill… #5acf0241d02c · coder');
+    // The agent goes before the title drops below its floor. Keep the whole reference even by itself.
+    expect(sessionLabel(one, NOW, 34)).toBe('Conversatio… #5acf0241d02c · coder');
+    expect(sessionLabel(one, NOW, 20)).toBe('Conve… #5acf0241d02c');
+    expect(sessionLabel(one, NOW, 15)).toBe('#5acf0241d02c');
+    for (const columns of [15, 20, 34, 50, 60, 70, 88]) expect(sessionLabel(one, NOW, columns)).not.toBe(sessionLabel(two, NOW, columns));
     const short = session({ title: 'Conversation 1' });
     expect(sessionLabel(short, NOW, 31)).toBe('Conversation 1 · coder · 1h ago');
     expect(sessionLabel(short, NOW, 30)).toBe('Conversation 1 · coder');

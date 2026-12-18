@@ -92,6 +92,12 @@ describe('ADR-0243 · local names from editor evidence', () => {
       expect(editableChatName(value)).toBeUndefined();
     },
   );
+  it('refuses one oversized terminal cell even when it fits the byte and grapheme limits', () => {
+    const value = 'क्'.repeat(75) + 'क';
+    expect(editableChatName(value)).toBeUndefined();
+    expect(safeChatTitle(value)).toBeUndefined();
+    expect(authoredChatName([{ text: value }])).toBeUndefined();
+  });
   it('never substitutes a seed or a raw session ID', () => {
     expect(safeChatTitle(undefined)).toBeUndefined();
     expect(chatReference('a/b')).toMatch(/^[0-9a-f]{12}$/u);

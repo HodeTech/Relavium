@@ -5,6 +5,7 @@ import type { SubmittedNoteSource } from '../notes/quote-sources.js';
 import { INVISIBLE_CHARS } from '../render/invisible-chars.js';
 import { looksLikeProviderKey } from '../render/provider-key-shape.js';
 import { sanitizeUntrusted, sanitizeUntrustedInline } from '../render/sanitize.js';
+import { fieldFits } from '../render/tui/field-line.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { blankMarkerLookalikes, inertHomeField } from '../render/tui/home-row-text.js';
 import { screenText } from '../render/tui/screen-text.js';
@@ -14,6 +15,7 @@ import { screenText } from '../render/tui/screen-text.js';
 function project(text: string): string {
   const comparison = text.normalize('NFKC').replace(INVISIBLE_CHARS, '');
   return !looksLikeProviderKey(text) &&
+    fieldFits(text) &&
     sanitizeUntrustedInline(text) === text &&
     screenText(text) === text &&
     inertHomeField(blankMarkerLookalikes(text)) === text &&
@@ -56,17 +58,9 @@ export function chatReference(id: string) {
   return createHash('sha256').update('chat-reference-v1\0').update(id).digest('hex').slice(0, 12);
 }
 
-/**
- * Derive a readable session title from the FIRST user message (2.5.B) so the Home list shows a glance-able label
- * instead of a bare session id. Pure + framework-free; the persister sets it on the first turn of every chat
- * session (so `relavium chat` and a Home-started chat both get one). An LLM-summarised title is Phase 3.
- *
- * The title is STORAGE-shaped here (whitespace collapsed to one line, trimmed, truncated to ~40 chars with an
- * ellipsis); CONTROL-char sanitization is the display's job (the Home projection runs `sanitizeInline` on the
- * title when it renders), mirroring the chat transcript's "raw in storage, sanitized at the boundary" rule.
- */
-
-/** The max length of a derived session title, in Unicode code points — the readable width of the Home strip. */
+// A legacy transcript preview has no saved name. Its caller supplies a
+// scrubbed first line, and this display-only fallback cuts by code point.
+// Durable labels and the first-use seed come from authoredChatName.
 export const SESSION_TITLE_MAX = 40;
 
 /** The first user message → a one-line, trimmed, truncated title, or `undefined` for an empty/blank message. */

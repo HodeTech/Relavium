@@ -651,6 +651,9 @@ popup remains available. A failed initial snapshot does not establish that
 the folder is empty. A database open or ownership failure still stops Home.
 
 The list uses the same [local names](chat-session.md#chat-names) as Resume. An unavailable name appears as **Untitled** with a short reference.
+Home also keeps the reference beside a shortened name or one shared
+by several recent chats. Compare it with the reference in Resume
+before opening a chat.
 
 ## Web access on Home
 
