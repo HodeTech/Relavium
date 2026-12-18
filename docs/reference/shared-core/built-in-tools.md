@@ -576,17 +576,28 @@ A `start` proposes a goal, required coverage, discovery assignment,
 eligible reviewers and optional synthesis. The host verifies the user's
 intent, available read tools and [recipient choices](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md).
 Only discovery runs first. A linked `follow` uses the operator's selected
-reviewer and instruction. It cannot add a team.
+reviewer and instruction. It cannot add a team. The host only treats a
+complete, direct project-wide imperative as a start without further scope
+review. Embedded examples and translation requests remain previews. If the
+scope or recipient is uncertain, review the proposed plan before any work.
 
 Use a new operation ID for a new decision. Supply the live `run` and current
 revision as `base` on subsequent calls. Use `observe` with `after` set to
 the last sequence and optional `waitMs` up to 300000. A bounded wait needs
 no provider polling. When `information.moreReports` is true, observe again
-before joining. The [model-facing result](../../../packages/core/src/tools/types.ts)
+before joining. The host pages questions, attempt usage and reports
+together. Usage identifies the planner's choice and actual effort. It
+separates known microcents and tokens from their completeness flags.
+Connection labels stay in the operator view. A short, unchanged poll
+can park the next planning request until progress or intervention.
+The [model-facing result](../../../packages/core/src/tools/types.ts)
 limits each delivery. Leave 20 KiB for the observation and refuse an
 individual report that needs more than the remaining 30 KiB after JSON
 string encoding. `revise` names dependent tasks, input scopes and
-coverage. `answer` and `skip` target a question on a particular attempt.
+coverage. Adding a new eligible reviewer choice or effort after discovery
+requires approval on the affected revision and keeps the original limit
+of eight reviewer options. Reserve a synthesis edge even on an intermediate
+review. `answer` and `skip` target a question on a particular attempt.
 `repair` requests one replacement for a settled failure. A changed
 task label cannot reopen a held input scope. Admitting synthesis fixes
 its source set. A continuation names the exact earlier attempt and

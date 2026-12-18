@@ -4068,3 +4068,75 @@ The bundle still has 252 outputs, 1,191 inputs and 18 externals.
 All 571 CLI usage controls and the 23 usage and 141 secrets mutation
 sites retained their expected inventories. Local documentation checks
 resolved all 4,330 path references and 236 changed anchors.
+
+### Step 7b · Second cumulative review
+
+Three new reviewers read `a6a79a5dc..3b1785eb0`, including a separate
+security sitting on generated work and recipients. All three withheld
+approval. The first corrections passed package coverage in a frozen
+copy of all six package source trees. There were 14,000 passes and
+13 skips in 523 files. Lines were 93.88% and branches 91.18%.
+
+For this round, verify and correct the following before activation.
+
+- Six origin tests reproduced a launch from translated, repeated,
+  qualified or unrelated text. Recognize complete project-wide
+  instructions, keep mixed previews restricted and review ambiguous
+  scope. Check explicit reviewer roles. The live handler refused both
+  a translation request and an unapproved wider discovery path.
+- The original eight-way fan-out left no edge from an intermediate
+  reviewer to the synthesizer. Reproduced before correction. Reserve
+  that edge. Account for an extra observation if a queued final job
+  settles between its tool result and the next planner request. Keep
+  the last user-facing reply distinct. The revision and whole-run
+  limit tests exercise the last permitted physical calls.
+- Show roles, per-assignment effort, coverage, dependencies and optional
+  work, the source attempt of a continuation and the prior assignment
+  on a change. Identify the omitted deliverable in the partial review.
+  Stage a new qualified choice after discovery only for an approved
+  change. Recheck before committing it. The original eight-choice
+  ceiling still applies.
+- An operator pause can arrive during an asynchronous evidence check.
+  Compare the control epoch at the actual resume decision. Park paid
+  polling on an unchanged observation. The live guidance control now
+  checks that submitting a new direction wakes this wait.
+- Follow file observations across a clarification and every attempt
+  boundary. Hold a reply to a question when the file it relied on
+  changes. The regression writes into an existing file one directory
+  below a nonrecursive scout listing. The scout's input stays the same.
+  Page questions, usage and reports together. Keep known cost and
+  token subtotals when later calls have incomplete coverage.
+- The host observes the actual tool results in a successful root
+  request. Require that receipt before offering an attachment. Keep
+  independently confirmed reports when synthesis fails or a different
+  report is omitted. Exclude an incomplete synthesis itself. Recheck
+  the choice, evidence and task before sending. Use a new audience
+  per submission. A second attachment keeps the earlier user's words
+  with the withheld-evidence notice. It carries one reviewed copy
+  and no prior derivative answer.
+- Reproduced five selection, retention and audience failures before
+  applying the fixes. Retain pinned reports through shared idle
+  eviction. Evict the charged brief and fixed artifact. Preserve a
+  stale selection as a refusal, reject expanded reviewer instructions
+  and require ownership of the retained context through dispatch.
+  Invalidate the live Verify permission on approved saves. Recheck
+  publication authority at directory creation and native staging.
+- Keep an open inspector bound to the same occurrence through
+  settlement. Identify partial and interrupted results. Show live
+  attempt recipients, effort and charges locally. Keep the durable
+  projection structural, including distinct failure and unknown states.
+
+The focused core set passed 33 cases. Both chat hosts passed 26
+project journeys, including new live clarification, changed evidence,
+approved and declined partial joins, failed synthesis, unconfirmed
+root delivery, preview and scope cases. The delayed publication
+control held the file after authority expired. These tests operate
+on local fixtures. The packaged model transports use simulated data.
+
+The integrated pass completed 28 checks with 12 cached and seven
+builds. CLI passed 37,114 with 84 skips across 1,442 files. Core
+passed 6,830 with one skip. The 177 startup controls and bundle
+closure passed with 252 outputs, 1,191 inputs and 18 externals.
+The inventories of 571 CLI controls, 23 usage mutations and 141
+secrets mutations stayed exact. Activation still awaits independent
+cumulative review.

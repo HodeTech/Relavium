@@ -1732,6 +1732,10 @@ review. Inspect the repository, split the reviews by topic and combine
 the findings.” Ask for a preview to inspect a proposal without starting
 tasks. Planning itself can use the model and incur charges. Check which
 models receive the brief, project reads and other reviewers' evidence.
+A plan can ask you to confirm its read scope before discovery. Check
+the effort, the account for each role and the difference between a fresh
+assignment and one that carries prior instructions and answers. An
+approved final model receives all usable reviews, including optional ones.
 
 Open `/activity` to inspect the live project. Pause new tasks to let
 in-flight requests finish. Only the operator can release this pause.
@@ -1749,7 +1753,10 @@ and destination before attaching. Add instructions in the composer and
 send them yourself. The attachment gives no permission to run anything.
 A changed read, expired permission or restored history can make a
 report unavailable. A completed branch can remain available after
-another branch failed.
+another branch failed. Only a confirmed parent request makes a delivered
+report eligible. Sending the same report twice requires separate reviews.
+Earlier restricted answers stay withheld. Expired reviewers and changed
+input files, including files read before a question, require fresh work.
 
 In the same open chat, select an eligible reviewer in Activity and send
 `Follow up: ` with the next instruction. Use `New reviewer: ` after
