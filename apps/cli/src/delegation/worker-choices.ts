@@ -95,14 +95,17 @@ class InventoryPage {
   live(host: Inventory) {
     return (this.#live ??= host.current() && host.parentCurrent());
   }
-  matches(entry: ModelPickerEntry, capture: Capture) {
+  current(capture: Capture) {
     let current = this.#checked.get(capture);
     if (current === undefined) {
       current = capture();
       this.#checked.set(capture, current);
     }
+    return current;
+  }
+  matches(entry: ModelPickerEntry, capture: Capture) {
     const rows = this.#rows.get(identity(entry));
-    return current && rows?.length === 1 && isDeepStrictEqual(entry, rows[0]);
+    return this.current(capture) && rows?.length === 1 && isDeepStrictEqual(entry, rows[0]);
   }
 }
 type CatalogRead = Map<Inventory, InventoryPage>;
@@ -413,13 +416,26 @@ export class WorkerChoices {
       isDeepStrictEqual(entry.deployment, parent.deployment)
     );
   }
+  #capture(captures: Captures, provider: ProviderId, deployment?: ReviewedModelDeployment) {
+    const key = JSON.stringify([provider, deployment]);
+    if (!captures.has(key))
+      captures.set(key, this.#host.catalog.captureConnection?.(provider, deployment));
+    return captures.get(key);
+  }
   #witness(entry: ModelPickerEntry, captures: Captures = new Map()) {
     const mode = this.#host.mode();
     const epoch = this.#epoch;
-    const key = JSON.stringify([entry.provider, entry.deployment]);
-    if (!captures.has(key))
-      captures.set(key, this.#host.catalog.captureConnection?.(entry.provider, entry.deployment));
-    const capture = captures.get(key);
+    // Idle review may precede the first native request. Bind the recipient
+    // of the list and returns even if no selected row uses that provider.
+    const parent = this.#host.parent;
+    // For a reviewed deployment page.live already checks the root's
+    // pinned route and account. Never resolve that deployment a second time.
+    const native = isBuiltInLlmProviderId(parent.provider);
+    const recipient = native
+      ? this.#capture(captures, parent.provider, parent.deployment)
+      : undefined;
+    if (native && !recipient) return;
+    const capture = this.#capture(captures, entry.provider, entry.deployment);
     if (!capture) return;
     const snapshot = structuredClone(entry);
     return (entries?: InventoryPage) => {
@@ -427,7 +443,11 @@ export class WorkerChoices {
         this.observeMode();
         if (this.#closed || epoch !== this.#epoch || mode !== this.#host.mode()) return false;
         const page = entries ?? new InventoryPage(this.#load());
-        return page.live(this.#host) && page.matches(snapshot, capture);
+        return (
+          page.live(this.#host) &&
+          (!recipient || page.current(recipient)) &&
+          page.matches(snapshot, capture)
+        );
       } catch {
         return false;
       }

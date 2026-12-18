@@ -2836,6 +2836,35 @@ describe('bounded delegation tool reads', () => {
     }
   });
 
+  it('keeps private labels, instructions and paths out of model context discovery', async () => {
+    const { host, port } = rig();
+    try {
+      const launch = await host.delegateTask({
+        name: 'Database reviewer PRIVATE_NAME',
+        role: 'Review storage for PRIVATE_ROLE',
+        task: 'Inspect database /Users/alice/PRIVATE_TASK',
+      });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      const message = 'Verify tests for /home/alice/PRIVATE_FILE';
+      expect((await host.control({ action: 'send', id, message })).status).toBe('ok');
+      await host.status([id], 1000);
+      const listing = await toolRead(port.delegates, 'delegation_status', { view: 'contexts' });
+      expect(JSON.stringify(listing.part.result)).not.toMatch(
+        /PRIVATE|alice|Users|home|Verify tests|Inspect database/u,
+      );
+      expect(listing.part.result).toMatchObject({
+        contexts: [
+          { id, role: 'Storage', task: 'Storage', lastJob: 'Tests', assignmentRevision: 2 },
+        ],
+      });
+      expect(host.operator.worker(id)?.task).toContain('PRIVATE_FILE');
+    } finally {
+      await host.close();
+    }
+  });
+
   it.each(['additional', 'replacement'] as const)(
     'discovers without consumption and keeps each %s report attached to its assignment',
     async (deliverable) => {
@@ -3959,6 +3988,76 @@ it.each([true, false])(
       expect((await nested.delegateTask({ name: 'Another', task: 'More' })).status).toBe('refused');
       expect(built).toHaveLength(2);
     } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it.each(['claude-test', 'other'])(
+  'checks a new chat effort limit when a task-scoped lead delegates on %s',
+  async (modelId) => {
+    const { WorkerChoices } = await import('./worker-choices.js');
+    let narrow = false;
+    const choices = new WorkerChoices({
+      catalog: {
+        load: () => ({
+          entries: ['claude-test', 'other'].map((modelId) => ({
+            provider: 'anthropic',
+            modelId,
+            effortTiers: ['low', 'high'],
+            displayName: 'Model',
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+          })),
+          refreshedAt: undefined,
+        }),
+        captureConnection: () => () => true,
+      },
+      parent: { provider: 'anthropic', model: 'claude-test' },
+      review: (review) => {
+        if (narrow) review.decision([0], 'chat', 'low');
+        else review.decision([modelId === 'other' ? 1 : 0], 'task', 'high');
+        return Promise.resolve(true);
+      },
+      capped: () => false,
+      mode: () => 'ask',
+      current: () => true,
+      parentCurrent: () => true,
+    });
+    const { host, built } = rig({ choices, hang: true, maxDepth: 3, onQuestion: () => {} });
+    const turn = {};
+    const end = choices.beginTurn(turn);
+    try {
+      const inquiry = { purpose: 'worker', tools: false, review: true } as const;
+      const reply = await choices.browse(inquiry, 1, turn);
+      const option =
+        'models' in reply ? reply.models.find((row) => row.choice !== 'inherit') : undefined;
+      if (!option) throw Error('Missing approved choice');
+      const lead = await host.delegateTask({
+        name: 'Lead',
+        task: 'First',
+        choice: { key: option.choice, effort: 'high' },
+      });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw Error('Missing lead');
+      expect(built[0]?.agent.reasoning_effort).toBe('high');
+      narrow = true;
+      await choices.browse(inquiry, 1, turn);
+      expect(choices.inheritedRefusal('high')).toContain('limited to low');
+      const child = await nested.delegateTask({ name: 'Review', task: 'Check' });
+      if (modelId === 'other') {
+        expect(child.status).toBe('accepted');
+        expect(built[1]?.agent.reasoning_effort).toBe('high');
+      } else {
+        expect(child.status).toBe('refused');
+        if (child.status === 'refused') expect(child.reason).toContain('limited to low');
+        expect(built).toHaveLength(1);
+      }
+    } finally {
+      end();
       await host.close();
       choices.close();
     }

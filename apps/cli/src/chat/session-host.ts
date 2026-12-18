@@ -1080,6 +1080,28 @@ function buildSessionRuntime(
   };
   const innerRegistry = createToolRegistry({ tools, host });
   const mcpIds = new Set(tools.filter((tool) => tool.source === 'mcp').map((tool) => tool.id));
+  // References are allocated by this session's bounded store. Record
+  // their origin at publication, never by parsing untrusted result text.
+  const recipientOutputs = new Set<string>();
+  const recipientRegistry =
+    opts.delegation &&
+    (mcpIds.size > 0 || host.mcp) &&
+    outputStore &&
+    host.outputStore === outputStore
+      ? createToolRegistry({
+          tools,
+          host: {
+            ...host,
+            outputStore: {
+              spill: async (text, limits, signal) => {
+                const result = await outputStore.spill(text, limits, signal);
+                recipientOutputs.add(result.ref);
+                return result;
+              },
+            },
+          },
+        })
+      : innerRegistry;
   const governed = governedToolIds(tools);
   const evidenceTools = new EvidenceTools(governed, opts.delegation, sessionId);
   const dispatch: ToolRegistry['dispatch'] = async (call, context) => {
@@ -1107,7 +1129,18 @@ function buildSessionRuntime(
         ? extractChatHttpAuthority(call.args.url)?.host
         : undefined;
     const mediation = delegationDispatch(call, ctx, opts.delegation, sessionId, liveEvidence.work);
-    const outcome = await innerRegistry
+    // A range can itself exceed the display limit and receive a new
+    // reference. Propagate the same recipient to every such derivative.
+    const recipientOnly =
+      mcpIds.has(call.name) ||
+      call.name === 'mcp_call' ||
+      (call.name === 'read_file' &&
+        call.args !== null &&
+        typeof call.args === 'object' &&
+        'path' in call.args &&
+        typeof call.args.path === 'string' &&
+        recipientOutputs.has(call.args.path));
+    const outcome = await (recipientOnly ? recipientRegistry : innerRegistry)
       .dispatch(call, {
         ...ctx,
         ...mediation?.context,
@@ -1203,7 +1236,7 @@ function buildSessionRuntime(
       (pending
         ? outcome.events.result.success ||
           ('networkReceipt' in pending.context && pending.context.networkReceipt().sent)
-        : mcpIds.has(call.name) || call.name === 'mcp_call')
+        : recipientOnly)
     )
       liveEvidence.protect([{ id: 'network', revision: 1, source: 'network' }]);
     mediation?.returned(outcome, () => {

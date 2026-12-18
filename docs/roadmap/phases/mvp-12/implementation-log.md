@@ -3566,3 +3566,45 @@ failed as the output directory was cleaned. With the final build
 complete all 177 controls passed. Bundle closure passed at 252
 outputs, 1,181 inputs and 18 dependencies. The 571 pinned CLI cases
 and the 23 usage and 141 secrets mutation sites matched.
+
+### Step 7a · Fifth cumulative D64 review
+
+The general reviewer reported one high finding on `399f952cc` before
+the review ended without a verdict. It does not count as a complete
+round. The separate security review requested one high and two medium
+corrections. Package coverage passed 13,949 tests in 520 files with 13
+skips, 93.92% lines and 91.32% branches.
+
+- An active lead could hold a specific task selection on the chat model.
+  Its next child inherited that model but missed a newer chat effort
+  limit. Reproduced with a High lead and a Low limit. Apply the live
+  restriction to new nested work on the matching connection, including
+  after asynchronous setup. A lead on a separate model kept its High
+  assignment. An existing one-assignment limit already refuses queued
+  follow-ups for task-scoped children. The two inherited queue controls
+  continue to pass.
+- A review before the first native root request could bind a different
+  worker provider but leave the recipient unbound. The two layouts
+  still returned the other provider's selection when the root changed
+  during or after the decision. With a private comparison taken at
+  review, all four cases withheld it and both unchanged controls
+  retained it. Starting chat alone did not read the account. A first
+  version also requested a second connection for reviewed catalog
+  roots and failed two existing controls. Kept their existing pinned
+  recipient check. Both controls passed unchanged.
+- Context discovery repeated parts of the initial and latest assignment.
+  A short raw instruction, private name and local paths appeared in the
+  fixture. Project fixed topic labels only. The local Activity inspection
+  retained the instruction.
+- A real session output store and synthetic stdio tool showed that a
+  ranged read of a large ticket lost its recipient marking. Track
+  only actual session-owned references on publication. An oversized
+  62,000-byte range and a 200-byte read from the new reference each
+  restored the restriction independently. Keep ordinary file reads
+  separate. The 14 affected suites passed 627 tests with one skipped.
+
+All 28 tasks and seven builds passed on the correction. CLI passed
+36,982 cases with 84 skipped. The bootstrap passed all 177 controls.
+Bundle closure passed at 252 outputs, 1,181 inputs and 18 dependencies.
+All 571 pinned CLI cases and the 23 usage and 141 secrets mutation
+sites matched. Links and changed anchors resolved.

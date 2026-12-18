@@ -1554,6 +1554,64 @@ describe('buildChatSession + MCP host wiring (2.R)', () => {
     expect(closed).toBe(1);
   });
 
+  it('keeps the MCP recipient on a ranged read and another spill of that range', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'relavium-mcp-output-'));
+    const conn: McpConnection = {
+      listTools: () => Promise.resolve([{ name: 'read', inputSchema: { type: 'object' } }]),
+      callTool: () =>
+        Promise.resolve({
+          content: [{ type: 'text', text: 'LOCAL-TICKET '.repeat(7000) }],
+          isError: false,
+        }),
+      close: () => Promise.resolve(),
+    };
+    const scripts = [toolUseTurn('read', 'mcp_fs_read'), textTurn('Received')];
+    const { providers, requests } = capturingResolver(scripts);
+    const built = await build({
+      agentRef: writeMcpAgent([], true),
+      providers,
+      operatorHomeDir: home,
+      delegation: createDelegationPort().delegates,
+      startMcpClient: () => realStartMcpClient([{ id: 'fs', open: () => Promise.resolve(conn) }]),
+    });
+    try {
+      const evidence = built.liveEvidence;
+      if (!evidence) throw Error('No live evidence owner');
+      const protect = vi.spyOn(evidence, 'protect');
+      built.session.start();
+      const send = async (message: string) => {
+        const finish = evidence.work.begin('user');
+        try {
+          await built.session.sendMessage(message);
+        } finally {
+          finish();
+        }
+      };
+      await send('Inspect the ticket.');
+      for (const end of [62000, 200]) {
+        const body = JSON.stringify(requests.at(-1)?.messages.at(-1));
+        const path = /full output at (output:\/\/[a-f0-9-]+\/[a-f0-9-]+)/u.exec(body)?.[1];
+        if (!path) throw Error('Missing spill reference');
+        scripts.push(
+          callWithArgs('range-' + String(end), 'read_file', {
+            path,
+            range: { unit: 'bytes', start: 0, end },
+          }),
+          textTurn('Read'),
+        );
+        protect.mockClear();
+        await send('Read a range.');
+        expect(JSON.stringify(requests.at(-1)?.messages.at(-1))).toContain('LOCAL-TICKET');
+        expect(protect).toHaveBeenCalledWith([{ id: 'network', revision: 1, source: 'network' }]);
+      }
+    } finally {
+      built.session.cancel();
+      await built.closeMcp?.();
+      await built.closeOutputStore?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it.each([false, true])(
     'keeps returned stdio MCP text out of model-derived launches and follow-ups (error %s)',
     async (isError) => {

@@ -1598,6 +1598,91 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
 
 it.each(
   [true, false].flatMap((inline) =>
+    (['during', 'after', 'unchanged'] as const).map((change) => ({ inline, change })),
+  ),
+)(
+  'binds idle approval of another provider before the first root request ($change, inline $inline)',
+  async ({ inline, change }) => {
+    const requests: LlmRequest[] = [];
+    const parent = scriptedResolver(
+      [
+        workerToolRound([
+          'facts',
+          'delegation_status',
+          { view: 'models', inquiry: { purpose: 'worker', tools: false } },
+        ]),
+        textTurn('Read availability'),
+      ],
+      'openai',
+      (request) => requests.push(request),
+    );
+    const network = vi.fn(() => Promise.reject(new Error('unexpected refresh')));
+    let generation = 1;
+    const captureConnection = vi.fn((id: string) => {
+      const observed = generation;
+      return () => id !== 'openai' || observed === generation;
+    });
+    const modelCatalog: import('./chat.js').ChatModelsPort = {
+      boundModel: 'gpt-6.1-terra',
+      refresh: network,
+      refreshIfStale: network,
+      refreshNative: network,
+      load: () => ({
+        entries: [
+          {
+            provider: 'anthropic',
+            modelId: 'claude-other',
+            displayName: 'Other model',
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+            available: true,
+          },
+        ],
+        refreshedAt: undefined,
+      }),
+      captureConnection,
+      changePreference: () => 'invalid',
+    };
+    const { built, chat, handler, persister, close } = await openChat(
+      parent,
+      false,
+      true,
+      { inline, children: scriptedResolver([], 'anthropic') },
+      true,
+      modelCatalog,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const choices = handler.reports?.activity?.delegations?.operator?.choices;
+      if (!choices) throw new Error('No operator model choices');
+      expect(captureConnection).not.toHaveBeenCalled();
+      const review = vi.spyOn(chat, 'requestInstructionConsent').mockImplementation((request) => {
+        if (change === 'during') generation++;
+        request.modelReview?.decision([0], inline ? 'task' : 'discover');
+        return Promise.resolve('approve');
+      });
+      await choices.review('worker');
+      expect(review).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(0);
+      if (change === 'after') generation++;
+      await handler.processLine('Which models can I use?');
+      const facts = toolOutput(requests.at(-1), 'facts');
+      expect(facts).toMatchObject({
+        result: { models: change === 'unchanged' ? [{ model: 'claude-other' }] : [] },
+      });
+      expect(captureConnection).toHaveBeenCalledWith('openai', undefined);
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  },
+  12000,
+);
+
+it.each(
+  [true, false].flatMap((inline) =>
     (['task', 'chat'] as const).flatMap((permission) =>
       [true, false].map((omitted) => ({ inline, permission, omitted })),
     ),

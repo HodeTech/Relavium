@@ -94,8 +94,11 @@ Two paged views are available in a live host without reading report text.
 Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
 
 - `view: 'contexts'` finds owned workers, their current assignment
-  revision, retention state and available report versions. Finding a
-  worker does not reserve its context or consume its report.
+  revision, retention state and available report versions. The model
+  sees coarse role and topic hints from a fixed vocabulary. Activity
+  keeps the original labels and instructions. Match by identity and
+  revision. Ask for clarification when topics overlap. Finding a worker
+  does not reserve its context or consume its report.
 - `view: 'models'` with `inquiry` looks up connected models locally.
   Specify `purpose` (worker, workflow, authoring or synthesis) and
   `tools`. Optional filters include `inputTokens`, `effort` and `query`.
@@ -129,7 +132,10 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   billing owner computes the charge for the actual request.
 
   The local check for a reviewed sending account happens before the
-  permission pages and again at acceptance. The model receives neither
+  permission pages and again at acceptance. Bind the receiving chat
+  account too, even for an idle review before its first model request.
+  Recheck both when sharing the list, sending and returning work.
+  The model receives neither
   the account check nor the local account label.
 
 A task permission covers one accepted assignment per selected choice in
@@ -148,7 +154,9 @@ permission on every contributing choice, including when it goes to the
 inherited connection. Discovery or a different purpose cannot authorize
 that transfer. Results and returned errors from a chat MCP server
 stay with the approved chat recipient, including when the server uses
-local stdio. A worker selection alone cannot convey that material.
+local stdio. A later range read from a session output reference and
+any further reference created for that range retain this restriction.
+A worker selection alone cannot convey that material.
 Withdrawing one choice stops active assignments that
 depend on its facts, including a pending question. Settlement closes
 dispatch at each hop. Retire unclaimed choices at the turn boundary

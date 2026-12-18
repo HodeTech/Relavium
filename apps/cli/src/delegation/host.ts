@@ -458,6 +458,26 @@ function summaryOf(task: string): string {
   return oneLine.length <= 280 ? oneLine : `${oneLine.slice(0, 279)}…`;
 }
 
+// The discovery page may outlive the prompt that supplied a name or
+// instruction. Return only fixed topic hints. Keep the original in Activity.
+function topicHint(text: string, fallback: string): string {
+  const words = text
+    .toLowerCase()
+    .split(/\s+/u)
+    .filter((word) => !/[\\/]/u.test(word))
+    .join(' ');
+  if (/\b(test|tests|testing|coverage|testler)\b/u.test(words)) return 'Tests';
+  if (/\b(db|database|storage|migration|sql|veritabanı)\b/u.test(words)) return 'Storage';
+  if (/\b(security|permissions|privacy|güvenlik)\b/u.test(words)) return 'Permissions and security';
+  if (/\b(docs|documentation|readme|belge)\b/u.test(words)) return 'Documentation';
+  if (/\b(speed|performance|latency|memory|performans)\b/u.test(words)) return 'Performance';
+  if (/\b(ui|ux|interface|accessibility|arayüz)\b/u.test(words)) return 'Interface';
+  if (/\b(types|typecheck|typescript)\b/u.test(words)) return 'Types';
+  if (/\b(review|reviewer|audit|incele)\b/u.test(words)) return 'Review';
+  if (/\b(verify|check|validate|doğrula)\b/u.test(words)) return 'Verification';
+  return fallback;
+}
+
 function launchNote(
   source: DelegationSource,
   omitted: readonly string[],
@@ -1262,11 +1282,11 @@ export class DelegationHost {
       return {
         id,
         assignmentRevision: revision,
-        name: worker.displayName,
+        role: topicHint(worker.displayName + ' ' + (worker.role ?? '').slice(0, 280), 'Specialist'),
         source,
         scope: 'this chat and project',
-        task: worker.displayTask,
-        lastJob: displayText(worker.taskSummary),
+        task: topicHint(worker.displayTask, 'Project task'),
+        lastJob: topicHint(worker.taskSummary, revision === 1 ? 'Initial task' : 'Follow-up'),
         ...(worker.successes
           ? { freshness: 'Historical. Re-read current inputs before relying on previous findings.' }
           : {}),
@@ -1921,6 +1941,8 @@ export class DelegationHost {
         return;
       }
       worker.built = built;
+      const limit = this.#effortRefusal(worker);
+      if (limit) throw new CliError('invalid_invocation', limit);
       built.liveEvidence?.bindAssignment(() => worker.revision);
       const parent = this.#options.parentCurrent;
       if (parent || this.#parentEvidence || worker.handoff) {
@@ -2094,12 +2116,13 @@ export class DelegationHost {
     worker: Pick<Worker, 'source' | 'selection' | 'agent'>,
     inspect?: ReturnType<typeof inspectRoutes>,
   ) {
+    // A nested assignment inherits its lead's route even when the lead
+    // itself chose that route under a one-assignment permission.
+    if (this.#depth > 0)
+      return this.#options.inheritedLimit?.(worker.agent.reasoning_effort, inspect);
     if (worker.source === 'catalog' || (worker.selection && worker.selection.scope !== 'inherited'))
       return;
-    return (
-      this.#options.inheritedLimit?.(worker.agent.reasoning_effort, inspect) ??
-      this.#options.choices?.inheritedRefusal(worker.agent.reasoning_effort, inspect)
-    );
+    return this.#options.choices?.inheritedRefusal(worker.agent.reasoning_effort, inspect);
   }
 
   /** Check before and after waiting. Refusal must leave the last accepted answer intact. */
