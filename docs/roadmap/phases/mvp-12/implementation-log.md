@@ -1637,3 +1637,44 @@ and provenance checks passed on the combined sources.
 The clean rerun passed 28 workspace checks and seven builds. CLI had
 36,583 passes and 84 skips. All control locations and case counts matched.
 Rechecked local links and changed anchors.
+
+### Step 5 · Second cumulative review
+
+Two independent readers reviewed `98d69f4c1..f2d31401e`. Both identified
+one issue in the browser. The defensive review accepted the controls
+and rated it low for display consistency. The cumulative reviewer found
+a measurable stall. Treat it as medium for the [single read requirement](access.md).
+Reading the active tool set rechecks local decisions for all servers.
+Doing so per tool could mix results and hold up input. Capture one set
+on each refresh. Keep the independent check at dispatch.
+
+Replaced the stub callback with the production projection and a counting
+registry getter. Two reads of two tools caused four registry reads.
+After correction there were two and all 81 cases passed.
+The reviewer and implementer measured a synthetic network registration
+with real local permission and discovery stores, with no remote calls.
+Each row below reports one implementer run of the management projection
+in Ask mode. These are elapsed samples, excluding rendering.
+
+| Tools | Per-tool reads | One read | Returned |
+|---:|---:|---:|---:|
+| 12 | 45 ms | 10 ms | 12 |
+| 64 | 183 ms | 19 ms | 64 |
+| 128 | 336 ms | 15 ms | 128 |
+| 256 | 724 ms | 26 ms | 256 |
+
+The reviewer's independent replay at 256 tools went from 791 ms to 28 ms.
+Both paths returned the same counts.
+
+The full dependency test caught the first placement of the snapshot
+helper loading review code at chat startup. Moved it into a leaf with
+a type-only import. All 199 focused checks passed. The final replay
+during workspace testing gave 1,267 ms versus 36 ms for 256 tools and
+again showed one registry read. The timings varied with system load.
+Corrected the cumulative reviewer's low finding in the mode reference
+as well. The one-key Auto example assumes a current acceptance.
+No security finding required a change to authorization.
+
+The stable rerun passed all 28 workspace checks and seven builds.
+CLI had 36,583 passes and 84 skips. Local links, changed anchors,
+control sites and pinned case counts checked.

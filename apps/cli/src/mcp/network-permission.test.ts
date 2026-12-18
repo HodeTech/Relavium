@@ -35,6 +35,7 @@ import { mcpDiscoveryKey, readMcpToolDisplay, retainMcpDiscovery } from './disco
 import { readMcpManagementView } from './management-view.js';
 import { prepareMcpConnectionReview } from './connection-review.js';
 import { prepareMcpAttachmentReview } from './attachment-review.js';
+import { captureChatAccess } from './chat-access.js';
 import { networkScopeLines, prepareMcpAutoReview, networkReviewTools } from './network-review.js';
 import {
   prepareSearchChoice,
@@ -707,11 +708,19 @@ describe.skipIf(process.platform === 'win32')(
         chatState: 'Refresh tools',
       });
       let accepted = true;
-      const chatSnapshot = vi.fn(() => (id: string) => ({
-        ...ready,
-        autoAccepted: accepted,
-        inRegistry: id === lookup,
-      }));
+      const advertise = vi.fn(() => [lookup]);
+      const host = {
+        get wiredTools() {
+          return advertise();
+        },
+      };
+      const chatSnapshot = vi.fn(() =>
+        captureChatAccess(host, {
+          mode: ready.mode,
+          toolModel: true,
+          autoAccepted: accepted,
+        }),
+      );
       await readMcpManagementView(context, {}, { ...access, chatSnapshot });
       expect(chatSnapshot).not.toHaveBeenCalled();
       expect(await read({ chatSnapshot })).toMatchObject({
@@ -724,6 +733,7 @@ describe.skipIf(process.platform === 'win32')(
         chatState: 'Review Auto risks',
       });
       expect(chatSnapshot).toHaveBeenCalledTimes(2);
+      expect(advertise).toHaveBeenCalledTimes(2);
       const fail = () => {
         throw new Error('Unavailable chat');
       };

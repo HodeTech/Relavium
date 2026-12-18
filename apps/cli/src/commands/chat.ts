@@ -100,6 +100,7 @@ import {
 } from '../chat/export.js';
 import { sourceLabel } from '../process/source-label.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
+import { captureChatAccess } from '../mcp/chat-access.js';
 import { createConsentPrompter } from '../mcp/consent-prompt.js';
 import { createOwnedSessionConsentGate } from '../chat/session-consent.js';
 import { formatDoctorReport, runDoctorChecks, type DoctorProbes } from '../chat/doctor.js';
@@ -4915,12 +4916,7 @@ export function createChatLineHandler(
     const mode = store.getSnapshot().mode;
     const toolModel = built.boundToolSupport !== false;
     const autoAccepted = built.startingMode?.authority.acceptance.reread() === true;
-    return (id: string) => ({
-      mode,
-      toolModel,
-      autoAccepted,
-      inRegistry: built.wiredTools.includes(id),
-    });
+    return captureChatAccess(built, { mode, toolModel, autoAccepted });
   };
 
   return {
