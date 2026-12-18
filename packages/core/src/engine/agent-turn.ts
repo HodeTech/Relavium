@@ -3534,6 +3534,12 @@ async function driveAgentTurn(
               });
               try {
                 throwIfAborted(params.signal);
+                // The governor may wait for commitment durability. Recheck
+                // live packets too, without reserving a second attempt.
+                if (guard?.ready) {
+                  await guard.ready();
+                  throwIfAborted(params.signal);
+                }
                 const verification = params.evidence?.verifySources?.(params.signal);
                 if (verification) await verifySources(verification);
               } catch (error) {

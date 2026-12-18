@@ -5325,3 +5325,68 @@ describe('runAgentTurn — a stopped command returns to the model (ADR-0174 §3.
     expect(toolResultTexts(requests[1])).toHaveLength(1);
   });
 });
+
+it.each(['planner', 'reviewer', 'attachment'])(
+  'rechecks %s evidence after a budget wait and releases a refused admission once',
+  async (role) => {
+    const events: string[] = [];
+    let fresh = true;
+    const guard = {
+      ready: () => {
+        events.push('check');
+        return fresh ? Promise.resolve() : Promise.reject(new Error('Changed evidence'));
+      },
+      reserve: () => {
+        events.push('reserve');
+        return true;
+      },
+      current: () => true,
+      invoked: () => events.push('sent'),
+    };
+    const provider = scriptedProvider('anthropic', [[STOP()]]);
+    const base = baseParams(provider);
+    const params = baseParams(provider, {
+      ...(role === 'planner'
+        ? {
+            dispatchContext: {
+              ...base.dispatchContext,
+              adaptive: {
+                previewOnly: false,
+                run: () => Promise.reject(new Error('Unexpected workflow action')),
+                attempts: guard,
+              },
+            },
+          }
+        : role === 'reviewer'
+          ? { adaptiveAttempt: guard }
+          : {
+              evidence: {
+                protected: true,
+                check: () => true,
+                verifySources: () => {
+                  events.push('check');
+                  return Promise.resolve(fresh);
+                },
+                invoked: () => events.push('sent'),
+              },
+            }),
+      preEgress: async () => {
+        events.push('wait');
+        await Promise.resolve();
+        fresh = false;
+        return {
+          release: () => events.push('release'),
+          settle: () => events.push('settled'),
+          settleAtReservedEstimate: () => events.push('held'),
+        };
+      },
+    });
+    await expect(runAgentTurn(params)).rejects.toThrow();
+    expect(events).toEqual([
+      ...(role === 'attachment' ? [] : ['check', 'reserve']),
+      'wait',
+      'check',
+      'release',
+    ]);
+  },
+);

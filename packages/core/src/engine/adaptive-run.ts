@@ -222,6 +222,12 @@ export class AdaptiveRun {
   get sequence() {
     return this.#sequence;
   }
+  /** A suggestion for the next action, without consuming a slot or an ID. */
+  nextOperation() {
+    let index = this.#ops.size + 1;
+    while (this.#ops.has('step' + String(index))) index++;
+    return 'step' + String(index);
+  }
   get revision() {
     return this.#revision;
   }

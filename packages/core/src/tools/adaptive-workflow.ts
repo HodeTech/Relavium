@@ -23,6 +23,7 @@ export interface AdaptiveWorkflowHost {
     signal: ToolDispatchContext['signal'],
   ) => Promise<AdaptiveReply>;
   readonly started?: boolean;
+  readonly requiresSynthesis?: boolean;
   readonly linked?: boolean;
   readonly open?: () => boolean;
   readonly previewOnly: boolean;
@@ -246,7 +247,7 @@ function variant(preview: boolean, linked = false): ToolDef {
 const preview = variant(true);
 const active = variant(false);
 const linked = variant(false, true);
-const opening = {
+const opening = (final: boolean) => ({
   ...active,
   description:
     'Start or preview with a complete plan. Pass one adaptive object, not encoded text. List the project before defining reviews. Required coverage and reviewer choices cannot be empty.',
@@ -254,10 +255,10 @@ const opening = {
     adaptive: shape({
       action: { type: 'string', enum: ['start', 'preview'] },
       operation: id,
-      plan,
+      plan: final ? { ...plan, required: [...plan.required, 'synthesis'] } : plan,
     }),
   }),
-};
+});
 
 // Keep the same tool identity and validator throughout. Only change the
 // model-visible fields after actual host admission and before quoting.
@@ -283,6 +284,6 @@ export function workflowVariant(def: ToolDef, live: AdaptiveWorkflowHost | undef
         ? linked
         : live.started
           ? active
-          : opening
+          : opening(live.requiresSynthesis === true)
     : def;
 }

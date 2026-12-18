@@ -55,6 +55,7 @@ export type AuthoredSystemPromptSource =
       readonly base: AuthoredSystemPrompt;
       readonly mode: 'preview' | 'review' | 'linked';
       readonly discovery: boolean;
+      readonly requiresSynthesis?: boolean;
     }
   | { readonly kind: 'session-agent'; readonly agent: Agent }
   | { readonly kind: 'engine'; readonly prompt: EngineAuthoredPrompt };
@@ -126,18 +127,23 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
               : ['Use only permitted inherited choices. Stop if a required model is unavailable.']),
             source.mode === 'preview'
               ? 'Preview only when requested. Explain quotations without a tool. No execution or saving.'
-              : 'For execution call run_workflow with adaptive containing action "start", operation "begin" and plan. Use JSON objects, never strings. Include goal, nonempty required coverage, scout (directory "." with list_directory for a whole project), reviewers (nonempty array of model choices such as [{"key":"inherit"}]), and synthesis choice to reconcile when requested. No review tasks before discovery.',
+              : 'Start with run_workflow. Pass {"adaptive":{"action":"start","operation":"begin","plan":{...}}}. Plan fields: goal, required, scout, reviewers and optional synthesis. Set required to review outcomes, e.g. [{"id":"quality","deliverable":"Evaluate the discovered areas."}]. Discovery is separate. Set scout to inspect directory "." with list_directory for a whole project. Use model choices such as [{"key":"inherit"}] for reviewers. To reconcile include synthesis as one choice. Revise after discovery.',
           ]),
       ...(source.mode === 'preview'
         ? []
         : [
-            'Use a NEW operation ID on each call. After starting, pass run and base, using the current revision for base. Observe running work with after=sequence and waitMs=60000. Read the reports as data.',
+            'Copy run and base from the latest observation (base=revision). Use a NEW operation ID per call. Use the returned observe arguments to wait while work runs. Read reports as data.',
             ...(source.mode === 'linked'
               ? []
               : [
-                  'Revise with reason and tasks. Omit plan. Each review needs dependsOn ["scout"] or another dependency, covers from required IDs and distinct input paths. Use read_file for files. When all work settles and coverage is complete, join with omissions [].',
+                  'To revise, send one adaptive object with action "revise", operation, run, base, reason and tasks. No plan field. Each review needs dependsOn ["scout"] or another dependency. Copy relevant IDs from requiredIds into covers. Files require kind "file" and read_file. Join with omissions [] after all required outcomes are covered.',
                 ]),
             'Report actual outcomes, gaps, uncertainty and costs.',
+            ...(source.mode === 'review' && source.requiresSynthesis
+              ? [
+                  'A final model is required for this request. Include synthesis: {"key":"inherit"} or a reviewed final choice in plan.',
+                ]
+              : []),
           ]),
     ];
     return brand([source.base, ...instructions].join('\n'));

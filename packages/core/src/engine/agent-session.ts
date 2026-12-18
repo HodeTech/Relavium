@@ -3129,6 +3129,7 @@ export class AgentSession {
                   ? 'linked'
                   : 'review',
               discovery: llmTools.some((tool) => tool.name === 'delegation_status'),
+              requiresSynthesis: dispatchContext.adaptive.requiresSynthesis === true,
             })
           : this.#systemPrompt(),
       messages,
