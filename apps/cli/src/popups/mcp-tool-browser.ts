@@ -15,37 +15,55 @@ type Item = Awaited<ReturnType<typeof readMcpManagementView>>['registrations'][n
 const filters = ['All', 'Attached', 'Auto', 'Needs review'] as const;
 type Filter = (typeof filters)[number];
 
+function currentChat(facts: NonNullable<Item['chat']>[number] | undefined) {
+  if (!facts) return undefined;
+  if (facts.mode === 'plan') return 'Plan mode';
+  if (!facts.toolModel) return 'Model lacks tools';
+  if (facts.mode === 'auto' && !facts.autoAccepted) return 'Review Auto risks';
+  if (!facts.inRegistry) return 'Refresh tools';
+  if (facts.mode === 'ask') return 'Ask mode';
+  return facts.mode === 'auto' ? 'Auto mode' : 'Accept edits mode';
+}
+
 export function browseTools(item: Item) {
   const selected = item.attachments.find((a) => a.scope === item.attachmentScope);
   return (item.display?.rows ?? []).map((tool, index) => {
     const id = 'id' in tool ? tool.id : undefined;
-    const attached = !!id && !!selected?.toolIds.includes(id);
+    // A withheld identity or unreadable decision supplies no evidence of
+    // withdrawal. Keep that uncertainty separate from a verified empty set.
+    const attached =
+      !id || item.attachment === 'repair_required'
+        ? undefined
+        : (selected?.toolIds.includes(id) ?? false);
     const changed = !!id && !!selected?.retiredToolIds.includes(id);
+    const guided = selected?.networkPurpose === 'guided-search';
+    const decision = selected?.auto;
+    const auto =
+      !id || attached === undefined
+        ? undefined
+        : !attached || item.transport === 'stdio' || decision?.state === 'off'
+          ? false
+          : decision?.ids.length
+            ? decision.ids.includes(id)
+            : undefined;
     const review =
       changed ||
-      !id ||
-      item.attachment === 'repair_required' ||
-      (attached && !selected?.activeToolIds?.includes(id));
-    const guided = selected?.networkPurpose === 'guided-search';
-    const auto = attached && !!selected?.auto?.ids.includes(id ?? '');
-    const autoState = !id
-      ? 'Unknown'
-      : item.transport === 'stdio'
-        ? 'Separate local policy'
-        : !attached ||
-            !selected ||
-            selected.auto?.state === 'off' ||
-            (!!selected.auto?.ids.length && !auto)
-          ? 'Off'
-          : review || !selected.auto || selected.auto.state === 'review_required'
-            ? 'Needs review'
-            : !auto
-              ? 'Off'
-              : selected.auto.state === 'paused'
-                ? 'Paused'
-                : selected.auto.state === 'approved'
-                  ? 'Allowed'
-                  : 'Check in built-in chat';
+      attached === undefined ||
+      auto === undefined ||
+      (attached && !selected?.activeToolIds?.includes(id ?? ''));
+    const facts = item.chat?.find((entry) => entry.id === id);
+    const chatState = currentChat(facts);
+    const eligible =
+      facts?.mode === 'auto' && facts.toolModel && facts.inRegistry && facts.autoAccepted;
+    const autoState = (() => {
+      if (auto === undefined) return 'Unknown';
+      if (item.transport === 'stdio') return 'Separate local policy';
+      if (!auto) return 'Off';
+      if (review || decision?.state === 'review_required') return 'Needs review';
+      if (decision?.state === 'paused') return 'Paused';
+      if (decision?.state !== 'approved') return 'Check in built-in chat';
+      return eligible ? 'Allowed' : 'Saved';
+    })();
     const status = changed
       ? 'Changed · Review'
       : review
@@ -55,7 +73,7 @@ export function browseTools(item: Item) {
           : guided
             ? 'Search only'
             : selected?.networkPurpose
-              ? 'Attached · Auto ' + autoState
+              ? 'Attached · Auto ' + autoState + (chatState && !eligible ? ' · ' + chatState : '')
               : 'Attached here';
     const label = 'name' in tool ? tool.name : 'Name withheld';
     return {
@@ -71,6 +89,7 @@ export function browseTools(item: Item) {
       review,
       auto,
       autoState,
+      chatState,
       status,
       guided,
     };
@@ -174,6 +193,14 @@ export function createMcpToolBrowser(
     const matches = (t: (typeof all)[number], label: Filter) =>
       label === 'All' || (label === 'Auto' ? t.auto : label === 'Attached' ? t.attached : t.review);
     const subset = matching.filter((t) => matches(t, filter));
+    const count = (label: Filter) => {
+      const known = matching.filter((tool) => matches(tool, label)).length;
+      if (label !== 'Attached' && label !== 'Auto') return String(known);
+      if (!current.display) return 'Unknown';
+      const unknown = matching.filter((tool) => matches(tool, label) === undefined).length;
+      if (!unknown) return String(known);
+      return known ? known + ' known · ' + unknown + ' unknown' : 'Unknown';
+    };
     const date = current.checkedAt === undefined ? '' : new Date(current.checkedAt).toISOString();
     const state =
       current.state === 'disabled'
@@ -188,14 +215,14 @@ export function createMcpToolBrowser(
                 ? String(current.tools ?? 0) + ' tools · ' + date + ' · Check to see names'
                 : all.length === 0
                   ? 'No tools listed · ' + date
-                  : filter + ' · ' + subset.length + ' of ' + all.length + ' · ' + date;
+                  : filter + ' · ' + count(filter) + ' of ' + all.length + ' · ' + date;
     const rows: PopupListRow[] = [
       ...subset.map((t) => t.row),
       ...filters.map((label) => ({
         id: 'filter/' + label,
         label: 'Filter · ' + label,
         pinned: true as const,
-        detail: String(matching.filter((t) => matches(t, label)).length),
+        detail: count(label),
         tag: label === filter ? 'Current' : undefined,
       })),
     ];
@@ -223,12 +250,13 @@ export function createMcpToolBrowser(
         'Checked · ' + new Date(current.display?.checkedAt ?? 0).toISOString(),
         'Scope · ' + scope,
         'Saved · ' +
-          (tool.attached ? 'Attached' : 'Not attached') +
+          (tool.attached === undefined ? 'Unknown' : tool.attached ? 'Attached' : 'Not attached') +
           (tool.guided ? ' · Guided Search only' : ''),
         'Status · ' + tool.status,
         current.transport === 'stdio'
           ? 'Local program policy applies separately.'
           : 'Auto · ' + tool.autoState,
+        ...(tool.chatState ? ['This chat · ' + tool.chatState] : []),
         'Availability · Check when connecting. Mode, recipients and live identity must still match.',
         ...(current.transport === 'stdio'
           ? []

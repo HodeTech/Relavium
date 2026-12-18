@@ -42,7 +42,12 @@ export async function testMcpConnection(
   program?: McpAttachmentTarget,
   context?: McpRegistrationContext,
   reviewedBinding?: string,
-  observation?: { key: string; startedAt: number },
+  observation?: {
+    key: string | undefined;
+    startedAt: number;
+    inspect?: ((live: McpDiscovery, stillCurrent: () => boolean) => void) | undefined;
+    onCleanupUnconfirmed?: ((warning: string) => void) | undefined;
+  },
 ): Promise<McpConnectionTestResult> {
   const { registration } = selected;
   // Explicit management checks can retire a permission even when activation
@@ -68,7 +73,7 @@ export async function testMcpConnection(
     }
   })();
   const observe =
-    observation && context
+    observation?.key && context
       ? mcpDiscoveryInvalidation(resolveHomeDir(context), observation.key, observation.startedAt)
       : undefined;
   const client = await connectAgentMcp([{ ref: registration.name }], {
@@ -85,11 +90,20 @@ export async function testMcpConnection(
     const unsupported = client.hasToolsCapability?.(id) === false;
     // Retire contradicted evidence even if a later review rejects this listing.
     // Failure of optional local storage cannot block a live check or retirement.
+    let cleanupUnconfirmed = false;
     if (live && observe) {
       try {
-        observe(id, live, unsupported);
+        cleanupUnconfirmed = observe(id, live, unsupported) === false;
       } catch {
-        // A connection can be checked without writable display storage.
+        cleanupUnconfirmed = true;
+      }
+      // Report before custody checks and close, either of which can still fail.
+      if (cleanupUnconfirmed) {
+        try {
+          observation?.onCleanupUnconfirmed?.('Older MCP check may appear elsewhere. Test again.');
+        } catch {
+          // A failed notification must not interrupt permission reconciliation.
+        }
       }
     }
     if (live && observed && project && revision) {
@@ -152,10 +166,13 @@ export async function testMcpConnection(
         });
       }
     }
+    // A reviewed attachment uses the live listing independently of display storage.
+    const current = () => read() === live;
+    if (live) observation?.inspect?.(live, current);
     const cached =
-      live === undefined || retain === undefined
+      live === undefined || retain === undefined || cleanupUnconfirmed
         ? false
-        : await retain(live, () => read() === live, unsupported);
+        : await retain(live, current, unsupported);
     return {
       discovery: unsupported
         ? 'not_supported'

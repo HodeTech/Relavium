@@ -210,11 +210,41 @@ function checkedRecord(value: unknown): DiscoveryRecord | undefined {
   return record;
 }
 
-function readStamped(directory: InstructionStateDirectory, key: string) {
+// The same private slot can instead hold a retirement. A reader of the
+// digest-only v1 format sees a miss. No partial projection is retained.
+const retirementSchema = z
+  .object({
+    v: z.literal('retired-v1'),
+    connection: hash,
+    startedAt: z.number().int().nonnegative(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict();
+
+type CacheSlot =
+  | {
+      readonly record: DiscoveryRecord;
+      readonly marker?: never;
+      readonly generation: string;
+      readonly size: number;
+    }
+  | {
+      readonly marker: z.infer<typeof retirementSchema>;
+      readonly record?: never;
+      readonly size: number;
+    };
+function readSlot(directory: InstructionStateDirectory, key: string): CacheSlot | undefined {
   try {
     return withStateFile(directory, key, 'read', (entry) => {
       const { bytes, stat } = readStateFile(entry, RECORD_LIMIT);
       const wire: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      const retirement = retirementSchema.safeParse(wire);
+      if (retirement.success) {
+        const marker = retirement.data;
+        return marker.connection === key && marker.startedAt <= marker.observedAt
+          ? { marker, size: bytes.length }
+          : undefined;
+      }
       const record = checkedRecord(wire);
       return record?.connection === key
         ? {
@@ -227,6 +257,16 @@ function readStamped(directory: InstructionStateDirectory, key: string) {
   } catch {
     return undefined;
   }
+}
+
+function readStamped(directory: InstructionStateDirectory, key: string) {
+  const slot = readSlot(directory, key);
+  return slot?.record ? slot : undefined;
+}
+
+function orderedThrough(directory: InstructionStateDirectory, key: string): number {
+  const slot = readSlot(directory, key);
+  return slot?.record?.startedAt ?? slot?.marker?.startedAt ?? -1;
 }
 
 function removeVerified(directory: InstructionStateDirectory, key: string): boolean {
@@ -337,7 +377,14 @@ function makeRoom(
   for (const name of roots) if (name.startsWith('.pending-')) remove(root, name);
   for (const name of files) {
     if (name === key) continue;
-    const stamp = HEX.test(name) ? readStamped(directory, name) : undefined;
+    const stamp = HEX.test(name) ? readSlot(directory, name) : undefined;
+    if (stamp?.marker) {
+      // An unexpired retirement still orders concurrent checks. Drop it
+      // only once all starts it excludes are too old to publish anyway.
+      if (now - stamp.marker.startedAt > TTL_MS) remove(directory, name);
+      else kept.push({ name, time: stamp.marker.observedAt, size: stamp.size, barrier: true });
+      continue;
+    }
     if (!stamp || stamp.record.observedAt > now || now - stamp.record.observedAt > TTL_MS) {
       remove(directory, name);
       continue;
@@ -349,15 +396,19 @@ function makeRoom(
       stamp.size + Buffer.byteLength(JSON.stringify(item)) <= RECORD_LIMIT
         ? item
         : undefined;
-    kept.push({ name, time: stamp.record.observedAt, size: stamp.size, display });
+    kept.push({ name, time: stamp.record.observedAt, size: stamp.size, display, barrier: false });
   }
-  kept.sort((a, b) => b.time - a.time || (a.name < b.name ? -1 : 1));
+  kept.sort(
+    (a, b) =>
+      Number(b.barrier) - Number(a.barrier) || b.time - a.time || (a.name < b.name ? -1 : 1),
+  );
   // The next observation and sibling each have a 2 MiB ceiling. Leave
   // room for the old sibling until its atomic replacement as well.
   let remaining = (MAX_RECORDS - 3) * RECORD_LIMIT;
   const entries: DisplayEntry[] = [];
   for (const [i, record] of kept.entries()) {
     if (i >= MAX_RECORDS - 1 || remaining < record.size) {
+      if (record.barrier) throw new Error('MCP cache has no available slot.');
       remove(directory, record.name);
       continue;
     }
@@ -431,6 +482,7 @@ export async function readMcpToolDisplay(
     if (
       !record ||
       retired.has(record.generation) ||
+      withheld(home, key, record.record.startedAt) ||
       record.record.registration !== registrationCacheId(entry) ||
       record.record.unsupported ||
       record.record.observedAt > now ||
@@ -456,7 +508,8 @@ interface CacheSummary {
 
 /** Read each bounded cache file once and verify connection proofs only for indexed registrations. */
 export function readMcpDiscoverySummaries(home: string, now = Date.now()) {
-  const indexed = new Map<string, Map<string, CacheSummary>>();
+  type Cached = { summary: CacheSummary; generation: string; startedAt: number };
+  const indexed = new Map<string, Map<string, Cached>>();
   try {
     const directory = cacheFolder(home, false);
     if (directory !== undefined) {
@@ -466,18 +519,23 @@ export function readMcpDiscoverySummaries(home: string, now = Date.now()) {
           const entry = contents.readSync();
           if (entry === null) break;
           if (!HEX.test(entry.name)) continue;
-          const record = readRecord(directory, entry.name);
-          if (record === undefined || record.observedAt > now) continue;
-          const byKey = indexed.get(record.registration) ?? new Map<string, CacheSummary>();
+          const stamp = readStamped(directory, entry.name);
+          if (!stamp || stamp.record.observedAt > now || retired.has(stamp.generation)) continue;
+          const record = stamp.record;
+          const byKey = indexed.get(record.registration) ?? new Map<string, Cached>();
           byKey.set(entry.name, {
-            status:
-              now - record.observedAt > TTL_MS
-                ? 'stale'
-                : record.unsupported === true
-                  ? 'not_supported'
-                  : 'complete',
-            checkedAt: record.observedAt,
-            tools: record.tools.length,
+            startedAt: record.startedAt,
+            generation: stamp.generation,
+            summary: {
+              status:
+                now - record.observedAt > TTL_MS
+                  ? 'stale'
+                  : record.unsupported === true
+                    ? 'not_supported'
+                    : 'complete',
+              checkedAt: record.observedAt,
+              tools: record.tools.length,
+            },
           });
           indexed.set(record.registration, byKey);
         }
@@ -495,7 +553,11 @@ export function readMcpDiscoverySummaries(home: string, now = Date.now()) {
     const records = indexed.get(registrationCacheId(entry));
     if (records === undefined) return undefined;
     const key = await mcpDiscoveryKey(context, entry).catch(() => undefined);
-    return key === undefined ? undefined : records.get(key);
+    if (key === undefined) return undefined;
+    const hit = records.get(key);
+    return hit && !retired.has(hit.generation) && !withheld(home, key, hit.startedAt)
+      ? hit.summary
+      : undefined;
   };
 }
 
@@ -543,6 +605,46 @@ export function retireMcpDisplay(home: string, entry: LocalMcpRegistration): boo
 }
 
 const retired = new Set<string>();
+// Optional storage may be busy. Suppress late completions in this process
+// until a newer check succeeds. Other processes need a durable marker.
+const uncertain = new Map<string, number>();
+function withheld(home: string, key: string, startedAt: number) {
+  return (uncertain.get(mcpDigest([home, key])) ?? -1) >= startedAt;
+}
+function rememberUncertain(home: string, key: string, through: number) {
+  const partition = mcpDigest([home, key]);
+  uncertain.set(partition, Math.max(uncertain.get(partition) ?? -1, through));
+  if (uncertain.size > MAX_DIRECTORY_ENTRIES) uncertain.delete(uncertain.keys().next().value ?? '');
+  return false;
+}
+
+// This replaces a digest atomically, never removes it first. An interrupted
+// display cleanup cannot reauthorize an orphaned name. The operator claim
+// covers the inventory, the ordering check and both publications.
+function recordRetirement(home: string, key: string, through: number, verify: () => void) {
+  verify();
+  const root = cacheRoot(home, true);
+  const directory = cacheFolder(home, true);
+  const now = Date.now();
+  if (
+    !root ||
+    !directory ||
+    through > now ||
+    !Number.isSafeInteger(through) ||
+    through < 0 ||
+    !HEX.test(key)
+  )
+    return false;
+  const entries = makeRoom(root, directory, key, now, verify);
+  const marker = retirementSchema.parse({
+    v: 'retired-v1',
+    connection: key,
+    startedAt: through,
+    observedAt: now,
+  });
+  if (!replace(directory, key, Buffer.from(JSON.stringify(marker)), verify)) return false;
+  return writeDisplay(root, entries, verify);
+}
 
 // Live connections pin their event handler to the generation that existed
 // before connecting. Explicit checks have a start time and reconcile the
@@ -567,15 +669,7 @@ function discoverySnapshot(home: string, key: string, startedAt?: number) {
   const remove = (verify: () => void) => {
     verify();
     if (readStamped(directory, key)?.generation !== stamp.generation) return;
-    if (!removeVerified(directory, key)) return;
-    syncStateDirectory(directory);
-    const root = cacheRoot(home, false);
-    if (root)
-      writeDisplay(
-        root,
-        readDisplay(root).filter((item) => item.connection !== key),
-        verify,
-      );
+    recordRetirement(home, key, previous.startedAt, verify);
   };
   const invalidate = () => {
     retire();
@@ -601,7 +695,7 @@ function discoverySnapshot(home: string, key: string, startedAt?: number) {
       canonicalJson(previous.tools) !== canonicalJson(expected)
     );
   };
-  return { invalidate, contradicts, remove, retire };
+  return { invalidate, contradicts, retire };
 }
 
 type DiscoveryObserver<T> = (server: string, live: McpDiscovery, unsupported?: boolean) => T;
@@ -614,7 +708,7 @@ export function mcpDiscoveryInvalidation(
   home: string,
   key: string,
   startedAt: number,
-): DiscoveryObserver<void>;
+): DiscoveryObserver<boolean>;
 export function mcpDiscoveryInvalidation(home: string, key: string, startedAt?: number) {
   if (startedAt === undefined) {
     const initial = discoverySnapshot(home, key);
@@ -626,20 +720,34 @@ export function mcpDiscoveryInvalidation(home: string, key: string, startedAt?: 
   }
   return (server: string, live: McpDiscovery, unsupported = false) => {
     const current = () => discoverySnapshot(home, key, startedAt);
+    const partial = displayRows(server, live) === undefined;
     const observed = current();
-    if (!observed) return;
+    const through = partial ? startedAt : startedAt - 1;
+    if (!partial && !observed) return true;
     try {
-      withMcpOperatorClaim(home, (verify) => {
-        verify();
-        const winner = current();
-        if (!winner?.contradicts(server, live, unsupported)) return;
-        winner.retire();
-        winner.remove(verify);
-      });
+      return withMcpOperatorClaim(
+        home,
+        (verify) => {
+          verify();
+          const directory = cacheFolder(home, false);
+          if (directory && orderedThrough(directory, key) >= startedAt) return true;
+          const winner = current();
+          if (!partial && !winner?.contradicts(server, live, unsupported)) return true;
+          winner?.retire();
+          // This exact complete check can still publish after review. A
+          // partial result excludes tied starts too, even on an empty cache.
+          return (
+            recordRetirement(home, key, through, verify) || rememberUncertain(home, key, through)
+          );
+        },
+        partial,
+      );
     } catch {
-      // If publication is busy, retire only the contradicted local
-      // generation. Never retry an uncertain removal.
-      if (observed.contradicts(server, live, unsupported)) observed.retire();
+      // Retire the exact local generation even when its physical cleanup
+      // cannot be confirmed. A different process may still have the data.
+      if (!partial && !observed?.contradicts(server, live, unsupported)) return true;
+      observed?.retire();
+      return rememberUncertain(home, key, through);
     }
   };
 }
@@ -703,8 +811,12 @@ export async function retainMcpDiscovery(
         const root = cacheRoot(home, true);
         const directory = cacheFolder(home, true);
         if (!root || !directory) return false;
-        const previous = readRecord(directory, key);
-        if (previous && previous.startedAt >= startedAt) return false;
+        if (
+          withheld(home, key, startedAt) ||
+          orderedThrough(directory, key) >= startedAt ||
+          Date.now() - startedAt > TTL_MS
+        )
+          return false;
         const entries = makeRoom(root, directory, key, Date.now(), guard);
         if (!replace(directory, key, bytes, guard)) return false;
         const winner = readStamped(directory, key);

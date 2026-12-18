@@ -118,6 +118,32 @@ function autoView(
   }
 }
 
+// Only the selected browser reads chat facts. General MCP and guided Search
+// are different grants even when a tool has the same namespaced ID.
+function browserChat(access: NetworkReviewAccess, ids: readonly string[]) {
+  try {
+    if (access.keyedOnly || !ids.length) return undefined;
+    const read = access.chatSnapshot ? access.chatSnapshot() : access.chat;
+    if (!read) return undefined;
+    return ids.map((id) => {
+      const facts = read(id);
+      return {
+        id,
+        mode: facts.mode,
+        toolModel: facts.toolModel,
+        autoAccepted: facts.autoAccepted,
+        inRegistry:
+          facts.inRegistry &&
+          (!access.networkTool || access.networkTool(id)) &&
+          access.guidedVersion?.(id) === undefined,
+      };
+    });
+  } catch {
+    // An unavailable chat cannot invalidate a separately verified saved choice.
+    return undefined;
+  }
+}
+
 /** Safe local projection. No process spawn, connection or keychain read occurs here. */
 export async function readMcpManagementView(
   context: McpRegistrationContext,
@@ -299,12 +325,28 @@ export async function readMcpManagementView(
       const effectiveScope: 'project' | 'operator' =
         scoped?.project !== undefined ? 'project' : 'operator';
       const effective = attached.find(({ scope }) => scope === effectiveScope);
+      const validDisplay =
+        display && display.checkedAt === check?.checkedAt && display.rows.length === check.tools
+          ? display
+          : undefined;
+      const chat =
+        validDisplay &&
+        access &&
+        safe.state !== 'disabled' &&
+        effective?.networkPurpose === 'tools' &&
+        effective.activeToolIds?.length
+          ? browserChat(
+              access,
+              validDisplay.rows.flatMap((tool) =>
+                'id' in tool && effective.activeToolIds?.includes(tool.id) ? [tool.id] : [],
+              ),
+            )
+          : undefined;
       return {
         ...safe,
         ...(missing.length ? { missing } : {}),
-        ...(display && display.checkedAt === check?.checkedAt && display.rows.length === check.tools
-          ? { display }
-          : {}),
+        ...(validDisplay ? { display: validDisplay } : {}),
+        ...(chat ? { chat } : {}),
         namespace: row.namespace,
         ...(effective ? { attachmentScope: effectiveScope } : {}),
         // The row summary follows project precedence. A saved decision in

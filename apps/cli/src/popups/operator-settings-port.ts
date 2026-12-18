@@ -90,7 +90,11 @@ export interface WebPermissionsPort {
   };
   readonly runtimeTools?: boolean;
   readonly configuredAuto?: () => boolean;
-  search?(this: void, signal: AbortSignal): Promise<import('../web/guided-setup.js').GuidedSetup>;
+  search?(
+    this: void,
+    signal: AbortSignal,
+    onCleanupUnconfirmed?: (warning: string) => void,
+  ): Promise<import('../web/guided-setup.js').GuidedSetup>;
   readonly explicit: boolean;
   ready(): Promise<void>;
   suspended(): boolean;
@@ -141,6 +145,7 @@ export interface OperatorSettingsPort {
     selection: McpRegistrationSelection,
     scope: McpAttachmentScope,
     signal: AbortSignal,
+    onCleanupUnconfirmed?: (warning: string) => void,
   ) => ReturnType<typeof prepareMcpAttachmentReview>;
   readonly mcpAuto?: (
     selected: ScopedMcpReview,
@@ -305,13 +310,14 @@ export function createOperatorSettingsPort(
       suspended: () => runtime.httpSuspended(),
       ...(!explicit
         ? {
-            async search(signal: AbortSignal) {
+            async search(signal: AbortSignal, onCleanupUnconfirmed?: (warning: string) => void) {
               const { readGuidedSetup } = await import('../web/guided-setup.js');
               signal.throwIfAborted();
               return readGuidedSetup(
                 { home: runtime.homeDir, cwd },
                 {
                   assertAdmitting,
+                  onCleanupUnconfirmed,
                   ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
                 },
                 catalogOptions?.network,
@@ -418,7 +424,7 @@ export function createOperatorSettingsPort(
                 : { native: catalogOptions.nativeProcesses }),
             });
           },
-          mcpAttach: async (selection, scope, signal) => {
+          mcpAttach: async (selection, scope, signal, onCleanupUnconfirmed) => {
             const { prepareMcpAttachmentReview } = await loadMcpManagement();
             signal.throwIfAborted();
             return prepareMcpAttachmentReview(
@@ -427,6 +433,7 @@ export function createOperatorSettingsPort(
               scope,
               {
                 assertAdmitting,
+                onCleanupUnconfirmed,
                 ...(catalogOptions?.work === undefined ? {} : { work: catalogOptions.work }),
                 ...(catalogOptions?.nativeProcesses === undefined
                   ? {}

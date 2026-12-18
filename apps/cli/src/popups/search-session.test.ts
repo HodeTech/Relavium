@@ -8,6 +8,7 @@ import { McpRegistrationRestrictedError } from '../config/write.js';
 import * as registration from '../mcp/registration-review.js';
 import { loadChatConfig } from '../config/load.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import * as discoveryCache from '../mcp/discovery-cache.js';
 import * as local from '../mcp/anchored-permission.js';
 import * as servers from '../engine/mcp-servers.js';
 import { autoSubject } from '../mcp/attachment-records.js';
@@ -754,8 +755,11 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.enter();
       await ui.until('Check available tools');
       expect(connect).toHaveBeenCalledTimes(1);
+      vi.spyOn(discoveryCache, 'mcpDiscoveryInvalidation').mockReturnValue(() => false);
       ui.confirm();
       await ui.until('Use in this project');
+      for (const renderer of ['alt', 'inline'] as const)
+        expect(ui.screen(renderer)).toContain('Older MCP check may appear elsewhere. Test again.');
       ui.enter();
       ui.choose('review');
       ui.confirm();

@@ -4909,6 +4909,20 @@ export function createChatLineHandler(
     restoredActivity,
   );
 
+  // A tool browser refresh reads local risk acceptance once for the page.
+  // Callers inspecting a single tool still obtain a fresh reading each time.
+  const chatSnapshot = () => {
+    const mode = store.getSnapshot().mode;
+    const toolModel = built.boundToolSupport !== false;
+    const autoAccepted = built.startingMode?.authority.acceptance.reread() === true;
+    return (id: string) => ({
+      mode,
+      toolModel,
+      autoAccepted,
+      inRegistry: built.wiredTools.includes(id),
+    });
+  };
+
   return {
     resumeAfterFailedClear: () => {
       if (clearRequested && !cancelled && reseatRequested === undefined) {
@@ -5147,13 +5161,8 @@ export function createChatLineHandler(
                             configuredAuto: modeControl.configuredAuto,
                             network: {
                               ...built.networkReview,
-                              chat: (id: string) => ({
-                                mode: store.getSnapshot().mode,
-                                toolModel: built.boundToolSupport !== false,
-                                inRegistry: built.wiredTools.includes(id),
-                                autoAccepted:
-                                  built.startingMode?.authority.acceptance.reread() === true,
-                              }),
+                              chatSnapshot,
+                              chat: (id: string) => chatSnapshot()(id),
                             },
                           }
                         : {}),

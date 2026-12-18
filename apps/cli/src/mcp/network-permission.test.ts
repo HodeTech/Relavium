@@ -24,6 +24,7 @@ import { createOperatorSettingsPort } from '../popups/operator-settings-port.js'
 import { ENTER, DOWN, settingsRig } from '../popups/settings.test-support.js';
 import { currentStep } from '../popups/popup-reducer.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
+import * as discoveryCache from './discovery-cache.js';
 import * as authority from './authority-store.js';
 import * as config from '../config/load.js';
 import * as custody from './network-custody.js';
@@ -631,6 +632,194 @@ describe.skipIf(process.platform === 'win32')(
       },
     );
 
+    it('keeps saved Auto separate from current chat eligibility on every browser read', async () => {
+      const { selected } = grant();
+      const entry = selected.entry;
+      const partition = await mcpDiscoveryKey(context, entry);
+      if (!partition) throw new Error('Missing fixture partition');
+      expect(
+        await retainMcpDiscovery(
+          context,
+          entry,
+          partition,
+          discovery,
+          Date.now(),
+          accept,
+          () => true,
+        ),
+      ).toBe(true);
+      const page = {
+        selection: { namespace: 'team', source: entry.source },
+        browser: true as const,
+      };
+      const ready = {
+        mode: 'auto' as const,
+        toolModel: true,
+        autoAccepted: true,
+        inRegistry: true,
+      };
+      const access = {
+        profiles,
+        tty: { isTTY: true },
+        recipients: () => ({ ...recipients, labels: ['Model'] }),
+      };
+      const read = async (
+        chat: Pick<
+          import('./network-review.js').NetworkReviewAccess,
+          'chat' | 'chatSnapshot' | 'networkTool' | 'guidedVersion'
+        >,
+      ) => {
+        const item = (await readMcpManagementView(context, page, { ...access, ...chat }))
+          .registrations[0];
+        expect(item?.unattended).toBe('approved');
+        if (!item) throw new Error('Missing fixture');
+        const tools = browseTools(item);
+        expect(tools.find((tool) => tool.id === publish)).toMatchObject({
+          attached: true,
+          auto: false,
+          autoState: 'Off',
+        });
+        return tools.find((tool) => tool.id === lookup);
+      };
+      for (const [facts, reason] of [
+        [
+          { ...ready, mode: 'plan', toolModel: false, autoAccepted: false, inRegistry: false },
+          'Plan mode',
+        ],
+        [{ ...ready, mode: 'ask' }, 'Ask mode'],
+        [{ ...ready, mode: 'accept-edits' }, 'Accept edits mode'],
+        [{ ...ready, toolModel: false }, 'Model lacks tools'],
+        [{ ...ready, autoAccepted: false }, 'Review Auto risks'],
+        [{ ...ready, inRegistry: false }, 'Refresh tools'],
+      ] as const) {
+        expect(await read({ chat: () => facts })).toMatchObject({
+          auto: true,
+          autoState: 'Saved',
+          chatState: reason,
+        });
+      }
+      expect(await read({ chat: () => ready, networkTool: () => false })).toMatchObject({
+        autoState: 'Saved',
+        chatState: 'Refresh tools',
+      });
+      expect(await read({ chat: () => ready, guidedVersion: () => 'guided' })).toMatchObject({
+        autoState: 'Saved',
+        chatState: 'Refresh tools',
+      });
+      let accepted = true;
+      const chatSnapshot = vi.fn(() => (id: string) => ({
+        ...ready,
+        autoAccepted: accepted,
+        inRegistry: id === lookup,
+      }));
+      await readMcpManagementView(context, {}, { ...access, chatSnapshot });
+      expect(chatSnapshot).not.toHaveBeenCalled();
+      expect(await read({ chatSnapshot })).toMatchObject({
+        autoState: 'Allowed',
+        chatState: 'Auto mode',
+      });
+      accepted = false;
+      expect(await read({ chatSnapshot })).toMatchObject({
+        autoState: 'Saved',
+        chatState: 'Review Auto risks',
+      });
+      expect(chatSnapshot).toHaveBeenCalledTimes(2);
+      const fail = () => {
+        throw new Error('Unavailable chat');
+      };
+      expect(await read({ chatSnapshot: fail, chat: () => ready })).toMatchObject({
+        autoState: 'Saved',
+      });
+      expect(await read({ chat: fail })).toMatchObject({ autoState: 'Saved' });
+      expect(await read({})).toMatchObject({ autoState: 'Saved' });
+    });
+
+    it.each([
+      ['opaque', '2 known · 1 unknown', '1 known · 1 unknown', 'Unknown', 'Unknown'],
+      ['attachment', 'Unknown', 'Unknown', 'Unknown', 'Unknown'],
+      ['auto', '2', 'Unknown', 'Attached', 'Unknown'],
+      ['off', '2', '0', 'Attached', 'Off'],
+      ['detached', '0', '0', 'Not attached', 'Off'],
+    ] as const)(
+      'keeps unknown and verified tool decisions distinct in details and filters (%s)',
+      async (scenario, attachedCount, autoCount, attachedState, autoState) => {
+        const { selected, auto, version } = grant();
+        const partition = await mcpDiscoveryKey(context, selected.entry);
+        if (!partition) throw new Error('Missing fixture partition');
+        const observation =
+          scenario === 'opaque'
+            ? {
+                ...discovery,
+                tools: [{ name: '[Ctrl+Y]', inputSchema: { type: 'object' } }, ...discovery.tools],
+              }
+            : discovery;
+        expect(
+          await retainMcpDiscovery(
+            context,
+            selected.entry,
+            partition,
+            observation,
+            Date.now(),
+            accept,
+            () => true,
+          ),
+        ).toBe(true);
+        if (scenario === 'off') withdrawNetworkAuto(context, 'team', 'project', auto, accept);
+        if (scenario === 'detached')
+          withdrawMcpAttachment(context, 'team', 'project', version, accept);
+        if (scenario === 'attachment' || scenario === 'auto') {
+          const folder = join(home, '.relavium', 'mcp-attachment-anchors-v1');
+          const marker = join(
+            folder,
+            scenario === 'auto' ? autoSubject(selected.subject).subject : selected.subject,
+          );
+          if (scenario === 'auto') writeFileSync(marker, 'broken');
+          else {
+            rmSync(marker);
+            symlinkSync(join(folder, autoSubject(selected.subject).subject), marker);
+          }
+        }
+        const operator = createOperatorSettingsPort(
+          createStartingModeRuntime(loadResolvedConfig(context), true),
+          context.cwd,
+          { configPath: undefined },
+          accept,
+          undefined,
+          {
+            network: {
+              profiles,
+              tty: { isTTY: true },
+              recipients: () => ({ ...recipients, labels: ['Model'] }),
+            },
+          },
+        );
+        const rig = settingsRig();
+        const key = (button: Parameters<typeof rig.press>[1] = ENTER) => {
+          rig.settle();
+          rig.press('', button);
+        };
+        try {
+          rig.open({ operator }, 'mcp', 'home');
+          await vi.waitFor(() => expect(rig.rows().highlighted).toBe('server/operator/team'));
+          key();
+          key(DOWN);
+          key(DOWN);
+          key();
+          await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('lookup'));
+          const rows = rig.rows().all;
+          expect(rows).toContain('Filter · Attached ' + attachedCount);
+          expect(rows).toContain('Filter · Auto ' + autoCount);
+          key();
+          const frame = rig.host.getSnapshot().frame;
+          const content = frame && currentStep(frame).state.content;
+          const lines = content?.kind === 'report' ? content.lines.join(' ') : '';
+          expect(lines).toContain('Saved - ' + attachedState);
+          expect(lines).toContain('Auto - ' + autoState);
+        } finally {
+          rig.host.dispose();
+        }
+      },
+    );
     it.each(['home', 'home-chat', 'standalone-chat'] as const)(
       '%s browses twelve saved tools, two attachments and one Auto choice without a connection',
       async (surface) => {
@@ -711,7 +900,8 @@ describe.skipIf(process.platform === 'win32')(
           expect(rig.rows().all.join(' ')).toContain('Filter · Auto 1');
           key();
           expect(details()).toContain('mcp_team_lookup');
-          expect(details()).toContain('Allowed');
+          expect(details()).toContain('Auto - Saved');
+          expect(details()).not.toContain('Allowed');
           expect(details()).toContain('Check when connecting');
           key({ escape: true });
           rig.settle();
@@ -944,7 +1134,10 @@ describe.skipIf(process.platform === 'win32')(
             key(DOWN);
           expect(rig.rows().highlighted).toBe(open);
           key();
-          if (action === 'attach') key();
+          if (action === 'attach') {
+            vi.spyOn(discoveryCache, 'mcpDiscoveryInvalidation').mockReturnValue(() => false);
+            key();
+          }
           await vi.waitFor(() => expect(report()).toContain('grants no tool access'));
           for (let i = 0; i < 24; i++) key(DOWN);
           key();
@@ -955,6 +1148,7 @@ describe.skipIf(process.platform === 'win32')(
             ),
           );
           if (action === 'attach') {
+            expect(rig.notifications.getSnapshot().current?.text).toContain('Older MCP check');
             key({ escape: true });
             key({ escape: true });
           }
@@ -963,7 +1157,8 @@ describe.skipIf(process.platform === 'win32')(
           if (action === 'first') {
             expect(rig.rows().all.join(' ')).toContain('Stop Auto use');
             key();
-            expect(report()).toContain('Auto allowed');
+            expect(report()).toContain('Auto saved');
+            expect(report()).not.toContain('Effective');
             return;
           }
           expect(rig.rows().all.join(' ')).not.toContain('Allow in Auto ·');
@@ -1349,8 +1544,15 @@ describe.skipIf(process.platform === 'win32')(
       await operation.run(new AbortController().signal);
       expect(active()).toEqual([publish]);
     });
-    it.each(['index', 'record', 'superseded index'] as const)(
-      'distinguishes a failed %s write from saved discovery in View tools',
+    it.each([
+      'index',
+      'record',
+      'superseded index',
+      'unconfirmed cleanup',
+      'late failure',
+      'cancel during close',
+    ] as const)(
+      'reports the Test connection outcome when storage is unavailable (%s)',
       async (failure) => {
         const operator = createOperatorSettingsPort(
           createStartingModeRuntime(loadResolvedConfig(context), true),
@@ -1359,16 +1561,34 @@ describe.skipIf(process.platform === 'win32')(
           accept,
         );
         const endpoint = offlineMcpEndpoint(discovery);
+        const uncertain =
+          failure === 'unconfirmed cleanup' ||
+          failure === 'late failure' ||
+          failure === 'cancel during close';
+        if (uncertain)
+          vi.spyOn(discoveryCache, 'mcpDiscoveryInvalidation').mockReturnValue(() => false);
+        if (failure === 'late failure' || failure === 'cancel during close') {
+          const close = servers.closePreparedMcp;
+          vi.spyOn(servers, 'closePreparedMcp').mockImplementation(async (...args) => {
+            await close(...args);
+            if (failure === 'cancel during close') {
+              key({ escape: true });
+              return;
+            }
+            throw new servers.McpConnectionFailedError(true, 'private display detail');
+          });
+        }
         const append = owned.appendStateFile;
-        vi.spyOn(owned, 'appendStateFile').mockImplementation((file, ...rest) => {
-          if (
-            file.folder.path.endsWith(
-              join('.relavium', 'mcp-cache', failure === 'record' ? 'v1' : ''),
+        if (!uncertain)
+          vi.spyOn(owned, 'appendStateFile').mockImplementation((file, ...rest) => {
+            if (
+              file.folder.path.endsWith(
+                join('.relavium', 'mcp-cache', failure === 'record' ? 'v1' : ''),
+              )
             )
-          )
-            throw new Error('unwritable');
-          return append(file, ...rest);
-        });
+              throw new Error('unwritable');
+            return append(file, ...rest);
+          });
         const rig = settingsRig();
         const key = (button: Parameters<typeof rig.press>[1] = ENTER, input = '') => {
           rig.settle();
@@ -1389,8 +1609,24 @@ describe.skipIf(process.platform === 'win32')(
           for (let i = 0; i < 24; i++) key(DOWN);
           key();
           key({ ctrl: true }, 'y');
-          await vi.waitFor(() => expect(report()).toContain('Discovery: complete'));
-          if (failure === 'record') {
+          if (failure === 'cancel during close') {
+            await vi.waitFor(() => expect(rig.rows().highlighted).toBe('overview'));
+            expect(rig.announced).toEqual(['Older MCP check may appear elsewhere. Test again.']);
+            expect(endpoint.methods.filter((m) => m === 'tools/list')).toHaveLength(1);
+            expect(endpoint.methods).not.toContain('tools/call');
+            return;
+          }
+          await vi.waitFor(() =>
+            expect(report()).toContain(
+              failure === 'late failure' ? 'Connection test timed out.' : 'Discovery: complete',
+            ),
+          );
+          if (uncertain) {
+            expect(report()).toContain('Older MCP check may appear elsewhere. Test again.');
+            expect(report()).not.toMatch(/private display detail|saved locally|Inspect the last/u);
+            key();
+            expect(report()).toContain('Older MCP check');
+          } else if (failure === 'record') {
             expect(report()).toContain('Names unavailable for this check');
           } else {
             expect(report()).toContain('Available this time only');
@@ -1560,7 +1796,7 @@ describe.skipIf(process.platform === 'win32')(
         const tools = browseTools(item);
         expect(tools.find((t) => t.id === lookup)).toMatchObject({
           review: false,
-          autoState: 'Allowed',
+          autoState: 'Saved',
         });
         expect(tools.find((t) => t.id === publish)).toMatchObject({
           review: true,

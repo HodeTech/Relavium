@@ -1593,3 +1593,47 @@ The CLI recorded 36,566 passes and 84 skips. Test isolation, tools lint
 and tools type checking passed. All 18 provenance and workload checks
 passed, including collection from a clean source copy. Checked 141 secret
 and 23 usage control locations and the relative documentation links.
+
+### Step 5 · Cumulative review and separate security sitting
+
+Two independent readers reviewed `98d69f4c1..c2ebde7c4`. The cumulative
+review found two medium issues and one low. The security sitting found
+two medium issues. Confirmed all five.
+
+- A check finishing late could bring back superseded tools after a partial
+  listing. The same race existed without an initial record. The ordering
+  record in the [discovery cache](../../../reference/shared-core/mcp-integration.md#optional-discovery-display-index)
+  preserves the exclusion across processes without retaining names. Test
+  both cases, a tied start, recovery, full capacity and expiry. With
+  six real processes in two isolated homes, the earlier process in each
+  pair lost to the partial check. A third process in each home rejected
+  a tie and published a strictly newer check. All writers in this test
+  used the corrected code.
+- A busy operator claim could leave both names and counts visible after
+  contrary evidence. Withhold them locally and tell the operator when
+  other windows might still show them. Review the actual check outcome
+  separately from optional retention. Cover test, attachment and Search,
+  cancellation and late failure. The shell tests hold a competing claim
+  over retirement with a stored observation. Keep the existing JSON
+  contract. Five cache regressions and eight receipt regressions failed
+  before correction. Rechecked the cache and shell together, 31 passes.
+- An unreadable choice or hidden ID looked like a withdrawal. Also a
+  saved Auto choice could appear usable in Plan or without an active
+  tool. Distinguish unknown membership, saved policy and effective
+  eligibility per tool. The focused browser checks passed, 116 tests.
+- Plain Help listed actions that required the interactive interface.
+  Reproduced on the pinned menu, plain input and JSON. Corrected the
+  description and tested the real dispatch routes, 288 passes.
+
+At `c2ebde7c4` the export notice routing mutation had 229 passing cases,
+one expected failure after mutation and 229 passes after restoration in
+the isolated source copy. The developer sources were unchanged.
+
+The first combined run rejected a shell command in a shared Help string.
+Its later text check compared the revised expectation with the earlier
+loaded module. Kept the guidance about the interactive action and removed
+the shell pointer. All 332 focused cases passed together. All 18 workload
+and provenance checks passed on the combined sources.
+The clean rerun passed 28 workspace checks and seven builds. CLI had
+36,583 passes and 84 skips. All control locations and case counts matched.
+Rechecked local links and changed anchors.

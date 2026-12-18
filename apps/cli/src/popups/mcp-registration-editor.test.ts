@@ -299,7 +299,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
   });
 
   it.each([
-    ['approved', false, 'Auto allowed'],
+    ['approved', false, 'Auto saved'],
     ['none', false, 'Auto off'],
     ['approved', true, 'disabled'],
   ] as const)(

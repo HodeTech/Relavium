@@ -244,7 +244,18 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
       expect(help).toContain(`/${command.name}`);
-      if (!['permissions', 'mode', 'models', 'thinking', 'settings'].includes(command.name))
+      if (
+        ![
+          'permissions',
+          'mode',
+          'models',
+          'thinking',
+          'settings',
+          'help',
+          'export',
+          'activity',
+        ].includes(command.name)
+      )
         expect(help).toContain(command.description);
     }
   });
@@ -257,20 +268,19 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
   const STAND_ALONE_HELP = `Commands:
 Choose how to work
   /models  Choose a model in an interactive chat.
-  /mode  Show or change this chat’s mode.
-      /mode [mode] · ask, plan, accept-edits, auto
+  /mode  Show the current mode. Changing modes requires an interactive chat.
   /effort  Choose reasoning effort. Off disables it.
       /effort [effort] · off, low, medium, high, max
-  /thinking  Show or hide reasoning.
-  /permissions  Review permissions in an interactive chat.
+  /thinking  Toggle the reasoning panel setting. The panel appears only in interactive chat.
+  /permissions  Review session approvals in an interactive chat.
   /settings  Open settings in an interactive chat.
       /settings [section] · models, web, safeguards, limits, delegation, context, terminal, requests, catalog
-  /mcp  View local MCP servers and discovery status.
+  /mcp  Interactive only · View local MCP servers and discovery status.
 Manage conversation context
   /context  See loaded instructions and their sources.
   /remember  Save a project note, or use --global to save it for every project.
       /remember [--global] <text>
-  /notes  Review pending, project and global notes.
+  /notes  Interactive only · Review pending, project and global notes.
   /trim  Drop older messages without a model call. Default [chat].max_messages.
       /trim [n]
   /compact  Summarise the conversation so far to reclaim context (spends tokens).
@@ -278,27 +288,27 @@ Inspect this chat
   /cost  Usage & cost for this chat, tokens, budget and billing.
       /cost --receipts · Review USD holds against the original provider account without changing them.
       /cost --release · Clear conservative commitments — estimates held against the cap for calls that returned no usage.
-  /details  Inspect recent tool calls and their available previews.
-  /undo  Reverts files after you review the changes.
+  /details  Interactive only · Inspect recent tool calls and their available previews.
+  /undo  Interactive only · Reverts files after you review the changes.
   /agent  Show the agent this chat is bound to.
   /skills  Browse skills and rules, or use a skill by name.
       /skills [name] [instructions]
   /workflows  List workflows and agents. Run or export on Home.
-  /activity  Inspect workers and workflows in this chat.
+  /activity  Interactive only · Inspect workers in a chat. Home also shows workflow activity.
   /doctor  Check setup. --deep also checks keys and MCP.
       /doctor --deep · Also validate provider keys and MCP connectivity (network).
-  /help  Find keys, commands and examples.
+  /help  List commands and examples.
 Copy or save
   /copy  Request a clipboard copy of this view’s transcript via OSC 52.
   /copy-last  Copy the latest answer in this view.
-  /export  Save a workflow scaffold for review.
-  /create  Create and review an agent or workflow.
-  /author  Draft a workflow with the current model; review before saving.
-  /library  Browse and review bundled or personal templates.
-  /edit  Open this view’s transcript in $EDITOR (read-only).
-  /scrollback  Print this view’s transcript to terminal scrollback.
+  /export  Save this chat as a workflow scaffold for review.
+  /create  Interactive only · Create and review an agent or workflow.
+  /author  Interactive only · Draft a workflow with the current model; review before saving.
+  /library  Interactive only · Browse and review bundled or personal templates.
+  /edit  Interactive only · Open this view’s transcript in $EDITOR (read-only).
+  /scrollback  Interactive only · Print this view’s transcript to terminal scrollback.
 End or start over
-  /clear  Starts fresh after review. Saved chats stay in history.
+  /clear  Interactive only · Starts fresh after review. Saved chats stay in history.
   /cancel  Stop the turn and end this chat.
   /exit  End this chat and return to the shell.
 `;
@@ -323,6 +333,8 @@ End or start over
       HOME_CHAT_PALETTE_COMMANDS.map((command) => `/${command.name}`).join(', '),
     );
     expect(replCommandList('home-chat')).toContain('/resume');
+    expect(help).not.toContain('Interactive only');
+    expect(help).toContain('/mode [mode]');
     expect(help).not.toBe(STAND_ALONE_HELP);
   });
 

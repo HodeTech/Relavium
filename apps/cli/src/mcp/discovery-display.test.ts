@@ -1,14 +1,23 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, renameSync, statSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  renameSync,
+  statSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { prepareMcpRegistration } from '../config/write.js';
+import { prepareMcpRegistration, withMcpOperatorClaim } from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
   mcpDiscoveryInvalidation,
   mcpDiscoveryKey,
   readMcpToolDisplay,
+  readMcpDiscoverySummaries,
   retainMcpDiscovery,
 } from './discovery-cache.js';
 import { readMcpManagementView } from './management-view.js';
@@ -116,6 +125,77 @@ describe.skipIf(process.platform === 'win32')('Optional MCP display index', () =
       expect((await read())?.rows).toHaveLength(4);
     },
   );
+  it.each([false, true])(
+    'does not let a late complete check revive an earlier result after partial discovery (prior %s)',
+    async (prior) => {
+      const t = Date.now() - 100;
+      const partial: McpDiscovery = { ...live, tools: [], hasUnadmittedTools: true };
+      if (prior) expect(await save(t + 1)).toBe(true);
+      const invalidate = mcpDiscoveryInvalidation(home, key, t + 2);
+      const confirmed = invalidate('docs', partial);
+      expect(await save(t + 2, partial)).toBe(false);
+      expect(await save(t)).toBe(false);
+      expect(await save(t + 1)).toBe(false);
+      expect(await save(t + 2)).toBe(false);
+      expect(confirmed).toBe(true);
+      expect(await read()).toBeUndefined();
+      expect(await readMcpDiscoverySummaries(home)(context(), row)).toBeUndefined();
+      expect(readFileSync(join(folder, 'v1', key), 'utf8')).not.toMatch(
+        /lookup|protocolVersion|peer|tools|privateParam/u,
+      );
+      expect(await save(t + 3)).toBe(true);
+      expect((await read())?.rows).toHaveLength(4);
+    },
+  );
+  it('reports uncertain cleanup and withholds names and counts under contention', async () => {
+    const t = Date.now() - 100;
+    expect(await save(t)).toBe(true);
+    const before = readMcpDiscoverySummaries(home);
+    const invalidate = mcpDiscoveryInvalidation(home, key, t + 1);
+    const confirmed = withMcpOperatorClaim(home, () =>
+      invalidate('docs', { ...live, tools: [], hasUnadmittedTools: true }),
+    );
+    expect(await read()).toBeUndefined();
+    expect(await readMcpDiscoverySummaries(home)(context(), row)).toBeUndefined();
+    expect(await before(context(), row)).toBeUndefined();
+    expect(confirmed).toBe(false);
+    expect(await save(t + 1)).toBe(false);
+    expect(await save(t + 2)).toBe(true);
+    expect((await read())?.rows).toHaveLength(4);
+  });
+  it('remembers a partial locally while the first complete writer is in flight and publication is busy', async () => {
+    const now = Date.now() - 50;
+    const observe = mcpDiscoveryInvalidation(home, key, now);
+    const result = withMcpOperatorClaim(home, () =>
+      observe('docs', { ...live, tools: [], hasUnadmittedTools: true }),
+    );
+    expect(result).toBe(false);
+    expect(await save(now - 1)).toBe(false);
+    expect(await read()).toBeUndefined();
+    expect(await save(now + 1)).toBe(true);
+  });
+  it('does not evict a live retirement to admit a late check, then reclaims expired slots', async () => {
+    const now = Date.now();
+    const target = join(folder, 'v1');
+    expect(await save(now - 10)).toBe(true);
+    rmSync(join(target, key));
+    for (let i = 0; i < 64; i++) {
+      const connection = i.toString(16).padStart(64, '0');
+      writeFileSync(
+        join(target, connection),
+        JSON.stringify({ v: 'retired-v1', connection, startedAt: now - 1, observedAt: now }),
+        { mode: 0o600 },
+      );
+    }
+    expect(await save(now)).toBe(false);
+    expect(readdirSync(target)).toHaveLength(64);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now + 3_601_000);
+    expect(await save(now)).toBe(false);
+    expect(await save()).toBe(true);
+    expect(readdirSync(target)).toEqual([key]);
+    expect((await read())?.rows).toHaveLength(4);
+  });
   it('retires a changed original name even when normalization and schema agree', async () => {
     expect(await save()).toBe(true);
     const observe = mcpDiscoveryInvalidation(home, key);

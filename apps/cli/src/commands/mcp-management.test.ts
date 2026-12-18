@@ -4,9 +4,10 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { prepareMcpRegistration } from '../config/write.js';
+import { prepareMcpRegistration, withMcpOperatorClaim } from '../config/write.js';
 import * as servers from '../engine/mcp-servers.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import * as discoveryCache from '../mcp/discovery-cache.js';
 import { readMcpToolDisplay } from '../mcp/discovery-cache.js';
 import type { McpDiscovery } from '@relavium/mcp';
 import { connectAttachedMcp } from '../mcp/attached-client.js';
@@ -139,7 +140,8 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
       identity: { protocolVersion: '2025-11-25', peerVersion: 'offline', toolListRevision: 0 },
       tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
     });
-    const { io, out } = captureIo();
+    vi.spyOn(discoveryCache, 'mcpDiscoveryInvalidation').mockReturnValue(() => false);
+    const { io, out, err } = captureIo();
     vi.spyOn(terminal, 'mcpInteractiveTerminal').mockImplementation(({ commandLifetime }) =>
       commandLifetime
         ? { lifetime: commandLifetime, input: process.stdin, output: process.stdout }
@@ -163,6 +165,7 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     );
     expect(code).toBe(0);
     expect(out()).toContain('MCP attachment saved');
+    expect(err()).toContain('Older MCP check may appear elsewhere. Test again.');
     expect(review.mock.calls.map(([, , action]) => action.title)).toEqual([
       'Network MCP discovery',
       'Network MCP attachment',
@@ -270,6 +273,99 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
         record: { reason: 'interactive_approval_required' },
       });
       expect(connect).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['complete', 'partial', 'late failure'] as const)(
+    'reports an uncertain previous check alongside the actual shell outcome (%s)',
+    async (state) => {
+      const live: McpDiscovery = {
+        identity: { protocolVersion: '2025-11-25', peerVersion: value, toolListRevision: 0 },
+        tools: [],
+        ...(state === 'partial' ? { hasUnadmittedTools: true, omittedCount: 1 } : {}),
+      };
+      const [entry] = readMcpRegistrations(context);
+      if (!entry) throw new Error('Missing fixture');
+      const partition = await discoveryCache.mcpDiscoveryKey(context, entry);
+      if (!partition) throw new Error('Missing fixture partition');
+      await discoveryCache.retainMcpDiscovery(
+        context,
+        entry,
+        partition,
+        { identity: live.identity, tools: [{ name: 'echo', inputSchema: { type: 'object' } }] },
+        Date.now() - 1000,
+        () => undefined,
+        () => true,
+      );
+      expect((await readMcpToolDisplay(context, entry))?.rows).toMatchObject([{ name: 'echo' }]);
+      // Keep a real competing claim only during retirement, independent of custody.
+      const invalidate = discoveryCache.mcpDiscoveryInvalidation;
+      vi.spyOn(discoveryCache, 'mcpDiscoveryInvalidation').mockImplementation(
+        (home, key, start) => {
+          const observe = invalidate(home, key, start);
+          return (...args) => withMcpOperatorClaim(home, () => observe(...args));
+        },
+      );
+      const retain = vi.spyOn(discoveryCache, 'retainMcpDiscovery');
+      vi.spyOn(servers, 'connectAgentMcp').mockResolvedValue({
+        capability: { call: () => Promise.reject(new Error('unexpected')) },
+        toolDefs: [],
+        skipped: [],
+        childPids: [],
+        toolIdsByServer: new Map(),
+        readDiscovery: () => live,
+        close: () => Promise.resolve(),
+      });
+      if (state === 'late failure')
+        vi.spyOn(servers, 'closePreparedMcp').mockRejectedValue(
+          new servers.McpConnectionFailedError(false, value),
+        );
+      for (const json of [false, true]) {
+        const { io, out, err } = captureIo();
+        const code = await executeLazyCommand(
+          'mcp.test',
+          { positionals: [local.name], options: {} },
+          {
+            io,
+            global: {
+              cwd: context.cwd,
+              json,
+              color: false,
+              configPath: undefined,
+              verbosity: 'normal',
+            },
+          },
+        );
+        expect(code).toBe(state === 'complete' ? 0 : 1);
+        expect(out() + err()).not.toContain(value);
+        if (json) {
+          expect(err()).toBe('');
+          expect(parseNdjson(out())).toEqual([
+            {
+              schemaVersion: 1,
+              action: 'mcp test',
+              transport: 'stdio',
+              ...(state === 'late failure'
+                ? { status: 'failed', reason: 'connection_refused' }
+                : {
+                    status: state === 'partial' ? 'partial' : 'ok',
+                    ...(state === 'partial' ? { reason: 'partial_discovery' } : {}),
+                    authentication: 'none',
+                    discovery: state,
+                    tools: 0,
+                    skipped: state === 'partial' ? 1 : 0,
+                    cached: false,
+                  }),
+            },
+          ]);
+        } else {
+          expect(err()).toContain('Older MCP check may appear elsewhere. Test again.');
+          expect(out() + err()).toContain(
+            state === 'late failure' ? 'could not complete' : 'discovery ' + state,
+          );
+        }
+      }
+      expect(retain).not.toHaveBeenCalled();
+      expect(await readMcpToolDisplay(context, entry)).toBeUndefined();
     },
   );
   it('retires names contradicted by a partial shell test without discarding an unchallenged observation', async () => {

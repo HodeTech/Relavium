@@ -246,7 +246,7 @@ export function openSearchSession(
 
   const reload = async (signal: AbortSignal) => {
     try {
-      return await read(signal);
+      return await read(signal, opened.opened ? opened.context.notifyHost : undefined);
     } catch (error) {
       if (!signal.aborted && committed) committed += ' Refresh failed.';
       throw error;

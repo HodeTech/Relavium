@@ -38,6 +38,7 @@ export async function prepareMcpConnectionReview(
     readonly work?: EgressWorkOptions;
     readonly native?: NativeProcessController;
     readonly attachmentListing?: true;
+    readonly onCleanupUnconfirmed?: ((warning: string) => void) | undefined;
   },
 ) {
   owner.assertAdmitting();
@@ -125,6 +126,7 @@ export async function prepareMcpConnectionReview(
       inspect?: (live: McpDiscovery, stillCurrent: () => boolean) => void,
       reading?: () => void,
       onPublished?: (generation: string, temporary?: DisplayEntry) => void,
+      onCleanupUnconfirmed = owner.onCleanupUnconfirmed,
     ) {
       const assertAdmitting = () => {
         signal.throwIfAborted();
@@ -222,11 +224,10 @@ export async function prepareMcpConnectionReview(
       return testMcpConnection(
         entry,
         options,
-        (live, current, unsupported) => {
-          inspect?.(live, current);
-          return key === undefined
-            ? Promise.resolve(false)
-            : retainMcpDiscovery(
+        key === undefined
+          ? undefined
+          : (live, current, unsupported) =>
+              retainMcpDiscovery(
                 context,
                 entry,
                 key,
@@ -236,12 +237,11 @@ export async function prepareMcpConnectionReview(
                 current,
                 unsupported,
                 onPublished,
-              );
-        },
+              ),
         program,
         context,
         status?.bindingVersion,
-        key ? { key, startedAt: start } : undefined,
+        { key, startedAt: start, inspect, onCleanupUnconfirmed },
       );
     },
   };

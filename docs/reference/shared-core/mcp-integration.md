@@ -670,8 +670,13 @@ proof, registration and credential revisions, the negotiated protocol, and a
 digest of the peer version. Use owner-only directories/files and bounded atomic publication.
 Serialize competing publishers per key and retain the newer complete
 observation. Admit at most the existing discovery count and schema limits,
-a 2 MiB record and 64 retained records per operator. Reclaim expired records
-first, then the oldest observations. A complete result is fresh for at most
+a 2 MiB record and 64 retained records per operator. The same slot can instead hold a
+private ordering record (`retired-v1`, opaque connection digest, excluded
+start time and observation time). It contains no server data and supplies
+no evidence. Count it against the same limits. Reclaim expired records
+first, then the oldest observations. Protect an ordering record until
+the last excluded check has aged out of the one-hour publication window.
+If all slots are protected, skip optional publication. A complete result is fresh for at most
 one hour. Use fixed timestamps, reason codes and safe labels to distinguish
 complete, partial, stale and invalid observations. Keep only the complete
 projection in this cache. A fully enumerated listing may still contain
@@ -730,8 +735,14 @@ same operator claim, verify the registration and connection revision,
 current discovery generation, cancellation and claim at publication.
 Commit the digest record first. A display write failure can leave a
 dated count. Revalidate the same winner and partition before showing
-names. A partial or failed check preserves an earlier observation only
-without contradictory evidence, for its original lifetime.
+names. An explicit partial listing supersedes strictly older observations.
+Record the exclusion through the partial check's start even on an empty
+slot. A complete check contradicting older evidence excludes earlier
+starts and can still publish its own result. A saved observation that
+already won a tie stays in place. A delayed writer must respect these
+exclusions and the original one-hour window. A failure before observation
+can preserve unchallenged evidence for its remaining lifetime. Runtime
+notifications still retire only the generation they observed.
 
 Retain up to 64 connections and 256 positions per connection. Count
 serialized UTF-8 bytes including headers and orphans. The display file

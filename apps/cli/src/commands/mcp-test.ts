@@ -223,7 +223,13 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
         program,
         context,
         binding?.bindingVersion,
-        cacheKey ? { key: cacheKey, startedAt } : undefined,
+        {
+          key: cacheKey,
+          startedAt,
+          onCleanupUnconfirmed(warning) {
+            if (!global.json) io.writeErr(warning + '\n');
+          },
+        },
       );
       return report(
         {

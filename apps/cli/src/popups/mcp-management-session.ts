@@ -149,15 +149,15 @@ export function openMcpManagement(
     | undefined;
   const toolAuto = (att: Item['attachments'][number], id: string) => {
     const { auto } = att;
-    if (!auto) return 'needs review';
+    if (!auto || (auto.state !== 'off' && auto.ids.length === 0)) return 'unknown';
     if (auto.state === 'off' || (auto.ids.length > 0 && !auto.ids.includes(id))) return 'off';
     if (!att.activeToolIds?.includes(id) || auto.state === 'review_required') return 'needs review';
     if (auto.state === 'unverified') return 'check in built-in chat';
-    return auto.state === 'paused' ? 'paused · Search inactive' : 'allowed';
+    return auto.state === 'paused' ? 'paused · Search inactive' : 'saved';
   };
   const summary = (item: Item) => {
     if (item.state === 'disabled') return 'registration disabled';
-    if (item.unattended === 'approved') return 'Auto allowed';
+    if (item.unattended === 'approved') return 'Auto saved';
     if (item.unattended === 'paused') return 'Auto paused';
     if (item.unattended === 'none') return 'Auto off';
     if (item.unattended === 'unverified') return 'Check Auto in built-in chat';
@@ -914,7 +914,7 @@ export function openMcpManagement(
                     ? ['Effective scope · ' + scopeLabel(item.attachmentScope)]
                     : []
                   : [
-                      'Effective · ' +
+                      'Saved · ' +
                         (item.attachmentScope ? scopeLabel(item.attachmentScope) : 'this project') +
                         ' · ' +
                         summary(item),
@@ -1169,6 +1169,7 @@ export function openMcpManagement(
           context.goToStep(TEST_RESULT);
           const controller = new AbortController();
           testSignal = controller;
+          let cleanupWarning: string | undefined;
           const signal = AbortSignal.any([context.signal, controller.signal]);
           startMcpPopupWork(
             port.workOwner,
@@ -1196,13 +1197,26 @@ export function openMcpManagement(
                   published = generation;
                   unsaved = display;
                 },
+                (warning) => {
+                  cleanupWarning = warning;
+                  // A cancelled popup may close while the client is still shutting down.
+                  signal.addEventListener(
+                    'abort',
+                    () => {
+                      if (cleanupWarning) port.announce(warning);
+                    },
+                    { once: true },
+                  );
+                },
               );
               if (signal.aborted || context.stepIndex() !== TEST_RESULT) return;
               if (outcome.discovery === 'complete' && published && notes) {
                 browser.remember(published, notes);
                 temporary = unsaved;
               }
-              testReady = true;
+              const warning = cleanupWarning;
+              cleanupWarning = undefined;
+              testReady = !warning;
               context.setContent(
                 TEST_RESULT,
                 report([
@@ -1215,21 +1229,25 @@ export function openMcpManagement(
                   ...(outcome.skipped
                     ? ['Some tools unavailable. This check cannot replace a complete list.']
                     : []),
-                  ...(outcome.cached
-                    ? ['Complete discovery saved locally.']
-                    : temporary
-                      ? ['Available this time only. Names were not saved.']
-                      : [
-                          'Names unavailable for this check. Inspect the last saved check separately.',
-                        ]),
+                  ...(warning
+                    ? [warning]
+                    : outcome.cached
+                      ? ['Complete discovery saved locally.']
+                      : temporary
+                        ? ['Available this time only. Names were not saved.']
+                        : [
+                            'Names unavailable for this check. Inspect the last saved check separately.',
+                          ]),
                   'Chat availability requires a current attachment.',
                 ]),
                 [],
-                outcome.cached || temporary ? 'view tools' : 'inspect last check',
+                warning ? false : outcome.cached || temporary ? 'view tools' : 'inspect last check',
               );
             },
             (error) => {
-              if (!signal.aborted && context.stepIndex() === TEST_RESULT)
+              if (!signal.aborted && context.stepIndex() === TEST_RESULT) {
+                const warning = cleanupWarning;
+                cleanupWarning = undefined;
                 context.setContent(
                   TEST_RESULT,
                   report([
@@ -1238,11 +1256,13 @@ export function openMcpManagement(
                       : error instanceof McpAuthorityDatabaseError
                         ? 'Connection evidence changed.'
                         : 'The connection test could not complete.',
-                    'Inspect the last check in Tools. Test connection requires a new review.',
+                    warning ??
+                      'Inspect the last check in Tools. Test connection requires a new review.',
                   ]),
                   [],
                   false,
                 );
+              }
             },
           );
           return;

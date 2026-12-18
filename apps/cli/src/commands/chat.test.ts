@@ -1934,6 +1934,12 @@ describe('chatCommand', () => {
     for (const slash of ['/help', '/exit', '/cancel', '/export']) {
       expect(err(), `/help lists ${slash}`).toContain(slash); // the list derives from REPL_COMMANDS — all appear
     }
+    expect(err()).toContain('/mode  Show the current mode.');
+    expect(err()).not.toContain('/mode [mode]');
+    expect(err()).toContain('/effort [effort]');
+    for (const name of ['clear', 'undo', 'activity', 'mcp', 'author']) {
+      expect(err()).toContain('/' + name + '  Interactive only');
+    }
     // /help is read-only: the session continued and only the 'hello' turn persisted (user + assistant = 2).
     expect(store.loadFull(sessionId)?.messages).toHaveLength(2);
     expect(store.loadFull(sessionId)?.session.status).toBe('ended');
@@ -4280,6 +4286,8 @@ describe('chatCommand', () => {
     parseNdjson(out()); // throws if a human /help line leaked onto stdout
     expect(out()).not.toContain('/help'); // the list did NOT pollute the event stream
     expect(err()).toContain('/export'); // it went to stderr
+    expect(err()).toContain('/clear  Interactive only');
+    expect(err()).not.toMatch(/Shift\+Tab|Ctrl\+T|\/mode \[mode\]/u);
   });
 
   it('chat --json /export emits a session:exported event on stdout (the machine path)', async () => {

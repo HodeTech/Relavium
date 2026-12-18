@@ -269,11 +269,19 @@ export function mcpAttachmentCommand(
       }
       if ('network' in target) {
         const signal = tty.lifetime.work.signal;
+        let warned = false;
         const operation = await prepareMcpAttachmentReview(
           context,
           { source: entry.source, namespace: mcpRegistrationSelectionNamespace(name) },
           scope,
-          { assertAdmitting, work: tty.lifetime.work.work },
+          {
+            assertAdmitting,
+            work: tty.lifetime.work.work,
+            onCleanupUnconfirmed(warning) {
+              if (!global.json && !warned) io.writeErr(warning + '\n');
+              warned = true;
+            },
+          },
           profiles,
         );
         const connect = await reviewMcpDecision(tty, operation.lines, {

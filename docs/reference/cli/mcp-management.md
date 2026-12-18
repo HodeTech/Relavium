@@ -77,10 +77,13 @@ in that file.
 ## Browse tools
 
 Select **Tools** on a server or **View tools** after a test. The list
-shows the last verifiable complete check. Check its date. A failed or partial
-check can preserve that record unless it contradicts the earlier observation.
-An expired check needs
-a new test. A missing [display index](../shared-core/mcp-integration.md#optional-discovery-display-index)
+shows the last verifiable complete check. Check its date. If the connection
+fails before listing tools, an earlier result can remain visible.
+A partial listing retires older results.
+If the warning says another window may still show an older check, wait
+for competing changes to finish and test again. This window withholds
+the affected results. An expired check needs a new test.
+A missing [display index](../shared-core/mcp-integration.md#optional-discovery-display-index)
 can leave only a count. Unsafe or ambiguous names are withheld.
 
 If only the names could not be saved, **View tools** can use this check’s
@@ -95,7 +98,12 @@ server is never picked for you.
 Search by name or admitted ID. Choose **All**, **Attached**, **Auto**
 or **Needs review** to filter the list. The counts can overlap. An Auto
 selection can be paused or need review. Each network tool has its own
-access state. Removing one can leave another approved. Press `Enter` for the tool’s
+access state. Removing one can leave another approved.
+**Saved** records your choice. **Allowed** also requires an Auto chat
+that accepts the current risks, a model that supports tools and the
+tool in that chat. Withheld IDs and unreadable choices show **Unknown**
+and count toward **Needs review**. The **Attached** and **Auto**
+filters count only confirmed choices for that action. Press `Enter` for the tool’s
 identity, scope and saved state. A fresh test can also supply a short
 server description and input names and types for this visit.
 

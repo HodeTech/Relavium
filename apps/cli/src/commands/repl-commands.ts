@@ -1230,25 +1230,49 @@ export function commandExamples(command: ReplCommand): string[] {
   );
 }
 
+/** Printed help shares the placements, but a plain driver has no popup or terminal renderer. */
+const interactiveOnly = new Set([
+  'mcp',
+  'notes',
+  'details',
+  'undo',
+  'activity',
+  'create',
+  'author',
+  'library',
+  'edit',
+  'scrollback',
+  'clear',
+]);
+
+const plainDescriptions: Readonly<Record<string, string>> = {
+  mode: 'Show the current mode. Changing modes requires an interactive chat.',
+  thinking: 'Toggle the reasoning panel setting. The panel appears only in interactive chat.',
+  permissions: 'Review session approvals in an interactive chat.',
+  models: 'Choose a model in an interactive chat.',
+  settings: 'Open settings in an interactive chat.',
+  help: 'List commands and examples.',
+  export: 'Save this chat as a workflow scaffold for review.',
+  activity: 'Inspect workers in a chat. Home also shows workflow activity.',
+};
+
 /** Keep plain help in placement order without advertising interactive shortcuts. */
 export function formatReplHelp(surface: CommandListSurface = 'standalone-chat'): string {
   const rows = ['Commands:'];
+  const plain = surface === 'standalone-chat';
   let previous: CommandGroup | undefined;
   for (const command of commandsOf(surface)) {
     const group = placementOf(command.name, surface)?.group;
     if (group !== undefined && group !== previous) rows.push(commandHeadings[group]);
     previous = group;
-    const plain: Readonly<Record<string, string>> = {
-      mode: 'Show or change this chat’s mode.',
-      thinking: 'Show or hide reasoning.',
-      permissions: 'Review permissions in an interactive chat.',
-      models: 'Choose a model in an interactive chat.',
-      settings: 'Open settings in an interactive chat.',
-    };
-    rows.push(
-      '  /' + command.name + '  ' + (plain[command.name] ?? command.description),
-      ...commandExamples(command).map((example) => '      ' + example),
-    );
+    const prefix = plain && interactiveOnly.has(command.name) ? 'Interactive only · ' : '';
+    const description = plain
+      ? (plainDescriptions[command.name] ?? command.description)
+      : command.description;
+    rows.push('  /' + command.name + '  ' + prefix + description);
+    // A pipe or --json can inspect the mode. A positional request cannot select one.
+    if (plain && command.name === 'mode') continue;
+    rows.push(...commandExamples(command).map((example) => '      ' + example));
   }
   return rows.join('\n') + '\n';
 }

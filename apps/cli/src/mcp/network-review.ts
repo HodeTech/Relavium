@@ -39,6 +39,8 @@ export interface NetworkReviewAccess {
     import('../web/web-turn.js').SearchFacts,
     'mode' | 'toolModel' | 'inRegistry' | 'autoAccepted'
   >;
+  /** One synchronous display projection per tool page. Never reused across reads. */
+  readonly chatSnapshot?: () => NonNullable<NetworkReviewAccess['chat']>;
   readonly recipients: () => WebRecipients | undefined;
   readonly tty: { readonly isTTY?: boolean };
 }

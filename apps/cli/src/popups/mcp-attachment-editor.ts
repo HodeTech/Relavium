@@ -148,7 +148,7 @@ export function openMcpAttachmentEditor(
     context.goToStep(DISCOVERY_REVIEW);
     const signal = begin(context);
     reviewWork(context, DISCOVERY_REVIEW, signal, async () => {
-      const next = await prepare(selection, scope, signal);
+      const next = await prepare(selection, scope, signal, context.notifyHost);
       if (signal.aborted || context.stepIndex() !== DISCOVERY_REVIEW) return;
       prepared = next;
       context.setContent(DISCOVERY_REVIEW, report(next.lines), [], 'review');
