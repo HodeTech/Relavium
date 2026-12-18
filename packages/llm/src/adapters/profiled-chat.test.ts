@@ -5,10 +5,15 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 
 import { LlmProviderError } from '../llm-error.js';
+import { validTitleWire } from '../title-route.js';
 import { CostTracker } from '../cost-tracker.js';
 import { bindReviewedEfforts } from '../reasoning-wire.js';
 import { FallbackChain } from '../fallback-chain.js';
-import { protectScopedProvider, scopedChargeUncertainty } from '../scoped-spending.js';
+import {
+  protectScopedProvider,
+  scopedChargeUncertainty,
+  supportsChatTitle,
+} from '../scoped-spending.js';
 import type { LlmRequest, StreamChunk } from '../types.js';
 import { withChatDispatchObserver, type ProviderFetch } from './invocation-work.js';
 import type { ProfiledRouteBinding } from './profiled-route-call.js';
@@ -39,6 +44,7 @@ function adapter(
     | 'reportedInputLimit'
     | 'sharedContextLimit'
   > = {},
+  endpoint?: string,
 ) {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
@@ -73,7 +79,8 @@ function adapter(
     ...limits,
     id: definition.id,
     model,
-    baseUrl: definition.base_url,
+    baseUrl: endpoint ?? definition.base_url,
+    ...(endpoint ? { fetchChecksBeforeDispatch: true } : {}),
     profile,
     ...(named === 'evren'
       ? { effortValues: { off: 'disabled', medium: 'medium', high: 'high' } }
@@ -1672,3 +1679,75 @@ it.each([
     }
   },
 );
+
+describe('ADR-0244 title route isolation', () => {
+  const local = 'http://127.0.0.1:11434/v1';
+  it('requires the exact scoped keyless loopback deployment with a fenced transport', () => {
+    const fetch = vi.fn<ProviderFetch>();
+    const guard = (endpoint?: string, keyed = false) =>
+      protectScopedProvider(
+        adapter(fetch, false, keyed, false, {}, endpoint),
+        () => {
+          throw new Error('no request');
+        },
+        () => {},
+      );
+    const eligible = guard(local);
+    expect(supportsChatTitle(eligible, model)).toBe(true);
+    const safe = { ...request, exactOneShot: true, temperature: 0 } as const;
+    expect(validTitleWire(eligible, safe)).toBe(true);
+    const refused: Partial<LlmRequest>[] = [
+      { model: 'other' },
+      { messages: [] },
+      { messages: [...request.messages, ...request.messages] },
+      { messages: [{ role: 'assistant', content: [{ type: 'text', text: 'reply' }] }] },
+      { messages: [{ role: 'user', content: [{ type: 'text', text: 'ş'.repeat(1025) }] }] },
+      { maxTokens: 129 },
+      { toolChoice: 'auto' },
+      { reasoningEffort: 'high' },
+      { temperature: 1 },
+      { providerOptions: { max_tokens: 500 } },
+      { cache: { enabled: true } },
+    ];
+    expect(validTitleWire(eligible, request)).toBe(false);
+    for (const overrides of refused)
+      expect(validTitleWire(eligible, { ...safe, ...overrides })).toBe(false);
+    expect(supportsChatTitle({ ...eligible }, model)).toBe(false);
+    expect(supportsChatTitle(eligible, 'other')).toBe(false);
+    for (const candidate of [
+      guard(),
+      guard(local, true),
+      guard('https://example.com'),
+      guard('http://127.0.0.1.example.com'),
+      guard('http://localhost:11434/v1'),
+      adapter(fetch, false, false, false, {}, local),
+    ])
+      expect(supportsChatTitle(candidate, model)).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each(['opaque-fixture', 'ｏｐａｑｕｅ-fixture', 'ordinary text'])(
+    'withholds one-shot output and retains usage if a key was unexpectedly attached (%s)',
+    async (content) => {
+      const provider = adapter((_input, _init, work) => {
+        work?.protectResponseCredential?.('opaque-fixture');
+        return Promise.resolve(
+          Response.json({
+            ...structuredReply,
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
+            usage: {
+              prompt_tokens: 16,
+              prompt_tokens_details: { cached_tokens: 0 },
+              completion_tokens: 4,
+              total_tokens: 20,
+            },
+          }),
+        );
+      });
+      const pending = provider.generate({ ...request, exactOneShot: true }, '');
+      await expect(pending).rejects.toMatchObject({
+        llmError: { usage: { kind: 'partial', known: { inputTokens: 16, outputTokens: 4 } } },
+      });
+      await expect(pending).rejects.not.toThrow(/opaque-fixture|ｏｐａｑｕｅ|ordinary text/);
+    },
+  );
+});

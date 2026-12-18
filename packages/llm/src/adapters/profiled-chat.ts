@@ -26,6 +26,7 @@ import {
   terminalUsageConflicts,
   usageApplicability,
 } from './native-usage.js';
+import { noteTitleTransport } from '../title-route.js';
 import { mapStopReason, profiledChatMessages } from './openai.js';
 import {
   assertReportedUsageLimits,
@@ -444,7 +445,7 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
       'bad_request',
       'Select a Chat Completions profile for this route.',
     );
-  return trackNativeInvocation(
+  const adapter = trackNativeInvocation(
     {
       id: binding.id,
       supports: binding.support,
@@ -473,6 +474,9 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
           const observed = usageFrame.safeParse(value);
           if (observed.success)
             usage = chatUsage(observed.data.usage, binding, req, false, output, cap);
+          // Keyless one-shot responses have no credential to echo. Reject
+          // all output if the transport attached one, preserving usage.
+          if (req.exactOneShot && binding.credentialMode === 'none') output.assertKeyless();
           const reply = completion(value, binding);
           const choice = reply.choices[0];
           if (
@@ -744,4 +748,6 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
     },
     true,
   );
+  noteTitleTransport(adapter, binding);
+  return adapter;
 }

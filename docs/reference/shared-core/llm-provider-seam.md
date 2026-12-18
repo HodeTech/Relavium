@@ -320,6 +320,18 @@ parameter rejections for this request. A malformed or incomplete termination
 retains any reported usage for session accounting and cannot approve. The
 reviewer validates the normalized response and its frame independently.
 
+For [chat titles](../contracts/agent-session-spec.md#optional-chat-title-requests),
+require an independently scoped, keyless Chat Completions adapter on
+a literal loopback route with a transport that checks final dispatch.
+The adapter identity and model are checked before quoting. A copied
+provider object conveys no qualification. The title purpose is local
+accounting data. It never becomes a wire option. Only a single
+non-streaming, tool-free text request with an explicit output cap and
+zero-rate USD admission qualifies. The CLI must also verify operator
+selection, local execution and live pricing. A key unexpectedly attached
+to a keyless one-shot request disqualifies the entire result, including
+joined and normalized forms. Preserve any valid usage evidence.
+
 ### Current-request estimates and bound output caps
 
 [ADR-0096](../../decisions/0096-a-request-is-measured-before-it-is-sent.md)

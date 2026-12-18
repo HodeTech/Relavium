@@ -165,6 +165,10 @@ export class ProviderOutputGuard {
     this.#failure = failure;
   };
 
+  assertKeyless(): void {
+    if (this.#credential !== '') this.#refuse();
+  }
+
   assertProtected(): void {
     if (this.#credential === '') this.#refuse();
   }

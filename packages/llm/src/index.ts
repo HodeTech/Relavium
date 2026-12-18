@@ -205,7 +205,12 @@ export {
   withFallback,
   stripReasoningParts,
 } from './fallback-chain.js';
-export { hasScopedSpending, quoteScopedSpend, scopedChargeUncertainty } from './scoped-spending.js';
+export {
+  hasScopedSpending,
+  supportsChatTitle,
+  quoteScopedSpend,
+  scopedChargeUncertainty,
+} from './scoped-spending.js';
 export type {
   FallbackPlanEntry,
   FallbackChainOptions,

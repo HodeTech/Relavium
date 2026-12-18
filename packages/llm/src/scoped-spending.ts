@@ -1,4 +1,6 @@
-import type { SCOPED_REFUSAL_NOTICE, UsageInvocation } from '@relavium/shared';
+import { noteGovernedTitleRoute, validTitleWire } from './title-route.js';
+export { supportsChatTitle } from './title-route.js';
+import type { ChatTitlePurpose, SCOPED_REFUSAL_NOTICE, UsageInvocation } from '@relavium/shared';
 import type {
   ProviderCreditCap,
   ReviewedModelDeployment,
@@ -53,6 +55,8 @@ export interface ScopedSpendOwner {
   readonly chatTurn?: true;
   /** One isolated, tool-free reviewer request on the root chat deployment (ADR-0230). */
   readonly reviewer?: true;
+  /** Process-local one-use identity, also bound to the durable invocation. */
+  readonly chatTitle?: { readonly attemptId: string; readonly purpose: ChatTitlePurpose };
   /** Root selection and process-local connection identity for a delegated turn or review. */
   readonly rootChatDeployment?: Readonly<ReviewedModelDeployment & { connectionId: string }>;
   readonly sessionUsdMaximum?: number;
@@ -160,10 +164,12 @@ function scopedQuote(
   plan: PreparedOutputCapPlan,
   owner?: ScopedSpendOwner,
 ) {
+  if (owner?.chatTitle && !validTitleWire(provider, request)) throw scopeRefused(provider);
   const quote = scopedProviders.get(provider)?.(request, plan, owner);
   if (quote === undefined) return undefined;
   const { unit, reserved, scale } = quote.estimate;
   if (
+    (owner?.chatTitle !== undefined && (unit !== 'USD' || reserved !== 0)) ||
     !Number.isSafeInteger(reserved) ||
     reserved < 0 ||
     !Number.isSafeInteger(scale) ||
@@ -264,12 +270,15 @@ export function protectScopedProvider(
   assertDispatch: () => void,
   attemptBinding?: string,
 ): LlmProvider {
-  function begin(options: LlmInvocationOptions | undefined) {
+  function begin(options: LlmInvocationOptions | undefined, request?: LlmRequest) {
     const scoped = options === undefined ? undefined : scopedCalls.get(options);
     if (options === undefined || scoped?.attempt.provider !== adapter || scoped.attempt.consumed)
       throw scopeRefused(provider);
     const { attempt, context } = scoped;
     attempt.consumed = true;
+    // A title admission cannot be repurposed to stream or send different capabilities.
+    if (context.owner?.chatTitle && (!request || !validTitleWire(adapter, request)))
+      throw scopeRefused(adapter);
     const lease = attempt.quote.open(context);
     const upstream = chatDispatchObserver(options);
     const receipt = chatReceiptObserver(options);
@@ -323,7 +332,7 @@ export function protectScopedProvider(
       ...provider,
       ...(attemptBinding === undefined ? {} : { attemptBinding }),
       async generate(request, key, options) {
-        const scoped = begin(options);
+        const scoped = begin(options, request);
         let result;
         try {
           result = await provider.generate(request, key, scoped.options);
@@ -403,6 +412,7 @@ export function protectScopedProvider(
     true,
   );
   scopedProviders.set(adapter, prepare);
+  noteGovernedTitleRoute(provider, adapter);
   transferReviewedEfforts(provider, adapter);
   return adapter;
 }
