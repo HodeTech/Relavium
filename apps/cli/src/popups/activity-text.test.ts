@@ -114,13 +114,25 @@ describe('activity text', () => {
     ).toContain('Usage pending');
   });
 
+  it('does not infer token coverage from a completed and fully priced old journal entry', () => {
+    const priced = { ...worker, tokens: { input: 30, output: 15 } };
+    expect(workerReportLines(priced, '', 'completed').join(' ')).toContain(
+      '30 in / 15 out known · token totals unverified',
+    );
+    const verified = { ...priced, usageComplete: true };
+    expect(workerReportLines(verified, '', 'completed').join(' ')).not.toContain(
+      'token totals unverified',
+    );
+  });
+
   it('does not infer a stopped worker’s token coverage from a historical price', () => {
     const stopped = { ...worker, status: 'stopped' as const, tokens: { input: 0, output: 0 } };
     expect(workerReportLines(stopped, '', 'stopped').join(' ')).toContain('Token usage unverified');
   });
 
   it('separates the worker result into identity fields and full text sections', () => {
-    const lines = workerReportLines(worker, 'found three issues', 'completed');
+    const live = { ...worker, usageComplete: true };
+    const lines = workerReportLines(live, 'found three issues', 'completed');
 
     expect(lines[0]).toBe('PR reviewer');
     expect(lines[1]).toBe('completed · 1s · 10 in / 4 out · Est. $0.00000012');

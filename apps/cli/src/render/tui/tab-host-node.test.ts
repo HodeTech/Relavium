@@ -580,6 +580,99 @@ describe('the node order follows the frozen snapshot', () => {
   );
 
   it.each([
+    { kind: 'partial', count: '115 known tokens', settled: false, late: false },
+    { kind: 'mixed', count: '280 known tokens', settled: true, late: false },
+    { kind: 'late', count: '330 tokens', settled: true, late: true },
+  ])('keeps $kind usage consistent from Runs to the node', async ({ count, settled, late }) => {
+    const first = {
+      nodeId: 'build',
+      model: 'builder',
+      invocation: {
+        producerId: 'owner',
+        ordinal: 1,
+        dispatchId: 'dispatch',
+        round: 0,
+        chainAttempt: 1,
+      },
+    };
+    const second = { ...first, invocation: { ...first.invocation, ordinal: 2, chainAttempt: 2 } };
+    const call = {
+      type: 'cost:attempt_settled',
+      ...first,
+      attemptNumber: 1,
+      inputTokens: 100,
+      outputTokens: 40,
+      cacheReadTokens: 20,
+      cacheWriteTokens: 5,
+      priced: true,
+      costMicrocents: 1,
+      cumulativeCostMicrocents: 1,
+    } as const;
+    const tokensUsed = settled ? { input: 100, output: 40 } : { input: 0, output: 0 };
+    const runId = await seedSnapshotRun(client.db, {
+      slug: 'ship-it',
+      runId: '11111111-0000-4000-8000-000000000006',
+      definitionJson: FIXTURE_SNAPSHOT,
+      events: [
+        { type: 'cost:coverage_started', basis: 'complete' },
+        { type: 'node:started', nodeId: 'build', nodeType: 'agent' },
+        { type: 'cost:usage_pending', ...first },
+        {
+          type: 'cost:usage_disposition',
+          ...first,
+          ...(late ? { receiptPending: true as const } : {}),
+          disposition: {
+            kind: 'incomplete',
+            evidence: {
+              kind: 'partial',
+              known: { inputTokens: 95, cacheReadTokens: 20 },
+              reason: 'interrupted',
+            },
+          },
+        },
+        ...(settled
+          ? [
+              { type: 'cost:usage_pending' as const, ...second },
+              { ...call, ...second, attemptNumber: 2 },
+            ]
+          : []),
+        ...(late ? [{ ...call, cumulativeCostMicrocents: 2 }] : []),
+        { type: 'node:completed', nodeId: 'build', tokensUsed, output: 'ok', durationMs: 3 },
+        {
+          type: 'run:completed',
+          outputs: {},
+          totalTokensUsed: tokensUsed,
+          totalCostMicrocents: late ? 2 : settled ? 1 : 0,
+          durationMs: 3,
+        },
+      ],
+    });
+    client.sqlite.prepare('UPDATE runs SET project_root = ? WHERE id = ?').run(ROOT, runId);
+    const r = rig();
+    for (const plain of [true, false]) expect(withGlyphForm(plain, r.text)).toContain(count);
+    const history = r.context().history;
+    const step = r.press('', ENTER);
+    if (!history || step.kind !== 'open-detail') throw new Error('expected run detail');
+    r.state = withHistoryLoad(step.state, runId, await history.loadDetail(runId));
+    for (const plain of [true, false]) {
+      const text = withGlyphForm(plain, r.text);
+      expect(text).toContain(count);
+      if (!late) expect(text).toContain('incomplete');
+      if (plain) expect(text).not.toMatch(/[↑↓·]/u);
+    }
+    r.moveTo('build');
+    r.press('', ENTER);
+    const node = r.node();
+    if (!node) throw new Error('expected node details');
+    for (const plain of [true, false]) {
+      const lines = withGlyphForm(plain, () => nodeBody(node, usableColumns(80), 100));
+      expect(lines.filter((line) => line.text.includes(count))).toHaveLength(2);
+      for (const line of lines)
+        expect(displayWidth(line.text)).toBeLessThanOrEqual(usableColumns(80));
+    }
+  });
+
+  it.each([
     { name: 'Q16', scale: 1 },
     { name: 'large counts', scale: 10_000_000_000_000 },
   ])(

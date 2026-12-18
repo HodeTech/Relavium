@@ -149,6 +149,7 @@ import { openReport, type ReportsPort } from '../../popups/report-port.js';
 import { bindModelSwitch, openSettings, type SettingsPort } from '../../popups/settings-port.js';
 import { bindPopupHost, type PopupSheetSources } from '../../popups/popup-bind.js';
 import { popupRefusal } from '../../popups/popup-refusal.js';
+import { skillInvocationFromLine } from '../../popups/skills-port.js';
 import { routePopupLine, type PopupRoute } from '../../popups/popup-route.js';
 import type { PopupPlacement } from '../../popups/geometry.js';
 import { nativeFramed } from '../../popups/native-popup-body.js';
@@ -3237,6 +3238,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     });
   };
 
+  // The palette can submit a complete skill invocation without first
+  // returning to the editor. Keep the same literal draft across approval.
+  const submitEditorLine = (line: string, source?: SubmittedNoteSource) => {
+    const restore = budgetRestorer();
+    submitGenRef.current += 1;
+    historyRef.current = recordHistory(historyRef.current, line);
+    applyEditor(() => emptyEditor());
+    void submit(line, line, source, undefined, false, restore);
+  };
+
   const keepBudgetDraft = (retain?: () => void, refused?: BudgetPause): boolean =>
     pauseForBudget(
       props.reports?.cost,
@@ -3848,7 +3859,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           // misspelling). It goes down the same dispatch a typed line takes, which validates the tokens and answers an unknown word, instead
           // of the text being dropped when the palette closes (round 2, U1).
           const typed = paletteNow.state.query.trim();
-          if (typed.length > 0) void submit(`/${typed}`);
+          if (typed.length === 0) return;
+          const line = '/' + typed;
+          const skills = props.reports?.skills;
+          if (skills && skillInvocationFromLine(line, skills.peek?.()) !== undefined) {
+            if (retainPaletteFile()) return;
+            if (paletteNow.state.unmarkedBulk === true) reviewerBulkInput.current = true;
+            applyEditor(() => editorFromText(line));
+            pickEnter.chosen(performance.now());
+            submitEditorLine(line);
+          } else void submit(line);
         }
         return;
       }
@@ -4116,15 +4136,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
                   item.kind === 'file' ? [mentionMarker(item.path)] : [],
                 ),
               };
-        const restore = budgetRestorer();
         if (isSlashCommandLine(trimmed) || attachmentsRef.current.length === 0) {
-          submitGenRef.current += 1;
-          // a slash command, or a plain message with no attachments — the simple path (message === display)
-          historyRef.current = recordHistory(historyRef.current, action.line);
-          applyEditor(() => emptyEditor());
-          void submit(action.line, action.line, source, undefined, false, restore);
+          submitEditorLine(action.line, source);
           return;
         }
+        const restore = budgetRestorer();
         if (
           attachmentsRef.current.some((item) => item.kind === 'file' && item.needsRefresh === true)
         ) {

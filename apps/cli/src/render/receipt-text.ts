@@ -42,6 +42,26 @@ export function settledText(event: CostAttemptSettledEvent): string {
   return tokenComponents(event) + ' · ' + settledPrice(event);
 }
 
+export type RunReceiptEvent = Extract<
+  RunEvent,
+  { type: 'cost:usage_pending' | 'cost:usage_disposition' | 'cost:attempt_settled' }
+>;
+
+/** This identity stays fixed even if the node has already started a retry. */
+export function receiptKey(event: RunReceiptEvent): string | undefined {
+  return event.invocation === undefined
+    ? undefined
+    : JSON.stringify([
+        event.invocation.producerId,
+        event.invocation.ordinal,
+        event.invocation.dispatchId,
+        event.invocation.round,
+        event.invocation.chainAttempt,
+        event.nodeId,
+        event.model,
+      ]);
+}
+
 const emptyMeter: Meter = { tokens: 0, calls: 0, incomplete: false };
 
 /** The durable per-attempt event, not its transient cost update, owns each
@@ -67,18 +87,7 @@ export class RunReceiptText {
     )
       this.#media = true;
     if (event.type !== 'cost:attempt_settled' && event.type !== 'cost:usage_disposition') return;
-    const key =
-      event.invocation === undefined
-        ? undefined
-        : JSON.stringify([
-            event.invocation.producerId,
-            event.invocation.ordinal,
-            event.invocation.dispatchId,
-            event.invocation.round,
-            event.invocation.chainAttempt,
-            event.nodeId,
-            event.model,
-          ]);
+    const key = receiptKey(event);
     if (event.type === 'cost:attempt_settled') {
       if (key !== undefined) this.#pending.delete(key);
       this.#complete = addReceipt(this.#complete, event);

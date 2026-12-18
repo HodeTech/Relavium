@@ -5157,6 +5157,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             submit();
             return;
           }
+          const skills = active.reports?.skills;
+          if (skills && skillInvocationFromLine(line, skills.peek?.()) !== undefined) {
+            // Preserve the literal arguments if admission pauses after approval.
+            if (open.state.unmarkedBulk === true) reviewerBulkInput = true;
+            set({ input: editorFromText(line) });
+            applySubmitAction(active, line);
+            return;
+          }
           if (!managementCommand(line)) {
             // A line the chat opens a surface for (`/doctor --deep`, ADR-0148 §8) opens it here too, as the same line typed at the prompt does,
             // and never reaches the chat's dispatch (which would print its text into the transcript).

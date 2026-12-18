@@ -396,6 +396,16 @@ export function fsPolicyWorkspace(policy: FsPathPolicy | undefined): string {
   return policyData(policy).workspace.canonical;
 }
 
+/** Config discovery walks lexical parents. Check the original directory
+ * identity before using its spelling again, without changing file grants. */
+export function checkedPolicyDirectory(policy: FsPathPolicy, directory: string): string {
+  const { workspace } = policyData(policy);
+  const path = resolve(directory);
+  if (path !== workspace.lexical && path !== workspace.canonical) throw new FsPolicyError();
+  validatePin(workspace);
+  return path;
+}
+
 /**
  * The roots a command's "outside the project" is measured against: the workspace, each folder the person added, and each the invocation granted
  * (the project of [the hard stops](../../../../../docs/reference/cli/command-permissions.md#outside-the-project)). Both spellings of a root are

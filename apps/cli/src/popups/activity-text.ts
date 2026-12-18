@@ -331,16 +331,13 @@ export function activityTokens(
   return complete ? text : text + ' known · token totals unverified';
 }
 
-/** Older journals can omit a cancelled turn even with a complete price.
- * Only infer coverage on normal completion when live evidence is absent. */
+/** A priced, completed worker may still have an unrecorded compaction.
+ * The journal's price flag cannot vouch for token coverage. */
 export function workerTokens(
   worker: DelegationSnapshot & { readonly usageComplete?: boolean },
 ): string {
   if (worker.status === 'starting' || worker.status === 'running') return 'Usage pending';
-  return activityTokens(
-    worker.tokens,
-    worker.usageComplete ?? (worker.status === 'completed' && worker.costComplete),
-  );
+  return activityTokens(worker.tokens, worker.usageComplete === true);
 }
 
 function workerSummary(worker: DelegationSnapshot, status: string): string {

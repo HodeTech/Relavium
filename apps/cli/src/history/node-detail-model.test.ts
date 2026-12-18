@@ -796,6 +796,58 @@ describe('buildNodeDetailModel', () => {
     expect(model.attempts[0]?.tokens).toEqual(model.tokens);
   });
 
+  it('keeps provisional usage with its own node and retry, excluding reasoning already in output', () => {
+    const first = {
+      nodeId: 'x',
+      model: 'model-a',
+      invocation: { producerId: 'owner', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 },
+    };
+    const input = {
+      detail: stepDetail({ attemptNumber: 2 }),
+      attempts: [
+        stepSummary({ attemptNumber: 1, status: 'failed' }),
+        stepSummary({ attemptNumber: 2 }),
+      ],
+      events: [
+        coverageStarted(0),
+        started(1, 'x', 1),
+        { type: 'cost:usage_pending', ...base(2), ...first },
+        {
+          type: 'cost:usage_disposition',
+          ...base(3),
+          ...first,
+          receiptPending: true,
+          disposition: {
+            kind: 'incomplete',
+            evidence: {
+              kind: 'partial',
+              known: { outputTokens: 15, reasoningTokens: 5 },
+              reason: 'interrupted',
+            },
+          },
+        },
+        started(4, 'y'),
+        settled(5, 'y', 2, { inputTokens: 500 }),
+        retrying(6, 'x', 1),
+        started(7, 'x', 2),
+        settled(8, 'x', 1, { inputTokens: 10, outputTokens: 8 }),
+      ] satisfies RunEvent[],
+    } satisfies Parameters<typeof buildNodeDetailModel>[0];
+    const model = buildNodeDetailModel(input);
+    expect(model.tokens.text).toBe('33 known tokens · incomplete · settled · ↑10 ↓8');
+    expect(model.attempts.map((attempt) => attempt.tokens.text)).toEqual([
+      '15 known tokens · incomplete',
+      '↑10 ↓8',
+    ]);
+    const late = settled(9, 'x', 3, { inputTokens: 5, outputTokens: 16 });
+    if (late.type !== 'cost:attempt_settled') throw new Error('expected settlement');
+    const complete = buildNodeDetailModel({
+      ...input,
+      events: [...input.events, { ...late, ...first }],
+    });
+    expect(complete.attempts.map((attempt) => attempt.tokens.text)).toEqual(['↑5 ↓16', '↑10 ↓8']);
+  });
+
   it('sums every attempt for the node, keeps each attempt`s own figure, and says `not recorded` for an attempt with none', () => {
     const model = buildNodeDetailModel({
       detail: stepDetail({ attemptNumber: 2, inputTokens: 30, outputTokens: 6 }),

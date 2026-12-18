@@ -195,6 +195,7 @@ export function createOperatorSettingsPort(
     readonly work?: EgressWorkOptions;
     readonly nativeProcesses?: NativeProcessController;
     readonly mcpPrompts?: NativePromptFlow;
+    readonly preferenceDirectory?: () => string;
     readonly chatSave?: WebPermissionsPort['chatSave'];
     readonly network?: NetworkReviewAccess;
     readonly configuredAuto?: () => boolean;
@@ -204,13 +205,17 @@ export function createOperatorSettingsPort(
   const mcpAccess = catalogOptions?.network?.keyedOnly ? undefined : catalogOptions?.network;
   const explicit = global.configPath !== undefined;
   const standardFile = runtime.configPath === globalConfigPath(runtime.homeDir);
-  const writeOptions = (): OperatorSettingWriteOptions => ({
-    cwd,
-    targetDirectories: runtime.configWriteDirectories(cwd),
-    home: runtime.homeDir,
-    ...(explicit ? { configPath: runtime.configPath } : {}),
-    observer,
-  });
+  const preferenceDirectory = catalogOptions?.preferenceDirectory ?? (() => cwd);
+  const writeOptions = (): OperatorSettingWriteOptions => {
+    const directory = preferenceDirectory();
+    return {
+      cwd: directory,
+      targetDirectories: runtime.configWriteDirectories(directory),
+      home: runtime.homeDir,
+      ...(explicit ? { configPath: runtime.configPath } : {}),
+      observer,
+    };
+  };
   return {
     cwd,
     target: runtime.configPath,
@@ -221,7 +226,7 @@ export function createOperatorSettingsPort(
     noMouse: global.noMouse === true,
     // Every page refresh also publishes the live chat budget to the footer.
     // A broken link cannot clear a hold observed by the send path.
-    load: () => runtime.read(cwd, 'budget'),
+    load: () => runtime.read(preferenceDirectory(), 'budget'),
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     web: {

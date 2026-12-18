@@ -134,6 +134,7 @@ import {
   type InstructionWriteFloor,
 } from '../instructions/write-floor.js';
 import {
+  checkedPolicyDirectory,
   fsPolicyHasExternalRoots,
   fsPolicyScopeRoots,
   fsPolicyWorkspace,
@@ -441,6 +442,9 @@ export interface DelegatedUsageWriter {
 }
 
 export interface BuiltChatSession {
+  /** Only the fresh build knows the spelling used to discover its project.
+   * Resume and reseat use the saved workspace, never the launch directory. */
+  readonly preferenceDirectory?: () => string;
   readonly webTurnLimits?: ResolvedChatConfig['webTurnLimits'];
   readonly confinement?: SessionConfinement;
   readonly projectConfinementObservation?: ProjectConfinementObservation;
@@ -2823,6 +2827,8 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
         ? {}
         : { agentSourceLabel: sourceLabel(opts.cwd, mcpArtifact) }),
       context,
+      preferenceDirectory: () =>
+        opts.fsPolicy === undefined ? opts.cwd : checkedPolicyDirectory(opts.fsPolicy, opts.cwd),
       ...sessionBuildMetadata(
         opts,
         agent,

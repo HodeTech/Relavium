@@ -3012,6 +3012,7 @@ export function createChatLineHandler(
       configPath: deps.global.configPath,
     });
   const modelSettingsCwd = built.context.workingDir;
+  const preferenceDirectory = built.preferenceDirectory ?? (() => modelSettingsCwd);
   const readModelConfig = () =>
     wiring.startingModes?.read(modelSettingsCwd) ??
     loadResolvedConfig({ cwd: modelSettingsCwd, configPath: deps.global.configPath });
@@ -3453,9 +3454,9 @@ export function createChatLineHandler(
     const budget = readChatBudget(
       () =>
         (
-          wiring.startingModes?.read(modelSettingsCwd, 'budget') ??
+          wiring.startingModes?.read(preferenceDirectory(), 'budget') ??
           loadChatBudgetConfig({
-            cwd: modelSettingsCwd,
+            cwd: preferenceDirectory(),
             configPath: deps.global.configPath,
             home: built.operatorHomeDir,
           })
@@ -4833,6 +4834,7 @@ export function createChatLineHandler(
                     () => built.workOwner?.assertAdmitting(),
                     modeControl.beforeTurn,
                     {
+                      preferenceDirectory,
                       chatSave: () =>
                         persister.durabilityFailure
                           ? 'failed'
@@ -6672,10 +6674,12 @@ export async function runReplLoop(
   let disposeJobControl = (): void => undefined;
   // Copy-on-select (2.6.F Step 6e): a durable preference, resolved from the ALREADY-RESOLVED mouse decision, so
   // `--no-mouse` structurally turns it off too. `/copy` is unaffected: it binds the clipboard through `hatchPorts`.
-  const copyOnSelect = resolveCopyOnSelect({
-    mouseEnabled,
-    configCopyOnSelect: wiring.copyOnSelect,
-  });
+  const copyOnSelect =
+    deps.global.display?.snapshot().copyOnSelect ??
+    resolveCopyOnSelect({
+      mouseEnabled,
+      configCopyOnSelect: wiring.copyOnSelect,
+    });
   const replDeps: ChatReplDeps = {
     ...deps,
     hatchPorts,

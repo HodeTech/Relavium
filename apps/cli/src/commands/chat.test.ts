@@ -65,7 +65,8 @@ import {
   toolUseTurn,
   unresolvedResolver,
 } from '../chat/test-support.js';
-import type { ResolvedChatConfig } from '../config/resolve.js';
+import { resolveConfig, type ResolvedChatConfig } from '../config/resolve.js';
+import { startDisplay } from '../render/surface-display.js';
 import { globalConfigDir } from '../config/paths.js';
 import { prepareOperatorSetting } from '../config/write.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
@@ -3172,6 +3173,44 @@ describe('chatCommand', () => {
     );
     expect(recC.writes).toEqual([]);
   });
+
+  it.each([false, true])(
+    'pins drag copy to the display started before a settings reread (%s)',
+    async (pinned) => {
+      const configPath = join(cwd, 'drag-copy.toml');
+      const f = deps([], [textTurn('hi')]);
+      const io = { ...f.d.io, stdoutIsTty: true, stdinIsTty: true };
+      const global = startDisplay(
+        io,
+        { ...globalOptions(cwd), configPath },
+        { ...resolveConfig({}), copyOnSelect: pinned },
+      );
+      expect(global.display.snapshot().copyOnSelect).toBe(pinned);
+      writeFileSync(configPath, '[preferences]\ncopy_on_select = ' + String(!pinned) + '\n');
+      const rec = recordingHoist();
+      let inspected = false;
+      const code = await chatCommand(
+        { agent: undefined },
+        {
+          ...f.d,
+          ...rec.hoist,
+          io,
+          global,
+          drive: async (ctx) => {
+            expect(ctx.clipboard !== undefined).toBe(pinned);
+            expect(ctx.reviewClipboard).toBeTypeOf('function');
+            inspected = true;
+            ctx.startSession();
+            await ctx.onActivated?.(() => !ctx.shouldStop());
+            await ctx.processLine('/exit');
+            return { kind: ctx.stopReason() };
+          },
+        },
+      );
+      expect(inspected).toBe(true);
+      expect(code).toBe(EXIT_CODES.chatEnded);
+    },
+  );
 
   it.each(['preference', 'no-mouse', 'inline'] as const)(
     'keeps explicit review clipboard wired when selection copy is disabled by %s',

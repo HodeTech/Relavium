@@ -21,6 +21,7 @@ import {
 import type { LlmRequest } from '@relavium/llm';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
@@ -77,12 +78,26 @@ it.each([
   'pending',
   'policy read',
   'different launch directory',
+  'aliased workspace',
   'global link',
   'project link',
   ...(process.platform === 'win32' ? [] : ['file link']),
   'known',
   'unpriced',
 ])('user turn admission and explicit retry (%s)', async (phase) => {
+  const alias = phase === 'aliased workspace';
+  const projectRoot = alias ? join(cwd, 'project') : cwd;
+  const workspace = alias ? join(projectRoot, 'workspace') : cwd;
+  if (alias) {
+    mkdirSync(projectRoot);
+    mkdirSync(join(cwd, 'real'));
+    symlinkSync(join(cwd, 'real'), workspace, 'junction');
+    mkdirSync(join(projectRoot, '.relavium'));
+    writeFileSync(
+      join(projectRoot, '.relavium', 'project.toml'),
+      '[chat]\nmax_total_tokens = 17\n',
+    );
+  }
   const linked = phase.endsWith(' link');
   const project = phase === 'project link';
   const target = join(home, 'budget-source');
@@ -125,8 +140,9 @@ it.each([
     },
     outputStoreFactory: () => Promise.resolve(undefined),
     agentRef: undefined,
-    cwd,
-    projectConfigDir: undefined,
+    cwd: workspace,
+    ...(alias ? { fsPolicy: createFsPathPolicy({ workspaceDir: workspace }) } : {}),
+    projectConfigDir: alias ? join(projectRoot, '.relavium') : undefined,
     providers,
     now: Date.now,
     uuid: () => 'sess-dispatch',
@@ -152,10 +168,10 @@ it.each([
   const handler = createChatLineHandler(
     {
       built,
-      ...(linked
+      ...(linked || alias
         ? {
             startingModes: createStartingModeRuntime(
-              loadChatConfig({ cwd, home, configPath }),
+              loadChatConfig({ cwd: workspace, home, configPath }),
               true,
             ),
           }
@@ -168,7 +184,7 @@ it.each([
     {
       io: { ...io, stdoutIsTty: true, stdinIsTty: true },
       global: {
-        cwd: phase === 'different launch directory' ? home : cwd,
+        cwd: phase === 'different launch directory' ? home : workspace,
         json: false,
         color: false,
         configPath,
@@ -228,7 +244,7 @@ it.each([
       expect(requests).toHaveLength(2);
       return;
     }
-    const dir = join(cwd, '.relavium');
+    const dir = join(projectRoot, '.relavium');
     mkdirSync(dir, { recursive: true });
     const path = join(dir, 'project.toml');
     const write = (limit: number) =>
@@ -247,7 +263,16 @@ it.each([
         return { ...snapshot, coverage: { ...snapshot.coverage, pendingInvocations: 1 } };
       });
     }
-    if (phase === 'known' || phase === 'unpriced' || phase === 'different launch directory') {
+    if (
+      alias ||
+      phase === 'known' ||
+      phase === 'unpriced' ||
+      phase === 'different launch directory'
+    ) {
+      if (alias) {
+        expect(built.context.workingDir).toBe(join(cwd, 'real'));
+        expect(loadChatConfig({ cwd: workspace, home }).config.chat.maxTotalTokens).toBe(17);
+      }
       await handler.processLine('first');
       expect(requests).toHaveLength(1);
       const snapshot = read(built.sessionId, { includeSaved: true });
@@ -273,6 +298,14 @@ it.each([
       await handler.processLine('/cost');
       expect(notices.mock.calls.at(-1)?.[0]).toContain('Next message paused');
       expect(requests).toHaveLength(1);
+      if (alias) {
+        expect(handler.settings?.operator?.load().config.chat.maxTotalTokens).toBe(15);
+        renameSync(workspace, join(projectRoot, 'original'));
+        mkdirSync(workspace);
+        await handler.processLine('the launch directory changed');
+        expect(notices.mock.calls.at(-1)?.[0]).toContain('Cannot verify the token budget');
+        expect(requests).toHaveLength(1);
+      }
       return;
     }
     await handler.processLine('blocked');

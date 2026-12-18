@@ -605,12 +605,16 @@ describe('Skills popup on the real host', () => {
     },
   );
 
-  it.each(['home-chat', 'standalone-chat'] as const)(
-    'restores the invocation when a newly approved skill hits the token budget in %s',
-    async (surface) => {
+  it.each(
+    (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+      (['explicit', 'palette', 'approved palette'] as const).map((route) => ({ surface, route })),
+    ),
+  )(
+    'restores the invocation when a skill hits the token budget in $surface via $route',
+    async ({ surface, route }) => {
       manifest('Review the prepared checklist.');
       const pending = settleSkillsScan(scanSkills(resolveWorkRoot(cwd, home), home), new Set());
-      let approved = false;
+      let approved = route === 'approved palette';
       const approve = vi.fn(() => {
         approved = true;
         return Promise.resolve({ saved: true, text: 'Saved' });
@@ -625,7 +629,8 @@ describe('Skills popup on the real host', () => {
         },
         cost: { ...fakeCost().port, checkBudget: () => ({ kind: 'off' as const }) },
       };
-      const line = '/skills release review staging';
+      const line =
+        route === 'explicit' ? '/skills release review staging' : '/release review staging';
       const attempted: string[] = [];
       const sent: string[] = [];
       const submit: HomeChatSession['processLine'] = (text, _display, _source, _queue, pause) => {
@@ -644,9 +649,17 @@ describe('Skills popup on the real host', () => {
             })
           : mountStandaloneChat(variant, { reports, standalone: { onSubmit: submit } });
       try {
-        await m.typeLine(line);
+        if (route === 'explicit') await m.typeLine(line);
+        else {
+          await m.settle();
+          m.key('/');
+          await m.settle();
+          m.key(line.slice(1));
+          await m.settle();
+          m.key('\r');
+        }
         await m.until(() => attempted.length > 0, 5000);
-        expect(approve).toHaveBeenCalledOnce();
+        expect(approve).toHaveBeenCalledTimes(route === 'approved palette' ? 0 : 1);
         await m.until(() => m.text().includes('17 of 17 tokens used'), 5000);
         expect(m.text()).toContain('17 of 17 tokens used');
         m.key('\x1b');
@@ -658,7 +671,7 @@ describe('Skills popup on the real host', () => {
         m.key('\r');
         await m.until(() => sent.length > 0, 5000);
         expect(sent).toEqual([line + '!']);
-        expect(approve).toHaveBeenCalledOnce();
+        expect(approve).toHaveBeenCalledTimes(route === 'approved palette' ? 0 : 1);
       } finally {
         m.unmount();
       }
