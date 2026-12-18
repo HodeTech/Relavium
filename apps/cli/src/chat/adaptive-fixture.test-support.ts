@@ -38,6 +38,7 @@ export function projectFixture(
   fail = false,
   scenario:
     | 'default'
+    | 'continuation'
     | 'question'
     | 'changed'
     | 'partial'
@@ -53,7 +54,8 @@ export function projectFixture(
   roots: LlmRequest[];
   resolver: ReturnType<typeof scriptedResolver>;
 } {
-  const pathFor = (id: string) => (scenario === 'changed' ? 'nested/' : '') + id + '.txt';
+  const pathFor = (id: string) =>
+    (scenario === 'changed' ? 'nested/' : '') + (id === 'extra' ? 'area0' : id) + '.txt';
   const requests: LlmRequest[] = [];
   const jobs: string[] = [];
   const roots: LlmRequest[] = [];
@@ -70,7 +72,10 @@ export function projectFixture(
   }
   const resolver = scriptedResolver(scripts, 'openai', (request) => {
     requests.push(request);
-    const first = request.messages.find((message) => message.role === 'user')?.content[0];
+    const first =
+      scenario === 'continuation'
+        ? request.messages.findLast((message) => message.role === 'user')?.content[0]
+        : request.messages.find((message) => message.role === 'user')?.content[0];
     const body = first?.type === 'text' ? first.text : '';
     let packet: unknown;
     if (body.startsWith('{')) packet = JSON.parse(body);
@@ -223,6 +228,32 @@ export function projectFixture(
           dependsOn: ['scout'],
           covers: ['quality'],
         })),
+      });
+      return;
+    }
+    if (
+      scenario === 'continuation' &&
+      o.jobs.length === count + 1 &&
+      o.jobs.every((j) => j.state === 'usable')
+    ) {
+      action({
+        ...base,
+        action: 'revise',
+        reason: 'Double check the first area.',
+        tasks: [
+          {
+            id: 'extra',
+            role: 'review',
+            choice,
+            tools: ['read_file'],
+            instruction: 'Double check area0',
+            reason: 'Confirm prior findings.',
+            inputs: [{ id: 'file', kind: 'file', path: pathFor('area0') }],
+            dependsOn: ['area0'],
+            covers: ['quality'],
+            continueFrom: { id: 'area0', attempt: 1 },
+          },
+        ],
       });
       return;
     }

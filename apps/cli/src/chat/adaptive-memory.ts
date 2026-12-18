@@ -41,9 +41,14 @@ export type ProjectSelection =
 export interface ProjectActions {
   readonly brief: string;
   readonly results: readonly { job: string; id: string; revision: number; attempt: number }[];
-  readonly reviewers: readonly { id: string; recipient: string; available: boolean }[];
+  readonly reviewers: readonly {
+    id: string;
+    recipient: string;
+    available: boolean;
+    release?: () => boolean;
+  }[];
   readonly fixed: boolean;
-  readonly select: (id: string, mode: 'follow' | 'independent' | 'release' | 'save') => boolean;
+  readonly select: (id: string, mode: 'follow' | 'independent' | 'save') => boolean;
 }
 export class ProjectMemory {
   readonly #rows = new Map<string, ProjectRecord & { contexts: ProjectContext[] }>();
@@ -184,6 +189,16 @@ export class ProjectMemory {
         id: c.assignment.id,
         recipient: c.route.recipient,
         available: this.#idle.has(c) && available(c.current),
+        ...(this.#idle.has(c)
+          ? {
+              release: () => {
+                if (this.#rows.get(id) !== row || !row.contexts.includes(c) || !this.#idle.has(c))
+                  return false;
+                this.#release(c);
+                return true;
+              },
+            }
+          : {}),
       })),
       select: (job, mode) => {
         if (this.#rows.get(id) !== row) return false;
@@ -195,10 +210,6 @@ export class ProjectMemory {
         }
         const context = row.contexts.find((item) => item.assignment.id === job);
         if (!context || !this.#idle.has(context)) return false;
-        if (mode === 'release') {
-          this.#release(context);
-          return true;
-        }
         if (!context.current()) return false;
         this.#selection = { row, context, mode };
         return true;

@@ -1,3 +1,9 @@
+import {
+  directAuthoringRequest,
+  directDraftSample,
+  explicitlyReplacesDraft,
+} from '../authoring/direct-request.js';
+
 /** Only the interactive input owner can grant execution. A classifier
  * can lower uncertainty to a preview, never promote a derived origin. */
 export type ProjectIntent = 'preview' | 'run' | 'review';
@@ -7,6 +13,7 @@ export function adaptiveEnabled() {
 }
 
 export function adaptiveIntent(raw: string): ProjectIntent | undefined {
+  if (directDraftSample(raw) !== undefined || explicitlyReplacesDraft(raw)) return;
   const text = raw.normalize('NFKC').toLowerCase().replaceAll('i\u0307', 'i').trim();
   const named =
     /\b(?:adaptive|dynamic|multi[- ]agent)\s+(?:workflow|project review)\b|(?:dinamik|uyarlamalı|çok aracılı) iş akış/u.test(
@@ -19,12 +26,15 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     )
   )
     return;
+  // A workflow being described may itself perform parallel reviews.
+  // Keep literal preparation in its established private or project path.
+  if (!named && directAuthoringRequest(raw)) return;
   const scout =
     /\b(?:scout|discover|inspect|explore|survey|scan|examine|review)\b|keşfet|incele|tara\b|analiz et/u.test(
       text,
     );
   const divide =
-    /\b(?:divide|parallel|independent|split|fan out|specialists|reviewers|subtasks|plan and run)\b|paralel|bağımsız|böl|ayır|uzmanlara|inceleyici/u.test(
+    /\b(?:divide|split|fan out|specialists|reviewers|subtasks|plan and run|in parallel|(?:parallel|independent) (?:reviews?|tasks?|jobs?|work(?:ers)?|agents?|checks?))\b|paralel (?:olarak )?(?:çalıştır|yürüt|incele|görev|işler)|bağımsız (?:görev|işler|parça|incele)|\b(?:böl|ayır)\b|uzmanlara|inceleyici/u.test(
       text,
     );
   const coalesce =

@@ -252,7 +252,12 @@ describe('activity and recipient ownership', () => {
       expect(active.owned()).toBe(false);
       expect(memory.actions('entry')?.select('a', 'follow')).toBe(true);
       if (mode === 'manual release')
-        expect(memory.actions('entry')?.select('a', 'release')).toBe(true);
+        expect(
+          memory
+            .actions('entry')
+            ?.reviewers.find((r) => r.id === 'a')
+            ?.release?.(),
+        ).toBe(true);
       else {
         const next = memory.consume('Follow up: long accepted assignment');
         if (next?.kind !== 'follow') throw new Error('Missing retry');
@@ -593,3 +598,110 @@ it('keeps the exact reviewer available in lookup and Activity when its continuat
     },
   ]);
 });
+
+it.each(['stale', 'confirmed'])(
+  'requires separate consent to release reviewer context (%s)',
+  async (mode) => {
+    const { createInlineWorkflowActivity } = await import('./inline-activity.js');
+    const { createDelegationsActivityPort } = await import('../home/hosted-activity.js');
+    const { reportRig, settleWork } = await import('../popups/report.test-support.js');
+    const { choices, retention, project } = setup();
+    const route = choices.admit(inherit, 'workflow', true, {});
+    if ('reason' in route) throw new Error(route.reason);
+    const memory = new ProjectMemory(retention);
+    const record = {
+      brief: 'Review',
+      contexts: [
+        {
+          assignment: {
+            ...plan.scout,
+            id: 'existing',
+            role: 'review' as const,
+            optional: false,
+            covers: [],
+            dependsOn: [],
+          },
+          history: [],
+          sources: [],
+          route,
+          current: () => true,
+        },
+      ],
+      results: [],
+    };
+    memory.add('recorded', record);
+    const store = createInlineWorkflowActivity({ now: Date.now });
+    store.bindProjects?.(memory);
+    store.start({ id: 'recorded', workflowId: 'review', startedAt: 0, stop: () => {} });
+    store.finish('recorded', {
+      status: 'completed',
+      workflowId: 'review',
+      summary: [],
+      outputs: {},
+      costMicrocents: 42,
+      tokens: { input: 1, output: 1 },
+      durationMs: 1,
+      note: 'done',
+    });
+    const activity = createDelegationsActivityPort(
+      { list: () => [], result: () => ({ status: 'refused', reason: 'None' }), stop: () => false },
+      store,
+    );
+    const rig = reportRig();
+    const paint = async () => {
+      rig.show();
+      await settleWork();
+      rig.clock.advance(2200);
+    };
+    const enter = async () => {
+      rig.press('', { return: true });
+      await paint();
+    };
+    const remaining = () => memory.actions('recorded')?.reviewers.length;
+    try {
+      rig.open({ activity }, { kind: 'activity' });
+      await paint();
+      await enter();
+      rig.press('', { escape: true });
+      await paint();
+      const menu = rig.content();
+      if (menu.kind !== 'list') throw new Error(rig.words());
+      const pos = menu.rows.findIndex((item) => item.label.includes('Release context'));
+      expect(pos).toBeGreaterThan(0);
+      for (let i = 0; i < pos; i++) rig.press('', { downArrow: true });
+      await paint();
+      await enter();
+      expect(rig.content()).toMatchObject({
+        kind: 'form',
+        guarded: true,
+        radio: { initial: 'cancel' },
+      });
+      expect(rig.words()).toContain('recorded');
+      expect(rig.words()).toContain('costs remain');
+      expect(remaining()).toBe(1);
+      rig.press('', { escape: true });
+      await paint();
+      expect(remaining()).toBe(1);
+      await enter();
+      await enter();
+      expect(remaining()).toBe(1);
+      await enter();
+      if (mode === 'stale') {
+        expect(memory.actions('recorded')?.reviewers[0]?.release?.()).toBe(true);
+        memory.add('recorded', {
+          ...record,
+          contexts: record.contexts.map((item) => ({ ...item })),
+        });
+      }
+      rig.press('', { downArrow: true });
+      await paint();
+      await enter();
+      expect(remaining()).toBe(mode === 'confirmed' ? 0 : 1);
+      expect(store.detail('recorded')?.costMicrocents).toBe(42);
+    } finally {
+      rig.host.dispose();
+      memory.close();
+      await project.close();
+    }
+  },
+);

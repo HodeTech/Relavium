@@ -233,13 +233,17 @@ function openInline(
               },
             ]
           : []),
-        {
-          id: 'release/' + item.id,
-          label: 'Release context · ' + item.id,
-          detail: item.available
-            ? 'Forget the retained conversation.'
-            : 'Earlier context unavailable.',
-        },
+        ...(item.release
+          ? [
+              {
+                id: 'release/' + item.id,
+                label: 'Release context · ' + item.id,
+                detail: item.available
+                  ? 'Review what happens before forgetting this conversation.'
+                  : 'Cannot continue. You can still remove the retained conversation.',
+              },
+            ]
+          : []),
       ]),
     ];
   };
@@ -330,6 +334,8 @@ function openInline(
     ],
   });
   const openingGroup = later();
+  const releaseStep = resultStep + (current.project || openingGroup?.results.length ? 1 : 0);
+  let release: (() => boolean) | undefined;
   const spec: PopupSpec = {
     id: `activity-inline-${run.id}`,
     title: 'Activity',
@@ -381,6 +387,16 @@ function openInline(
               chordOnDemand: true as const,
               chord: { verb: 'attach', deny: 'cancel' },
               enter: 'confirm',
+            },
+          ]
+        : []),
+      ...(!historical && (current.project || openingGroup?.reviewers.length)
+        ? [
+            {
+              name: 'Release context',
+              content: { kind: 'form' as const },
+              enter: 'choose',
+              back: 0,
             },
           ]
         : []),
@@ -561,21 +577,46 @@ function openInline(
           );
           return;
         }
-        const mode = action === 'fixed' ? 'save' : action;
-        if (mode !== 'save' && mode !== 'follow' && mode !== 'independent' && mode !== 'release')
+        if (action === 'release') {
+          const reviewer = choices.reviewers.find((item) => item.id === id);
+          if (!reviewer?.release || !read(child))
+            return child.close('Reviewer changed. Nothing released.');
+          release = reviewer.release;
+          child.setContent(releaseStep, {
+            kind: 'form',
+            guarded: true,
+            summary: 'Forget context for ' + flowLine(reviewer.id),
+            radio: {
+              verb: 'choose',
+              label: 'Release idle conversation',
+              initial: 'cancel',
+              options: [
+                { id: 'cancel', label: 'Cancel' },
+                { id: 'release', label: 'Release context' },
+              ],
+            },
+            warning:
+              'Run ' +
+              flowLine(run.id) +
+              ' · ' +
+              flowLine(reviewer.recipient) +
+              '. You cannot undo this or continue this reviewer. Reports follow retention limits. Chat history and costs remain.',
+          });
+          child.goToStep(releaseStep);
           return;
+        }
+        const mode = action === 'fixed' ? 'save' : action;
+        if (mode !== 'save' && mode !== 'follow' && mode !== 'independent') return;
         if (!choices.select(id ?? '', mode)) {
           child.close('Selection changed. Reopen Activity.');
           return;
         }
         child.close(
-          mode === 'release'
-            ? 'Context released.'
-            : mode === 'save'
-              ? 'Type “Save fixed workflow” in chat to review the exact file.'
-              : mode === 'follow'
-                ? 'Send “Follow up: ” and your instruction next. Review before sending.'
-                : 'Send “New reviewer: ” and your instruction next. No earlier answers.',
+          mode === 'save'
+            ? 'Type “Save fixed workflow” in chat to review the exact file.'
+            : mode === 'follow'
+              ? 'Send “Follow up: ” and your instruction next. Review before sending.'
+              : 'Send “New reviewer: ” and your instruction next. No earlier answers.',
         );
         return;
       }
@@ -607,6 +648,23 @@ function openInline(
         return;
       }
       child.close();
+    },
+    apply: (child, values) => {
+      if (child.stepIndex() !== releaseStep) return;
+      if (values.radio !== 'release') {
+        child.goToStep(0);
+        return;
+      }
+      if (!read(child)) return;
+      const removed = child.activityIdle?.() !== false && release?.();
+      child.close(
+        removed
+          ? 'Context released. Reports and charges unchanged.'
+          : 'Reviewer changed or busy. Nothing released.',
+      );
+    },
+    stepChanged: (_child, from) => {
+      if (from === releaseStep) release = undefined;
     },
     control: (child, key) => {
       if (key !== 'c' || child.stepIndex() !== 1 || !read(child)) return;

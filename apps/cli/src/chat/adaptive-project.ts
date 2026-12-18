@@ -261,6 +261,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     this.#timer = setTimeout(() => this.stop('interrupted'), durationMs);
     this.#timer.unref();
   }
+  get requiresSynthesis() {
+    return this.options.requiresSynthesis === true;
+  }
   get started() {
     return this.#started;
   }
@@ -300,14 +303,13 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     );
   }
   get unavailableHistory() {
-    return this.view.observation.jobs
-      .filter(
-        (job) =>
-          job.state === 'usable' &&
-          ['review', 'verify'].includes(job.role) &&
-          !this.#history.has(job.id),
-      )
-      .map((job) => job.id);
+    return this.view.observation.jobs.flatMap((job, index) =>
+      job.state === 'usable' &&
+      ['review', 'verify'].includes(job.role) &&
+      !this.#history.has(job.id)
+        ? [job.role + '-' + String(index + 1)]
+        : [],
+    );
   }
   async #plannerReady() {
     if (this.#parkedObservation !== undefined) {
@@ -924,6 +926,50 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     );
   }
 
+  // Offer the field layout only. Never infer jobs, recipients or coverage
+  // from a listing. Examples are observations, never dispatch authority.
+  #next(observation: AdaptiveObservation, requiredIds: readonly string[]) {
+    if (observation.status !== 'active' || this.#paused || this.#questions.size) return {};
+    const common = {
+      operation: this.#state.nextOperation(),
+      run: observation.run,
+      base: observation.revision,
+    };
+    if (observation.jobs.some((job) => job.state === 'running' || job.state === 'queued'))
+      return {
+        observe: {
+          adaptive: { action: 'observe', ...common, after: observation.sequence, waitMs: 60000 },
+        },
+      };
+    if (this.linked || !observation.jobs.every((job) => job.state === 'usable')) return {};
+    if (!observation.gaps.length)
+      return { example: { adaptive: { action: 'join', ...common, omissions: [] } } };
+    if (observation.jobs.length !== 1 || !requiredIds.length || this.#receipts.get('scout')?.empty)
+      return {};
+    return {
+      example: {
+        adaptive: {
+          action: 'revise',
+          ...common,
+          reason: '...',
+          tasks: [
+            {
+              id: '...',
+              role: 'review',
+              reason: '...',
+              instruction: '...',
+              choice: { key: '...' },
+              tools: ['...'],
+              inputs: [{ id: '...', kind: 'file', path: '...' }],
+              dependsOn: ['scout'],
+              covers: requiredIds.length === 1 ? requiredIds : ['...'],
+            },
+          ],
+        },
+      },
+    };
+  }
+
   #reply(): AdaptiveReply {
     const { observation, questions } = this.view;
     if (
@@ -940,11 +986,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     } else this.#idle = 0;
     this.#lastSequence = observation.sequence;
     const reports: { id: string; attempt: number; report: string }[] = [];
+    const requiredIds = this.#state.plan?.required.map((item) => item.id) ?? [];
     const information = {
       reports,
       questions: questions.slice(0, 0),
       guidance: [...this.#newDirections],
-      requiredIds: this.#state.plan?.required.map((item) => item.id),
+      requiredIds,
       usage: new Array<Omit<ProjectUsage, 'recipient'> & { choice: string }>(),
       moreReports: false,
     };
@@ -1005,6 +1052,14 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       return refused('Observation too large. Narrow the scope and inspect Activity.');
     }
     if (this.#state.terminal && !information.moreReports) this.#deliveredTerminal = true;
+    // Advice is optional. Never evict a report or suggest joining a partial page.
+    if (!information.moreReports && !this.#state.terminal) {
+      const guided = {
+        ...reply,
+        information: { ...information, ...this.#next(observation, requiredIds) },
+      };
+      if (Buffer.byteLength(JSON.stringify(guided)) <= limit) return guided;
+    }
     return reply;
   }
 

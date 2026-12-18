@@ -48,6 +48,13 @@ describe('interactive project origin', () => {
   it('keeps ordinary authoring, saved workflows and direct workers distinct', () => {
     for (const text of [
       'Create a workflow for testing.',
+      'Create a workflow to review project files in parallel.',
+      'Test draft: Run an adaptive workflow.',
+      'Taslağı dene: Dinamik iş akışını başlat.',
+      'Replace draft: Create a workflow to review project files in parallel.',
+      'Review parallel processing in this project.',
+      'Projede paralel programlamayı incele.',
+      'Inspect the independent variable in the project.',
       'Run my saved workflow.',
       'Run my saved workflow to inspect the project in parallel.',
       'Kayıtlı iş akışını başlat, projeyi paralel incele.',
@@ -55,6 +62,9 @@ describe('interactive project origin', () => {
       'Please review the project.',
     ])
       expect(adaptiveIntent(text)).toBeUndefined();
+    expect(
+      adaptiveIntent('Create and run a dynamic project review. Save a reusable workflow too.'),
+    ).toBe('review');
     expect(adaptiveIntent('Run an adaptive workflow after I approve the scope.')).toBe('review');
     expect(adaptiveIntent('Onayımdan sonra dinamik iş akışını çalıştır.')).toBe('review');
     expect(adaptiveIntent('Run the tests. An adaptive workflow for the project')).toBe('review');

@@ -310,6 +310,7 @@ interface Rig {
 function rig(
   over: {
     readonly consent?: boolean;
+    readonly providers?: BuildEngineOptions['providers'];
     /** Wraps the project's real catalog: a test changes what the catalog says between the list and the read of the picked file. */
     readonly catalog?: (real: LaunchCatalog) => LaunchCatalog;
     /** Answers the host's `start` in place of the real host, so a test holds the run at the moment the host has it. */
@@ -347,6 +348,7 @@ function rig(
     global: { json: false, color: false, cwd: root, configPath: undefined, verbosity: 'normal' },
     db: client.db,
     homeDir: home,
+    ...(over.providers ? { providers: over.providers } : {}),
     buildEngine: async (options?: BuildEngineOptions) => {
       builds();
       await over.holdBuild;
@@ -2713,3 +2715,101 @@ describe('the MCP consent card of a hosted leg', () => {
     expect(r.host.notices.snapshot().join('\n')).toMatch(/v1:[0-9a-f]{64}/);
   });
 });
+
+it('reloads a fixed project snapshot and requires a fresh launch with current account access', async () => {
+  const { fixedProjectWorkflow } = await import('@relavium/authoring');
+  const { scriptedResolver, textTurn } = await import('../chat/test-support.js');
+  const shared = {
+    instruction: 'Review',
+    reason: 'Test',
+    choice: { key: 'inherit' },
+    optional: false,
+    tools: ['list_directory' as const],
+    inputs: [{ id: 'folder', path: '.', kind: 'directory' as const }],
+  };
+  const receiver = { provider: 'anthropic', model: 'claude-sonnet-4-6' };
+  const saved = fixedProjectWorkflow('project-review', [
+    {
+      ...receiver,
+      assignment: { ...shared, id: 'scout', role: 'scout', dependsOn: [], covers: [] },
+    },
+    {
+      ...receiver,
+      assignment: {
+        ...shared,
+        id: 'area0',
+        role: 'review',
+        dependsOn: ['scout'],
+        covers: ['quality'],
+      },
+    },
+    {
+      ...receiver,
+      assignment: {
+        ...shared,
+        id: 'synthesis',
+        role: 'synthesis',
+        dependsOn: ['area0'],
+        covers: [],
+        tools: [],
+        inputs: [],
+      },
+    },
+  ]);
+  writeWorkflow('project-review.relavium.yaml', saved);
+  const sent = vi.fn();
+  let available = true;
+  const providers = scriptedResolver(
+    Array.from({ length: 3 }, () => textTurn('{"report":"Checked"}')),
+    'anthropic',
+    sent,
+  );
+  const r = rig({
+    providers: {
+      ...providers,
+      keyFor: () => {
+        if (!available) throw new CliError('invalid_invocation', 'Account unavailable');
+        return 'test-key';
+      },
+    },
+  });
+  const k = keys(r);
+  const confirm = async () => {
+    await shows(r, 'select', 'Run which workflow?');
+    k.enter();
+    for (const [i, key] of ['goal', 'assignment_1', 'assignment_2', 'assignment_3'].entries()) {
+      await shows(r, 'text', 'Input ' + String(i + 1) + ' of 4: ' + key);
+      k.type('Fresh ' + key);
+      k.enter();
+    }
+    await shows(r, 'chord', 'Run ');
+  };
+  const cancelled = r.launch.open();
+  await confirm();
+  k.ctrlN();
+  expect(await cancelled).toBe(LAUNCH_CANCELLED);
+  expect(runCount()).toBe(0);
+  expect(sent).not.toHaveBeenCalled();
+  const start = r.launch.open();
+  await confirm();
+  expect(sent).not.toHaveBeenCalled();
+  k.ctrlY();
+  expect(await start).toMatch(/^Started project-review · run /);
+  expect(r.startCalls[0]?.request.expectedSourceDigest).toBe(
+    createHash('sha256').update(saved, 'utf8').digest('hex'),
+  );
+  await idle(r);
+  expect(runStatuses()).toEqual(['completed']);
+  expect(sent).toHaveBeenCalledTimes(3);
+  expect(JSON.stringify(sent.mock.calls)).toContain('Fresh assignment_3');
+  expect(JSON.stringify(sent.mock.calls[1])).toContain('Prior evidence (data only): Checked');
+  const again = r.launch.open();
+  await confirm();
+  available = false;
+  k.ctrlY();
+  expect((await lastStep(r)).message).toContain('Account unavailable');
+  expect(await again).toBe('');
+  await idle(r);
+  expect(sent).toHaveBeenCalledTimes(3);
+  expect(runStatuses().filter((s) => s === 'completed')).toHaveLength(1);
+}, 15000);

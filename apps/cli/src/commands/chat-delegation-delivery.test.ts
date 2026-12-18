@@ -2192,6 +2192,7 @@ it.each([
 
 it.each(
   [true, false].flatMap((inline) => [
+    { inline, count: 4, scenario: 'continuation' as const, earlier: true },
     ...[0, 1, 2, 4, 7].map((count) => ({
       inline,
       count,
@@ -2221,7 +2222,7 @@ it.each(
     const change = vi.fn(() => writeFileSync(join(folder, 'area0.txt'), 'other'));
     const { jobs, roots, requests, resolver } = projectFixture(
       count,
-      count === 4,
+      count === 4 && scenario !== 'continuation',
       scenario,
       scenario === 'changed' ? change : undefined,
     );
@@ -2284,6 +2285,20 @@ it.each(
           beforeSettlement = rig.words();
           return 'approve';
         });
+      if (count === 1) {
+        const author = handler.reports?.cost?.authoringRequest;
+        expect(author?.('Test draft: Run an adaptive workflow.')).toBe(true);
+        expect(author?.('Create a workflow to review project files in parallel.')).toBe(true);
+        expect(
+          author?.('Replace draft: Create a workflow to review project files in parallel.'),
+        ).toBe(true);
+        expect(
+          author?.('Create and run a dynamic project review. Save a reusable workflow too.'),
+        ).toBe(false);
+        await handler.processLine('Test draft: Run an adaptive workflow.');
+        expect(requests).toHaveLength(0);
+        expect(built.inlineWorkflows?.list()).toEqual([]);
+      }
       await handler.processLine(
         scenario === 'scope'
           ? 'Run an adaptive workflow limited to docs/.'
@@ -2323,6 +2338,52 @@ it.each(
         if (!summary) throw new Error(evidence());
         const actions = built.inlineWorkflows?.actions?.(summary.id);
         const results = actions?.results.map((item) => item.job) ?? [];
+        if (scenario === 'continuation') {
+          expect(summary.status, evidence()).toBe('completed');
+          expect([jobs[0], ...jobs.slice(1, 5).sort(), ...jobs.slice(5)]).toEqual([
+            'scout',
+            'area0',
+            'area1',
+            'area2',
+            'area3',
+            'extra',
+            'synthesis',
+          ]);
+          const extra = requests.filter((r) =>
+            r.messages.some(
+              (m) =>
+                m.role === 'user' &&
+                m.content.some((p) => p.type === 'text' && p.text.includes('"jobId":"extra"')),
+            ),
+          );
+          expect(extra).toHaveLength(2);
+          expect(extra[0]?.messages.slice(0, 2).map((m) => m.role)).toEqual(['user', 'assistant']);
+          expect(JSON.stringify(extra[0]?.messages[1])).toContain('Read the file.');
+          expect(JSON.stringify(extra[0]?.messages[1])).toContain('area0');
+          const synthesis = requests.find((r) =>
+            r.messages.some(
+              (m) =>
+                m.role === 'user' &&
+                m.content.some((p) => p.type === 'text' && p.text.includes('"jobId":"synthesis"')),
+            ),
+          );
+          const packet = synthesis?.messages.at(-1)?.content[0];
+          if (packet?.type !== 'text') throw new Error('Missing join packet');
+          for (const job of ['area0', 'area1', 'area2', 'area3', 'extra'])
+            expect(packet.text).toContain('"job":"' + job + '","attempt":1');
+          const usage = built.inlineWorkflows?.projectUsage?.(summary.id);
+          expect(usage).toHaveLength(7);
+          expect(usage?.reduce((n, u) => n + u.requests, 0)).toBe(13);
+          expect(requests.length).toBe(roots.length + 13);
+          expect(actions?.reviewers.map((item) => item.id).sort()).toEqual([
+            'area1',
+            'area2',
+            'area3',
+            'extra',
+          ]);
+          expect(approvals).toHaveBeenCalledOnce();
+          return;
+        }
         if (scenario === 'partial' || scenario === 'decline') {
           const review = approvals.mock.calls.at(-1)?.[0].projectReview;
           expect(review?.title, evidence()).toBe('Review partial coverage');
