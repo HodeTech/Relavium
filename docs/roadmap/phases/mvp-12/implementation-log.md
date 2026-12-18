@@ -447,3 +447,14 @@ Measure the display form of each ordinary grapheme while retaining its original 
 The first pass also escaped a safely measured emoji in a generated answer. The corrected five-suite run passed 504 checks. Additional cases check the projected offset and a width-sensitive answer on the question's Review tab. These checks cover a simulated width disagreement. Font and assistive technology qualification remain separate.
 
 All 28 tasks passed (24 cached), including 34,870 CLI tests passed and 84 skipped. All seven builds passed (six cached). The 257-round replay took 8.17 seconds. Changed TypeScript formatting and relative links passed.
+
+### Framed caret and approval state across chats
+
+The next cumulative review of `e8e20e0bd..d83b00ac9` found that a joiner at the end of one grapheme could widen the next projected emoji. Its separate defensive sitting found no blocking issue and raised two discrepancies in the consent text. Before the fixes, a field width check, three framed-caret cases and a current-approval assertion failed. At 80×24 the final popup had clipped out the caret on twenty repetitions of a letter, a joiner and U+261D.
+
+Show a dangling joiner explicitly before a non-letter so it cannot combine with a following pictograph or keycap. Preserve ordinary shaping and the original answer. Exercise both width measures and the selected span after framing. The consent sheet says “Skip for now” and points to reload. The managed report and copy independently disclose an exact saved approval after withdrawal in this chat, only if the current file and target still match. This changes no grant and activates nothing in the original chat.
+
+The four focused suites passed 192 checks, followed by seven legend checks.
+The first full suite caught the new hint in the consent sheet. Its producer now records the rendered line at 80 and 100 columns. The completeness check passed all 35 tests and the updated recording passed all seven legend checks.
+
+All 28 tasks passed (24 cached), including 34,877 passing CLI tests and 84 skipped. All seven builds passed (six cached). The 257-round replay took 7.85 seconds. Formatting and relative links passed.

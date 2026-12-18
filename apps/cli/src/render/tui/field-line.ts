@@ -15,12 +15,23 @@ const ordinaryAscii = /^[\x20-\x7e]*$/u;
 /** Keep the source index and measure the cells that will actually be drawn.
  * A presentation selector makes a narrow emoji base agree with the terminal.
  * Where the screen filter would discard input, show the code points instead. */
-function fieldCell(part: MeasuredCluster): MeasuredCluster {
+function fieldCell(part: MeasuredCluster, text: string): MeasuredCluster {
   if (ordinaryAscii.test(part.segment)) return part;
   // A wide base plus one skin tone takes at most four cells even if the
   // terminal draws the tone separately. Keep both where the layout paid for both.
   if (part.width >= 4 && /^\p{Emoji_Presentation}\p{Emoji_Modifier}$/u.test(part.segment))
     return part;
+  // A dangling joiner can glue the next projected pictograph or keycap
+  // into the preceding cell, even when its selector was added by us.
+  // Show that joiner explicitly. Keep shaping before letters and joins
+  // within a grapheme (e.g. Indic scripts and emoji sequences) intact.
+  if (part.segment.endsWith('\u200d')) {
+    const next = text.codePointAt(part.index + part.segment.length);
+    if (next !== undefined && !/^\p{L}$/u.test(String.fromCodePoint(next))) {
+      const segment = escapeScreenText(part.segment);
+      return { segment, index: part.index, width: displayWidth(segment) };
+    }
+  }
   const shown = screenText(part.segment);
   if (shown === part.segment) return part;
   const segment = isNarrowEmojiBase(part.segment) ? shown : escapeScreenText(part.segment);
@@ -34,7 +45,7 @@ export function fieldEditorView(editor: EditorState): EditorState {
   let text = '';
   let cursor = 0;
   for (const part of measuredClusters(editor.text)) {
-    const cell = fieldCell(part);
+    const cell = fieldCell(part, editor.text);
     text += cell.segment;
     if (part.index < editor.cursor) cursor = text.length;
   }
@@ -47,7 +58,7 @@ export function fieldEditorView(editor: EditorState): EditorState {
 export function fieldFits(text: string): boolean {
   if (ordinaryAscii.test(text)) return true;
   for (const part of measuredClusters(text))
-    if (part.width > maxCell || fieldCell(part).width > maxCell) return false;
+    if (part.width > maxCell || fieldCell(part, text).width > maxCell) return false;
   return true;
 }
 
@@ -65,7 +76,7 @@ export function fieldLine(
   const text = sanitizeInline(field.display);
   const cursor = field.fieldCursor ?? text.length;
   const parts = Array.from(measuredClusters(text), (part) =>
-    field.kind === 'text' ? fieldCell(part) : part,
+    field.kind === 'text' ? fieldCell(part, text) : part,
   );
   const found = parts.findIndex((part) => part.index >= cursor);
   const at = found < 0 ? parts.length : found;

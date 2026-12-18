@@ -478,6 +478,34 @@ describe('the option window (pure)', () => {
 });
 
 describe('a field, a wait and the picker', () => {
+  it.each([0, 10, 20])('keeps a projected field caret after framing at offset %i', (offset) => {
+    const pair = 'a\u200d\u261d';
+    const snapshot: NativePromptSnapshot = {
+      ...BASE,
+      kind: 'text',
+      message: 'Region',
+      options: [],
+      display: pair.repeat(20),
+      fieldCursor: pair.length * offset,
+    };
+    const { geometry, layout } = nativePopupGeometry(
+      snapshot,
+      'overlay',
+      { cols: 80, rows: 24 },
+      false,
+    );
+    if (!geometry.fits || !layout) throw new Error('Missing popup');
+    const row = nativePopupFrameLines(snapshot, geometry, layout, false).find((line) =>
+      line.text.includes('> '),
+    );
+    const selected = row?.spans?.find((span) => span.selected);
+    if (!row || !selected) throw new Error('Missing field caret');
+    expect(row.text.slice(selected.from, selected.to).startsWith(offset === 20 ? ' ' : 'a')).toBe(
+      true,
+    );
+    expect(row.text).toContain(String(2 * offset + 1) + '/41');
+  });
+
   it('a masked field draws the channel’s display (bullets), never more; a long text field shows its end', () => {
     expect(
       texts({ ...BASE, kind: 'password', message: 'Key', options: [], display: '••••' }),

@@ -45,25 +45,31 @@ describe('ordinary fields use the terminal width at the raw caret', () => {
     expect(editor).toEqual({ text: '\u261d👍🏽ok', cursor: 1 });
   });
 
-  it.each(['\u261d', 'a\ufe0f', 'a\u302e', 'ก\u0e33', 'x🏽', '👩‍🔬'])(
-    'keeps %s inside the field',
-    (cluster) => {
-      const display = cluster.repeat(40);
-      for (const cursor of [0, 20, 40]) {
-        for (const width of [64, 66, 78, 80]) {
-          const line = fieldLine(
-            { display, fieldCursor: cursor * cluster.length, kind: 'text' },
-            width,
-          );
-          expect(terminalColumns(line.text)).toBeLessThanOrEqual(width);
-          const span = line.spans?.[0];
-          if (!span) throw new Error('Missing field caret');
-          expect(span.selected).toBe(true);
-          const cell = line.text.slice(span.from, span.to);
-          expect(cell === ' ').toBe(cursor === 40);
-          if (cluster === '\u261d' && cursor < 40) expect(cell).toBe('\u261d\ufe0f');
-        }
+  it.each([
+    '\u261d',
+    'a\ufe0f',
+    'a\u302e',
+    'ก\u0e33',
+    'x🏽',
+    '👩‍🔬',
+    'a\u200d\u261d',
+    'a\u200d1\ufe0f\u20e3',
+  ])('keeps %s inside the field', (cluster) => {
+    const display = cluster.repeat(40);
+    for (const cursor of [0, 20, 40]) {
+      for (const width of [64, 66, 78, 80]) {
+        const line = fieldLine(
+          { display, fieldCursor: cursor * cluster.length, kind: 'text' },
+          width,
+        );
+        expect(terminalColumns(line.text)).toBeLessThanOrEqual(width);
+        const span = line.spans?.[0];
+        if (!span) throw new Error('Missing field caret');
+        expect(span.selected).toBe(true);
+        const cell = line.text.slice(span.from, span.to);
+        expect(cell === ' ').toBe(cursor === 40);
+        if (cluster === '\u261d' && cursor < 40) expect(cell).toBe('\u261d\ufe0f');
       }
-    },
-  );
+    }
+  });
 });

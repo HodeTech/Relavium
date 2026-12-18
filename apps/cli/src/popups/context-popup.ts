@@ -42,6 +42,7 @@ const NUMBER = new Intl.NumberFormat('en-US');
 function managedStatus(item: ManagedContextRow): string {
   return [
     item.status === 'not approved' ? 'not approved in this chat' : item.status,
+    ...(item.exactSaved ? ['exact approval saved'] : []),
     ...(item.automatic !== undefined
       ? [sourceStatus(item.automatic)]
       : item.automaticAtLoad !== undefined

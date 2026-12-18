@@ -120,6 +120,7 @@ export interface ContextReading {
 export interface ManagedContextRow {
   /** Only review disk bytes if they still match the held version. */
   readonly automatic?: ContextRow | undefined;
+  readonly exactSaved?: boolean;
   readonly automaticAtLoad?: number | undefined;
   readonly source: InstructionSubject;
   readonly status: 'active' | 'on request' | 'on a match' | 'not approved';
@@ -169,14 +170,14 @@ function managedSources(
 
   function decision(
     source: InstructionSubject & Pick<InstructionSource, 'sha256' | 'realDigest'>,
-  ): Pick<ManagedContextRow, 'automatic' | 'automaticAtLoad'> {
+  ): Pick<ManagedContextRow, 'automatic' | 'automaticAtLoad' | 'exactSaved'> {
     const verdict = session.loader.automaticDecision(source);
-    if (verdict === undefined) return {};
     const current = disk.get(source.path);
     if (!current || current.ledgerPath !== source.ledgerPath || !sameActiveVersion(source, current))
-      return { automaticAtLoad: verdict.changed };
+      return { automaticAtLoad: verdict?.changed };
     const limit = session.option.mode === 'off' ? 0 : session.option.config.silentDriftLines;
     const comparison = session.loader.approvalComparison(current, verdict, consent, limit);
+    if (verdict === undefined) return { exactSaved: comparison.exact !== undefined };
     return {
       automatic: {
         entry: { status: 'loaded', source: current, verdict },

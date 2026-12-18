@@ -294,6 +294,10 @@ const instructionConsent: Recorder = () => {
       for (const held of [false, true]) {
         const frame = projectInstructionCard(card, size, held);
         states[label({ columns: size.cols, hidden, held })] = frame.keys;
+        if (!hidden && !held)
+          states[label({ columns: size.cols, context: true })] = frame.rows.filter((row) =>
+            row.includes('/context'),
+          );
         const inspection = reduceInstructionKey(card, frame, 'v', {});
         if (inspection.kind !== 'navigate') throw new Error('Instruction preview did not open');
         states[label({ columns: size.cols, hidden, preview: true })] = projectInstructionCard(

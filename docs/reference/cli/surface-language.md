@@ -357,11 +357,11 @@ Withdraw later · /context then [t]
 Project · AGENTS.md · 4.2 KB · ~1,050 tokens · new
 Nested · src/api/AGENTS.md · 0.9 KB · ~230 tokens · new
 [Ctrl+Y] Approve this text
-[Ctrl+N] Skip this chat · [v] read the text · Esc skips this chat
+[Ctrl+N] Skip for now · [v] read the text · Esc skips for now
 ```
 
 The row's text is repository-origin, so it passes the consent-surface scrub (`<U+XXXX>` for every control and invisible character, key tokens made inert: `inertLegendText`'s rule), and `Esc` and `Ctrl+C` never approve. The exit class is
-`decide`: `Esc skips this chat`, the consequence stated as a fact. The sheet has **two answers** and no third: `Ctrl+Y` approves, and `Ctrl+N`, `Esc` and `Ctrl+C` skip this chat (remembered for the process, never written to the ledger).
+`decide`: `Esc skips for now`, the consequence stated as a fact. The sheet has **two answers** and no third: `Ctrl+Y` approves, and `Ctrl+N`, `Esc` and `Ctrl+C` skip that version until `/context` `[r]` or restart (remembered for the process, never written to the ledger).
 
 ### 3. Popups: what a user asks
 
@@ -472,7 +472,7 @@ clock's text is unchanged when it rings; and a surface that cannot ring (the inl
 | **`· reviewed`**, **`Reviewer: …`** | the reviewer ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)): the tool-line suffix on a command it let run without a card ; the `/permissions` line (`off`, `shadow`, `on · <model>`); the card's reason `Asked because: the reviewer was not sure` (code `reviewer_abstained`). Words only, no glyph and no colour, and never a status segment |
 | **`Risk: …`** | a row under the highlighted `auto` option in `/mode`, one per applicable exposure, visible before selection. The `Risk:` prefix carries the warning in every renderer. [chat-session.md](chat-session.md#4-the-mode-text-when-os-confinement-is-active) owns the strings and their conditions |
 | **`From your words: <quote>`** | the label of the quote a model-proposed note carries, in the `/notes` detail; the quote is the person's own typed text, drawn through the popup scrub |
-| **`Approve this text`**, **`Skip this chat`** | the two answers of the instruction consent sheet. `Approve` is the **gate-family** verb of [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4 (the family is Approve, Reject); `Skip` is **not in ADR-0145** and is a **proposed addition to that vocabulary**, recorded by a dated note on the ADR when it is accepted (it is not a permission-family verb) |
+| **`Approve this text`**, **`Skip for now`** | the two answers of the instruction consent sheet. `Approve` is the **gate-family** verb of [ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md) §4 (the family is Approve, Reject); `Skip` is **not in ADR-0145** and is a **proposed addition to that vocabulary**, recorded by a dated note on the ADR when it is accepted (it is not a permission-family verb) |
 
 The copy rules of §2 apply unchanged: English, lower-case imperative verbs in a legend, ` · ` as the one separator, brackets for chords, and **no shell remedy inside the TUI** (`no-shell-remedy.test.ts` covers every new string).
 
@@ -503,7 +503,7 @@ A plain composer `Esc` advances waiting messages after the turn stops. An empty 
 
 1. The three orders, lengths and classes match the [registry tests](../../../apps/cli/src/commands/repl-registry.test.ts). `/context` has no alias. None of the five commands is dim.
 2. Every approval card's rule carries `· <mode> mode`; the widest label fits beside the clock at 80 columns; each reason row is at most 77 columns; with a card of ten rows no row is lost at 80×24.
-3. The instruction consent sheet: label, title, rows and the two legend lines byte-exact (`[Ctrl+Y] Approve this text`; `[Ctrl+N] Skip this chat · [v] read the text · Esc skips this chat`); a file that spells `[Ctrl+Y]` cannot forge a key (scrubbed); the exit class is `decide`.
+3. The instruction consent sheet: label, title, rows and the two legend lines byte-exact (`[Ctrl+Y] Approve this text`; `[Ctrl+N] Skip for now · [v] read the text · Esc skips for now`); a file that spells `[Ctrl+Y]` cannot forge a key (scrubbed); the exit class is `decide`.
 4. The status line: the ladder's new steps in order (`instrTokens`, `instr`, `notes`, then `turns` and `context` as built), the restore order, the states of the table above at 80, 100 and 120 columns (with the real widths), `instr` absent without a source and under `--no-instructions`,
    the glyph present exactly when a source is skipped, truncated or pending, **no segment for confinement or the reviewer**, and **no new render-path read**.
 5. `formatTokensCompact`: every row of the table, the boundaries (`999`/`1000`, `9999`/`10000`, `999999`/`1000000`), an integer-arithmetic mutation, and `unavailable` for every non-integer input.

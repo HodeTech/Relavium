@@ -128,7 +128,7 @@ describe.each([
     await f.press(CTRL_Y);
     await vi.waitFor(() => expect(f.text()).toContain('Review details before approving.'));
     expect(f.text()).toContain('Approving saves a fingerprint locally.');
-    expect(f.text()).toContain('Withdraw later · /context then [t]');
+    expect(f.text()).toContain('Withdraw later · /context then [t] · [r] revisits skipped files');
     await f.settle();
     await f.press('y');
     await f.press('\r');

@@ -482,7 +482,7 @@ export function projectInstructionCard(
     card.request.ledgerUnreadable
       ? 'Local approval history unavailable. You may be asked again.'
       : 'Approving saves a fingerprint locally. Risky changes can prompt again.',
-    'Withdraw later · /context then [t]',
+    'Withdraw later · /context then [t] · [r] revisits skipped files',
   ];
   const available = card.request.available;
   if (available && available.owned + available.approved + available.autoAccepted > 0)
@@ -599,13 +599,13 @@ export function projectInstructionCard(
   keyRows.push(
     ...renderedLegendRows(
       [
-        { keys: 'Ctrl+N', role: 'danger', verb: 'Skip this chat' },
+        { keys: 'Ctrl+N', role: 'danger', verb: 'Skip for now' },
         {
           keys: 'v',
           verb: pending ? 'review details' : hasChanges ? 'read the changes' : 'read the text',
         },
       ],
-      exitKey.decide('skips this chat'),
+      exitKey.decide('skips for now'),
       width,
       displayWidth,
     ),

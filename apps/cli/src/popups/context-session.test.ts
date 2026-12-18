@@ -693,6 +693,35 @@ describe('/context over the session’s real instruction and consent state', () 
     expect(next.actor?.stageSkill('release', true)).not.toBe('active');
   });
 
+  it.each([false, true])(
+    'shows a saved skill approval separately after local withdrawal (changed %s)',
+    async (changed) => {
+      unlinkSync(file);
+      const folder = join(cwd, '.agents', 'skills', 'release');
+      mkdirSync(folder, { recursive: true });
+      const manifest = join(folder, 'SKILL.md');
+      const text =
+        '---\nname: release\ndescription: Review the release.\n---\nUse the prepared fixtures.';
+      writeFileSync(manifest, text);
+      const rig = reportRig();
+      const app = start(rig, () => Promise.resolve('approve'), true);
+      await app.session.ready();
+      const entry = app.actor?.inventory?.skills[0];
+      if (!entry) throw new Error('Missing skill');
+      expect(skillWithdrawal(app.session, entry, app.publish)?.withdraw()).toBe(true);
+      if (changed) writeFileSync(manifest, text + ' More.');
+      await start(reportRig(), () => Promise.resolve('approve'), true).session.ready();
+      await app.open();
+      expect(app.session.activeSources()).toEqual([]);
+      expect(rig.words()).toContain('not approved in this chat');
+      expect(rig.words().includes('exact approval saved')).toBe(!changed);
+      expect(rig.controls()).toContain('t');
+      rig.press('c');
+      await settleWork();
+      expect(app.clipboard.mock.lastCall?.[0]?.includes('exact approval saved')).toBe(!changed);
+    },
+  );
+
   it('reports a confirmed withdrawal even if saving the active context fails', async () => {
     unlinkSync(file);
     const folder = join(cwd, '.agents', 'skills', 'release');

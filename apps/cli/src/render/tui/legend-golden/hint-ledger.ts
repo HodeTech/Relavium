@@ -10,6 +10,8 @@
 
 /** Production files that write hint-shaped strings by hand, and how many such strings each writes (`apps/cli/src`, `/` separators). */
 export const HINT_LITERAL_FILES: Readonly<Record<string, number>> = {
+  // Later actions in /context. Neither key answers the current consent sheet.
+  'render/tui/instruction-consent-card.ts': 1,
   'render/tui/tab-host-history.ts': 1,
   // `Any other key cancels`: a sentence that says what every key but the listed ones does. It names no key to bracket, so it stays prose
   // beside the legend (ADR-0145 §3: free text between the keys); the handler is the one `any other key` branch of the card it sits on.
