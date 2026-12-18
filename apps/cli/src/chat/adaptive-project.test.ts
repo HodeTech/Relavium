@@ -705,3 +705,109 @@ it.each(['stale', 'confirmed'])(
     }
   },
 );
+
+it.each([42, 100])(
+  'preserves distinct read paths on the shared consent card at %i columns',
+  async (cols) => {
+    const { openInstructionCard, projectInstructionCard } =
+      await import('../render/tui/instruction-consent-card.js');
+    const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(false));
+    const { project, execute } = setup({ review });
+    try {
+      const inputs = ['docs/a', 'docs/ａ', 'docs/✓', 'docs/a, b'].map((path, i) => ({
+        id: 'entry' + String(i),
+        path,
+        kind: 'directory' as const,
+      }));
+      await project.run(
+        { ...start, plan: { ...plan, scout: { ...plan.scout, inputs } } },
+        undefined,
+      );
+      const projectReview = review.mock.calls[0]?.[0];
+      if (!projectReview) throw new Error('Missing review');
+      const state = openInstructionCard({ questions: [], ledgerUnreadable: false, projectReview });
+      const paint = (page: number) =>
+        projectInstructionCard({ ...state, page }, { cols, rows: 18 }, false);
+      const rows = Array.from({ length: paint(0).lastPage + 1 }, (_, i) => paint(i).rows).flat();
+      const paths = rows.filter((row) => row.startsWith('Read directory'));
+      expect(paths).toHaveLength(4);
+      const visible = rows.join('\n');
+      for (const path of ['docs/a', 'docs/\\u{ff41}', 'docs/\\u{2713}', 'docs/a\\u{2c}\\u{20}b'])
+        expect(visible).toContain(path);
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      await project.close();
+    }
+  },
+);
+it('preserves a refused join after confirmation and accepts a fresh operation', async () => {
+  const { begin, task, settled, revise, send, close } = scheduling();
+  try {
+    await begin();
+    await revise('initial', [task('a')]);
+    await settled('a');
+    const op = { action: 'join', operation: 'premature', omissions: [] };
+    expect((await send(op)).reason).toContain('Call observe');
+    await send({ action: 'observe', operation: 'observe', after: 0 });
+    expect((await send(op)).reason).toContain('Call observe');
+    expect((await send({ ...op, operation: 'confirmed' })).observation?.status).toBe('complete');
+  } finally {
+    await close();
+  }
+});
+
+it('attributes effective effort, unknown delivery and cost by assignment when siblings finish in reverse order', async () => {
+  const { createInlineWorkflowActivity } = await import('./inline-activity.js');
+  const store = createInlineWorkflowActivity({ now: Date.now });
+  const { project, begin, execute, task, revise, close } = scheduling();
+  let release: (() => void) | undefined;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    store.start({
+      id: 'live',
+      workflowId: 'Project review',
+      startedAt: Date.now(),
+      stop: () => project.stop(),
+    });
+    await begin();
+    execute.mockImplementation(async (job) => {
+      job.adaptive.attempts.invoked?.();
+      if (String(job.inputs['packet']).includes('"jobId":"alpha"')) {
+        await first;
+        return {
+          status: 'failed',
+          reason: 'Validation failed',
+          costMicrocents: 37,
+          summary: [
+            {
+              nodeId: 'inspect',
+              status: 'failed',
+              evidence: {
+                stage: 'validation',
+                send: 'received',
+                requestEvidence: { effort: 'omitted', outputTokens: 256 },
+              },
+            },
+          ],
+        };
+      }
+      return { status: 'failed', reason: 'Unknown delivery' };
+    });
+    expect((await revise('initial', [task('alpha'), task('beta')])).status).toBe('ok');
+    const jobs = () => project.view.observation.jobs;
+    await vi.waitFor(() => expect(jobs()[2]?.state).toBe('unknown'));
+    release?.();
+    await vi.waitFor(() => expect(jobs()[1]?.state).toBe('failed'));
+    store.project?.('live', project, true);
+    expect(store.projectUsage?.('live')?.slice(-2)).toMatchObject([
+      { id: 'beta', outcome: 'review-3 · unknown', effort: 'unknown', requests: 1 },
+      { id: 'alpha', outcome: 'review-2 · failed', effort: 'omitted', requests: 1, cost: 37 },
+    ]);
+    expect(JSON.stringify(store.detail('live'))).not.toMatch(/alpha|beta/);
+  } finally {
+    release?.();
+    await close();
+  }
+});

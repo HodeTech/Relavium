@@ -55,6 +55,8 @@ export interface ProjectUsage {
   readonly attempt: number;
   readonly recipient: string;
   readonly effort: string;
+  readonly allowedEffort?: string;
+  readonly outcome?: string;
   readonly requests: number;
   readonly cost?: number;
   readonly costComplete?: boolean;
@@ -107,6 +109,13 @@ function followAssignment(
       : 'Same reviewer. Includes prior instructions, reports and replies as historical data. Re-read current inputs.',
   };
 }
+// Paths are matched literally. Encode before the consent card folds
+// compatibility forms, blanks host glyphs and collapses whitespace.
+function exactPath(path: string) {
+  return Array.from(path, (c) =>
+    /^[a-zA-Z0-9_./]$/u.test(c) ? c : '\\u{' + c.codePointAt(0)?.toString(16) + '}',
+  ).join('');
+}
 function review(
   op: AdaptiveOperation,
   routes: AdaptiveRoutes,
@@ -123,7 +132,9 @@ function review(
     (task.optional ? 'Optional' : 'Required') +
       ' · ' +
       (task.covers.join(', ') || 'no direct coverage'),
-    'Reads · ' + (task.inputs.map((i) => i.kind + ' ' + i.path).join(', ') || 'none'),
+    ...(task.inputs.length
+      ? task.inputs.map((i) => 'Read ' + i.kind + ' ' + i.id + ' · ' + exactPath(i.path))
+      : ['Reads · none']),
     'Tools · ' + (task.tools.join(', ') || 'none'),
     'Receives · ' + (task.dependsOn.join(', ') || 'brief'),
     ...(task.continueFrom
@@ -148,6 +159,9 @@ function review(
     title,
     lines: [
       brief,
+      ...(tasks.some((task) => task.inputs.some((i) => exactPath(i.path) !== i.path))
+        ? ['Read paths show special characters as Unicode code points, e.g. \\u{20} for a space.']
+        : []),
       ...(proposed
         ? [
             proposed.goal,
@@ -693,9 +707,17 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         if (!(await this.#refresh(signal))) return refused('Review changed inputs.');
         return this.#reply();
       }
+      const withhold = (reason: string) => {
+        const decision = this.#state.decide(op, this.#clock(), {
+          authorize: () => false,
+          withheld: reason,
+        });
+        if (this.#state.terminal) this.stop('failed');
+        return refused(decision.accepted ? reason : decision.reason);
+      };
       const epoch = this.#pauseEpoch;
       if (this.#operatorHold && op.action === 'resume')
-        return refused('Only the person who paused the review may resume it in Activity.');
+        return withhold('Only the person who paused the review may resume it in Activity.');
       if (!this.#prepared) {
         this.options.live.protect([{ id: this.#id, revision: 1, source: 'workflow-report' }]);
         this.#prepared = true;
@@ -705,13 +727,13 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         op.action !== 'stop' &&
         !(await this.#refresh(signal))
       )
-        return refused('Evidence unavailable.');
+        return withhold('Evidence unavailable.');
       if (this.#stale && op.action !== 'stop')
-        return refused('Evidence changed. Refresh current tasks.');
+        return withhold('Evidence changed. Refresh current tasks.');
       if (op.action === 'join' && [...this.#receipts.values()].some((r) => !this.#confirmed.has(r)))
-        return refused('Call observe to read remaining reports before joining.');
+        return withhold('Call observe to read remaining reports before joining.');
       if (op.action === 'answer' && this.options.selected?.independent)
-        return refused(
+        return withhold(
           'Keep this reviewer independent. Skip the question and request a fresh operator instruction.',
         );
       const empty = this.#receipts.get('scout')?.empty === true;
@@ -725,7 +747,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         );
       const held =
         'A task has operator guidance. Keep its assignment or request cancellation in Activity.';
-      if (conflicts()) return refused(held);
+      if (conflicts()) return withhold(held);
       const extension =
         op.action === 'revise' && jobs ? this.#routes.extend(jobs, this.options.brief) : undefined;
       const newChoice =
@@ -753,7 +775,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         )
           issue =
             'Use only reviewed choices in this plan. Review contributing model permissions first.';
-        if (!issue && !this.#routes.check(jobs)) issue = 'Review tools and selected recipients.';
+        if (!issue && !this.#routes.check(jobs))
+          issue = jobs.some((job) =>
+            job.inputs.some((input) => input.path.startsWith('./') || input.path.endsWith('/')),
+          )
+            ? 'Use exact project-relative paths from discovery. Omit the leading ./ and any trailing slash. Use . for the workspace.'
+            : 'Review tools and selected recipients.';
         const confirmation =
           op.action === 'follow' || op.action === 'start'
             ? op.action === 'follow' ||
@@ -808,13 +835,14 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       }
       // A person may have taken the pause during the asynchronous checks.
       if ((this.#operatorHold || epoch !== this.#pauseEpoch) && op.action === 'resume')
-        return refused('Resume in Activity.');
+        return withhold('Resume in Activity.');
       // Activity remains available while a new recipient or scope is reviewed.
       if (conflicts()) {
         approved = false;
         issue = held;
       }
       const decision = this.#state.decide(op, this.#clock(), {
+        ...(issue ? { withheld: issue } : {}),
         authorize: (_op, assignments) =>
           approved &&
           !signal?.aborted &&
@@ -830,7 +858,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       if (!decision.accepted) {
         if (!this.#started) this.#routes.release(false);
         if (this.#state.terminal) this.stop('failed');
-        return { ...refused(issue ?? decision.reason), observation: this.view.observation };
+        return { ...refused(decision.reason), observation: this.view.observation };
       }
       if (op.action === 'lookup') {
         const state = this.view.observation;
@@ -876,7 +904,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           this.#routes.watch(() => this.stop('interrupted'));
         }
         for (const job of jobs ?? []) {
-          this.#assignments.set(job.id, job);
+          const prior = this.#assignments.get(job.id);
+          if (op.action !== 'revise' || JSON.stringify(prior) !== JSON.stringify(job))
+            this.#assignments.set(job.id, job);
         }
         if (op.action === 'pause' || op.action === 'resume') {
           this.#paused = op.action === 'pause';
@@ -1108,12 +1138,18 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   }
 
   #record(task: AdaptiveAttempt, route: WorkerRoute, requests: number, result: RunWorkflowResult) {
+    const sent =
+      result.status === 'refused' || result.status === 'queued'
+        ? undefined
+        : result.summary?.find((item) => item.nodeId === 'inspect')?.evidence?.requestEvidence
+            ?.effort;
     this.#usage.push({
       id: task.assignment.id,
       attempt: task.attempt,
       requests,
       recipient: route.recipient,
-      effort: route.effort ?? 'default',
+      effort: requests ? (sent ?? 'unknown') : 'unsent',
+      ...(route.effort ? { allowedEffort: route.effort } : {}),
       costComplete: 'costComplete' in result && result.costComplete === true,
       usageComplete: 'usageComplete' in result && result.usageComplete === true,
       ...('costMicrocents' in result && result.costMicrocents !== undefined

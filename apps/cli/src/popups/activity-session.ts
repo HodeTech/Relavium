@@ -90,6 +90,13 @@ function inlineRole(run: InlineWorkflowSnapshot): StatusGlyphRole {
   }
 }
 
+function projectEffort(usage: import('../chat/adaptive-project.js').ProjectUsage) {
+  const allowed = usage.allowedEffort ? 'Allowed effort ' + usage.allowedEffort + ' · ' : '';
+  if (usage.effort === 'unsent') return allowed + 'No request sent';
+  if (usage.effort === 'omitted') return allowed + 'Effort omitted · provider default unknown';
+  if (usage.effort === 'unknown') return allowed + 'Sent effort unknown';
+  return allowed + 'Sent effort ' + usage.effort;
+}
 function projectLines(project: import('../chat/adaptive-project.js').AdaptiveProject) {
   const { observation, assignments, questions, usage } = project.view;
   return [
@@ -126,7 +133,7 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
               ' · ' +
               flowLine(attempt.recipient) +
               ' · ' +
-              attempt.effort +
+              projectEffort(attempt) +
               ' · ' +
               String(attempt.requests) +
               ' requests · ' +
@@ -264,7 +271,8 @@ function openInline(
           ' · ' +
           flowLine(a.recipient) +
           ' · ' +
-          a.effort,
+          projectEffort(a) +
+          (a.outcome ? ' · ' + flowLine(a.outcome) : ''),
         String(a.requests) +
           ' requests · ' +
           (a.tokens ? activityTokens(a.tokens, a.usageComplete) : 'usage unknown') +
