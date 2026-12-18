@@ -20,6 +20,12 @@ export class WorkMandate {
   get targeted() {
     return !!this.#target;
   }
+  /** Capture once per request. Dispatch still owns the atomic claim. */
+  targetOffer(): string | false | undefined {
+    if (!this.#target) return;
+    if (this.#taken || !this.#target.current()) return false;
+    return this.#target.intent === 'continue' ? 'delegation_control' : 'delegate_task';
+  }
   get submitted() {
     return this.#taken;
   }

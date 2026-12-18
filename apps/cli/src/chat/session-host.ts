@@ -1820,7 +1820,7 @@ function buildSessionRuntime(
       toolChoice?.offered(offered);
     },
     checkToolBatch: (calls) => liveEvidence.work.check(calls),
-    ...liveMcpAdvertisement(mcp, pages ?? http, keyed, opts.workflows?.sharing),
+    ...liveMcpAdvertisement(mcp, pages ?? http, keyed, opts.workflows?.sharing, liveEvidence.work),
     ...(network
       ? {
           networkTools:
@@ -3096,6 +3096,7 @@ function liveMcpAdvertisement(
   http: Pick<NonNullable<ReturnType<typeof authoredHttp>>, 'available'> | undefined,
   keyed: ReturnType<typeof import('../web/keyed-session.js').keyedSession> | undefined,
   sharing: WorkflowSharing | undefined,
+  work: LiveEvidence['work'],
 ) {
   const refresh = client?.refreshToolDiscovery;
   const read = client?.availableToolIds;
@@ -3104,11 +3105,13 @@ function liveMcpAdvertisement(
   return {
     ...(attached ? { refreshToolAdvertisement: (signal: AbortSignalLike) => refresh(signal) } : {}),
     captureToolAdvertisement: () => {
+      const target = work.targetOffer();
       const available = attached ? read() : undefined;
       const enabled = http?.available() === true;
       const search = keyed?.available() === true;
       const names = sharing?.offered() === true;
       return (id: string) => {
+        if (target !== undefined && id !== target) return false;
         if (id === 'list_workflows') return names;
         if (id === 'http_request') return enabled;
         if (id === 'web_search') return search;

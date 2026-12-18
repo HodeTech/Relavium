@@ -96,6 +96,7 @@ class FakeChild implements DelegatedChildSession {
     start: (): void => undefined,
     lastRequestComposition: () => this.#sends,
     canContinueRecipient: () => !this.cancelled,
+    captureRecipientCheck: (): (() => boolean) => this.session.canContinueRecipient,
     sendMessage: (text: string): Promise<void> => {
       this.sent.push(text);
       this.#sends += 1;
@@ -4449,6 +4450,56 @@ it.each(['official', 'custom'] as const)(
           reasoning: endpoint === 'custom' ? 'unknown' : 'required',
         });
       }
+    } finally {
+      await host.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each(['pending', 'released'] as const)(
+  'withholds a %s catalog report after only the source account changes',
+  async (stage) => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-catalog-return-'));
+    const projectConfigDir = join(root, '.relavium');
+    const { host, children, outcomes } = rig({ projectConfigDir, cwd: root });
+    try {
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reader.agent.yaml'),
+        [
+          'id: reader',
+          'model: gpt-5.4',
+          'provider: openai',
+          'system_prompt: Review the notes.',
+        ].join('\n'),
+      );
+      const launch = await host.invokeCatalog('reader', { task: 'Read' });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const { id } = launch.worker;
+      await host.status([id], 1000);
+      const source = outcomes[0];
+      if (!source || !children[0]) throw new Error('Missing report');
+      let current = true;
+      vi.spyOn(children[0].session, 'canContinueRecipient').mockImplementation(() => current);
+      expect(host.isDeliveryPending(source)).toBe(true);
+      if (stage === 'released') {
+        host.recordDelivery(source, { state: 'sent' });
+        const review = host.operator.previewForget?.(id);
+        if (!review || !host.operator.confirmForget?.(review)) throw new Error('Missing context');
+        expect(host.operator.contextStatus?.(id)).toBe('released');
+      }
+      expect(host.operator.shareRefusal?.(id)).toBeUndefined();
+      current = false;
+      if (stage === 'pending') expect(host.isDeliveryPending(source)).toBe(false);
+      expect(host.operator.shareRefusal?.(id)).toContain('permission ended');
+      const read = { recipientSessionId: 'owner-session', maxLines: 100, stage: () => {} };
+      expect((await host.status([id], 0, read))[0]?.status).toBe('refused');
+      expect(
+        await host.control({ action: 'report', id, assignmentRevision: 1 }, read),
+      ).toHaveProperty('status', 'refused');
+      expect(host.operator.result(id)).toMatchObject({ result: 'found 3 issues' });
+      expect(children[0].sent).toHaveLength(1);
     } finally {
       await host.close();
       rmSync(root, { recursive: true, force: true });

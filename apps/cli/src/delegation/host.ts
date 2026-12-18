@@ -100,6 +100,7 @@ export interface DelegatedChildSession {
     ) => Promise<void>;
     readonly lastRequestComposition?: () => unknown;
     readonly canContinueRecipient?: () => boolean;
+    readonly captureRecipientCheck?: import('@relavium/core').AgentSession['captureRecipientCheck'];
     readonly conversationVisibility?: import('@relavium/core').AgentSession['conversationVisibility'];
     readonly retainedConversation?: import('@relavium/core').AgentSession['retainedConversation'];
     readonly completedTurnCount?: number;
@@ -299,7 +300,25 @@ interface HandoffSource {
   readonly id: string;
   readonly revision: number;
 }
+// Catalog agents may use a different account from their parent without
+// a WorkerRoute. Once released, keep only comparison capabilities.
+function catalogSourceCurrent(worker: Worker) {
+  if (worker.source !== 'catalog') return true;
+  try {
+    const built = worker.built;
+    const connection = (built?.workerConnection ?? worker.sourceConnection)?.();
+    if (connection === 'changed' || connection === 'pending') return false;
+    return built
+      ? built.session.canContinueRecipient?.() !== false
+      : worker.sourceCurrent?.() !== false;
+  } catch {
+    return false;
+  }
+}
+
 interface Worker {
+  sourceCurrent?: () => boolean;
+  sourceConnection?: import('../providers/route-spending.js').WorkerConnection;
   readonly handoff?: HandoffSource;
   readonly disclosures: Set<string>;
   readonly access: object;
@@ -754,6 +773,7 @@ export class DelegationHost {
         !source.settledOnce ||
         !this.#usableReport(source) ||
         source.taskOnly ||
+        !catalogSourceCurrent(source) ||
         (!!source.selection && !inspect(source.selection)) ||
         !this.#shared(source.disclosures, source.selection, inspect, source.access)
       )
@@ -764,6 +784,7 @@ export class DelegationHost {
   }
   #authorized(worker: Worker, inspect = inspectRoutes()) {
     return (
+      catalogSourceCurrent(worker) &&
       this.#handoffCurrent(worker.handoff, inspect) &&
       (worker.approvedRevision === worker.revision
         ? worker.retained?.(inspect) === true
@@ -2186,6 +2207,8 @@ export class DelegationHost {
       return 'One assignment only. Review a new task.';
     if (worker.agent.fallback_chain?.length)
       return 'Multiple routes configured. Start a new agent without earlier history.';
+    if (!catalogSourceCurrent(worker))
+      return 'Cannot verify the original account. Check /models before starting a new agent.';
     if (!worker.taskOnly && !this.#visible(worker, inspect))
       return 'Assignment ended or permission changed. Review models before continuing.';
     if (worker.isolated) return 'Independent input only. Start with a new clean brief.';
@@ -3166,6 +3189,16 @@ export class DelegationHost {
     void nested?.close().catch(() => undefined);
     const built = worker.built;
     if (built?.liveEvidence) worker.finalAttempts = built.liveEvidence.attempts;
+    if (built && worker.source === 'catalog') {
+      if (built.workerConnection) worker.sourceConnection = built.workerConnection;
+      if (built.session.canContinueRecipient) {
+        try {
+          worker.sourceCurrent = built.session.captureRecipientCheck?.() ?? (() => false);
+        } catch {
+          worker.sourceCurrent = () => false;
+        }
+      }
+    }
     delete worker.built;
     // Failed results acquire a return reservation in settle before
     // being indexed here. A delayed cancellation joins after settlement.

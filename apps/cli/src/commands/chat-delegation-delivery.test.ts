@@ -1282,6 +1282,58 @@ function measured(chunks: StreamChunk[]): StreamChunk[] {
   );
 }
 describe.each([false, true])('worker conversation on the inline host %s', (inline) => {
+  it('keeps the source comparison after the operator forgets a catalog session', async () => {
+    const dir = join(cwd, '.relavium', 'agents');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'reviewer.agent.yaml'),
+      [
+        'id: reviewer',
+        'provider: openai',
+        'model: gpt-6.1-terra',
+        'system_prompt: Review the notes.',
+      ].join('\n'),
+    );
+    let current = true;
+    const children = scriptedResolver([textTurn('LOCAL_REPORT')], 'openai');
+    const { delegation, handler, built, persister, close } = await openChat(
+      scriptedResolver([textTurn('Received')], 'openai'),
+      false,
+      false,
+      {
+        inline,
+        children: {
+          ...children,
+          resolveProvider: (...args) => {
+            const provider = children.resolveProvider(...args);
+            return provider && { ...provider, recipientCurrent: () => current };
+          },
+        },
+      },
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const first = await delegation.delegates.invokeAgent('reviewer', { task: 'Review' });
+      if (first.status !== 'accepted') throw new Error('Missing catalog worker');
+      const id = first.worker.id;
+      const tree = handler.reports?.activity?.delegations?.operator;
+      await vi.waitFor(() => expect(tree?.delivery?.(id, 1)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      const review = tree?.previewForget?.(id);
+      if (!review || !tree?.confirmForget?.(review)) throw new Error('Expected a retained context');
+      expect(tree.contextStatus?.(id)).toBe('released');
+      expect(tree.shareRefusal?.(id)).toBeUndefined();
+      current = false;
+      expect(built.session.canContinueRecipient()).toBe(true);
+      expect(tree.shareRefusal?.(id)).toContain('permission ended');
+      expect(tree.result(id)).toMatchObject({ result: 'LOCAL_REPORT' });
+    } finally {
+      await close();
+    }
+  });
+
   it.each(['direct', 'catalog', 'none', 'window', 'cap', 'turn'])(
     'checks %s continuity after an unrelated parent message',
     async (mode) => {
@@ -1562,6 +1614,9 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
         await chips.submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
         expect(sent).toHaveBeenCalledOnce();
         expect(requests.length).toBeGreaterThanOrEqual(2);
+        expect(requests[1]?.tools?.map((tool) => tool.name)).toEqual([
+          intent === 'continue' ? 'delegation_control' : 'delegate_task',
+        ]);
         const label = {
           continue: 'Continue with this agent',
           independent: 'Start independently',
@@ -1577,6 +1632,8 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
           return;
         }
         await vi.waitFor(() => expect(children).toHaveLength(2));
+        expect(requests[2]).toBeDefined();
+        expect(requests[2]?.tools ?? []).toEqual([]);
         const next = JSON.stringify(children[1]?.messages);
         expect(next).toContain(text);
         expect(next).not.toMatch(/BIASED_ROLE|MODEL_CONTEXT|MODEL_GUIDANCE|bait\.md/u);

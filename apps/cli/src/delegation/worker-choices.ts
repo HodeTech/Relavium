@@ -635,15 +635,29 @@ export class WorkerChoices {
                 .filter((g) => g.purpose === query.purpose && !g.closed && !g.owner)
                 .map((g) => [identity(g.entry), g]),
             );
+            // A facts-only decision must never replace an assignment
+            // permission, including an expired pin. Check the whole group
+            // before applying any part of this review.
+            if (
+              decision.permission === 'discover' &&
+              selected.some((item) => {
+                const grant = item && existing.get(identity(item.entry));
+                return grant && grant.scope !== 'discover' && !grant.current(reviewed);
+              })
+            )
+              return refuse(
+                'A sending permission changed. Review or withdraw it in Activity before sharing model facts.',
+              );
             for (const item of selected) {
               if (!item?.witness) continue;
               const previous = existing.get(identity(item.entry));
               const equivalent = previous?.current(reviewed);
               if (
-                equivalent &&
                 previous &&
-                (decision.permission === 'discover' ||
-                  (previous.scope === decision.permission && previous.effort === pinned))
+                ((decision.permission === 'discover' && previous.scope !== 'discover') ||
+                  (equivalent &&
+                    previous.scope === decision.permission &&
+                    previous.effort === pinned))
               )
                 continue;
               const key = opaque();

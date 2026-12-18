@@ -3793,3 +3793,51 @@ All 28 tasks and seven builds passed. CLI passed 37,025 with 84 skipped.
 The 177 bootstrap controls passed. Bundle closure remained 252 outputs,
 1,181 inputs and 18 dependencies. The 571 pinned CLI cases matched.
 Usage and secrets mutation sites matched, 23 and 141 respectively.
+
+### Step 7a · Eleventh cumulative D64 review
+
+Two fresh reviewers examined `fc5718189..7a9aef537`. General review
+reported one medium finding. The separate security sitting reported
+two medium findings. Neither found a blocker or a high issue.
+
+- Activity enforced the targeted assignment at dispatch while offering
+  thirteen tools. On both hosts, the ten targeting cases now check
+  that the first request offers just the intended tool and the next
+  offers none. Both the advertisement and the dispatch check apply.
+- After a mode change, sharing only capabilities could remove an
+  expired chat effort limit. Check the whole selected group before
+  applying any facts-only change. Keep the restriction visible until
+  the operator reviews or withdraws it.
+- Changing a catalog worker's account alone left the report available
+  for return and reuse. Pending delivery and released context tests
+  reproduced this separately. Recheck the original account through
+  the same opaque lifetime, including fallback. Retain comparison
+  callbacks after release, without keeping the child conversation.
+  Apply the check to inherited reports too. The real session tests
+  on both hosts retain the operator's local copy after Forget.
+
+All three cases failed before their fixes. The focused CLI run passed
+542 with one skip. Two further session integration tests passed. The
+core evidence suite passed all 12 cases. See the
+[delegation contract](../../../reference/contracts/delegation-io.md).
+
+On `7a9aef537`, repeated the isolated local chooser measurement
+after adding reasoning evidence. Synthetic connected inventories,
+one grouped discovery review, five warmups and 36 samples per row.
+The read payload was 2,515 bytes for six entries. Heap includes the
+inventory and spies after forced collection. No provider requests.
+The warm p95 stayed below the 100 ms first-page target in all four
+cases. These measurements exclude painting and operator time.
+
+| Purpose | Entries | First lookup ms | Review ms | Warm median / p95 / max ms | Heap change KiB |
+|---|---:|---:|---:|---:|---:|
+| Worker | 150 | 2.82 | 15.95 | 3.32 / 3.69 / 3.94 | 857 |
+| Workflow | 150 | 1.11 | 12.79 | 3.16 / 3.31 / 3.54 | 404 |
+| Worker | 1,000 | 1.29 | 86.77 | 21.87 / 23.88 / 23.96 | 2,038 |
+| Workflow | 1,000 | 1.42 | 85.52 | 21.79 / 22.38 / 22.71 | 1,927 |
+
+All 28 workspace tasks and seven builds passed. Core passed 6,796
+with one skip. CLI passed 37,029 with 84 skipped. The 177 bootstrap
+controls passed. Bundle closure remained 252 outputs, 1,181 inputs
+and 18 dependencies. All 571 pinned CLI cases matched, as did the
+23 usage and 141 secrets mutation sites.

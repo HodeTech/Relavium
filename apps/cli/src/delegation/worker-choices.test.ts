@@ -534,12 +534,22 @@ it('shows the exact local account label to the operator and falls back safely fo
 });
 
 it('keeps a stale inherited cap visible and closed until review or explicit withdrawal', async () => {
-  const { choices, mode } = inventory('chat', 'high');
+  const { choices, mode, review } = inventory('chat', 'high');
   const turn = {};
   choices.beginTurn(turn);
   const result = await choices.browse({ ...query, review: true, query: 'parent' }, 1, turn);
   if (!('models' in result)) throw new Error('Expected choices');
   mode('plan');
+  expect(choices.actions.inspect()[0]?.details).toContain('Expired');
+  review.mockImplementationOnce((request) => {
+    request.decision(
+      request.options.flatMap((option, index) => (option.title === parent.model ? [index] : [])),
+      'discover',
+    );
+    return Promise.resolve(true);
+  });
+  await choices.actions.review('worker');
+  expect(review).toHaveBeenCalledTimes(2);
   expect(choices.actions.inspect()[0]?.details).toContain('Expired');
   expect(choices.inheritedEffort('high')?.reason).toContain('expired');
   expect(choices.admit({ key: 'inherit' }, 'worker', true, {})).toMatchObject({

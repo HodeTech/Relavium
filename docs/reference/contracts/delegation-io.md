@@ -160,6 +160,10 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   The model receives neither
   the account check nor the local account label.
 
+Sharing names and capabilities preserves an existing assignment
+permission and its effort limit. If a selected permission has expired,
+review or withdraw it in Activity before sharing the group.
+
 A task permission covers one accepted assignment per selected choice in
 the current user turn. From idle Settings the window ends after the
 next submitted user message, including a selection through Activity,
@@ -232,6 +236,18 @@ assignment retains the restrictions of the model information used in
 its brief, through follow-ups and return. A reviewed handoff also depends
 on the source assignment. Temporary choice handles belong only in
 the selection field. Remove them from free text before dispatch.
+
+When the operator selects a particular assignment in Activity, offer
+only the corresponding tool for that request. After the assignment
+is taken, offer no further tools for that turn. Dispatch checks the
+exact action and destination independently.
+
+A catalog specialist can use a separate connection. Recheck its
+original account before automatic return, model access or reuse in a
+handoff, even if the parent account stayed the same. Releasing a
+conversation preserves the account check for the lifetime of its local
+report. If verification fails, the operator can still inspect the report
+locally.
 
 After a one-task return, the parent cannot discover or reopen that
 assignment. The operator can select **Continue with this agent** in
