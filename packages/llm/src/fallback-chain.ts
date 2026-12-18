@@ -1554,6 +1554,11 @@ export class FallbackChain {
               },
         );
         if (step.kind === 'timeout') {
+          // Request teardown immediately, followed by the independently
+          // retained return in finally (ADR-0103). Only close an acquired
+          // iterator. Retrying construction after a throw can orphan the
+          // first invocation when a deadline wins the race.
+          this.#closeIterator(iterator);
           if (
             record.providerInvoked &&
             record.invocation !== undefined &&
@@ -2059,12 +2064,7 @@ export class FallbackChain {
       return plain.done === true ? { kind: 'done' } : { kind: 'chunk', chunk: plain.value };
     }
     const raced = await deadline.race(next);
-    if (raced.outcome === 'deadline') {
-      // Best-effort teardown, deliberately NOT awaited without bound: a hung iterator must not hang the
-      // cleanup too. The guarantee is caller liveness, not resource termination (ADR-0082 §5).
-      this.#closeIterator(openIterator());
-      return { kind: 'timeout' };
-    }
+    if (raced.outcome === 'deadline') return { kind: 'timeout' };
     return raced.value.done === true
       ? { kind: 'done' }
       : { kind: 'chunk', chunk: raced.value.value };
