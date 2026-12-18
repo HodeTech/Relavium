@@ -8,7 +8,7 @@ import {
   GeneratedPolicyError,
 } from '@relavium/authoring';
 import { WorkflowEngine } from '@relavium/core';
-import { ownUsageEvidence, type LlmProvider, type StreamChunk } from '@relavium/llm';
+import { makeLlmError, ownUsageEvidence, type LlmProvider, type StreamChunk } from '@relavium/llm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as engineBuilder from '../engine/build-engine.js';
@@ -201,6 +201,49 @@ describe('an inline generated workflow', () => {
     });
     expect(allowed.status).toBe('completed');
   });
+
+  it.each([false, true])(
+    'attributes a cancelled task to its actual cause (operator %s)',
+    async (operator) => {
+      const { cwd, home } = root();
+      const controller = new AbortController();
+      const error = makeLlmError({
+        provider: 'anthropic',
+        kind: 'cancelled',
+        message: 'private failure',
+      });
+      const result = await runInlineWorkflow({
+        yaml: WORKFLOW,
+        providers: scriptedResolver([[{ type: 'error', error }]], 'anthropic', () => {
+          if (operator) controller.abort();
+        }),
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+        signal: controller.signal,
+      });
+      expect(result.status).toBe('failed');
+      if (result.status !== 'failed') return;
+      expect(result.reason).not.toContain('private failure');
+      if (operator) {
+        expect(result.cancelled).toBe(true);
+        expect(result.summary?.some((row) => row.failure === 'initiating')).toBe(false);
+        expect(result.summary?.find((row) => row.nodeId === 'review')).toMatchObject({
+          stoppedBy: 'operator',
+        });
+        return;
+      }
+      expect(result.summary?.[0]).toMatchObject({
+        nodeId: 'review',
+        status: 'failed',
+        failure: 'initiating',
+        attemptNumber: 1,
+        code: 'cancelled',
+      });
+      expect(result.reason).toContain('Task review (attempt 1)');
+    },
+  );
 
   it('marks a pre-start abort as cancelled rather than as an execution failure', async () => {
     const { cwd, home } = root();

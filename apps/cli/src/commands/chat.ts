@@ -3019,6 +3019,16 @@ export function createChatLineHandler(
     });
   const modelSettingsCwd = built.context.workingDir;
   const preferenceDirectory = built.preferenceDirectory ?? (() => modelSettingsCwd);
+  // A report can spend time in the draft or awaiting admission after the
+  // budget read. Revalidate the original project at each transfer boundary.
+  const reportWorkspaceCurrent = () => {
+    try {
+      preferenceDirectory();
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const readModelConfig = () =>
     wiring.startingModes?.read(modelSettingsCwd) ??
     loadResolvedConfig({ cwd: modelSettingsCwd, configPath: deps.global.configPath });
@@ -4720,7 +4730,8 @@ export function createChatLineHandler(
             !built.workOwner?.signal.aborted &&
             !persister.durabilityFailure &&
             built.session.canContinueRecipient() &&
-            built.liveEvidence?.available() === true,
+            built.liveEvidence?.available() === true &&
+            reportWorkspaceCurrent(),
           mode: () => store.getSnapshot().mode,
           delivery: (id, revision) => delegationHost.delivery(id, revision),
           show: store.showReports,

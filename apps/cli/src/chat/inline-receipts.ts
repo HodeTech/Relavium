@@ -91,9 +91,15 @@ export class InlineReceipts {
           ...(waiting?.length ? { waitingFor: waiting.slice(0, 8) } : {}),
           ...(waiting && waiting.length > 8 ? { moreDependencies: waiting.length - 8 } : {}),
         });
+      } else if (
+        (row.status === 'failed' || row.status === 'cancelled') &&
+        row.nodeId === initiator
+      ) {
+        // A provider cancellation can itself have failed the run. The
+        // engine's named cause takes precedence over the node's code.
+        result.unshift({ ...row, status: 'failed', failure: 'initiating' });
       } else if (row.status === 'failed') {
-        if (row.nodeId === initiator) result.unshift({ ...row, failure: 'initiating' });
-        else result.push({ ...row, failure: initiator ? 'independent' : 'unattributed' });
+        result.push({ ...row, failure: initiator ? 'independent' : 'unattributed' });
       } else if (row.status === 'cancelled') {
         result.push({ ...row, failure: 'cancelled', stoppedBy });
       } else if (row.status === 'unsettled') result.push({ ...row, stoppedBy });

@@ -4,7 +4,7 @@
  * person typing anything. The child is a real `AgentSession` built by the delegated factory; its lifecycle
  * is also covered by `delegation/host.test.ts`.
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { createAutoAcceptance } from '../chat/auto-acceptance.js';
 import { StartingModeAuthority, networkSelection } from '../chat/starting-mode.js';
+import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { loadSessionActivity } from '../chat/session-activity.js';
@@ -91,7 +92,9 @@ async function openChat(
   const built = await buildChatSession({
     ...(withdrawn ? { startingMode: authority.explicit('auto') } : {}),
     operatorHomeDir: home,
-    ...(racing ? { undoConfig: resolveConfig({}).undo } : {}),
+    ...(racing
+      ? { undoConfig: resolveConfig({}).undo, fsPolicy: createFsPathPolicy({ workspaceDir: cwd }) }
+      : {}),
     requestContext: 'none',
     instructions: noInstructions,
     chat: {
@@ -956,7 +959,7 @@ it.each([
 );
 
 describe('reviewed result in a new instruction', () => {
-  it.each(['send', 'revision', 'route', 'plan', 'mode'] as const)(
+  it.each(['send', 'revision', 'route', 'plan', 'mode', 'workspace', 'late-workspace'] as const)(
     'keeps a reviewed attachment separate from instructions (%s)',
     async (scenario) => {
       const requests: LlmRequest[] = [];
@@ -973,7 +976,7 @@ describe('reviewed result in a new instruction', () => {
       );
       const { delegation, chat, built, persister, handler, close, policies } = await openChat(
         providers,
-        false,
+        scenario === 'workspace' || scenario === 'late-workspace',
         true,
       );
       try {
@@ -1017,8 +1020,24 @@ describe('reviewed result in a new instruction', () => {
             message: 'Do the next turn.',
           });
         if (scenario === 'mode') chat.setMode('ask');
+        const replaceWorkspace = () => {
+          renameSync(cwd, join(home, 'original'));
+          mkdirSync(cwd);
+        };
+        if (scenario === 'workspace') replaceWorkspace();
+        if (scenario === 'late-workspace') {
+          if (!built.undo) throw new Error('expected undo journal');
+          vi.spyOn(built.undo.journal, 'openExisting').mockImplementationOnce(() =>
+            Promise.resolve().then(replaceWorkspace),
+          );
+        }
         await chips.submit({ text, display: text, source: { text }, sent, pause });
-        if (scenario === 'route' || scenario === 'revision' || scenario === 'mode') {
+        if (scenario === 'workspace' || scenario === 'late-workspace') {
+          expect(() => built.preferenceDirectory?.()).toThrow();
+          expect(requests).toHaveLength(2);
+          expect(pause).not.toHaveBeenCalled();
+        }
+        if (scenario !== 'send' && scenario !== 'plan') {
           expect(sent).not.toHaveBeenCalled();
           expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain(text);
           expect(chat.getSnapshot().resultChips).toBeUndefined();

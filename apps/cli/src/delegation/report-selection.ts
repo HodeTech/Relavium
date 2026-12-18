@@ -109,15 +109,15 @@ export class ReportSelection implements WorkerAttachmentPort {
       row.parentId === undefined &&
       !row.question &&
       receipt !== undefined &&
-      receipt.label === report.delivery &&
-      this.#host.valid()
+      receipt.label === report.delivery
     );
   }
   #ready(): boolean {
     return (
       this.#reports.length > 0 &&
       this.#host.mode() === this.#mode &&
-      this.#reports.every((item) => this.#valid(item))
+      this.#reports.every((item) => this.#valid(item)) &&
+      this.#host.valid()
     );
   }
 
@@ -165,7 +165,7 @@ export class ReportSelection implements WorkerAttachmentPort {
       issue.version !== this.#version ||
       issue.mode !== this.#host.mode() ||
       !this.#valid(preview) ||
-      (this.#reports.length && !this.#ready())
+      !(this.#reports.length ? this.#ready() : this.#host.valid())
     )
       return { ok: false as const, reason: changed };
     if (!this.#host.idle() || this.#phase !== 'draft')

@@ -1110,3 +1110,88 @@ production projection. All 28 tasks and seven builds then passed. The
 CLI passed 36,283 tests with 84 skipped. The LLM suite passed 3,094
 with 11 skipped. Formatting, whitespace and relative link checks passed.
 All 141 secrets and 23 usage control anchors remained unique.
+
+### Step 4 · Cumulative review and separate security sitting
+
+The two reviewers examined the full change from `6bce2fb87` to
+`9d84933a5` independently. Each reported one Medium and requested
+changes. Neither reported a Blocker or High.
+
+**Report destination.** The budget check validated the project before
+preparation. Replacing that directory during the undo wait allowed a
+third provider request in the controlled delivery test. Earlier
+replacement paused the submission with the invalid chip still attached.
+Check the pinned directory once for the whole selection at each validity
+check, including preview, attachment, admission and the final revision
+check. Both cases now drop the stale selection, keep the person's
+instruction unsent and make no third request.
+
+**First failure.** A provider cancellation can fail the workflow.
+When the engine names that task as the cause, preserve its code but
+identify it as the initiating failure. The error and its first row now
+identify the task and attempt. Keep the existing treatment of cancelled
+siblings and operator stops.
+
+**Operator stop during stream construction.** The paired control
+exposed an additional issue. The engine delivered `run:cancelled` but
+the join still had an outstanding invocation after 60 seconds. In an
+isolated trace the timeout path had opened a second invocation to close
+an iterator that had never been acquired. The first invocation lost
+its retirement callback. There was no second provider call in the
+fixture. Close only the acquired iterator. Removing the early close
+entirely failed two existing lifetime tests. Keep both independently
+observed returns when there is an iterator, so
+[departure](../../../decisions/0103-a-paused-run-hands-off-its-local-producers-before-its-host-closes.md)
+still joins every outstanding operation.
+Two additional controls for interrupted construction failed before the
+change. Both cases now finish with one invocation, one attempt and no
+outstanding work. The provider lifetime, consumer return and invocation
+suites passed 77 tests.
+
+#### Activity measurements
+
+Used the same installed dependencies, the before and after sources
+above, an 80-column monochrome Ink test renderer and a closed dock.
+Timed a mount through reading and stripping the frame, with the
+projection ready before timing. Alternated the order within each pair.
+Four batches per case, each with ten warm-ups and thirty measured
+pairs, gave the following pooled times in milliseconds.
+
+| Running / recent completions | Median before | Median after | p95 before | p95 after |
+| --- | ---: | ---: | ---: | ---: |
+| 9 / 5 | 5.746 | 5.742 | 6.373 | 6.388 |
+| 20 / 0 | 5.704 | 5.681 | 6.579 | 6.530 |
+| 0 / 32 | 5.642 | 5.681 | 6.216 | 6.331 |
+
+The first 9 / 5 batch crossed the investigation threshold, from
+6.061 to 6.895 ms at p95. Three further paired batches retained in
+the table did not repeat the increase. All 720 measured frames showed
+the opener on one line. Excluded a preliminary harness that lacked the
+sibling JSX runtime binding and used the wrong host layout. Checked
+the column layout and opener before sampling. These are component
+measurements. They cannot establish physical display latency.
+
+Separately exercised a three-level projection at 20, 400 and 4,000
+synthetic workers. Each size ran 5,000 synchronous cycles of changing
+a descendant, reading the summary and ancestor counts, acknowledging
+its alert and restoring the state. The observed p95 times were 0.0120,
+0.0114 and 0.0110 ms respectively. Checked the counts on every cycle
+and one notification per burst. These fixtures exercise the projection
+independently of launch limits.
+
+An additional independent review compared the two versions offline.
+Combining caller cancellation, deadline and both together with absent,
+partial and complete evidence produced nine cases. All nine earlier
+cases left one promise open and missed the final receipt. All nine
+corrected cases had one provider call, one pending and one final
+receipt on the same attempt, with no work outstanding. Cancellation
+won the simultaneous race. The complete three-input, two-output fixture
+cost 2,750 microcents once. Missing and partial evidence remained
+unpriced. No actual billing was exercised.
+
+Lint rejected an unnecessary async declaration in the directory
+replacement fixture. Moved the actual replacement into the awaited
+journal continuation. All 28 lint, type and test tasks and seven
+builds passed. The CLI passed 36,287 tests with 84 skipped and the
+LLM package passed 3,096 with 11 skipped. Relative links, changed
+anchors, whitespace and all 164 control source locations checked.
