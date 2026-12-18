@@ -703,6 +703,60 @@ reconnect, expiry or a refusal. The host checks the latest admitted live
 schema on every dispatch and retires an older grant as soon as it learns of a
 difference. Lazy connect remains a separate decision.
 
+#### Optional discovery display index
+
+**Planned for MVP-12.**
+
+[ADR-0223](../../decisions/0223-separate-configuration-from-effective-access-in-the-cli.md)
+allows the interactive browser to remember admitted names. The
+digest-only v1 file still owns the observation. A single private sibling
+file `~/.relavium/mcp-cache/display-v1` pairs each connection key with
+the digest of its entire validated v1 observation, including registration,
+protocol, peer, times and ordered tool digests. From the very same
+admission map take the tool digest and at most the admitted ID and
+original name in position order. Use an opaque position and fixed reason
+for unsafe, altered or ambiguous names. Never store descriptions, schemas,
+values, credentials or arbitrary server prose here.
+
+Checksum the canonical version, connection, full observation digest
+and ordered display rows together with a distinct domain. This detects
+accidental corruption. It cannot prove an original name from a mapped
+ID. Recheck positions, digests, unique IDs, name mapping and text safety
+on read. Do not reconstruct a wire name from a normalized identifier.
+Ambiguity, including two indistinguishable observations with different
+original names, requires an opaque result or fresh check.
+
+Only the winning complete check can publish display data. A previous
+observation with an equal or later start supersedes a check. Under the
+same operator claim, verify the registration and connection revision,
+current discovery generation, cancellation and claim at publication.
+Commit the digest record first. A display write failure can leave a
+dated count. Revalidate the same winner and partition before showing
+names. A partial or failed check preserves an earlier observation only
+without contradictory evidence, for its original lifetime.
+
+Retain up to 64 connections and 256 positions per connection. Count
+serialized UTF-8 bytes including headers and orphans. The display file
+has a 2 MiB limit and each v1 observation with its display entry must
+fit in 2 MiB. The combined operator limit remains 128 MiB. Reclaim
+orphans and expired entries first, then oldest observation time with
+a stable connection key tie break. Require bounded directory access and
+owner checks. Stage one bounded replacement at a time, atomically
+replace it and remove abandoned staging files under the claim. Never
+publish on an incomplete inventory or extend the budget on cleanup failure.
+
+An expired, invalidated or changed proof cannot supply a name. Before
+claiming cross-process retirement, require durable invalidation or an
+observably changed registration or credential revision. If cleanup is
+uncertain, report it and retire local names. Detach and Stop Auto change
+separate permissions. Check freshness again while browsing. Preserve
+unsupported, empty, partial and unavailable observations separately.
+A missing index or earlier client can leave just a dated count and
+an explicit check action. Browsing never starts a program or connection,
+reads a credential value or sends a model request. A highlighted name
+is a navigation hint. Attachment and execution still require fresh
+evidence from their existing owners.
+
 ### Cancellation and outcomes
 
 Use the existing finite signal path through the manager and SDK transport.

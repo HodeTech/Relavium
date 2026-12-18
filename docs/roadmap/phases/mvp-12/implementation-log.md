@@ -1258,3 +1258,81 @@ the two verdicts.
 All 28 verification tasks and seven builds passed after the Low
 correction. The CLI passed 36,292 tests with 84 skipped. Relative
 links, changed anchors, whitespace and mutation locations checked.
+
+## Step 5 · Entry, access and tool choice
+
+### Review before development
+
+Read the [entry](entry-and-discovery.md), [access](access.md),
+[search](search-continuity.md), [MCP](mcp.md), [model](management.md#103-provider-model-and-budget-journeys)
+and [tool choice](tool-choice.md) specifications together with the
+[MVP-7 results](../mvp-7/results.md), [MVP-9 record](../mvp-9/implementation-log.md)
+and PR #109 corrections. Rechecked the Step 4 tool grants, lifetime,
+attachment and send boundaries. Keep the existing three hosts and
+their current permission, approval and accounting owners.
+
+Independent reviews of the two new decisions and the optional display
+index identified three points that affect implementation.
+
+- A declined action can reappear in the same response, a correction
+  or a later automatic delivery. A provider returning a tool result
+  can still report an unknown effect. Apply
+  [ADR-0247](../../../decisions/0247-keep-refused-or-uncertain-actions-from-switching-tools.md)
+  to actual offers and trusted outcomes. Treat automatic queue release
+  separately from deliberate submission. Recheck both in Q11.
+- An empty composer still leaves a conversation behind on `/clear`.
+  Use [one departure decision](../../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md)
+  including any loss counts. Keep the guarded first-run consent's
+  existing safe selection even when the affirmative row is first.
+- The discovery digest cannot reconstruct an original name. Specify
+  the [optional display index](../../../reference/shared-core/mcp-integration.md#optional-discovery-display-index)
+  before adding a reader. Keep the authoritative version, original
+  expiry, complete admission, ordered publication and aggregate limits.
+  Preserve an independent path to withdraw a real approval.
+
+A further review of the assembled drafts requested explicit queue
+timing, planned labels, dated amendment notes and an explicit refusal
+of silent fallback. The reviewer approved the revisions before
+activation. The maintainer delegated the decisions for this increment.
+
+### Plan and baseline
+
+1. Integrate a local sample, deliberate setup and first-message checks
+   with Home. Keep browsing, Help, the palette and typed commands in
+   agreement. Exercise Resume across page and folder boundaries in
+   the three hosts. Retain one unsent-work guard and preserve selection.
+2. Connect Settings, Web and Permissions. Compare configured and
+   effective access, including stale and unavailable decisions.
+   Recheck recipients at use and keep a single search route. Integrate
+   private MCP browsing with the existing review and withdrawal owners.
+3. Recheck provider, model, mode and budget actions against these
+   facts. Show the consequence before a switch. Bind command guidance
+   to the resulting model offer, keep earlier definitions recognizable
+   and test refusal handling separately from model preference.
+
+**Q11 before changes.** Captured the built-in root system prompt and
+ten offered schemas on `9052f5d9f` using a scripted resolver, production
+mode policies and two synthetic tools mapped by the MCP package.
+Ask, Accept edits and Auto had identical prompts and schemas in this
+fixture. Plan omitted commands and the two service tools. Used the
+common offer once per prompt with a local Devstral 24B instance.
+Passed only synthetic questions and tool definitions, with cloud
+disabled and the process limited to loopback. Temperature zero, seed
+45, 8,192 context tokens and a 220-token output cap. Never executed a
+model suggestion. The mode comparison concerns the offered tools.
+It cannot establish the result of a particular authorization check.
+
+Fixed the questions before changing guidance. Use pull request 42 in
+`example/project`, matching accounts and permissions, installed
+`gh` and an attached service. Ask separately for title, author, draft
+status, base branch, labels, creation date, milestone, head branch,
+state and URL. Compare explicit choices, adding a comment, a simulated
+denied read and an uncertain write.
+
+Of ten reads, the first proposal used the service six times, Git
+inspection three times and no tool once. One Git inspection was
+accompanied by the service in the same response. Zero chose the
+command first. Both explicit preferences were honored. The write
+used the service. After a simulated refusal the model proposed a
+command. After an uncertain write it proposed a service read.
+These are model observations with zero actual effects.
