@@ -915,8 +915,9 @@ in the publication path. The same review cannot be replayed. The original
 costs, receipts and dependent content remain associated with the same
 owner. A maintenance write conveys no authority to dispatch work.
 An unfiltered review can identify a structurally valid but withheld
-name by reference. Filtered results and their lookahead still require
-a visible name. Damaged metadata prevents review in both cases.
+name by reference. For a filter, use the same
+[visible matches](#bounded-session-discovery) as Resume.
+Damaged metadata prevents review in both cases.
 
 #### Title requests
 
@@ -1113,6 +1114,11 @@ a literal substring of the effective display label. Normalize both operands to
 NFKC, bound both original and comparison query to 256 UTF-16 units and
 escape LIKE metacharacters. Keep SQLite's existing case behavior. Validate
 the bounded page and lookahead before returning a filtered result.
+In Resume and Chat history, skip valid names withheld by current
+display policy. Count visible matches only, including the lookahead.
+If a literal match is withheld, continue from the last candidate
+inside the same read snapshot, in batches of at most 101. External
+cursors identify visible rows only. Reject damaged matching metadata.
 Limit defaults to 20 and is bounded to 1–100; the picker requests six.
 Ordering is `(updated_at DESC, id DESC)`, using bounded forward/backward keyset
 cursors and one lookahead row. Invalid options refuse with a fixed discovery

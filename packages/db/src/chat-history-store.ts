@@ -19,7 +19,13 @@ import {
   chatRemovals as removals,
   sessionNames as names,
 } from './schema.js';
-import { displayName, displayNameColumns } from './session-display-name.js';
+import {
+  displayName,
+  displayNameColumns,
+  matchingNamePage,
+  type TitlePolicy,
+  type NameBoundary,
+} from './session-display-name.js';
 import { withSessionMaintenance } from './session-usage-write.js';
 
 export type ChatHistoryAction = 'move' | 'restore';
@@ -52,14 +58,9 @@ export interface ChatHistoryOptions {
   readonly limit?: number;
   readonly query?: string;
 }
-interface Controls {
+interface Controls extends TitlePolicy {
   readonly heldSessions: () => ReadonlySet<string>;
   readonly writerHeld: (id: string) => boolean;
-  /** Bind the same terminal safety policy used by ordinary discovery. */
-  readonly acceptTitle?: (value: string) => boolean;
-  /** Only for an unfiltered surface that shows a stable reference in
-   * place of a valid name withheld by current display policy. */
-  readonly withholdRejectedTitle?: true;
   readonly now: () => number;
   readonly uuid: () => string;
 }
@@ -112,49 +113,59 @@ function page(
   )
     refuse();
   const pattern = '%' + query.replace(/[\\%_]/gu, '\\$&') + '%';
-  const result = on
-    .select({
-      id: sessions.id,
-      agentSlug: sessions.agentSlug,
-      updatedAt: sessions.updatedAt,
-      status: sessions.status,
-      canonical: sessionProject(),
-      removed: sessions.deletedAt,
-      operation: removals.operationId,
-      removedAt: removals.removedAt,
-      removedFrom: removals.workingDir,
-      nameRevision: names.revision,
-      ...displayNameColumns,
-      // An absent name may pass review. A damaged label hidden by the
-      // discovery projection must never become an unnamed selection.
-      unnamed: sql<number>`case when ${names.source}='none' and ${names.revision}=0
+  const fetch = (anchor: NameBoundary | undefined, size: number) =>
+    on
+      .select({
+        id: sessions.id,
+        agentSlug: sessions.agentSlug,
+        updatedAt: sessions.updatedAt,
+        status: sessions.status,
+        canonical: sessionProject(),
+        removed: sessions.deletedAt,
+        operation: removals.operationId,
+        removedAt: removals.removedAt,
+        removedFrom: removals.workingDir,
+        nameRevision: names.revision,
+        ...displayNameColumns,
+        // An absent name may pass review. A damaged label hidden by the
+        // discovery projection must never become an unnamed selection.
+        unnamed: sql<number>`case when ${names.source}='none' and ${names.revision}=0
         and ${names.value} is null and ${names.comparison} is null and ${names.clipped}=0
         and (${names.seed}='legacy' or
           (${names.seed} in ('pending','fixed') and ${sessions.title} is null)) then 1 else 0 end`,
-      usage: sessions.usageMutationRevision,
-      ack: sessions.usageAckRevision,
-      pending: sessions.usagePendingInvocations,
-      conservative: sessions.totalConservativeMicrocents,
-    })
-    .from(sessions)
-    .leftJoin(removals, eq(removals.sessionId, sessions.id))
-    .leftJoin(names, eq(names.sessionId, sessions.id))
-    .where(
-      and(
-        scope(action, project, !!selected),
-        restore && !selected ? eq(removals.workingDir, project) : undefined,
-        selected ? inArray(sessions.id, [...selected]) : undefined,
-        query ? sql`${names.comparison} like ${pattern} escape '\\'` : undefined,
-        cursor ? sql`(${time}, ${identity}) < (${after}, ${cursor.id})` : undefined,
-      ),
-    )
-    .orderBy(...(selected ? [] : [desc(time), desc(identity)]))
-    .limit(limit + 1)
-    .all();
-  // A filtered lookahead can disclose a match through the next cursor.
-  // Validate it before returning the page, without probing another writer.
-  const lookahead = result[limit];
-  if (query && lookahead && displayName(lookahead, deps.acceptTitle) === null) refuse();
+        usage: sessions.usageMutationRevision,
+        ack: sessions.usageAckRevision,
+        pending: sessions.usagePendingInvocations,
+        conservative: sessions.totalConservativeMicrocents,
+      })
+      .from(sessions)
+      .leftJoin(removals, eq(removals.sessionId, sessions.id))
+      .leftJoin(names, eq(names.sessionId, sessions.id))
+      .where(
+        and(
+          scope(action, project, !!selected),
+          restore && !selected ? eq(removals.workingDir, project) : undefined,
+          selected ? inArray(sessions.id, [...selected]) : undefined,
+          query ? sql`${names.comparison} like ${pattern} escape '\\'` : undefined,
+          anchor
+            ? sql`(${time}, ${identity}) < (${anchor.time}, ${anchor.id})`
+            : cursor
+              ? sql`(${time}, ${identity}) < (${after}, ${cursor.id})`
+              : undefined,
+        ),
+      )
+      .orderBy(...(selected ? [] : [desc(time), desc(identity)]))
+      .limit(size)
+      .all();
+  const result = query
+    ? matchingNamePage(
+        fetch,
+        (row) => (restore ? (row.removedAt ?? refuse()) : row.updatedAt),
+        deps,
+        limit,
+        refuse,
+      )
+    : fetch(undefined, limit + 1);
   const byId = new Map(result.map((row) => [row.id, row]));
   const included = selected
     ? selected.map((id) => byId.get(id) ?? refuse())
@@ -166,9 +177,9 @@ function page(
   const rows = included.map((row): ChatHistoryRow => {
     // Structural validation always precedes the live display policy. A
     // valid earlier spelling may be private under a newer terminal policy.
-    const name = displayName(row);
-    const withheld = name !== null && deps.acceptTitle?.(name) === false;
-    if (withheld && (query || !deps.withholdRejectedTitle)) refuse();
+    const name = query ? row.title : displayName(row);
+    const withheld = !query && name !== null && deps.acceptTitle?.(name) === false;
+    if (withheld && !deps.withholdRejectedTitle) refuse();
     const title = withheld ? null : name;
     if (
       !row.id ||

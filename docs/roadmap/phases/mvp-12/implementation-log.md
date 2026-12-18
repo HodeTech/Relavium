@@ -2687,3 +2687,46 @@ lint, type and test tasks plus seven builds. CLI passed 36,843 cases
 with 84 skipped and DB passed 1,565. The 571 pinned CLI cases remain
 unchanged. Bootstrap passed 177 controls and the closure check counted
 251 outputs, 1,174 inputs and 18 declared external dependencies.
+
+### Step 6b · Seventh cumulative D64 review
+
+The enforced package coverage run passed 520 files and 13,945 tests
+with 13 skips. Lines were 93.91%, branches 91.36% and functions 95.51%.
+
+Both reviewers of `4eed79252..b83a2eb49` reported one medium on
+the same search path and no other issues. Security passed 961 cases
+and tested 105 credential-shaped placements. General review checked
+45 accounting scenarios and 972 numeric clipping cases.
+
+The SQL match on an older private label could block a safe result
+sharing its prefix, even through the lookahead. It also produced an
+error where an unmatched search returned nothing. Both DB tests
+reproduced the refusal. Now the CLI readers skip a structurally valid
+withheld match before counting the visible page and lookahead. The
+internal keyset and the public cursor advance independently inside a
+single read snapshot. Keep the original damaged-record refusal.
+
+Passed the 48 DB discovery and archive tests, including forward and
+backward selection across 105 withheld rows. The 156 tests covering
+both picker scopes, history, paths and Resume passed. An independent
+check on the correction used 1,001 tied timestamps, 992 withheld names
+and page sizes 1, 6, 20 and 100. Each traversal returned the permitted
+rows exactly once and no match on a private fragment.
+
+For a separate timing check I used a migrated in-memory database with
+2,001 tied rows in the CLI. Half of the names were newly private.
+After one warm-up, ten reads of a six-row page had a sixth sorted
+observation and maximum of 1.16/3.86 ms for an ordinary match and
+0.68/0.85 ms for a miss. The one visible full-spelling match among
+1,000 private matches took 28.61/31.69 ms. Searching a fragment
+common to those private names took 28.34/30.86 ms and returned no
+rows. The host checks each matching candidate. Memory is bounded by
+the page size. Read time grows with the number of withheld matches.
+
+In four clean 80-column Home terminals with 14 withheld names and one
+visible match, Resume and Chat history each found only the visible
+chat in both renderers. The same reference appeared in all four runs.
+No sample included a private fragment. Passed 28 lint, type and test
+tasks, seven build tasks and the 177 compiled bootstrap controls.
+The CLI passed 36,844 cases with 84 skipped and DB passed 1,566.
+The package closure and 571 pinned CLI cases are unchanged.

@@ -777,8 +777,10 @@ it('restores a withheld name beside a visible one without relaxing filtered or d
   expect(page.rows.find((row) => row.id === 'a')).not.toHaveProperty('title');
   expect(page.rows.find((row) => row.id === 'b')?.title).toBe(ordinary);
   expect(JSON.stringify(page)).not.toContain('synthetic');
-  expect(() => history.list('restore', { query: 'password' })).toThrow(HistoryArchiveError);
-  expect(() => history.list('restore', { query: 'Check', limit: 1 })).toThrow(HistoryArchiveError);
+  expect(history.list('restore', { query: 'password' })).toEqual({ rows: [] });
+  const matches = history.list('restore', { query: 'Check', limit: 1 });
+  expect(matches.rows.map((row) => row.id)).toEqual(['b']);
+  expect(matches.next).toBeUndefined();
   const stale = await history.prepare('restore', 'all');
   expect(JSON.stringify(stale.rows)).not.toContain('synthetic');
   name.run(hidden, 'Different', 'a');

@@ -1,6 +1,6 @@
 import type { NameResult } from '../chat/rename.js';
 import { createChatNameStore, type Db } from '@relavium/db';
-import { chatReference, safeChatTitle, isDisplayableChatTitle } from '../chat/session-title.js';
+import { chatReference, safeChatTitle, chatHistoryTitlePolicy } from '../chat/session-title.js';
 import { createHash } from 'node:crypto';
 import type {
   SessionPageRow,
@@ -195,7 +195,7 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
       const result = deps.store.listSessionPage({
         limit: NATIVE_PICKER_PAGE_SIZE,
         title: query,
-        acceptTitle: isDisplayableChatTitle,
+        ...chatHistoryTitlePolicy,
         ...(allDirectories ? {} : { workingDir: deps.cwd }),
         ...(address.cursor === undefined ? {} : { cursor: address.cursor }),
         ...(address.direction === undefined ? {} : { direction: address.direction }),

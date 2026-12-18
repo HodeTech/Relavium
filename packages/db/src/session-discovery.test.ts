@@ -113,6 +113,37 @@ describe('bounded indexed session discovery', () => {
     );
   });
 
+  it('pages visible matches across private rows in both directions', () => {
+    seed('z', '/workspace', 'Fix CI');
+    seed('b', '/workspace', 'Fix CI again');
+    seed('a', '/workspace', 'Fix CI private tail');
+    for (let i = 0; i < 105; i++)
+      seed('p' + String(i), '/workspace', 'Fix CI private ' + String(i));
+    const opts = {
+      title: 'Fix CI',
+      limit: 1,
+      acceptTitle: (v: string) => !v.includes('private'),
+      withholdRejectedTitle: true as const,
+    };
+    const first = store.listSessionPage(opts);
+    expect(first.sessions.map((r) => r.id)).toEqual(['z']);
+    if (!first.next) throw new Error('Missing cursor');
+    const second = store.listSessionPage({ ...opts, cursor: first.next });
+    expect(second.sessions.map((r) => r.id)).toEqual(['b']);
+    expect(second.next).toBeUndefined();
+    if (!second.previous) throw new Error('Missing previous');
+    const back = store.listSessionPage({ ...opts, direction: 'backward', cursor: second.previous });
+    expect(back.sessions).toEqual(first.sessions);
+    expect(back.previous).toBeUndefined();
+    expect(store.listSessionPage({ ...opts, title: 'private' })).toEqual({ sessions: [] });
+    expect(store.listSessionPage({ ...opts, limit: 20 }).sessions.map((r) => r.id)).toEqual([
+      'z',
+      'b',
+    ]);
+    client.sqlite.exec("UPDATE session_names SET value='Invalid' WHERE session_id='p1'");
+    expect(() => store.listSessionPage(opts)).toThrow(SessionDiscoveryBoundaryError);
+  });
+
   it('checks the host projection before a matching row can authorize paging', () => {
     seed('z', '/workspace', 'Match one');
     seed('y', '/workspace', 'Match hidden');

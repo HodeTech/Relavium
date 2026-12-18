@@ -1,7 +1,13 @@
-import { displayName, displayNameColumns } from './session-display-name.js';
+import {
+  displayName,
+  displayNameColumns,
+  matchingNamePage,
+  type TitlePolicy,
+  type NameBoundary,
+} from './session-display-name.js';
 import { AgentSessionSchema, RelaviumError, chatNameQuery } from '@relavium/shared';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
-import type { Db } from './client.js';
+import type { Db, TxDb } from './client.js';
 import { agentSessions, sessionNames } from './schema.js';
 import { epochMsToIso, isoToEpochMs } from './time.js';
 
@@ -9,7 +15,7 @@ export interface SessionPageCursor {
   readonly updatedAt: string;
   readonly id: string;
 }
-export interface SessionPageOptions {
+export interface SessionPageOptions extends TitlePolicy {
   /**
    * Absent means every directory. This is discovery, never workspace authority. An undefined value is absent here (unlike
    * `SessionStore.listSessions`, where a present `workingDir` key is a scope even when undefined, and `countSessions`, where it is
@@ -18,8 +24,6 @@ export interface SessionPageOptions {
   readonly workingDir?: string;
   /** Literal title substring; SQL wildcards in the input remain literal. */
   readonly title?: string;
-  /** An additional display admission check, confined to the returned page and lookahead. */
-  readonly acceptTitle?: (value: string) => boolean;
   readonly cursor?: SessionPageCursor;
   readonly direction?: 'forward' | 'backward';
   readonly limit?: number;
@@ -103,46 +107,64 @@ export function listSessionPage(db: Db, options: SessionPageOptions = {}): Sessi
   if (comparison === undefined) throw new SessionDiscoveryBoundaryError();
   const pattern =
     comparison.length === 0 ? undefined : `%${comparison.replace(/[\\%_]/gu, '\\$&')}%`;
-  const rows = db
-    .select({
-      id: agentSessions.id,
-      ...displayNameColumns,
-      revision: sessionNames.revision,
-      agentSlug: agentSessions.agentSlug,
-      updatedAt: agentSessions.updatedAt,
-      workingDir: agentSessions.workingDir,
-    })
-    .from(agentSessions)
-    .leftJoin(sessionNames, eq(sessionNames.sessionId, agentSessions.id))
-    .where(
-      and(
-        isNull(agentSessions.deletedAt),
-        options.workingDir === undefined
-          ? undefined
-          : eq(agentSessions.workingDir, options.workingDir),
-        pattern === undefined
-          ? undefined
-          : sql`${sessionNames.comparison} like ${pattern} escape '\\'`,
-        after === undefined
-          ? undefined
-          : backward
-            ? sql`(${agentSessions.updatedAt}, ${agentSessions.id}) > (${isoToEpochMs(after.updatedAt)}, ${after.id})`
-            : sql`(${agentSessions.updatedAt}, ${agentSessions.id}) < (${isoToEpochMs(after.updatedAt)}, ${after.id})`,
-      ),
-    )
-    .orderBy(
-      backward ? asc(agentSessions.updatedAt) : desc(agentSessions.updatedAt),
-      backward ? asc(agentSessions.id) : desc(agentSessions.id),
-    )
-    .limit(limit + 1)
-    .all();
+  const fetch = (on: Db | TxDb, anchor: NameBoundary | undefined, size: number) =>
+    on
+      .select({
+        id: agentSessions.id,
+        ...displayNameColumns,
+        revision: sessionNames.revision,
+        agentSlug: agentSessions.agentSlug,
+        updatedAt: agentSessions.updatedAt,
+        workingDir: agentSessions.workingDir,
+      })
+      .from(agentSessions)
+      .leftJoin(sessionNames, eq(sessionNames.sessionId, agentSessions.id))
+      .where(
+        and(
+          isNull(agentSessions.deletedAt),
+          options.workingDir === undefined
+            ? undefined
+            : eq(agentSessions.workingDir, options.workingDir),
+          pattern === undefined
+            ? undefined
+            : sql`${sessionNames.comparison} like ${pattern} escape '\\'`,
+          anchor
+            ? backward
+              ? sql`(${agentSessions.updatedAt}, ${agentSessions.id}) > (${anchor.time}, ${anchor.id})`
+              : sql`(${agentSessions.updatedAt}, ${agentSessions.id}) < (${anchor.time}, ${anchor.id})`
+            : after === undefined
+              ? undefined
+              : backward
+                ? sql`(${agentSessions.updatedAt}, ${agentSessions.id}) > (${isoToEpochMs(after.updatedAt)}, ${after.id})`
+                : sql`(${agentSessions.updatedAt}, ${agentSessions.id}) < (${isoToEpochMs(after.updatedAt)}, ${after.id})`,
+        ),
+      )
+      .orderBy(
+        backward ? asc(agentSessions.updatedAt) : desc(agentSessions.updatedAt),
+        backward ? asc(agentSessions.id) : desc(agentSessions.id),
+      )
+      .limit(size)
+      .all();
+  const rows =
+    pattern === undefined
+      ? fetch(db, undefined, limit + 1)
+      : db.transaction((tx) =>
+          matchingNamePage(
+            (anchor, size) => fetch(tx, anchor, size),
+            (row) => row.updatedAt,
+            options,
+            limit,
+            () => {
+              throw new SessionDiscoveryBoundaryError();
+            },
+          ),
+        );
   const selected = rows
-    .map((row) => {
-      const title = displayName(row, options.acceptTitle);
-      if (pattern !== undefined && title === null) throw new SessionDiscoveryBoundaryError();
-      return { ...row, title };
-    })
-    .slice(0, limit);
+    .slice(0, limit)
+    .map((row) => ({
+      ...row,
+      title: pattern === undefined ? displayName(row, options.acceptTitle) : row.title,
+    }));
   const sessions = (backward ? selected.toReversed() : selected).map((row): SessionPageRow => {
     const parsed = IdentitySchema.safeParse({
       id: row.id,

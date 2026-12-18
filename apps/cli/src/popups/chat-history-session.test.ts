@@ -16,7 +16,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { chatHistoryTitlePolicy, chatReference } from '../chat/session-title.js';
-import { sameSelectedChat } from '../home/session-picker.js';
+import { createSessionPickerSource, sameSelectedChat } from '../home/session-picker.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadResolvedConfig } from '../config/load.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
@@ -634,6 +634,45 @@ it('does not accept an old selected revision after a title edit', async () => {
   ui.key('r');
   await ui.ready();
   expect(ui.draw()).toContain('0 selected');
+});
+
+it('omits older private matches before the picker or maintenance counts its page', async () => {
+  seed('a', 'Fix CI');
+  for (let i = 0; i < 12; i++)
+    seed('hidden-' + String(i), 'Fix CI password=synthetic-fixture-' + String(i));
+  seed('z', 'Fix CI again');
+  const store = createSessionStore(client.db);
+  const load = createSessionPickerSource({
+    store,
+    cwd,
+    now: Date.now,
+    assertAdmitting: () => {},
+    runRead: (operation) => operation(),
+  });
+  const signal = new AbortController().signal;
+  for (const all of [true, false]) {
+    for (const query of ['synthetic-fixture', 'absent']) {
+      const empty = await load(query, all, signal);
+      if ('unavailable' in empty) throw new Error('Unexpected refusal');
+      expect(empty.options).toHaveLength(0);
+      expect(empty.next).toBeUndefined();
+    }
+    const visible = await load('Fix CI', all, signal);
+    if ('unavailable' in visible) throw new Error('Missing visible titles');
+    expect(visible.options).toHaveLength(2);
+    expect(visible.next).toBeUndefined();
+    expect(JSON.stringify(visible.options)).not.toMatch(/synthetic|password|hidden/iu);
+  }
+  const ui = rig();
+  for (const action of ['move', 'restore'] as const) {
+    const first = ui.store.list(action, { query: 'Fix CI', limit: 1 });
+    if (!first.next) throw new Error('Expected a visible continuation');
+    const last = ui.store.list(action, { query: 'Fix CI', limit: 1, cursor: first.next });
+    expect([...first.rows, ...last.rows].map((row) => row.id)).toEqual(['z', 'a']);
+    expect(last.next).toBeUndefined();
+    expect(ui.store.list(action, { query: 'synthetic-fixture' })).toEqual({ rows: [] });
+    (await ui.store.prepare(action, 'all')).publish();
+  }
 });
 
 it.each(['alt', 'inline'] as const)(

@@ -38,3 +38,58 @@ export function displayName(
     return null;
   return checked.value;
 }
+
+export interface NameBoundary {
+  readonly time: number;
+  readonly id: string;
+}
+
+export interface TitlePolicy {
+  readonly acceptTitle?: (value: string) => boolean;
+  /** The host can identify an otherwise valid but withheld name by
+   * reference on unfiltered pages. A filtered page must omit it. */
+  readonly withholdRejectedTitle?: true;
+}
+
+/** The caller owns a single read snapshot. Filter the literal SQL
+ * candidates before counting either a match or the next-page witness.
+ * Hidden names can consume several bounded reads without entering the
+ * returned page or cursor. Never step past damaged metadata. */
+export function matchingNamePage<
+  T extends Parameters<typeof displayName>[0] & { readonly id: string },
+>(
+  fetch: (after: NameBoundary | undefined, size: number) => readonly T[],
+  timeOf: (row: T) => number,
+  policy: TitlePolicy,
+  limit: number,
+  invalid: () => never,
+): T[] {
+  const visible: T[] = [];
+  let after: NameBoundary | undefined;
+  for (;;) {
+    const size = after ? Math.max(32, limit + 1) : limit + 1;
+    const rows = fetch(after, size);
+    for (const row of rows) {
+      const name = displayName(row);
+      if (name === null) return invalid();
+      if (policy.acceptTitle?.(name) === false) {
+        if (!policy.withholdRejectedTitle) return invalid();
+        continue;
+      }
+      visible.push(row);
+      if (visible.length > limit) return visible;
+    }
+    const last = rows.at(-1);
+    if (!last || rows.length < size) return visible;
+    const time = timeOf(last);
+    if (
+      !Number.isSafeInteger(time) ||
+      typeof last.id !== 'string' ||
+      !last.id ||
+      last.id.includes('\0') ||
+      (after?.time === time && after.id === last.id)
+    )
+      return invalid();
+    after = { time, id: last.id };
+  }
+}
