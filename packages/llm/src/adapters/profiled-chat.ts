@@ -438,7 +438,44 @@ function chatUsage(
   return interruptedUsage(usage, authoritative);
 }
 
-export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmProvider {
+/** A transport may return a buffered receipt after withdrawal. Read only that
+ * response, with no new dispatch, retry or unbounded wait for more bytes. */
+async function lateReceipt(response: Response): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('missing response');
+  let cancelled: Promise<void> | undefined;
+  const cancel = () => {
+    cancelled ??= reader.cancel().catch(() => {});
+  };
+  const timer = setTimeout(cancel, 50);
+  try {
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let text = '';
+    let bytes = 0;
+    for (let i = 0; i < 256; i++) {
+      const chunk = await reader.read();
+      if (cancelled) break;
+      if (chunk.done) return JSON.parse(text + decoder.decode());
+      const value: unknown = chunk.value;
+      if (!(value instanceof Uint8Array)) break;
+      bytes += value.byteLength;
+      if (bytes > 65536) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    throw new Error('incomplete response');
+  } finally {
+    clearTimeout(timer);
+    cancel();
+    await cancelled;
+    reader.releaseLock();
+  }
+}
+
+export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProvider {
+  const binding: ProfiledRouteBinding = Object.freeze({
+    ...source,
+    profile: { ...source.profile, compat: { ...source.profile.compat } },
+  });
   if (binding.profile.protocol !== 'openai-chat')
     throw routeCallError(
       binding.id,
@@ -462,15 +499,20 @@ export function createProfiledChatAdapter(binding: ProfiledRouteBinding): LlmPro
         const output = new ProviderOutputGuard(binding.id);
         let usage: UsageEvidence | undefined;
         try {
-          const response = await postProfiledRoute(
-            binding,
-            '/chat/completions',
-            body,
-            work,
-            output,
-            options,
-          );
-          const value: unknown = await work.retainWork(() => response.json());
+          const value: unknown = await work.retainWork(async () => {
+            const response = await postProfiledRoute(
+              binding,
+              '/chat/completions',
+              body,
+              work,
+              output,
+              options,
+            );
+            if (req.exactOneShot && binding.credentialMode === 'none' && work.signal.aborted)
+              return lateReceipt(response);
+            work.assertActive();
+            return response.json();
+          });
           const observed = usageFrame.safeParse(value);
           if (observed.success)
             usage = chatUsage(observed.data.usage, binding, req, false, output, cap);

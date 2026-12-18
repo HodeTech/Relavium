@@ -1725,6 +1725,37 @@ describe('ADR-0244 title route isolation', () => {
       expect(supportsChatTitle(candidate, model)).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
   });
+  it.each(['stalled', 'oversize', 'malformed'] as const)(
+    'bounds a %s body arriving after cancellation',
+    async (mode) => {
+      const controller = new AbortController();
+      const cancel = vi.fn();
+      const fetch = vi.fn<ProviderFetch>((_url, _init, work) => {
+        work?.markChatDispatched?.();
+        controller.abort();
+        return Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(stream) {
+                if (mode === 'oversize') stream.enqueue(new Uint8Array(65537));
+                if (mode === 'malformed') {
+                  stream.enqueue(new TextEncoder().encode('{'));
+                  stream.close();
+                }
+              },
+              cancel,
+            }),
+          ),
+        );
+      });
+      const provider = adapter(fetch, false, false, false, {}, local);
+      await expect(
+        provider.generate({ ...request, exactOneShot: true, signal: controller.signal }, ''),
+      ).rejects.toBeDefined();
+      expect(fetch).toHaveBeenCalledOnce();
+      if (mode !== 'malformed') expect(cancel).toHaveBeenCalledOnce();
+    },
+  );
   it.each(['opaque-fixture', 'ｏｐａｑｕｅ-fixture', 'ordinary text'])(
     'withholds one-shot output and retains usage if a key was unexpectedly attached (%s)',
     async (content) => {
