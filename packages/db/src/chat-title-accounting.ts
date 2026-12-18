@@ -210,7 +210,7 @@ function verifyAdmission(
       automatic.unknown !== 0 ||
       suggestion.unknown !== 0)
   )
-    return refuse();
+    throw new SessionUsageError('title_limit');
   if (tokens || usd) {
     // A managed session update can leave perfectly valid coverage flags while
     // its saved counters disagree with the model ledger. Compare both axes
@@ -271,8 +271,9 @@ function verifyAdmission(
           suggestion.output,
       ) >= tokens)
   )
-    return refuse();
-  if (usd && natural(natural(root.cost) + natural(root.conservative)) >= usd) return refuse();
+    throw new SessionUsageError('title_limit');
+  if (usd && natural(natural(root.cost) + natural(root.conservative)) >= usd)
+    throw new SessionUsageError('title_limit');
 }
 
 function key(receipt: SessionUsageReceipt, purpose: ChatTitlePurpose) {
@@ -365,15 +366,9 @@ export function checkTitlePublication(tx: TxDb, receipt: SessionUsageReceipt, cl
   verifyTitleScope(tx, receipt.sessionId, receipt.model, claim);
   const row = matching(tx, receipt, claim);
   checkTitleSpend(tx, claim.attemptId, receipt, 'publication', 0);
-  // Initially only verified zero-rate deployments qualify.
-  if (
-    row.state !== 'settled' ||
-    row.calls < 1 ||
-    row.costMicrocents !== 0 ||
-    row.unknown !== 0 ||
-    !row.chargedAt
-  )
-    return refuse();
+  // The association and state describe this invocation. Lifetime unknowns
+  // still gate a binding budget, but cannot invalidate a later verified receipt.
+  if (row.state !== 'settled' || row.calls < 1 || !row.chargedAt) return refuse();
 }
 
 /** Caller has already proved possession of the receipt on the original connection. */
@@ -401,7 +396,12 @@ export function settleTitle(
           unknown: natural(prior.unknown + (result === 'incomplete' ? 1 : 0)),
         }
       : {
-          state: 'settled' as const,
+          // Only a verified zero-rate receipt is publishable. Keep all
+          // counters even for an unpriced or unexpectedly billed attempt.
+          state:
+            result.priced && result.costMicrocents === 0
+              ? ('settled' as const)
+              : ('closed' as const),
           unknown: natural(
             prior.unknown - (prior.state === 'incomplete' ? 1 : 0) + (result.priced ? 0 : 1),
           ),

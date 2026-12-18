@@ -22,6 +22,7 @@ import {
   titleDatabase,
   openTitleDatabase,
   checkTitleHandoff,
+  checkTitlePublication,
   type TitleClaim,
 } from './chat-title-accounting.js';
 
@@ -302,6 +303,37 @@ describe('ADR-0244 root receipt and title subsets', () => {
       titles: { suggestion: { calls: 0, pending: 0, unknown: 0 } },
     });
   });
+  it('checks the latest suggestion independently of prior incomplete usage on an uncapped chat', () => {
+    const h = fixture();
+    const first = { ...h.claim, purpose: 'suggestion' as const, limits: { tokens: 0, usd: 0 } };
+    const previous = h.begin(first);
+    h.handoff(previous, first);
+    h.usage.disposition(previous, {
+      kind: 'incomplete',
+      evidence: { kind: 'missing', reason: 'interrupted' },
+    });
+    h.usage.retire(previous);
+    const current = { ...first, attemptId: next };
+    expect(() => h.begin({ ...current, limits: { tokens: 100, usd: 0 } })).toThrow();
+    const receipt = h.begin(current);
+    h.handoff(receipt, current);
+    const route = createRouteSpendStore(client.db);
+    route.settle(next, now + 1, {
+      kind: 'measured',
+      usage: { kind: 'complete', usage: { inputTokens: 24, outputTokens: 6 } },
+      from: now,
+      to: now + 1,
+    });
+    const verify = () => client.db.transaction((tx) => checkTitlePublication(tx, receipt, current));
+    expect(verify).toThrow();
+    expect(h.post(receipt, next, 0)).toBe(true);
+    expect(verify).not.toThrow();
+    expect(() =>
+      client.db.transaction((tx) => checkTitlePublication(tx, previous, first)),
+    ).toThrow();
+    expect(h.read().titles?.suggestion).toMatchObject({ calls: 1, unknown: 1, pending: 0 });
+  });
+
   it('blocks a second hold at handoff and preserves coverage on an incomplete receipt', () => {
     const h = fixture();
     const receipt = h.begin();

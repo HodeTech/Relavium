@@ -937,7 +937,11 @@ adds three pieces of state for [ADR-0244](../../decisions/0244-generate-chat-tit
   together. These are subsets of the session totals. Updates preserve
   activity order. The [CLI accounting owner](../../decisions/0249-use-one-cli-child-per-title-attempt-for-accounting.md)
   retains the original receipt until settlement. A pending or uncertain
-  result cannot publish a name.
+  result cannot publish a name. For titles, `settled` requires a priced
+  zero-cost receipt from this attempt. A charge outside that contract
+  still updates the totals and closes the attempt without publication.
+  An earlier unresolved charge still blocks a binding limit. It does
+  not invalidate a later, fully verified suggestion in an uncapped chat.
 
 For a downgrade, first retire the grant on the newer CLI, confirm the
 withdrawal, stop all writers and reconcile outstanding usage. Keep the
