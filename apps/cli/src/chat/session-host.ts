@@ -94,7 +94,11 @@ import {
 } from './inline-activity.js';
 import { inlineReceiptId } from './inline-usage.js';
 import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
-import { requiresVerifiedChatPricing, type ResolvedChatConfig } from '../config/resolve.js';
+import {
+  bindingChatCost,
+  requiresVerifiedChatPricing,
+  type ResolvedChatConfig,
+} from '../config/resolve.js';
 import { admitNestedAttempt } from '../engine/parent-budget.js';
 import { sessionAgentPricing } from '../engine/pricing-overlay.js';
 import { governedToolIds } from './chat-mode.js';
@@ -1568,7 +1572,7 @@ function buildSessionRuntime(
   });
   const moneyPort = money.turnPort(() => cumulativeCost);
   const parent = opts.delegationParent;
-  const maximum = opts.chat.onExceed === 'warn' ? undefined : opts.chat.maxCostMicrocents;
+  const maximum = bindingChatCost(opts.chat);
   const durableMaximum = parent === undefined ? maximum : parent.usdMaximum;
   const delegatedUsage: DelegatedUsageWriter = {
     sessionId,

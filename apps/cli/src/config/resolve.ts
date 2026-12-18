@@ -147,6 +147,17 @@ export interface ResolvedChatConfig {
   readonly reasoningEffort: ChatConfig['reasoning_effort'];
 }
 
+type ChatSpend = Pick<ResolvedChatConfig, 'maxCostMicrocents' | 'onExceed'>;
+
+/** Keep warnings and verified-price requirements separate from dispatch holds. */
+export function bindingChatCost(chat: ChatSpend) {
+  return chat.onExceed === 'warn' ? undefined : chat.maxCostMicrocents;
+}
+
+export function titleBudget(chat: ChatSpend & Pick<ResolvedChatConfig, 'maxTotalTokens'>) {
+  return { tokens: chat.maxTotalTokens ?? 0, usd: bindingChatCost(chat) ?? 0 };
+}
+
 export function requiresVerifiedChatPricing(
   chat: Pick<ResolvedChatConfig, 'maxCostMicrocents' | 'strictCostCap'>,
 ): boolean {

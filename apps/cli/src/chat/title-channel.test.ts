@@ -6,6 +6,7 @@ import { openTitleDatabase, spendOwnerSha256, spendUsageSha256 } from '@relavium
 import { openTitleAccount, type TitleAccountingEvent } from './title-accounting.js';
 import { createServer } from 'node:http';
 import { AgentSession, noRequestContext } from '@relavium/core';
+import { titleBudget } from '../config/resolve.js';
 import { project } from './session-title.js';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition';
@@ -532,6 +533,9 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     'lower output',
     'uneditable separator',
     'capped',
+    'warn only',
+    'binding cost',
+    'warn and tokens',
     'stopped',
     'unavailable',
     'broken',
@@ -654,19 +658,29 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
           round: 0,
           chainAttempt: 1,
         });
-        expect(
-          createSessionStore(h.client.db).recordSessionCost({
-            id: randomUUID(),
-            sessionId,
-            model,
-            ts: Date.now(),
-            usageReceipt: prior,
-            inputTokens: 12,
-            outputTokens: 3,
-            costMicrocents: 0,
-            priced: true,
-          }),
-        ).toBe(true);
+        const incomplete =
+          mode === 'warn only' || mode === 'binding cost' || mode === 'warn and tokens';
+        if (incomplete) {
+          expect(
+            createSessionUsageStore(h.client.db).disposition(prior, {
+              kind: 'incomplete',
+              evidence: { kind: 'missing', reason: 'not_reported' },
+            }),
+          ).toBe(true);
+        } else
+          expect(
+            createSessionStore(h.client.db).recordSessionCost({
+              id: randomUUID(),
+              sessionId,
+              model,
+              ts: Date.now(),
+              usageReceipt: prior,
+              inputTokens: 12,
+              outputTokens: 3,
+              costMicrocents: 0,
+              priced: true,
+            }),
+          ).toBe(true);
         const events: TitleAccountingEvent[] = [];
         let failed = false;
         if (mode === 'capped') {
@@ -678,7 +692,11 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
         const claim = {
           ...h.open.claim,
           connection: recipient.connection,
-          limits: { tokens: mode === 'capped' ? 15 : 0, usd: 0 },
+          limits: titleBudget({
+            maxTotalTokens: mode === 'capped' ? 15 : mode === 'warn and tokens' ? 1000 : 0,
+            maxCostMicrocents: incomplete ? 100_000_000 : 0,
+            onExceed: mode === 'binding cost' ? 'fail' : 'warn',
+          }),
         };
         const owner = await openTitleAccount({
           sessionId,
@@ -756,7 +774,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
               money: owner.money,
             },
           });
-          if (mode === 'capped') {
+          if (mode === 'capped' || mode === 'binding cost' || mode === 'warn and tokens') {
             await request.catch(() => undefined);
             await owner.close();
             expect(owner.status).toBe('limit');

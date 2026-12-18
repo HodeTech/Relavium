@@ -280,6 +280,7 @@ import {
 import {
   chatDriverPreferenceFields,
   describeBudget,
+  titleBudget,
   requiresVerifiedChatPricing,
   type ResolvedChatConfig,
 } from '../config/resolve.js';
@@ -3316,7 +3317,7 @@ export function createChatLineHandler(
           limits: () => {
             const chat = wiring.startingModes?.read(preferenceDirectory(), 'budget').config.chat;
             if (!chat) throw new Error('No current title budget.');
-            return { tokens: chat.maxTotalTokens ?? 0, usd: chat.maxCostMicrocents ?? 0 };
+            return titleBudget(chat);
           },
         })
       : undefined;

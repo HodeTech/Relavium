@@ -2567,3 +2567,38 @@ and the compiled internal entry without its parent.
 All 28 checks passed without cache reuse. All seven builds passed.
 The CLI ran 36,831 passing tests with 84 skipped. The usage controls
 and secret mutation counts match the observed inventory.
+
+### Step 6b · Fourth cumulative D64 review
+
+The general review of `4eed79252..b5bf284b9` found one medium.
+The separate security sitting returned zero at all levels and passed
+837 focused tests. Its offline checks included process takeover,
+contention, diagnostics refusal and a retired generation.
+
+The package coverage gate passed 520 files, 13,944 tests passing
+and 13 skipped. Coverage was 93.91% for lines and 91.35% for branches.
+The first bootstrap run failed to observe the compiled entry. Its
+modification time matched the second of the failure. I did not
+establish which process rewrote it. Rebuilt the CLI in isolation and
+verified the same entry inode and timestamp before and after all
+177 passing bootstrap controls. The bundle closure passed with 251
+outputs, 1,174 inputs and 18 declared external dependencies.
+
+With the same incomplete foreground receipt a USD warning alone
+prevented a title call. The existing root accounting owner correctly
+distinguished the warning. Use the same binding-cost decision at both
+checkpoints. Keep the live policy read, the root governor, the verified
+zero-price requirement and every token check. Of three new loopback
+cases only warn alone failed before correction. All three then passed.
+
+In three fresh Home terminals with a compiled CLI I simulated an
+ordinary streaming reply without usage and a complete 24-input,
+four-output title response. Each run enabled automatic titles and then
+approved one suggestion. With a $1 warning and no token cap both title
+requests settled separately. With a $1 hard cap, or the same warning
+and a 1,000-token cap, the server saw only the foreground request.
+The local name remained at revision one and there were no title receipts.
+
+The correction passed all 28 checks and seven builds. CLI totals were
+36,834 passing and 84 skipped. The 571 usage controls and secret control
+counts still match.
