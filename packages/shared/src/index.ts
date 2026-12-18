@@ -69,6 +69,7 @@ export * from './usage-coverage.js';
 
 export * from './usage-coverage-fold.js';
 export * from './delegation.js';
+export * from './adaptive-workflow.js';
 
 export {
   MAX_MEDIA_OBJECT_BYTES,
