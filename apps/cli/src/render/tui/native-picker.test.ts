@@ -322,6 +322,29 @@ describe('owned searchable session picker', () => {
     },
   );
 
+  it('retries a failed filter edit after renaming a row out of view without selecting a survivor', async () => {
+    let calls = 0;
+    const h = fixture(() =>
+      ++calls === 2
+        ? Promise.reject(new Error('read failed'))
+        : Promise.resolve({ ...page('survivor'), chooseAgain: true }),
+    );
+    h.controller.start();
+    await h.controller.whenSettled();
+    h.controller.input('a', {});
+    await h.controller.whenSettled();
+    expect(h.snapshot()).toMatchObject({ retryable: true, selected: -1 });
+    h.controller.input('', { return: true });
+    await h.controller.whenSettled();
+    expect(calls).toBe(3);
+    expect(h.snapshot()).toMatchObject({ retryable: false, selected: -1 });
+    h.controller.input('', { return: true });
+    expect(h.onChoose).not.toHaveBeenCalled();
+    h.controller.input('', { downArrow: true });
+    h.controller.input('', { return: true });
+    expect(h.onChoose).toHaveBeenCalledWith('survivor');
+  });
+
   it('shows fixed read failure and retries without reflecting its private cause', async () => {
     let calls = 0;
     const h = fixture(() =>

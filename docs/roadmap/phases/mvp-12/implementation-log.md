@@ -2050,3 +2050,45 @@ participant identification remains unmeasured.
 reported 36,779 passed and 84 skipped, the database 1,550 passed. The
 permanent CLI workload remains 571 across 11 files. All 164 targeted
 mutation sites remained unique.
+
+#### Cumulative review · retry and legacy readback
+
+The full independent review of `5cb8d373a..9e4c29b78` ran 558 cases
+and found two medium issues and one low. The separate security sitting
+ran 967 cases in 38 files and found none. Its additional real-store
+check kept reserved, pending, uncertain, dependent and unposted spending
+out of both maintenance selections. The recorded charge survived restore.
+
+Reproduced all three findings before changing the code.
+
+- After a rename left the filter, a transient first read consumed the
+  bookmark. Enter to retry silently selected the surviving row. Keep the
+  bookmark and rename notice for a successful read of that scope. A
+  changed list requires an arrow before resume or Actions.
+- An error on a later filter edit offered a retry but the selection
+  guard swallowed Enter. Retry now precedes that guard and selects
+  nothing by itself.
+- The older project ownership scan parses every workflow. A historical
+  fallback chain with two different attempt budgets for the same model
+  could pass the marker check, publish and prevent the next scan. Apply
+  the same parser before preview and publication for this path. Explicit
+  shell export outside the catalog preserves both budgets for repair.
+  A valid old chat can still export, rename and return to the same file.
+
+The first workspace run caught one in-product message naming a shell
+command. The corrected message explains that the chat is kept and the
+file needs repair outside the catalog. The command stays in the
+[export reference](../../../reference/contracts/agent-session-spec.md#export-to-workflow).
+All 147 focused checks passed. Enforced package coverage on the unchanged
+engine and stores passed with 13,896 tests, 13 skipped and 91.39% branch
+coverage. Database sync, test isolation, engine dependencies and the
+catalog contract also passed.
+
+The corrected run passed 28 workspace tasks and seven builds. The CLI
+reported 36,783 passed and 84 skipped. All 164 mutation anchors remained
+unique and the permanent CLI cohort held at 571 cases. A separate
+packaging check counted 269 runtime modules against the limit of 256.
+The package check stays open for the CLI entry work in 6b. A disposable
+build with three lazy command groups produced 249, passed 177 bootstrap
+controls, 129 packaging controls and 399 command tests. The limit and
+the offline provider definition boundary stay in force.

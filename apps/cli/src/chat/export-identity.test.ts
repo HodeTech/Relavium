@@ -57,11 +57,16 @@ afterEach(() => {
   client.sqlite.close();
   rmSync(root, { recursive: true, force: true });
 });
-function fixture(title?: string, legacy = false) {
+function fixture(
+  title?: string,
+  legacy = false,
+  agentSnapshot?: AgentSessionRecord['agentSnapshot'],
+) {
   const store = createSessionStore(client.db);
   const session: AgentSessionRecord = {
     id,
     agentSlug: 'coder',
+    ...(agentSnapshot ? { agentSnapshot } : {}),
     context: { workingDir: cwd, fsScopeTier: 'project' },
     status: 'active',
     totalInputTokens: 0,
@@ -191,6 +196,32 @@ describe('ADR-0243 · publication, review and provenance', () => {
 });
 
 describe('Q31 · saved, scripted and historical exports', () => {
+  it('refuses a legacy project scaffold its next ownership scan could not parse, keeping shell repair possible', () => {
+    const { options, path, read } = fixture(undefined, true, {
+      id: 'coder',
+      model: 'claude-opus-4-8',
+      provider: 'anthropic',
+      system_prompt: 'You are concise.',
+      fallback_chain: [
+        { model: 'alternate', provider: 'openai', max_attempts: 1 },
+        { model: 'alternate', provider: 'openai', max_attempts: 2 },
+      ],
+    });
+    expect(() => prepareSessionExport(options)).toThrow(/separate file outside the catalog/);
+    expect(() => exportSessionToProject(options)).toThrow(/separate file outside the catalog/);
+    expect(existsSync(path) ? readdirSync(path) : []).toEqual([]);
+    expect(read()?.seed).toBe('legacy');
+    const saved = exportSession({ ...options, outPath: 'repair.yaml', force: false });
+    const contents = readFileSync(saved.path, 'utf8');
+    expect(contents).toContain('max_attempts: 1');
+    expect(contents).toContain('max_attempts: 2');
+  });
+  it('recognizes its own legacy project scaffold after a rename', () => {
+    const { options, rename } = fixture(undefined, true);
+    const saved = exportSessionToProject(options, prepareSessionExport(options));
+    rename();
+    expect(exportSessionToProject(options, prepareSessionExport(options)).path).toBe(saved.path);
+  });
   it('preserves the first task and ignores a manual rename between review and write', () => {
     const { turn, rename, options } = fixture();
     turn('New task');

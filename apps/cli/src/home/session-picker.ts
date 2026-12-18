@@ -295,11 +295,17 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
         }),
       );
     const saved = initial;
-    initial = undefined;
     if (saved && saved.query === query && saved.allDirectories === allDirectories) {
       const { page, cursor, direction } = saved;
-      return readPage(cursor ? { page, cursor, direction } : first, saved, initialNotice);
+      // A busy first read must not turn a retry into a fresh selection.
+      return readPage(cursor ? { page, cursor, direction } : first, saved, initialNotice).then(
+        (result) => {
+          if (!('unavailable' in result) && !signal.aborted) initial = undefined;
+          return result;
+        },
+      );
     }
+    initial = undefined;
     return readPage(first);
   };
 }

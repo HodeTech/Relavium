@@ -1314,7 +1314,11 @@ reproducible; snapshots satisfying current authored validation round-trip):
   session, project, transcript and destination. For older records the
   project writer also checks existing file ownership by session ID.
   Unverified text, conflicts and incomplete ownership checks prevent a
-  project write. A manual rename cannot authorize it.
+  project write. A manual rename cannot authorize it. That ownership
+  scan parses the whole catalog, so a legacy scaffold must pass the same
+  parser before preview or publication. If a historical agent needs repair,
+  preserve it with `relavium chat-export <sessionId> --out <path>` outside
+  the catalog and review the file before adding it.
 - **Workflow `id`** — deterministic ASCII kebab-case, matching `kebabIdSchema`. The title undergoes
   NFKD compatibility decomposition, combining-mark removal, lowercase and explicit dotless-i (`ı` → `i`)
   and sharp-s (`ß` → `ss`) mappings; other non-ASCII runs become separators. The title slug is limited to

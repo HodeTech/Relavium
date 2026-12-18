@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   ADMISSION_CEILINGS,
   MAX_SOURCE_CHARS,
+  parseWorkflow,
   readSessionExportMarker,
   serializeWorkflow,
   SessionExportOriginError,
@@ -582,9 +583,9 @@ function exportScaffold(loaded: ReturnType<typeof loadExportSource>): WorkflowDe
   return definition;
 }
 
-/** The next project export must recognize this very scaffold. Use the
- * ownership reader, not full workflow validation: old agents may need repair.
- * A separate explicit shell export does not participate in project discovery. */
+/** Match the next ownership scan before showing a path or publishing.
+ * Fixed seeds need the marker only. The legacy scan parses the whole catalog.
+ * Shell export can preserve historical agents for repair outside that catalog. */
 function projectYaml(plan: ProjectExportPlan, definition: WorkflowDefinition): string {
   const yaml = serializeWorkflow(definition);
   if (yaml.length > MAX_SOURCE_CHARS || readSessionExportMarker(yaml) !== plan.loaded.session.id)
@@ -592,6 +593,16 @@ function projectYaml(plan: ProjectExportPlan, definition: WorkflowDefinition): s
       'invalid_invocation',
       'This scaffold cannot be read back safely as a project workflow. The conversation is kept.',
     );
+  if (plan.legacy) {
+    try {
+      parseWorkflow(yaml);
+    } catch {
+      throw new CliError(
+        'invalid_invocation',
+        'The project catalog cannot read this historical workflow. Your chat is kept. Export a separate file outside the catalog for repair.',
+      );
+    }
+  }
   const catalog = plan.legacy ?? plan.fixed;
   if (!catalog) throw changedExport();
   catalog.assertFits(definition.workflow.id + '.relavium.yaml', yaml);

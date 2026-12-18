@@ -281,11 +281,12 @@ export function createNativePicker(
         return;
       }
       if (key.return || action) {
-        if (invalid || loading || chooseAgain) return;
+        if (invalid || loading) return;
         if (error !== '') {
           if (!action) retry?.();
           return;
         }
+        if (chooseAgain) return;
         const choice = current?.options[selected];
         if (choice === undefined || choice.otherFolder) return;
         const verify = current?.verify;
