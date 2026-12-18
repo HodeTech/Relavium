@@ -288,6 +288,7 @@ flowchart TD
 | 0242 | [Continue eligible agents across chat turns](0242-continue-eligible-agents-across-chat-turns.md) | Accepted | 2026-12-17 |
 | 0243 | [Keep chat names separate from workflow identity](0243-keep-chat-names-separate-from-workflow-identity.md) | Accepted | 2026-12-17 |
 | 0244 | [Generate chat titles on the selected connection](0244-generate-chat-titles-on-the-selected-connection.md) | Accepted | 2026-12-17 |
+| 0245 | [Preserve the origin of a delegated message across session readers](0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md) | Accepted | 2026-12-18 |
 
 ## Creating a new ADR
 

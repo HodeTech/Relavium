@@ -83,3 +83,5 @@ yet), and write/exec delegation (rejected until the approval routing and a dedic
   primary signal while work runs.
 
 > Amended 2026-12-14 by [ADR-0222](0222-inspect-delegated-work-and-recover-without-replay.md). MVP-12 adds bounded operator inspection and lineage summaries. The model still sees direct children only, and execution remains read-only. The change is planned, pending implementation.
+
+> Refined 2026-12-18 by [ADR-0245](0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md). The host binds each retained worker return to its origin and audience before batching. Its user role in a provider request grants no authority to reuse it.

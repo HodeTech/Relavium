@@ -409,3 +409,5 @@ the text-only request still ships.
 ADR-0060 adds explicitly supplied invocation data to the current request, including under memory: none, without retaining it as a conversation message or promoting historical surface variables into a new request. See the [session contract](../reference/contracts/agent-session-spec.md#named-invocation-data-mvp-6-step-3).
 
 Implementation follows [MVP-6 Step 3](../roadmap/phases/mvp-6.md#implementation-steps).
+
+> Refined 2026-12-18 by [ADR-0245](0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md). Select complete exchanges before checking which parts the present recipient may receive. Withholding a part cannot expand the selected window.
