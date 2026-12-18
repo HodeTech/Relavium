@@ -156,7 +156,7 @@ export function openContextPopup(
         context.goToStep(CONTEXT_STEP.withdraw);
         return;
       }
-      const selected = step === CONTEXT_STEP.detail ? detailed : find(row);
+      const selected = active?.automatic ?? (step === CONTEXT_STEP.detail ? detailed : find(row));
       const source = selected?.entry.source;
       if (source?.kind !== 'source') return;
       if (key === 't' && selected?.mayWithdraw === true) {
@@ -176,7 +176,7 @@ export function openContextPopup(
               result = await contextPort.approve(
                 source,
                 confirmInstructionInPopup(context, turnInFlight, (consent) =>
-                  contextApprovalSpec(consent, origin),
+                  contextApprovalSpec(consent, origin, active !== undefined),
                 ),
                 context.signal,
               );

@@ -325,6 +325,152 @@ describe('/context over the session’s real instruction and consent state', () 
     expect(app.publish).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['AGENTS.md', 'guide.md'])(
+    'reviews an automatically accepted nested %s only against the active version',
+    async (name) => {
+      const folder = join(cwd, 'components', 'nested');
+      const target = join(folder, 'index.ts');
+      mkdirSync(folder, { recursive: true });
+      const write = (body: string) => {
+        writeFileSync(
+          join(folder, 'AGENTS.md'),
+          (name === 'AGENTS.md' ? body : 'Read local rules.\n') + '@include guide.md\n',
+        );
+        writeFileSync(
+          join(folder, 'guide.md'),
+          name === 'guide.md' ? body : 'Local conventions.\n',
+        );
+      };
+      const prepare = async () => {
+        const app = start(reportRig(), () => Promise.resolve('approve'), true);
+        await app.session.ready();
+        if (!app.actor) throw new Error('Missing nested guidance actor');
+        app.actor.prepareTurn();
+        await app.session.touchFile(target, true);
+        app.actor.commitIdle(0);
+        return app;
+      };
+      write(ORIGINAL);
+      await prepare();
+      write(UPDATED);
+      const app = await prepare();
+      const read = async () =>
+        (await app.port.read()).managed?.find((row) => row.source.path.endsWith('/' + name));
+      const row = await read();
+      expect(row).toMatchObject({
+        status: 'active',
+        automatic: { mayApprove: true, diff: { kind: 'known', changed: 1 } },
+      });
+      const source = row?.automatic?.entry.source;
+      if (source?.kind !== 'source') throw new Error('Missing nested source');
+      const approve = () =>
+        app.port.approve(source, () => Promise.resolve('approve'), new AbortController().signal);
+      write(ORIGINAL);
+      expect(await approve()).toBe('stale');
+      write(UPDATED);
+      expect(await approve()).toBe('saved');
+      expect((await read())?.automatic?.mayApprove).toBe(false);
+    },
+  );
+
+  it.each(['manifest', 'include'] as const)(
+    'retains the exact automatic %s decision before and after activation',
+    async (kind) => {
+      const folder = join(cwd, '.agents', 'skills', 'release');
+      mkdirSync(folder, { recursive: true });
+      const manifest = join(folder, 'SKILL.md');
+      const child = join(folder, 'guide.md');
+      const header = '---\nname: release\ndescription: Review the release.\n---\n';
+      const write = (body: string) => {
+        writeFileSync(
+          manifest,
+          header + (kind === 'manifest' ? body : 'Use the guide.\n') + '@include guide.md\n',
+        );
+        writeFileSync(child, kind === 'include' ? body : 'Read the examples.\n');
+      };
+      write(ORIGINAL);
+      const confirm = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+      const rig = reportRig();
+      const app = start(rig, confirm, true);
+      await app.session.ready();
+      write(UPDATED);
+      writeFileSync(join(cwd, 'AGENTS.local.md'), 'New local guidance.\n');
+      confirm.mockResolvedValueOnce('skip');
+      await app.session.reload();
+      expect(confirm.mock.lastCall?.[0].available?.autoAccepted).toBe(1);
+      const name = kind === 'manifest' ? 'SKILL.md' : 'guide.md';
+      const managed = async () =>
+        (await app.port.read()).managed?.find((item) => item.source.path.endsWith(name));
+      expect(await managed()).toMatchObject({
+        status: 'on request',
+        automatic: { mayApprove: true, diff: { kind: 'known', changed: 1 } },
+      });
+      const unrelated = (await app.port.read()).rows.find(
+        (row) => row.entry.source.path === 'AGENTS.md',
+      );
+      if (unrelated?.entry.source.kind !== 'source' || !unrelated.withdrawalIds)
+        throw new Error('Missing unrelated file');
+      expect(app.port.withdraw(unrelated.entry.source, unrelated.withdrawalIds)).toBe(true);
+      if (!app.actor) throw new Error('Missing skill actor');
+      app.actor.prepareTurn();
+      expect(app.actor.stageSkill('release', true)).toBe('active');
+      app.actor.commitIdle(0);
+      const active = await managed();
+      expect(active).toMatchObject({
+        status: 'active',
+        automatic: { mayApprove: true, diff: { kind: 'known', changed: 1 } },
+      });
+      await app.open();
+      expect(rig.words()).toContain('auto-accepted');
+      for (let step = 0; step < 8 && !rig.controls().includes('a'); step++) {
+        rig.press('', { downArrow: true });
+        rig.show();
+        rig.clock.advance(600);
+      }
+      expect(rig.controls()).toContain('a');
+      rig.press('', { return: true });
+      expect(rig.words()).toContain(name);
+      expect(rig.words()).toContain('Drift +1 −1');
+      expect(rig.words()).toContain('Read fixture version B.');
+      rig.show();
+      rig.clock.advance(600);
+      rig.press('c');
+      await settleWork();
+      const copy = app.clipboard.mock.lastCall?.[0];
+      expect(copy).toContain(name);
+      expect(copy).not.toContain('Read fixture version');
+      rig.show();
+      rig.clock.advance(900);
+      rig.press('a');
+      await vi.waitFor(() => expect(rig.host.getSnapshot().frame?.spec.id).toBe('context-approve'));
+      expect(rig.words()).toContain(name);
+      rig.press('', { escape: true });
+      await settleWork();
+      const source = active?.automatic?.entry.source;
+      if (source?.kind !== 'source') throw new Error('Missing review source');
+      const signal = new AbortController().signal;
+      write(ORIGINAL);
+      expect(await app.port.approve(source, confirm, signal)).toBe('stale');
+      expect((await managed())?.automatic?.mayApprove).not.toBe(true);
+      write(UPDATED);
+      expect(
+        await app.port.approve(
+          source,
+          () => {
+            write(ORIGINAL);
+            return Promise.resolve('approve');
+          },
+          signal,
+        ),
+      ).toBe('stale');
+      write(UPDATED);
+      expect(await app.port.approve(source, confirm, signal)).toBe('saved');
+      expect(await managed()).toMatchObject({
+        automatic: { mayApprove: false, exact: { sha256: source.sha256 } },
+      });
+    },
+  );
+
   it('retains the automatic acceptance of an include through withdrawal and offers approval of its current text', async () => {
     writeFileSync(file, '@include guide.md\n@include second.md\n');
     const child = join(cwd, 'guide.md');

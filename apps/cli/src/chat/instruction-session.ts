@@ -224,16 +224,17 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     return { ...result, deferred: fresh };
   }
 
+  function readNestedForReport(path: string): InstructionSource | undefined {
+    const root = loader.current()?.root;
+    return root === undefined || option.mode === 'off'
+      ? undefined
+      : readNestedInstruction(root, opts.home ?? homedir(), path, option.config.extraFiles);
+  }
   return {
     option,
     loader,
     activeSources: () => context.skills?.projection() ?? [],
-    readNestedForReport: (path: string): InstructionSource | undefined => {
-      const root = loader.current()?.root;
-      return root === undefined || option.mode === 'off'
-        ? undefined
-        : readNestedInstruction(root, opts.home ?? homedir(), path, option.config.extraFiles);
-    },
+    readNestedForReport,
     touchFile: (
       canonical: string,
       sameTurn: boolean,
@@ -384,7 +385,13 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
     ) => {
       const active = AbortSignal.any([signal, callerSignal]);
       const result = await loader
-        .approveCurrent(source, option, confirm, active)
+        .approveCurrent(source, option, confirm, active, () =>
+          (context.skills?.projection() ?? []).flatMap((item) => {
+            if (item.kind !== 'nested_instruction') return [];
+            const nested = readNestedForReport(item.path);
+            return nested === undefined ? [] : [nested];
+          }),
+        )
         .catch((cause: unknown) => {
           if (active.aborted) return 'skipped' as const;
           throw cause;

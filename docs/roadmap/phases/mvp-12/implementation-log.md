@@ -419,3 +419,13 @@ A fourth cumulative review through `3215627dd` found two medium issues. Its inde
 The 257-round durable replay exceeded its 15-second test limit twice during the combined run. It passed in 7.13 seconds in isolation. The first run also caught duplicated key names in the new explanatory copy. The corrected copy, short and long pages and replay passed the focused check. The next complete run limited Vitest to ten workers per package and retained the original timeout. Replay took 9.08 seconds.
 
 All 20 lint, typecheck and prerequisite tasks passed from cache, then all 14 test and prerequisite tasks ran successfully without cache. The CLI passed 34,854 tests with 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative link checks passed.
+
+### On-demand and active guidance
+
+The separate defensive sitting through `b426736d3` passed. The cumulative reviewer identified the on-demand equivalent of the included-file finding and two stale accessibility labels. An eligible change to guidance included in a skill appeared only as “on request” or “active”. The skill manifest itself had the same gap. Both new cases failed before the correction.
+
+Keep the automatic decision by consent key, target and content digest, without retaining the discovered include body. On request and after activation, show the original decision, compare the checked version with the latest approval and offer review of an exact match. Recheck the file and target after confirmation. Keep an active nested instruction and its includes on the same path. Copy only report metadata. Correct the accessibility reference for approval after withdrawal and the Notes label.
+
+All 28 context tests passed, including unrelated withdrawal, activation, the review popup, changed bytes before and during review, the resulting saved approval and exclusion of the diff from the clipboard. The complete run returned to the ordinary worker count. The 257-round test took 9.40 seconds.
+
+All 28 tasks passed (24 cached), including 34,858 CLI tests passed and 84 skipped. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.

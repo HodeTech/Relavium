@@ -117,6 +117,9 @@ export interface InstructionSnapshot {
   readonly entries: readonly InstructionEntry[];
   readonly skills?: SkillsInventory;
   readonly skillFolders?: readonly string[];
+  /** Only the version and decision survive discovery. Read the matching
+   * checked source again for review, without retaining the include body. */
+  readonly automaticGuidance?: ReadonlyMap<string, AutomaticVerdict>;
   readonly approvedIncludes?: ReadonlySet<string>;
   readonly discoveredIncludes?: readonly IncludeVersion[];
   readonly staticIncludes?: StaticIncludes;
@@ -149,6 +152,10 @@ function includeVersion(source: InstructionSource): IncludeVersion {
     realDigest,
     ...(includedFrom === undefined ? {} : { includedFrom }),
   };
+}
+
+function automaticMetadata({ changed, baselineId }: AutomaticVerdict): AutomaticVerdict {
+  return { kind: 'auto_accepted', changed, baselineId };
 }
 
 function sourceVersion(source: IncludeVersion): string {
@@ -257,6 +264,7 @@ export class InstructionLoader {
   private snapshot: InstructionSnapshot | undefined;
   private flight: Promise<InstructionSnapshot> | undefined;
   private readonly ledger: InstructionLedger;
+  private readonly additionalAutomatic: Map<string, AutomaticVerdict>;
   private readonly additionalIncludes: Set<string>;
   private readonly additionalPaths: Map<string, DiscoveredInstructionPath>;
   private pathsLimited: boolean;
@@ -279,6 +287,7 @@ export class InstructionLoader {
     this.snapshot = retained?.snapshot;
     this.estimates = new Map(retained?.estimates);
     this.pendingWithdrawals = new Set(retained?.pendingWithdrawals);
+    this.additionalAutomatic = new Map(retained?.additionalAutomatic);
     this.additionalIncludes = new Set(retained?.additionalIncludes);
     this.additionalPaths = new Map(retained?.additionalPaths);
     this.pathsLimited = retained?.pathsLimited ?? false;
@@ -328,13 +337,14 @@ export class InstructionLoader {
     if (sources.length === 0 || option.mode === 'off') return new Set();
     if (option.mode === 'trust_flag') return new Set(sources);
     const ledger = this.ledger.read();
-    const { allowed, questions } = this.evaluateAdditional(
+    const { allowed, questions, automatic } = this.evaluateAdditional(
       sources,
       option,
       ledger,
       signal,
       allowQuestion,
     );
+    for (const [id, decision] of automatic) this.rememberAutomatic(id, decision);
     if (option.mode !== 'interactive' || questions.length === 0) return allowed;
     if (deferred !== undefined) {
       for (const { source } of questions) deferred.push(source);
@@ -408,6 +418,14 @@ export class InstructionLoader {
     return { allowed, questions, autoAccepted, automatic };
   }
 
+  private rememberAutomatic(id: string, decision: AutomaticVerdict): void {
+    this.additionalAutomatic.set(id, automaticMetadata(decision));
+    if (this.additionalAutomatic.size > MAX_PROCESS_SKIPS) {
+      const oldest = this.additionalAutomatic.keys().next().value;
+      if (oldest !== undefined) this.additionalAutomatic.delete(oldest);
+    }
+  }
+
   canRestoreAdditional(source: InstructionSource, option: InstructionsOption): boolean {
     if (option.mode === 'off') return false;
     if (option.mode === 'trust_flag') return true;
@@ -434,10 +452,11 @@ export class InstructionLoader {
       // restore does not acquire approval for new content or make a new grant.
       readBaseline: () => undefined,
     });
-    return (
-      verdict.kind === 'approved' ||
-      (verdict.kind === 'auto_accepted' && verdict.diff === undefined)
-    );
+    if (verdict.kind === 'auto_accepted' && verdict.diff === undefined) {
+      this.rememberAutomatic(sourceVersion(source), verdict);
+      return true;
+    }
+    return verdict.kind === 'approved';
   }
 
   async admitTouched(
@@ -636,6 +655,7 @@ export class InstructionLoader {
     await waitForImmediate(undefined, { signal });
     const root = resolveWorkRoot(this.cwd, this.home);
     if (reload) {
+      this.additionalAutomatic.clear();
       this.additionalIncludes.clear();
       for (const [version, key] of processSkips) if (key === root.key) processSkips.delete(version);
     }
@@ -906,9 +926,21 @@ export class InstructionLoader {
     if (headlessSkips.length !== 0) notices.push({ kind: 'headless_skip', paths: headlessSkips });
     if (cut.length !== 0) notices.push({ kind: 'cut', paths: cut });
     for (const kind of warnings) notices.push({ kind });
+    const automaticGuidance = new Map<string, AutomaticVerdict>();
+    for (const entry of entries) {
+      if (
+        entry.status === 'loaded' &&
+        onDemand.has(entry.source) &&
+        entry.verdict.kind === 'auto_accepted'
+      )
+        automaticGuidance.set(sourceVersion(entry.source), automaticMetadata(entry.verdict));
+    }
+    for (const [id, decision] of included.automatic)
+      automaticGuidance.set(id, automaticMetadata(decision));
     return {
       root,
       off: undefined,
+      ...(automaticGuidance.size === 0 ? {} : { automaticGuidance }),
       entries:
         includes?.visible ??
         entries.filter((entry) => entry.source.kind !== 'source' || !onDemand.has(entry.source)),
@@ -1103,8 +1135,14 @@ export class InstructionLoader {
       ),
     );
     for (const [parent, tree] of projected?.staticIncludes ?? []) staticIncludes.set(parent, tree);
+    const automaticGuidance = new Map(snapshot.automaticGuidance);
+    for (const child of priorBranch) automaticGuidance.delete(sourceVersion(child));
+    automaticGuidance.delete(sourceVersion(source));
+    for (const [id, decision] of included.automatic)
+      automaticGuidance.set(id, automaticMetadata(decision));
     this.snapshot = {
       ...snapshot,
+      automaticGuidance,
       skills,
       entries,
       staticIncludes,
@@ -1159,26 +1197,40 @@ export class InstructionLoader {
     return { exact, baseline, diff };
   }
 
+  automaticDecision(item: IncludeVersion): AutomaticVerdict | undefined {
+    const version = sourceVersion(item);
+    if (this.withdrawalPending(item) || processSkips.has(version)) return undefined;
+    return this.snapshot?.automaticGuidance?.get(version) ?? this.additionalAutomatic.get(version);
+  }
+
   async approveCurrent(
     source: InstructionSource,
     option: InstructionsOption,
     confirm: InstructionConsentDelegate,
     signal: AbortSignal,
+    nested: () => readonly InstructionSource[] = () => [],
   ): Promise<RecordInstructionResult | 'skipped'> {
     const snapshot = this.snapshot;
     if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
       return 'stale';
     const entry = snapshot.entries.find((entry) => entry.source === source);
+    const verdict = entry?.status === 'loaded' ? entry.verdict : this.automaticDecision(source);
+    if (verdict?.kind !== 'auto_accepted' && verdict?.kind !== 'notify_only') return 'stale';
+    const checked = () => this.diskSources(option, nested()).get(source.path);
+    const current = checked();
     if (
-      entry?.status !== 'loaded' ||
-      (entry.verdict.kind !== 'auto_accepted' && entry.verdict.kind !== 'notify_only')
+      !current ||
+      sourceVersion(current) !== sourceVersion(source) ||
+      this.withdrawalPending(source)
     )
       return 'stale';
-    if (this.changedOnDisk(source, this.diskSources(option))) return 'stale';
+    // A managed report row holds no authority over new bytes. Present and
+    // save the source rediscovered by the loader for this exact version.
+    if (!entry) source = current;
     const consent = this.ledger.read();
     const { diff } = this.approvalComparison(
       source,
-      entry.verdict,
+      verdict,
       consent,
       option.config.silentDriftLines,
     );
@@ -1204,7 +1256,8 @@ export class InstructionLoader {
     if (
       this.snapshot !== snapshot ||
       this.flight !== undefined ||
-      this.changedOnDisk(source, this.diskSources(option))
+      this.withdrawalPending(source) ||
+      this.changedOnDisk(source, this.diskSources(option, nested()))
     )
       return 'stale';
     const result = this.ledger.approve([source], 'trust_command');
@@ -1270,6 +1323,8 @@ export class InstructionLoader {
       return false;
     }
     this.pendingWithdrawals.delete(key);
+    for (const version of this.additionalAutomatic.keys())
+      if (version.startsWith(key + '\0')) this.additionalAutomatic.delete(version);
     for (const version of this.additionalIncludes)
       if (version.startsWith(key + '\0')) this.additionalIncludes.delete(version);
     const ownsContent =
@@ -1348,6 +1403,11 @@ export class InstructionLoader {
     this.snapshot = {
       ...snapshot,
       entries,
+      automaticGuidance: new Map(
+        [...(snapshot.automaticGuidance ?? [])].filter(
+          ([version]) => !version.startsWith(key + '\0'),
+        ),
+      ),
       budget: planBudget(entries, option.config),
       ledger,
       notices: [],

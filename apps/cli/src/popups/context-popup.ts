@@ -42,6 +42,11 @@ const NUMBER = new Intl.NumberFormat('en-US');
 function managedStatus(item: ManagedContextRow): string {
   return [
     item.status === 'not approved' ? 'not approved in this chat' : item.status,
+    ...(item.automatic !== undefined
+      ? [sourceStatus(item.automatic)]
+      : item.automaticAtLoad !== undefined
+        ? ['auto-accepted at load · ' + NUMBER.format(item.automaticAtLoad) + ' changed lines']
+        : []),
     ...(item.omitted
       ? ['omitted from request']
       : item.tokens === undefined
@@ -52,7 +57,11 @@ function managedStatus(item: ManagedContextRow): string {
 }
 
 export function managedContextControls(item: ManagedContextRow) {
-  return [COPY, ...(item.mayWithdraw ? [WITHDRAW] : [])];
+  return [
+    COPY,
+    ...(item.automatic?.mayApprove === true ? [APPROVE] : []),
+    ...(item.mayWithdraw ? [WITHDRAW] : []),
+  ];
 }
 
 export function managedContextDetails(
@@ -69,8 +78,26 @@ export function managedContextDetails(
       ...(item.source.includedFrom === undefined
         ? []
         : ['Included from ' + instructionDisplayPath(item.source.includedFrom)]),
+      ...managedDrift(item.automatic, reading),
     ].flatMap((line) => wrapPopupText(line)),
   };
+}
+
+function managedDrift(row: ContextRow | undefined, reading: ContextReading): string[] {
+  if (row === undefined || row.entry.source.kind !== 'source') return [];
+  const lines = ['SHA-256 ' + row.entry.source.sha256.slice(0, 12)];
+  if (row.diff?.kind === 'known') {
+    lines.push(
+      'Drift ' +
+        instructionDiffCount(row.diff) +
+        ' lines · limit ' +
+        NUMBER.format(reading.driftLimit ?? 0),
+    );
+    if (row.diff.changed !== 0)
+      lines.push('Loaded text since approval', ...instructionDiffRows(row.diff));
+  } else if (!row.exact && row.baseline)
+    lines.push('The approved copy is unavailable for comparison.');
+  return lines;
 }
 
 export function contextHeading(reading: ContextReading): string {

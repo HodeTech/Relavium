@@ -118,6 +118,9 @@ export interface ContextReading {
 }
 
 export interface ManagedContextRow {
+  /** Only review disk bytes if they still match the held version. */
+  readonly automatic?: ContextRow | undefined;
+  readonly automaticAtLoad?: number | undefined;
   readonly source: InstructionSubject;
   readonly status: 'active' | 'on request' | 'on a match' | 'not approved';
   readonly tokens: number | undefined;
@@ -164,6 +167,29 @@ function managedSources(
   const active = session.activeSources();
   const byPath = new Map(active.map((item) => [item.path, item]));
 
+  function decision(
+    source: InstructionSubject & Pick<InstructionSource, 'sha256' | 'realDigest'>,
+  ): Pick<ManagedContextRow, 'automatic' | 'automaticAtLoad'> {
+    const verdict = session.loader.automaticDecision(source);
+    if (verdict === undefined) return {};
+    const current = disk.get(source.path);
+    if (!current || current.ledgerPath !== source.ledgerPath || !sameActiveVersion(source, current))
+      return { automaticAtLoad: verdict.changed };
+    const limit = session.option.mode === 'off' ? 0 : session.option.config.silentDriftLines;
+    const comparison = session.loader.approvalComparison(current, verdict, consent, limit);
+    return {
+      automatic: {
+        entry: { status: 'loaded', source: current, verdict },
+        ...comparison,
+        changed: false,
+        cut: false,
+        omitted: false,
+        mayWithdraw: false,
+        mayApprove: session.option.mode === 'interactive' && comparison.exact === undefined,
+      },
+    };
+  }
+
   const rows: ManagedContextRow[] = [];
   for (const item of [...snapshot.skills.skills, ...snapshot.skills.rules]) {
     if (!('manifest' in item) && (!('file' in item) || item.header.mode === 'always')) continue;
@@ -172,6 +198,7 @@ function managedSources(
     const observed = disk.get(item.path);
     rows.push({
       source,
+      ...decision(source),
       status:
         held !== undefined
           ? 'active'
@@ -191,6 +218,7 @@ function managedSources(
       const observed = disk.get(item.path);
       rows.push({
         source: item,
+        ...decision(item),
         status: 'active',
         tokens: item.tokens,
         omitted: omitted.has(activeKey(item)),
@@ -202,6 +230,11 @@ function managedSources(
       const observed = disk.get(fragment.subject.path);
       rows.push({
         source: fragment.subject,
+        ...decision({
+          ...fragment.subject,
+          sha256: fragment.sha256,
+          realDigest: fragment.realDigest,
+        }),
         status: 'active',
         tokens: fragment.tokens,
         omitted: omitted.has(activeKey(item)),
@@ -231,6 +264,7 @@ function managedSources(
     const observed = disk.get(source.path);
     rows.push({
       source,
+      ...decision(source),
       status: session.loader.isAdmittedInclude(source) ? 'on request' : 'not approved',
       tokens: undefined,
       changed:
