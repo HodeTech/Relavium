@@ -306,8 +306,8 @@ function catalogSourceCurrent(worker: Worker) {
   if (worker.source !== 'catalog') return true;
   try {
     const built = worker.built;
-    const connection = (built?.workerConnection ?? worker.sourceConnection)?.();
-    if (connection === 'changed' || connection === 'pending') return false;
+    // Only dispatched occurrences are sources. The primary may still be
+    // pending on its first request, or a fallback may be the sole author.
     return built
       ? built.session.canContinueRecipient?.() !== false
       : worker.sourceCurrent?.() !== false;
@@ -318,7 +318,6 @@ function catalogSourceCurrent(worker: Worker) {
 
 interface Worker {
   sourceCurrent?: () => boolean;
-  sourceConnection?: import('../providers/route-spending.js').WorkerConnection;
   readonly handoff?: HandoffSource;
   readonly disclosures: Set<string>;
   readonly access: object;
@@ -3190,7 +3189,6 @@ export class DelegationHost {
     const built = worker.built;
     if (built?.liveEvidence) worker.finalAttempts = built.liveEvidence.attempts;
     if (built && worker.source === 'catalog') {
-      if (built.workerConnection) worker.sourceConnection = built.workerConnection;
       if (built.session.canContinueRecipient) {
         try {
           worker.sourceCurrent = built.session.captureRecipientCheck?.() ?? (() => false);

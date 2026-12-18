@@ -56,6 +56,16 @@ it('defaults to discovery and requires exact visible review before granting the 
   cols = 45;
   expect(key('y', { ctrl: true })).toBe('foreign');
   expect(key('', { escape: true })).toBe('navigate');
+  key('', { tab: true });
+  key('', { return: true });
+  expect(card.models).toMatchObject({ scope: 'chat', confirming: true });
+  const words = paint().rows.slice();
+  while (card.page < paint().lastPage) {
+    key('', { rightArrow: true });
+    words.push(...paint().rows);
+  }
+  expect(words.join(' ').replace(/\s+/gu, ' ')).toContain('Direct catalog agents');
+  expect(key('', { escape: true })).toBe('navigate');
   expect(key('', { escape: true })).toBe('skip');
   expect(decision).not.toHaveBeenCalled();
 });

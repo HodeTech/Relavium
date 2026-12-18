@@ -244,7 +244,10 @@ exact action and destination independently.
 
 A catalog specialist can use a separate connection. Recheck its
 original account before automatic return, model access or reuse in a
-handoff, even if the parent account stayed the same. Releasing a
+handoff, even if the parent account stayed the same. The first request
+uses the route's normal credential checks. Recheck each participating
+connection, including a fallback that received a request. An unused
+fallback provides no report and needs no return check. Releasing a
 conversation preserves the account check for the lifetime of its local
 report. If verification fails, the operator can still inspect the report
 locally.
@@ -379,7 +382,10 @@ applies to automatic conversation summaries. The client request alone
 cannot establish what a provider did. The operator can withdraw a
 grant during a run.
 Withdrawal cannot recall an earlier request. Catalog
-agents keep their authored effort. A requested tool outside the allowed set
+agents invoked directly by the chat keep their authored effort.
+A restored receipt without endpoint evidence cannot establish the
+reasoning requirements of a configurable connection.
+A requested tool outside the allowed set
 or the parent's grant is omitted. The launch note names omitted tools when
 they fit within 280 characters and otherwise gives their count.
 

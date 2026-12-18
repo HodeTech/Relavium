@@ -541,6 +541,9 @@ it('keeps a stale inherited cap visible and closed until review or explicit with
   if (!('models' in result)) throw new Error('Expected choices');
   mode('plan');
   expect(choices.actions.inspect()[0]?.details).toContain('Expired');
+  expect(choices.actions.inspect()[0]?.details).toContain(
+    'Direct catalog agents keep their configured effort',
+  );
   review.mockImplementationOnce((request) => {
     request.decision(
       request.options.flatMap((option, index) => (option.title === parent.model ? [index] : [])),

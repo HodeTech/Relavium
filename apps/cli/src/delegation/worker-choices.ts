@@ -1103,6 +1103,11 @@ export class WorkerChoices {
                 ? 'Task ended'
                 : grant.scope,
             grant.effort ? 'Only ' + grant.effort : 'Any supported effort',
+            ...(grant.purpose === 'worker' && grant.scope === 'chat' && grant.effort
+              ? [
+                  'Includes inherited work and follow-ups. Direct catalog agents keep their configured effort.',
+                ]
+              : []),
             entry.facts,
           ].join(' · '),
           withdraw: () =>

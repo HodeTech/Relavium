@@ -3841,3 +3841,41 @@ with one skip. CLI passed 37,029 with 84 skipped. The 177 bootstrap
 controls passed. Bundle closure remained 252 outputs, 1,181 inputs
 and 18 dependencies. All 571 pinned CLI cases matched, as did the
 23 usage and 141 secrets mutation sites.
+
+### Step 7a · Twelfth cumulative D64 review
+
+Two independent reviewers examined `fc5718189..1b42d3f80`. General
+review reported two high findings and one low. The separate security
+sitting reported the same two account findings as high and medium
+and a different low. Package coverage on that head passed 13,950
+tests in 520 files with 13 skipped, 93.93% lines and 91.32% branches.
+
+- **First request and fallback.** Checking only the initial reviewed
+  route blocked a new catalog agent before it could establish its
+  account. It also missed a reviewed fallback that produced a report
+  for a native primary. Reproduced with an offline SubQ parent, a
+  packaged EVREN account, simulated key custody, local approval and
+  the real route adapter over a controlled transport. The dispatch
+  boundary now marks participation by opaque session identity. Keep
+  the route's credential checks and compare every observed account
+  on report access. Rotating EVREN blocks the pending return when
+  EVREN served as primary or fallback. The check survives Forget.
+  An unused fallback has no say in the native report.
+- **Wire settings.** Copying an adapter before the spending wrapper
+  lost its reviewed effort mapping in twelve Savant controls. The
+  wrapper now takes the comparison directly and receives the original
+  adapter, preserving both reviewed effort and title eligibility.
+- **Recorded evidence.** A restored configurable endpoint cannot
+  prove the official model's reasoning requirements. The saved `o3`
+  control reports unknown, even when a current agent has the same ID.
+- **Effort review.** Both the chat permission decision and the
+  permission details distinguish inherited specialists and follow-ups
+  from direct catalog agents, which keep their configured effort.
+  The [delegation contract](../../../reference/contracts/delegation-io.md)
+  records the distinction and the account checks.
+
+The focused runs passed 131 adapter and 331 CLI cases. All 28 workspace
+tasks and seven builds passed, including 3,104 LLM tests with 11 skips
+and 37,033 CLI tests with 84 skips. All 177 bootstrap checks passed.
+Bundle closure remained 252 outputs, 1,181 inputs and 18 dependencies.
+All 571 pinned CLI cases, 23 usage and 141 secrets mutation sites matched.

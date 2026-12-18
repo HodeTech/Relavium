@@ -904,6 +904,34 @@ export function createGovernedRouteAdapter(
     price.price.evidenceRef === NON_METERED_ROUTE_EVIDENCE &&
     price.price.contextTiers.length === 0 &&
     price.price.rates.every((item) => item.amount === '0');
+  const currentAccount: ChatConnectionCheck = () => {
+    try {
+      connection.assertCurrent(new AbortController().signal);
+      const now = clock();
+      if (
+        isProviderModelRetired(declaredModel, now) ||
+        !readRegistry(
+          (db) =>
+            accountCurrent(db) &&
+            !signedCatalogBlocksRoute(
+              connection,
+              model,
+              db,
+              runtime.directory,
+              now,
+              false,
+              catalogProfile,
+              uptimeMs,
+              runtime.facts !== undefined,
+            ),
+        )
+      )
+        return false;
+      return connection.assertAccountCurrent?.() === 'pending' ? 'pending' : true;
+    } catch {
+      return false;
+    }
+  };
   const adapter = protectScopedProvider(
     raw,
     prepare,
@@ -913,38 +941,12 @@ export function createGovernedRouteAdapter(
         throw new ProviderRouteAdmissionError('model_retired');
     },
     attemptBinding,
+    () => currentAccount() === true,
   );
   chatConnections.set(adapter, {
     id: connectionId,
     available: () => hasRouteCapacity(provider, route, connection.limits?.max_concurrency),
-    current: () => {
-      try {
-        connection.assertCurrent(new AbortController().signal);
-        const now = clock();
-        if (
-          isProviderModelRetired(declaredModel, now) ||
-          !readRegistry(
-            (db) =>
-              accountCurrent(db) &&
-              !signedCatalogBlocksRoute(
-                connection,
-                model,
-                db,
-                runtime.directory,
-                now,
-                false,
-                catalogProfile,
-                uptimeMs,
-                runtime.facts !== undefined,
-              ),
-          )
-        )
-          return false;
-        return connection.assertAccountCurrent?.() === 'pending' ? 'pending' : true;
-      } catch {
-        return false;
-      }
-    },
+    current: currentAccount,
   });
   if (eligibleTitle() && supportsChatTitle(adapter, model)) {
     const review = prepareProviderRouteReview(connection.definition, route);

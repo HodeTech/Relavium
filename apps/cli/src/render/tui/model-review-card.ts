@@ -66,7 +66,12 @@ export function modelReviewFrame(
                 'Workers approved for this role may also receive shared model facts for that role. Allow assignments, local file reads, follow-ups, derived evidence and questions for the selected role. The immediate parent may receive results. Each call can cost money.',
                 state.scope === 'task'
                   ? 'Each choice ends at settlement. One result may return within 5 minutes or the earlier deadline. No later replay.'
-                  : 'Until withdrawal or chat replacement. An automatic return has at most 5 minutes. Effort limits apply to new and continued work on the selected model and connection, including inherited tasks.',
+                  : 'Until withdrawal or chat replacement. An automatic return has at most 5 minutes.',
+                ...(review.purpose === 'worker' && state.scope === 'chat'
+                  ? [
+                      'Effort limits cover new and continued specialist work on this model and connection, including inherited tasks. Direct catalog agents keep their configured effort.',
+                    ]
+                  : []),
                 'Changing an existing chat permission for this role stops its workers and withholds pending results. Withdraw in Activity. Already sent data and charges remain.',
               ]),
           ...state.selected.flatMap((index) => {

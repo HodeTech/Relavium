@@ -82,12 +82,18 @@ function facts(
   launch?: LaunchEffort,
 ): string[] {
   const before = row.turns - row.turnModels.length;
+  // Historical receipts contain no endpoint. Only a fixed provider
+  // identifies a catalog without a live launch observation.
+  const reasoning =
+    launch?.reasoningFacts ??
+    (row.provider === 'anthropic' || row.provider === 'gemini'
+      ? reasoningFacts(row.model, row.provider)
+      : { reasoning: 'unknown' as const });
   return [
     ...block('Immediate parent', parent),
     'Level ' + String(row.depth) + ' · revision ' + String(row.revision),
     ...block('Launch model', row.provider + ' / ' + row.model),
-    'Catalog · ' +
-      reasoningLabel(launch?.reasoningFacts ?? reasoningFacts(row.model, row.provider)),
+    'Catalog · ' + reasoningLabel(reasoning),
     ...effortMappings(row.model, row.provider).map((alias) => 'Adapter mapping · ' + alias),
     'Effort requested · ' + (launch?.requested ?? (launch ? 'omitted' : 'unknown')),
     'At launch · ' +

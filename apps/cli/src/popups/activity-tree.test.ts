@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { LiveEvidence } from '../chat/live-evidence.js';
 import { createInlineWorkflowActivity } from '../chat/inline-activity.js';
 import { activityWithHistory } from '../home/activity-history.js';
+import { countWorkers } from '../delegation/worker-counts.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { activityAvailable, visibleWorkerCount } from '../render/tui/agents-panel.js';
@@ -556,7 +557,12 @@ it('keeps revised delivery and observed models bound to the worker while a stopp
 
 it('keeps recorded results static across an id collision and offers no historical action', async () => {
   const { projection: p, owner, rig: r } = arrange();
-  const earlier = { ...worker('same'), status: 'completed' as const };
+  const earlier = {
+    ...worker('same'),
+    provider: 'openai',
+    model: 'o3',
+    status: 'completed' as const,
+  };
   const activity = createDelegationsActivityPort(
     {
       operator: p.operator,
@@ -573,7 +579,15 @@ it('keeps recorded results static across an id collision and offers no historica
       workers: new Set(['same']),
       inline: new Set(),
       earlier: [earlier],
-      workerEvidence: new Map([['same', { delivery: 'Recorded earlier' }]]),
+      workerEvidence: new Map([
+        [
+          'same',
+          {
+            delivery: 'Recorded earlier',
+            activity: { ...earlier, rootId: 'same', descendants: countWorkers([]) },
+          },
+        ],
+      ]),
     },
   );
   r.open({ activity }, { kind: 'activity' });
@@ -585,6 +599,8 @@ it('keeps recorded results static across an id collision and offers no historica
   r.press('r');
   r.press('s');
   r.press('', { return: true });
+  expect(r.words()).toContain('Catalog · Reasoning unknown');
+  expect(r.words()).not.toContain('Reasoning required');
   expect(r.words()).toContain('Original');
   expect(r.words()).not.toContain('New');
   expect(owner.stop).not.toHaveBeenCalled();

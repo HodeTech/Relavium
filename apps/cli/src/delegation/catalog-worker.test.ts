@@ -20,7 +20,7 @@ import { z } from 'zod';
 
 import { WorkerChoices } from './worker-choices.js';
 import { createModelCatalogPort } from '../engine/model-catalog-port.js';
-import { offlineResolution, scriptedProvider } from '../chat/test-support.js';
+import { offlineResolution, scriptedProvider, textTurn } from '../chat/test-support.js';
 import { runInlineWorkflow } from '../chat/inline-workflow.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
@@ -34,7 +34,7 @@ import { bundledFeatures, bundledProviderSetup } from '../engine/signed-catalog/
 import { withPackagedChat } from '../home/packaged-chat.test-support.js';
 import { noInstructions } from '../instructions/options.js';
 import { titleCapacity } from '../providers/route-transport.js';
-import { DelegationHost } from './host.js';
+import { DelegationHost, type DelegatedOutcome } from './host.js';
 import { createDelegationSessionFactory } from './session.js';
 
 const provider = 'subq';
@@ -1431,4 +1431,129 @@ it.each([true, false])(
       choices.close();
     });
   },
+);
+
+it.each(['primary', 'fallback', 'released fallback', 'unused'] as const)(
+  'checks the observed %s catalog account on first use and report access',
+  async (kind) => {
+    await withPackagedChat('evren', async ({ home, opened, addAccount, rotateKey }) => {
+      await addAccount(provider);
+      const { parent, common, persistence } = await savantSession(home, opened.db, false);
+      const projectConfigDir = join(common.cwd, '.relavium');
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reader.agent.yaml'),
+        [
+          'id: reader',
+          'system_prompt: Review the notes.',
+          ...(kind === 'primary'
+            ? ['provider: evren', 'model: glm-5.3']
+            : [
+                'provider: anthropic',
+                'model: claude-sonnet-4-6',
+                'fallback_chain: [{provider: evren, model: glm-5.3, max_attempts: 1}]',
+              ]),
+        ].join('\n'),
+      );
+      const primaryRequest = vi.fn();
+      const primary = scriptedProvider(
+        kind === 'unused'
+          ? [textTurn('Native reply')]
+          : Array.from({ length: 4 }, () => [
+              {
+                type: 'error' as const,
+                error: makeLlmError({
+                  provider: 'anthropic',
+                  kind: 'rate_limit',
+                  message: 'Synthetic signal',
+                }),
+              },
+            ]),
+        'anthropic',
+        primaryRequest,
+      );
+      const reviewed = common.providers;
+      const providers: typeof reviewed = {
+        ...reviewed,
+        ...offlineResolution((id, name, selected) =>
+          id === 'anthropic' ? primary : reviewed.resolveProvider(id, name, selected),
+        ),
+        keyFor: (id) => (id === 'anthropic' ? 'fixture-primary' : reviewed.keyFor(id)),
+        hasKey: (id) => id === 'anthropic' || reviewed.hasKey?.(id) === true,
+      };
+      const outcomes: DelegatedOutcome[] = [];
+      const host = new DelegationHost({
+        ...common,
+        providers,
+        projectConfigDir,
+        homeDir: home,
+        ownerSessionId: parent.sessionId,
+        parentAgent: parent.agent,
+        parentTools: parent.wiredTools,
+        parentDeployment: parent.context.modelDeployment,
+        parentMaxCostMicrocents: undefined,
+        parentCostMicrocents: () => 0,
+        mode: () => 'ask',
+        route: () => ({ provider, model }),
+        assertAdmitting: () => undefined,
+        onProgress: vi.fn(),
+        onSettled: (result) => {
+          outcomes.push(result);
+        },
+        buildSession: createDelegationSessionFactory({
+          ...common,
+          providers,
+          homeDir: home,
+          buildSession: buildChatSession,
+          parentUsage: parent.delegatedUsage,
+        }),
+      });
+      if (!parent.liveEvidence) throw new Error('Missing live evidence');
+      host.bindEvidence(parent.liveEvidence);
+      const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+      const connect = vi
+        .spyOn(nodeEgressDeps, 'openConnection')
+        .mockRejectedValue(new Error('Unexpected request'))
+        .mockResolvedValueOnce(evrenReply());
+      try {
+        persistence.start();
+        parent.session.start();
+        const launch = await host.invokeCatalog('reader', { task: 'Review the notes' });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        const { id } = launch.worker;
+        const result = await host.status([id], 8000);
+        expect(result).toMatchObject([{ worker: { status: 'completed' } }]);
+        expect(connect).toHaveBeenCalledTimes(kind === 'unused' ? 0 : 1);
+        expect(primaryRequest.mock.calls.length > 0).toBe(kind !== 'primary');
+        const source = outcomes[0];
+        if (!source) throw new Error('Missing report');
+        expect(host.isDeliveryPending(source)).toBe(true);
+        if (kind === 'released fallback' || kind === 'unused') {
+          host.recordDelivery(source, { state: 'sent' });
+          const review = host.operator.previewForget?.(id);
+          if (!review || !host.operator.confirmForget?.(review)) throw new Error('Missing context');
+          expect(host.operator.contextStatus?.(id)).toBe('released');
+        }
+        expect(host.operator.shareRefusal?.(id)).toBeUndefined();
+        await rotateKey();
+        if (kind === 'primary' || kind === 'fallback')
+          expect(host.isDeliveryPending(source)).toBe(false);
+        if (kind === 'unused') expect(host.operator.shareRefusal?.(id)).toBeUndefined();
+        else expect(host.operator.shareRefusal?.(id)).toContain('permission ended');
+        expect(host.result(id)).toMatchObject({
+          result: kind === 'unused' ? 'Native reply' : 'Checked.',
+        });
+      } finally {
+        await host.close();
+        parent.session.cancel();
+        await parent.whenHostSafeToClose();
+        await parent.closeOutputStore?.();
+        await parent.closeMcp?.();
+        persistence.close();
+        connect.mockRestore();
+        resolve.mockRestore();
+      }
+    });
+  },
+  15000,
 );
