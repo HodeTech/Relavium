@@ -841,6 +841,28 @@ status list contains no report. Withhold ambiguous replies and later
 untraceable derivatives, including summaries. Refuse affected exports
 and disclose the withheld history when the chat opens.
 
+## Optional chat title requests
+
+[ADR-0244](../../decisions/0244-generate-chat-titles-on-the-selected-connection.md)
+adds the `chat-title` arm to `runAuxiliaryRequest`. Its single-use
+authorization names either an automatic attempt or a confirmed suggestion.
+The caller supplies the original root deployment, live checks and a
+separate accounting port. Foreground review or a new turn cancels the
+title without waiting for that port. The host retains the owner until
+settlement, including when no result can be used.
+
+Use a constant [engine prompt](../../../packages/core/src/engine/authored-system-prompt.ts)
+and one bounded user message. Include only the host's eligible excerpt.
+There is no agent prompt, history, cache hint, tool definition or fallback.
+Keep the original model, use temperature zero and respect a tighter
+output cap. Apply the [transport check](../shared-core/llm-provider-seam.md#exact-auxiliary-completion).
+Accept one normal text response only. Apply [the shared limits](../../../packages/shared/src/chat-title.ts)
+and host projection before returning the name. A fabricated numeric issue
+reference, hidden line or markup-only response cannot become a name.
+Do not forward title content to events or add a transcript turn. The
+receipt owner reports acknowledged costs through the ordinary session
+sequence.
+
 ## Proposed context region, tail observation and session events — MVP-5
 
 **U1 is implemented on `development`.** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)

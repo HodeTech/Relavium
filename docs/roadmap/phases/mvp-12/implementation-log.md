@@ -2183,3 +2183,25 @@ The main build has 249 runtime files against the unchanged ceiling of
 seven builds passed with 36,785 CLI tests passing and 84 skipped. The
 compiled CLI passed 177 bootstrap controls and both package suites
 passed 129 checks. Repeat on the final bundle with title accounting.
+
+**B1.** The authority schema is versioned and closed. The same
+provenance checks precede local and optional excerpts. The newest three
+eligible submissions share one 2 KiB allowance, fitted newest first on
+grapheme boundaries. Validate the combined excerpt as well. The engine
+uses its own prompt, 128 output tokens at most and no credential resolver
+for a qualified keyless connection. The host still owes the full scope,
+budget and monotonic checks. It supplies a dedicated receipt owner.
+
+Reproduced the absent transport qualification, a response under an
+unexpected credential and six missing engine behaviours before the
+corresponding changes. The adapter now withholds even an ordinary reply
+if a key was attached on a keyless one-shot call. A partial receipt
+stays partial. A delayed title yielded to an immediate foreground review.
+Only the fixed instruction and one user excerpt reached the controlled
+transport. A copied provider, a different model, an invented issue,
+a hidden line, truncation and a repeated confirmation failed closed.
+
+All 28 workspace tasks ran without cache and passed. Seven builds passed.
+Shared reported 2,060 passed, LLM 3,100 and core 6,785. The CLI reported
+36,785 passed and 84 skipped. The compiled closure remained at 249
+runtime files. This stage alone enables no live requests.

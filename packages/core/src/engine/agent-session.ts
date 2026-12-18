@@ -23,6 +23,13 @@
  * `session:turn_completed` carrying `error.code: 'turn_limit'` — never a silent stop.
  */
 
+import {
+  CHAT_TITLE_BYTES,
+  CHAT_TITLE_OUTPUT_TOKENS,
+  combineTitleExcerpts,
+  modelChatName,
+  type ChatTitlePurpose,
+} from '@relavium/shared';
 import type {
   Agent,
   Memory,
@@ -49,6 +56,7 @@ import {
   estimateRequestTokens,
   estimateTextTokens,
   supportsRequest,
+  supportsChatTitle,
 } from '@relavium/llm';
 import {
   CHAT_LIMITS,
@@ -236,6 +244,24 @@ export type AuxiliaryRequestInput = {
   /** The caller's cancellation signal, including any host-enforced timeout. */
   readonly signal: AbortSignalLike;
 } & (
+  | {
+      readonly prompt: 'chat-title';
+      readonly catalogDraft?: never;
+      readonly title: {
+        readonly attemptId: string;
+        readonly purpose: ChatTitlePurpose;
+        readonly money: Required<
+          Pick<
+            NonNullable<SessionDeps['money']>,
+            'record' | 'join' | 'beginUsageInvocation' | 'claimUsage' | 'usageDisposition'
+          >
+        > &
+          NonNullable<SessionDeps['money']>;
+        /** Host rechecks the monotonic deadline and the reviewed connection. */
+        readonly current: () => boolean;
+        readonly project: (text: string) => string;
+      };
+    }
   | {
       readonly prompt: 'authoring';
       /** The host's synchronous recheck of the exact selected catalog deployment. */
@@ -862,10 +888,13 @@ export class AgentSession {
    * `session:turn_completed{stopReason:'aborted'}` and keep the session alive (→ `idle`). Cleared each turn.
    */
   #abortingTurn = false;
-  /** An auxiliary request of this session is in flight: another never starts beside it (ADR-0158 section 10). */
+  /** Foreground auxiliary calls serialize with each other (ADR-0158 section 10). */
   #auxiliaryInFlight = false;
   /** The foreground catalog draft belongs to this session's lifetime as well as to its caller. */
   #catalogDraftAbort: AbortControllerLike | undefined;
+  #titleAbort: AbortControllerLike | undefined;
+  // The durable claim also covers a copied or reconstructed input.
+  readonly #consumedTitles = new WeakSet<object>();
   /** Monotonic counter for the synthetic `run_command` tool-call id of a `!`-shell dispatch ({@link runUserCommand}). */
   #userCommandSeq = 0;
   readonly #maxTokensEstimate: number | undefined;
@@ -1132,6 +1161,7 @@ export class AgentSession {
   /** A host controller factory cannot leave an operation running when initialization fails. */
   #armTurnController(): AbortControllerLike {
     this.#status = 'running';
+    this.#titleAbort?.abort();
     try {
       const abort = this.#deps.newAbortController();
       this.#abort = abort;
@@ -1639,6 +1669,7 @@ export class AgentSession {
     this.#abort?.abort();
     this.#abort = undefined;
     this.#catalogDraftAbort?.abort();
+    this.#titleAbort?.abort();
     this.#deps.emit({ type: 'session:cancelled' });
   }
 
@@ -2088,7 +2119,8 @@ export class AgentSession {
    * Make one isolated auxiliary request for the reviewer or authoring ([ADR-0158](../../../../docs/decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md)
    * section 10). The reviewer may call while a tool dispatch awaits its hook. Catalog drafting requires an idle
    * session and follows both caller cancellation and session closure. Auxiliary requests never arm the turn
-   * controller or start beside another auxiliary request of this session.
+   * controller. An optional title request is preemptible. Other auxiliary
+   * requests share one slot and cancel any title without waiting for its settlement.
    *
    * It is not a copy of `compact`'s plan: it builds its OWN single entry, one attempt, no fallback chain, no authentication-error callback and no
    * per-attempt timeout of the chain, so the person's words never go to another provider or model and a failed call is not retried. It is admitted by
@@ -2098,6 +2130,8 @@ export class AgentSession {
    * a ledger durability failure is NOT a reviewer failure and propagates (ADR-0074).
    */
   async runAuxiliaryRequest(input: AuxiliaryRequestInput): Promise<AuxiliaryRequestResult> {
+    if (input.prompt === 'chat-title') return this.#runChatTitle(input);
+    this.#titleAbort?.abort();
     const admission = this.#admitAuxiliaryRequest(input);
     if (admission.kind !== 'admitted') return admission;
     const catalogDraft = input.prompt === 'authoring' && input.catalogDraft !== undefined;
@@ -2146,6 +2180,82 @@ export class AgentSession {
       this.#auxiliaryInFlight = false;
       this.#catalogDraftAbort = undefined;
       if (onAbort !== undefined) input.signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /** ADR-0244. A title has its own slot and receipt owner. A reviewer never waits
+   * for it. Only the title owner publishes acknowledged session costs. */
+  async #runChatTitle(
+    input: Extract<AuxiliaryRequestInput, { prompt: 'chat-title' }>,
+  ): Promise<AuxiliaryRequestResult> {
+    const { title, signal, user, model } = input;
+    const root = this.#deps.scopedRootChatDeployment;
+    const refused = { kind: 'failed', message: 'Chat title unavailable.' } as const;
+    if (this.#consumedTitles.has(title)) return refused;
+    this.#consumedTitles.add(title);
+    if (!this.#statusIs('idle') || this.#titleAbort || this.#auxiliaryInFlight)
+      return { kind: 'busy' };
+    if (signal.aborted || !title.current()) return { kind: 'cancelled' };
+    if (
+      !root ||
+      this.#deps.scopedParentSessionId !== undefined ||
+      root.provider !== this.#agent.provider ||
+      root.model !== model ||
+      model !== this.#agent.model ||
+      !title.attemptId ||
+      input.reasoningEffort !== undefined ||
+      input.temperature !== 0 ||
+      !Number.isSafeInteger(input.maxOutputTokens) ||
+      input.maxOutputTokens < 1 ||
+      input.maxOutputTokens > CHAT_TITLE_OUTPUT_TOKENS ||
+      user.length > CHAT_TITLE_BYTES ||
+      combineTitleExcerpts(user.split('\n'), (text) => text) !== user
+    )
+      return refused;
+    const admission = this.#admitAuxiliaryRequest(input);
+    if (admission.kind !== 'admitted' || !supportsChatTitle(admission.provider, model))
+      return refused;
+    const controller = this.#deps.newAbortController();
+    const abort = () => controller.abort();
+    this.#titleAbort = controller;
+    signal.addEventListener('abort', abort);
+    try {
+      const active = () =>
+        !signal.aborted && !controller.signal.aborted && this.#statusIs('idle') && title.current();
+      if (!active()) return { kind: 'cancelled' };
+      const params = this.#auxiliaryParams(input, admission.provider, controller.signal);
+      const outcome = await captureAgentTurnOutcome({
+        ...params,
+        chainCapabilities: { ...params.chainCapabilities, keyFor: () => '' },
+        scopedSpendOwner: {
+          ...this.#scopedSpendOwner(),
+          rootChatDeployment: root,
+          chatTitle: { attemptId: title.attemptId, purpose: title.purpose },
+          requiresVerifiedPricing: true,
+        },
+        money: title.money,
+        emit: () => {},
+      });
+      await title.money.join();
+      if (outcome.kind !== 'succeeded' && outcome.failureOrigin === 'observer') throw outcome.error;
+      if (!active()) return { kind: 'cancelled' };
+      if (outcome.kind !== 'succeeded') return refused;
+      const { result } = outcome;
+      const [part] = result.content;
+      if (result.stopReason !== 'stop' || result.content.length !== 1 || part?.type !== 'text')
+        return refused;
+      const checked = modelChatName(part.text, user, title.project);
+      if (!checked) return refused;
+      return {
+        kind: 'completed',
+        stopReason: 'stop',
+        text: checked.value,
+        content: [{ type: 'text', text: checked.value }],
+        usage: result.usage,
+      };
+    } finally {
+      signal.removeEventListener('abort', abort);
+      if (this.#titleAbort === controller) this.#titleAbort = undefined;
     }
   }
 

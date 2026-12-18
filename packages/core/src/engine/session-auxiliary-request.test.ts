@@ -3,6 +3,7 @@
  * section 10): the one tool-less model call a host may make while a tool dispatch awaits its hook. Each test names a claim of that section.
  */
 import {
+  createProfiledProvider,
   LlmProviderError,
   makeLlmError,
   type CapabilityFlags,
@@ -14,11 +15,16 @@ import {
 } from '@relavium/llm';
 import { createOpenAiAdapter } from '@relavium/llm/adapters';
 import { protectScopedProvider } from '@relavium/llm/scoped-spending';
+import {
+  ProviderDefinitionV1Schema,
+  resolveProviderProfile,
+} from '@relavium/shared/provider-definition';
 import { AgentSchema, SessionContextSchema, type Agent } from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { REVIEWER_SYSTEM_PROMPT } from '../reviewer/prompt.js';
 import { readReviewerResponse } from '../reviewer/parser.js';
+import { authoredSystemPrompt } from './authored-system-prompt.js';
 import { createAbortController } from './execution-host.js';
 import {
   AgentSession,
@@ -1196,5 +1202,209 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
       text: 'draft',
     });
     expect(calls()).toBe(1);
+  });
+});
+
+describe('ADR-0244 · independent title purpose', () => {
+  const task = 'Fix VAT refund #441';
+  function setup(reply: string, finish = 'stop', beforeResponse?: () => Promise<void>) {
+    const deployment = {
+      provider: CATALOG_AGENT.provider,
+      model: CATALOG_AGENT.model,
+      route: 'default',
+      routeKey: 'a'.repeat(64),
+      connectionId: 'bound',
+    };
+    const definition = ProviderDefinitionV1Schema.parse({
+      schema_version: 1,
+      id: deployment.provider,
+      name: 'Local chat',
+      protocol: 'openai-chat',
+      base_url: 'http://127.0.0.1:11434/v1',
+      auth: { mode: 'none' },
+    });
+    const profile = resolveProviderProfile(definition, 'default', deployment.model);
+    if (!profile) throw new Error('Missing local fixture');
+    const wire: unknown[] = [];
+    const raw = createProfiledProvider({
+      id: deployment.provider,
+      model: deployment.model,
+      baseUrl: definition.base_url,
+      profile,
+      support: CAPS,
+      outputLimit: 128,
+      fetchChecksBeforeDispatch: true,
+      credentialMode: 'none',
+      fetch: async (_url, init, work) => {
+        work?.assertChatDispatch?.();
+        work?.markChatDispatched?.();
+        if (typeof init?.body !== 'string') throw new Error('missing wire');
+        wire.push(JSON.parse(init.body));
+        await beforeResponse?.();
+        return Response.json({
+          id: 'local-reply',
+          model: deployment.model,
+          choices: [
+            { index: 0, finish_reason: finish, message: { role: 'assistant', content: reply } },
+          ],
+          usage: {
+            prompt_tokens: 24,
+            prompt_tokens_details: { cached_tokens: 0 },
+            completion_tokens: 4,
+            total_tokens: 28,
+          },
+        });
+      },
+    });
+    if (!raw) throw new Error('missing adapter');
+    const prepare = vi.fn<Parameters<typeof protectScopedProvider>[1]>(() => ({
+      estimate: {
+        unit: 'USD',
+        scale: 8,
+        reserved: 0,
+        routeKey: deployment.routeKey,
+        priceSha256: 'zero',
+        inputLimit: 8192,
+        outputLimit: 128,
+      },
+      open: () => ({ beforeDispatch: () => {}, finish: () => ({ kind: 'settled', amount: 0 }) }),
+    }));
+    const provider = protectScopedProvider(raw, prepare, () => {});
+    const keyFor = vi.fn(() => 'unused');
+    const preEgress = vi.fn(() => {});
+    const money = {
+      beginUsageInvocation: vi.fn(async () =>
+        Promise.resolve({
+          producerId: 'owner',
+          ordinal: 1,
+          dispatchId: 'title',
+          round: 0,
+          chainAttempt: 1,
+        }),
+      ),
+      claimUsage: vi.fn(() => true),
+      usageDisposition: vi.fn(),
+      record: vi.fn(),
+      join: vi.fn(() => Promise.resolve()),
+    };
+    const { session, events } = catalogRig(provider, {
+      keyFor,
+      preEgress,
+      scopedRootChatDeployment: deployment,
+    });
+    session.start();
+    const current = vi.fn(() => true);
+    const request = {
+      prompt: 'chat-title',
+      user: task,
+      model: deployment.model,
+      maxOutputTokens: 128,
+      temperature: 0,
+      signal: new AbortController().signal,
+      title: {
+        purpose: 'automatic',
+        attemptId: 'attempt-1',
+        money,
+        current,
+        project: (s: string) => s,
+      },
+    } as const;
+    return { session, events, wire, request, prepare, money, keyFor, preEgress, current };
+  }
+  it('sends one tool-free user excerpt and the engine prompt, binding the matching usage owner', async () => {
+    const h = setup(task);
+    const before = h.events.length;
+    expect(await h.session.runAuxiliaryRequest(h.request)).toMatchObject({
+      kind: 'completed',
+      text: task,
+    });
+    expect(h.keyFor).not.toHaveBeenCalled();
+    expect(h.wire).toEqual([
+      {
+        model: CATALOG_AGENT.model,
+        stream: false,
+        temperature: 0,
+        max_tokens: 128,
+        messages: [
+          {
+            role: 'system',
+            content: authoredSystemPrompt({ kind: 'engine', prompt: 'chat-title' }),
+          },
+          { role: 'user', content: task },
+        ],
+      },
+    ]);
+    expect(h.prepare.mock.calls[0]?.[2]).toMatchObject({
+      kind: 'session',
+      id: 'sess-aux',
+      chatTitle: { attemptId: 'attempt-1', purpose: 'automatic' },
+    });
+    expect(h.preEgress).toHaveBeenCalledOnce();
+    expect(h.money.record).toHaveBeenCalledOnce();
+    expect(h.money.join).toHaveBeenCalled();
+    expect(h.events).toHaveLength(before);
+    expect(JSON.stringify(h.events)).not.toContain(task);
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).not.toBe('completed');
+    expect(h.wire).toHaveLength(1);
+  });
+  it.each([
+    ['hidden\nsecond', 'stop'],
+    ['#991 Made up', 'stop'],
+    ['x'.repeat(61), 'stop'],
+    ['short', 'length'],
+  ])('refuses a bad name without losing known usage (%s, %s)', async (text, finish) => {
+    const h = setup(text, finish);
+    const result = await h.session.runAuxiliaryRequest(h.request);
+    expect(result.kind).toBe('failed');
+    expect(JSON.stringify(result)).not.toContain(text);
+    if (finish === 'length') {
+      expect(h.money.usageDisposition.mock.calls[0]?.[0]).toMatchObject({
+        disposition: {
+          kind: 'incomplete',
+          evidence: { kind: 'partial', known: { inputTokens: 24, outputTokens: 4 } },
+        },
+      });
+      expect(h.money.record).not.toHaveBeenCalled();
+    } else expect(h.money.record).toHaveBeenCalledOnce();
+  });
+  it('yields to foreground review and rejects a delayed title after losing the slot', async () => {
+    let release = () => {};
+    let signalStarted = () => {};
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const h = setup(task, 'stop', () => {
+      if (!first) return Promise.resolve();
+      first = false;
+      signalStarted();
+      return blocked;
+    });
+    const pending = h.session.runAuxiliaryRequest(h.request);
+    await started;
+    const review = await h.session.runAuxiliaryRequest({ ...input(), model: CATALOG_AGENT.model });
+    release();
+    expect(review.kind).toBe('completed');
+    expect(h.wire).toHaveLength(2);
+    expect((await pending).kind).toBe('cancelled');
+  });
+  it('rejects a stale review, a substituted recipient or a large excerpt before the wire', async () => {
+    for (const change of [
+      { model: 'replacement' },
+      { user: 'ş'.repeat(1025) },
+      { maxOutputTokens: 129 },
+      {},
+    ]) {
+      const h = setup(task);
+      if (!Object.keys(change).length) h.current.mockReturnValue(false);
+      expect((await h.session.runAuxiliaryRequest({ ...h.request, ...change })).kind).not.toBe(
+        'completed',
+      );
+      expect(h.wire).toHaveLength(0);
+      expect(h.money.beginUsageInvocation).not.toHaveBeenCalled();
+    }
   });
 });
