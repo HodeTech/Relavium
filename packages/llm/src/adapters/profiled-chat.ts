@@ -36,6 +36,7 @@ import {
   ProviderOutputGuard,
   routeCallError,
   type ProfiledRouteBinding,
+  type ReportedUsageBounds,
 } from './profiled-route-call.js';
 import { providerServerEvents } from './provider-event-stream.js';
 import { assertStrictOpenAiSchema } from './profiled-openai-schema.js';
@@ -417,7 +418,7 @@ function chatUsage(
   authoritative: boolean,
   guard: ProviderOutputGuard,
   outputLimit: number,
-  cumulative?: { input: number; output: number },
+  cumulative?: ReportedUsageBounds,
 ): UsageEvidence {
   guard.assertClean(raw);
   assertReportedUsageLimits(binding, raw, 'chat', outputLimit, cumulative);

@@ -126,13 +126,24 @@ async function collect(iterable: AsyncIterable<StreamChunk>) {
   return chunks;
 }
 
-function heldRoute(fetch: ProviderFetch, buffered = false, amount?: number) {
+function heldRoute(
+  fetch: ProviderFetch,
+  buffered = false,
+  amount?: number,
+  sharedContextLimit?: number,
+) {
   const beforeDispatch = vi.fn();
   const finish = vi.fn(() =>
     amount === undefined ? { kind: 'uncertain' as const } : { kind: 'settled' as const, amount },
   );
   const provider = protectScopedProvider(
-    adapter(fetch),
+    adapter(
+      fetch,
+      false,
+      false,
+      false,
+      sharedContextLimit === undefined ? {} : { sharedContextLimit },
+    ),
     () => ({
       estimate: {
         unit: 'USD',
@@ -976,6 +987,9 @@ describe('portable Chat Completions wire', () => {
   it.each([
     { ...atWindow, completion_tokens: 500, total_tokens: 8500 },
     { total_tokens: 8193 },
+    { prompt_tokens_details: { audio_tokens: 8000 }, completion_tokens: 193 },
+    { prompt_tokens: 8000, completion_tokens_details: { audio_tokens: 193 } },
+    { prompt_cache_hit_tokens: 3000, prompt_cache_miss_tokens: 5000, completion_tokens: 193 },
     { prompt_tokens: 8000, completion_tokens: 193 },
     {
       prompt_tokens_details: { cached_tokens: 8000 },
@@ -1111,36 +1125,115 @@ describe('portable Chat Completions wire', () => {
     expect(await sequence(first, revision, last)).toMatchObject({ type: 'stop', usage: { kind } });
   });
 
-  it('withdraws a shared context receipt before a consumer can stop on queued text', async () => {
-    const send = () =>
+  const audioInput = (audio_tokens: number) => ({ prompt_tokens_details: { audio_tokens } });
+  const audioOutput = (audio_tokens: number) => ({ completion_tokens_details: { audio_tokens } });
+  const hit = (prompt_cache_hit_tokens: number) => ({ prompt_cache_hit_tokens });
+  const miss = (prompt_cache_miss_tokens: number) => ({ prompt_cache_miss_tokens });
+
+  it.each([
+    [originalInput, { prompt_tokens: 1, ...hit(1) }, smallCompletion],
+    [originalInput, { prompt_tokens: 1, ...miss(1) }, smallCompletion],
+    [audioInput(8181), {}, smallCompletion],
+    [audioOutput(3991), {}, finalInput],
+    [hit(8181), {}, smallCompletion],
+    [miss(8181), {}, smallCompletion],
+    [hit(3181), miss(5000), smallCompletion],
+    [miss(5000), hit(3181), smallCompletion],
+    [audioInput(8181), { prompt_tokens_details: { cached_tokens: 1 } }, smallCompletion],
+    [audioOutput(3991), { completion_tokens_details: { reasoning_tokens: 1 } }, finalInput],
+  ])('refuses split usage above the shared window (%#)', async (first, revision, terminal) => {
+    expect(await sequence(first, revision, terminal)).toMatchObject({
+      type: 'error',
+      error: { code: 'route_usage_limit', retryable: false },
+    });
+  });
+
+  it.each([
+    [audioInput(8181), audioInput(0), smallCompletion],
+    [audioOutput(3991), audioOutput(0), finalInput],
+    [hit(8181), hit(0), smallCompletion],
+    [miss(8181), miss(0), smallCompletion],
+    [{ ...hit(3181), ...miss(5000) }, hit(0), smallCompletion],
+    [audioInput(8180), { prompt_tokens_details: { cached_tokens: 8180 } }, smallCompletion],
+    [audioOutput(3990), { completion_tokens_details: { reasoning_tokens: 3990 } }, finalInput],
+    [hit(8180), { prompt_tokens_details: { cached_tokens: 8180 } }, smallCompletion],
+    [miss(8181), revisedInput, smallCompletion],
+  ])(
+    'allows revised or overlapping subsets in the shared window (%#)',
+    async (first, revision, terminal) => {
+      expect(await sequence(first, revision, terminal)).toMatchObject({ type: 'stop' });
+    },
+  );
+
+  it.each([
+    [
+      { ...event({ content: 'pong' }, 'stop'), usage: atWindow },
+      { id: 'fixture-stream', model, choices: [], usage: { total_tokens: 8193 } },
+      192,
+    ],
+    [
+      { ...event({ content: 'pong' }, 'stop'), usage: audioInput(8181) },
+      { id: 'fixture-stream', model, choices: [], usage: smallCompletion },
+      undefined,
+    ],
+  ] as const)(
+    'withdraws a shared context receipt before a consumer can stop on queued text (%#)',
+    async (first, last, priorOutput) => {
+      const send = () => Promise.resolve(events([first, last]));
+      const provider = adapter(send, false, false, false, windowLimits);
+      const observe = vi.fn();
+      const options = withChatDispatchObserver(
+        { retainWork: (factory) => factory() },
+        undefined,
+        undefined,
+        observe,
+      );
+      const partial = {
+        kind: 'partial',
+        reason: 'contradictory_fields',
+        known:
+          priorOutput === undefined
+            ? { mediaUnits: [{ direction: 'input', units: 8181 }] }
+            : { outputTokens: priorOutput },
+      };
+      const seen: StreamChunk[] = [];
+      for await (const chunk of provider.stream(windowRequest, '', options)) {
+        expect(observe.mock.calls.at(-1)?.[0]).toMatchObject(partial);
+        seen.push(chunk);
+      }
+      expect(seen).toMatchObject([
+        { type: 'text_delta', text: 'pong' },
+        { type: 'error', error: { code: 'route_usage_limit', usage: partial } },
+      ]);
+    },
+  );
+
+  it('keeps the scoped receipt uncertain after a split overrun', async () => {
+    const send = vi.fn(() =>
       Promise.resolve(
         events([
-          { ...event({ content: 'pong' }, 'stop'), usage: atWindow },
-          { id: 'fixture-stream', model, choices: [], usage: { total_tokens: 8193 } },
+          { ...event({ content: 'pong' }, 'stop'), usage: audioInput(147) },
+          { id: 'fixture-stream', model, choices: [], usage: { completion_tokens: 4 } },
         ]),
-      );
-    const provider = adapter(send, false, false, false, windowLimits);
-    const observe = vi.fn();
-    const options = withChatDispatchObserver(
-      { retainWork: (factory) => factory() },
-      undefined,
-      undefined,
-      observe,
+      ),
     );
-    const partial = {
-      kind: 'partial',
-      reason: 'contradictory_fields',
-      known: { outputTokens: 192 },
-    };
-    const seen: StreamChunk[] = [];
-    for await (const chunk of provider.stream(windowRequest, '', options)) {
-      expect(observe.mock.calls.at(-1)?.[0]).toMatchObject(partial);
-      seen.push(chunk);
-    }
-    expect(seen).toMatchObject([
-      { type: 'text_delta', text: 'pong' },
-      { type: 'error', error: { code: 'route_usage_limit', usage: partial } },
-    ]);
+    const { provider, finish } = heldRoute(send, false, undefined, 150);
+    const costTracker = new CostTracker();
+    const attempts: unknown[] = [];
+    const chain = new FallbackChain([{ provider, model, maxAttempts: 2 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+      costTracker,
+      onAttempt: (record) => attempts.push(record),
+    });
+    const result = await collect(chain.stream(request));
+    const usage = { kind: 'partial', reason: 'contradictory_fields' };
+    expect(result.at(-1)).toMatchObject({ type: 'error', error: { retryable: false, usage } });
+    expect(send).toHaveBeenCalledOnce();
+    expect(finish).toHaveBeenCalledOnce();
+    expect(finish.mock.calls[0]).toMatchObject([{ kind: 'measured', usage }]);
+    expect(attempts).toMatchObject([{ usage }]);
+    expect(costTracker.cumulativeCostMicrocents).toBe(0);
   });
 
   it('requires terminal usage evidence and retains counters when shape verification fails', async () => {

@@ -47,12 +47,19 @@ export interface ProfiledRouteBinding {
   readonly effortValues?: Readonly<Partial<Record<ReasoningEffort, string>>>;
 }
 
+export interface ReportedUsageBounds {
+  input: number;
+  output: number;
+  cacheHit?: number;
+  cacheMiss?: number;
+}
+
 export function assertReportedUsageLimits(
   binding: ProfiledRouteBinding,
   raw: unknown,
   protocol: 'chat' | 'responses',
   outputLimit: number,
-  cumulative?: { input: number; output: number },
+  cumulative?: ReportedUsageBounds,
 ): void {
   const shared = binding.sharedContextLimit;
   const inputLimit = binding.reportedInputLimit ?? shared;
@@ -69,11 +76,19 @@ export function assertReportedUsageLimits(
     (reported.total ?? 0) <= totalLimit &&
     (shared === undefined || Math.max(reported.total ?? 0, input + output) <= shared)
   ) {
-    // Only gross counts belong here. A later cache or reasoning observation
-    // can replace a subset, but it cannot replace an entire gross count.
+    // A split reconstructed from hit and miss counters is revisable one
+    // field at a time. Keep the actual gross counter separate. Profiles
+    // can report cache aliases that do not qualify as billing evidence.
     if (cumulative) {
-      cumulative.input = reported.input ?? cumulative.input;
+      cumulative.input = reported.grossInput ?? cumulative.input;
       cumulative.output = reported.output ?? cumulative.output;
+      const { grossInput, cacheHit, cacheMiss } = reported;
+      if (cacheHit !== undefined) cumulative.cacheHit = cacheHit;
+      else if (grossInput !== undefined && cacheMiss !== undefined && grossInput >= cacheMiss)
+        cumulative.cacheHit = grossInput - cacheMiss;
+      if (cacheMiss !== undefined) cumulative.cacheMiss = cacheMiss;
+      else if (grossInput !== undefined && cacheHit !== undefined && grossInput >= cacheHit)
+        cumulative.cacheMiss = grossInput - cacheHit;
     }
     return;
   }
@@ -84,14 +99,27 @@ export function assertReportedUsageLimits(
  * and cached amounts already retained from earlier frames. */
 export function assertRetainedUsageLimits(
   binding: ProfiledRouteBinding,
-  cumulative: { input: number; output: number },
+  cumulative: ReportedUsageBounds,
   evidence: UsageEvidence,
 ): void {
-  if (binding.sharedContextLimit === undefined || evidence.kind !== 'partial') return;
-  const { known } = evidence;
-  const input = Math.max(cumulative.input, (known.inputTokens ?? 0) + (known.cacheReadTokens ?? 0));
-  const output = Math.max(cumulative.output, known.outputTokens ?? 0, known.reasoningTokens ?? 0);
-  if (input + output > binding.sharedContextLimit) throw usageLimitError(binding);
+  if (binding.sharedContextLimit === undefined || evidence.kind === 'complete') return;
+  const known = evidence.kind === 'partial' ? evidence.known : {};
+  // Audio tokens can also be cached or part of a reported gross count.
+  // Only cache hits and misses are disjoint. Never add an overlapping subset.
+  const split = (cumulative.cacheHit ?? 0) + (cumulative.cacheMiss ?? 0);
+  const retained = (known.inputTokens ?? 0) + (known.cacheReadTokens ?? 0);
+  let input = Math.max(cumulative.input, split, retained);
+  let output = Math.max(cumulative.output, known.outputTokens ?? 0, known.reasoningTokens ?? 0);
+  for (const meter of known.mediaUnits ?? []) {
+    if (meter.modality !== 'audio') continue;
+    if (meter.direction === 'input') input = Math.max(input, meter.units);
+    if (meter.direction === 'output') output = Math.max(output, meter.units);
+  }
+  if (
+    input > (binding.reportedInputLimit ?? binding.sharedContextLimit) ||
+    input + output > binding.sharedContextLimit
+  )
+    throw usageLimitError(binding);
 }
 
 function usageLimitError(binding: ProfiledRouteBinding): LlmProviderError {

@@ -154,6 +154,8 @@ describe('route-bound stateless Responses', () => {
     { total_tokens: 999 },
     { input_tokens: 1, total_tokens: 50 },
     { input_tokens_details: { cached_tokens: 17 } },
+    { input_tokens_details: { audio_tokens: 17 } },
+    { output_tokens_details: { audio_tokens: 33 } },
   ])('checks aggregate and subset limits before usage normalization (%j)', async (usage) => {
     const excessive = { ...completed, usage };
     const provider = adapter(() => Promise.resolve(Response.json(excessive)), 16);
