@@ -101,7 +101,33 @@ function validInputs(task: AdaptiveAssignment): boolean {
     )
   );
 }
-function validGraph(jobs: ReadonlyMap<string, Job>): boolean {
+// Labels and prose are supplied by the planner. A held read scope
+// stays held even after relabelling it or selecting another deployment.
+function overlaps(left: AdaptiveAssignment, right: AdaptiveAssignment) {
+  const normalized = (path: string) => path.normalize('NFKC').toLowerCase();
+  return left.inputs.some((a) =>
+    right.inputs.some((b) => {
+      const x = normalized(a.path);
+      const y = normalized(b.path);
+      return (
+        x === y ||
+        (a.kind === 'directory' && (x === '.' || y.startsWith(x + '/'))) ||
+        (b.kind === 'directory' && (y === '.' || x.startsWith(y + '/')))
+      );
+    }),
+  );
+}
+function contained(source: AdaptiveAssignment, next: AdaptiveAssignment) {
+  return next.inputs.every((input) =>
+    source.inputs.some(
+      (prior) =>
+        (prior.path === input.path && prior.kind === input.kind) ||
+        (prior.kind === 'directory' &&
+          (prior.path === '.' || input.path.startsWith(prior.path + '/'))),
+    ),
+  );
+}
+function validGraph(jobs: ReadonlyMap<string, Job>, reserveJoin: boolean): boolean {
   const fanOut = new Map<string, number>();
   for (const { assignment } of jobs.values()) {
     for (const dep of assignment.dependsOn) {
@@ -121,7 +147,7 @@ function validGraph(jobs: ReadonlyMap<string, Job>): boolean {
     depths.set(id, value);
     return value;
   }
-  return [...jobs.keys()].every((id) => depth(id) <= cap.depth);
+  return [...jobs.keys()].every((id) => depth(id) <= cap.depth - Number(reserveJoin));
 }
 function coversSame(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id) => b.includes(id));
@@ -217,7 +243,8 @@ export class AdaptiveRun {
     const revision = task?.revision ?? Math.max(this.#revision, 1);
     const count = this.#requests.get(revision) ?? 0;
     const sent = this.#sent.get(logical) ?? 0;
-    const reserve = owner === 'reply' ? 0 : task?.assignment.role === 'synthesis' ? 1 : 2;
+    const reserve =
+      owner === 'reply' ? 0 : task?.assignment.role === 'synthesis' ? 1 : task ? 3 : 2;
     if (
       count + reserve >= cap.perRevision ||
       this.#total + reserve >= cap.requests ||
@@ -315,7 +342,8 @@ export class AdaptiveRun {
         ? yes
         : refuse('The requested state is already set.');
     if (this.#phase === 'paused') return refuse('Resume before changing the plan.');
-    if (this.#revision >= cap.revisions) return refuse('Revision limit reached.');
+    if (this.#revision >= cap.revisions && !(op.action === 'join' && !this.#plan?.synthesis))
+      return refuse('Revision limit reached.');
     if (op.action === 'follow') {
       const job = this.#linked;
       if (
@@ -373,7 +401,8 @@ export class AdaptiveRun {
           task.id === 'scout' ||
           task.id === 'synthesis' ||
           ids.has(task.id) ||
-          (prior && prior.state !== 'queued' && prior.state !== 'blocked')
+          (prior &&
+            (prior.attempt !== 0 || (prior.state !== 'queued' && prior.state !== 'blocked')))
         )
           return refuse('Use distinct IDs and edit only pending jobs.');
         ids.add(task.id);
@@ -385,6 +414,18 @@ export class AdaptiveRun {
           (!entry.optional && !entry.covers.length)
         )
           return refuse('Check inputs, dependencies and required coverage.');
+        if (
+          [...this.#jobs.values()].some(
+            (other) =>
+              other.assignment.role !== 'scout' &&
+              (['unknown', 'cancelled', 'failed', 'skipped', 'stale', 'question'].includes(
+                other.state,
+              ) ||
+                (other.attempt > 0 && ['queued', 'blocked'].includes(other.state))) &&
+              overlaps(other.assignment, entry),
+          )
+        )
+          return refuse('Resolve the held assignment before proposing overlapping work.');
         if (!plan.reviewers.some((choice) => matches(choice, task.choice)))
           return refuse('Review a compatible recipient and effort first.');
         if (
@@ -401,6 +442,7 @@ export class AdaptiveRun {
             !entry.dependsOn.includes(source.assignment.id) ||
             !matches(source.assignment.choice, task.choice) ||
             source.assignment.role !== entry.role ||
+            !contained(source.assignment, entry) ||
             entry.tools.some((tool) => !source.assignment.tools.includes(tool))
           )
             return refuse('Review the exact completed agent and its read permissions.');
@@ -418,12 +460,16 @@ export class AdaptiveRun {
     if (!job || job.attempt !== op.attempt) return refuse('Refresh the task and attempt.');
     if (op.action === 'repair') {
       if (
+        (this.#jobs.has('synthesis') && op.id !== 'synthesis') ||
         !host.reviewedRepair ||
         !['failed', 'stale'].includes(job.state) ||
         this.#repaired.has(op.id) ||
         this.#repaired.size >= cap.repairs
       )
         return refuse('This attempt cannot be retried. Check Activity.');
+      const source = job.assignment.continueFrom;
+      if (source && this.#jobs.get(source.id)?.attempt !== source.attempt)
+        return refuse('Earlier reviewer evidence changed. Review the remaining gaps.');
       const decision = this.#commit(
         op,
         [{ ...job.assignment, instruction: op.instruction, reason: op.reason }],
@@ -468,7 +514,10 @@ export class AdaptiveRun {
     if ([...this.#running.values()].some((job) => next.get(job.assignment.id) !== job))
       return refuse('Wait for affected attempts to settle.');
     if (!changed) return refuse('No changes to apply.');
-    if (next.size > cap.tasks || !validGraph(next))
+    const reserveJoin = !!this.#plan?.synthesis && !next.has('synthesis');
+    if (reserveJoin && this.#revision + 1 >= cap.revisions)
+      return refuse('Keep a revision available for synthesis.');
+    if (next.size > cap.tasks || !validGraph(next, reserveJoin))
       return refuse('Resolve dependencies, cycles, depth or fan-out.');
     const sequence = this.#sequence;
     if (
@@ -555,9 +604,12 @@ export class AdaptiveRun {
     this.#sequence++;
     for (const job of this.#jobs.values()) {
       if (job.state !== 'queued' && job.state !== 'blocked') continue;
-      job.state = job.assignment.dependsOn.every((id) => this.#jobs.get(id)?.state === 'usable')
-        ? 'queued'
-        : 'blocked';
+      const source = job.assignment.continueFrom;
+      job.state =
+        job.assignment.dependsOn.every((id) => this.#jobs.get(id)?.state === 'usable') &&
+        (!source || this.#jobs.get(source.id)?.attempt === source.attempt)
+          ? 'queued'
+          : 'blocked';
     }
   }
 
@@ -652,8 +704,8 @@ export class AdaptiveRun {
     for (const key of stale) {
       const job = this.#jobs.get(key);
       if (!job) continue;
-      if (job.state !== 'unknown' && job.state !== 'cancelled') {
-        job.state = 'stale';
+      if (!['unknown', 'cancelled', 'skipped'].includes(job.state)) {
+        job.state = job.attempt ? 'stale' : 'blocked';
         delete job.question;
       }
       for (const dep of this.#jobs.values())

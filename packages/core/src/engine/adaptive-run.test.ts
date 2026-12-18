@@ -266,7 +266,7 @@ describe('interactive workflow ordering', () => {
     expect(r.observe(0).jobs.map((j) => j.state)).toEqual(['usable', 'usable', 'usable']);
   });
 
-  it('counts all physical attempts, including the planner, and keeps one safe retry and two closing slots', () => {
+  it('counts all physical attempts, including the planner, and keeps one safe retry and a planner and two closing slots', () => {
     const r = new AdaptiveRun(run, 0);
     const request = {};
     expect(r.request(0, request, 'planner')).toBe(true);
@@ -282,10 +282,12 @@ describe('interactive workflow ordering', () => {
     const last = {};
     expect(r.request(0, last, scout)).toBe(true);
     expect(r.request(0, last, scout)).toBe(false);
-    for (let i = 17; i < 30; i++) expect(r.request(0, {}, scout)).toBe(true);
+    for (let i = 17; i < 29; i++) expect(r.request(0, {}, scout)).toBe(true);
     expect(r.request(0, {}, scout)).toBe(false);
     expect(r.request(0, {}, 'reply')).toBe(false);
     success(r, scout);
+    expect(r.request(0, {}, 'planner')).toBe(true);
+    expect(r.request(0, {}, 'planner')).toBe(false);
     expect(
       r.decide({ action: 'join', run, base: 1, operation: 'empty', omissions: [] }, 0, {
         ...admission,
@@ -324,7 +326,7 @@ describe('interactive workflow ordering', () => {
   });
   it('accepts depth and fan-out eight and rejects nine', () => {
     for (const kind of ['depth', 'width']) {
-      const n = kind === 'depth' ? 7 : 8;
+      const n = kind === 'depth' ? 6 : 8;
       const tasks = Array.from({ length: n + 1 }, (_, i) =>
         task('t' + String(i), kind === 'depth' && i ? ['t' + String(i - 1)] : ['scout']),
       );
@@ -405,4 +407,110 @@ describe('shared limits across revisions', () => {
       if (id === 'a') expect(repair(id, 2).accepted).toBe(false);
     }
   });
+});
+
+describe('revisions after a failed or invalidated assignment', () => {
+  const repair = (r: AdaptiveRun, id: string) =>
+    r.decide(
+      {
+        action: 'repair',
+        run,
+        base: r.revision,
+        operation: 'fix-' + id,
+        id,
+        attempt: 1,
+        reason: 'Changed evidence',
+        instruction: 'Read the current data.',
+      },
+      0,
+      { ...admission, reviewedRepair: true },
+    );
+  const scoped = (id: string, path: string) => ({
+    ...task(id),
+    inputs: [{ id: 'root', kind: 'directory' as const, path }],
+  });
+  it.each(['unknown', 'failed', 'cancelled'] as const)(
+    'holds %s work across new IDs and overlapping scopes',
+    (state) => {
+      const r = launch();
+      revise(r, [scoped('a', 'src'), scoped('b', 'docs')]);
+      r.settle(claim(r), { state, reason: 'Stopped' }, 0);
+      expect(revise(r, [scoped('other', 'src')], 'rename').accepted).toBe(false);
+      expect(revise(r, [scoped('b', 'src/test')], 'overlap').accepted).toBe(false);
+      expect(revise(r, [scoped('c', 'tests')], 'distinct').accepted).toBe(true);
+      expect(success(r).assignment.id).toBe('b');
+      expect(success(r).assignment.id).toBe('c');
+    },
+  );
+  it('holds never-sent descendants until the source is repaired', () => {
+    const r = launch();
+    revise(r, [task('a'), task('b', ['a']), task('c', ['b'])]);
+    success(r);
+    r.invalidate('a');
+    expect(r.observe(0).jobs.map((j) => j.state)).toEqual([
+      'usable',
+      'stale',
+      'blocked',
+      'blocked',
+    ]);
+    expect(repair(r, 'a').accepted).toBe(true);
+    expect(success(r).attempt).toBe(2);
+    expect(success(r).assignment.id).toBe('b');
+    expect(success(r).assignment.id).toBe('c');
+  });
+  it('requires a new continuation decision if the ancestor attempt changed', () => {
+    const r = launch();
+    revise(r, [task('a')]);
+    success(r);
+    const next = (attempt: number) => ({
+      ...task('next', ['a']),
+      continueFrom: { id: 'a', attempt },
+    });
+    expect(revise(r, [next(1)], 'link').accepted).toBe(true);
+    r.invalidate('a');
+    expect(repair(r, 'a').accepted).toBe(true);
+    success(r);
+    expect(r.claim(0)).toBeUndefined();
+    expect(revise(r, [next(2)], 'relink').accepted).toBe(true);
+    expect(success(r).assignment.continueFrom?.attempt).toBe(2);
+  });
+});
+
+it('holds the exact source set through a partial synthesis and repair', () => {
+  const r = launch();
+  revise(r, [task('a'), task('b')]);
+  success(r);
+  r.settle(claim(r), { state: 'failed', reason: 'No evidence' }, 0);
+  expect(join(r, ['job:b'], ['job:b']).accepted).toBe(true);
+  const op = {
+    action: 'repair',
+    run,
+    base: r.revision,
+    id: 'b',
+    attempt: 1,
+    reason: 'Try again',
+    instruction: 'Review b',
+  };
+  const fix = (operation: string) =>
+    r.decide({ ...op, operation }, 0, { ...admission, reviewedRepair: true });
+  const token = claim(r);
+  expect(fix('during').accepted).toBe(false);
+  r.settle(token, { state: 'failed', reason: 'No result' }, 0);
+  expect(fix('later').accepted).toBe(false);
+  expect(
+    r.decide({ ...op, operation: 'repair', id: 'synthesis' }, 0, {
+      ...admission,
+      reviewedRepair: true,
+    }).accepted,
+  ).toBe(true);
+  expect(success(r).assignment.dependsOn).toEqual(['a']);
+  expect(r.observe(0).status).toBe('partial');
+});
+it('keeps continued reviews inside their prior inputs', () => {
+  const r = launch();
+  revise(r, [{ ...task('a'), inputs: [{ id: 'scope', path: 'docs', kind: 'directory' }] }]);
+  success(r);
+  expect(
+    revise(r, [{ ...task('b', ['a']), continueFrom: { id: 'a', attempt: 1 } }], 'widen').accepted,
+  ).toBe(false);
 });

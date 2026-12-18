@@ -3366,10 +3366,14 @@ async function driveAgentTurn(
           },
         }),
     ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
-    ...(params.onRequestInvoked === undefined && !params.evidence?.invoked
+    ...(params.onRequestInvoked === undefined &&
+    !params.evidence?.invoked &&
+    !params.adaptiveAttempt?.invoked &&
+    !params.dispatchContext.adaptive?.attempts.invoked
       ? {}
       : {
           onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
+            (params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts)?.invoked?.();
             params.evidence?.invoked?.(request.reasoningEffort, request.model, info.provider);
             params.onRequestInvoked?.({
               offered: request.tools?.map(({ name }) => name) ?? [],
@@ -3454,6 +3458,7 @@ async function driveAgentTurn(
               await params.money?.join();
               settleUnreportedAttemptAdmission();
               const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
+              if (guard?.ready) await guard.ready();
               if (
                 guard &&
                 !guard.reserve(
