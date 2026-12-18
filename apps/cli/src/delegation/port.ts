@@ -52,6 +52,7 @@ export interface PendingToolRead {
   readonly recipientSessionId: string;
   readonly card?: RelayCard;
   readonly discovery?: (key: string) => void;
+  readonly question?: (id: string, revision: number) => void;
   readonly contributing?: (id: string, revision: number) => void;
   readonly current?: () => boolean;
   readonly maxLines: number;
@@ -241,6 +242,7 @@ export function delegationDispatch(
     recipientSessionId,
     ...(mandate?.user ? { modelTurn: mandate.turn, signal: ctx.signal } : {}),
     discovery: (id) => contributions.push({ id, revision: 1, source: 'model-discovery' }),
+    question: (id, revision) => contributions.push({ id, revision, source: 'worker-question' }),
     contributing: (id, revision) => contributions.push({ id, revision, source: 'worker-tool' }),
     maxLines: (ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS).maxLines,
     stage: (item, consume) => pending.set(item, consume),

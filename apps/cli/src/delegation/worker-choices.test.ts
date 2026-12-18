@@ -352,6 +352,7 @@ it('retires stale restrictions across ask, plan and a new approval without reviv
   const { choices, mode, review } = inventory('chat', 'high');
   const old = await keyOf(choices);
   mode('plan');
+  expect(choices.actions.inspect()[0]?.details).toContain('Expired');
   review.mockImplementationOnce((card) => {
     card.decision([0], 'chat', 'low');
     return Promise.resolve(true);
@@ -500,4 +501,24 @@ it('shows the exact local account label to the operator and falls back safely fo
   entries.push({ ...root, alias: 'Other account' });
   expect(choices.recipient()).not.toContain('Parent operator only');
   expect(choices.recipient()).toContain('parent');
+});
+
+it('keeps a stale inherited cap visible and closed until review or explicit withdrawal', async () => {
+  const { choices, mode } = inventory('chat', 'high');
+  const turn = {};
+  choices.beginTurn(turn);
+  const result = await choices.browse({ ...query, review: true, query: 'parent' }, 1, turn);
+  if (!('models' in result)) throw new Error('Expected choices');
+  mode('plan');
+  expect(choices.actions.inspect()[0]?.details).toContain('Expired');
+  expect(choices.inheritedRefusal('high')).toContain('expired');
+  expect(choices.admit({ key: 'inherit' }, 'worker', true, {})).toMatchObject({
+    reason: 'Inherited effort limit expired. Review or withdraw it in Activity.',
+  });
+  choices.actions.inspect()[0]?.withdraw();
+  expect(choices.inheritedRefusal('low')).toBeUndefined();
+  expect(choices.admit({ key: 'inherit', effort: 'low' }, 'worker', true, {})).toMatchObject({
+    scope: 'inherited',
+    effort: 'low',
+  });
 });

@@ -901,13 +901,20 @@ it.each([true, false])(
       const launch = await delegation.delegates.delegateTask({
         name: 'Same',
         task: 'Coordinate',
-        tools: ['delegate_task'],
+        tools: ['delegate_task', 'delegation_status'],
       });
       if (launch.status !== 'accepted') throw new Error('missing lead');
       const activity = handler.reports?.activity?.delegations;
       const tree = activity?.operator;
       if (!tree) throw new Error('missing operator activity');
       await vi.waitFor(() => expect(tree.snapshot().counts.finished).toBe(2), { timeout: 3000 });
+      const tools = requests[0]?.tools;
+      const task = tools?.find((t) => t.name === 'delegate_task');
+      expect(task).toBeDefined();
+      expect(task?.parameters).not.toHaveProperty('properties.choice');
+      const lookup = tools?.find((t) => t.name === 'delegation_status');
+      expect(lookup?.parameters).toMatchObject({ properties: { view: { enum: ['contexts'] } } });
+      expect(lookup?.parameters).not.toHaveProperty('properties.inquiry');
       const [lead, child] = tree.snapshot().workers;
       if (!lead || !child) throw new Error('missing child');
       expect(lead).toMatchObject({
@@ -1660,6 +1667,7 @@ it.each(
       captureConnection: () => () => true,
       changePreference: () => 'invalid',
     };
+    const loads = vi.spyOn(modelCatalog, 'load');
     const { built, chat, handler, persister, close } = await openChat(
       parent,
       false,
@@ -1691,6 +1699,9 @@ it.each(
       const tree = handler.reports?.activity?.delegations?.operator;
       const row = handler.delegationHost?.list()[0];
       if (!row || !tree) throw new Error('Missing worker');
+      expect(tree.launchEffort?.(row.id)).toEqual(
+        omitted ? { source: 'inherited' } : { source: 'choice', requested: 'low' },
+      );
       await vi.waitFor(() => expect(tree.delivery?.(row.id, 1)).toContain('frame saved'), {
         timeout: 3000,
       });
@@ -1754,7 +1765,14 @@ it.each(
         ).toHaveProperty('reason');
       };
       await refuse(1);
-      reviewOnce().clear();
+      const draft = reviewOnce();
+      loads.mockClear();
+      for (let i = 0; i < 10; i++) {
+        chat.notice('Unrelated change ' + String(i));
+        chat.flush();
+      }
+      expect(loads).not.toHaveBeenCalled();
+      draft.clear();
       await refuse(1);
       expect(workers).toHaveLength(1);
       scripts.push(

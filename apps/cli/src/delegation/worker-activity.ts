@@ -96,6 +96,10 @@ export interface WorkerTime {
   readonly waitingMs: number;
   readonly elapsedMs: number;
 }
+export interface LaunchEffort {
+  readonly requested?: ReasoningEffort;
+  readonly source: 'catalog' | 'inherited' | 'review' | 'choice' | 'default';
+}
 export interface WorkerAttempt {
   ordinal: number;
   purpose: string;
@@ -107,6 +111,7 @@ export interface WorkerAttempt {
 export interface WorkerActivity {
   readonly time?: (id: string) => WorkerTime | undefined;
   readonly choices?: import('./worker-choices.js').ChoiceActions;
+  readonly launchEffort?: (id: string) => LaunchEffort | undefined;
   readonly attempts?: (id: string) => readonly WorkerAttempt[];
   readonly recipient?: (id: string) => string | undefined;
   readonly holdReview?: (id: string, revision: number) => (() => void) | undefined;
@@ -135,6 +140,7 @@ export interface WorkerActivity {
 
 interface Owner {
   readonly time?: () => WorkerTime;
+  readonly launchEffort?: () => LaunchEffort;
   readonly attempts?: () => readonly WorkerAttempt[];
   readonly recipient?: () => string;
   readonly holdReview?: () => (() => void) | undefined;
@@ -242,6 +248,7 @@ export class WorkerProjection {
         : undefined;
     },
     time: (id: string) => this.#entries.get(id)?.owner?.time?.(),
+    launchEffort: (id: string) => this.#entries.get(id)?.owner?.launchEffort?.(),
     attempts: (id: string) => this.#entries.get(id)?.owner?.attempts?.() ?? [],
     history: (id: string) => (this.#entries.has(id) ? (this.#history?.summaries(id) ?? []) : []),
     recipient: (id: string) => this.#entries.get(id)?.owner?.recipient?.(),

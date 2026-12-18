@@ -69,6 +69,7 @@ interface Grant {
   owner?: object;
   borrowers?: Set<object>;
   revoked?: boolean;
+  expired?: true;
   closed?: boolean;
 }
 // A single synchronous status projection may touch every worker. Reuse
@@ -330,6 +331,7 @@ export class WorkerChoices {
     if (this.#mode === next) return;
     this.#mode = next;
     this.#epoch++;
+    for (const grant of this.#grants.values()) grant.expired = true;
     this.#review?.abort();
     this.#pages.clear();
   }
@@ -758,6 +760,20 @@ export class WorkerChoices {
       this.#watchers.delete(onChange);
     };
   }
+  inheritedRefusal(effort: ReasoningEffort | undefined, inspect = inspectRoutes()) {
+    const limit = this.inheritedLimit('worker');
+    if (!limit) return;
+    if (limit.expired) return 'Inherited effort limit expired. Review or withdraw it in Activity.';
+    if (limit.effort !== effort)
+      return (
+        'Inherited effort now limited to ' +
+        limit.effort +
+        '. Start a new worker or review the limit.'
+      );
+    if (!this.allowsDiscovery(limit.key, 'turn', undefined, inspect))
+      return 'Cannot verify the effort limit. Review or withdraw it in Activity.';
+    return;
+  }
   inheritedLimit(purpose: ModelPurpose) {
     return [...this.#grants.values()].find(
       (grant) =>
@@ -817,6 +833,8 @@ export class WorkerChoices {
       this.observeMode();
       const inherited = choice.key === 'inherit';
       const grant = inherited ? this.inheritedLimit(purpose) : this.#grants.get(choice.key);
+      if (inherited && grant?.expired)
+        return { reason: 'Inherited effort limit expired. Review or withdraw it in Activity.' };
       const entry = inherited ? this.#load().find((item) => this.#parent(item)) : grant?.entry;
       const current = inherited && entry && !grant ? this.#witness(entry) : grant?.current;
       const scope = inherited ? 'inherited' : grant?.scope;
@@ -941,7 +959,11 @@ export class WorkerChoices {
           details: [
             entry.connection,
             grant.purpose,
-            grant.closed ? 'Task ended' : grant.scope,
+            grant.expired
+              ? 'Expired · Review again or withdraw'
+              : grant.closed
+                ? 'Task ended'
+                : grant.scope,
             grant.effort ? 'Only ' + grant.effort : 'Any supported effort',
             entry.facts,
           ].join(' · '),

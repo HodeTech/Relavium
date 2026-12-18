@@ -900,7 +900,26 @@ function buildSessionRuntime(
               : def,
         )
       : BUILTIN_TOOLS;
-  const tools = mcp === undefined ? builtins : [...builtins, ...mcp.toolDefs];
+  // Nested specialists must keep the immediate parent connection.
+  // Do not advertise interactive root capabilities to them.
+  const offered = opts.delegationParent
+    ? builtins.map((def): ToolDef => {
+        if (def.id !== 'delegate_task' && def.id !== 'delegation_status') return def;
+        const source = def.llmVisibleParams['properties'];
+        if (!source || typeof source !== 'object') throw new Error('Missing delegation schema.');
+        const properties: Record<string, unknown> = { ...source };
+        delete properties['choice'];
+        delete properties['inquiry'];
+        if (def.id === 'delegation_status')
+          properties['view'] = {
+            type: 'string',
+            enum: ['contexts'],
+            description: 'List your own direct workers.',
+          };
+        return { ...def, llmVisibleParams: { ...def.llmVisibleParams, properties } };
+      })
+    : builtins;
+  const tools = mcp === undefined ? offered : [...offered, ...mcp.toolDefs];
   // 2.5.E (ADR-0057): the shared factory wires the FULL-CAPABILITY chat host (fs read+WRITE, process, egress,
   // os) jailed to the session's fs-scope tier. Safety rests on the mode's per-tool APPROVAL floor, not on
   // capability absence — the REPL activates the fail-closed `confirmAction` regime via `applyChatMode` (default

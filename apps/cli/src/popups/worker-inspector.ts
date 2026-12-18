@@ -2,6 +2,7 @@ import { effortMappings } from '../chat/effort-notice.js';
 import type { DelegationSnapshot } from '@relavium/shared';
 import type {
   ActivityWorker,
+  LaunchEffort,
   WorkerAssignment,
   WorkerStopPreview,
   WorkerAttachmentPreview,
@@ -74,14 +75,23 @@ export function assignmentLines(assignment: WorkerAssignment): string[] {
   ];
 }
 
-function facts(row: ActivityWorker, parent: string, known: boolean): string[] {
+function facts(
+  row: ActivityWorker,
+  parent: string,
+  known: boolean,
+  launch?: LaunchEffort,
+): string[] {
   const before = row.turns - row.turnModels.length;
   return [
     ...block('Immediate parent', parent),
     'Level ' + String(row.depth) + ' · revision ' + String(row.revision),
     ...block('Launch model', row.provider + ' / ' + row.model),
     ...effortMappings(row.model, row.provider).map((alias) => 'Adapter mapping · ' + alias),
-    'Effort requested · ' + (row.effort ?? 'unset') + (known ? '' : ' · sent unknown'),
+    'Effort requested · ' + (launch?.requested ?? (launch ? 'omitted' : 'unknown')),
+    'At launch · ' +
+      (row.effort ?? 'unset') +
+      (launch ? ' · ' + launch.source : '') +
+      (known ? '' : ' · sent unknown'),
     ...(before > 0 ? [String(before) + ' earlier turns omitted'] : []),
     ...row.turnModels.flatMap((model, i) =>
       block('Turn ' + String(before + i + 1) + ' model', model ?? 'unknown'),
@@ -174,10 +184,7 @@ export function inspectWorker(
         : []),
       source,
       ...(evidence
-        ? [
-            clipLine(flowLine(evidence.model), 22),
-            'Effort ' + (evidence.effort ?? 'unset') + ' requested',
-          ]
+        ? [clipLine(flowLine(evidence.model), 22), 'Launch effort ' + (evidence.effort ?? 'unset')]
         : []),
       'Task · ' + task,
       ...(availability && shown.status === 'completed'
@@ -354,7 +361,7 @@ export function inspectWorker(
         ]),
         ...(offer?.reason ? block('Reuse unavailable', offer.reason) : []),
         ...(evidence
-          ? facts(evidence, parent, attempts.length > 0)
+          ? facts(evidence, parent, attempts.length > 0, op?.launchEffort?.(id))
           : ['Parent unavailable', 'Model and effort unavailable.']),
         ...(result === undefined
           ? ['Result unavailable']

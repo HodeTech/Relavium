@@ -202,9 +202,7 @@ describe('Activity worker inspection', () => {
     r.press('', { return: true });
     await painted(r);
     const summary = r.content();
-    expect(summary.kind === 'list' && summary.lead).toContain(
-      'Selected model · Effort off requested',
-    );
+    expect(summary.kind === 'list' && summary.lead).toContain('Selected model · Launch effort off');
     expect(select(r)).toBe('assignment');
     r.press('', { return: true });
     expect(r.words()).toContain('First\n  \n');

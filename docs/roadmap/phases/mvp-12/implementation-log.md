@@ -3425,3 +3425,53 @@ one skipped and DB passed 1,566. All 177 bootstrap controls passed.
 Bundle closure held at 252 outputs, 1,181 inputs and 18 dependencies.
 The 571 pinned CLI cases and the 23 usage and 141 secrets mutation
 sites matched. The updated references resolved locally.
+### Step 7a · Third cumulative D64 review
+
+At `81c4a730c` the independent general review reported two high
+and four medium findings. The separate security sitting reported
+two medium and one low. Both requested corrections. On this commit
+the package coverage check passed 13,946 tests in 520 files, with
+13 skipped, 93.90% lines and 91.31% branches. Test isolation, the
+import checks and the dependency allowlists passed separately.
+
+Fourteen assertions failed on the earlier behavior in a private copy.
+The fixtures cover stopping the second job, both outcomes for a
+renewed failure, three nested catalog efforts, implicit and explicit
+inheritance, three status question outcomes, expiry and the nested
+schema on both layouts. All passed after correction.
+
+- Keep the comparison for a reviewed continuation through its exact
+  failure disposition. The failed session can close before the return
+  exists. Check withdrawal while the failure waits. Withhold a prior
+  answer on a stopped assignment in both stop and status responses.
+  Report one remains separately readable under its original task.
+- Bind the question revision in a registry status response. Expire
+  the question after skip, answer or timeout independently of the
+  still active worker. Advertise only direct contexts to nested callers.
+- Keep an authored High or Off through the next nested assignment.
+  A conflicting Low pin prevents the authored launch. Check current
+  chat effort limits when admitting and dispatching a follow-up.
+  Identify expired restrictions and their remedy in Activity.
+- Separate the live request and its source from the launch and sent
+  values. Keep this information out of older journal shapes. An
+  existing comparison of live and restored activity caught a first
+  projection that placed the new field on the shared row. The
+  correction keeps a separate operator lookup.
+- Eight pending attachments caused 80 catalog reads across ten store
+  notifications in the review probe. Use the mode change and worker
+  notifications, compare one parent label per check and revalidate
+  on submission. Both hosts held a reviewed draft through ten
+  unrelated store changes without a catalog load.
+
+The four affected suites passed 236 cases. The separate expired-pin
+control passed after addition. The ten live nested and reviewed
+assignment controls also passed with the store notification check.
+The separate eight-attachment probe used each chat handler, the real
+store, eight consecutive child results and ten observed notifications.
+Both layouts kept all eight attachments with zero catalog reads over
+the ten notifications.
+All 28 lint, type and test tasks and seven builds passed. CLI passed
+36,963 tests with 84 skipped, core 6,795 with one skipped and DB 1,566.
+All 177 bootstrap controls and the finite bundle check passed with
+252 outputs, 1,181 inputs and 18 dependencies. The pinned CLI count
+remained 571 and all 23 usage and 141 secrets mutation sites matched.

@@ -83,7 +83,10 @@ call that cannot succeed.
 `wait_ms` is bounded to 30,000 ms and the id list to `DELEGATION_STATUS_MAX_IDS`. A model read of a completed
 result marks it **consumed**: the host will not deliver the same result again as a new parent turn. An operator
 reading it in `/activity` or the agents dock does not consume it. A live worker's snapshot carries a bounded
-`question` while it waits on an answer.
+`question` while it waits on an answer. A read of that text
+inherits the question revision as well as the assignment restriction.
+A stopped follow-up has no current model-readable answer. Its earlier
+report stays accessible by the original revision while eligible.
 
 Two paged views are available in a live host without reading report text.
 Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
@@ -103,7 +106,17 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   leaves any existing dispatch permission intact. The host can replace
   discovery with a sending permission for the same verified facts.
   Earlier handles remain unusable for dispatch. A mode change invalidates
-  those choices even if the original mode is later restored.
+  those choices even if the original mode is later restored. Activity
+  marks them expired. If an inherited effort restriction expires,
+  review it again or explicitly withdraw it before new assignments.
+  Recheck a later restriction on queued and reviewed follow-ups.
+
+  Nested workers see the contexts view. They cannot request a new
+  model. A nested one-off assignment inherits the immediate parent's
+  effort, including Off. An authored effort incompatible with an
+  inherited pin prevents launch. The live inspector distinguishes the
+  requested tier or its omission, the launch setting and its source,
+  and the observed tier for each physical attempt.
 
   The model list reports distinct supported effort settings and known
   adapter aliases. These mappings describe the request. A provider's

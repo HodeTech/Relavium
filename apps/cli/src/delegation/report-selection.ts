@@ -127,12 +127,15 @@ export class ReportSelection implements WorkerAttachmentPort {
       ? undefined
       : 'Earlier conversation unavailable. Start fresh or use a handoff.';
   }
-  #valid(report: WorkerAttachmentPreview): boolean {
+  #valid(
+    report: WorkerAttachmentPreview,
+    destination = attachmentDisplay(this.#host.destination),
+  ): boolean {
     const row = this.#host.operator.worker(report.id);
     const receipt = this.#host.delivery(report.id, report.revision);
     return (
       !this.#closed &&
-      report.destination === attachmentDisplay(this.#host.destination) &&
+      report.destination === destination &&
       (report.intent === 'independent' ||
         (report.intent === 'continue' && !!this.#host.operator.continuationRefusal) ||
         !this.#host.operator.shareRefusal?.(report.id)) &&
@@ -150,10 +153,11 @@ export class ReportSelection implements WorkerAttachmentPort {
     );
   }
   #ready(): boolean {
+    if (!this.#reports.length) return false;
+    const destination = attachmentDisplay(this.#host.destination);
     return (
-      this.#reports.length > 0 &&
       this.#host.mode() === this.#mode &&
-      this.#reports.every((item) => this.#valid(item)) &&
+      this.#reports.every((item) => this.#valid(item, destination)) &&
       this.#host.valid()
     );
   }

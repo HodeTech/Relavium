@@ -826,7 +826,17 @@ describe('the delegation host (2.6.N)', () => {
         child.release();
         await vi.waitFor(() => expect(child.sent).toHaveLength(2));
         if (end === 'stop') {
-          expect(host.stop(id)).toBe(true);
+          const stopped = await host.control({ action: 'stop', id });
+          expect(stopped).not.toHaveProperty('result');
+          expect(stopped).toMatchObject({
+            worker: { task: 'second', status: 'stopped', resultAvailable: false },
+          });
+          const [status] = await host.status([id], 0);
+          expect(status).not.toHaveProperty('result');
+          expect(await host.control({ action: 'report', id, reportRevision: 1 })).toMatchObject({
+            worker: { task: 'first' },
+            result: 'found 3 issues',
+          });
           expect(host.result(id)).toMatchObject({
             worker: { status: 'stopped' },
             result: 'found 3 issues',
@@ -2748,7 +2758,11 @@ async function toolRead(
   const protect = vi.fn();
   mediation.returned(outcome, protect);
   expect(protect).toHaveBeenCalledOnce();
-  return { part: unwrapUntrusted(outcome.toolResult), truncated: outcome.truncated };
+  return {
+    part: unwrapUntrusted(outcome.toolResult),
+    truncated: outcome.truncated,
+    contributions: mediation.contributions,
+  };
 }
 
 describe('bounded delegation tool reads', () => {
@@ -3430,7 +3444,7 @@ it('withholds a handoff derivative on source withdrawal, including a later reque
   }
 });
 
-async function taskChoices() {
+async function taskChoices(modelId = 'other', pinned?: 'low', scope: 'task' | 'chat' = 'task') {
   const { WorkerChoices } = await import('./worker-choices.js');
   const choices = new WorkerChoices({
     catalog: {
@@ -3438,7 +3452,8 @@ async function taskChoices() {
         entries: [
           {
             provider: 'anthropic',
-            modelId: 'other',
+            modelId,
+            effortTiers: ['off', 'low', 'high'],
             displayName: 'Other',
             available: true,
             priceKnown: false,
@@ -3452,7 +3467,7 @@ async function taskChoices() {
     },
     parent: { provider: 'anthropic', model: 'claude-test' },
     review: (r) => {
-      r.decision([0], 'task');
+      r.decision([0], scope, pinned);
       return Promise.resolve(true);
     },
     capped: () => false,
@@ -3561,6 +3576,9 @@ it.each(['skip', 'answer', 'timeout'])(
       const id = worker.worker.id;
       const permission = evidence.grants.issue([{ id, revision: 1, source: 'worker-question' }]);
       const delivery = host.trackDeliveries([...relays]);
+      const read = await toolRead(host.delegates, 'delegation_status', { ids: [id] });
+      const status = evidence.grants.issue(read.contributions);
+      expect(evidence.grants.allows(status, 'turn')).toBe(true);
       expect(evidence.grants.allows(permission, 'turn')).toBe(true);
       if (disposition === 'skip')
         host.delegates.questionOwner?.(request, 'owner-session')?.skip?.();
@@ -3569,6 +3587,7 @@ it.each(['skip', 'answer', 'timeout'])(
       await question;
       expect(evidence.grants.allows(permission, 'turn')).toBe(disposition !== 'timeout');
       delivery.end();
+      expect(evidence.grants.allows(status, 'turn')).toBe(false);
       expect(host.operator.worker(id)?.status).toBe('running');
       expect(evidence.grants.allows(permission, 'turn')).toBe(false);
     } finally {
@@ -3681,3 +3700,145 @@ it('shares one catalog read across 16 active workers and stops dependent work an
     choices.close();
   }
 });
+
+it.each([false, true])(
+  'retains an approved second failure through return and withdrawal %s',
+  async (withdraw) => {
+    const choices = await taskChoices();
+    const { host, children, outcomes } = rig({ choices, hangSecondTurnOnly: true });
+    try {
+      const turn = {};
+      const end = choices.beginTurn(turn);
+      const offer = await choices.browse(
+        { purpose: 'worker', tools: false, review: true },
+        1,
+        turn,
+      );
+      if (!('models' in offer) || !offer.models[0]) throw new Error('Expected choice');
+      const worker = await host.delegateTask({
+        name: 'Worker',
+        task: 'First',
+        choice: { key: offer.models[0].choice },
+      });
+      if (worker.status !== 'accepted') throw new Error(worker.reason);
+      const id = worker.worker.id;
+      end();
+      await host.status([id], 1000);
+      const first = outcomes[0];
+      if (!first) throw new Error('No answer');
+      host.recordDelivery(first, { state: 'sent' });
+      const reviewed = {
+        intent: 'continue' as const,
+        id,
+        revision: 1,
+        instruction: 'Second',
+        current: () => true,
+      };
+      const retry = await host.control(
+        { id, action: 'send', message: 'Second', assignmentRevision: 1 },
+        { reviewed, recipientSessionId: 'owner-session', maxLines: 100, stage: () => {} },
+      );
+      expect(retry.status).toBe('ok');
+      children[0]?.release('second turn failed');
+      await host.status([id], 1000);
+      const failure = outcomes[1];
+      if (!failure) throw new Error('Expected failure');
+      expect(failure.worker.status).toBe('failed');
+      expect(host.isDeliveryPending(failure)).toBe(true);
+      if (withdraw) choices.withdraw();
+      else host.recordDelivery(failure, { state: 'sent' });
+      expect(host.isDeliveryPending(failure)).toBe(false);
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it.each([true, false])(
+  'respects new chat effort limits on an inherited worker (implicit %s)',
+  async (implicit) => {
+    const choices = await taskChoices('claude-test', 'low', 'chat');
+    const { host, children } = rig({ choices, parentReasoningEffort: () => 'high', hang: true });
+    try {
+      const result = await host.delegateTask({
+        name: 'A',
+        task: 'First',
+        ...(implicit ? {} : { choice: { key: 'inherit' } }),
+      });
+      if (result.status !== 'accepted') throw new Error(result.reason);
+      const id = result.worker.id;
+      expect((await host.control({ action: 'send', id, message: 'Queue' })).status).toBe('ok');
+      await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+      children[0]?.release();
+      await host.status([id], 1000);
+      expect(children[0]?.sent).toHaveLength(1);
+      expect(host.operator.continuationRefusal?.(id)).toMatch(/effort/i);
+      expect((await host.control({ action: 'send', id, message: 'Second' })).status).toBe(
+        'refused',
+      );
+      expect(host.result(id)).toMatchObject({ result: 'found 3 issues' });
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it.each(['off', 'high', 'pinned'] as const)(
+  'keeps the immediate catalog parent effort on a reviewed route (%s)',
+  async (tier) => {
+    const choices = await taskChoices('claude-test', tier === 'pinned' ? 'low' : undefined, 'chat');
+    const root = mkdtempSync(join(tmpdir(), 'relavium-nested-effort-'));
+    const projectConfigDir = join(root, '.relavium');
+    const { host, built } = rig({
+      choices,
+      cwd: root,
+      projectConfigDir,
+      maxDepth: 3,
+      hang: true,
+      onQuestion: () => {},
+    });
+    try {
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reviewer.agent.yaml'),
+        [
+          'id: reviewer',
+          'name: Reviewer',
+          'provider: anthropic',
+          'model: claude-test',
+          'system_prompt: Review the change.',
+          'tools: [delegate_task]',
+          'reasoning_effort: ' + JSON.stringify(tier === 'pinned' ? 'high' : tier),
+          '',
+        ].join('\n'),
+      );
+      const reply = await choices.browse({ purpose: 'worker', tools: true, review: true }, 1, {});
+      if (!('models' in reply) || !reply.models[1]) throw new Error('No selection');
+      const lead = await host.delegateTask({
+        name: 'Lead',
+        task: 'First',
+        choice: { key: reply.models[1].choice },
+      });
+      if (lead.status !== 'accepted') throw new Error(lead.reason);
+      const mid = await built[0]?.options.delegation?.invokeAgent('reviewer', { task: 'Middle' });
+      if (tier === 'pinned') {
+        expect(mid).toMatchObject({ status: 'refused' });
+        expect(built).toHaveLength(1);
+        return;
+      }
+      expect(mid?.status).toBe('accepted');
+      const leaf = await built[1]?.options.delegation?.delegateTask({
+        name: 'Leaf',
+        task: 'Third',
+      });
+      expect(leaf?.status).toBe('accepted');
+      expect(built[2]?.agent.reasoning_effort).toBe(tier);
+    } finally {
+      await host.close();
+      choices.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

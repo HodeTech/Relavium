@@ -318,6 +318,8 @@ interface Worker {
   errors: number;
   readonly displayTask: string;
   readonly displayName: string;
+  readonly requestedEffort?: ReasoningEffort;
+  readonly effortSource: 'catalog' | 'inherited' | 'review' | 'choice' | 'default';
   readonly grant: DelegationGrant;
   readonly reducedGrant: boolean;
   wiredTools?: string[];
@@ -1049,10 +1051,23 @@ export class DelegationHost {
           clamped.agent.fallback_chain?.length)
       )
         return refusal('A nested worker must keep its immediate parent model and connection.');
+      if (
+        inherited?.effort &&
+        clamped.agent.reasoning_effort &&
+        inherited.effort !== clamped.agent.reasoning_effort
+      )
+        return refusal(
+          'The catalog effort conflicts with the reviewed route. Choose a compatible agent.',
+        );
       return await this.#launch({
+        ...(clamped.agent.reasoning_effort
+          ? { requestedEffort: clamped.agent.reasoning_effort }
+          : {}),
         ...(inherited ? { selection: inherited } : {}),
         callId,
-        agent: clamped.agent,
+        agent: inherited?.effort
+          ? { ...clamped.agent, reasoning_effort: inherited.effort }
+          : clamped.agent,
         source: 'catalog',
         name: clamped.agent.name ?? clamped.agent.id,
         task,
@@ -1102,7 +1117,7 @@ export class DelegationHost {
       }
       const effort =
         selection?.effort ??
-        (!selection || selection.scope === 'inherited' ? inherited : undefined);
+        (this.#depth > 0 || !selection || selection.scope === 'inherited' ? inherited : undefined);
       if (effort !== undefined) parent.reasoning_effort = effort;
       const built = buildEphemeralAgent({
         spec,
@@ -1125,6 +1140,7 @@ export class DelegationHost {
         ...(selection ? { selection } : {}),
         ...(isolated ? { isolated: true as const } : {}),
         source: 'ephemeral',
+        ...(spec.choice?.effort ? { requestedEffort: spec.choice.effort } : {}),
         name: built.agent.name ?? spec.name,
         task,
         ...(spec.role === undefined ? {} : { role: spec.role }),
@@ -1430,6 +1446,8 @@ export class DelegationHost {
       this.#options.onProgress(`Answer accepted for ${worker.name}.`);
       return this.#read(worker, true, read);
     }
+    const limit = this.#effortRefusal(worker);
+    if (limit) return refusal(limit);
     if (worker.taskOnly && !renewal)
       return refusal(
         'The permission covers one assignment. Review a new task before sending more work.',
@@ -1581,6 +1599,7 @@ export class DelegationHost {
   }
 
   async #launch(input: {
+    readonly requestedEffort?: ReasoningEffort;
     readonly handoff?: HandoffSource;
     readonly callId: string | undefined;
     readonly agent: AgentDefinition;
@@ -1672,6 +1691,16 @@ export class DelegationHost {
       errors: 0,
       displayTask: summaryOf(this.#inert(displayText(input.task.task))),
       displayName: this.#inert(displayText(input.name)).slice(0, 64),
+      ...(input.requestedEffort ? { requestedEffort: input.requestedEffort } : {}),
+      effortSource: input.requestedEffort
+        ? input.source === 'catalog'
+          ? 'catalog'
+          : 'choice'
+        : input.selection?.effort
+          ? 'review'
+          : input.agent.reasoning_effort
+            ? 'inherited'
+            : 'default',
       grant,
       id,
       name: this.#inert(input.name).slice(0, 64),
@@ -1740,6 +1769,10 @@ export class DelegationHost {
             ? { ...read, result: worker.displayResult }
             : read;
         },
+        launchEffort: () => ({
+          source: worker.effortSource,
+          ...(worker.requestedEffort ? { requested: worker.requestedEffort } : {}),
+        }),
         attempts: () => worker.built?.liveEvidence?.attempts ?? worker.finalAttempts ?? [],
         time: () => {
           const now = this.#options.now();
@@ -2016,12 +2049,20 @@ export class DelegationHost {
     await this.#settle(worker);
   }
 
+  #effortRefusal(worker: Worker, inspect?: ReturnType<typeof inspectRoutes>) {
+    if (worker.source === 'catalog' || (worker.selection && worker.selection.scope !== 'inherited'))
+      return;
+    return this.#options.choices?.inheritedRefusal(worker.agent.reasoning_effort, inspect);
+  }
+
   /** Check before and after waiting. Refusal must leave the last accepted answer intact. */
   #continuationRefusal(
     worker: Worker,
     inspect?: ReturnType<typeof inspectRoutes>,
     reviewing = false,
   ): string | undefined {
+    const limit = this.#effortRefusal(worker, inspect);
+    if (limit) return limit;
     if (
       worker.taskOnly &&
       (!reviewing ||
@@ -2870,6 +2911,7 @@ export class DelegationHost {
     }
   }
   #endAccess(worker: Worker) {
+    if (!worker.built) delete worker.retained;
     if (!worker.taskOnly) return;
     delete worker.approvedRevision;
     worker.releaseFacts?.();
@@ -2990,9 +3032,14 @@ export class DelegationHost {
       ? this.#tree.closing(worker.built, this.#charge(worker))
       : undefined;
     this.#tree.retention.take(worker);
-    if (!worker.currentDelivery) delete worker.retained;
+    // Failed workers release their session before settlement publishes
+    // the failure. Keep the receipt witness until the return is resolved.
     worker.reviews?.clear();
-    if (!worker.currentDelivery) {
+    if (
+      !worker.currentDelivery &&
+      !(worker.status === 'failed' && worker.taskOnly && !worker.deliveryReceipt)
+    ) {
+      delete worker.retained;
       worker.unlinkFacts?.();
       delete worker.unlinkFacts;
       worker.unlinkChoice?.();
@@ -3126,6 +3173,7 @@ export class DelegationHost {
       depth: worker.depth,
       provider: displayText(worker.agent.provider),
       model: displayText(worker.agent.model).slice(0, 256),
+
       ...(worker.agent.reasoning_effort === undefined
         ? {}
         : { effort: worker.agent.reasoning_effort }),
@@ -3199,6 +3247,12 @@ export class DelegationHost {
   #read(worker: Worker, forModel = false, read?: PendingToolRead): DelegationResult {
     read?.contributing?.(worker.id, worker.revision);
     const snapshot = forModel ? this.#snapshot(worker) : this.#activitySnapshot(worker);
+    if (snapshot.questionRevision !== undefined)
+      read?.question?.(worker.id, snapshot.questionRevision);
+    // Stop preserves a previous answer for local inspection only. A
+    // model must ask for the earlier report by its original revision.
+    if (forModel && worker.status === 'stopped')
+      return { status: 'ok', worker: { ...snapshot, resultAvailable: false } };
     if (!worker.settledOnce || worker.result === undefined)
       return { status: 'ok', worker: snapshot };
     const text = forModel ? (worker.displayResult ?? worker.result) : worker.result;

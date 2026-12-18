@@ -5176,9 +5176,13 @@ export function createChatLineHandler(
   const stopModeWatch = workerChoices
     ? store.subscribe(() => workerChoices.observeMode())
     : undefined;
+  let reportMode = store.getSnapshot().mode;
   const stopReportWatch = reports
     ? store.subscribe(() => {
-        if (store.getSnapshot().resultChips?.phase === 'draft') reports.refresh();
+        const snapshot = store.getSnapshot();
+        if (snapshot.mode === reportMode) return;
+        reportMode = snapshot.mode;
+        if (snapshot.resultChips?.phase === 'draft') reports.refresh();
       })
     : undefined;
   const activityHistory = activityWithHistory(
