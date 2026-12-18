@@ -609,3 +609,45 @@ it.each([true, false])(
     expect(revise(r, [next('c')], 'again').accepted).toBe(!claimed);
   },
 );
+
+it('preserves a blocked assignment across no-ops and mixed revisions', () => {
+  const r = launch();
+  const waiting = task('b', ['a']);
+  expect(revise(r, [task('a'), waiting]).accepted).toBe(true);
+  const a = claim(r);
+  const previous = r.observe(0);
+  expect(previous.jobs.at(-1)).toMatchObject({ state: 'blocked', revision: 2 });
+  expect(revise(r, [waiting], 'again')).toMatchObject({
+    accepted: false,
+    reason: 'No changes to apply.',
+  });
+  expect(r.observe(0)).toEqual(previous);
+  expect(revise(r, [waiting, task('c')], 'mixed').accepted).toBe(true);
+  expect(r.observe(0).jobs.map((j) => j.revision)).toEqual([1, 2, 2, 3]);
+  expect(r.current(a)).toBe(true);
+});
+it('remembers a withheld operation exactly once and counts it against the shared decision limit', () => {
+  const r = launch();
+  const request = { action: 'pause', run, base: r.revision, operation: 'hold' };
+  const first = r.decide(request, 0, { ...admission, withheld: 'Operator hold.' });
+  expect(first).toMatchObject({ accepted: false, reason: 'Operator hold.' });
+  expect(r.decide(request, 0, admission)).toEqual({ ...first, replayed: true });
+  expect(r.observe(0).status).toBe('active');
+  for (let i = 3; i <= 32; i++)
+    expect(
+      r.decide({ action: 'lookup', page: 1, operation: 'look' + String(i) }, 0, admission).accepted,
+    ).toBe(true);
+  expect(r.decide({ action: 'lookup', page: 1, operation: 'next' }, 0, admission)).toMatchObject({
+    accepted: false,
+    reason: 'Operation limit reached.',
+  });
+});
+it('identifies missing coverage on required tasks and permits reuse of the same outcome', () => {
+  const r = launch();
+  expect(revise(r, [task('a'), { ...task('b'), covers: [] }])).toMatchObject({
+    accepted: false,
+    reason:
+      'Each required task needs at least one ID in covers. Reuse a required ID across tasks when they contribute to the same result. Use project-relative paths from discovery.',
+  });
+  expect(revise(r, [task('a'), task('b')], 'correct').accepted).toBe(true);
+});

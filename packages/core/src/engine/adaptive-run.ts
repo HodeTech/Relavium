@@ -43,6 +43,8 @@ type Pending = Extract<
 export interface AdaptiveAdmission {
   /** The caller rechecks the whole affected set synchronously at commit. */
   readonly authorize: (operation: Pending, assignments: readonly AdaptiveAssignment[]) => boolean;
+  /** A fixed, value-free local refusal is a decision too. */
+  readonly withheld?: string;
   readonly reviewedRepair?: boolean;
   readonly reviewedChoices?: boolean;
   readonly reviewedOmissions?: readonly string[];
@@ -347,7 +349,8 @@ export class AdaptiveRun {
       this.stop('failed');
       return { accepted: false, reason: 'Operation limit reached.', revision: this.#revision };
     }
-    const outcome = this.#apply(op, admission);
+    const outcome =
+      admission.withheld !== undefined ? refuse(admission.withheld) : this.#apply(op, admission);
     const decision = Object.freeze({ ...outcome, revision: this.#revision });
     this.#ops.set(op.operation, { wire, decision });
     if (decision.accepted) this.#rejections = 0;
@@ -446,14 +449,21 @@ export class AdaptiveRun {
           return refuse('Use distinct IDs and edit only pending jobs.');
         ids.add(task.id);
         const entry = { ...task, optional: task.optional ?? false };
-        if (
-          !validInputs(entry) ||
-          !entry.dependsOn.length ||
-          entry.covers.some((id) => !plan.required.some((item) => item.id === id)) ||
-          (!entry.optional && !entry.covers.length)
-        )
+        if (!validInputs(entry))
           return refuse(
-            'Check distinct input IDs and paths, read tools, dependencies and required coverage.',
+            'Use distinct input IDs and paths within a task. Files need read_file. Directories need a directory tool.',
+          );
+        if (!entry.dependsOn.length)
+          return refuse(
+            'Each task must depend on scout or an earlier job. Include its ID in dependsOn.',
+          );
+        if (entry.covers.some((id) => !plan.required.some((item) => item.id === id)))
+          return refuse(
+            'Use exact IDs from information.requiredIds in covers. File paths belong in inputs.',
+          );
+        if (!entry.optional && !entry.covers.length)
+          return refuse(
+            'Each required task needs at least one ID in covers. Reuse a required ID across tasks when they contribute to the same result. Use project-relative paths from discovery.',
           );
         if (
           [...this.#jobs.values()].some(
@@ -547,8 +557,13 @@ export class AdaptiveRun {
     const continued = new Set<string>();
     for (const task of assignments) {
       const prior = next.get(task.id);
-      if (prior?.state !== 'queued' || JSON.stringify(prior.assignment) !== JSON.stringify(task))
-        changed = true;
+      if (
+        op.action === 'revise' &&
+        (prior?.state === 'queued' || prior?.state === 'blocked') &&
+        JSON.stringify(prior.assignment) === JSON.stringify(task)
+      )
+        continue;
+      changed = true;
       const job = pending(task, this.#revision + 1, prior);
       if (answer) job.answer = answer;
       next.set(task.id, job);

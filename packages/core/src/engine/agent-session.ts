@@ -2901,6 +2901,10 @@ export class AgentSession {
         notifyEffort: false,
         context,
       });
+      // A completed project owns only its final reply slot. Leave compaction
+      // to ordinary preflight on the next send instead of failing a synthetic
+      // extra request and falling back to a destructive history trim.
+      if (params.dispatchContext.adaptive?.started) return;
       const prepared = prepareAgentTurnRequest(params);
       trigger = this.#compactionDecision(prepared, params, context) === 'compact';
     } catch {

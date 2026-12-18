@@ -2504,6 +2504,47 @@ describe('AgentSession — context compaction + trim (ADR-0062)', () => {
     expect(compacted?.type === 'session:compacted' && compacted.reason).toBe('auto-threshold');
   });
 
+  it('defers compaction after the last project reply without a fallback trim', async () => {
+    let project = false;
+    const {
+      session: s,
+      events,
+      captured,
+    } = compactHarness(
+      [
+        inputTurn('a1', 1),
+        inputTurn('r'.repeat(17_000), 1),
+        textTurn('AUTO-SUMMARY'),
+        textTurn('a3'),
+      ],
+      { contextLimit: 10_000 },
+      {
+        adaptiveWorkflow: () =>
+          project
+            ? {
+                started: true,
+                previewOnly: false,
+                run: () => Promise.reject(new Error('Unexpected project operation')),
+                attempts: { reserve: () => true, current: () => true },
+              }
+            : undefined,
+      },
+      AgentSchema.parse({ ...AGENT, max_tokens: 64 }),
+    );
+    s.start();
+    await s.sendMessage('q'.repeat(17_000));
+    project = true;
+    await s.sendMessage('Finish');
+    expect(captured.requests).toHaveLength(2);
+    expect(events.some((e) => e.type === 'session:trimmed' || e.type === 'session:compacted')).toBe(
+      false,
+    );
+    project = false;
+    await s.sendMessage('Continue');
+    expect(events.some((e) => e.type === 'session:compacted')).toBe(true);
+    expect(events.some((e) => e.type === 'session:trimmed')).toBe(false);
+  });
+
   it('auto-compaction is skipped by config / provider / window guards', async () => {
     const cases: Array<{ opts: CompactOpts; deps: Partial<SessionDeps> }> = [
       { opts: { contextLimit: 6 }, deps: { autoCompact: false } }, // disabled by config
