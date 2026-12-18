@@ -1241,3 +1241,20 @@ the full usage control run.
 After the corrections all 28 verification tasks and seven builds
 passed. The CLI passed 36,291 tests and skipped 84. Formatting, links,
 whitespace and all 164 mutation locations checked.
+
+### Step 4 · Final cumulative review
+
+A fresh complete review and a separate defensive sitting covered
+`6bce2fb87..9052f5d9f`. Both reported zero Blocker, High or Medium
+findings. Both identified the same Low. The operator reports could
+advertise a question relay for an authored agent that could ask a
+question but could not deliver the answer. The host correctly required
+both capabilities. Two report tests failed before the correction.
+Use one predicate for the host, both reports and the built-in guidance.
+Check the complete pair, each absent tool and the conditional guidance.
+The focused suites passed 138 tests. This final correction follows
+the two verdicts.
+
+All 28 verification tasks and seven builds passed after the Low
+correction. The CLI passed 36,292 tests with 84 skipped. Relative
+links, changed anchors, whitespace and mutation locations checked.

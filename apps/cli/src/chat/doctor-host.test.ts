@@ -188,6 +188,10 @@ describe('assembleDoctorProbes', () => {
     expect(probes.assignments?.().detail).not.toContain('unknown-from-file');
     wired = ['invoke_agent', 'ask_user'];
     expect(probes.assignments?.().detail).toContain('Catalog workers only');
+    expect(probes.assignments?.().detail).toContain('No question relay');
+    wired = ['invoke_agent', 'delegation_control'];
+    expect(probes.assignments?.().detail).toContain('No question relay');
+    wired = ['invoke_agent', 'ask_user', 'delegation_control'];
     expect(probes.assignments?.().detail).toContain('Relay available where granted');
     expect(probes.assignments?.().detail).toContain('operator-reviewed authoring');
   });

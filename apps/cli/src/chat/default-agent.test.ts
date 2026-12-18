@@ -297,6 +297,10 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   );
   const guided = builtInWiredPrompt(latest.tools);
   expect(guided).toContain('delegate_task');
+  expect(guided).toContain('Relay a worker question');
+  expect(builtInWiredPrompt(['delegate_task', 'ask_user'])).not.toContain(
+    'Relay a worker question',
+  );
   expect(guided).toContain('run_workflow');
   expect(guided).toContain('text_perspectives');
   expect(guided).not.toContain('save_agent');

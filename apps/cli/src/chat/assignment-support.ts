@@ -1,10 +1,14 @@
+export function hasRelayTools(tools: readonly string[]): boolean {
+  return tools.includes('ask_user') && tools.includes('delegation_control');
+}
+
 /** Only host-known facts travel into reports. Never carry names from the catalog,
  * a request, a prompt or a provider into a capability explanation. */
 export function assignmentSupport(wired: readonly string[], offered: readonly string[] = wired) {
   return {
     catalog: offered.includes('invoke_agent'),
     temporary: offered.includes('delegate_task'),
-    relay: offered.includes('ask_user'),
+    relay: hasRelayTools(offered),
     save: offered.includes('save_agent'),
     modeLimited: ['invoke_agent', 'delegate_task'].some(
       (id) => wired.includes(id) && !offered.includes(id),

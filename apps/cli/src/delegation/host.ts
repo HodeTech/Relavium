@@ -41,6 +41,7 @@ import type {
 } from '@relavium/core';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { ProviderResolver } from '../engine/providers.js';
+import { hasRelayTools } from '../chat/assignment-support.js';
 import type { LiveEvidence } from '../chat/live-evidence.js';
 import type { ChatMode } from '../chat/chat-mode.js';
 import { CliError } from '../process/cli-error.js';
@@ -501,9 +502,7 @@ export class DelegationHost {
 
   #canRelay(): boolean {
     const { onQuestion, parentTools } = this.#options;
-    return (
-      !!onQuestion && parentTools.includes('ask_user') && parentTools.includes('delegation_control')
-    );
+    return !!onQuestion && hasRelayTools(parentTools);
   }
 
   /** The tools a worker at the next depth may hold: reads always; delegation when another level remains; ask relay if wired. */
