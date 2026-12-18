@@ -2098,10 +2098,15 @@ export class AgentSession {
       (this.#evidence && plan?.ok
         ? new EvidenceProjection(this.#evidence, plan.entries[0], 'turn', this.#source)
         : undefined);
+    // Keep the inventory token local to this synchronous selection.
+    // Activation and every admission recheck take fresh snapshots.
+    const historyRead = {};
     if (projection && summary && this.#memory?.type !== 'none' && this.#memory?.type !== 'window')
-      summary = projection.summary(summary);
+      summary = projection.summary(summary, historyRead);
     return buildTurnMessages(summary, messages, {
-      ...(projection ? { project: projection.message } : {}),
+      ...(projection
+        ? { project: (message: LlmMessage) => projection.message(message, historyRead) }
+        : {}),
       ...(this.#memory === undefined ? {} : { memory: this.#memory }),
       completedTurnSpans: spans,
       ...(this.#pendingUser === undefined ? {} : { pendingUser: this.#pendingUser }),
@@ -2612,9 +2617,12 @@ export class AgentSession {
     };
     try {
       checkCancelled();
-      const foldable = evidence ? split.foldable.map(evidence.message) : split.foldable;
+      const historyRead = {};
+      const foldable = evidence
+        ? split.foldable.map((message) => evidence.message(message, historyRead))
+        : split.foldable;
       let running = this.#compactionSummary;
-      if (evidence && running) running = evidence.summary(running);
+      if (evidence && running) running = evidence.summary(running, historyRead);
       if (evidence?.missing) return { kind: 'nothing_to_compact' };
       evidence?.activate();
       const operation = {

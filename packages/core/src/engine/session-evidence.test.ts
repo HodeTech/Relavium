@@ -83,6 +83,8 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false) {
     turn: true,
     summary: true,
     missing: 0,
+    reads: new Map<object, ('summary' | 'turn')[]>(),
+    freshChecks: 0,
     active: undefined as SessionEvidenceScope | undefined,
     recipient,
     onKey: () => {},
@@ -127,11 +129,17 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false) {
         state.active = value;
       },
       current: () => state.active,
-      allows: (item, purpose, model, id) =>
-        item.audience === scope.audience &&
-        state[purpose] &&
-        model === agent.model &&
-        id === agent.provider,
+      allows: (item, purpose, model, id, historyRead) => {
+        if (historyRead)
+          state.reads.set(historyRead, [...(state.reads.get(historyRead) ?? []), purpose]);
+        else state.freshChecks++;
+        return (
+          item.audience === scope.audience &&
+          state[purpose] &&
+          model === agent.model &&
+          id === agent.provider
+        );
+      },
       inert: (text) => text.replaceAll('live-id', '(inert)'),
       withheld: () => {
         state.missing++;
@@ -270,6 +278,36 @@ describe('live session evidence (ADR-0245)', () => {
     expect(h.requests).toHaveLength(0);
     expect(h.terminals[0]?.event).toContain('aborted');
     expect(h.session.lastRequestComposition()).toBeUndefined();
+  });
+
+  it('shares a catalog read within each history projection and revalidates at admission', async () => {
+    const h = fixture([
+      answer('first'),
+      answer('second'),
+      answer('summary'),
+      answer('third'),
+      answer('summary two'),
+    ]);
+    await h.session.sendMessage('initial live-id', undefined, source());
+    await h.session.sendMessage('other');
+    expect((await h.session.compact()).kind).toBe('compacted');
+    const prior = new Set(h.state.reads.keys());
+    h.state.reads.clear();
+    h.state.freshChecks = 0;
+    await h.session.sendMessage('continue');
+    expect(h.state.freshChecks).toBeGreaterThan(0);
+    expect((await h.session.compact()).kind).toBe('compacted');
+    const reads = [...h.state.reads.values()];
+    for (const purpose of ['turn', 'summary'])
+      expect(
+        reads.some((group) => group.length > 1 && group.every((entry) => entry === purpose)),
+      ).toBe(true);
+    expect([...h.state.reads.keys()].some((key) => prior.has(key))).toBe(false);
+    h.state.onKey = () => {
+      h.state.turn = false;
+    };
+    await h.session.sendMessage('last');
+    expect(h.requests).toHaveLength(5);
   });
 
   it('keeps a denied compaction from replacing a prior summary or leaking through fallback', async () => {

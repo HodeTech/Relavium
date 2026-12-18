@@ -973,6 +973,15 @@ async function dispatch(
           output = dispatched.value;
           // A workflow can settle normally with failed nodes. Classify the host
           // result before mapping or bounding can hide its status or reason.
+          // A host refusal is a handled call, but no worker action
+          // succeeded. Keep the private reason inside the bounded reply.
+          if (
+            delegation &&
+            def.id !== 'delegation_status' &&
+            isRecord(output) &&
+            output['status'] === 'refused'
+          )
+            failedResponse = true;
           if (def.source === 'builtin' && def.id === 'list_workflows')
             failedResponse = !isRecord(output) || output['status'] !== 'ok';
           if (def.source === 'builtin' && def.id === 'run_workflow') {

@@ -1682,6 +1682,7 @@ describe('ToolRegistry — model-facing result bounding', () => {
     );
     expect(outcome.truncated).toBe(true);
     expect(spill).not.toHaveBeenCalled();
+    expect(outcome.events.result.success).toBe(name === 'delegation_status');
     expect(JSON.stringify([outcome.events, live])).not.toContain('private-id');
     expect(outcome.events.result.outputSummary).toContain('truncated');
   });

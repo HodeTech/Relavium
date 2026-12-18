@@ -37,7 +37,15 @@ export interface LiveEvidence {
   intersect?(left: Scope, right: Scope): Scope | undefined;
   select(scope: Scope | undefined): void;
   inert(text: string): string;
-  allows(scope: Scope, purpose: Purpose, model: string, provider: string): boolean;
+  /** A history read shares one inventory snapshot, never a dispatch
+   * decision. The host must evaluate each scope separately. */
+  allows(
+    scope: Scope,
+    purpose: Purpose,
+    model: string,
+    provider: string,
+    historyRead?: object,
+  ): boolean;
   withheld(): void;
 }
 
@@ -133,17 +141,18 @@ export class EvidenceProjection {
     }
   }
 
-  #allows(scope: Scope): boolean {
+  #allows(scope: Scope, historyRead?: object): boolean {
     return this.archive.host.allows(
       scope,
       this.purpose,
       this.primary.model,
       this.primary.provider.id,
+      historyRead,
     );
   }
 
-  #include(scope: Scope): boolean {
-    if (!this.#allows(scope)) {
+  #include(scope: Scope, historyRead: object): boolean {
+    if (!this.#allows(scope, historyRead)) {
       if (!this.#missing) this.archive.host.withheld();
       this.#missing = true;
       return false;
@@ -156,18 +165,18 @@ export class EvidenceProjection {
     return this.#missing;
   }
 
-  message = (slot: LlmMessage): LlmMessage => {
+  message(slot: LlmMessage, historyRead: object): LlmMessage {
     const part = this.archive.messages.get(slot);
-    if (!part || !this.#include(restriction(part, this.archive.host))) return slot;
+    if (!part || !this.#include(restriction(part, this.archive.host), historyRead)) return slot;
     if (part.type === 'session_derivative') return textMessage('assistant', part.body);
     const frames = part.frames.map((frame) => frame.excerpt);
     if (part.purpose === 'attachment') frames.unshift(part.instruction);
     return textMessage('user', frames.join('\n\n'));
-  };
+  }
 
-  summary(slot: Untrusted<string>): Untrusted<string> {
+  summary(slot: Untrusted<string>, historyRead: object): Untrusted<string> {
     const part = this.archive.summaries.get(slot);
-    return part && this.#include(part.scope) ? markUntrusted(part.body) : slot;
+    return part && this.#include(part.scope, historyRead) ? markUntrusted(part.body) : slot;
   }
 
   get protected(): boolean {
