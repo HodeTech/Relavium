@@ -1,7 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { catalogPricing, type ProviderId } from '@relavium/llm';
-import { effortTiersFor, effortMappings } from '../chat/effort-notice.js';
+import {
+  effortTiersFor,
+  effortMappings,
+  reasoningFacts,
+  reasoningLabel,
+  type ReasoningFacts,
+} from '../chat/effort-notice.js';
 import {
   type WorkerChoice,
   type ModelInquiry,
@@ -143,6 +149,7 @@ export function inspectRoutes(check: object = {}) {
 }
 
 export interface WorkerRoute {
+  readonly reasoningFacts: ReasoningFacts;
   readonly recipient: string;
   readonly inspect: (pages: CatalogRead) => boolean;
   readonly model: string;
@@ -274,6 +281,7 @@ function describe(entry: ModelPickerEntry) {
   return {
     provider: isBuiltInLlmProviderId(entry.provider) ? entry.provider : 'Connected model',
     model: entry.modelId,
+    ...reasoningFacts(entry.modelId, entry.provider, entry),
     efforts: efforts(entry),
     adapterAliases:
       entry.connectionCapabilities?.reasoning === false
@@ -333,6 +341,7 @@ function local(entry: ModelPickerEntry, issue: string | undefined): LocalChoice 
     efforts: facts.efforts,
     facts: [
       facts.tools + ' tools',
+      reasoningLabel(facts),
       facts.efforts.join(', ') || 'Default effort',
       ...facts.adapterAliases,
       cost,
@@ -350,6 +359,10 @@ export class WorkerChoices {
   readonly #host: Inventory;
   readonly #grants = new Map<string, Grant>();
   readonly #stops = new Map<() => void, Grant | undefined>();
+  // Local labels only. Do not retain the session or put assignment
+  // identities in the model-facing choices. A task claim lasts through
+  // one assignment and its return. A renewal owns a separate decision.
+  readonly #assignments = new WeakMap<object, string>();
   readonly #aliases = new Map<string, Grant>();
   readonly #watchers = new Set<(inspect: ReturnType<typeof inspectRoutes>) => void>();
 
@@ -413,6 +426,7 @@ export class WorkerChoices {
         delete base.schedule;
         return {
           ...base,
+          nativeEndpoint: kind,
           // Use the same native billing authority as the child governor.
           ...(metered ? { pricing: price } : {}),
           priceKnown: metered,
@@ -813,23 +827,25 @@ export class WorkerChoices {
       this.#watchers.delete(onChange);
     };
   }
-  inheritedRefusal(
+  inheritedEffort(
     effort: ReasoningEffort | undefined,
     inspect = inspectRoutes(),
     recipient = this.#host.parent,
-  ) {
+  ): { readonly reason?: string; readonly effort?: ReasoningEffort } | undefined {
     const limit = this.inheritedLimit('worker', recipient);
-    if (!limit) return;
-    if (limit.expired) return 'Inherited effort limit expired. Review or withdraw it in Activity.';
+    if (!limit?.effort) return;
+    if (limit.expired)
+      return { reason: 'Inherited effort limit expired. Review or withdraw it in Activity.' };
     if (limit.effort !== effort)
-      return (
-        'Inherited effort now limited to ' +
-        limit.effort +
-        '. Start a new worker or review the limit.'
-      );
+      return {
+        reason:
+          'Inherited effort now limited to ' +
+          limit.effort +
+          '. Start a new worker or review the limit.',
+      };
     if (!this.allowsDiscovery(limit.key, 'turn', undefined, inspect))
-      return 'Cannot verify the effort limit. Review or withdraw it in Activity.';
-    return;
+      return { reason: 'Cannot verify the effort limit. Review or withdraw it in Activity.' };
+    return { effort: limit.effort };
   }
   inheritedLimit(purpose: ModelPurpose, recipient = this.#host.parent) {
     return [...this.#grants.values()].find(
@@ -930,6 +946,7 @@ export class WorkerChoices {
       if (!returns()) return issue;
       if (grant && scope === 'task') grant.owner = owner;
       return {
+        reasoningFacts: reasoningFacts(entry.modelId, entry.provider, entry),
         recipient: local(entry, undefined).connection + ' · ' + entry.modelId,
         model: entry.modelId,
         provider: entry.provider,
@@ -1021,6 +1038,21 @@ export class WorkerChoices {
   readonly #renewals = new Set<ReturnType<ChoiceActions['inspect']>[number]>();
   // A renewed assignment owns only a stop action. It cannot produce
   // a discovery key or serve as permission for another assignment.
+  identifyAssignment(owner: object, id: string, revision: number) {
+    this.#assignments.set(owner, id + ' · revision ' + String(revision));
+  }
+
+  #affected(grant: Grant) {
+    if (grant.scope !== 'task') return [];
+    const label = (owner: object) => this.#assignments.get(owner) ?? 'Awaiting assignment';
+    const affected = [
+      grant.owner ? label(grant.owner) : grant.closed ? 'Assignment closed' : 'Unclaimed',
+    ];
+    for (const owner of grant.borrowers ?? [])
+      if (owner !== grant.owner) affected.push('Facts for ' + label(owner));
+    return affected;
+  }
+
   reviewReturn(title: string, details: string, revoke: () => void) {
     const row = {
       title,
@@ -1041,9 +1073,11 @@ export class WorkerChoices {
       ...this.#renewals,
       ...[...this.#grants.values()].map((grant) => {
         const entry = local(grant.entry, undefined);
+        const affected = this.#affected(grant);
         return {
           title: entry.title,
           details: [
+            ...affected,
             entry.connection,
             grant.purpose,
             grant.expired
@@ -1054,7 +1088,8 @@ export class WorkerChoices {
             grant.effort ? 'Only ' + grant.effort : 'Any supported effort',
             entry.facts,
           ].join(' · '),
-          withdraw: () => this.#withdraw(grant),
+          withdraw: () =>
+            isDeepStrictEqual(affected, this.#affected(grant)) && this.#withdraw(grant),
         };
       }),
     ],

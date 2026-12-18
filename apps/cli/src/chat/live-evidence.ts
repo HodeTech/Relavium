@@ -15,6 +15,9 @@ import { sanitizeUntrusted } from '../render/sanitize.js';
 import type { SessionOriginBinding } from './persisted-origin.js';
 
 const label = () => randomBytes(16).toString('hex');
+type AssignmentEffort = () => ReturnType<
+  import('../delegation/worker-choices.js').WorkerChoices['inheritedEffort']
+>;
 type DeliveryRecord = {
   readonly source: WorkerDelivery;
   readonly data: string;
@@ -35,8 +38,10 @@ export class LiveEvidence implements SessionOriginBinding {
   #route: import('../delegation/worker-choices.js').WorkerRoute | undefined;
   #invocations = 0;
   #revision: (() => number) | undefined;
-  bindAssignment(revision: () => number) {
+  #effort: AssignmentEffort | undefined;
+  bindAssignment(revision: () => number, effort: AssignmentEffort) {
     this.#revision = revision;
+    this.#effort = effort;
   }
   readonly #used: import('../delegation/worker-activity.js').WorkerAttempt[] = [];
   #parent: (() => boolean) | undefined;
@@ -48,7 +53,7 @@ export class LiveEvidence implements SessionOriginBinding {
     this.#route = route;
   }
   summaryEffort() {
-    return this.#route?.effort;
+    return this.#route?.effort ?? this.#effort?.()?.effort;
   }
   boundRequest(
     _purpose: 'turn' | 'summary',
@@ -58,14 +63,19 @@ export class LiveEvidence implements SessionOriginBinding {
   ) {
     const route = this.#route;
     if (this.#parent && !this.#parent()) return false;
-    if (!route) return;
+    // An inherited session can predate a chat restriction. Recheck on
+    // every physical turn and summary, even when no route was selected.
+    const limit = this.#effort?.();
+    if (limit?.reason) return false;
+    if (!route && !limit) return;
+    const recipient = route ?? this.#primary;
+    const tier = route?.effort ?? limit?.effort;
     return (
-      route.valid() &&
-      route.model === model &&
-      route.provider === provider &&
+      (!route || route.valid()) &&
+      recipient.model === model &&
+      recipient.provider === provider &&
       (!request ||
-        (request.model === model &&
-          (route.effort === undefined || request.reasoningEffort === route.effort)))
+        (request.model === model && (tier === undefined || request.reasoningEffort === tier)))
     );
   }
   invoked(

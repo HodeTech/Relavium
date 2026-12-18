@@ -12,7 +12,7 @@ import { highlightedRow, popupLegend } from './popup-reducer.js';
 import { reportRig, settleWork, type ReportRig } from './report.test-support.js';
 import { assignmentLines } from './worker-inspector.js';
 
-function worker(id: string, depth = 1) {
+function worker(id: string, depth = 1, effort: 'off' | null = 'off') {
   return {
     id,
     depth,
@@ -30,7 +30,7 @@ function worker(id: string, depth = 1) {
     revision: 1,
     provider: 'Provider',
     model: 'Selected model',
-    effort: 'off' as const,
+    ...(effort ? { effort } : {}),
     turns: 0,
     turnModels: [],
     calls: 0,
@@ -78,6 +78,30 @@ function arrange() {
 }
 
 describe('Activity worker inspection', () => {
+  it.each([
+    ['gemini-2.5-pro', 'Reasoning required · Minimum 128 tokens'],
+    ['unknown-variant', 'Reasoning unknown'],
+  ] as const)(
+    'distinguishes catalog reasoning on %s from the actual request',
+    async (model, expected) => {
+      const { projection, owner, rig: r, open } = arrange();
+      const row = worker('root', 1, null);
+      projection.register({ ...row, provider: 'gemini', model }, undefined, {
+        ...owner,
+        attempts: () => [{ ordinal: 1, purpose: 'turn', effort: 'default' }],
+      });
+      open();
+      await painted(r);
+      r.press('', { return: true });
+      await painted(r);
+      for (let i = 0; i < 8 && select(r) !== 'read'; i++) r.press('', { downArrow: true });
+      r.press('', { return: true });
+      await painted(r);
+      expect(r.words()).toContain(expected);
+      expect(r.words()).toContain('Client effort default');
+      expect(r.words()).toContain('Provider setting unverified');
+    },
+  );
   it.each([64, 65, 66])('discloses the physical request window at %i requests', async (total) => {
     const { projection, owner, rig: r, open } = arrange();
     const evidence = new LiveEvidence(

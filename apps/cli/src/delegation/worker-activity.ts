@@ -97,6 +97,7 @@ export interface WorkerTime {
   readonly elapsedMs: number;
 }
 export interface LaunchEffort {
+  readonly reasoningFacts?: import('../chat/effort-notice.js').ReasoningFacts;
   readonly requested?: ReasoningEffort;
   readonly source: 'catalog' | 'inherited' | 'review' | 'choice' | 'default';
 }

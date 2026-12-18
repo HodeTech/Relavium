@@ -3717,3 +3717,46 @@ with 84 skipped across 1,438 files. All 177 bootstrap controls passed.
 Bundle closure held at 252 outputs, 1,181 inputs and 18 dependencies.
 The pinned count stayed at 571. Usage and secrets mutation sites
 matched, 23 and 141 respectively.
+
+### Step 7a · Ninth cumulative D64 review
+
+Two fresh reviewers examined `fc5718189..6c1ced4b4`. General review
+reported two medium findings. The separate defensive security review
+reported one medium finding. Each reproduced.
+
+- A chat effort restriction could arrive after an inherited worker
+  started. If the original setting matched it, the next pre-send
+  summary still omitted the setting. A conflicting change could also
+  miss a request within an active assignment. Six direct and nested
+  controls failed before correction. With real child sessions and
+  scripted providers, the third request in each four-request sequence
+  compacted the conversation with no effort. Read the current restriction
+  for summaries and check it on each physical request. Both sequences
+  now carry the selected tier throughout, Off on implicit inheritance
+  and Low on explicit inheritance.
+- Two overlapping one-assignment permissions could have identical
+  labels for different workers. A host control reproduced that ambiguity.
+  Keep a local assignment label by owner, including the revision. List
+  other consumers of grouped facts and identify unclaimed choices.
+  Recheck the affected set at confirmation. Both mounted chat hosts
+  withdrew only the second worker's grant at 80 by 24. Changing the
+  consumers made an earlier confirmation stale.
+- The chooser and Activity left required reasoning indistinguishable
+  from an omitted setting. Three controls reproduced this with published
+  native entries and an unknown model. Reuse the catalog and adapter
+  controls. Expose required, optional or unknown reasoning separately
+  from offered effort, including the known 128-token minimum on the
+  required fixture. A custom endpoint cannot inherit that minimum by
+  spelling alone. Keep the actual client effort and provider uncertainty
+  visible.
+
+The nine focused suites passed 334 tests. After adding the custom
+endpoint comparison and marking the catalog source in Activity, all
+54 effort and inspector cases passed. The
+[delegation contract](../../../reference/contracts/delegation-io.md)
+records the observable changes.
+
+All 28 workspace tasks and seven builds passed. CLI passed 37,018
+with 84 skipped. The 177 bootstrap checks passed. Bundle closure
+remained 252 outputs, 1,181 inputs and 18 dependencies. All 571 pinned
+CLI cases and all 23 usage and 141 secrets mutation sites matched.

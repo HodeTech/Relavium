@@ -3477,7 +3477,7 @@ it('withholds a handoff derivative on source withdrawal, including a later reque
 
 async function taskChoices(
   modelId = 'other',
-  pinned?: 'low',
+  pinned?: 'low' | 'off',
   scope: 'task' | 'chat' = 'task',
   current = () => true,
 ) {
@@ -4002,6 +4002,16 @@ it.each([true, false])(
         (await nested.delegationControl({ action: 'send', id, message: 'Queue' })).status,
       ).toBe('ok');
       await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+      for (const child of children) {
+        for (const purpose of ['turn', 'summary'] as const) {
+          expect(
+            child.liveEvidence.boundRequest(purpose, 'claude-test', 'anthropic', {
+              model: 'claude-test',
+              reasoningEffort: 'high',
+            }),
+          ).toBe(false);
+        }
+      }
       children[1]?.release();
       await nested.delegationStatus([id], 1000);
       expect(children[1]?.sent).toHaveLength(1);
@@ -4089,7 +4099,7 @@ it.each(
       narrow = true;
       await choices.browse(inquiry, 1, turn);
       if (pin === 'claude-test')
-        expect(choices.inheritedRefusal('high')).toContain('limited to low');
+        expect(choices.inheritedEffort('high')?.reason).toContain('limited to low');
       if (renew) {
         const preview = host.operator.continuationRefusal?.(id);
         const approved = await host.control(
@@ -4213,6 +4223,97 @@ it('shows an actionable connection change after asynchronous worker construction
     await host.status([launch.worker.id], 1000);
     expect(children[0]?.sent).toHaveLength(0);
     expect(host.operator.worker(launch.worker.id)?.error).toMatch(/Models|Activity/);
+  } finally {
+    await host.close();
+    choices.close();
+  }
+});
+
+it.each(
+  [true, false].flatMap((implicit) =>
+    (['off', 'low'] as const).map((tier) => ({ implicit, tier })),
+  ),
+)(
+  'honours a later matching $tier limit on every inherited summary (implicit $implicit)',
+  async ({ tier, implicit }) => {
+    const choices = await taskChoices('claude-test', tier, 'chat');
+    const { host, children, built } = rig({
+      choices,
+      parentReasoningEffort: () => tier,
+      maxDepth: 3,
+      hang: true,
+      onQuestion: () => {},
+    });
+    try {
+      const lead = await host.delegateTask({
+        name: 'Lead',
+        task: 'First',
+        ...(implicit ? {} : { choice: { key: 'inherit' } }),
+      });
+      if (lead.status !== 'accepted') throw new Error(lead.reason);
+      const nested = built[0]?.options.delegation;
+      if (!nested) throw new Error('Missing nested delegation');
+      const leaf = await nested.delegateTask({ name: 'Leaf', task: 'Verify' });
+      if (leaf.status !== 'accepted') throw new Error(leaf.reason);
+      expect(children).toHaveLength(2);
+      for (const child of children) expect(child.liveEvidence.summaryEffort()).toBeUndefined();
+      await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+      for (const child of children) {
+        const binding = child.liveEvidence;
+        expect(binding.summaryEffort()).toBe(tier);
+        for (const purpose of ['turn', 'summary'] as const) {
+          const accepts = (reasoningEffort?: string) =>
+            binding.boundRequest(purpose, 'claude-test', 'anthropic', {
+              model: 'claude-test',
+              reasoningEffort,
+            });
+          expect(accepts()).toBe(false);
+          expect(accepts('high')).toBe(false);
+          expect(accepts(tier)).toBe(true);
+        }
+      }
+    } finally {
+      await host.close();
+      choices.close();
+    }
+  },
+);
+
+it('names the workers of concurrent one-task grants on one model before withdrawal', async () => {
+  const choices = await taskChoices();
+  const { host, children } = rig({ choices, hang: true });
+  try {
+    async function launch() {
+      const turn = {};
+      const end = choices.beginTurn(turn);
+      try {
+        const offer = await choices.browse(
+          { purpose: 'worker', tools: false, review: true },
+          1,
+          turn,
+        );
+        if (!('models' in offer) || !offer.models[0]) throw new Error('Missing offer');
+        const launch = await host.delegateTask({
+          name: 'Same',
+          task: 'Check',
+          choice: { key: offer.models[0].choice },
+        });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        return launch.worker.id;
+      } finally {
+        end();
+      }
+    }
+    const a = await launch();
+    const b = await launch();
+    const list = choices.actions.inspect();
+    expect(list).toHaveLength(2);
+    expect(list[0]?.details).toContain(a + ' · revision 1');
+    expect(list[1]?.details).toContain(b + ' · revision 1');
+    expect(list[1]?.withdraw()).toBe(true);
+    await vi.waitFor(() => expect(children[1]?.cancelled).toBe(true));
+    expect(children[0]?.cancelled).toBe(false);
+    expect(choices.actions.inspect()[0]?.details).toContain(a);
   } finally {
     await host.close();
     choices.close();

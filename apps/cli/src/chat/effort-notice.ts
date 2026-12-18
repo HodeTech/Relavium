@@ -1,6 +1,7 @@
 import type { EffortGateResult } from '@relavium/core';
 import {
   catalogModel,
+  canDisableReasoning,
   acceptedTiers,
   type ProviderId,
   reasoningControlShape,
@@ -389,4 +390,45 @@ export function effortMappings(model: string, provider: string) {
     const wire = wireValueFor(provider, tier, entry.reasoning);
     return wire && wire !== tier ? [tier + ' → ' + wire] : [];
   });
+}
+
+export interface ReasoningFacts {
+  readonly reasoning: 'required' | 'optional' | 'unknown';
+  readonly minimumReasoningTokens?: number;
+}
+
+/** Catalog constraints describe the model, separately from the user's
+ * allowed tiers and the setting observed on an individual client request. */
+export function reasoningFacts(
+  model: string,
+  provider: string,
+  route?: Pick<
+    import('../engine/model-catalog-view.js').ModelPickerEntry,
+    'connectionCapabilities' | 'effortTiers' | 'deployment' | 'nativeEndpoint'
+  >,
+): ReasoningFacts {
+  const unknown = { reasoning: 'unknown' } as const;
+  if (route?.nativeEndpoint === 'custom' || route?.connectionCapabilities?.reasoning === false)
+    return unknown;
+  if (route?.deployment || !isBuiltInLlmProviderId(provider))
+    return route?.effortTiers?.includes('off') ? { reasoning: 'optional' } : unknown;
+  const controls = catalogModel(model, provider)?.reasoning;
+  if (!controls) return unknown;
+  if (canDisableReasoning(provider, controls)) return { reasoning: 'optional' };
+  if (reasoningControlShape(controls) === 'none') return unknown;
+  const floor = controls.budgetTokens?.min;
+  return {
+    reasoning: 'required',
+    ...(floor && floor > 0 ? { minimumReasoningTokens: floor } : {}),
+  };
+}
+
+export function reasoningLabel(facts: ReasoningFacts) {
+  return (
+    'Reasoning ' +
+    facts.reasoning +
+    (facts.minimumReasoningTokens
+      ? ' · Minimum ' + String(facts.minimumReasoningTokens) + ' tokens'
+      : '')
+  );
 }

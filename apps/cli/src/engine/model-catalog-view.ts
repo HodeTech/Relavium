@@ -24,6 +24,7 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly catalogRouteId?: string;
   /** Current built-in transport, independent of the published deployment. */
   readonly nativeApi?: string;
+  readonly nativeEndpoint?: 'official' | 'custom';
   readonly toolRestriction?: string;
   readonly toolsQualified?: boolean;
   readonly streamAttempt?: boolean;

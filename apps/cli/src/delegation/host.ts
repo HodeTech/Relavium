@@ -134,7 +134,7 @@ export type DelegationSessionFactory = (
 export interface DelegationHostOptions {
   readonly choices?: WorkerChoices | undefined;
   readonly inheritedTask?: boolean;
-  readonly inheritedLimit?: WorkerChoices['inheritedRefusal'] | undefined;
+  readonly inheritedLimit?: WorkerChoices['inheritedEffort'] | undefined;
   readonly inheritedRoute?: WorkerRoute | undefined;
   readonly ownerSessionId: string;
   readonly cwd: string;
@@ -1486,7 +1486,7 @@ export class DelegationHost {
       this.#options.onProgress(`Answer accepted for ${worker.name}.`);
       return this.#read(worker, true, read);
     }
-    const limit = this.#effortRefusal(worker);
+    const limit = this.#liveEffort(worker)?.reason;
     if (limit) return refusal(limit);
     if (worker.taskOnly && !renewal)
       return refusal(
@@ -1663,7 +1663,7 @@ export class DelegationHost {
     const disclosures = new Set(this.#disclosures());
     await Promise.resolve();
     this.#options.assertAdmitting();
-    const effortHold = this.#effortRefusal(input);
+    const effortHold = this.#liveEffort(input)?.reason;
     if (effortHold) return refusal(effortHold);
     if (
       this.#options.parentCurrent?.() === false ||
@@ -1822,6 +1822,7 @@ export class DelegationHost {
         },
         launchEffort: () => ({
           source: worker.effortSource,
+          ...(worker.selection ? { reasoningFacts: worker.selection.reasoningFacts } : {}),
           ...(worker.requestedEffort ? { requested: worker.requestedEffort } : {}),
         }),
         attempts: () => worker.built?.liveEvidence?.attempts ?? worker.finalAttempts ?? [],
@@ -1877,6 +1878,8 @@ export class DelegationHost {
       this.#tree.release();
       return refusal('The worker identity or parent is unavailable. No worker started.');
     }
+    if (worker.taskOnly)
+      this.#options.choices?.identifyAssignment(worker.access, id, worker.revision);
     if (this.#options.choices && disclosures.size)
       worker.releaseFacts = this.#options.choices.retainFacts(disclosures, worker.access);
     this.#projection.assignments.add(id, input.task, input.role);
@@ -1958,9 +1961,12 @@ export class DelegationHost {
         return;
       }
       worker.built = built;
-      const limit = this.#effortRefusal(worker);
+      const limit = this.#liveEffort(worker)?.reason;
       if (limit) throw new CliError('invalid_invocation', limit);
-      built.liveEvidence?.bindAssignment(() => worker.revision);
+      built.liveEvidence?.bindAssignment(
+        () => worker.revision,
+        () => this.#liveEffort(worker),
+      );
       const parent = this.#options.parentCurrent;
       if (parent || this.#parentEvidence || worker.handoff) {
         const current = () => parent?.() !== false && this.#authorized(worker);
@@ -2020,7 +2026,7 @@ export class DelegationHost {
       // giving it access to the root catalog or the choice review.
       inheritedLimit:
         this.#options.inheritedLimit ??
-        this.#options.choices?.inheritedRefusal.bind(this.#options.choices),
+        this.#options.choices?.inheritedEffort.bind(this.#options.choices),
       inheritedTask: worker.taskOnly,
       inheritedRoute: worker.selection,
       parentReasoningEffort: () => worker.agent.reasoning_effort,
@@ -2125,7 +2131,7 @@ export class DelegationHost {
     await this.#settle(worker);
   }
 
-  #effortRefusal(
+  #liveEffort(
     worker: Pick<Worker, 'source' | 'selection' | 'agent'>,
     inspect?: ReturnType<typeof inspectRoutes>,
   ) {
@@ -2141,7 +2147,7 @@ export class DelegationHost {
     const tier = worker.agent.reasoning_effort;
     return (
       this.#options.inheritedLimit?.(tier, inspect, recipient) ??
-      this.#options.choices?.inheritedRefusal(tier, inspect, recipient)
+      this.#options.choices?.inheritedEffort(tier, inspect, recipient)
     );
   }
 
@@ -2151,7 +2157,7 @@ export class DelegationHost {
     inspect?: ReturnType<typeof inspectRoutes>,
     reviewing = false,
   ): string | undefined {
-    const limit = this.#effortRefusal(worker, inspect);
+    const limit = this.#liveEffort(worker, inspect)?.reason;
     if (limit) return limit;
     if (
       worker.taskOnly &&

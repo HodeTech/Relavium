@@ -1,4 +1,6 @@
 import { it, expect, vi } from 'vitest';
+import { projectPublishedBuiltInModels } from '../engine/published-model-roster.js';
+import { bundledProviderDefinitions } from '../engine/signed-catalog/setup-proposals.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { inspectRoutes, WorkerChoices, type ModelPermission } from './worker-choices.js';
 import { LiveEvidence } from '../chat/live-evidence.js';
@@ -447,12 +449,19 @@ it.each([true, false])(
       throw new Error('Missing choices');
     const first = answer.models[1].choice;
     const second = answer.models[2].choice;
+    const permission = () =>
+      choices.actions.inspect().find((row) => row.title === answer.models[2]?.model);
+    const unclaimed = permission();
+    expect(unclaimed?.details).toContain('Unclaimed');
     const a = choices.admit({ key: first }, 'worker', true, {});
     if ('reason' in a) throw new Error(a.reason);
     if (both)
       expect(choices.admit({ key: second }, 'worker', true, {})).not.toHaveProperty('reason');
     expect(a.receivesFacts(second)).toBe(true);
+    choices.identifyAssignment(a.owner, 'work-lead', 1);
     choices.retainFacts([first, second], a.owner);
+    expect(permission()?.details).toContain('Facts for work-lead · revision 1');
+    expect(unclaimed?.withdraw()).toBe(false);
     end();
     expect(a.receivesFacts(second)).toBe(true);
     expect(choices.allowsDiscovery(second, 'turn')).toBe(false);
@@ -532,12 +541,12 @@ it('keeps a stale inherited cap visible and closed until review or explicit with
   if (!('models' in result)) throw new Error('Expected choices');
   mode('plan');
   expect(choices.actions.inspect()[0]?.details).toContain('Expired');
-  expect(choices.inheritedRefusal('high')).toContain('expired');
+  expect(choices.inheritedEffort('high')?.reason).toContain('expired');
   expect(choices.admit({ key: 'inherit' }, 'worker', true, {})).toMatchObject({
     reason: 'Inherited effort limit expired. Review or withdraw it in Activity.',
   });
   choices.actions.inspect()[0]?.withdraw();
-  expect(choices.inheritedRefusal('low')).toBeUndefined();
+  expect(choices.inheritedEffort('low')).toBeUndefined();
   expect(choices.admit({ key: 'inherit', effort: 'low' }, 'worker', true, {})).toMatchObject({
     scope: 'inherited',
     effort: 'low',
@@ -563,20 +572,20 @@ it('applies a later effort restriction only on its reviewed account and model', 
   };
   await keyOf(choices);
   expect(
-    choices.inheritedRefusal('low', undefined, {
+    choices.inheritedEffort('low', undefined, {
       provider: first.provider,
       model: first.model,
       deployment: first,
-    }),
+    })?.reason,
   ).toContain('limited to high');
   expect(
-    choices.inheritedRefusal('low', undefined, {
+    choices.inheritedEffort('low', undefined, {
       provider: second.provider,
       model: second.model,
       deployment: second,
     }),
   ).toBeUndefined();
-  expect(choices.inheritedRefusal('low')).toBeUndefined();
+  expect(choices.inheritedEffort('low')).toBeUndefined();
   choices.close();
 });
 
@@ -632,4 +641,50 @@ it('stops grouped account preparation when the operator skips a pending review',
     release();
     choices.close();
   }
+});
+
+it('distinguishes mandatory reasoning, optional reasoning and unknown controls without a selected effort', async () => {
+  const definition = bundledProviderDefinitions().find((item) => item.id === 'gemini');
+  const base = definition?.models?.find((item) => item.kind === 'chat');
+  if (!definition || !base) throw new Error('Missing native model');
+  const projected = projectPublishedBuiltInModels({
+    roster: {
+      definitions: [
+        {
+          ...definition,
+          models: ['gemini-2.5-pro', 'gemini-2.5-flash'].map((id) => ({ ...base, id })),
+        },
+      ],
+      catalogProviderIds: new Set(),
+    },
+    observations: [],
+    providerSlug: (id) => id,
+    now: Date.parse('2026-12-12T09:00:00Z'),
+  });
+  const { entries, choices, review } = inventory('chat');
+  entries.splice(0, entries.length, ...projected, {
+    ...row(1),
+    provider: 'gemini',
+    modelId: 'unknown-variant',
+    effortTiers: [],
+  });
+  const result = await choices.browse({ purpose: 'worker', tools: false, review: true }, 1, {});
+  if (!('models' in result)) throw new Error(result.reason);
+  const mandatory = result.models.find((item) => item.model === 'gemini-2.5-pro');
+  expect(mandatory).toMatchObject({ reasoning: 'required', minimumReasoningTokens: 128 });
+  expect(mandatory?.efforts).not.toContain('off');
+  expect(result.models.find((item) => item.model === 'gemini-2.5-flash')).toMatchObject({
+    reasoning: 'optional',
+  });
+  expect(result.models.find((item) => item.model === 'unknown-variant')).toMatchObject({
+    reasoning: 'unknown',
+    efforts: [],
+  });
+  expect(
+    review.mock.calls[0]?.[0].options.find((item) => item.title === 'gemini-2.5-pro')?.facts,
+  ).toContain('Reasoning required · Minimum 128 tokens');
+  if (!mandatory) throw new Error('Missing required model');
+  expect(
+    choices.admit({ key: mandatory.choice, effort: 'off' }, 'worker', false, {}),
+  ).toHaveProperty('reason');
 });

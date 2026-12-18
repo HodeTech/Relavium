@@ -120,6 +120,15 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   Match the worker's exact provider, model and deployment. An effort
   limit on an alternate connection applies when returning to its
   worker, independently of any restriction on the root account.
+  A later matching restriction also applies to pre-send summaries.
+  Check the active tier again at dispatch, even for a worker that
+  inherited its connection before the restriction existed.
+
+  For each one-assignment permission, Activity identifies the worker
+  and revision, or says it is unclaimed. The local withdrawal review
+  includes other assignments relying on the same model facts. If that
+  set changes, inspect again. These identifications stay out of the
+  model-facing choices.
 
   Nested workers see the contexts view. They cannot request a new
   model. A nested one-off assignment inherits the immediate parent's
@@ -131,8 +140,11 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   view. All attempts still count toward the ledger.
 
   The model list reports distinct supported effort settings and known
-  adapter aliases. These mappings describe the request. A provider's
-  internal reasoning remains unverified. A binding or strict cost cap
+  adapter aliases. `reasoning` is `required`, `optional` or `unknown`.
+  Where a model requires a documented minimum reasoning budget, the
+  list includes `minimumReasoningTokens`. Neither an empty effort
+  list nor an omitted setting means thinking is off. The catalog and
+  client settings do not verify what the provider actually did. A binding or strict cost cap
   requires an applicable verified rate. A custom native endpoint cannot
   borrow a price from the official endpoint. Conditional schedules show
   base rates with applicable conditions such as time multipliers. The

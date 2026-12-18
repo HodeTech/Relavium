@@ -82,6 +82,7 @@ async function openChat(
   launches?: {
     readonly inline: boolean;
     readonly cap?: number;
+    readonly compact?: 'off' | 'low';
     readonly children: ReturnType<typeof scriptedResolver>;
   },
   interactiveReports = false,
@@ -109,7 +110,7 @@ async function openChat(
       ...resolveConfig({}).chat,
       defaultProvider: 'openai',
       defaultModel: 'gpt-6.1-terra',
-      reasoningEffort: 'max',
+      reasoningEffort: launches?.compact ?? 'max',
     },
     outputStoreFactory: () => Promise.resolve(undefined),
     agentRef: undefined,
@@ -162,7 +163,10 @@ async function openChat(
           projectConfigDir: undefined,
           homeDir: home,
           providers: launches?.children ?? providers,
-          chat: resolveConfig({}).chat,
+          chat: {
+            ...resolveConfig({}).chat,
+            ...(launches?.compact ? { autoCompact: true, compactThreshold: 0.001 } : {}),
+          },
           now: Date.now,
           uuid: () => 'child-delivery-' + String(++childSequence),
         }),
@@ -1795,7 +1799,9 @@ it.each(
       const row = handler.delegationHost?.list()[0];
       if (!row || !tree) throw new Error('Missing worker');
       expect(tree.launchEffort?.(row.id)).toEqual(
-        omitted ? { source: 'inherited' } : { source: 'choice', requested: 'low' },
+        omitted
+          ? { source: 'inherited' }
+          : { source: 'choice', requested: 'low', reasoningFacts: { reasoning: 'optional' } },
       );
       await vi.waitFor(() => expect(tree.delivery?.(row.id, 1)).toContain('frame saved'), {
         timeout: 3000,
@@ -1940,4 +1946,113 @@ it.each(
     }
   },
   12000,
+);
+
+it.each([
+  { tier: 'off', implicit: true },
+  { tier: 'low', implicit: false },
+] as const)(
+  'uses a later $tier pin for a retained worker pre-send summary (implicit $implicit)',
+  async ({ tier, implicit }) => {
+    const model = 'gpt-6.1-terra';
+    const requests: LlmRequest[] = [];
+    const children = scriptedResolver(
+      ['First', 'Second', 'Summary', 'Third'].map(textTurn),
+      'openai',
+      (request) => requests.push(request),
+    );
+    const resolve = children.resolveProvider;
+    const network = vi.fn(() => Promise.reject(new Error('unexpected refresh')));
+    const modelCatalog: import('./chat.js').ChatModelsPort = {
+      boundModel: model,
+      refresh: network,
+      refreshIfStale: network,
+      refreshNative: network,
+      load: () => ({
+        entries: [
+          {
+            provider: 'openai',
+            modelId: model,
+            displayName: 'Current',
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+            available: true,
+            effortTiers: ['low', 'off'],
+          },
+        ],
+        refreshedAt: undefined,
+      }),
+      captureConnection: () => () => true,
+      changePreference: () => 'invalid',
+    };
+    const { handler, delegation, chat, persister, built, close } = await openChat(
+      scriptedResolver(['One', 'Two', 'Three'].map(textTurn), 'openai'),
+      false,
+      true,
+      {
+        inline: implicit,
+        compact: tier,
+        children: {
+          ...children,
+          resolveProvider: (...args) => {
+            const provider = resolve(...args);
+            return provider && { ...provider, contextLimit: () => 100000 };
+          },
+        },
+      },
+      true,
+      modelCatalog,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const review = vi.spyOn(chat, 'requestInstructionConsent').mockImplementation((request) => {
+        request.modelReview?.decision([0], 'chat', tier);
+        return Promise.resolve('approve');
+      });
+      const tree = handler.reports?.activity?.delegations?.operator;
+      if (!tree?.choices) throw new Error('Missing choices');
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Review',
+        task: 'Initial',
+        tools: [],
+        ...(implicit ? {} : { choice: { key: 'inherit' } }),
+      });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      const { id } = launch.worker;
+      const delivered = (revision: number) =>
+        vi.waitFor(() => expect(tree.delivery?.(id, revision)).toContain('frame saved'), {
+          timeout: 3000,
+        });
+      await delivered(1);
+      const follow = async (revision: number) => {
+        const result = await handler.delegationHost?.control({
+          action: 'send',
+          id,
+          message: 'Inspect again',
+          assignmentRevision: revision,
+        });
+        if (result?.status !== 'ok') throw new Error(JSON.stringify(result));
+        await delivered(revision + 1);
+      };
+      await follow(1);
+      expect(requests).toHaveLength(2);
+      await tree.choices.review('worker');
+      expect(review).toHaveBeenCalledOnce();
+      await follow(2);
+      expect(tree.attempts?.(id)?.map((row) => row.purpose)).toEqual([
+        'turn',
+        'turn',
+        'summary',
+        'turn',
+      ]);
+      expect(requests.map((request) => request.reasoningEffort)).toEqual([tier, tier, tier, tier]);
+      expect(JSON.stringify(requests[3]?.messages)).toContain('Summary');
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  },
+  15000,
 );

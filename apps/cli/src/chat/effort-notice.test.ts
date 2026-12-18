@@ -10,6 +10,7 @@ import {
   effortUnavailableNote,
   effortWithheldNote,
   onceEffortNotice,
+  reasoningFacts,
   reasoningWithheldByCapFor,
   unpricedModelNote,
 } from './effort-notice.js';
@@ -237,5 +238,17 @@ describe('capUsd + unpricedModelNote — the cost-cap notice (ADR-0071 §K7)', (
     expect(note).not.toContain(''); // no raw ESC
     expect(note).not.toContain(''); // no BEL
     expect(note).not.toContain('\n'); // collapsed to one line
+  });
+});
+
+it('does not transfer a native minimum to a custom endpoint or infer mandatory thinking from missing tiers', () => {
+  expect(reasoningFacts('gemini-2.5-pro', 'gemini', { nativeEndpoint: 'custom' })).toEqual({
+    reasoning: 'unknown',
+  });
+  expect(reasoningFacts('gemini-2.5-pro', 'my-route', { effortTiers: ['high'] })).toEqual({
+    reasoning: 'unknown',
+  });
+  expect(reasoningFacts('gemini-2.5-pro', 'my-route', { effortTiers: ['off', 'high'] })).toEqual({
+    reasoning: 'optional',
   });
 });

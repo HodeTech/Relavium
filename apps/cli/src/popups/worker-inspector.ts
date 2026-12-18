@@ -1,4 +1,4 @@
-import { effortMappings } from '../chat/effort-notice.js';
+import { effortMappings, reasoningFacts, reasoningLabel } from '../chat/effort-notice.js';
 import type { DelegationSnapshot } from '@relavium/shared';
 import type {
   ActivityWorker,
@@ -86,6 +86,8 @@ function facts(
     ...block('Immediate parent', parent),
     'Level ' + String(row.depth) + ' · revision ' + String(row.revision),
     ...block('Launch model', row.provider + ' / ' + row.model),
+    'Catalog · ' +
+      reasoningLabel(launch?.reasoningFacts ?? reasoningFacts(row.model, row.provider)),
     ...effortMappings(row.model, row.provider).map((alias) => 'Adapter mapping · ' + alias),
     'Effort requested · ' + (launch?.requested ?? (launch ? 'omitted' : 'unknown')),
     'At launch · ' +
