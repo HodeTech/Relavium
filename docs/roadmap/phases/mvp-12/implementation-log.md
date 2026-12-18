@@ -2092,3 +2092,23 @@ The package check stays open for the CLI entry work in 6b. A disposable
 build with three lazy command groups produced 249, passed 177 bootstrap
 controls, 129 packaging controls and 399 command tests. The limit and
 the offline provider definition boundary stay in force.
+
+#### Step 6a · Final review
+
+Two fresh independent sittings reviewed `5cb8d373a..b485b594b`.
+The general reviewer passed 1,089 tests in 29 suites and a separate
+file-backed run across two restarts. It preserved a Unicode rename and
+filter, removed thirteen chats in one project, restored one, reproduced
+the same export bytes and passed foreign-key checks. The security
+reviewer passed 2,043 tests in 57 files, with three Windows checks skipped.
+Neither found a blocker, high or medium issue. Security found no low.
+
+The general review's one low reproduced with both arrows. At a single
+row, the picker discarded the rename notice internally but did not
+redraw its Actions and Rename hints. Both tests failed before the fix.
+Publish only when an edge key actually dismisses a receipt. The next
+key at the same edge causes no extra redraw. All 90 focused cases passed.
+The final run passed all 28 workspace tasks and seven builds. The CLI
+reported 36,785 passed and 84 skipped. The permanent CLI cohort stayed
+at 571. The code reviews close 6a with the external qualifications
+recorded above still separate.

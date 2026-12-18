@@ -306,7 +306,8 @@ export function createNativePicker(
       if (key.upArrow || key.downArrow) {
         const count = current?.options.length ?? 0;
         if (loading || count === 0) return;
-        if (current?.notice) {
+        const dismissed = !!current?.notice;
+        if (current && dismissed) {
           const { notice, ...pageWithoutNotice } = current;
           void notice;
           current = pageWithoutNotice;
@@ -324,7 +325,7 @@ export function createNativePicker(
           if (read !== undefined) {
             page = Math.max(1, page + direction);
             load(read, key.upArrow);
-          }
+          } else if (dismissed) publish();
           return;
         } else selected = index;
         publish();

@@ -48,6 +48,33 @@ function fixture(
 }
 
 describe('owned searchable session picker', () => {
+  it.each([{ upArrow: true }, { downArrow: true }])(
+    'restores action hints at an edge when %j dismisses a rename receipt',
+    async (key) => {
+      const onChoose = vi.fn();
+      const states: NativePickerSnapshot[] = [];
+      const picker = createNativePicker({
+        signal: new AbortController().signal,
+        message: 'Resume a session',
+        load: () => Promise.resolve({ ...page('only'), notice: 'Chat renamed.' }),
+        onChange: (state) => states.push(state),
+        onAction: vi.fn(),
+        onFailure: vi.fn(),
+        onChoose,
+      });
+      picker.start();
+      await picker.whenSettled();
+      expect(states.at(-1)?.notice).toBe('Chat renamed.');
+      picker.input('', key);
+      expect(states.at(-1)?.notice).toBe('[Ctrl+X] Actions | [Ctrl+R] Rename');
+      expect(states.at(-1)?.selected).toBe(0);
+      expect(onChoose).not.toHaveBeenCalled();
+      const published = states.length;
+      picker.input('', key);
+      expect(states).toHaveLength(published);
+    },
+  );
+
   it('restores a catalog query, page and stable selection without choosing automatically', async () => {
     const h = fixture(
       (query) => {
