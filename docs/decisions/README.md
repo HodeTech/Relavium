@@ -290,6 +290,7 @@ flowchart TD
 | 0244 | [Generate chat titles on the selected connection](0244-generate-chat-titles-on-the-selected-connection.md) | Accepted | 2026-12-17 |
 | 0245 | [Preserve the origin of a delegated message across session readers](0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md) | Accepted | 2026-12-18 |
 | 0246 | [Reserve answer space on the reviewed Savant connection](0246-reserve-answer-space-on-the-reviewed-savant-connection.md) | Accepted | 2026-12-18 |
+| 0247 | [Keep refused or uncertain actions from switching tools](0247-keep-refused-or-uncertain-actions-from-switching-tools.md) | Accepted | 2026-12-18 |
 
 ## Creating a new ADR
 

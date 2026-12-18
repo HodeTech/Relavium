@@ -55,7 +55,7 @@ a new grant or a dependency.
 | Observation | Next step |
 |---|---|
 | Both eligible, same read and recipient | Prefer the command. If a review is required, wait. On success, use the returned evidence once. |
-| Missing program or unsupported operation known before dispatch | An independently allowed equivalent read may use the requested service's MCP tool. Disclose the change. Review any different recipient, account, data or potential charge first. For a write, require a fresh explicit choice. |
+| Missing program or unsupported operation known before dispatch | Explain an independently allowed equivalent MCP read as an option under [ADR-0247](../../../decisions/0247-keep-refused-or-uncertain-actions-from-switching-tools.md). Never switch automatically. A generic unavailable result cannot establish a missing program. Review any different recipient, account, data or potential charge first. For a write, require a fresh explicit choice. |
 | Explicit command-only request or explicit server selection | Honor the selected route or explain why it cannot run. Do not silently substitute. |
 | Policy exclusion, declined review, confinement failure, authentication error, quota refusal or withdrawn access | Stop that attempt and report the applicable remedy. Do not retry the same action through another tool. In Plan omit command guidance and keep only permitted reads. |
 | Timeout, cancellation after dispatch, partial response or failed write | Treat the effect as uncertain unless proved otherwise. Inspect via a separately authorized read if appropriate. No automatic repeat, duplicate comment, second mutation or server fallback. |
