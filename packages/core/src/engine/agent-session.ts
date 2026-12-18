@@ -752,6 +752,18 @@ type PlanResult =
   | { readonly ok: true; readonly entries: readonly [FallbackPlanEntry, ...FallbackPlanEntry[]] }
   | { readonly ok: false; readonly code: ErrorCode; readonly message: string };
 
+// Keep only comparison functions and the opaque lifetime. A report may
+// outlive its session, including the history, tools and dispatch plan.
+function recipientCheck(checks: readonly LlmProvider['recipientCurrent'][], lifetime: object) {
+  return () => {
+    try {
+      return checks.every((check) => check?.(lifetime) !== false);
+    } catch {
+      return false;
+    }
+  };
+}
+
 /**
  * The classified result of a `!`-shell {@link AgentSession.runUserCommand} (ADR-0061). A discriminated union so
  * the host renders each case explicitly and no raw error escapes:
@@ -922,6 +934,17 @@ export class AgentSession {
     } catch {
       return false;
     }
+  }
+
+  /** Capture after dispatch. A retained report cannot establish a first
+   * recipient or authorize a new request with this comparison alone. */
+  captureRecipientCheck(): () => boolean {
+    const plan = this.#plan;
+    if (!plan?.ok) return () => false;
+    return recipientCheck(
+      plan.entries.map(({ provider }) => provider.recipientCurrent),
+      this.#credentialLifetime,
+    );
   }
   /**
    * The compaction summary (ADR-0062, **placed** per [ADR-0081](../../../../docs/decisions/0081-the-compaction-summary-is-untrusted-and-the-system-prompt-is-branded.md))

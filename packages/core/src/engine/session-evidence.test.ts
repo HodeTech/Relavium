@@ -78,11 +78,13 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false) {
       ? { fallback_chain: [{ provider: 'openai', model: 'gpt-5', max_attempts: 1 }] }
       : {}),
   });
+  const recipient: (id: LlmProvider['id'], lifetime: object) => boolean = () => true;
   const state = {
     turn: true,
     summary: true,
     missing: 0,
     active: undefined as SessionEvidenceScope | undefined,
+    recipient,
     onKey: () => {},
     onAdmission: () => {},
     onTool: () => {},
@@ -93,6 +95,7 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false) {
   const admissions: string[] = [];
   const provider = (id: LlmProvider['id']): LlmProvider => ({
     id,
+    recipientCurrent: (lifetime) => state.recipient(id, lifetime),
     supports: {
       tools: true,
       streaming: true,
@@ -319,6 +322,32 @@ describe('live session evidence (ADR-0245)', () => {
     await h.session.sendMessage('fresh');
     expect(h.wire(1)).toContain('withheld');
     expect(h.wire(1)).not.toMatch(/live-id|report|private quotation/u);
+  });
+
+  it('retains a live comparison for the same recipient lifetime across fallback and release', async () => {
+    const h = fixture([unavailable, unavailable, answer('alternate')], undefined, true);
+    expect(h.session.canContinueRecipient()).toBe(true);
+    const before = h.session.captureRecipientCheck();
+    await h.session.sendMessage('plain');
+    expect(before()).toBe(false);
+    const seen = new Set<object>();
+    h.state.recipient = (_id, lifetime) => {
+      seen.add(lifetime);
+      return true;
+    };
+    expect(h.session.canContinueRecipient()).toBe(true);
+    const current = h.session.captureRecipientCheck();
+    h.session.cancel();
+    expect(current()).toBe(true);
+    expect(seen.size).toBe(1);
+    for (const changed of ['openai', 'anthropic']) {
+      h.state.recipient = (id) => id !== changed;
+      expect(current()).toBe(false);
+    }
+    h.state.recipient = () => {
+      throw new Error('unavailable');
+    };
+    expect(current()).toBe(false);
   });
 
   it('preserves ordinary fallback but excludes it from a protected attempt and a later protected tool round', async () => {
