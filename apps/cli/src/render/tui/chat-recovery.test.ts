@@ -74,11 +74,18 @@ it.each(['home-chat', 'standalone-chat'] as const)(
       toolsRan: true,
     });
     expect(text).toContain(host === 'home-chat' ? '/exit' : 'without arguments');
-    expect(text).toContain('/resume');
+    expect(text).toMatch(/\/exit.*\/providers.*\/resume/u);
+    const credit = errorRecoveryHint(
+      'provider_rate_limit',
+      'The provider reported a credit or account usage limit.',
+      { advice: { host, saved: 'saved' } },
+    );
+    expect(credit).toMatch(/\/exit.*\/providers.*\/resume/u);
     expect(text).toContain('repeat an action');
     for (const saved of ['empty', 'failed'] as const) {
       const unknown = errorRecoveryHint('provider_auth', undefined, { advice: { host, saved } });
       expect(unknown).not.toContain('/resume');
+      expect(unknown).toMatch(/Copy .*before leaving.*\/exit.*\/providers/u);
       expect(unknown).toContain(saved === 'failed' ? 'Saving failed' : 'No saved turns');
     }
   },

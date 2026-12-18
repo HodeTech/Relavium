@@ -1678,3 +1678,28 @@ No security finding required a change to authorization.
 The stable rerun passed all 28 workspace checks and seven builds.
 CLI had 36,583 passes and 84 skips. Local links, changed anchors,
 control sites and pinned case counts checked.
+
+### Step 5 · Final cumulative and security reviews
+
+Two fresh reviewers accepted `98d69f4c1..87979ab27`. No blocker, high or
+medium finding. The separate security sitting found no low issue either
+and reported 389 passing cases in 17 local suites. It checked custody,
+authorization, consent, exposure, accounting, connection checks, persistence
+and disclosure. The cumulative reviewer checked integrated product behaviour
+and reported 827 passing CLI cases and 60 core cases. These focused runs
+overlap the workspace suite.
+
+Corrected the one low finding. Provider recovery explained Resume before
+the way back to provider setup, and omitted the exit from a stand-alone
+chat. Both host tests failed before the correction. Test authentication
+and credit guidance in order, preserving the prior warning about drafts
+when no saved conversation is available. The focused run passed 244 cases.
+
+These are controlled local checks. They do not qualify external
+participants, assistive technologies, other operating systems, live
+accounts or production services. Keep those qualifications separate from
+implementation acceptance in the [verification record](verification.md).
+
+After the low correction, 28 workspace checks and seven builds passed.
+The CLI recorded 36,583 passes and 84 skips. Pinned case counts matched.
+Checked the 164 control locations, local links and changed anchors.

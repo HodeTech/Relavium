@@ -17,16 +17,15 @@ function home(advice: TurnAdvice | undefined): string {
   const path =
     advice.host === 'home-chat'
       ? 'Use /exit to return to the Home, then open /providers.'
-      : 'Open the Home by starting Relavium without arguments, then use /providers.';
-  const saved =
-    advice.saved === 'saved'
-      ? 'Use /resume on the Home for saved turns.'
-      : advice.saved === 'failed'
-        ? 'Saving failed. Copy what you need before leaving.'
-        : advice.saved === 'empty'
-          ? 'No saved turns yet. Copy your draft before leaving.'
-          : 'Copy your draft before leaving.';
-  return saved + ' ' + path;
+      : 'End with /exit. Start Relavium without arguments and open /providers.';
+  if (advice.saved === 'saved') return path + ' Then use /resume for saved turns.';
+  const warning =
+    advice.saved === 'failed'
+      ? 'Saving failed. Copy what you need before leaving.'
+      : advice.saved === 'empty'
+        ? 'No saved turns yet. Copy your draft before leaving.'
+        : 'Copy your draft before leaving.';
+  return warning + ' ' + path;
 }
 
 export function providerAdvice(rejected: boolean, advice?: TurnAdvice) {
