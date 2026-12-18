@@ -310,6 +310,25 @@ describe('instruction build and reload decisions', () => {
     expect((await loader().load(headless, signal)).budget?.parts).toHaveLength(0);
   });
 
+  it('only an explicit reload revisits a skipped include of the global instructions', async () => {
+    mkdirSync(state, { mode: 0o700 });
+    writeFileSync(join(state, 'AGENTS.md'), 'Review releases.\n@include ../global-steps.md\n');
+    writeFileSync(join(home, 'global-steps.md'), 'Read the build log.\n');
+    const ask = vi
+      .fn<InstructionConsentDelegate>()
+      .mockResolvedValueOnce('skip')
+      .mockResolvedValue('approve');
+    const option = instructionsOptionFor(CONFIG, {}, ask, SKILLS);
+    const before = await loader().load(option, signal);
+    expect(before.budget?.parts).toHaveLength(1);
+    const reopened = loader();
+    expect((await reopened.load(option, signal)).budget?.parts).toHaveLength(1);
+    expect(ask).toHaveBeenCalledTimes(1);
+    const retried = await reopened.load(option, signal, true);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(retried.budget?.parts).toHaveLength(2);
+  });
+
   it('withdraws a separately approved global include from an otherwise loaded global file', async () => {
     mkdirSync(state, { mode: 0o700 });
     writeFileSync(

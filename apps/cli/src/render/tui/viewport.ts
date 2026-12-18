@@ -70,6 +70,15 @@ const ASCII_ONLY = /^[\u0020-\u007e]*$/;
 
 /** Code points that can occupy cells without displaying readable text. */
 export const BLANK_DISPLAY_CODE_POINTS = [0x2800, 0x16fe4, 0x1d159] as const;
+const blankCells = new RegExp(
+  BLANK_DISPLAY_CODE_POINTS.map((code) => String.fromCodePoint(code)).join('|'),
+  'gu',
+);
+
+/** Collapse blank glyphs to spaces for visibility checks, never for submission. */
+export function spaceBlankCells(text: string): string {
+  return text.replace(blankCells, ' ');
+}
 
 /** The Prepend letters and format characters (`Grapheme_Cluster_Break=Prepend`, as this runtime's segmenter joins them). */
 const PREPENDS = [

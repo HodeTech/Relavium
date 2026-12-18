@@ -803,6 +803,13 @@ export class InstructionLoader {
           )
         : new Map<InstructionSource, NonNullable<ReturnType<typeof discoverIncludes>>>();
     const children = [...trees.values()].flatMap(includedSources);
+    // A global file's includes inherit its root key. An explicit reload
+    // revisits only the versions found in this discovery, leaving skips
+    // for unrelated global includes and other projects alone. Each child
+    // still requires the normal evaluation and consent.
+    if (reload && option.mode === 'interactive') {
+      for (const child of children) processSkips.delete(sourceVersion(child));
+    }
     const included = this.evaluateAdditional(children, option, ledger, signal);
     questions.push(...included.questions);
     const ifApproved =

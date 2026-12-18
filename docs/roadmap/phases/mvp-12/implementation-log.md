@@ -466,3 +466,13 @@ The independent cumulative round over `e8e20e0bd..2e74d7b42` found two field cor
 Require an actual correction when there is retained input. Keep the explicit recovery of an empty field. Ignore unsupported modified deletion and align word motion and word deletion to graphemes before changing the gate answer. Correct the [consent illustration](../../../reference/cli/surface-language.md) as well. The focused run passed 417 tests.
 
 All 28 tasks passed (24 cached), including 34,886 passing CLI tests and 84 skipped. The 257-round replay took 7.98 seconds. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.
+
+### Blank-looking answers and skipped global includes
+
+The cumulative review over `e8e20e0bd..11c47367f` identified two more cases. The separate defensive sitting passed by inspection. Three blank-display checks and one reload check failed before correction. When deciding whether a value is visible, treat the same blank glyphs as spaces in both the queue and the input gate. A value with visible text still submits its original string. On explicit interactive reload, revisit included files found under the global parent as well as the project. Ordinary reopening still honours the skip. Eligibility, withdrawal and consent checks stay in place.
+
+The focused run passed 198 checks. Lint identified a misleading character class that combined the three blank glyphs. Matching them as alternatives passed the focused lint run.
+
+In an 80×24 tmux session with the Home controller, a synthetic pending input and an in-memory receiver, paste U+2800 alone and press Enter after 2.6 seconds. The action still read “Type a value” and the card asked for nonempty text. Append `0042`, wait another 2.6 seconds and press Enter. The receiver got exactly the original blank followed by those four digits, once, without a Home history entry.
+
+All 28 tasks passed (24 cached), including 34,892 passing CLI tests and 84 skipped. The 257-round replay took 8.71 seconds. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.

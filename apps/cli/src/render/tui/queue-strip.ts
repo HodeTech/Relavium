@@ -1,13 +1,9 @@
 import { flowLine } from './flow-text.js';
 import { clipLine } from './sheet-frame.js';
 import type { QueuedMessage, QueueState } from './type-ahead-queue.js';
-import { BLANK_DISPLAY_CODE_POINTS, displayWidth } from './viewport.js';
+import { displayWidth, spaceBlankCells } from './viewport.js';
 
 const PREVIEW_SOURCE_LIMIT = 512;
-const BLANK_DISPLAY_CELLS = new RegExp(
-  `[${String.fromCodePoint(...BLANK_DISPLAY_CODE_POINTS)}]`,
-  'gu',
-);
 interface QueuePreview {
   readonly text: string;
   readonly canRemove: boolean;
@@ -22,7 +18,7 @@ export function queuePreview(message: QueuedMessage, columns: number): QueuePrev
   const reachesLimit = newline < 0 && message.text.length > PREVIEW_SOURCE_LIMIT;
   const source = reachesLimit ? '' : flowLine(newline < 0 ? head : head.slice(0, newline));
   // Host glyphs and blank terminal cells must not crowd the readable text out of a preview.
-  const line = source.replace(BLANK_DISPLAY_CELLS, ' ').trim();
+  const line = spaceBlankCells(source).trim();
   const clipped = clipLine(line, columns);
   const shown = clipped !== line && columns > 1 ? clipped.slice(0, -1) : clipped;
   const canRemove = displayWidth(shown.trim()) > 0;

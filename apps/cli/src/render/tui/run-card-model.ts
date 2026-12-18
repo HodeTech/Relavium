@@ -77,7 +77,7 @@ import type { NativePromptFlow } from './native-prompt-channel.js';
 import type { ApprovalGuard } from './tool-review-model.js';
 import { screenText } from './screen-text.js';
 import { clipLine, sheetRule } from './sheet-frame.js';
-import { displayWidth, wrapText } from './viewport.js';
+import { displayWidth, spaceBlankCells, wrapText } from './viewport.js';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The controller.
@@ -1204,7 +1204,7 @@ function factRows(lines: readonly string[], width: number): readonly RunCardRow[
 // Preserve legitimate joiners and selectors in the raw payload. They
 // cannot by themselves constitute a visible answer.
 function hasVisibleValue(field: GateInput): boolean {
-  return displayWidth(field.editor.text.replace(INVISIBLE_CHARS, '').trim()) > 0;
+  return displayWidth(spaceBlankCells(field.editor.text).replace(INVISIBLE_CHARS, '').trim()) > 0;
 }
 
 function acceptsText(gate: RunCardGate): gate is RunGate & { gateType: 'input' } {
