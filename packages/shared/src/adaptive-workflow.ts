@@ -96,6 +96,9 @@ const omissions = z
   .refine((items) => new Set(items).size === items.length);
 const runTask = { ...live, id, attempt: z.number().int().min(1).max(128) };
 export const AdaptiveOperationSchema = z.discriminatedUnion('action', [
+  z
+    .object({ ...operation, action: z.literal('lookup'), page: z.number().int().min(1).max(4) })
+    .strict(),
   z.object({ ...operation, action: z.literal('follow') }).strict(),
   z.object({ ...operation, action: z.literal('preview'), plan: AdaptivePlanSchema }).strict(),
   z.object({ ...operation, action: z.literal('start'), plan: AdaptivePlanSchema }).strict(),
@@ -173,6 +176,7 @@ export interface AdaptiveObservation {
   readonly status: AdaptiveStatus;
   readonly jobs: readonly AdaptiveJobView[];
   readonly gaps: readonly string[];
+  readonly optionalOmissions?: readonly string[];
   readonly requests: number;
   readonly remainingMs: number;
 }
