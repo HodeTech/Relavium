@@ -36,12 +36,24 @@ const plan = {
 export function projectFixture(
   count: number,
   fail = false,
+  scenario:
+    | 'default'
+    | 'question'
+    | 'changed'
+    | 'partial'
+    | 'decline'
+    | 'failed-join'
+    | 'delivery'
+    | 'preview'
+    | 'scope' = 'default',
+  change?: () => void,
 ): {
   requests: LlmRequest[];
   jobs: string[];
   roots: LlmRequest[];
   resolver: ReturnType<typeof scriptedResolver>;
 } {
+  const pathFor = (id: string) => (scenario === 'changed' ? 'nested/' : '') + id + '.txt';
   const requests: LlmRequest[] = [];
   const jobs: string[] = [];
   const roots: LlmRequest[] = [];
@@ -68,6 +80,10 @@ export function projectFixture(
       const { role, jobId, sources } = task.data;
       if (role === 'synthesis') {
         jobs.push(jobId);
+        if (scenario === 'failed-join') {
+          scripts.push(textTurn('{}'));
+          return;
+        }
         scripts.push(
           textTurn(
             JSON.stringify({
@@ -81,14 +97,14 @@ export function projectFixture(
               hypotheses: [],
               disagreements: [],
               uncertainty: [],
-              omissions: [],
+              omissions: scenario === 'partial' ? ['job:area0'] : [],
             }),
           ),
         );
       } else if (last?.type !== 'tool_result') {
         jobs.push(jobId);
         if (role === 'scout' || count === 1) tool('list_directory', { path: '.' });
-        else tool('read_file', { path: jobId + '.txt' });
+        else tool('read_file', { path: pathFor(jobId) });
       } else {
         if (role === 'scout')
           scripts.push(
@@ -103,7 +119,19 @@ export function projectFixture(
               }),
             ),
           );
-        else if (fail && jobId === 'area0' && jobs.filter((job) => job === jobId).length === 1)
+        else if (
+          (scenario === 'question' || scenario === 'changed') &&
+          jobId === 'area0' &&
+          jobs.filter((job) => job === jobId).length === 1
+        )
+          scripts.push(
+            textTurn(JSON.stringify({ question: 'scope', detail: 'Which line should I inspect?' })),
+          );
+        else if (
+          (fail || scenario === 'partial' || scenario === 'decline') &&
+          jobId === 'area0' &&
+          jobs.filter((job) => job === jobId).length === 1
+        )
           scripts.push(textTurn('{}'));
         else
           scripts.push(
@@ -145,6 +173,7 @@ export function projectFixture(
     const { observation: o } = result.data;
     const base = { run: o.run, base: o.revision };
     if (o.status !== 'active') {
+      if (scenario === 'delivery') throw new Error('Transport ended before an acknowledgement');
       scripts.push(textTurn('Project ' + o.status));
       return;
     }
@@ -173,11 +202,28 @@ export function projectFixture(
           inputs:
             count === 1
               ? [{ id: 'file', kind: 'directory', path: '.' }]
-              : [{ id: 'file', kind: 'file', path: detail + '.txt' }],
+              : [{ id: 'file', kind: 'file', path: pathFor(detail) }],
           dependsOn: ['scout'],
           covers: ['quality'],
         })),
       });
+      return;
+    }
+    const question = o.jobs.find((j) => j.state === 'question');
+    if (question) {
+      change?.();
+      action({
+        ...base,
+        action: 'answer',
+        attempt: question.attempt,
+        id: question.id,
+        question: 'scope',
+        answer: 'Inspect the first line.',
+      });
+      return;
+    }
+    if ((scenario === 'partial' || scenario === 'decline') && o.gaps.includes('job:area0')) {
+      action({ ...base, action: 'join', omissions: o.gaps });
       return;
     }
     const failure = o.jobs.find((j) => j.state === 'failed');

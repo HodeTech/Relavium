@@ -221,8 +221,10 @@ describe('activity and recipient ownership', () => {
       })),
     });
     expect(memory.actions('entry')?.select('a', 'release')).toBe(true);
+    expect(memory.actions('entry')?.select('b', 'follow')).toBe(true);
     for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
     expect(memory.actions('entry')?.reviewers).toEqual([]);
+    expect(memory.consume('Follow up: check again')).toEqual({ kind: 'expired' });
     memory.close();
     return project.close();
   });
@@ -296,13 +298,41 @@ it('requires the complete guidance review on the live activity surface', async (
         undefined,
       );
     expect(JSON.stringify(await read('before'))).not.toContain('Please checkpoint');
+    const woken = vi.fn();
+    const waiting = project.attempts.ready?.().then(woken);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(woken).not.toHaveBeenCalled();
     rig.press('', { return: true });
     await paint();
     rig.press('y', { ctrl: true });
+    await waiting;
+    expect(woken).toHaveBeenCalledOnce();
     await paint();
     expect(JSON.stringify(await read('after'))).toContain('Please checkpoint');
     expect(execute.mock.calls[0]?.[0].inputs['packet']).not.toContain('Please checkpoint');
   } finally {
     await project.close();
   }
+});
+it('keeps a pinned report through idle pressure and expires its unpinned row', async () => {
+  const retention = new AgentRetention();
+  const memory = new ProjectMemory(retention);
+  memory.add('entry', {
+    brief: 'old brief',
+    fixed: { yaml: 'scope', current: () => true },
+    contexts: [],
+    results: [
+      { job: 'review', revision: 1, attempt: 1, text: 'Report', sources: [], current: () => true },
+    ],
+  });
+  const id = memory.actions('entry')?.results[0]?.id;
+  if (!id) throw new Error('Missing result');
+  const release = memory.pin(id, 1);
+  expect(release).toBeDefined();
+  for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
+  expect(await memory.fresh(id, 1)).toBe(true);
+  expect(memory.actions('entry')).toMatchObject({ brief: '', fixed: false });
+  release?.();
+  expect(memory.result(id, 1)).toBeUndefined();
+  expect(retention.usage.held).toBe(0);
 });

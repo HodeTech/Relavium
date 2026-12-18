@@ -5,6 +5,7 @@ import type {
   ProjectRecord,
   ProjectContext,
 } from './adaptive-memory.js';
+import { z } from 'zod';
 import { randomBytes } from 'node:crypto';
 import {
   AdaptiveRun,
@@ -20,6 +21,7 @@ import {
   ADAPTIVE_LIMITS as cap,
   type AbortSignalLike,
   type AdaptiveOperation,
+  type AdaptivePlan,
   type AdaptiveObservation,
 } from '@relavium/shared';
 import type { DelegationTree } from '../delegation/host.js';
@@ -31,6 +33,12 @@ import { AdaptiveRoutes, documentFor, type ChoiceHost } from './adaptive-routes.
 import type { RunAssignment } from './session-host.js';
 import type { LiveEvidence } from './live-evidence.js';
 
+const observedResult = z.object({
+  observation: z.object({ run: z.string() }),
+  information: z.object({
+    reports: z.array(z.object({ id: z.string(), attempt: z.number(), report: z.string() })),
+  }),
+});
 type Exchange = NonNullable<AdaptiveAttemptGuard['history']>[number];
 export interface AdaptiveReview {
   readonly title: string;
@@ -49,6 +57,8 @@ export interface ProjectUsage {
   readonly effort: string;
   readonly requests: number;
   readonly cost?: number;
+  readonly costComplete?: boolean;
+  readonly usageComplete?: boolean;
   readonly tokens?: { input: number; output: number };
 }
 export interface ProjectView {
@@ -102,7 +112,30 @@ function review(
   routes: AdaptiveRoutes,
   tasks: readonly AdaptiveAssignment[],
   brief: string,
+  previous: ReadonlyMap<string, AdaptiveAssignment>,
+  plan: AdaptivePlan | undefined,
 ): AdaptiveReview {
+  const proposed = 'plan' in op ? op.plan : plan;
+  const description = (task: AdaptiveAssignment) => [
+    task.id + ' · ' + task.role + ' · ' + routes.describe(task.choice, task.role === 'synthesis'),
+    task.instruction,
+    task.reason,
+    (task.optional ? 'Optional' : 'Required') +
+      ' · ' +
+      (task.covers.join(', ') || 'no direct coverage'),
+    'Reads · ' + (task.inputs.map((i) => i.kind + ' ' + i.path).join(', ') || 'none'),
+    'Tools · ' + (task.tools.join(', ') || 'none'),
+    'Receives · ' + (task.dependsOn.join(', ') || 'brief'),
+    ...(task.continueFrom
+      ? [
+          'Continues ' +
+            task.continueFrom.id +
+            ' · attempt ' +
+            String(task.continueFrom.attempt) +
+            '. Includes earlier assignments, replies and reports.',
+        ]
+      : []),
+  ];
   const title =
     op.action === 'repair'
       ? 'Review one new attempt'
@@ -115,21 +148,51 @@ function review(
     title,
     lines: [
       brief,
-      ...('plan' in op
-        ? [op.plan.goal, ...op.plan.required.map((r) => r.id + ' · ' + r.deliverable)]
+      ...(proposed
+        ? [
+            proposed.goal,
+            ...proposed.required.map((r) => r.id + ' · ' + r.deliverable),
+            'Scout · ' + routes.describe(proposed.scout.choice),
+            ...proposed.reviewers.map((c) => 'Reviewer · ' + routes.describe(c)),
+            ...(proposed.synthesis
+              ? [
+                  'Synthesis · ' + routes.describe(proposed.synthesis, true),
+                  'The final model receives all usable reviews, including optional ones. No project tools.',
+                ]
+              : ['No synthesis model.']),
+          ]
         : []),
       ...('reason' in op ? [op.reason] : []),
-      ...('answer' in op ? [op.answer] : []),
-      ...(op.action === 'join' ? ['Missing · ' + op.omissions.join(', ')] : []),
-      ...routes.recipients,
-      ...tasks.flatMap((task) => [
-        task.id + ' · ' + task.role + ' · ' + (routes.route(task)?.recipient ?? 'unavailable'),
-        task.instruction,
-        task.reason,
-        'Reads · ' + (task.inputs.map((i) => i.kind + ' ' + i.path).join(', ') || 'none'),
-        'Tools · ' + (task.tools.join(', ') || 'none'),
-        'Receives · ' + (task.dependsOn.join(', ') || 'brief'),
-      ]),
+      ...(op.action === 'answer'
+        ? [
+            'Answer for ' + op.id + ' · attempt ' + String(op.attempt) + ' · ' + op.question,
+            op.answer,
+            'Includes the earlier assignment and question.',
+          ]
+        : []),
+      ...(op.action === 'join'
+        ? op.omissions.map(
+            (gap) =>
+              'Missing · ' +
+              gap +
+              ' · ' +
+              (gap.startsWith('job:')
+                ? (previous.get(gap.slice(4))?.instruction ?? 'review')
+                : (proposed?.required.find((r) => r.id === gap.slice(9))?.deliverable ??
+                  'required work')),
+          )
+        : []),
+      ...tasks.flatMap((task) => {
+        const old = previous.get(task.id);
+        return old && (op.action === 'revise' || op.action === 'repair')
+          ? [
+              'Previous assignment',
+              ...description(old),
+              'Proposed assignment',
+              ...description(task),
+            ]
+          : description(task);
+      }),
       'One workflow. Recipients receive the goal, their assignment, selected project data and dependency reports. The chat receives results and questions.',
       'Up to 16 tasks and 128 requests including planning. Existing cost limits apply. Each new request can cost money. Missing prices remain unknown.',
     ],
@@ -156,8 +219,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   readonly #assignments = new Map<string, AdaptiveAssignment>();
   readonly #history = new Map<string, readonly Exchange[]>();
   readonly #usage: ProjectUsage[] = [];
+  #shownUsage = 0;
   readonly #guidance = new Map<string, string>();
-  readonly #issued = new Set<AcceptedReport>();
+  readonly #issued = new WeakSet<AcceptedReport>();
+  readonly #confirmed = new WeakSet<AcceptedReport>();
+  readonly #questionEvidence = new Map<string, AdaptiveEvidence>();
+  readonly #shownQuestions = new Set<string>();
   readonly #timer: ReturnType<typeof setTimeout>;
   readonly #expire: () => void;
   #wake: (() => void) | undefined;
@@ -170,6 +237,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   #deliveredTerminal = false;
   #idle = 0;
   #lastSequence = -1;
+  #parkedObservation: number | undefined;
+  #pauseEpoch = 0;
   #started = false;
   #prepared = false;
   #pumpTimer: ReturnType<typeof setTimeout> | undefined;
@@ -209,7 +278,13 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     };
   }
   #valid() {
-    if (this.#closed || this.#abort.signal.aborted || !this.options.current()) return false;
+    if (
+      this.#closed ||
+      this.#abort.signal.aborted ||
+      !this.options.current() ||
+      (this.options.selected && !this.options.selected.owned())
+    )
+      return false;
     const state = this.#state.observe(this.#clock());
     return (
       state.remainingMs > 0 &&
@@ -218,15 +293,45 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     );
   }
   readonly attempts: AdaptiveAttemptGuard = {
+    ready: async () => {
+      if (this.#parkedObservation !== undefined) {
+        const sequence = this.#parkedObservation;
+        this.#parkedObservation = undefined;
+        await this.#wait(sequence, cap.waitMs, this.#abort.signal);
+      }
+      if (this.#operatorHold) await this.#ready(this.#abort.signal);
+      if (this.#started && !(await this.#refresh(this.#abort.signal)))
+        throw new Error('Workflow evidence changed.');
+    },
+    confirmed: (results) => {
+      for (const value of results) {
+        const item = observedResult.safeParse(value);
+        if (!item.success || item.data.observation.run !== this.#id) continue;
+        for (const { id, attempt, report } of item.data.information.reports) {
+          const source = this.#receipts.get(id);
+          if (
+            source?.task.attempt === attempt &&
+            source.text === report &&
+            this.#issued.has(source)
+          )
+            this.#confirmed.add(source);
+        }
+      }
+    },
     invoked: () => {
       this.#invocations++;
     },
     reserve: (logical, provider, model) =>
+      !this.#operatorHold &&
       this.#valid() &&
       provider === this.options.root.provider &&
       model === this.options.root.model &&
-      this.#state.request(this.#clock(), logical, this.#state.terminal ? 'reply' : 'planner'),
-    current: () => this.#valid(),
+      this.#state.request(
+        this.#clock(),
+        logical,
+        this.#deliveredTerminal ? 'reply' : this.#state.terminal ? 'observation' : 'planner',
+      ),
+    current: () => !this.#operatorHold && this.#valid(),
   };
   #publish() {
     for (const [task, work] of this.#inflight) if (!this.#state.current(task)) work.abort.abort();
@@ -253,6 +358,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     if (!this.#state.pause(value)) return false;
     this.#paused = value;
     this.#operatorHold = value;
+    this.#pauseEpoch++;
     if (!value) this.#resumeWaiting();
     this.#publish();
     this.#pump();
@@ -308,6 +414,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     )
       return false;
     this.#guidance.set(id, text);
+    this.#parkedObservation = undefined;
     this.#publish();
     return true;
   }
@@ -324,7 +431,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     this.#closed = true;
     clearTimeout(this.#timer);
     clearTimeout(this.#pumpTimer);
-    this.stop('interrupted');
+    const final = this.view.observation;
+    const settledFailure =
+      final.status === 'active' &&
+      final.jobs.some((job) => ['failed', 'stale', 'unknown'].includes(job.state)) &&
+      !final.jobs.some((job) => ['queued', 'question', 'running'].includes(job.state));
+    this.stop(settledFailure ? 'failed' : 'interrupted');
     await Promise.allSettled([...this.#inflight.values()].map((work) => work.done));
     try {
       if (
@@ -384,8 +496,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         ]),
       ];
       if (
-        observation.status !== 'partial' &&
-        this.#issued.has(report) &&
+        (observation.status !== 'partial' || assignment.role !== 'synthesis') &&
+        this.#confirmed.has(report) &&
         this.#dependencies([id]).size <= sources.length
       )
         results.push({
@@ -460,7 +572,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   #prune() {
     for (const job of this.view.observation.jobs) {
       if (job.state !== 'usable') this.#receipts.delete(job.id);
-      if (job.state !== 'question') this.#questions.delete(job.id);
+      if (job.state !== 'question') {
+        this.#questions.delete(job.id);
+        this.#shownQuestions.delete(job.id);
+      }
+      if (!['question', 'queued', 'running'].includes(job.state))
+        this.#questionEvidence.delete(job.id);
     }
   }
   async #refresh(signal: AbortSignalLike | undefined, dependencies?: readonly string[]) {
@@ -471,12 +588,22 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       }
     }
     const relevant = dependencies ? this.#dependencies(dependencies) : undefined;
+    for (const [id, reader] of [...this.#questionEvidence]) {
+      if (relevant && !relevant.has(id)) continue;
+      if (!(await reader.current(signal)) && this.#questionEvidence.get(id) === reader) {
+        if (signal?.aborted || this.#state.terminal) return false;
+        this.#state.invalidate(id);
+        this.#prune();
+        this.#publish();
+      }
+    }
     for (const [id, record] of [...this.#receipts]) {
       if (relevant && !relevant.has(id)) continue;
-      if (!this.open() || signal?.aborted) return false;
+      if (!this.#valid() || signal?.aborted) return false;
       const fresh = await record.evidence.current(signal);
       if (signal?.aborted) return false;
       if (!fresh && this.#receipts.get(id) === record) {
+        if (this.#state.terminal) return false;
         this.#state.invalidate(id);
         this.#prune();
         this.#publish();
@@ -511,8 +638,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           op.after > this.#state.sequence
         )
           return refused('Only the pending final observation is available.');
+        if (!(await this.#refresh(signal))) return refused('Review changed inputs.');
         return this.#reply();
       }
+      const epoch = this.#pauseEpoch;
       if (this.#operatorHold && op.action === 'resume')
         return refused('Only the person who paused the review may resume it in Activity.');
       if (!this.#prepared) {
@@ -525,7 +654,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         !(await this.#refresh(signal))
       )
         return refused('Evidence unavailable.');
-      if (op.action === 'join' && [...this.#receipts.values()].some((r) => !this.#issued.has(r)))
+      if (op.action === 'join' && [...this.#receipts.values()].some((r) => !this.#confirmed.has(r)))
         return refused('Call observe to read remaining reports before joining.');
       if (op.action === 'answer' && this.options.selected?.independent)
         return refused(
@@ -533,7 +662,17 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         );
       const empty = this.#receipts.get('scout')?.empty === true;
       const jobs = this.#state.proposal(op, empty);
-      let issue: string | undefined;
+      const extension =
+        op.action === 'revise' && jobs ? this.#routes.extend(jobs, this.options.brief) : undefined;
+      const newChoice =
+        op.action === 'revise' &&
+        jobs?.some(
+          (job) =>
+            !this.#state.plan?.reviewers.some(
+              (c) => c.key === job.choice.key && c.effort === job.choice.effort,
+            ),
+        );
+      let issue = extension?.issue;
       let approved = false;
       if (jobs) {
         if ('plan' in op) {
@@ -557,7 +696,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
             : op.action === 'repair' ||
               (op.action === 'join' && op.omissions.length > 0) ||
               (op.action === 'revise' &&
-                (this.options.intent === 'review' ||
+                (newChoice ||
+                  this.options.intent === 'review' ||
                   this.#routes.crossing ||
                   jobs.some(
                     (a) =>
@@ -577,7 +717,14 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           !issue &&
           (!confirmation ||
             (await this.options.review(
-              review(op, this.#routes, jobs, this.options.brief),
+              review(
+                op,
+                this.#routes,
+                jobs,
+                this.options.brief,
+                this.#assignments,
+                this.#state.plan,
+              ),
               this.#abort.signal,
             )));
         if (!approved && confirmation && !issue) {
@@ -590,6 +737,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         if (approved && confirmation && (this.#started || op.action === 'follow'))
           approved = await this.#refresh(signal);
       }
+      // A person may have taken the pause during the asynchronous checks.
+      if ((this.#operatorHold || epoch !== this.#pauseEpoch) && op.action === 'resume')
+        return refused('Resume in Activity.');
       const decision = this.#state.decide(op, this.#clock(), {
         authorize: (_op, assignments) =>
           approved &&
@@ -597,10 +747,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           this.#valid() &&
           this.options.live.grants.mayPlan(this.options.live.current(), this.#id) &&
           JSON.stringify(jobs) === JSON.stringify(assignments),
+        reviewedChoices: approved && !!newChoice,
         reviewedRepair: approved,
         verifiedEmpty: empty,
         ...(op.action === 'join' && approved ? { reviewedOmissions: op.omissions } : {}),
       });
+      extension?.finish(decision.accepted, () => this.stop('interrupted'));
       if (!decision.accepted) {
         if (!this.#started) this.#routes.release(false);
         if (this.#state.terminal) this.stop('failed');
@@ -627,15 +779,26 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         this.#prune();
         this.#publish();
         this.#pump();
-        const queued = this.view.observation.jobs.some((j) => j.state === 'queued');
-        if (
-          op.action === 'observe' &&
-          (this.#inflight.size || this.#paused || queued) &&
-          ![...this.#receipts.values()].some((r) => !this.#issued.has(r))
-        )
-          await this.#wait(op.after, op.waitMs ?? cap.waitMs, signal);
         if ((op.action === 'join' || op.action === 'follow') && this.#inflight.size)
           await this.#wait(this.#state.sequence, cap.waitMs, signal);
+      }
+      const queued = this.view.observation.jobs.some((j) => j.state === 'queued');
+      if (
+        op.action === 'observe' &&
+        (this.#inflight.size || this.#paused || queued) &&
+        !this.#pending()
+      ) {
+        const last = this.#lastSequence;
+        await this.#wait(op.after, op.waitMs ?? cap.waitMs, signal);
+        // A short poll may return to the host, but never fund a chain of
+        // unchanged planner requests. A new direction wakes the wait.
+        if (
+          this.#state.sequence === last &&
+          !this.#guidance.size &&
+          !this.#questions.size &&
+          !this.#paused
+        )
+          this.#parkedObservation = last;
       }
       return this.#reply();
     } catch {
@@ -647,6 +810,14 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     }
   }
 
+  #pending() {
+    return (
+      this.#shownUsage < this.#usage.length ||
+      [...this.#receipts.values()].some((r) => !this.#issued.has(r)) ||
+      [...this.#questions.keys()].some((id) => !this.#shownQuestions.has(id))
+    );
+  }
+
   #reply(): AdaptiveReply {
     const { observation, questions } = this.view;
     if (
@@ -654,7 +825,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       !this.#inflight.size &&
       !this.#paused &&
       !observation.jobs.some((j) => j.state === 'queued') &&
-      ![...this.#receipts.values()].some((r) => !this.#issued.has(r))
+      !this.#pending()
     ) {
       if (++this.#idle >= 3) {
         this.stop('failed');
@@ -662,15 +833,30 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       }
     } else this.#idle = 0;
     this.#lastSequence = observation.sequence;
-    const reports: { id: string; report: string }[] = [];
-    const information = { reports, questions, guidance: [...this.#guidance], moreReports: false };
+    const reports: { id: string; attempt: number; report: string }[] = [];
+    const information = {
+      reports,
+      questions: questions.slice(0, 0),
+      guidance: [...this.#guidance],
+      usage: new Array<Omit<ProjectUsage, 'recipient'> & { choice: string }>(),
+      moreReports: false,
+    };
     const reply = { status: 'ok' as const, observation, information };
     const limit = DEFAULT_TOOL_RESULT_LIMITS.maxBytes;
+    for (const item of questions) {
+      if (this.#shownQuestions.has(item.id)) continue;
+      information.questions.push(item);
+      if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
+        information.questions.pop();
+        break;
+      }
+      this.#shownQuestions.add(item.id);
+    }
     for (const [id, record] of [...this.#receipts].sort(([a], [b]) =>
       a < b ? -1 : a > b ? 1 : 0,
     )) {
       if (this.#issued.has(record)) continue;
-      reports.push({ id, report: record.text });
+      reports.push({ id, attempt: record.task.attempt, report: record.text });
       if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
         reports.pop();
         information.moreReports = true;
@@ -678,14 +864,39 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       }
       this.#issued.add(record);
     }
+    // Only return the planner's opaque choice reference. Account names
+    // and local connection labels belong to the human review.
+    for (const entry of this.#usage.slice(this.#shownUsage)) {
+      const { id, attempt, requests, effort, cost, costComplete, usageComplete, tokens } = entry;
+      information.usage.push({
+        id,
+        attempt,
+        requests,
+        effort,
+        ...(cost !== undefined ? { cost } : {}),
+        costComplete: costComplete === true,
+        usageComplete: usageComplete === true,
+        ...(tokens ? { tokens } : {}),
+        choice: this.#assignments.get(id)?.choice.key ?? 'unavailable',
+      });
+      if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
+        information.usage.pop();
+        break;
+      }
+      this.#shownUsage++;
+    }
+    information.moreReports = this.#pending();
     if (
       Buffer.byteLength(JSON.stringify(reply)) > limit ||
-      (information.moreReports && !reports.length)
+      (information.moreReports &&
+        !reports.length &&
+        !information.questions.length &&
+        !information.usage.length)
     ) {
       this.stop('failed');
       return refused('Observation too large. Narrow the scope and inspect Activity.');
     }
-    if (this.#state.terminal) this.#deliveredTerminal = true;
+    if (this.#state.terminal && !information.moreReports) this.#deliveredTerminal = true;
     return reply;
   }
 
@@ -739,14 +950,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       requests,
       recipient: route.recipient,
       effort: route.effort ?? 'default',
-      ...('costMicrocents' in result &&
-      result.costComplete !== false &&
-      result.costMicrocents !== undefined
+      costComplete: 'costComplete' in result && result.costComplete === true,
+      usageComplete: 'usageComplete' in result && result.usageComplete === true,
+      ...('costMicrocents' in result && result.costMicrocents !== undefined
         ? { cost: result.costMicrocents }
         : {}),
-      ...('tokens' in result && result.usageComplete !== false && result.tokens
-        ? { tokens: result.tokens }
-        : {}),
+      ...('tokens' in result && result.tokens ? { tokens: result.tokens } : {}),
     });
   }
 
@@ -769,7 +978,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       );
       return;
     }
-    const evidence = new AdaptiveEvidence(a);
+    const prior = job.answer ? this.#questionEvidence.get(a.id) : undefined;
+    const evidence = new AdaptiveEvidence(a, prior);
     const gaps = this.view.observation.gaps;
     const guidance = this.#guidance.get(a.id);
     const packet = assignmentPacket(job, plan, this.#receipts, gaps, guidance);
@@ -779,7 +989,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       : this.options.selected?.independent
         ? undefined
         : this.options.selected?.context.history;
-    if (source && !history) {
+    if ((source && !history) || (job.answer && !prior)) {
       this.#state.settle(
         job,
         { state: 'failed', reason: 'Earlier conversation unavailable.' },
@@ -790,7 +1000,18 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     let requests = 0;
     const attempts: AdaptiveAttemptGuard = {
       ...(history ? { history } : {}),
-      ready: () => this.#ready(signal),
+      ready: async () => {
+        await this.#ready(signal);
+        if (
+          !current() ||
+          !(await this.#refresh(signal, a.dependsOn)) ||
+          !(await evidence.current(signal)) ||
+          !current()
+        ) {
+          if (current()) this.#state.invalidate(a.id);
+          throw new Error('Check changed evidence.');
+        }
+      },
       invoked: () => {
         requests++;
         this.#invocations++;
@@ -837,7 +1058,13 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     }
     const accepted = this.#state.settle(job, outcome.result, this.#clock());
     if (accepted && outcome.report) this.#receipts.set(a.id, outcome.report);
-    if (outcome.question) this.#questions.set(a.id, outcome.question);
+    if (
+      outcome.question &&
+      this.view.observation.jobs.some((j) => j.id === a.id && j.state === 'question')
+    ) {
+      this.#questions.set(a.id, outcome.question);
+      this.#questionEvidence.set(a.id, evidence);
+    }
     const response = accepted ? outcome.report?.text : outcome.question;
     if (response) {
       const exchanges = [...(history ?? []), { assignment: packet, response }];

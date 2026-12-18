@@ -71,6 +71,57 @@ export class AdaptiveRoutes {
       (route) => route.recipient + ' · ' + (route.effort ?? 'default effort'),
     );
   }
+  describe(choice: WorkerChoice, synthesis = false) {
+    const route = this.#routes.get(routeId(choice, synthesis));
+    return route ? route.recipient + ' · ' + (route.effort ?? 'default effort') : 'unavailable';
+  }
+  // An approved revision can add a previously unknown reviewer. Stage the
+  // claims until the same atomic decision that admits the assignments.
+  extend(jobs: readonly AdaptiveAssignment[], brief: string) {
+    const entries = new Map(this.#routes);
+    const keys = new Set(this.#approved);
+    const facts = new Set(this.#facts);
+    let issue: string | undefined;
+    const required = requestedRecipient(brief, 'review');
+    for (const job of jobs) {
+      const id = routeId(job.choice, false);
+      if (!this.#routes.has(id)) {
+        const next = this.choices.admit(job.choice, 'workflow', true, this);
+        if ('reason' in next) {
+          issue = next.reason;
+          break;
+        }
+        this.#routes.set(id, next);
+        this.#approved.add(job.choice.key);
+      }
+      if (!matchesRecipient(required, this.route(job))) {
+        issue = 'Review the required reviewer model before continuing.';
+        break;
+      }
+    }
+    return {
+      issue,
+      finish: (accepted: boolean, stop: () => void) => {
+        const released = new Set<string>();
+        for (const job of jobs) {
+          const id = routeId(job.choice, false);
+          const route = this.#routes.get(id);
+          if (!route || entries.has(id)) continue;
+          if (accepted) this.#releases.push(route.revoke(() => stop()));
+          else {
+            this.#routes.delete(id);
+            if (!keys.has(job.choice.key) && !released.has(job.choice.key)) {
+              route.releaseClaim();
+              released.add(job.choice.key);
+              this.#approved.delete(job.choice.key);
+            }
+          }
+          entries.set(id, route);
+        }
+        if (!accepted) for (const key of this.#facts) if (!facts.has(key)) this.#facts.delete(key);
+      },
+    };
+  }
   get crossing() {
     return [...this.#routes.values()].some((route) => route.scope !== 'inherited');
   }
@@ -99,6 +150,13 @@ export class AdaptiveRoutes {
     const reason = plan.synthesis ? add(plan.synthesis, true) : undefined;
     if (reason) return reason;
     if (
+      plan.reviewers.some(
+        (choice) =>
+          !matchesRecipient(
+            requestedRecipient(brief, 'review'),
+            this.#routes.get(routeId(choice, false)),
+          ),
+      ) ||
       !matchesRecipient(
         requestedRecipient(brief, 'scout'),
         this.#routes.get(routeId(plan.scout.choice, false)),

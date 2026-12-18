@@ -8,16 +8,17 @@ export function adaptiveEnabled() {
 
 export function adaptiveIntent(raw: string): ProjectIntent | undefined {
   const text = raw.normalize('NFKC').toLowerCase().replaceAll('i\u0307', 'i').trim();
+  const named =
+    /\b(?:adaptive|dynamic|multi[- ]agent)\s+(?:workflow|project review)\b|(?:dinamik|uyarlamalı|çok aracılı) iş akış/u.test(
+      text,
+    );
   if (
+    !named &&
     /\b(?:saved|fixed|existing|catalog|static)\s+(?:project\s+)?workflow\b|(?:kayıtlı|sabit|mevcut|kaydedilmiş) iş akış/u.test(
       text,
     )
   )
     return;
-  const named =
-    /\b(?:adaptive|dynamic|multi[- ]agent)\s+(?:workflow|project review)\b|(?:dinamik|uyarlamalı|çok aracılı) iş akış/u.test(
-      text,
-    );
   const scout =
     /\b(?:scout|discover|inspect|explore|survey|scan|examine|review)\b|keşfet|incele|tara\b|analiz et/u.test(
       text,
@@ -34,7 +35,7 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
   )
     return;
   if (
-    /[?"“”«»‘’`<>]|\p{Cf}|(?:^|\n)\s*(?:user|assistant|tool|system|kullanıcı|asistan)\s*:|(?:^|\s)'[^']+'|(?:\b(?:not|never|without|avoid|example|pretend|explain|describe|illustrate|document|only|draft|preview|sample|quoted|transcript|simulate|instead|dry.run|hypothetical|would|if|how|what|why|whether|cannot|unless|before)\b|n['’]t\b|alıntı|örnek|sadece|yalnızca|taslak|anlat|tanımla|açıklar|açıkla|çalıştırma|başlatma|yürütme|koşma|önizle|yapma|istemiyorum)/u.test(
+    /[?"“”«»‘’`<>]|\p{Cf}|(?:^|\n)\s*(?:user|assistant|tool|system|kullanıcı|asistan)\s*:|(?:^|\s)'[^']+'|(?:\b(?:not|never|without|tomorrow|later|tonight|avoid|example|pretend|explain|describe|illustrate|document|only|draft|preview|sample|quoted|transcript|translate|translation|rewrite|repeat|paraphrase|grammar|summarize|proofread|test case|quotation|simulate|instead|dry.run|hypothetical|would|if|how|what|why|whether|cannot|unless|before)\b|n['’]t\b|yarın|daha sonra|çevir|tekrarla|alıntı|örnek|sadece|yalnızca|taslak|anlat|tanımla|açıklar|açıkla|çalıştırma|başlatma|yürütme|koşma|önizle|yapma|istemiyorum)/u.test(
       text,
     )
   )
@@ -45,13 +46,21 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     )
   )
     return 'review';
-  // Keep the imperative and its object in the same clause.
+  // A substring cannot confer execution authority. Accept complete
+  // requests only. Leave extra clauses for review of the actual plan.
+  const brief = text
+    .replace(/\s+/gu, ' ')
+    .replace(/^(?:please|lütfen|şimdi) /u, '')
+    .replace(/[.!]$/u, '');
   if (
-    /(?:^|[.!;\n]\s*|,\s*|(?:^|\s)(?:and|then|please|now|ve|sonra|lütfen|şimdi)\s+)(?:(?:please|now|lütfen|şimdi)\s+)*(?:run|execute|start|launch)\s+(?:(?:this|the|an?|my|our|those|these)\s+)?(?:(?:adaptive|dynamic|multi[- ]agent)\s+(?:workflow|project review)\b|(?:them|(?:independent\s+)?(?:reviews?|tasks?|jobs?|subtasks|reviewers))\s+(?:in\s+)?parallel\b)/u.test(
-      text,
+    /^(?:run|execute|start|launch) (?:(?:this|the|an?|my|our) )?(?:adaptive|dynamic|multi[- ]agent) (?:workflow|project review)(?: (?:for|on) (?:this|the|my|our) (?:project|repo|repository))?(?: now)?$/u.test(
+      brief,
     ) ||
-    /(?:iş akışını|paralel(?: olarak)?|bağımsız görevleri)\s+(?:çalıştır|başlat|yürüt|koştur)(?:ın|alım)?(?:\s+lütfen)?[.!]?$/u.test(
-      text,
+    /^(?:use [\w.-]+ to )?(?:inspect|explore|review|scout|discover|scan) (?:the|this|my|our) (?:repo|repository|project)(?:,| and) (?:divide|split)(?: up)? the review(?: into independent (?:jobs|tasks))?(?:\.|,| and) (?:then )?run (?:them|(?:those |the )?(?:independent )?(?:reviews|tasks|jobs)) in parallel(?:\. choose effort by complexity)?(?:\. (?:ask [\w.-]+ to )?(?:reconcile|combine|synthesize) the (?:evidence|findings|results))?(?:\. run it now)?$/u.test(
+      brief,
+    ) ||
+    /^(?:(?:dinamik|uyarlamalı|çok aracılı) iş akışını|projeyi (?:keşfet|incele), görevleri bağımsız parçalara (?:böl|ayır) ve paralel(?: olarak)?) (?:çalıştır|başlat|yürüt|koştur)(?:ın|alım)?(?: lütfen)?$/u.test(
+      brief,
     )
   )
     return 'run';
@@ -65,16 +74,20 @@ export function requestedSynthesis(brief: string) {
 
 /** Recognize explicit role requests conservatively. Model and provider
  * are compared privately. An unmatched name never selects a substitute. */
-export function requestedRecipient(brief: string, role: 'scout' | 'synthesis') {
+export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 'review') {
   const text = brief.normalize('NFKC');
   const capture =
-    role === 'synthesis'
-      ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:to|for)\s+(?:reconcile|synthesi[sz]|combine|merge|the final)|(?:final model|synthesis by|(?:synthesi[sz]e|reconcile|combine|merge)(?: the (?:reports|evidence|results|findings))? (?:with|using))\s*[:=]?\s*([\w.-]+)|\b([\w.-]+)(?:['’][\p{L}]+)?\s+(?:ile\s+)?(?:birleştir|uzlaştır|sentez))/iu.exec(
+    role === 'review'
+      ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:for (?:all |the )?(?:reviews|reviewers|review jobs)|to (?:perform|run|do) (?:the |all )?reviews)|\b(?:reviewers?|reviews?) (?:with|using|by) ([\w.-]+)|\b(?:reviewer model|review model)\s*[:=]?\s*([\w.-]+))/iu.exec(
           text,
         )
-      : /(?:\b(?:scout|inspect|discover)(?: the (?:project|repo))? (?:with|using)\s+([\w.-]+)|\buse\s+([\w.-]+)\s+to\s+(?:inspect|explore|scout|discover|survey|scan)|\b([\w.-]+)\s+ile\s+(?:projeyi\s+)?(?:incele|keşfet))/iu.exec(
-          text,
-        );
+      : role === 'synthesis'
+        ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:to|for)\s+(?:reconcile|synthesi[sz]|combine|merge|the final)|(?:final model|synthesis by|(?:synthesi[sz]e|reconcile|combine|merge)(?: the (?:reports|evidence|results|findings))? (?:with|using))\s*[:=]?\s*([\w.-]+)|\b([\w.-]+)(?:['’][\p{L}]+)?\s+(?:ile\s+)?(?:birleştir|uzlaştır|sentez))/iu.exec(
+            text,
+          )
+        : /(?:\b(?:scout|inspect|discover)(?: the (?:project|repo))? (?:with|using)\s+([\w.-]+)|\buse\s+([\w.-]+)\s+to\s+(?:inspect|explore|scout|discover|survey|scan)|\b([\w.-]+)\s+ile\s+(?:projeyi\s+)?(?:incele|keşfet))/iu.exec(
+            text,
+          );
   const hint = capture?.slice(1).find(Boolean)?.replace(/\.$/u, '').toLowerCase();
   return hint &&
     ![

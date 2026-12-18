@@ -234,7 +234,13 @@ export function workerChatLines(
 }
 
 /** The word an inline run's status carries in its heading and summary. */
-export function inlineWorkflowStatusWord(run: Pick<InlineWorkflowSnapshot, 'status'>): string {
+export function inlineWorkflowStatusWord(
+  run: Pick<InlineWorkflowSnapshot, 'status'> & { readonly workflowId?: string },
+): string {
+  if (run.status === 'failed') {
+    if (run.workflowId === 'Project review · partial') return 'partial coverage';
+    if (run.workflowId === 'Project review · interrupted') return 'interrupted';
+  }
   switch (run.status) {
     case 'running':
       return 'running';

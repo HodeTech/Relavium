@@ -97,6 +97,10 @@ export const InlineWorkflowSnapshotSchema = z
 
 /** The read-only half the activity popup gets; `stop` is a cooperative cancel of the run. */
 export interface InlineWorkflowActivityView {
+  /** Human-readable account labels stay out of the durable journal. */
+  readonly projectUsage?: (
+    id: string,
+  ) => readonly import('./adaptive-project.js').ProjectUsage[] | undefined;
   readonly actions?: (id: string) => import('./adaptive-memory.js').ProjectActions | undefined;
   /** Display changes only. The journal's observe callback still receives settlements alone. */
   readonly subscribe?: (listener: () => void) => () => void;
@@ -130,6 +134,7 @@ export interface InlineWorkflowActivity extends InlineWorkflowActivityView {
 }
 
 interface RunRecord {
+  projectUsage?: readonly import('./adaptive-project.js').ProjectUsage[];
   project?: import('./adaptive-project.js').AdaptiveProject;
   id: string;
   workflowId: string;
@@ -214,6 +219,7 @@ export function createInlineWorkflowActivity(input: {
     bindProjects: (memory) => {
       projects = memory;
     },
+    projectUsage: (id) => find(id)?.projectUsage,
     actions: (id) => (find(id) ? projects?.actions(id) : undefined),
     omitted: () => omitted,
     liveCount: () => runs.length,
@@ -243,9 +249,12 @@ export function createInlineWorkflowActivity(input: {
       const { observation, usage } = project.view;
       run.project = project;
       run.costMicrocents = usage.reduce((total, attempt) => total + (attempt.cost ?? 0), 0);
-      run.costComplete = usage.length > 0 && usage.every((attempt) => attempt.cost !== undefined);
+      run.costComplete =
+        usage.length > 0 &&
+        usage.every((attempt) => attempt.cost !== undefined && attempt.costComplete !== false);
       run.usageComplete =
-        usage.length > 0 && usage.every((attempt) => attempt.tokens !== undefined);
+        usage.length > 0 &&
+        usage.every((attempt) => attempt.tokens !== undefined && attempt.usageComplete !== false);
       run.tokens = usage.reduce(
         (total, attempt) => ({
           input: total.input + (attempt.tokens?.input ?? 0),
@@ -271,6 +280,7 @@ export function createInlineWorkflowActivity(input: {
       }));
       if (terminal) {
         delete run.project;
+        run.projectUsage = [...usage];
         run.endedAt = input.now();
         run.workflowId = 'Project review · ' + observation.status;
         run.status =
@@ -286,7 +296,22 @@ export function createInlineWorkflowActivity(input: {
           String(observation.requests) +
           ' requests including planning · ' +
           String(observation.gaps.length) +
-          ' gaps · Task totals exclude the root chat. Open /cost for the full conversation.';
+          ' gaps · Task totals exclude the root chat. Open /cost for the full conversation.' +
+          observation.jobs
+            .flatMap((job, index) =>
+              job.state === 'usable'
+                ? []
+                : [
+                    '\n' +
+                      job.role +
+                      '-' +
+                      String(index + 1) +
+                      ' · ' +
+                      job.state +
+                      (job.reason ? ' · ' + job.reason : ''),
+                  ],
+            )
+            .join('');
         run.stop = () => {};
         settled(run);
       } else changed();

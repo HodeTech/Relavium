@@ -132,7 +132,10 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
               ' requests · ' +
               (attempt.cost === undefined
                 ? 'cost unknown'
-                : formatWorkerCost({ costMicrocents: attempt.cost, costComplete: true }).full),
+                : formatWorkerCost({
+                    costMicrocents: attempt.cost,
+                    costComplete: attempt.costComplete !== false,
+                  }).full),
           ),
       ];
     }),
@@ -157,6 +160,17 @@ function inlineDetail(run: InlineWorkflowSnapshot): string {
 const INLINE_HISTORY_NOTE =
   'Recorded earlier in this session. Live node detail is not retained; this summary is read-only.';
 
+function sameWorkflow(first: InlineWorkflowSnapshot, current: InlineWorkflowSnapshot) {
+  return (
+    first.id === current.id &&
+    first.startedAt === current.startedAt &&
+    (first.workflowId === current.workflowId ||
+      (!!first.project &&
+        current.status !== 'running' &&
+        current.workflowId.startsWith('Project review · ')))
+  );
+}
+
 function openInline(
   request: ReportOpenRequest,
   context: PopupContext,
@@ -165,7 +179,7 @@ function openInline(
 ): void {
   const historical = port.history?.inline.has(run.id) === true;
   const current = port.inline?.detail(run.id);
-  if (!current || current.startedAt !== run.startedAt || current.workflowId !== run.workflowId) {
+  if (!current || !sameWorkflow(run, current)) {
     context.notify('This workflow is no longer available.');
     return;
   }
@@ -230,7 +244,31 @@ function openInline(
   const linesOf = (snapshot: InlineWorkflowSnapshot) => {
     if (!historical && snapshot.project) return projectLines(snapshot.project);
     const report = inlineWorkflowReportLines(snapshot);
-    return historical ? [INLINE_HISTORY_NOTE, '', ...report] : report;
+    if (historical) return [INLINE_HISTORY_NOTE, '', ...report];
+    const attempts = port.inline?.projectUsage?.(snapshot.id);
+    if (!attempts?.length) return report;
+    return [
+      ...report,
+      '',
+      'Assignments',
+      ...attempts.flatMap((a) => [
+        flowLine(a.id) +
+          ' · Attempt ' +
+          String(a.attempt) +
+          ' · ' +
+          flowLine(a.recipient) +
+          ' · ' +
+          a.effort,
+        String(a.requests) +
+          ' requests · ' +
+          (a.tokens ? activityTokens(a.tokens, a.usageComplete) : 'usage unknown') +
+          ' · ' +
+          (a.cost === undefined
+            ? 'cost unknown'
+            : formatWorkerCost({ costMicrocents: a.cost, costComplete: a.costComplete === true })
+                .full),
+      ]),
+    ];
   };
   let detailLines = linesOf(current);
   let selected: import('../chat/adaptive-project.js').ProjectGuidance | undefined;
@@ -346,8 +384,7 @@ function openInline(
     if (
       !snapshot ||
       historical !== (port.history?.inline.has(run.id) === true) ||
-      snapshot.startedAt !== run.startedAt ||
-      snapshot.workflowId !== run.workflowId
+      !sameWorkflow(run, snapshot)
     ) {
       child.close('This workflow is no longer available.');
       return;

@@ -131,10 +131,19 @@ export function createWorkflowAuthorDelegate(
       return {
         status: 'ready',
         review,
-        publish: async (signal) => {
+        publish: async (signal, current) => {
           if (used) return refused('Review the workflow again before saving.');
           used = true;
-          return publishWorkflow(draft, destination, options, signal, init, saved);
+          const active = current
+            ? {
+                ...options,
+                assertAdmitting: () => {
+                  options.assertAdmitting?.();
+                  if (!current()) throw new Error('Workflow authorization expired.');
+                },
+              }
+            : options;
+          return publishWorkflow(draft, destination, active, signal, init, saved);
         },
       };
     } catch (cause) {

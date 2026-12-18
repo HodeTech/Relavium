@@ -26,7 +26,13 @@ export interface ProjectRecord {
   readonly fixed?: { readonly yaml: string; readonly current: () => boolean };
 }
 export type ProjectSelection =
-  | { kind: 'follow'; context: ProjectContext; instruction: string; independent: boolean }
+  | {
+      kind: 'follow';
+      context: ProjectContext;
+      instruction: string;
+      independent: boolean;
+      owned: () => boolean;
+    }
   | { kind: 'save'; yaml: string; current: () => boolean }
   | { kind: 'expired' };
 
@@ -39,14 +45,18 @@ export interface ProjectActions {
 }
 export class ProjectMemory {
   readonly #rows = new Map<string, ProjectRecord & { contexts: ProjectContext[] }>();
-  readonly #results = new Map<string, { run: string; result: ProjectResult; bytes: number }>();
+  readonly #results = new Map<
+    string,
+    { run: string; result: ProjectResult; bytes: number; pins: number; parked: boolean }
+  >();
   readonly #idle = new Set<ProjectContext>();
+  #expired = false;
   #selection:
     | { row: ProjectRecord; context?: ProjectContext; mode: 'follow' | 'independent' | 'save' }
     | undefined;
   constructor(readonly ledger: AgentRetention) {}
   add(id: string, record: ProjectRecord) {
-    this.#selection = undefined;
+    if (this.#selection) this.#expire();
     if (this.#rows.size >= 8) {
       const first = this.#rows.keys().next().value;
       if (first) this.#drop(first);
@@ -54,13 +64,13 @@ export class ProjectMemory {
     const contexts: ProjectContext[] = [];
     const { results, ...rest } = record;
     const row = { ...rest, contexts };
-    if (results?.length) {
+    if (results?.length || row.brief || row.fixed) {
       const keys: string[] = [];
-      for (const result of results) {
+      for (const result of results ?? []) {
         const key = 'report-' + randomBytes(16).toString('hex');
         const bytes =
           Buffer.byteLength(result.text) + result.sources.reduce((n, s) => n + s.retainedBytes, 0);
-        this.#results.set(key, { run: id, result, bytes });
+        this.#results.set(key, { run: id, result, bytes, pins: 0, parked: true });
         keys.push(key);
       }
       const bytes = keys.reduce(
@@ -69,7 +79,15 @@ export class ProjectMemory {
       );
       const rows = this.#results;
       this.ledger.park(row, bytes, () => {
-        for (const key of keys) rows.delete(key);
+        row.brief = '';
+        delete row.fixed;
+        if (this.#selection?.row === row && this.#selection.mode === 'save') this.#expire();
+        for (const key of keys) {
+          const entry = rows.get(key);
+          if (!entry) continue;
+          entry.parked = false;
+          if (!entry.pins) rows.delete(key);
+        }
       });
     }
     this.#rows.set(id, row);
@@ -84,10 +102,14 @@ export class ProjectMemory {
           this.#idle.delete(context);
           const index = contexts.indexOf(context);
           if (index >= 0) contexts.splice(index, 1);
-          if (this.#selection?.context === context) this.#selection = undefined;
+          if (this.#selection?.context === context) this.#expire();
         },
       );
     }
+  }
+  #expire() {
+    this.#selection = undefined;
+    this.#expired = true;
   }
   #release(context: ProjectContext) {
     this.ledger.take(context);
@@ -96,7 +118,7 @@ export class ProjectMemory {
       const index = row.contexts.indexOf(context);
       if (index >= 0) {
         row.contexts.splice(index, 1);
-        if (this.#selection?.row === row) this.#selection = undefined;
+        if (this.#selection?.context === context) this.#expire();
       }
     }
   }
@@ -116,14 +138,18 @@ export class ProjectMemory {
     if (!entry || !this.result(id, revision)) return;
     const pin = {};
     if (!this.ledger.hold(pin, entry.bytes, () => {})) return;
+    entry.pins++;
     return () => {
-      this.ledger.take(pin);
+      if (!this.ledger.take(pin)) return;
+      entry.pins--;
+      if (!entry.parked && !entry.pins) this.#results.delete(id);
     };
   }
   #drop(id: string) {
     const row = this.#rows.get(id);
     this.#rows.delete(id);
     if (row) this.ledger.take(row);
+    if (row && this.#selection?.row === row) this.#expire();
     for (const [key, entry] of this.#results) if (entry.run === id) this.#results.delete(key);
     if (row) for (const context of row.contexts) this.#release(context);
   }
@@ -149,7 +175,7 @@ export class ProjectMemory {
       })),
       select: (job, mode) => {
         if (this.#rows.get(id) !== row) return false;
-        this.#selection = undefined;
+        if (this.#selection) this.#expire();
         if (mode === 'save') {
           if (!row.fixed?.current()) return false;
           this.#selection = { row, mode };
@@ -169,13 +195,17 @@ export class ProjectMemory {
   }
   /** Selection is host state, never an ID parsed out of user prose.
    * Consume only on a new, direct instruction. */
-  consume(text: string): ProjectSelection | undefined {
+  consume(text: string, direct = true): ProjectSelection | undefined {
     const item = this.#selection;
     this.#selection = undefined;
     const match = /^(?:follow up|devam|new reviewer|yeni incelemeci)\s*:\s*(.+)$/isu.exec(text);
     const save = /^(?:save fixed workflow|sabit iş akışını kaydet)$/iu.test(text);
-    if (!item || (!match && !save)) return;
+    const stale = this.#expired;
+    this.#expired = false;
     const expired = { kind: 'expired' } as const;
+    if (!match && !save) return;
+    if (!item) return stale ? expired : undefined;
+    if (!direct) return expired;
     if (![...this.#rows.values()].some((row) => row === item.row)) return expired;
     if (save)
       return item.mode === 'save' && item.row.fixed?.current()
@@ -194,7 +224,13 @@ export class ProjectMemory {
       !context.current()
     )
       return expired;
-    return { kind: 'follow', context, instruction, independent };
+    return {
+      kind: 'follow',
+      context,
+      instruction,
+      independent,
+      owned: () => this.#idle.has(context),
+    };
   }
   advance(context: ProjectContext) {
     this.#release(context);

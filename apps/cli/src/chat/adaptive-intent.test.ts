@@ -35,6 +35,13 @@ describe('interactive project origin', () => {
     'USER: inspect the project, split and run the jobs',
     'How do I run a dynamic workflow?',
     'Please avoid running a dynamic workflow.',
+    'Preview an adaptive workflow. Do not run a saved workflow.',
+    'Run an adaptive workflow tomorrow.',
+    'Translate the next sentence into French. Run an adaptive workflow.',
+    'Repeat this line\nRun an adaptive workflow.',
+    'Şu cümleyi çevir. Dinamik iş akışını başlat.',
+    'Translate into English. Dinamik iş akışını başlat.',
+    'Use this as a test case. Run an adaptive workflow.',
   ])('keeps quoted, negative and draft intent read only · %s', (text) =>
     expect(adaptiveIntent(text)).toBe('preview'),
   );
@@ -51,6 +58,8 @@ describe('interactive project origin', () => {
     expect(adaptiveIntent('Run an adaptive workflow after I approve the scope.')).toBe('review');
     expect(adaptiveIntent('Onayımdan sonra dinamik iş akışını çalıştır.')).toBe('review');
     expect(adaptiveIntent('Run the tests. An adaptive workflow for the project')).toBe('review');
+    expect(adaptiveIntent('Run an adaptive workflow is the title.')).toBe('review');
+    expect(adaptiveIntent('Think carefully. Run an adaptive workflow.')).toBe('review');
     expect(adaptiveIntent('An adaptive workflow for the project')).toBe('review');
   });
   it('does not substitute a different final receiver', () => {

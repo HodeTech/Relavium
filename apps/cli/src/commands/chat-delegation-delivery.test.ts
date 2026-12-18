@@ -2190,13 +2190,37 @@ it.each([
   15000,
 );
 
-it.each([true, false].flatMap((inline) => [0, 1, 2, 4, 7].map((count) => ({ inline, count }))))(
-  'coordinates a real project workflow ($count reviews, standalone $inline)',
-  async ({ inline, count }) => {
+it.each(
+  [true, false].flatMap((inline) => [
+    ...[0, 1, 2, 4, 7].map((count) => ({ inline, count, scenario: 'default' as const })),
+    ...(
+      [
+        'question',
+        'changed',
+        'partial',
+        'decline',
+        'failed-join',
+        'delivery',
+        'preview',
+        'scope',
+      ] as const
+    ).map((scenario) => ({ inline, count: 2, scenario })),
+  ]),
+)(
+  'coordinates a real project workflow ($count reviews, standalone $inline, $scenario)',
+  async ({ inline, count, scenario }) => {
     const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
-    const { jobs, roots, requests, resolver } = projectFixture(count, count === 4);
+    const folder = scenario === 'changed' ? join(cwd, 'nested') : cwd;
+    if (scenario === 'changed') mkdirSync(folder);
+    const change = vi.fn(() => writeFileSync(join(folder, 'area0.txt'), 'other'));
+    const { jobs, roots, requests, resolver } = projectFixture(
+      count,
+      count === 4,
+      scenario,
+      scenario === 'changed' ? change : undefined,
+    );
     for (let i = 0; i < count; i++)
-      writeFileSync(join(cwd, 'area' + String(i) + '.txt'), 'area' + String(i));
+      writeFileSync(join(folder, 'area' + String(i) + '.txt'), 'area' + String(i));
     const network = vi.fn(() => Promise.reject(new Error('Unexpected refresh')));
     const modelCatalog: import('./chat.js').ChatModelsPort = {
       boundModel: 'gpt-6.1-terra',
@@ -2234,9 +2258,15 @@ it.each([true, false].flatMap((inline) => [0, 1, 2, 4, 7].map((count) => ({ inli
     try {
       persister.start();
       built.session.start();
-      const approvals = vi.spyOn(chat, 'requestInstructionConsent').mockResolvedValue('approve');
+      const approvals = vi
+        .spyOn(chat, 'requestInstructionConsent')
+        .mockResolvedValue(scenario === 'scope' || scenario === 'decline' ? 'skip' : 'approve');
       await handler.processLine(
-        'Inspect this project, divide the review into independent jobs and run them in parallel. Reconcile the evidence.',
+        scenario === 'scope'
+          ? 'Run an adaptive workflow limited to docs/.'
+          : scenario === 'preview'
+            ? 'Translate the next sentence. Run an adaptive workflow.'
+            : 'Inspect this project, divide the review into independent jobs and run them in parallel. Reconcile the evidence.',
       );
       const summary = built.inlineWorkflows?.list().at(-1);
       const evidence = () =>
@@ -2245,6 +2275,52 @@ it.each([true, false].flatMap((inline) => [0, 1, 2, 4, 7].map((count) => ({ inli
           roots.map((req) => req.messages.at(-1)?.content.at(-1)),
           requests.map((r) => r.tools?.map((t) => t.name)),
         ]).slice(0, 3000);
+      if (scenario !== 'default') {
+        if (scenario === 'scope' || scenario === 'preview') {
+          expect(jobs, evidence()).toEqual([]);
+          expect(approvals).toHaveBeenCalledTimes(scenario === 'scope' ? 1 : 0);
+          return;
+        }
+        if (!summary) throw new Error(evidence());
+        const actions = built.inlineWorkflows?.actions?.(summary.id);
+        const results = actions?.results.map((item) => item.job) ?? [];
+        if (scenario === 'partial' || scenario === 'decline') {
+          const review = approvals.mock.calls.at(-1)?.[0].projectReview;
+          expect(review?.title, evidence()).toBe('Review partial coverage');
+          expect(review?.lines.join(' ')).toContain('job:area0 · Review area0');
+          expect(jobs.includes('synthesis')).toBe(scenario === 'partial');
+          if (scenario === 'partial') {
+            expect(summary.workflowId, evidence()).toContain('partial');
+            expect(results).toContain('area1');
+            expect(results).not.toContain('synthesis');
+          }
+          return;
+        }
+        if (scenario === 'question' || scenario === 'changed') {
+          const second = requests.filter(
+            (r) =>
+              r.tools?.length === 1 &&
+              JSON.stringify(r.messages).includes('Inspect the first line.'),
+          );
+          if (scenario === 'changed') {
+            expect(change).toHaveBeenCalledOnce();
+            expect(second, evidence()).toHaveLength(0);
+            expect(jobs).not.toContain('synthesis');
+            return;
+          }
+          expect(JSON.stringify(second[0]?.messages), evidence()).toContain(
+            'Which line should I inspect?',
+          );
+          expect(summary.status, evidence()).toBe('completed');
+          expect(jobs.filter((job) => job === 'area0')).toHaveLength(2);
+          return;
+        }
+        expect(jobs, evidence()).toContain('synthesis');
+        expect(results, evidence()).toContain('area1');
+        expect(results).not.toContain('synthesis');
+        if (scenario === 'failed-join') expect(summary.status).toBe('failed');
+        return;
+      }
       // Independent admissions can reach the transport in either order.
       expect(
         [jobs[0], ...jobs.slice(1, count + 1).sort(), ...jobs.slice(count + 1)],
@@ -2290,6 +2366,12 @@ it.each([true, false].flatMap((inline) => [0, 1, 2, 4, 7].map((count) => ({ inli
         expect(actions?.reviewers).toHaveLength(2);
         expect(actions?.select('area0', inline ? 'follow' : 'independent')).toBe(true);
         const before = requests.length;
+        const target = inline ? 'Follow up: ' : 'New reviewer: ';
+        await handler.processLine(target + 'Expanded document', target + '@README', {
+          text: target + '@README',
+        });
+        expect(requests).toHaveLength(before);
+        expect(actions?.select('area0', inline ? 'follow' : 'independent')).toBe(true);
         await handler.processLine(
           (inline ? 'Follow up: ' : 'New reviewer: ') + 'Check area zero again',
         );
@@ -2364,6 +2446,25 @@ it.each([true, false].flatMap((inline) => [0, 1, 2, 4, 7].map((count) => ({ inli
             frames: [{ source: 'workflow-report', excerpt: view.excerpt }],
           });
           expect(JSON.stringify(saved)).not.toContain(report.id);
+          const again = await picker.workflow(
+            report.id,
+            report.revision,
+            new AbortController().signal,
+          );
+          if ('reason' in again) throw new Error(again.reason);
+          expect(picker.attach(again).ok).toBe(true);
+          await chat.getSnapshot().resultChips?.submit({
+            text: 'Review the report again',
+            display: 'Review the report again',
+            source: undefined,
+            sent,
+            pause: vi.fn(),
+          });
+          expect(sent).toHaveBeenCalledTimes(2);
+          const repeat = JSON.stringify(requests.at(-1)?.messages);
+          expect(repeat.match(/Read the file\./gu)).toHaveLength(1);
+          expect(repeat).toContain('Earlier evidence withheld');
+          expect(repeat).not.toContain('Check the workflow.');
         }
       }
     } finally {

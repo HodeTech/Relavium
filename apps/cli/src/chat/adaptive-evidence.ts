@@ -44,10 +44,13 @@ export class AdaptiveEvidence {
   readonly #raw = new WeakMap<object, Inspection>();
   #reads = 0;
   #retained = 0;
-  get retainedBytes() {
-    return this.#retained;
+  get retainedBytes(): number {
+    return this.#retained + (this.prior?.retainedBytes ?? 0);
   }
-  constructor(readonly assignment: AdaptiveAssignment) {
+  constructor(
+    readonly assignment: AdaptiveAssignment,
+    readonly prior?: AdaptiveEvidence,
+  ) {
     if (!feasibleRead(assignment)) refused();
   }
 
@@ -156,6 +159,7 @@ export class AdaptiveEvidence {
   }
   async current(signal: Signal): Promise<boolean> {
     try {
+      if (this.prior && !(await this.prior.current(signal))) return false;
       for (const receipt of this.#inspections) {
         if (
           signal?.aborted ||

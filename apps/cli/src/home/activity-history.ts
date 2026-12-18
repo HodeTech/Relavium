@@ -96,6 +96,7 @@ export function activityWithHistory(
     inline === undefined && historyInline.length === 0
       ? undefined
       : {
+          ...(inline?.projectUsage ? { projectUsage: inline.projectUsage } : {}),
           ...(inline?.actions ? { actions: inline.actions } : {}),
           ...(inline?.liveCount ? { liveCount: inline.liveCount } : {}),
           ...(inline?.omitted ? { omitted: inline.omitted } : {}),

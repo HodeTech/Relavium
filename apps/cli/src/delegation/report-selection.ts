@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   DELEGATION_DELIVERY_MAX_CHARS,
   DELEGATION_CONTEXT_MAX_CHARS,
@@ -14,7 +15,10 @@ import type {
   WorkerIntent,
 } from './worker-activity.js';
 
-export type ReviewedReport = WorkerAttachmentPreview & { readonly title: string };
+export type ReviewedReport = WorkerAttachmentPreview & {
+  readonly title: string;
+  readonly submission?: string;
+};
 export type ReportTurn = {
   readonly reports: readonly ReviewedReport[];
   readonly current: () => boolean;
@@ -409,13 +413,17 @@ export class ReportSelection implements WorkerAttachmentPort {
     const current = () => this.#reports === reports && this.#ready();
     const expires: (() => void)[] = [];
     try {
-      for (const report of reports)
-        if (report.workflow) {
+      // Never reactivate an older turn's audience on a second attachment.
+      const reviewed = reports.map((report) =>
+        report.workflow ? { ...report, submission: randomUUID() } : report,
+      );
+      for (const report of reviewed)
+        if (report.submission) {
           if (!current()) {
             this.#host.note(changed);
             return;
           }
-          expires.push(this.#host.binding.grants.workflow(report.id, current));
+          expires.push(this.#host.binding.grants.workflow(report.submission, current));
         }
       await this.#host.send(
         {
@@ -428,7 +436,7 @@ export class ReportSelection implements WorkerAttachmentPort {
                       '[Start a new worker with the reviewed handoff. Use delegate_task once. The host supplies the new instruction and the reviewed report.]',
                   },
                 ]
-              : reports,
+              : reviewed,
           ...(first?.intent
             ? {
                 target: {

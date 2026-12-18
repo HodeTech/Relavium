@@ -110,6 +110,19 @@ describe('the model-facing workflow author', () => {
     await expect(prepared.publish()).resolves.toMatchObject({ status: 'refused' });
   });
 
+  it('checks a selected snapshot again as publication crosses an asynchronous boundary', async () => {
+    const { cwd, home } = project();
+    const chosen = createWorkflowAuthorDelegate({ cwd, home }).prepare({
+      slug: 'review-pr',
+      yaml: VALID,
+    });
+    if (chosen.status !== 'ready') throw new Error(chosen.reason);
+    let live = true;
+    const writing = chosen.publish(undefined, () => live);
+    live = false;
+    expect((await writing).status).toBe('refused');
+    expect(existsSync(join(cwd, '.relavium', 'workflows', 'review-pr.relavium.yaml'))).toBe(false);
+  });
   it.each(['directory', 'marker', 'plan', 'abort'])(
     'refuses stale publication after %s',
     async (change) => {

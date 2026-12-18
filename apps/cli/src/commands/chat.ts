@@ -2516,6 +2516,7 @@ export interface ChatModeControl {
   /** The commands approved for this session (the exact-argv memory of the mode policy), for `/permissions` (ADR-0118 §2). */
   readonly commandApprovals: SessionCommandApprovals;
   readonly noteUndoWrite: () => void;
+  readonly noteWorkflowWrite: () => void;
   /** The chat's reviewer (ADR-0158): its settings, model check and state, for the surfaces and the typed-window feed. */
   readonly reviewer: ReviewerControl;
 }
@@ -2790,6 +2791,10 @@ export function createChatModeControl(
     reviewer,
     configuredAuto: () => configuredAuto,
     commandApprovals: modeEnv.cache,
+    noteWorkflowWrite: () => {
+      if (modeEnv.cache.noteWrite() && store.getSnapshot().mode !== 'auto')
+        store.notice('Workflow save approved. Verify commands ask again in this chat.');
+    },
     noteUndoWrite: () => {
       // In `auto` no command asks for its class: the kind is paused all the same, and the note would be false.
       if (modeEnv.cache.noteWrite() && store.getSnapshot().mode !== 'auto')
@@ -4440,12 +4445,11 @@ export function createChatLineHandler(
     // was made before the worker's text existed, so this turn ignores it and offers no session answer.
     const modeForDelivery = store.getSnapshot().mode;
     const selection =
-      projects &&
-      !skillName &&
-      !reportTurn &&
-      !attempt &&
-      isLiteralAuthoringSource(line, display, source, admit)
-        ? projects.consume(line)
+      projects && !skillName && !reportTurn && !attempt
+        ? projects.consume(
+            source?.text.trim() || display?.trim() || line,
+            isLiteralAuthoringSource(line, display, source, admit),
+          )
         : undefined;
     const follow = selection?.kind === 'follow' ? selection : undefined;
     if (selection && (!follow || !follow.context.current() || modeForDelivery === 'plan')) {
@@ -5174,7 +5178,8 @@ export function createChatLineHandler(
             return;
           }
           publishing = true;
-          const result = await prepared.publish(signal);
+          modeControl.noteWorkflowWrite();
+          const result = await prepared.publish(signal, allowed);
           emitOutput(
             result.status === 'saved'
               ? 'Workflow saved · ' + flowText(result.display) + ' · /workflows'
@@ -5541,6 +5546,7 @@ export function createChatLineHandler(
     onSetEffort: modeControl.onSetEffort,
     commandApprovals: modeControl.commandApprovals,
     noteUndoWrite: modeControl.noteUndoWrite,
+    noteWorkflowWrite: modeControl.noteWorkflowWrite,
     reviewer: modeControl.reviewer,
     boundAgent,
     // The report popups' members (ADR-0148 §10): interactive only, where there is a popup host to open them on.
