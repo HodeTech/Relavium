@@ -4407,3 +4407,54 @@ two took 12.3 s together in the focused run and 31.8 s in the full
 workspace. Core passed 6,835 with one skip. All 177 startup controls,
 the 252-output closure (1,191 inputs, 18 externals), the 571 CLI
 controls and all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Fourth cumulative review and corrections
+
+Independent general and separate defensive checks held
+`a6a79a5dc..2da827ecc`. The three general concerns covered
+routing, release and missing end-to-end evidence. The defensive
+review found one medium admission issue and one low journal issue.
+
+- Leave literal samples, replacements and ordinary creation on their
+  existing authoring path. Parallel processing as a subject no longer
+  selects the planner. Keep explicit mixed execution behind review.
+  Both chat hosts exercise the sample and cost routing with the
+  upcoming activation enabled in tests.
+- The reviewer release form opens on Cancel and names the run and
+  recipient. It explains lost continuation and retained history,
+  charges and report limits. Check the exact captured idle item at
+  confirmation. Escape, default action, a replaced context under
+  the same IDs and a confirmed release have popup tests.
+- Q27 now dispatches an additional assignment to one of four
+  successful reviewers before joining in both hosts. Verify seven
+  jobs, thirteen child requests, the prior answer in conversation
+  history, all five source attempts at synthesis and the eligible
+  successor. The earlier repair and later-turn controls still run.
+- Q25 uncovered an actual launch failure. A direct template reference
+  to a whole structured result failed at the second node. The generated
+  artifact validator correctly refused a proposed JSON filter.
+  Fixed snapshots now require an object with a nonempty string field
+  named `report` and use only that scalar. Preserve the separate
+  live schemas and generated template policy. A disposable project
+  loads a new three-job snapshot with fresh instructions through
+  Home, cancels, then confirms the source digest and runs through
+  SQLite and the engine with a controlled provider. The successor
+  received the first report. On reopening the snapshot, loss of
+  account access during confirmation prevented another send.
+- Recheck planner and job evidence after a governor wait. The three
+  budget controls cover those paths and a workflow attachment. No
+  provider call, one release and no repeated reservation on refusal.
+  A long conversation now leaves only the structural role and ordinal
+  in the journal reason.
+- A discovery observation can supply the shape for revising assignments.
+  A wait can supply the current run, revision, cursor and a fresh
+  operation ID. A required synthesis is explicit in the opening tool.
+  No suggestion displaces a report, prescribes the number of jobs,
+  grants access or changes the strict operation validator.
+
+All 263 focused CLI tests and the three new core admission controls
+passed. The integrated run passed all 28 tasks (12 cached) and seven
+builds. CLI passed 37,134 with 84 skips in 1,442 files. Core passed
+6,838 with one skip. Authoring passed 55. Startup passed 177 checks
+and closure passed with 252 outputs, 1,191 inputs and 18 externals.
+Verified 571 CLI controls and 23 usage and 141 secrets anchors.

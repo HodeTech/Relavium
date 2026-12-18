@@ -1774,7 +1774,15 @@ the earlier brief. Copy it into the composer and edit it before sending
 a fresh request. If **Save a fixed workflow** is available,
 select it and type `Save fixed workflow` to inspect the destination and
 exact file. A fixed run uses the reviewed tasks without discovering a
-new team. Saving does not start a run.
+new team. Saving does not start a run. Open `/run` in the Home to
+choose the saved file, enter a fresh goal and one instruction for
+each assignment, then confirm the run. Each task supplies a text
+`report` to its successors. The run checks the current connection.
+
+Use **Release context** to forget the selected idle reviewer’s
+conversation. Check the run, reviewer and recipient. **Cancel** keeps
+the conversation. Confirming prevents future continuation. Chat
+history and charges remain, and reports follow their retention limits.
 
 A successful follow-up retires the previous conversation. If the
 combined assignment and reply history exceeds 64 KiB, Activity says
