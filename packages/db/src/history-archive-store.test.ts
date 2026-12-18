@@ -10,6 +10,7 @@ import { RunEventSchema, type SessionStatus } from '@relavium/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
+import { createActiveContextStore, SessionActiveContextError } from './active-context.js';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { createHistoryArchiveStore, HistoryArchiveError } from './history-archive-store.js';
 import { createRunHistoryReader } from './run-history-store.js';
@@ -572,6 +573,9 @@ it('bounds a large all-chats review, pages ties and never publishes an interrupt
   expect(createSessionStore(client.db).countSessions({ workingDir: project })).toBe(0);
   expect((await history.prepare('restore', 'all')).publish().count).toBe(1001);
   expect(createSessionStore(client.db).countSessions({ workingDir: project })).toBe(1001);
+  // The last owner in archive ID order is in a separate settlement batch.
+  effect('session:chat-1000:1');
+  expect(await maintenance().prepare()).toMatchObject({ sessionCount: 1000, excluded: 1 });
 });
 
 it('reviews exact IDs only and makes no folder-wide exclusion claim for a partial selection', async () => {
@@ -663,6 +667,8 @@ it('keeps an unpriced charge with its owner throughout claim and settlement', as
     ownerScopeSha256: spendOwnerSha256({ kind: 'session', id: 'owner' }),
   };
   expect(grants.claim(owner)).toBe(true);
+  const archive = maintenance();
+  expect(await archive.prepare()).toMatchObject({ sessionCount: 1, excluded: 1 });
   const store = chats();
   const review = await store.prepare('move', 'all');
   expect(review.rows.map((x) => x.id)).toEqual(['other']);
@@ -672,6 +678,10 @@ it('keeps an unpriced charge with its owner throughout claim and settlement', as
   expect((await store.prepare('move', 'all')).publish().count).toBe(1);
   expect((await store.prepare('restore', 'all')).publish().count).toBe(1);
   expect(store.list('move').rows.find((row) => row.id === 'owner')?.blocked).toBe('unsettled');
+  const saved = (await archive.prepare()).publish().archive;
+  expect(saved.sessionCount).toBe(1);
+  expect(createSessionStore(client.db).loadSession('owner')).toBeDefined();
+  archive.restore(saved);
   expect(grants.claim(owner)).toBe(false);
 });
 
@@ -830,3 +840,89 @@ it('keeps unresolved exclusions stable when an external writer arrives during re
   expect(before.publish().count).toBe(1);
   expect(store.list('move').rows).toMatchObject([{ id: 'cost', blocked: 'unsettled' }]);
 });
+
+it('rolls back earlier batches if a later removal record was silently skipped', async () => {
+  // Tied timestamps put 'a' alone in the final batch.
+  session('a');
+  for (let i = 0; i < 100; i++) session('b' + String(i));
+  client.sqlite.exec(
+    "CREATE TEMP TRIGGER skip_member BEFORE INSERT ON chat_removals WHEN NEW.session_id='a' BEGIN SELECT RAISE(IGNORE); END",
+  );
+  const store = chats();
+  const preview = await store.prepare('move', 'all');
+  expect(preview.rows.at(-1)?.id).toBe('a');
+  expect(() => preview.publish()).toThrow(HistoryArchiveError);
+  expect(createSessionStore(client.db).countSessions({ workingDir: project })).toBe(101);
+  expect(client.db.select().from(chatRemovals).all()).toEqual([]);
+});
+
+it.each(['move', 'restore'] as const)(
+  'does not publish a filtered %s cursor from an invalid matching lookahead',
+  async (action) => {
+    for (let i = 0; i < 7; i++) session('s' + String(i));
+    const store = chats();
+    if (action === 'restore') (await store.prepare('move', 'all')).publish();
+    client.sqlite.exec(
+      "UPDATE session_names SET revision=1,source='user',value='Match',comparison='Match'",
+    );
+    const options = { query: 'Match', limit: 6 };
+    expect(store.list(action, options).next?.id).toBe('s1');
+    client.sqlite.exec("UPDATE session_names SET value='Other' WHERE session_id='s0'");
+    expect(() => store.list(action, options)).toThrow(HistoryArchiveError);
+  },
+);
+
+it.each([true, false])('refuses inconsistent fixed metadata (local label %s)', async (named) => {
+  session('a');
+  client.sqlite.exec(
+    "UPDATE agent_sessions SET title='Old'; UPDATE session_names SET seed='fixed'",
+  );
+  if (named)
+    client.sqlite.exec(
+      "UPDATE session_names SET revision=1,source='local',value='Other',comparison='Other'",
+    );
+  expect(createSessionStore(client.db).listSessionPage().sessions[0]?.title).toBeUndefined();
+  await expect(chats().prepare('move', 'all')).rejects.toThrow(HistoryArchiveError);
+});
+it('refuses a local name on an undecided seed even if its display spelling is valid', async () => {
+  session('a');
+  client.sqlite.exec(
+    "UPDATE session_names SET revision=1,source='local',value='Match',comparison='Match'",
+  );
+  expect(createSessionStore(client.db).listSessionPage().sessions[0]?.title).toBeUndefined();
+  const store = chats();
+  expect(() => store.list('move', { query: 'Match' })).toThrow(HistoryArchiveError);
+  await expect(store.prepare('move', 'all')).rejects.toThrow(HistoryArchiveError);
+});
+
+it.each(['move', 'archive'] as const)(
+  'rejects stale idle context writes after %s and restores the original skills',
+  async (action) => {
+    const sessionId = 'saved';
+    session(sessionId);
+    const context = createActiveContextStore(client.db);
+    const original = {
+      kind: 'skill',
+      relPath: 'before',
+      rootKey: 'a'.repeat(64),
+      sha256: 'b'.repeat(64),
+      realDigest: 'c'.repeat(64),
+      state: 'active',
+      activatedSeq: 0,
+      activatedOrdinal: 0,
+    } as const;
+    context.commitIdle({ sessionId, expected: [], next: [original] });
+    const stale = () =>
+      context.commitIdle({ sessionId, expected: [], next: [{ ...original, relPath: 'after' }] });
+    expect(stale).toThrow(SessionActiveContextError);
+    const store = chats();
+    const archive = maintenance();
+    const batch = action === 'archive' ? (await archive.prepare()).publish().archive : undefined;
+    if (!batch) (await store.prepare('move', 'all')).publish();
+    expect(context.load(sessionId)).toEqual([]);
+    expect(stale).toThrow(SessionActiveContextError);
+    if (batch) archive.restore(batch);
+    else (await store.prepare('restore', 'all')).publish();
+    expect(context.load(sessionId)).toEqual([original]);
+  },
+);

@@ -2,24 +2,24 @@ import { createHash } from 'node:crypto';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
-import { chatNameQuery, chatName } from '@relavium/shared';
+import { chatNameQuery } from '@relavium/shared';
 import { and, desc, eq, inArray, isNull, isNotNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { verifyDatabaseLocation } from './database-file-identity.js';
-import { scopeRange } from './effect-journal-store.js';
 import {
   databaseRevision,
   exclusive,
   HistoryArchiveError,
   sessionProject,
+  unsettledSessions,
 } from './history-archive-store.js';
-import { spendOwnerSha256 } from './route-spend-store.js';
 import {
   agentSessions as sessions,
   chatRemovals as removals,
   sessionNames as names,
 } from './schema.js';
+import { displayName, displayNameColumns } from './session-display-name.js';
 import { withSessionMaintenance } from './session-usage-write.js';
 
 export type ChatHistoryAction = 'move' | 'restore';
@@ -66,29 +66,6 @@ export const CHAT_HISTORY_SELECTION_LIMIT = 2048;
 
 function refuse(): never {
   throw new HistoryArchiveError('changed');
-}
-
-// Resolve effects and pending receipts for the whole page using the indexed
-// owner keys. No transcript, arguments, model payload or response is read.
-function unsettled(on: Db | TxDb, ids: readonly string[]): Set<string> {
-  if (!ids.length) return new Set();
-  const values = ids.map((id) => {
-    const { from, toExclusive } = scopeRange('session:' + encodeURIComponent(id) + ':');
-    return sql`(${id},${from},${toExclusive},${spendOwnerSha256({ kind: 'session', id })})`;
-  });
-  const rows = on.all<{ id: string }>(sql`
-  WITH candidates(id,first_scope,after_scope,owner) AS (VALUES ${sql.join(values, sql`, `)})
-  SELECT c.id FROM candidates c WHERE
-   EXISTS (SELECT 1 FROM session_usage_invocations u WHERE u.session_id=c.id)
-   OR EXISTS (SELECT 1 FROM session_model_attempts m WHERE m.session_id=c.id AND m.state='pending')
-   OR EXISTS (SELECT 1 FROM run_effects e WHERE e.scope>=c.first_scope AND e.scope<c.after_scope AND e.state<>'committed')
-   OR EXISTS (SELECT 1 FROM route_unpriced_grants g
-      WHERE g.owner_scope_sha256=c.owner AND g.status IN ('claimed','uncertain'))
-   OR EXISTS (SELECT 1 FROM route_spend_attempts a
-     WHERE (a.owner_scope_sha256=c.owner OR a.parent_session_scope_sha256=c.owner)
-     AND (a.status IN ('reserved','pending_dispatch','uncertain') OR
-       (a.owner_scope_sha256=c.owner AND a.unit='USD' AND a.status='settled' AND a.session_cost_acknowledged_at IS NULL)))`);
-  return new Set(rows.map((row) => row.id));
 }
 
 function scope(action: ChatHistoryAction, project: string, byId: boolean) {
@@ -144,9 +121,13 @@ function page(
       removedAt: removals.removedAt,
       removedFrom: removals.workingDir,
       nameRevision: names.revision,
-      title: names.value,
-      comparison: names.comparison,
-      clipped: names.clipped,
+      ...displayNameColumns,
+      // An absent name may pass review. A damaged label hidden by the
+      // discovery projection must never become an unnamed selection.
+      unnamed: sql<number>`case when ${names.source}='none' and ${names.revision}=0
+        and ${names.value} is null and ${names.comparison} is null and ${names.clipped}=0
+        and (${names.seed}='legacy' or
+          (${names.seed} in ('pending','fixed') and ${sessions.title} is null)) then 1 else 0 end`,
       usage: sessions.usageMutationRevision,
       ack: sessions.usageAckRevision,
       pending: sessions.usagePendingInvocations,
@@ -167,16 +148,20 @@ function page(
     .orderBy(...(selected ? [] : [desc(time), desc(identity)]))
     .limit(limit + 1)
     .all();
+  // A filtered lookahead can disclose a match through the next cursor.
+  // Validate it before returning the page, without probing another writer.
+  const lookahead = result[limit];
+  if (query && lookahead && displayName(lookahead, deps.acceptTitle) === null) refuse();
   const byId = new Map(result.map((row) => [row.id, row]));
   const included = selected
     ? selected.map((id) => byId.get(id) ?? refuse())
     : result.slice(0, limit);
-  const pending = unsettled(
+  const pending = unsettledSessions(
     on,
     included.map((row) => row.id),
   );
   const rows = included.map((row): ChatHistoryRow => {
-    const checked = row.title === null ? undefined : chatName(row.title, (x) => x);
+    const title = displayName(row, deps.acceptTitle);
     if (
       !row.id ||
       row.id.length > 512 ||
@@ -187,12 +172,8 @@ function page(
       row.nameRevision === null ||
       !Number.isSafeInteger(row.nameRevision) ||
       row.nameRevision < 0 ||
-      row.clipped === null ||
-      (row.title === null
-        ? row.comparison !== null
-        : checked?.value !== row.title ||
-          checked.comparison !== row.comparison ||
-          deps.acceptTitle?.(row.title) === false) ||
+      row.nameClipped === null ||
+      (title === null && row.unnamed !== 1) ||
       (action === 'move'
         ? row.operation !== null
         : !row.operation ||
@@ -220,9 +201,9 @@ function page(
       id: row.id,
       agentSlug: row.agentSlug,
       updatedAt: row.updatedAt,
-      clipped: row.clipped,
+      clipped: row.nameClipped,
       revision: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
-      ...(row.title === null ? {} : { title: row.title }),
+      ...(title === null ? {} : { title }),
       ...(blocked ? { blocked } : {}),
     });
   });
@@ -366,7 +347,8 @@ export function createChatHistoryStore(db: Db, project: string, deps: Controls) 
               for (let i = 0; i < rows.length; i += BATCH) {
                 const batch = ids.slice(i, i + BATCH);
                 if (operationId !== undefined) {
-                  tx.insert(removals)
+                  const inserted = tx
+                    .insert(removals)
                     .values(
                       batch.map((sessionId) => ({
                         sessionId,
@@ -376,6 +358,7 @@ export function createChatHistoryStore(db: Db, project: string, deps: Controls) 
                       })),
                     )
                     .run();
+                  if (inserted.changes !== batch.length) refuse();
                 } else if (
                   tx
                     .delete(removals)

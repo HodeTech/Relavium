@@ -6,8 +6,9 @@ import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { verifyDatabaseLocation } from './database-file-identity.js';
-import { hasUnsettledHistoryEffect } from './effect-journal-store.js';
+import { hasUnsettledHistoryEffect, scopeRange } from './effect-journal-store.js';
 import { isRetryableLockError } from './retry.js';
+import { spendOwnerSha256 } from './route-spend-store.js';
 import { isCorruptRunEventError, readStoredEventRow } from './run-history-store.js';
 import {
   agentSessions,
@@ -16,7 +17,6 @@ import {
   runEvents,
   runLeases,
   runs,
-  sessionUsageInvocations,
 } from './schema.js';
 import { withSessionMaintenance } from './session-usage-write.js';
 
@@ -180,6 +180,29 @@ async function blockedRunUsage(
   return blocked;
 }
 
+// Resolve effects and pending receipts for the whole page using the indexed
+// owner keys. No transcript, arguments, model payload or response is read.
+export function unsettledSessions(on: Db | TxDb, ids: readonly string[]): Set<string> {
+  if (!ids.length) return new Set();
+  const values = ids.map((id) => {
+    const { from, toExclusive } = scopeRange('session:' + encodeURIComponent(id) + ':');
+    return sql`(${id},${from},${toExclusive},${spendOwnerSha256({ kind: 'session', id })})`;
+  });
+  const rows = on.all<{ id: string }>(sql`
+  WITH candidates(id,first_scope,after_scope,owner) AS (VALUES ${sql.join(values, sql`, `)})
+  SELECT c.id FROM candidates c WHERE
+   EXISTS (SELECT 1 FROM session_usage_invocations u WHERE u.session_id=c.id)
+   OR EXISTS (SELECT 1 FROM session_model_attempts m WHERE m.session_id=c.id AND m.state='pending')
+   OR EXISTS (SELECT 1 FROM run_effects e WHERE e.scope>=c.first_scope AND e.scope<c.after_scope AND e.state<>'committed')
+   OR EXISTS (SELECT 1 FROM route_unpriced_grants g
+      WHERE g.owner_scope_sha256=c.owner AND g.status IN ('claimed','uncertain'))
+   OR EXISTS (SELECT 1 FROM route_spend_attempts a
+     WHERE (a.owner_scope_sha256=c.owner OR a.parent_session_scope_sha256=c.owner)
+     AND (a.status IN ('reserved','pending_dispatch','uncertain') OR
+       (a.owner_scope_sha256=c.owner AND a.unit='USD' AND a.status='settled' AND a.session_cost_acknowledged_at IS NULL)))`);
+  return new Set(rows.map((row) => row.id));
+}
+
 // SQLite json_extract chooses the first duplicate key. Session reads use
 // JSON.parse, which chooses the last one. Require one unambiguous owner
 // without loading model context or other private fields into the preview.
@@ -252,22 +275,24 @@ export function createHistoryArchiveStore(
       .where(visibleRuns)
       .orderBy(asc(runs.id))
       .all();
-    const sessions = savedSessions
+    const candidates = savedSessions
       .filter(
         (row) =>
           ARCHIVABLE_SESSIONS.some((status) => status === row.status) &&
           heldSessions?.has(row.id) !== true &&
           row.pending === 0 &&
           row.conservative === 0 &&
-          row.usageRevision === row.acknowledged &&
-          tx
-            .select({ id: sessionUsageInvocations.sessionId })
-            .from(sessionUsageInvocations)
-            .where(eq(sessionUsageInvocations.sessionId, row.id))
-            .get() === undefined &&
-          !hasUnsettledHistoryEffect(tx, 'session', row.id),
+          row.usageRevision === row.acknowledged,
       )
       .map(({ id }) => id);
+    // Use the same settlement evidence as selective removal. Four parameters
+    // per owner keep each group below SQLite's portable variable limit.
+    const sessions: string[] = [];
+    for (let offset = 0; offset < candidates.length; offset += OWNER_BATCH_SIZE) {
+      const batch = candidates.slice(offset, offset + OWNER_BATCH_SIZE);
+      const blocked = unsettledSessions(tx, batch);
+      for (const id of batch) if (!blocked.has(id)) sessions.push(id);
+    }
     const workflowRuns = savedRuns
       .filter(
         (row) =>

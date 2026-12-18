@@ -73,6 +73,11 @@ function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | un
     !['none', 'local', 'model', 'user'].includes(data.source) ||
     (data.seed === 'pending' &&
       (row.seedValue !== null || (data.source !== 'user' && data.source !== 'none'))) ||
+    // A non-null fixed seed came from the first retained label. Only an
+    // explicit replacement can leave a different display name beside it.
+    (data.seed === 'fixed' &&
+      row.seedValue !== null &&
+      (data.source === 'none' || (data.source === 'local' && data.value !== row.seedValue))) ||
     (data.source === 'none') !== (data.revision === 0) ||
     (data.source === 'none') !== (data.value === null) ||
     (data.clipped && data.source !== 'local') ||
@@ -80,6 +85,12 @@ function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | un
   )
     throw new ChatNameError('invalid');
   if (data.value !== null) validate(data.value, data.comparison);
+  // A renamed session no longer has the original comparison alongside its seed.
+  if (data.seed === 'fixed' && row.seedValue !== null && data.source !== 'local') {
+    if (typeof row.seedValue !== 'string' || row.seedValue.length > 256)
+      throw new ChatNameError('invalid');
+    validate(row.seedValue, row.seedValue.normalize('NFKC'));
+  }
   try {
     const context: unknown = JSON.parse(row.context);
     if (AgentSessionSchema.shape.context.parse(context).workingDir !== workingDir)

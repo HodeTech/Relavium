@@ -128,6 +128,21 @@ describe('ADR-0243 · independent names and first publication', () => {
     expect(() => names.rename(edit)).toThrow();
     expect(read()).toBeUndefined();
   });
+  it.each(['none', 'different local'] as const)(
+    'refuses contradictory fixed text evidence (%s)',
+    (origin) => {
+      const { turn, read, write, store } = setup(client);
+      turn('Saved task');
+      if (origin === 'none')
+        client.sqlite.exec(
+          "UPDATE session_names SET source='none',revision=0,value=null,comparison=null",
+        );
+      else client.sqlite.exec("UPDATE session_names SET value='Changed',comparison='Changed'");
+      expect(read).toThrow();
+      expect(() => store.readExport(id)).toThrow();
+      expect(() => write('New', origin === 'none' ? 0 : 1)).toThrow();
+    },
+  );
   it('uses the effective value for literal filtering and never searches the seed', () => {
     const { store, write, turn } = setup(client);
     turn('Original');

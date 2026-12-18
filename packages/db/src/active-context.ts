@@ -69,6 +69,14 @@ export function applyActiveContext(tx: TxDb, update: SessionActiveContextCommit)
   const after = new Map(update.next.map((item) => [keyOf(item), item]));
   if (after.size !== update.next.length) throw new SessionActiveContextError('limit');
 
+  // A hidden owner's empty projection cannot prove an empty context.
+  // Check visibility in the same write transaction as the comparison.
+  const owner = tx
+    .select({ id: agentSessions.id })
+    .from(agentSessions)
+    .where(and(eq(agentSessions.id, update.sessionId), isNull(agentSessions.deletedAt)))
+    .get();
+  if (!owner) throw new SessionActiveContextError('changed');
   const previous = readActiveContext(tx, update.sessionId);
   if (!deepStructuralEquals(previous, update.expected))
     throw new SessionActiveContextError('changed');

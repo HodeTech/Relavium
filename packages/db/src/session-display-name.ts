@@ -12,6 +12,8 @@ export const displayNameColumns = {
       and ${sessionNames.source} in ('local','user','model')
       and (${sessionNames.seed} in ('legacy','fixed') or
         (${sessionNames.seed}='pending' and ${sessionNames.source}='user' and ${agentSessions.title} is null))
+      and (${sessionNames.source}<>'local' or ${agentSessions.title} is null
+        or (${sessionNames.seed}='fixed' and ${agentSessions.title}=${sessionNames.value}))
       and (${sessionNames.clipped}=0 or (${sessionNames.clipped}=1 and ${sessionNames.source}='local'))
     then ${sessionNames.value} end`,
   nameComparison: sql<string | null>`case when typeof(${sessionNames.comparison}) = 'text'

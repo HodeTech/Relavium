@@ -34,7 +34,7 @@ function intact(value: string): boolean {
 
 /** A host supplies the same credential and display projection used at its sinks. */
 export function chatName(raw: string, project: Projection): ChatName | undefined {
-  if (raw.length > MAX_UNITS || !intact(raw)) return undefined;
+  if (raw.length > MAX_UNITS || utf8ByteLength(raw.trim()) > 512 || !intact(raw)) return undefined;
   const value = raw.trim().normalize('NFC');
   if (!value || /^\p{M}/u.test(value) || value.length > MAX_UNITS || utf8ByteLength(value) > 512)
     return undefined;
