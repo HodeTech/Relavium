@@ -457,6 +457,23 @@ allowed_command_globs = []         # opt-in glob form of the command allowlist (
 >
 > `allowed_commands` / `allowed_command_globs` name the commands a **workflow** may run, and in a chat they are labelled on the command card (`Standing: on this project’s allowlist`) but pre-approve nothing there, even in `auto`: they are the repository's file, not the person's consent (ADR-0118, round 2 ruling). They reach the **`!`-shell escape** (2.5.D, [ADR-0061](../../decisions/0061-cli-input-layer-file-injection-and-shell-escape.md)) and the model's `run_command` in a chat — a chat user typing `!command` (or the agent calling the tool) runs it through the **one** `run_command` boundary (they map to the engine's camelCase `allowedCommands` / `allowedCommandGlobs`, the SAME allowlist a workflow `run_command` uses). `allowed_commands` entries are **exact command lines compared element by element** ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §3: each entry is split into tokens by one quote-aware tokenizer — whitespace separates, single and double quotes group, no escapes and no expansion — and must equal the call's argv token for token, so `cat a b` admits `["cat","a","b"]` and never `["cat","a b"]`, `cat "a b"` admits `["cat","a b"]`, and `git` never authorizes `git push --force`); an entry with an open quote, or one with no token, is a **strict-config error** that names the key and never echoes the value; an entry whose **program** token is empty (`''`) is refused too, since it could never name anything to run. `allowed_command_globs` is the opt-in, riskier pattern form, matched against the space-joined argv, so a glob cannot tell one argument with a space from two. **Both default to EMPTY, and an empty list pre-approves nothing** — there is no curated default (`run_command` has no argument/file confidentiality floor, so even a "read-only" default set — `cat`, `grep` — would reopen `!cat .env` → provider). What a command outside the list does depends on who can answer ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1): in a **workflow** (no approval regime) the list is the only authority and a miss is refused, so an empty list disables `run_command`; a **plain, `--json` or one-shot surface** (`agent run`) has a regime whose hook refuses every governed call and hides `run_command`, so nothing runs there, listed or not; in an **interactive chat** a miss reaches the mode-aware `confirmAction` as a request — `ask` and `accept-edits` show a card, `plan` refuses, and `auto` shows a card unless the **person's own** pre-approval covers that exact argv: a [remembered grant](../cli/command-permissions.md) that no file write has outdated since ([the write marks](../cli/command-permissions.md#the-write-marks)) or an earlier session answer. The list pre-approves nothing there (a listed command shows its card, whose standing row says `on this project’s allowlist`), so `auto` never runs a command the person did not remember or approve. `ask` and `accept-edits` ask for every command whatever its standing; only a *Session* answer given in the current chat removes their card. Editing chat `allowed_commands` is a [security-review.md](../../standards/security-review.md) trigger.
 
+### Chat title authority
+
+[ADR-0244](../../decisions/0244-generate-chat-titles-on-the-selected-connection.md)
+does not add a TOML field. Keep the setting separate from preferences
+and their recovery copies. Neither the project nor a command flag can
+authorize an additional request. Local editing remains available without
+a provider.
+
+The [activation schema](../../../packages/shared/src/chat-title.ts)
+binds the operator configuration identity to a generation. An active
+grant names the granting CLI process, the reviewed deployment and the
+connection identity. No credential or credential-derived value belongs
+in that record. An explicit retirement has a new generation and no grant.
+Unknown versions never authorize dispatch. Starting another CLI requires
+fresh review. A still-active grant remains withdrawable from another
+process even without a live model.
+
 ### Chat limits
 
 [ADR-0171](../../decisions/0171-agent-turn-limits-are-opt-in.md) makes the session

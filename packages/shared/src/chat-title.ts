@@ -1,0 +1,89 @@
+import { z } from 'zod';
+import { utf8ByteLength } from './bytes.js';
+import {
+  chatName,
+  eligibleChatTasks,
+  intactChatText,
+  type ChatName,
+  type ChatTitleSource,
+} from './chat-name.js';
+import { ReviewedModelDeploymentSchema } from './reviewed-model-deployment.js';
+
+/** Private operator state. Even Off has a generation so Stop also retires pending suggestions. */
+const digest = z.string().regex(/^[a-f0-9]{64}$/u);
+export const ChatTitleActivationSchema = z
+  .object({
+    version: z.literal(1),
+    operator: digest,
+    generation: z.string().uuid(),
+    grant: z
+      .object({
+        process: z.string().uuid(),
+        connection: digest,
+        deployment: ReviewedModelDeploymentSchema,
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type ChatTitleActivation = z.infer<typeof ChatTitleActivationSchema>;
+
+export const ChatTitlePurposeSchema = z.enum(['automatic', 'suggestion']);
+export type ChatTitlePurpose = z.infer<typeof ChatTitlePurposeSchema>;
+
+export const CHAT_TITLE_BYTES = 2048;
+export const CHAT_TITLE_OUTPUT_TOKENS = 128;
+export const CHAT_TITLE_DEADLINE_MS = 5000;
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+type Check = (value: string) => string;
+
+function fit(text: string, bytes: number): string {
+  let end = 0;
+  for (const { segment } of graphemes.segment(text)) {
+    bytes -= utf8ByteLength(segment);
+    if (bytes < 0) break;
+    end += segment.length;
+  }
+  return text.slice(0, end).trimEnd();
+}
+
+/** Check each entire submission before making a bounded excerpt. */
+export function titleExcerpt(sources: readonly ChatTitleSource[], mask: Check): string | undefined {
+  for (const prose of eligibleChatTasks(sources, mask)) {
+    const excerpt = fit(prose, CHAT_TITLE_BYTES);
+    if (excerpt && intactChatText(excerpt) && mask(excerpt) === excerpt) return excerpt;
+  }
+  return undefined;
+}
+
+/** Newest first for fitting, oldest first for reading, including line breaks in the limit. */
+export function combineTitleExcerpts(excerpts: readonly string[], mask: Check): string | undefined {
+  let remaining = CHAT_TITLE_BYTES;
+  const selected: string[] = [];
+  for (const text of excerpts.slice(-3).reverse()) {
+    if (remaining <= 0) break;
+    if (!text || text.length > CHAT_TITLE_BYTES || !intactChatText(text) || mask(text) !== text)
+      return undefined;
+    const line = fit(text, remaining);
+    if (!line) break;
+    selected.unshift(line);
+    remaining -= utf8ByteLength(line) + 1;
+  }
+  const combined = selected.join('\n');
+  return combined && mask(combined) === combined ? combined : undefined;
+}
+
+/** A plausible title can still invent a ticket or include formatting and control text. */
+export function modelChatName(raw: string, excerpt: string, project: Check): ChatName | undefined {
+  const checked = chatName(raw, project, 60);
+  if (
+    !checked ||
+    !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(checked.value) ||
+    /<[^>]*>/u.test(checked.comparison)
+  )
+    return undefined;
+  const issues = new Set(excerpt.normalize('NFKC').match(/#\p{N}+/gu));
+  for (const issue of checked.comparison.match(/#\p{N}+/gu) ?? [])
+    if (!issues.has(issue)) return undefined;
+  return checked;
+}

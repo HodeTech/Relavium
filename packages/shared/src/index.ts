@@ -110,3 +110,15 @@ export {
   type ChatTitleSource,
   type LocalChatName,
 } from './chat-name.js';
+export {
+  CHAT_TITLE_BYTES,
+  CHAT_TITLE_OUTPUT_TOKENS,
+  CHAT_TITLE_DEADLINE_MS,
+  ChatTitleActivationSchema,
+  ChatTitlePurposeSchema,
+  combineTitleExcerpts,
+  titleExcerpt,
+  modelChatName,
+  type ChatTitleActivation,
+  type ChatTitlePurpose,
+} from './chat-title.js';

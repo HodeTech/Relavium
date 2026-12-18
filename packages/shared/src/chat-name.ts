@@ -26,23 +26,29 @@ export function chatNameQuery(query: string): string | undefined {
   return comparison.length <= MAX_UNITS ? comparison : undefined;
 }
 
-function intact(value: string): boolean {
+export function intactChatText(value: string): boolean {
   if (/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) return false;
   const probe = sanitizeModelBoundText(value, { singleLine: true });
   return !probe.truncated && probe.findings.length === 0;
 }
 
 /** A host supplies the same credential and display projection used at its sinks. */
-export function chatName(raw: string, project: Projection): ChatName | undefined {
-  if (raw.length > MAX_UNITS || utf8ByteLength(raw.trim()) > 512 || !intact(raw)) return undefined;
+export function chatName(
+  raw: string,
+  project: Projection,
+  maxGraphemes: 60 | 80 = 80,
+): ChatName | undefined {
+  if (raw.length > MAX_UNITS || utf8ByteLength(raw.trim()) > 512 || !intactChatText(raw))
+    return undefined;
   const value = raw.trim().normalize('NFC');
   if (!value || /^\p{M}/u.test(value) || value.length > MAX_UNITS || utf8ByteLength(value) > 512)
     return undefined;
   const comparison = chatNameQuery(value);
-  if (comparison === undefined || !intact(value) || !intact(comparison)) return undefined;
+  if (comparison === undefined || !intactChatText(value) || !intactChatText(comparison))
+    return undefined;
   let count = 0;
   for (const part of graphemes.segment(value)) {
-    if (++count > 80 || /^\p{M}/u.test(part.segment)) return undefined;
+    if (++count > maxGraphemes || /^\p{M}/u.test(part.segment)) return undefined;
   }
   for (const text of new Set([raw, value, comparison]))
     if (project(text) !== text) return undefined;
@@ -94,24 +100,34 @@ function authoredText(text: string, markers: readonly string[]): string | undefi
   return parts.join(' ').replace(/\s+/gu, ' ').trim().normalize('NFC');
 }
 
+/** Both the local seed and an optional request start from the same provenance checks. */
+export function* eligibleChatTasks(
+  sources: readonly ChatTitleSource[],
+  mask: Projection,
+): Generator<string> {
+  let remaining = MAX_SOURCE_UNITS;
+  if (sources.length > 64) return;
+  for (const source of sources) {
+    if (source.origin !== 'authored') continue;
+    const { text } = source;
+    remaining -= text.length;
+    if (remaining < 0) return;
+    if (mask(text) !== text || !intactChatText(text.replace(/[\t\n\r]/gu, ' '))) continue;
+    const prose = authoredText(text, source.fileMarkers ?? []);
+    if (!prose || GREETING.test(prose) || mask(prose) !== prose) continue;
+    const normalized = prose.normalize('NFKC');
+    if (normalized.length > MAX_SOURCE_UNITS || mask(normalized) !== normalized) continue;
+    yield prose;
+  }
+}
+
 /** Capture from a bounded submission batch before framing. No inference from an expanded message. */
 export function captureChatTitle(
   sources: readonly ChatTitleSource[],
   mask: Projection,
   project: Projection,
 ): LocalChatName | undefined {
-  let remaining = MAX_SOURCE_UNITS;
-  if (sources.length > 64) return undefined;
-  for (const source of sources) {
-    if (source.origin !== 'authored') continue;
-    const { text } = source;
-    remaining -= text.length;
-    if (remaining < 0) return undefined;
-    if (mask(text) !== text || !intact(text.replace(/[\t\n\r]/gu, ' '))) continue;
-    const prose = authoredText(text, source.fileMarkers ?? []);
-    if (!prose || GREETING.test(prose) || mask(prose) !== prose) continue;
-    const normalized = prose.normalize('NFKC');
-    if (normalized.length > MAX_SOURCE_UNITS || mask(normalized) !== normalized) continue;
+  for (const prose of eligibleChatTasks(sources, mask)) {
     const name = compactChatName(prose, project);
     if (name) return name;
   }

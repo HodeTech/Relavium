@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ChatTitleActivationSchema,
+  ChatTitlePurposeSchema,
+  titleExcerpt,
+  combineTitleExcerpts,
+  modelChatName,
+} from './chat-title.js';
+
+const id = 'ec4ce0ef-70ff-4d01-a6fb-ffe97740a025';
+const digest = 'a'.repeat(64);
+const activation = {
+  version: 1,
+  operator: digest,
+  generation: id,
+  grant: {
+    process: 'a74ed493-2db4-46ee-a3d4-eaecf544ff8b',
+    connection: 'b'.repeat(64),
+    deployment: {
+      provider: 'local-chat',
+      model: 'devstral:24b',
+      route: 'default',
+      routeKey: digest,
+    },
+  },
+};
+const literal = (text: string) => text;
+const mask = (text: string) => (text.includes('PRIVATE') ? '' : text);
+const authored = (text: string) => ({ origin: 'authored', text }) as const;
+
+describe('ADR-0244 · title authority', () => {
+  it('requires a closed versioned grant or an explicit retirement independent of preferences', () => {
+    expect(ChatTitleActivationSchema.parse(activation)).toEqual(activation);
+    expect(ChatTitleActivationSchema.parse({ ...activation, grant: null }).grant).toBeNull();
+    for (const invalid of [
+      true,
+      { enabled: true },
+      { ...activation, version: 2 },
+      { ...activation, generation: '' },
+      { ...activation, grant: undefined },
+      { ...activation, credential: 'x' },
+      { ...activation, grant: { ...activation.grant, scope: 'all' } },
+      { ...activation, grant: { ...activation.grant, process: '1' } },
+      {
+        ...activation,
+        grant: {
+          ...activation.grant,
+          deployment: { ...activation.grant.deployment, routeKey: '' },
+        },
+      },
+    ])
+      expect(ChatTitleActivationSchema.safeParse(invalid).success).toBe(false);
+  });
+
+  it('does not confuse a suggestion with automatic authority or a reviewer request', () => {
+    for (const purpose of ['automatic', 'suggestion'])
+      expect(ChatTitlePurposeSchema.parse(purpose)).toBe(purpose);
+    for (const purpose of ['reviewer', 'title', undefined])
+      expect(ChatTitlePurposeSchema.safeParse(purpose).success).toBe(false);
+  });
+});
+
+describe('title excerpts from live authored messages', () => {
+  const capture = (text: string) => titleExcerpt([authored(text)], mask);
+  it('uses the first eligible task, stripping only proven markers', () => {
+    expect(
+      titleExcerpt(
+        [
+          { origin: 'unavailable' },
+          authored('Merhaba!'),
+          { ...authored('Fix\n@a.txt CI'), fileMarkers: ['@a.txt'] },
+          authored('Next'),
+        ],
+        mask,
+      ),
+    ).toBe('Fix CI');
+    expect(capture('Thanks.')).toBeUndefined();
+    expect(capture('Fix @team CI')).toBe('Fix @team CI');
+  });
+  it('checks the entire source before clipping or normalization', () => {
+    for (const bad of [
+      'x'.repeat(2100) + 'PRIVATE',
+      'ＰＲＩＶＡＴＥ',
+      'x'.repeat(16385),
+      'fix\u202eCI',
+      'a\u0000b',
+    ])
+      expect(capture(bad)).toBeUndefined();
+    expect(capture('a'.repeat(2045) + '👩‍💻')).toBe('a'.repeat(2045));
+    expect(capture('ş'.repeat(1200))).toBe('ş'.repeat(1024));
+  });
+  it('packs the newest three first in chronological order and checks the combined text', () => {
+    expect(combineTitleExcerpts(['one', 'two', 'three', 'four'], mask)).toBe('two\nthree\nfour');
+    expect(combineTitleExcerpts(['x'.repeat(2048), 'new'], mask)).toBe('x'.repeat(2044) + '\nnew');
+    expect(combineTitleExcerpts(['old', 'ş'.repeat(1024)], mask)).toBe('ş'.repeat(1024));
+    expect(
+      combineTitleExcerpts(['old', 'new'], (s) => (s.includes('\n') ? '' : s)),
+    ).toBeUndefined();
+    expect(combineTitleExcerpts([], mask)).toBeUndefined();
+  });
+});
+
+describe('plain model names', () => {
+  it('accepts one screen-safe line in the task language with an original reference', () => {
+    expect(modelChatName('  #114 KDV hesabı ', 'KDV hesabı bozuk #114', literal)?.value).toBe(
+      '#114 KDV hesabı',
+    );
+    expect(modelChatName('👩‍💻'.repeat(20), 'Emoji', literal)?.value).toBe('👩‍💻'.repeat(20));
+    expect(modelChatName('Ö'.repeat(60), 'Şablon', literal)?.value).toBe('Ö'.repeat(60));
+  });
+  it('rejects markup, hidden lines, fabricated tickets and masked material', () => {
+    for (const raw of [
+      '#11 Wrong',
+      '#115 Unknown',
+      '＃１１５ Unknown',
+      '**',
+      '---',
+      '<b></b>',
+      '```',
+      'line\n',
+      'one\ntwo',
+      'a'.repeat(61),
+      'a\u2028b',
+      'PRIVATE',
+    ])
+      expect(modelChatName(raw, 'Task #114', mask)).toBeUndefined();
+  });
+});
