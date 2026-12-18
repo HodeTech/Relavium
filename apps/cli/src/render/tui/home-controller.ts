@@ -314,6 +314,7 @@ import { sanitizeInline } from '../sanitize.js';
 
 /** The chat session the Home builds + drives on a submit — the imperative pieces `driveHome` wires + tears down. */
 export interface HomeChatSession {
+  readonly toolChoice?: import('../../chat/tool-choice.js').ToolChoice | undefined;
   /** Only check while publishing a candidate. An adopted host uses the live authority thereafter. */
   readonly buildCurrent?: () => boolean;
   readonly requestContextState?: ChatRequestContext;
@@ -408,7 +409,11 @@ export interface HomeChatSession {
 export type HomeMode = 'home' | 'loading' | 'chat';
 
 /** The immutable view state the {@link HomeController} publishes to `RootApp` (a new object per change). */
+export type HomeConnectionIssue =
+  | Exclude<import('../../engine/providers.js').ProviderKeyAvailability['status'], 'usable'>
+  | 'unchecked';
 export interface HomeControllerState {
+  readonly connectionIssue?: HomeConnectionIssue | undefined;
   readonly mode: HomeMode;
   readonly keyless: boolean;
   readonly modelSetupRequired?: boolean | undefined;
@@ -1056,6 +1061,8 @@ export interface HomeControllerDeps {
    */
   readonly slideTransitions?: boolean | undefined;
   readonly pickSession?: () => Promise<string | undefined>;
+  /** Forget the retry bookmark only when a switch actually succeeds. */
+  readonly resumed?: () => void;
   readonly resumeChat?: (
     sessionId: string,
   ) => Promise<HomeChatSession | { readonly notice: string } | undefined>;
@@ -1076,6 +1083,8 @@ export interface HomeControllerDeps {
   readonly statusFacts?: HomeStatusReader | undefined;
   readonly providerSetup?: {
     readonly initialKeyless: boolean;
+    readonly initialIssue?: HomeConnectionIssue | undefined;
+    readonly sample?: () => Promise<'home' | 'back' | 'connect'>;
     readonly initialModelSetupRequired?: boolean;
     /** Open the explicit provider setup. `note` is shown in the setup's own card, where a person who is looking at the setup can read it. */
     readonly open: (options?: {
@@ -1107,6 +1116,7 @@ export interface HomeController {
     keyless: boolean,
     notice?: string,
     modelSetupRequired?: boolean,
+    connectionIssue?: HomeConnectionIssue,
   ) => void;
   /** Dispatch one `useInput` event (the single raw-mode owner forwards every key here). */
   readonly handleKey: (input: string, key: HomeKeyEvent) => void;
@@ -1275,7 +1285,7 @@ function failureLine(error: unknown, plain: boolean): string {
  * to it. A sentence that names a key writes it by the legend's bracket rule ([ADR-0145](../../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §3);
  * exported so the legend golden records the sentence the controller shows, not a copy of it.
  */
-export const PROVIDER_KEYS_AT_THE_HOME = `Provider keys are managed from the Home: go back to it (${keyToken('Ctrl+C')} twice) and use /providers.`;
+export const PROVIDER_KEYS_AT_THE_HOME = `Manage provider keys with /exit to Home, then /providers. Use /resume for saved chats.`;
 
 /** What `Enter` on a failed or recent run says when the Home has no run history to open it from. */
 const RUN_HISTORY_UNAVAILABLE = 'The run history is not available here.';
@@ -1313,21 +1323,6 @@ interface StripRead {
 
 const NO_NOTICES: readonly string[] = Object.freeze([]);
 const NO_PARKED: readonly ParkedRunRow[] = Object.freeze([]);
-/**
- * What a slash word is, for the landing (ADR-0140 §3): `/` and lower-case letters and hyphens, as the commands are named. An unknown one
- * is named in the notice as it is; any other line that starts with a slash (`/Users/x/file.txt`, `/Zzzz`) is answered too, and is shown by
- * {@link shownLine} instead.
- */
-const LANDING_WORD = /^\/[a-z][a-z-]*$/u;
-/** The longest a typed line is shown in a notice that names it: the chat's own bound (`unknown command '...'`). */
-const SHOWN_LINE_MAX = 64;
-/**
- * `line` as a notice may name it, as the chat names a line it does not know: every character outside printable ASCII is a `?`, so a crafted
- * line cannot smuggle a terminal control sequence into the landing, and no more than {@link SHOWN_LINE_MAX} characters are kept.
- */
-const shownLine = (line: string): string =>
-  line.replace(/[^\x20-\x7e]/gu, '?').slice(0, SHOWN_LINE_MAX);
-
 /** The statuses of a run that is still going or waiting: the runs the Active tab lists (a finished run is read on the History tab). */
 const LIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
   'pending',
@@ -1444,6 +1439,36 @@ function readStatusFacts(
   }
 }
 
+// SQLite contention is transient. A failed open, corrupt file, invalid filter
+// or ownership error must still stop the Home, even on its very first read.
+function historyBusy(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    /^SQLITE_(?:BUSY|LOCKED)(?:_|$)/u.test(error.code)
+  );
+}
+function readSummary(store: HomeStore, previous?: HomeSnapshot): HomeSnapshot {
+  try {
+    return store.read();
+  } catch (error) {
+    if (!historyBusy(error)) throw error;
+    return previous
+      ? { ...previous, unavailable: true }
+      : {
+          unavailable: true,
+          failedRuns: [],
+          recentSessions: [],
+          recentRuns: [],
+          recentAgents: [],
+          unreadableRuns: [],
+          totals: { attention: 0, runs: 0, sessions: 0 },
+          isEmpty: true,
+        };
+  }
+}
+
 export function createHomeController(deps: HomeControllerDeps): HomeController {
   const plain = deps.plainGlyphs === true;
   const separator = legendSeparator(plain);
@@ -1461,9 +1486,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   let state: HomeControllerState = {
     mode: 'home',
     keyless: deps.providerSetup?.initialKeyless ?? false,
+    connectionIssue: deps.providerSetup?.initialIssue,
     ...(deps.providerSetup?.initialModelSetupRequired === true ? { modelSetupRequired: true } : {}),
     nativeActionBusy: false,
-    snapshot: deps.homeStore.read(),
+    snapshot: readSummary(deps.homeStore),
     pendingMessage: '',
     input: emptyEditor(),
     session: undefined,
@@ -2698,7 +2724,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (work.editor.text || work.attachments.length || queue?.items.length)
       recovered.set(id, { ...work, owner: {}, queue: queue && pauseQueue(queue) });
   };
+  let hasWorkflows: boolean | undefined;
   const returnFromChat = (): void => {
+    hasWorkflows = undefined; // The chat may have published a workflow.
     closing = undefined;
     tearingDown = undefined;
     pendingSwap = undefined;
@@ -2713,7 +2741,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       input,
       notice: undefined,
       pendingMessage: '',
-      snapshot: deps.homeStore.read(), // the just-finished chat now shows in the refreshed strip
+      snapshot: readSummary(deps.homeStore, state.snapshot), // the just-finished chat now shows in the refreshed strip
       ...parkedPatch(), // and a run it left parked, or one answered meanwhile, in the refreshed Attention rows
       ...providerStatePatch(),
       ...statusPatch(), // a `/models` or `/mode` default saved from the chat is what the returned Home's status line says
@@ -2730,6 +2758,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       shellCommand: undefined,
       attachments, // restore only the landing draft’s own selections
     });
+    // A short chat may have finished between two ticks with the same token.
+    if (state.snapshot.unavailable) stripPoll?.refresh();
   };
 
   const endChat = (ended: HomeChatSession): void => {
@@ -2929,6 +2959,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
           }
           const retained = old.store.getSnapshot().queue;
           const carried = carryPausedQueue(old.store, next.store);
+          next.toolChoice?.adopt(old.toolChoice);
           next.store.adoptReviewer(old.store);
           const retire = (): Promise<void> => {
             tearingDown = old;
@@ -3472,10 +3503,24 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // screen. A popup never opens another surface; it hands the host the request, and the request is the one the old tab did make.
 
   /** The Home's popup port: what the three popups read from this controller's dependencies, and the requests they make of it. Built when asked. */
+  const homeAvailability = () => ({
+    hasSession: false,
+    hasKey: !state.keyless,
+    hasSavedSessions: state.snapshot.recentSessions.length > 0 || recovered.size > 0,
+    hasWorkflows,
+    hasPermissions:
+      deps.permissions !== undefined &&
+      deps.announce !== undefined &&
+      deps.openSettings !== undefined,
+    turnRunning: false,
+  });
   const homePopupsPort = (): HomePopupsPort => ({
     ...(deps.workOwner === undefined ? {} : { workOwner: deps.workOwner }),
     ...(deps.plainGlyphs === undefined ? {} : { plainGlyphs: deps.plainGlyphs }),
-    help: { keys: Object.values(HOME_KEYS).map((key) => ({ keys: key.keys, verb: key.short })) },
+    help: {
+      availability: homeAvailability(),
+      keys: Object.values(HOME_KEYS).map((key) => ({ keys: key.keys, verb: key.short })),
+    },
     ...(deps.agents === undefined
       ? {}
       : { agents: { read: deps.agents.read, chat: (request) => startAgentChat(request) } }),
@@ -3483,7 +3528,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       ? {}
       : {
           workflows: {
+            onCatalogRead: (empty: boolean | undefined) => {
+              hasWorkflows = empty === undefined ? undefined : !empty;
+            },
             read: deps.defined.read,
+            ...(deps.providerSetup?.sample === undefined ? {} : { sample: openSample }),
             describe: deps.workflowReads?.describe,
             lastRuns: deps.workflowReads?.lastRuns,
             pins: deps.pins,
@@ -3496,6 +3545,23 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   });
 
   /** Open the popup `kind` over the Home through the host's one adapter; a Home that wired none says so, in the notice a word with no port uses. */
+  const openSample = (): void => {
+    const sample = deps.providerSetup?.sample;
+    if (!sample) return;
+    let destination: 'home' | 'back' | 'connect' = 'home';
+    openNativeAction(
+      async () => {
+        destination = await sample();
+      },
+      'Sample workflow',
+      {},
+      () => {
+        if (destination === 'back') openManagePopup('workflows');
+        else if (destination === 'connect') openProviderSetup();
+      },
+    );
+  };
+
   const openManagePopup = (kind: HomePopupKind, at?: WorkflowsAt): void => {
     const open = deps.openHomePopup;
     if (open === undefined) {
@@ -3619,6 +3685,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * popup writes, it writes only on a Yes; its Done step says what happened, and a No is one notification (ADR-0148 §6).
    */
   const openCreateCard = (choice?: import('../../authoring/flow.js').AuthoringChoice): void => {
+    hasWorkflows = undefined;
     const create = deps.createArtifact;
     if (create === undefined) {
       set({
@@ -3643,6 +3710,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     );
   };
   const openImportCard = (): void => {
+    hasWorkflows = undefined;
     const importDefined = deps.importDefined;
     if (importDefined === undefined) {
       set({ notice: 'Import is unavailable in this session.' });
@@ -3777,10 +3845,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     const operation = async (): Promise<void> => {
       const old = state.session;
-      const editor = state.input;
-      const attachments = state.attachments;
-      const revision = submitEpoch;
-      const queue = old?.store.getSnapshot().queue;
+      const reviewedWork = pendingWork();
       let outcome: ResumeOutcome;
       try {
         outcome = await resumeStagesFramed(old, () => resumeStages(old, resume, requested));
@@ -3796,19 +3861,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       }
       if (outcome === undefined) return;
       if ('adopt' in outcome) {
-        if (
-          old &&
-          (state.input !== editor ||
-            state.attachments !== attachments ||
-            revision !== submitEpoch ||
-            old.store.getSnapshot().queue !== queue)
-        ) {
+        if (old && !sameWork(reviewedWork, pendingWork())) {
           await outcome.adopt.teardown();
           if (isCurrentChat(old))
             deps.announce?.('Unsent messages changed. Review them before switching chats.');
           return;
         }
         await adoptResumed(old, outcome.adopt);
+        if (state.session === outcome.adopt) deps.resumed?.();
       } else if (!exiting) deps.announce?.(outcome.say);
     };
     openNativeAction(operation, 'Session resume', leaving);
@@ -4199,6 +4259,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       answerLandingWord(token, text.length > token.length);
       return true;
     }
+    if (text === '/runs') {
+      const notice = `Open /workflows on Home and press ${keyToken('h')} Runs.`;
+      set({ input: emptyEditor(), ...(landing ? { notice } : {}) });
+      state.session?.store.notice(notice);
+      return true;
+    }
     const nearest = nearestCommandName(
       token,
       (landing ? HOME_PALETTE_COMMANDS : HOME_CHAT_PALETTE_COMMANDS).map(
@@ -4214,7 +4280,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (!landing) return false;
     set({
       input: emptyEditor(),
-      notice: `Unknown command: ${LANDING_WORD.test(token) ? token : shownLine(text)}. /help lists the commands.`,
+      notice: 'Unknown command. Type / for commands.',
     });
     return true;
   };
@@ -4390,8 +4456,21 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     // A command line is no message: the draft it replaced takes its pending attachments along.
     if (isSlashCommandLine(trimmed)) dropLandingAttachments();
+    if (trimmed.startsWith('!') && !looksLikeProviderKey(state.input.text)) {
+      set({ notice: '! commands work inside a chat. Edit this line to send a message.' });
+      return;
+    }
     const startSkill = homeSkillCanStartChat(trimmed);
     if (!startSkill && managementCommand(trimmed)) return;
+    // A failed read on return from a chat may outlive the bad config. Retry
+    // only on an explicit submission. Never infer a missing key from a read failure.
+    if (state.connectionIssue === 'unchecked') {
+      set({ ...providerStatePatch(), ...statusPatch() });
+      if (state.connectionIssue === 'unchecked') {
+        set({ notice: 'Connection status unavailable. Use /doctor, then try again.' });
+        return;
+      }
+    }
     if (state.keyless) {
       connectProviderKeepingDraft();
       return;
@@ -4467,7 +4546,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       reviewerBulkInput =
         draftSource?.reviewerEligible === false && draftSource.literalEligible !== true;
     };
-    const source = withSubmittedFileTouches(draftSource, consumed);
+    const source = withSubmittedFileTouches(draftSource, consumed, trimmed);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // `palette: undefined` makes the loading-state invariant explicit (the palette is never open during a build)
     // rather than only implied by the key-routing order — mirroring the `endChat` reset.
@@ -5027,16 +5106,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   let homePaletteSkills: SkillsInventory | undefined;
   let homePaletteEpoch = 0;
   const homePaletteEntries = () =>
-    buildPaletteEntries(
-      'home',
-      {
-        hasSession: false,
-        hasKey: !state.keyless,
-        hasSavedSessions: state.snapshot.recentSessions.length > 0 || recovered.size > 0,
-        turnRunning: false,
-      },
-      homePaletteSkills,
-    );
+    buildPaletteEntries('home', homeAvailability(), homePaletteSkills);
   const openPaletteState = (
     active: HomeChatSession | undefined,
   ): Pick<HomeControllerState, 'palette'> => ({
@@ -5052,6 +5122,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               'home-chat',
               {
                 hasSession: true,
+                hasPermissions:
+                  active.settings?.permissions !== undefined && deps.openSettings !== undefined,
                 hasKey: true,
                 // Filled for the context's contract (ADR-0145 §7): declared ahead of use, read by tests until the popup step. No availability
                 // function reads it yet, and the palette cannot open while a turn runs (`shouldOpenPalette`), so it is false in practice.
@@ -5608,7 +5680,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         active,
         message,
         display,
-        withSubmittedFileTouches(source, consumed),
+        withSubmittedFileTouches(source, consumed, line),
         undefined,
         undefined,
         {
@@ -5738,7 +5810,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             active,
             message,
             display,
-            withSubmittedFileTouches(source, consumed),
+            withSubmittedFileTouches(source, consumed, line),
             undefined,
             restore,
           );
@@ -5782,7 +5854,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       active,
       message,
       display,
-      withSubmittedFileTouches(source, consumed),
+      withSubmittedFileTouches(source, consumed, line),
       undefined,
       restore,
     );
@@ -6273,6 +6345,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       case 'open-row': {
         const row = rows[rowIndex ?? -1];
         if (row === undefined || rowIndex === undefined) return true;
+        if (state.snapshot.unavailable && row.role !== 'unreadable') {
+          deps.announce?.('History unavailable · retrying');
+          return true;
+        }
         activateStripRow(row);
         // A screen it opened gives the focus back to this row when it closes (OB77, `restoreRowFocus`).
         if (state.screen !== undefined)
@@ -6561,7 +6637,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       paused: stripPollPaused,
       isClosed: strip.isClosed,
       // A failed read keeps the rows the strip has, and the next attempt comes later each time.
-      onError: backoff.failed,
+      onError: (error) => {
+        backoff.failed();
+        if (historyBusy(error) && !state.snapshot.unavailable) {
+          try {
+            set({ snapshot: { ...state.snapshot, unavailable: true } });
+          } catch (cause) {
+            failHome(cause);
+          }
+        }
+      },
       intervalMs: STRIP_REFRESH_MS,
       // What the strip READS does not depend on the clock alone (ADR-0140 §6: it reads when the change token moved, and a read that matches what
       // is shown repaints nothing), so a token that has not moved is never a reason to read. Its relative words (`5m ago`, `expires in 5m`)
@@ -6570,7 +6655,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       maxAgeMs: Number.POSITIVE_INFINITY,
       // The strip was read as the Home was built, so the first tick compares with the token taken before that read instead of reading
       // again: a commit that landed in between is read at the first tick. A token that could not be taken makes the poll read at once.
-      after: stripSeed,
+      after: state.snapshot.unavailable ? undefined : stripSeed,
     });
     stripPoll.start();
   }
@@ -6650,12 +6735,13 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     getSnapshot() {
       return state;
     },
-    setProviderState(keyless, notice, modelSetupRequired) {
+    setProviderState(keyless, notice, modelSetupRequired, connectionIssue) {
       // The provider setup tells only whether a key exists now (what it did is its Done step or one notification, ADR-0148 §6); a host's other
       // notice (`noteEffectAttention`) still lands in the Home's notice area. Nothing is written into a conversation's transcript.
       if (!exiting)
         set({
           keyless,
+          ...(modelSetupRequired === undefined ? {} : { connectionIssue }),
           ...(modelSetupRequired === undefined ? {} : { modelSetupRequired }),
           ...(notice === undefined ? {} : { notice }),
           ...(state.mode === 'home' ? statusPatch() : {}),

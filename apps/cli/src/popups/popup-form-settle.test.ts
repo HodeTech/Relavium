@@ -15,6 +15,7 @@
  * the settle alone decides; `F2` holds the lockout itself, across the initial delays real keyboards have.
  */
 import type { ChatMode } from '@relavium/shared';
+import { modelRowId } from './models-popup.js';
 import { describe, expect, it } from 'vitest';
 
 import { createChordHistory } from '../render/tui/chord-guard.js';
@@ -26,7 +27,7 @@ import {
   SCOPE_STEP,
   type GuardedModeMember,
 } from './guarded-form.test-support.js';
-import { fakeModels, modelsRig, OPENAI } from './models.test-support.js';
+import { model, fakeModels, modelsRig, OPENAI } from './models.test-support.js';
 import { createNotificationChannel } from './notifications.js';
 import { POPUP_SELECT_SETTLE_MS } from './opening-guard.js';
 import { createPopupHost } from './popup-host.js';
@@ -470,9 +471,13 @@ describe('F2: a held `Enter` never applies a form, whatever the terminal’s ini
     m.open();
     m.settle();
     // Another provider's model: its form sends the conversation elsewhere, so it is guarded.
-    for (let guard = 0; guard < 20 && m.step()?.highlighted !== OPENAI; guard += 1)
+    for (
+      let guard = 0;
+      guard < 20 && m.step()?.highlighted !== modelRowId(model(OPENAI, 'openai'));
+      guard += 1
+    )
       m.press('', DOWN);
-    expect(m.step()?.highlighted).toBe(OPENAI);
+    expect(m.step()?.highlighted).toBe(modelRowId(model(OPENAI, 'openai')));
     m.press('', ENTER); // on to its form (a press that stays down)
     m.clock.advance(FRAME_MS);
     m.host.shown(m.host.getSnapshot());

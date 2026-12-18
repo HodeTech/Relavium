@@ -560,14 +560,12 @@ describe('what a surface says (ADR-0145 §7.4, §8)', () => {
 
   it('/exit says where it goes on each surface', () => {
     expect(description('exit', 'home')).toBe('Leave Relavium.');
-    expect(description('exit', 'standalone-chat')).toBe('End the chat session.');
+    expect(description('exit', 'standalone-chat')).toBe('End this chat and return to the shell.');
     expect(description('exit', 'home-chat')).toBe('Leave this chat and go back to the Home.');
   });
 
   it('/doctor says the same on every surface, and names the deep tier the Home now opens too (one description)', () => {
-    expect(description('doctor', 'home')).toBe(
-      'Check your setup; --deep also validates keys and MCP.',
-    );
+    expect(description('doctor', 'home')).toBe('Check setup. --deep also checks keys and MCP.');
     expect(description('doctor', 'standalone-chat')).toBe(description('doctor', 'home'));
     expect(description('doctor', 'home-chat')).toBe(description('doctor', 'home'));
   });
@@ -584,7 +582,7 @@ describe('what a surface says (ADR-0145 §7.4, §8)', () => {
       expect(`› /mode  ${words}`.length, `${surface}: ${words}`).toBeLessThanOrEqual(80);
     }
     expect(description('mode', 'standalone-chat')).toBe(
-      'Choose the mode; Shift+Tab changes this chat only.',
+      'Choose a mode. Shift+Tab changes this chat only.',
     );
   });
 
@@ -623,11 +621,10 @@ describe('availability: a command that cannot act is shown dim with its reason, 
     expect(availabilityOf('clear', 'home-chat', { hasSession: true })).toEqual({ enabled: true });
   });
 
-  it('/resume is unavailable when there is nothing to resume, on the Home and in the chat it hosts', () => {
+  it('/resume can search other folders when this one is empty, on the Home and in the chat it hosts', () => {
     for (const surface of ['home', 'home-chat'] as const) {
       expect(availabilityOf('resume', surface, { hasSavedSessions: false }), surface).toEqual({
-        enabled: false,
-        reason: 'nothing to resume',
+        enabled: true,
       });
       expect(availabilityOf('resume', surface, { hasSavedSessions: true }), surface).toEqual({
         enabled: true,
@@ -646,19 +643,13 @@ describe('availability: a command that cannot act is shown dim with its reason, 
         });
   });
 
-  it('dims unavailable chat settings, the Home clear action and resume', () => {
+  it('dims unavailable chat settings and the Home clear action', () => {
     const dim: string[] = [];
     for (const surface of PALETTE_SURFACES)
       for (const definition of commandDefinitionsOf(surface))
         if (!availabilityOf(definition.name, surface, NOTHING).enabled)
           dim.push(`${surface}:${definition.name}`);
-    expect(dim.sort()).toEqual([
-      'home-chat:resume',
-      'home-chat:settings',
-      'home:clear',
-      'home:resume',
-      'standalone-chat:settings',
-    ]);
+    expect(dim.sort()).toEqual(['home-chat:settings', 'home:clear', 'standalone-chat:settings']);
   });
 
   it('/run stays enabled even with no key and no saved session: its popup shows the empty state', () => {

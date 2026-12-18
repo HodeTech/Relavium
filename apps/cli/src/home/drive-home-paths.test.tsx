@@ -1,3 +1,4 @@
+import { confirmClear } from '../render/tui/confirm-clear.test-support.js';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -198,6 +199,7 @@ it('takes a saved operator preference on the next Home chat build', async () => 
     const { controller } = host.props;
     for (const char of '/clear') controller.handleKey(char, {});
     controller.handleKey('', { return: true });
+    confirmClear(controller);
     await vi.waitFor(() => {
       expect(controller.getSnapshot().submitBusy).toBe(false);
       const current = host.built();

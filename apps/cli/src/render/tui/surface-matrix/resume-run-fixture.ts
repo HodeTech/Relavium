@@ -208,7 +208,10 @@ export const RESUME_RUN_SURFACES: readonly HomeSurface[] = [
     exitKey: 'Esc',
     landmark: 'Resume a session',
     selectedRow: 'Fix the flaky test',
-    legendRow: '↑/↓ select · Enter resume · Tab all directories · Esc close',
+    legendRow: [
+      '↑/↓ select · Enter resume · Tab all folders · Esc close',
+      '↑/↓ select · Enter resume · Tab all folders · PgUp/PgDn page · Esc close',
+    ],
     belowFloor: /Enlarge to 80[x×]24/iu,
     popup: liveBox,
     setup: NATIVE,

@@ -7,11 +7,11 @@ import type { PopupStep } from './popup-reducer.js';
 import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 import { scrubPopupText } from './popup-text.js';
 
-const PAGES = 4,
-  PORT = 5,
-  CONFIRM = 6,
-  RECENT = 7,
-  BATCH = 8;
+const PAGES = 5,
+  PORT = 6,
+  CONFIRM = 7,
+  RECENT = 8,
+  BATCH = 9;
 class ExpiredResults extends Error {}
 const refresh = { key: 'r', verb: 'refresh' };
 const select = { key: ' ', verb: 'select', firstPressOnly: true };
@@ -77,6 +77,13 @@ export function pageControls(
     try {
       state = port.pages?.();
       if (!state) throw new Error('Unavailable');
+      // A broken or expired live list cannot hide existing project grants.
+      let hasResults = false;
+      try {
+        hasResults = !!port.recent?.().length;
+      } catch {
+        hasResults = false;
+      }
       const mode = state.publicPages?.mode;
       const toggle: PopupListRow = {
         id: 'public-pages',
@@ -90,24 +97,13 @@ export function pageControls(
         enterVerb: 'review',
         controls: [refresh],
       };
-      if (mode === 'public' || mode === 'disabled' || mode === 'review') {
+      if (mode === 'review') {
         ctx.setContent(
           PAGES,
           {
             kind: 'list',
-            lead:
-              mode === 'review'
-                ? 'Page access needs review. Stop reads before enabling again.'
-                : mode === 'disabled'
-                  ? 'Off for this project'
-                  : state.publicPages?.status
-                    ? 'Enabled for this project · Inactive here'
-                    : 'Paste an HTTPS URL in chat. Auto can read routine pages.',
-            rows: [
-              mode === 'review'
-                ? { ...toggle, label: 'Stop page reads', tag: 'Needs review' }
-                : toggle,
-            ],
+            lead: 'Page access needs review. Stop reads before enabling again.',
+            rows: [{ ...toggle, label: 'Stop page reads', tag: 'Needs review' }],
           },
           [refresh],
           'review',
@@ -118,7 +114,7 @@ export function pageControls(
       const rows: PopupListRow[] = state.destinations.map((item) => ({
         id: origin(item),
         label: origin(item),
-        tag: item.status,
+        tag: mode === 'public' ? 'Restrict to site' : item.status,
         effect:
           origin(item) +
           ' · ' +
@@ -147,13 +143,18 @@ export function pageControls(
         PAGES,
         {
           kind: 'list',
-          lead: !state.profileAvailable
-            ? 'Page reads unavailable. You can still stop saved choices.'
-            : !state.canSelect
-              ? 'Select a supported model in /models to enable reads.'
-              : rows.length
-                ? 'Project · HTTPS GET only · Select each origin separately'
-                : 'No domains yet · Save a domain first, then select it here.',
+          lead:
+            mode === 'public'
+              ? (state.publicPages?.status ?? 'Available on request · Paste an HTTPS URL in chat')
+              : mode === 'disabled'
+                ? 'Off for this project · Choose a site or enable public reads'
+                : !state.profileAvailable
+                  ? 'Page reads unavailable. You can still stop saved choices.'
+                  : !state.canSelect
+                    ? 'Select a supported model in /models to enable reads.'
+                    : rows.length
+                      ? 'Project · HTTPS GET only · Select each origin separately'
+                      : 'No domains yet · Save a domain first, then select it here.',
           initialRow:
             focus &&
             (rows.some((row) => row.id === focus) || ['domain', 'link', 'recent'].includes(focus))
@@ -161,8 +162,8 @@ export function pageControls(
               : rows[0]?.id,
           rows: [
             ...rows,
-            ...(mode === 'restricted' ? [toggle] : []),
-            ...(port.recent
+            ...(mode !== undefined ? [toggle] : []),
+            ...(hasResults
               ? [{ id: 'recent', label: 'Add from recent results', enterVerb: 'open' }]
               : []),
             { id: 'domain', label: 'Enter a hostname', enterVerb: 'add' },
@@ -187,8 +188,10 @@ export function pageControls(
     try {
       const { saved, effective } = port.refresh();
       const names = port.recent?.() ?? [];
+      const previous = selected.size;
       for (const name of selected)
         if (!names.includes(name) || saved.includes(name)) selected.delete(name);
+      const expired = previous - selected.size;
       const rows = names.map((name) => ({
         id: name,
         label: name,
@@ -209,8 +212,13 @@ export function pageControls(
         {
           kind: 'list',
           lead: names.length
-            ? String(selected.size) + ' selected · Global allowance only'
-            : 'No structured links · Type a hostname or paste a link',
+            ? String(selected.size) +
+              ' selected · ' +
+              (expired ? expired + ' expired or saved · ' : '') +
+              'Global allowance only'
+            : expired
+              ? expired + ' selected results expired. Nothing added.'
+              : 'No structured links · Type a hostname or paste a link',
           initialRow: focus ?? rows[0]?.id,
           rows: [
             ...rows,
@@ -258,6 +266,9 @@ export function pageControls(
             : [
                 ...(view.publicPages
                   ? [
+                      ...(view.publicPages.mode === 'public'
+                        ? ['Replaces public access with this one exact origin.']
+                        : []),
                       'Built-in agent only. Ask, Plan and Accept Edits ask for each read.',
                       'Auto can send paths without asking, even on queued turns. Links with query values ask first. No default page cap. See /settings limits.',
                     ]
@@ -306,7 +317,7 @@ export function pageControls(
           'Global allowance · ' + String(names.length) + ' exact domains across projects',
           ...names,
           'All HTTPS ports, no subdomains. Authored HTTP asks each time and stays off in Auto.',
-          'Starts next launch. Project page access stays off until selected separately. Copy unsent drafts before restarting.',
+          'Starts next launch. Project page access stays separate. Copy unsent drafts before restarting.',
           ...restart(),
           olderVersion,
           ...(edit.rewrite ? ['Saving removes TOML comments and ordering.'] : []),
@@ -365,7 +376,10 @@ export function pageControls(
                     'Auto can read ordinary pages without asking. Other modes ask each time.',
                     'Results go to your chat models · ' + state.labels.join(', '),
                   ]
-                : ['Stop built-in page reads in every mode for this project.']),
+                : [
+                    'Stop built-in page reads in every mode for this project.',
+                    'Already sent requests can finish.',
+                  ]),
               'Authored HTTP domains stay unchanged.',
             ]),
             [],

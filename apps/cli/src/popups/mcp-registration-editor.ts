@@ -1,3 +1,4 @@
+import { MCP_DEADLINES } from '@relavium/mcp';
 import { McpAuthorityDatabaseError } from '@relavium/db';
 import {
   MCP_CONNECT_TIMEOUT_CEILING_MS,
@@ -39,7 +40,7 @@ import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
 
 type Transport = McpServerRegistration['transport'];
 const transports = [
-  { id: 'http', label: 'Streamable HTTP', detail: 'Recommended for an HTTPS server' },
+  { id: 'http', label: 'HTTPS server', detail: 'Streamable HTTP · Sends requests to this address' },
   { id: 'stdio', label: 'Local program', detail: 'Run an executable with separate consent' },
   { id: 'sse', label: 'Legacy SSE', detail: 'For servers that require SSE' },
   { id: 'websocket', label: 'Local WebSocket', detail: 'Requires local endpoint approval' },
@@ -164,6 +165,7 @@ export function openMcpRegistrationEditor(
   prepare: NonNullable<OperatorSettingsPort['mcpPrepare']>,
   owner: PopupWorkOwner | undefined,
   refresh: (namespace: string) => void,
+  nameIssue?: (name: string) => string | undefined,
 ): void {
   const steps: PopupStep[] = [];
   const answers = new Map<number, StepAnswer>();
@@ -181,12 +183,12 @@ export function openMcpRegistrationEditor(
   const newReview = (back: number | undefined): number => {
     const step = addStep(
       {
-        name: 'Review',
+        name: edit.action === 'add' ? '5 · Review and save' : 'Review',
         back,
         content: { kind: 'loading', what: 'Preparing registration review' },
         holds: 'chord',
         chordOnDemand: true,
-        chord: { verb: 'save' },
+        chord: { verb: edit.action === 'remove' ? 'remove' : 'save' },
         enter: 'review',
       },
       (context) => {
@@ -197,7 +199,11 @@ export function openMcpRegistrationEditor(
         }
         context.setContent(
           step,
-          report(['Save this reviewed change to your operator config?']),
+          report([
+            edit.action === 'remove'
+              ? 'Remove this operator registration?'
+              : 'Save this reviewed change to your operator config?',
+          ]),
           [],
           false,
         );
@@ -279,6 +285,11 @@ export function openMcpRegistrationEditor(
 
   const addTimeout = (back: number, selectedTransport: Transport, fields: () => Fields): number => {
     const lines = [
+      'Default timeout · ' +
+        (selectedTransport === 'stdio'
+          ? MCP_DEADLINES.stdioConnectMs
+          : MCP_DEADLINES.networkConnectMs) +
+        ' ms',
       'Connection deadline in milliseconds. Use a whole number from 1 to ' +
         String(MCP_CONNECT_TIMEOUT_CEILING_MS) +
         '.',
@@ -336,7 +347,8 @@ export function openMcpRegistrationEditor(
             ? 'Use an executable name or path. Arguments go on the next step.'
             : websocket
               ? 'Use a local ws:// or wss:// URL and its full path.'
-              : 'Use the full HTTPS server URL. A local HTTP endpoint needs approval.',
+              : (edit.action === 'add' ? '3 of 5 · ' : '') +
+                'Use the full HTTPS server URL. A local HTTP endpoint needs approval.',
           ...keep,
         ],
         back,
@@ -468,7 +480,44 @@ export function openMcpRegistrationEditor(
       ...(edit.action === 'edit' && target !== undefined ? { bearerSecret: null } : {}),
     }));
     let credential: string | null | undefined;
-    next = websocket
+    const options =
+      edit.action === 'add' && selectedTransport === 'http'
+        ? addStep(
+            {
+              name: '4 · Options',
+              back: destination,
+              content: {
+                kind: 'list',
+                lead: 'Set a credential reference or change the connection timeout.',
+                rows: [
+                  {
+                    id: 'default',
+                    label: 'No credential',
+                    detail: 'Default timeout · ' + MCP_DEADLINES.networkConnectMs + ' ms',
+                  },
+                  {
+                    id: 'reference',
+                    label: 'Named credential',
+                    detail: 'Select a reference, then review the timeout',
+                  },
+                  { id: 'timeout', label: 'Change timeout', detail: 'No credential' },
+                ],
+              },
+              enter: 'continue',
+            },
+            (context, row) => {
+              credential = undefined;
+              if (row?.id === 'default')
+                prepareFields(context, quickReview, selectedTransport, targetFields());
+              else if (row?.id === 'reference') context.goToStep(reference);
+              else if (row?.id === 'timeout') context.goToStep(customTimeout);
+            },
+          )
+        : undefined;
+    const quickReview = options === undefined ? -1 : newReview(options);
+    const customTimeout =
+      options === undefined ? -1 : addTimeout(options, selectedTransport, targetFields);
+    const reference = websocket
       ? local
       : addStep(
           textStep(
@@ -479,7 +528,7 @@ export function openMcpRegistrationEditor(
                 ? 'Leave blank to keep the reference, or use - to remove it.'
                 : 'Leave blank for no authentication. Store credential values separately.',
             ],
-            destination,
+            options ?? destination,
           ),
           (context, _row, text) => {
             const value = text?.trim() ?? '';
@@ -505,9 +554,10 @@ export function openMcpRegistrationEditor(
             context.goToStep(timeout);
           },
         );
+    next = options ?? reference;
     const timeout = websocket
       ? localTimeout
-      : addTimeout(next, selectedTransport, () => ({
+      : addTimeout(reference, selectedTransport, () => ({
           ...targetFields(),
           ...(target === undefined ? {} : { allowLocalEndpoint: false }),
           ...(credential === undefined ? {} : { bearerSecret: credential }),
@@ -518,7 +568,7 @@ export function openMcpRegistrationEditor(
   if (edit.action === 'add') {
     addStep(
       {
-        name: 'Transport',
+        name: '1 · Type',
         content: { kind: 'list', lead: 'How does the MCP server connect?', rows: transports },
         enter: 'choose',
       },
@@ -528,11 +578,20 @@ export function openMcpRegistrationEditor(
       },
     );
     const nameStep = addStep(
-      textStep('Registration name', ['Choose a name you will use to find this server.'], 0),
+      textStep(
+        'Registration name',
+        ['2 of 5 · Choose a distinct name. Saved in the operator config on this device.'],
+        0,
+      ),
       (context, _row, text) => {
         const value = text?.trim() ?? '';
         if (!validMcpRegistrationName(value)) {
           context.notify('Enter a visible registration name up to 128 characters.');
+          return;
+        }
+        const issue = nameIssue?.(value);
+        if (issue !== undefined) {
+          context.notify(issue);
           return;
         }
         name = value;
@@ -551,10 +610,40 @@ export function openMcpRegistrationEditor(
           context.notify('Enter a visible registration name up to 128 characters.');
           return;
         }
+        const issue = nameIssue?.(value);
+        if (issue !== undefined) {
+          context.notify(issue);
+          return;
+        }
         showReview(context, review, { action: 'copy', selection: edit.selection, name: value });
       },
     );
     const review = newReview(step);
+  } else if (edit.action === 'remove') {
+    const keep = addStep(
+      {
+        name: 'Remove registration',
+        content: {
+          kind: 'list',
+          rows: [
+            { id: 'keep', label: 'Keep server' },
+            {
+              id: 'remove',
+              label: 'Review removal',
+              effect:
+                'Review affected access. Separate key withdrawal must happen first if needed.',
+            },
+          ],
+        },
+        enter: 'choose',
+      },
+      (context, row) => {
+        if (row?.id === 'remove')
+          showReview(context, review, { action: 'remove', selection: edit.selection });
+        else context.close();
+      },
+    );
+    const review = newReview(keep);
   } else
     initial = {
       step: newReview(undefined),
@@ -587,9 +676,13 @@ export function openMcpRegistrationEditor(
         try {
           const result = change.publish(() => context.signal.throwIfAborted());
           context.close(
-            result.durability === 'confirmed'
-              ? 'MCP registration saved.'
-              : 'MCP registration saved. Disk sync unconfirmed.',
+            'cleanupPending' in result && result.cleanupPending
+              ? 'Saved. Local display cleanup unconfirmed.'
+              : result.durability === 'confirmed'
+                ? edit.action === 'add'
+                  ? 'Saved · No tools checked yet.'
+                  : 'MCP registration saved.'
+                : 'MCP registration saved. Disk sync unconfirmed.',
           );
           refresh(change.namespace);
         } catch (error) {

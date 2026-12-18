@@ -331,6 +331,7 @@ export interface ChatStoreController extends ChatStore {
   stageUsage: (snapshot: { readonly rows: readonly UsageRow[] }, forwarded?: boolean) => void;
   apply: (event: SessionStreamHandleEvent) => void;
   /** Bind the current session's authority for a cap already reached on restore or during a turn. */
+  bindTurnAdvice?: (read: () => import('./chat-recovery.js').TurnAdvice) => void;
   bindSessionTurnCap: (readReachedCap: () => number | undefined) => void;
   /** Add the user's typed text as a transcript entry (REPL submit) — flushes immediately. */
   appendUser: (text: string) => void;
@@ -495,6 +496,7 @@ export function createChatStore(
   let forwarded = false;
   let reports: ResultChips | undefined;
   let queue = EMPTY_QUEUE;
+  let turnAdvice: (() => import('./chat-recovery.js').TurnAdvice) | undefined;
   let readReachedCap: (() => number | undefined) | undefined;
   let turnStopRequested = false;
   let managedCommandNeedsAttention = false;
@@ -1921,6 +1923,9 @@ export function createChatStore(
       };
     },
     getSnapshot: () => snapshot,
+    bindTurnAdvice: (read) => {
+      turnAdvice = read;
+    },
     bindSessionTurnCap: (read) => {
       readReachedCap = read;
       const cap = read();
@@ -1955,7 +1960,13 @@ export function createChatStore(
         : event;
       const next = reduceSessionEvent(
         state,
-        stage && event.type === 'session:turn_completed' ? { ...projected, stage } : projected,
+        event.type === 'session:turn_completed'
+          ? {
+              ...projected,
+              ...(stage ? { stage } : {}),
+              advice: fresh && event.error ? turnAdvice?.() : undefined,
+            }
+          : projected,
       );
       if (fresh && (event.type === 'session:turn_completed' || event.type === 'session:cancelled'))
         stage = undefined;
@@ -2606,7 +2617,7 @@ function detailsDocument(
   const unavailable = selected.networkNotSent
     ? 'Request not sent.'
     : selected.hadSources
-      ? 'Live details expired or unavailable. No request repeated.'
+      ? 'Source details expired or unavailable. No request repeated.'
       : selected.outcome !== 'running' &&
           (selected.toolId === 'web_search' || selected.toolId === 'http_request')
         ? selected.outcome === 'denied'

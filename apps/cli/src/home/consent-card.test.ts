@@ -99,6 +99,7 @@ describe('the card says what Ctrl+Y does', () => {
     const everything = [text.message, text.allow, text.deny, ...text.details].join('\n');
     expect(text.message).toContain("'files'");
     expect(text.message).toContain('on this machine');
+    expect(text.message).toContain('Forget in /permissions');
     expect(text.allow).toContain('on this machine');
     expect(everything).not.toContain('for this run');
     expect(everything).not.toMatch(/this run\b/);

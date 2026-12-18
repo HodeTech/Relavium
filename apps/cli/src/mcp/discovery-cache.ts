@@ -1,3 +1,11 @@
+import {
+  checkedDisplay,
+  displayEntry,
+  displaySchema,
+  displayTool,
+  matchesObservation,
+  type DisplayEntry,
+} from './discovery-display.js';
 import { soleMcpSecretName } from './secret-reference.js';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, opendirSync, realpathSync, renameSync, unlinkSync } from 'node:fs';
@@ -75,11 +83,15 @@ function registrationCacheId(entry: LocalMcpRegistration): string {
 
 type DiscoveryRecord = z.infer<typeof recordSchema>;
 
-function cacheFolder(home: string, create: boolean) {
+function cacheRoot(home: string, create: boolean) {
   const operator = instructionStateDirectory(home, create);
   const root =
     operator === undefined ? undefined : instructionStateChild(operator, 'mcp-cache', create);
-  return root === undefined ? undefined : instructionStateChild(root, 'v1', create);
+  return root;
+}
+function cacheFolder(home: string, create: boolean) {
+  const root = cacheRoot(home, create);
+  return root && instructionStateChild(root, 'v1', create);
 }
 
 /** Compute a cache partition from one exact local declaration and its effective program or destination. */
@@ -87,6 +99,11 @@ export async function mcpDiscoveryKey(
   context: McpRegistrationContext,
   entry: LocalMcpRegistration,
 ): Promise<string | undefined> {
+  const proof = await prepareDiscoveryProof(context, entry);
+  return proof?.();
+}
+
+async function prepareDiscoveryProof(context: McpRegistrationContext, entry: LocalMcpRegistration) {
   const { source, registration } = entry;
   if (
     source === 'operator-alternate' ||
@@ -95,77 +112,89 @@ export async function mcpDiscoveryKey(
   )
     return undefined;
   const home = resolveHomeDir(context);
-  const project = source === 'operator' ? undefined : projectModelKey(context.cwd, home);
-  const configDirectory =
-    source === 'operator' ? undefined : loadRepositoryConfig(context.cwd, home).projectConfigDir;
-  if (source !== 'operator' && (project === undefined || configDirectory === undefined))
-    return undefined;
-  const path =
-    configDirectory === undefined
-      ? globalConfigPath(home)
-      : join(configDirectory, source === 'project' ? 'project.toml' : 'workspace.toml');
-  const revision = readConfigRevision(path, false, true);
-  if (revision === undefined) return undefined;
-  const current =
-    configDirectory === undefined
-      ? parseConfigRevision(path, GlobalConfigSchema, revision)
-      : parseConfigRevision(path, ProjectConfigSchema, revision, { projectLayer: true, home });
-  const row = current.mcp_servers?.find((candidate) => candidate.name === registration.name);
-  if (row === undefined || canonicalJson(row) !== canonicalJson(registration)) return undefined;
-  let proof: unknown;
-  if (registration.transport === 'stdio') {
-    if (registration.command === undefined) return undefined;
-    const spawn = await resolveStdioSpawn(
-      {
-        serverId: mcpServerNamespace(registration.name),
-        provenance: { kind: 'registration', name: registration.name },
-        command: registration.command,
-        args: registration.args,
-        env: registration.env,
-      },
-      context.cwd,
-    );
-    const executable = lstatSync(spawn.resolvedCommand, { bigint: true });
-    const credentials: string[] = [];
-    for (const ref of Object.values(registration.env ?? {})) {
-      const name = soleMcpSecretName(ref);
-      if (name === undefined) return undefined;
-      const credential = inspectStdioSecret(home, name);
-      if (!credential.current || credential.state === 'pending' || credential.state === 'withdrawn')
-        return undefined;
-      // Unmanaged environment fallback has no known credential revision to partition on.
-      if (credential.state !== 'approved') return undefined;
-      credentials.push(credential.token);
+  const spawn =
+    registration.transport === 'stdio' && registration.command !== undefined
+      ? await resolveStdioSpawn(
+          {
+            serverId: mcpServerNamespace(registration.name),
+            provenance: { kind: 'registration', name: registration.name },
+            command: registration.command,
+            args: registration.args,
+            env: registration.env,
+          },
+          context.cwd,
+        )
+      : undefined;
+
+  return () => {
+    const project = source === 'operator' ? undefined : projectModelKey(context.cwd, home);
+    const configDirectory =
+      source === 'operator' ? undefined : loadRepositoryConfig(context.cwd, home).projectConfigDir;
+    if (source !== 'operator' && (project === undefined || configDirectory === undefined))
+      return undefined;
+    const path =
+      configDirectory === undefined
+        ? globalConfigPath(home)
+        : join(configDirectory, source === 'project' ? 'project.toml' : 'workspace.toml');
+    const revision = readConfigRevision(path, false, true);
+    if (revision === undefined) return undefined;
+    const current =
+      configDirectory === undefined
+        ? parseConfigRevision(path, GlobalConfigSchema, revision)
+        : parseConfigRevision(path, ProjectConfigSchema, revision, { projectLayer: true, home });
+    const row = current.mcp_servers?.find((candidate) => candidate.name === registration.name);
+    if (row === undefined || canonicalJson(row) !== canonicalJson(registration)) return undefined;
+    let proof: unknown;
+    if (registration.transport === 'stdio') {
+      if (registration.command === undefined) return undefined;
+      if (!spawn) return undefined;
+      const executable = lstatSync(spawn.resolvedCommand, { bigint: true });
+      const credentials: string[] = [];
+      for (const ref of Object.values(registration.env ?? {})) {
+        const name = soleMcpSecretName(ref);
+        if (name === undefined) return undefined;
+        const credential = inspectStdioSecret(home, name);
+        if (
+          !credential.current ||
+          credential.state === 'pending' ||
+          credential.state === 'withdrawn'
+        )
+          return undefined;
+        // Unmanaged environment fallback has no known credential revision to partition on.
+        if (credential.state !== 'approved') return undefined;
+        credentials.push(credential.token);
+      }
+      proof = [
+        fingerprint(spawn),
+        String(executable.dev),
+        String(executable.ino),
+        String(executable.ctimeNs),
+        credentials,
+      ];
+    } else {
+      if (registration.url === undefined) return undefined;
+      if (registration.auth === undefined) proof = new URL(registration.url).href;
+      else {
+        const target = readMcpNetworkTarget(context, registration.name, entry);
+        const binding =
+          target === undefined ? undefined : inspectMcpNetworkCredential(home, target);
+        if (binding?.ready !== true) return undefined;
+        proof = [target?.endpoint, binding.bindingVersion];
+      }
     }
-    proof = [
-      fingerprint(spawn),
-      String(executable.dev),
-      String(executable.ino),
-      String(executable.ctimeNs),
-      credentials,
-    ];
-  } else {
-    if (registration.url === undefined) return undefined;
-    if (registration.auth === undefined) proof = new URL(registration.url).href;
-    else {
-      const target = readMcpNetworkTarget(context, registration.name, entry);
-      const binding = target === undefined ? undefined : inspectMcpNetworkCredential(home, target);
-      if (binding?.ready !== true) return undefined;
-      proof = [target?.endpoint, binding.bindingVersion];
-    }
-  }
-  const { dev, ino, ctimeNs } = revision.stat;
-  return mcpDigest([
-    'mcp-discovery-v1',
-    source,
-    path,
-    project ?? null,
-    source === 'operator'
-      ? operatorMcpRegistrationVersion(home, registration)
-      : [String(dev), String(ino), String(ctimeNs), canonicalJson(registration)],
-    proof,
-    realpathSync.native(context.cwd),
-  ]);
+    const { dev, ino, ctimeNs } = revision.stat;
+    return mcpDigest([
+      'mcp-discovery-v1',
+      source,
+      path,
+      project ?? null,
+      source === 'operator'
+        ? operatorMcpRegistrationVersion(home, registration)
+        : [String(dev), String(ino), String(ctimeNs), canonicalJson(registration)],
+      proof,
+      realpathSync.native(context.cwd),
+    ]);
+  };
 }
 
 function checkedRecord(value: unknown): DiscoveryRecord | undefined {
@@ -181,16 +210,19 @@ function checkedRecord(value: unknown): DiscoveryRecord | undefined {
   return record;
 }
 
-function readRecord(
-  directory: InstructionStateDirectory,
-  key: string,
-): DiscoveryRecord | undefined {
+function readStamped(directory: InstructionStateDirectory, key: string) {
   try {
     return withStateFile(directory, key, 'read', (entry) => {
-      const { bytes } = readStateFile(entry, RECORD_LIMIT);
+      const { bytes, stat } = readStateFile(entry, RECORD_LIMIT);
       const wire: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
       const record = checkedRecord(wire);
-      return record?.connection === key ? record : undefined;
+      return record?.connection === key
+        ? {
+            record,
+            size: bytes.length,
+            generation: mcpDigest([String(stat.dev), String(stat.ino), String(stat.ctimeNs)]),
+          }
+        : undefined;
     });
   } catch {
     return undefined;
@@ -211,32 +243,202 @@ function removeVerified(directory: InstructionStateDirectory, key: string): bool
   }
 }
 
-function makeRoom(directory: InstructionStateDirectory, replacing: string): boolean {
-  const contents = opendirSync(directory.path);
-  const records: { key: string; stamp: bigint }[] = [];
+function readRecord(directory: InstructionStateDirectory, key: string) {
+  return readStamped(directory, key)?.record;
+}
+
+const DISPLAY = 'display-v1';
+function readDisplay(root: InstructionStateDirectory): DisplayEntry[] {
   try {
-    let inspected = 0;
+    return (
+      withStateFile(root, DISPLAY, 'read', (file) => {
+        const { bytes } = readStateFile(file, RECORD_LIMIT);
+        const parsed = displaySchema.parse(
+          JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+        );
+        return parsed.entries;
+      }) ?? []
+    );
+  } catch {
+    // A damaged private index cannot supply names, even for a valid v1 count.
+    return [];
+  }
+}
+
+function inventory(folder: InstructionStateDirectory, root: boolean) {
+  assertStateDirectory(folder);
+  const contents = opendirSync(folder.path);
+  const names: string[] = [];
+  try {
     for (let entry = contents.readSync(); entry !== null; entry = contents.readSync()) {
-      inspected += 1;
-      if (inspected > MAX_DIRECTORY_ENTRIES) return false;
-      if (entry.name === replacing || !HEX.test(entry.name)) continue;
-      const stat = lstatSync(join(directory.path, entry.name), {
-        bigint: true,
-        throwIfNoEntry: false,
-      });
-      if (stat !== undefined) records.push({ key: entry.name, stamp: stat.mtimeNs });
+      if (names.length >= MAX_DIRECTORY_ENTRIES) throw new Error('Incomplete MCP inventory.');
+      const name = entry.name;
+      if (root && name === 'v1') {
+        names.push(name);
+        continue;
+      }
+      if (!(/^\.pending-[a-f0-9-]{36}$/u.test(name) || (root ? name === DISPLAY : HEX.test(name))))
+        throw new Error('Unexpected MCP cache entry.');
+      withStateFile(folder, name, 'read', () => true);
+      names.push(name);
     }
   } finally {
     contents.closeSync();
   }
-  if (records.length < MAX_RECORDS) return true;
-  records.sort((a, b) => (a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0));
-  let count = records.length;
-  for (const { key } of records) {
-    if (removeVerified(directory, key)) count -= 1;
-    if (count < MAX_RECORDS) return true;
+  assertStateDirectory(folder);
+  return names;
+}
+
+function replace(
+  folder: InstructionStateDirectory,
+  key: string,
+  bytes: Buffer,
+  current: () => void,
+) {
+  if (bytes.length > RECORD_LIMIT) throw new Error('MCP cache record too large.');
+  const staged = '.pending-' + randomUUID();
+  return (
+    withStateFile(folder, staged, 'new', (file) => {
+      let published = false;
+      try {
+        const finished = appendStateFile(file, file.stat, [bytes]);
+        current();
+        assertStateFilePath(folder, file.path, finished);
+        assertStateDirectory(folder);
+        renameSync(file.path, join(folder.path, key));
+        published = true;
+        syncStateDirectory(folder);
+        return true;
+      } finally {
+        if (!published) removeVerified(folder, staged);
+      }
+    }) === true
+  );
+}
+const encode = (entries: DisplayEntry[]) => Buffer.from(JSON.stringify({ v: 1, entries }));
+
+/** Both files are managed under the existing operator claim. No names are
+ * carried forward without the exact private file and its generation. */
+function makeRoom(
+  root: InstructionStateDirectory,
+  directory: InstructionStateDirectory,
+  key: string,
+  now: number,
+  verify: () => void,
+) {
+  const roots = inventory(root, true);
+  const files = inventory(directory, false);
+  const old = readDisplay(root);
+  const kept = [];
+  const remove = (folder: InstructionStateDirectory, name: string) => {
+    verify();
+    if (!removeVerified(folder, name)) throw new Error('MCP cache cleanup incomplete.');
+  };
+  for (const name of roots) if (name.startsWith('.pending-')) remove(root, name);
+  for (const name of files) {
+    if (name === key) continue;
+    const stamp = HEX.test(name) ? readStamped(directory, name) : undefined;
+    if (!stamp || stamp.record.observedAt > now || now - stamp.record.observedAt > TTL_MS) {
+      remove(directory, name);
+      continue;
+    }
+    const item = old.find((row) => row.connection === name);
+    const display =
+      item &&
+      matchesObservation(stamp.record, stamp.generation, item) &&
+      stamp.size + Buffer.byteLength(JSON.stringify(item)) <= RECORD_LIMIT
+        ? item
+        : undefined;
+    kept.push({ name, time: stamp.record.observedAt, size: stamp.size, display });
   }
-  return false;
+  kept.sort((a, b) => b.time - a.time || (a.name < b.name ? -1 : 1));
+  // The next observation and sibling each have a 2 MiB ceiling. Leave
+  // room for the old sibling until its atomic replacement as well.
+  let remaining = (MAX_RECORDS - 3) * RECORD_LIMIT;
+  const entries: DisplayEntry[] = [];
+  for (const [i, record] of kept.entries()) {
+    if (i >= MAX_RECORDS - 1 || remaining < record.size) {
+      remove(directory, record.name);
+      continue;
+    }
+    remaining -= record.size;
+    if (record.display) entries.push(record.display);
+  }
+  syncStateDirectory(directory);
+  return entries;
+}
+
+function writeDisplay(
+  root: InstructionStateDirectory,
+  entries: DisplayEntry[],
+  current: () => void,
+) {
+  let bytes = encode(entries);
+  while (bytes.length > RECORD_LIMIT) {
+    entries.pop();
+    bytes = encode(entries);
+  }
+  return replace(root, DISPLAY, bytes, current);
+}
+
+function verifiedDisplay(
+  root: InstructionStateDirectory,
+  directory: InstructionStateDirectory,
+  key: string,
+  server: string,
+) {
+  const snapshot = readStamped(directory, key);
+  if (!snapshot) return undefined;
+  const item = readDisplay(root).find((row) => row.connection === key);
+  if (
+    !item ||
+    snapshot.size + Buffer.byteLength(JSON.stringify(item)) > RECORD_LIMIT ||
+    !matchesObservation(snapshot.record, snapshot.generation, item)
+  )
+    return undefined;
+  const tools = checkedDisplay(server, item);
+  if (!tools || readStamped(directory, key)?.generation !== snapshot.generation) return undefined;
+  return { tools, record: snapshot.record, generation: snapshot.generation };
+}
+
+/** Used only by the TUI for a selected row. Do not put tool names on the shell list. */
+export async function readMcpToolDisplay(
+  context: McpRegistrationContext,
+  entry: LocalMcpRegistration,
+) {
+  try {
+    const home = resolveHomeDir(context);
+    const root = cacheRoot(home, false);
+    const directory = cacheFolder(home, false);
+    if (!root || !directory) return undefined;
+    const proof = await prepareDiscoveryProof(context, entry);
+    const key = proof?.();
+    if (!key) return undefined;
+    const record = verifiedDisplay(
+      root,
+      directory,
+      key,
+      mcpServerNamespace(entry.registration.name),
+    );
+    const now = Date.now();
+    if (
+      !record ||
+      retired.has(record.generation) ||
+      record.record.registration !== registrationCacheId(entry) ||
+      record.record.unsupported ||
+      record.record.observedAt > now ||
+      now - record.record.observedAt > TTL_MS ||
+      proof?.() !== key
+    )
+      return undefined;
+    return {
+      rows: record.tools,
+      checkedAt: record.record.observedAt,
+      generation: record.generation,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 interface CacheSummary {
@@ -290,35 +492,96 @@ export function readMcpDiscoverySummaries(home: string, now = Date.now()) {
   };
 }
 
-function toolDigests(server: string, live: McpDiscovery): readonly string[] | undefined {
-  if (live.hasUnadmittedTools === true) return undefined;
+function displayRows(server: string, live: McpDiscovery) {
+  if (live.hasUnadmittedTools === true || live.ambiguousIds?.length || live.omittedCount)
+    return undefined;
   const admitted = buildServerToolDefs(server, live.tools);
   if (admitted.skipped.length !== 0 || admitted.defs.length !== live.tools.length) return undefined;
-  return admitted.defs.map((tool) => mcpDigest([tool.id, canonicalJson(tool.llmVisibleParams)]));
+  return Array.from(admitted.admitted, ([tool, source]) =>
+    displayTool(
+      server,
+      mcpDigest([tool.id, canonicalJson(tool.llmVisibleParams)]),
+      tool.id,
+      source.name,
+    ),
+  );
 }
+
+// Registration revisions invalidate old views even if later physical cleanup fails.
+export function retireMcpDisplay(home: string, entry: LocalMcpRegistration): boolean {
+  try {
+    const root = cacheRoot(home, false);
+    const folder = cacheFolder(home, false);
+    if (!root || !folder) return true;
+    return withMcpOperatorClaim(home, (verify) => {
+      const files = inventory(folder, false);
+      const removed = new Set<string>();
+      for (const key of files) {
+        if (!HEX.test(key) || readRecord(folder, key)?.registration !== registrationCacheId(entry))
+          continue;
+        verify();
+        if (!removeVerified(folder, key)) return false;
+        removed.add(key);
+      }
+      syncStateDirectory(folder);
+      return writeDisplay(
+        root,
+        readDisplay(root).filter((item) => !removed.has(item.connection)),
+        verify,
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
+const retired = new Set<string>();
 
 // Capture before the listing starts. An event or a contradictory first listing can
 // only invalidate the exact generation present at the beginning of this connection.
 export function mcpDiscoveryInvalidation(home: string, key: string) {
-  const directory = cacheFolder(home, false);
-  const previous = directory === undefined ? undefined : readRecord(directory, key);
-  if (directory === undefined || previous === undefined) return undefined;
+  let directory;
+  try {
+    directory = cacheFolder(home, false);
+  } catch {
+    // A registration can be readable for an explicit keyless check without
+    // private operator state. There is no verified generation to retire.
+    return undefined;
+  }
+  const stamp = directory && readStamped(directory, key);
+  if (!directory || !stamp) return undefined;
+  const previous = stamp.record;
   const invalidate = () => {
+    retired.add(stamp.generation);
+    if (retired.size > MAX_DIRECTORY_ENTRIES) retired.delete(retired.values().next().value ?? '');
     try {
       withMcpOperatorClaim(home, (verify) => {
         verify();
-        const current = readRecord(directory, key);
-        if (current !== undefined && canonicalJson(current) === canonicalJson(previous))
-          removeVerified(directory, key);
+        if (readStamped(directory, key)?.generation !== stamp.generation) return;
+        if (!removeVerified(directory, key)) return;
+        syncStateDirectory(directory);
+        const root = cacheRoot(home, false);
+        if (root)
+          writeDisplay(
+            root,
+            readDisplay(root).filter((item) => item.connection !== key),
+            verify,
+          );
       });
     } catch {
       // A failed cache cleanup cannot restore runtime authority.
     }
   };
   return (server: string, live: McpDiscovery) => {
-    const expected = toolDigests(server, live);
+    const projected = displayRows(server, live);
+    const expected = projected?.map((row) => row.digest);
+    const root = cacheRoot(home, false);
+    const display = root && verifiedDisplay(root, directory, key, server);
     if (
       expected === undefined ||
+      (display &&
+        canonicalJson(display.record) === canonicalJson(previous) &&
+        canonicalJson(display.tools) !== canonicalJson(projected)) ||
       previous.unsupported === true ||
       previous.protocolVersion !== live.identity.protocolVersion ||
       previous.peer !== mcpDigest([live.identity.peerVersion]) ||
@@ -339,12 +602,14 @@ export async function retainMcpDiscovery(
   assertAdmitting: () => void,
   stillCurrent: () => boolean,
   unsupported = false,
+  onPublished?: (generation: string) => void,
 ): Promise<boolean> {
   if (!HEX.test(key)) return false;
   const home = resolveHomeDir(context);
   const server = mcpServerNamespace(entry.registration.name);
-  const tools = toolDigests(server, live);
-  if (tools === undefined) return false;
+  const rows = displayRows(server, live);
+  if (!rows) return false;
+  const tools = rows.map((row) => row.digest);
   const record = checkedRecord({
     v: 1,
     connection: key,
@@ -363,36 +628,44 @@ export async function retainMcpDiscovery(
     const current = readMcpRegistrations(context).find(
       ({ registration }) => registration.name === entry.registration.name,
     );
-    if (current === undefined || (await mcpDiscoveryKey(context, current)) !== key) return false;
+
+    if (
+      !current ||
+      current.source !== entry.source ||
+      canonicalJson(current.registration) !== canonicalJson(entry.registration)
+    )
+      return false;
+    const proof = await prepareDiscoveryProof(context, current);
+    if (!proof || proof() !== key) return false;
     assertAdmitting();
     return withMcpOperatorClaim(
       home,
       (verify) => {
+        const guard = () => {
+          assertAdmitting();
+          verify();
+          if (!stillCurrent() || proof() !== key)
+            throw new Error('MCP discovery is no longer current.');
+        };
+        guard();
+        const root = cacheRoot(home, true);
         const directory = cacheFolder(home, true);
-        if (directory === undefined) return false;
+        if (!root || !directory) return false;
         const previous = readRecord(directory, key);
-        if (previous !== undefined && previous.startedAt >= startedAt) return true;
-        if (!makeRoom(directory, key)) return false;
-        const staged = '.pending-' + randomUUID();
-        return (
-          withStateFile(directory, staged, 'new', (file) => {
-            let published = false;
-            try {
-              const finished = appendStateFile(file, file.stat, [bytes]);
-              verify();
-              assertAdmitting();
-              if (!stillCurrent()) return false;
-              assertStateFilePath(directory, file.path, finished);
-              assertStateDirectory(directory);
-              renameSync(file.path, join(directory.path, key));
-              published = true;
-              syncStateDirectory(directory);
-              return true;
-            } finally {
-              if (!published) removeVerified(directory, staged);
-            }
-          }) === true
-        );
+        if (previous && previous.startedAt >= startedAt) return false;
+        const entries = makeRoom(root, directory, key, Date.now(), guard);
+        if (!replace(directory, key, bytes, guard)) return false;
+        const winner = readStamped(directory, key);
+        if (!winner || canonicalJson(winner.record) !== canonicalJson(record)) return false;
+        const display = displayEntry(record, winner.generation, rows);
+        if (winner.size + Buffer.byteLength(JSON.stringify(display)) > RECORD_LIMIT) return false;
+        if (!writeDisplay(root, [display, ...entries], guard)) return false;
+        guard();
+        if (verifiedDisplay(root, directory, key, server)?.generation !== winner.generation)
+          return false;
+        guard();
+        onPublished?.(winner.generation);
+        return true;
       },
       true,
     );

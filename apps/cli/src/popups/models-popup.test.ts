@@ -131,10 +131,14 @@ describe('the rows of the first step', () => {
       NAME,
     );
     expect(rows.map((row) => [row.id, row.label, row.detail])).toEqual([
-      [GRADED, GRADED, 'current · 200K ctx · $3 / $15 per M · Anthropic'],
-      ['old-x', 'old-x', '$3 / $15 per M · Anthropic · deprecated'],
+      [
+        modelRowId(model(GRADED, 'anthropic')),
+        GRADED,
+        'current · 200K ctx · $3 / $15 per M · Anthropic',
+      ],
+      [modelRowId(model('old-x', 'anthropic')), 'old-x', '$3 / $15 per M · Anthropic · deprecated'],
       // After the models this person can use, the row that refreshes the list (the host answers `Enter` on it; a letter is the filter's).
-      [MODELS_REFRESH_ROW, 'Refresh the list', 'check connected accounts'],
+      [MODELS_REFRESH_ROW, 'Refresh the list', 'list account models · no model test'],
     ]);
     expect(rows.every((row) => row.enabled !== false)).toBe(true);
   });
@@ -150,11 +154,11 @@ describe('the rows of the first step', () => {
       NAME,
     );
     expect(rows.map((row) => row.id)).toEqual([
-      OPENAI,
+      modelRowId(model(OPENAI, 'openai')),
       MODELS_REFRESH_ROW,
       'unavailable-section',
-      'gemini-2.5-pro',
-      'gpt-x',
+      modelRowId(model('gemini-2.5-pro', 'gemini')),
+      modelRowId(model('gpt-x', 'openai')),
     ]);
     expect(rows[2]).toMatchObject({
       label: 'Unavailable for chat',
@@ -330,7 +334,7 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
     const form = scopeForm(facts({ entry: entry(OPENAI) }));
     expect(form.summary).toBe('gpt-5  400K ctx · $1.25 / $10 per M · OpenAI');
     expect(form.tabs).toMatchObject({
-      label: 'Reasoning effort',
+      label: 'Reasoning effort · current · medium',
       verb: 'effort',
       initial: 'medium',
     });
@@ -338,8 +342,8 @@ describe('the second step in a chat (popup-models-step2-80x24.png)', () => {
     // ADR-0148 §3: another provider, so the scope is not pre-selected to "This chat" (the conversation would go to it on an `Enter`).
     expect(form.radio).toMatchObject({ label: 'Apply to', verb: 'scope', initial: 'new' });
     expect(form.radio?.options.map((option) => [option.id, option.label, option.detail])).toEqual([
-      ['chat', 'This chat', 'switches the model now; the conversation stays'],
-      ['new', 'New chats', 'saves it as your default; this chat stays'],
+      ['chat', 'This chat', 'keeps mode and partial history, resets approvals'],
+      ['new', 'New chats', 'operator default, this chat stays'],
     ]);
     expect(form.radio?.options[0]?.warning).toBe(
       'This chat moves from Anthropic to OpenAI. Your messages and short tool receipts are sent to OpenAI.',
@@ -496,7 +500,7 @@ describe('the spec, its legends and its answers', () => {
     const first = withGlyphForm(false, () => popupLegend(frame));
     expect(first.items).toEqual([
       { keys: '↑/↓', verb: 'select' },
-      { keys: 'Enter', verb: 'next' },
+      { keys: 'Enter', verb: 'review' },
     ]);
     expect(first.exit).toMatchObject({ class: 'close', keys: 'Esc' });
     const form = scopeForm(facts({ entry: entry(OPENAI) }));
@@ -774,6 +778,8 @@ it('keeps a native favorite, alias and visibility on its real default beside a n
   expect(currentModelEntry([named, native], 'same', 'openai')).toBe(native);
   expect(currentModelEntry([named, native], 'same', 'openai', named.deployment)).toBe(named);
   expect(
-    modelRows([named, native], 'same', NAME, 'openai').filter((row) => row.label === 'mine'),
+    modelRows([named, native], 'same', NAME, 'openai').filter(
+      (row) => row.label === 'openai / mine · same',
+    ),
   ).toHaveLength(1);
 });

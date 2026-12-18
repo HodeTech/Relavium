@@ -391,6 +391,10 @@ export function effortAnnouncement(label: string, already: boolean): string {
 
 /** What a host asks for when it opens a setting. */
 export interface SettingsOpenRequest {
+  /** Back from a nested manager. Never called for host teardown. */
+  readonly returnToSettings?: () => void;
+  /** Retain a bare permissions command while replacing its root asynchronously. */
+  readonly holdCommand?: () => () => void;
   readonly host: PopupHost;
   readonly port: SettingsPort;
   readonly command: SettingsKind | 'operator';
@@ -413,12 +417,17 @@ export interface SettingsOpenRequest {
  * a fault of its own, as `openReport`'s caller does.
  */
 export async function openSettings(request: SettingsOpenRequest): Promise<void> {
-  if (request.command === 'operator') {
-    if (request.port.operator === undefined) return;
-    const { openOperatorSettings } = await import('./operator-settings-session.js');
-    openOperatorSettings(request, request.port.operator);
-    return;
+  const release = request.holdCommand?.();
+  try {
+    if (request.command === 'operator') {
+      if (request.port.operator === undefined) return;
+      const { openOperatorSettings } = await import('./operator-settings-session.js');
+      openOperatorSettings(request, request.port.operator);
+      return;
+    }
+    const { openSettingsPopup } = await import('./settings-session.js');
+    openSettingsPopup({ ...request, command: request.command });
+  } finally {
+    release?.();
   }
-  const { openSettingsPopup } = await import('./settings-session.js');
-  openSettingsPopup({ ...request, command: request.command });
 }

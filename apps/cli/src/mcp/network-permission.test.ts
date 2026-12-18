@@ -28,6 +28,7 @@ import * as authority from './authority-store.js';
 import * as config from '../config/load.js';
 import * as custody from './network-custody.js';
 import * as servers from '../engine/mcp-servers.js';
+import { mcpDiscoveryKey, retainMcpDiscovery } from './discovery-cache.js';
 import { readMcpManagementView } from './management-view.js';
 import { prepareMcpConnectionReview } from './connection-review.js';
 import { prepareMcpAttachmentReview } from './attachment-review.js';
@@ -627,6 +628,105 @@ describe.skipIf(process.platform === 'win32')(
         expect(read()).toEqual(kind === 'partial' ? [lookup] : []);
       },
     );
+
+    it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+      '%s browses twelve saved tools, two attachments and one Auto choice without a connection',
+      async (surface) => {
+        const selected = target();
+        const observed: McpDiscovery = {
+          ...discovery,
+          tools: [
+            ...discovery.tools,
+            ...Array.from({ length: 9 }, (_, i) => ({
+              name: 'extra_' + i,
+              inputSchema: { type: 'object' },
+            })),
+          ],
+        };
+        const token = approveMcpAttachment(
+          selected,
+          observed,
+          [lookup, publish],
+          undefined,
+          accept,
+        );
+        prepareNetworkAuto(selected, token, recipients, { isTTY: true })
+          .review([lookup])
+          .publish(accept);
+        const entry = selected.entry;
+        const partition = await mcpDiscoveryKey(context, entry);
+        if (!partition) throw new Error('missing partition');
+        expect(
+          await retainMcpDiscovery(
+            context,
+            entry,
+            partition,
+            observed,
+            Date.now(),
+            accept,
+            () => true,
+          ),
+        ).toBe(true);
+        const connect = vi
+          .spyOn(servers, 'connectAgentMcp')
+          .mockRejectedValue(new Error('unexpected connection'));
+        const runtime = createStartingModeRuntime(loadResolvedConfig(context), true);
+        const operator = createOperatorSettingsPort(
+          runtime,
+          context.cwd,
+          { configPath: undefined },
+          accept,
+          undefined,
+          {
+            network: {
+              profiles,
+              tty: { isTTY: true },
+              recipients: () => ({ ...recipients, labels: ['Approved model'] }),
+            },
+          },
+        );
+        const rig = settingsRig();
+        const key = (button: Parameters<typeof rig.press>[1] = ENTER) => {
+          rig.settle();
+          rig.press('', button);
+        };
+        const details = () => {
+          const frame = rig.host.getSnapshot().frame;
+          if (!frame) return '';
+          const content = currentStep(frame).state.content;
+          return content.kind === 'report' ? content.lines.join(' ') : '';
+        };
+        try {
+          rig.open({ operator }, 'mcp', surface);
+          await vi.waitFor(() => expect(rig.rows().highlighted).toBe('server/operator/team'));
+          key();
+          key(DOWN);
+          key(DOWN);
+          expect(rig.rows().highlighted).toBe('tools');
+          key();
+          await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('Filter · All 12'));
+          expect(rig.rows().all.join(' ')).toContain('Filter · Attached 2');
+          expect(rig.rows().all.join(' ')).toContain('Filter · Auto 1');
+          key();
+          expect(details()).toContain('mcp_team_lookup');
+          expect(details()).toContain('Allowed');
+          expect(details()).toContain('Check when connecting');
+          key({ escape: true });
+          rig.settle();
+          rig.host.paste('extra_8');
+          expect(rig.rows().all.join(' ')).toContain('extra_8');
+          expect(rig.rows().all.join(' ')).not.toContain('lookup');
+          key({ escape: true });
+          expect(rig.rows().all.join(' ')).toContain('lookup');
+          key({ escape: true });
+          expect(rig.rows().all.join(' ')).toContain('Attach tools');
+          expect(connect).not.toHaveBeenCalled();
+          expect(permittedNetworkTools(selected, token)).toEqual([lookup, publish]);
+        } finally {
+          rig.host.dispose();
+        }
+      },
+    );
     it.each(['home', 'home-chat', 'standalone-chat'] as const)(
       '%s manages distinct Auto consent without another connection',
       async (surface) => {
@@ -836,7 +936,7 @@ describe.skipIf(process.platform === 'win32')(
           rig.open({ operator }, 'mcp', 'home');
           await vi.waitFor(() => expect(rig.rows().highlighted).toBe('server/operator/team'));
           key();
-          if (action !== 'first') expect(rig.rows().all.join(' ')).toContain('tools for Auto');
+          if (action !== 'first') expect(rig.rows().all.join(' ')).toContain('Allow in Auto ·');
           const open = action === 'first' ? 'test' : action;
           for (let i = 0; i < rig.rows().all.length && rig.rows().highlighted !== open; i++)
             key(DOWN);
@@ -864,7 +964,7 @@ describe.skipIf(process.platform === 'win32')(
             expect(report()).toContain('Auto allowed');
             return;
           }
-          expect(rig.rows().all.join(' ')).not.toContain('tools for Auto');
+          expect(rig.rows().all.join(' ')).not.toContain('Allow in Auto ·');
           key();
           expect(report()).not.toContain('Auto allowed');
           expect(report()).toMatch(/mcp_team_publish . Auto off/u);
@@ -1425,69 +1525,83 @@ describe.skipIf(process.platform === 'win32')(
         rig.host.dispose();
       }
     });
-    it('returns to the same limited permissions row after full management', async () => {
-      prepareMcpRegistration(context, {
-        action: 'add',
-        registration: { ...registration, name: 'other' },
-      }).publish();
-      const runtime = createStartingModeRuntime(loadResolvedConfig(context), true);
-      const operator = createOperatorSettingsPort(
-        runtime,
-        context.cwd,
-        { configPath: undefined },
-        accept,
-      );
-      const rig = settingsRig();
-      const key = (button: Parameters<typeof rig.press>[1] = ENTER, input = '') => {
-        rig.settle();
-        rig.press(input, button);
-      };
-      const choose = (id: string) => {
-        for (let n = 0; n < rig.rows().all.length && rig.rows().highlighted !== id; n++) key(DOWN);
-        expect(rig.rows().highlighted).toBe(id);
-        key();
-      };
-      try {
-        expect(
-          rig.open(
-            {
-              operator,
-              permissions: {
-                port: {
-                  surface: 'chat',
-                  load: () => ({ session: [] }),
-                  withdraw: () => ({ tone: 'done', text: 'Done' }),
+    it.each(['home', 'standalone-chat'] as const)(
+      'returns to the same limited permissions row after full management on %s',
+      async (surface) => {
+        prepareMcpRegistration(context, {
+          action: 'add',
+          registration: { ...registration, name: 'other' },
+        }).publish();
+        const runtime = createStartingModeRuntime(loadResolvedConfig(context), true);
+        const operator = createOperatorSettingsPort(
+          runtime,
+          context.cwd,
+          { configPath: undefined },
+          accept,
+        );
+        const closed = vi.fn();
+        const rig = settingsRig();
+        const key = (button: Parameters<typeof rig.press>[1] = ENTER, input = '') => {
+          rig.settle();
+          rig.press(input, button);
+        };
+        const choose = (id: string) => {
+          for (let n = 0; n < rig.rows().all.length && rig.rows().highlighted !== id; n++)
+            key(DOWN);
+          expect(rig.rows().highlighted).toBe(id);
+          key();
+        };
+        try {
+          expect(
+            rig.open(
+              {
+                operator,
+                permissions: {
+                  port: {
+                    surface: surface === 'home' ? 'project' : 'chat',
+                    load: () => ({ session: [] }),
+                    withdraw: () => ({ tone: 'done', text: 'Done' }),
+                  },
+                  mode: () => 'ask',
                 },
-                mode: () => 'ask',
               },
-            },
-            'permissions',
-          ).opened,
-        ).toBe(true);
-        key({}, 'm');
-        await vi.waitFor(() => expect(rig.rows().all.length).toBeGreaterThan(2));
-        const frame = rig.host.getSnapshot().frame;
-        if (!frame) throw new Error('missing frame');
-        key(DOWN);
-        const selected = rig.rows().highlighted;
-        expect(selected).toContain('server/operator/');
-        key();
-        expect(rig.rows().all.join(' ')).not.toContain('Test connection');
-        choose('manage');
-        await vi.waitFor(() => expect(rig.rows().highlighted).toBe(selected));
-        key({ upArrow: true });
-        expect(rig.rows().highlighted).not.toBe(selected);
-        key();
-        expect(rig.rows().all.join(' ')).toContain('Test connection');
-        key({ escape: true });
-        key({ escape: true });
-        await vi.waitFor(() => expect(rig.rows().highlighted).toBe(selected));
-        key();
-        expect(rig.rows().all.join(' ')).toContain('Manage in /mcp');
-      } finally {
-        rig.host.dispose();
-      }
-    });
+              'permissions',
+              surface,
+              surface === 'home' ? { closed } : {},
+            ).opened,
+          ).toBe(true);
+          key({}, 'm');
+          await vi.waitFor(() => expect(rig.rows().all.length).toBeGreaterThan(2));
+          const frame = rig.host.getSnapshot().frame;
+          if (!frame) throw new Error('missing frame');
+          key(DOWN);
+          const selected = rig.rows().highlighted;
+          expect(selected).toContain('server/operator/');
+          key();
+          expect(rig.rows().all.join(' ')).not.toContain('Test connection');
+          choose('manage');
+          await vi.waitFor(() => expect(rig.rows().highlighted).toBe(selected));
+          key({ upArrow: true });
+          expect(rig.rows().highlighted).not.toBe(selected);
+          key();
+          expect(rig.rows().all.join(' ')).toContain('Test connection');
+          key({ escape: true });
+          key({ escape: true });
+          await vi.waitFor(() => expect(rig.rows().highlighted).toBe(selected));
+          key();
+          expect(rig.rows().all.join(' ')).toContain('Manage in /mcp');
+          expect(closed).not.toHaveBeenCalled();
+          key({ escape: true });
+          key({ escape: true });
+          expect(rig.rows().all.join(' ')).toContain('Repository commands');
+          expect(closed).not.toHaveBeenCalled();
+          key({ escape: true });
+          expect(closed).toHaveBeenCalledTimes(surface === 'home' ? 1 : 0);
+        } finally {
+          rig.host.dispose();
+        }
+      },
+    );
     it('shows a paused guided decision and lets the user stop it before choosing Search', async () => {
       prepareMcpRegistration(context, {
         action: 'edit',

@@ -370,7 +370,11 @@ const REVIEW_DRAFT = exitKey.close('Ctrl+C', 'review draft');
 const REVIEW_EXIT = exitKey.close('Ctrl+C', 'review exit');
 function landingInterrupt(state: LandingHintState) {
   if (state.draft.text || state.hasAttachments) return REVIEW_DRAFT;
-  return state.recovery ? REVIEW_EXIT : EXIT_TWICE;
+  return state.recovery
+    ? REVIEW_EXIT
+    : state.runCanBeShown || state.counts.attention + state.counts.runs + state.counts.sessions > 0
+      ? EXIT_TWICE
+      : exitKey.leave('exit', 'Ctrl+D');
 }
 /** The same key once it is armed: the second press leaves. */
 export const EXIT_AGAIN = exitKey.leave('exit (again)', 'Ctrl+C');
@@ -410,13 +414,8 @@ export function mentionListRows(rows: number, windowRows: number): number {
 
 /** The palette's own key, written first wherever the prompt is empty. */
 const SLASH_COMMANDS: LegendKey = { keys: '/', verb: 'commands' };
-/** The way to start a chat that is always there on a landing with nothing to continue. */
-const TYPE_A_MESSAGE: LegendItem = { text: 'type a message to chat' };
 /** `Tab` fills the landing prompt's example in (ADR-0146 §1): named only where the example is on screen, an empty prompt on the landing. */
 const TAB_FILLS_EXAMPLE: LegendKey = { keys: 'Tab', verb: 'fill the example' };
-/** What `Enter` does with no key, the draft kept (ADR-0146 §5). */
-const REVIEW_MODELS: LegendKey = { keys: 'Enter', verb: 'review models' };
-const CONNECT_A_PROVIDER: LegendKey = { keys: 'Enter', verb: 'connect a provider' };
 /** `↑` from the docked prompt's first line goes back onto the list's last row. */
 const BACK_TO_LIST: LegendKey = { keys: '↑', verb: 'back to the list' };
 /** The work page's way back, as its first row draws it (dim). */
@@ -444,16 +443,15 @@ function draftItems(
   newline: number | 'required',
   kept: number | 'required' = 'required',
 ): readonly HintPart[] {
+  if (state.draft.trimStart().startsWith('!'))
+    return [{ item: { text: '! commands work inside a chat' }, priority: 'required' }];
   if (isSlashCommandLine(state.draft))
     return [
       { item: { keys: 'Enter', verb: 'run' }, priority: 'required' },
       { item: NEWLINE, priority: newline },
     ];
   if (state.keyless || state.modelSetupRequired === true)
-    return [
-      { item: state.keyless ? CONNECT_A_PROVIDER : REVIEW_MODELS, priority: 'required' },
-      { item: { text: 'your message is kept' }, priority: kept },
-    ];
+    return [{ item: { text: 'your message is kept' }, priority: kept }];
   return [
     { item: { keys: 'Enter', verb: 'start the chat' }, priority: 'required' },
     { item: NEWLINE, priority: newline },
@@ -464,6 +462,7 @@ function draftItems(
 export interface LandingHintState {
   readonly inlineNotice?: string | undefined;
   readonly hasAttachments?: boolean | undefined;
+  readonly fileCount?: number | undefined;
   readonly recovery?: boolean | undefined;
   readonly interruptArmed: boolean;
   readonly draft: EditorState;
@@ -508,18 +507,7 @@ function emptyLandingParts(
   state: LandingHintState,
   indicator: IndicatorParts | undefined,
 ): readonly HintPart[] {
-  // No key and no run to show: `Enter` connects one. With an indicator beside it the call gives way before the counts do (the status line
-  // above says it too).
-  const action = state.runCanBeShown
-    ? undefined
-    : state.keyless
-      ? CONNECT_A_PROVIDER
-      : state.modelSetupRequired === true
-        ? REVIEW_MODELS
-        : undefined;
   const parts: HintPart[] = [];
-  if (action !== undefined)
-    parts.push({ item: action, priority: indicator === undefined ? 'required' : 1 });
   // Preserve a named urgent item beside the wider plain Down label.
   const compact = plainFormInForce() && state.urgent !== undefined && state.columns < 80;
   parts.push({
@@ -531,7 +519,7 @@ function emptyLandingParts(
     for (const extra of indicator.extras) parts.push({ item: extra, priority: 'required' });
     if (indicator.sessions !== undefined) parts.push({ item: indicator.sessions, priority: 3 });
     if (indicator.runs !== undefined) parts.push({ item: indicator.runs, priority: 2 });
-  } else if (action === undefined) parts.push({ item: TYPE_A_MESSAGE, priority: 1 });
+  }
   // The example is on screen (and `Tab` fills it in) only behind a prompt with nothing in it at all, not behind a blank draft (CO77).
   if (state.draft.text.length === 0)
     parts.push({ item: TAB_FILLS_EXAMPLE, priority: indicator === undefined ? 2 : 0 });
@@ -676,12 +664,8 @@ function urgentHint(
 /**
  * The landing's hint (page 1). Armed, only the second `Ctrl+C`. With a draft, the draft's own keys and then the indicator's head; what gives
  * way first is `[Ctrl+J] newline`, then the head (OB73: the `↓ N need you` cue is the landing's one sign of a gate that waits, and it stays at 80
- * columns while the person types). With an empty prompt (or one of spaces alone, which `Enter` treats as empty): (no key) `Enter connect a
- * provider`, `[/] commands`, then the INDICATOR when there is something to continue
- * (`↓ 1 needs you` in the warning role, then the session and run counts; with no attention row the `↓` stands on the first count), else `type a
- * message to chat`, then `Tab fill the example`; `[Ctrl+C] exit (twice)` last. What does not fit the row is dropped: the example first, then the
- * call to connect (the status line says it), then the runs, then the sessions; never `[/] commands`, never the `↓`, never the exit. With
- * nothing to continue it is the empty Home's hint as it was.
+ * columns while the person types). With an empty prompt, keep commands, the indicator when there is work to continue,
+ * and Tab only with an example. The status line owns the connection action. Ctrl+D applies only to an empty prompt.
  *
  * With an item under Attention (MVP-11 unit 7, the maintainer's ruling 5) the indicator's head NAMES the most urgent one instead of counting:
  * `↓ release-notes needs approval · expires in 5m · +2 more need you`, then the true session and run counts. At narrow widths it gives up, in
@@ -702,6 +686,11 @@ export function landingHint(state: LandingHintState, width: (text: string) => nu
       state.columns,
       plainFormInForce(),
     );
+  if (state.fileCount) {
+    const count =
+      String(state.fileCount) + (state.fileCount === 1 ? ' file attached' : ' files attached');
+    return hintRow([{ text: count }], exitKey.step('Esc', 'review discard'), []);
+  }
   if (state.urgent !== undefined) {
     const named = urgentHint(state, state.urgent, width);
     if (named !== undefined) return named;
@@ -734,7 +723,7 @@ const PARKED_ENTER_VERB: Readonly<Record<ParkedRunKind, string>> = {
   several: 'open',
   media: 'ask to continue',
   'media-unverified': 'why',
-  admission: 'review closure',
+  admission: 'review permanent closure',
   none: 'say why',
 };
 
@@ -776,8 +765,7 @@ export interface WorkHintState {
 /** `Enter` on the empty docked prompt: the run this Home hosts when it can be shown, else (no key) the provider setup, else the palette's key. */
 function emptyDockedItem(state: WorkHintState, runShowItem: LegendKey): LegendItem {
   if (state.runCanBeShown) return runShowItem;
-  if (state.modelSetupRequired === true) return REVIEW_MODELS;
-  return state.keyless ? CONNECT_A_PROVIDER : SLASH_COMMANDS;
+  return SLASH_COMMANDS;
 }
 
 /**

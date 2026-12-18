@@ -144,6 +144,8 @@ export class NativePromptVisibilityRefusedError extends Error {
   }
 }
 export interface NativePromptOption {
+  /** A discoverable saved chat outside this host's workspace. Never a resume target. */
+  readonly otherFolder?: true;
   readonly value: string;
   readonly label: string;
   readonly hint?: string;
@@ -896,15 +898,6 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     snapshot.options[snapshot.selected]?.guarded === true;
   /** Whether a chord card is open: what a `Ctrl+Y` would try to answer. */
   const onChordCard = (): boolean => snapshot.kind === 'chord' && settle !== undefined;
-  /**
-   * Session pickers wrap in cards and stop at the ends of a popup page.
-   * Searchable option pickers own navigation across their page boundaries.
-   */
-  const pickerStops = (key: Key): boolean =>
-    snapshot.popup !== undefined &&
-    snapshot.picker?.purpose !== 'choose' &&
-    ((key.upArrow && snapshot.selected <= 0) ||
-      (key.downArrow && snapshot.selected >= snapshot.options.length - 1));
   /** A submit of a text or password prompt: the caller's validator decides, and a rejection stays visible until the person edits. */
   const submitEditor = (): void => {
     if (invalid) return;
@@ -951,7 +944,12 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     stamp: ChordStamp,
   ): void => {
     if (snapshot.kind === 'picker') {
-      if (pickerStops(key)) return;
+      if (
+        snapshot.picker?.purpose !== 'choose' &&
+        submitted &&
+        ((boundary >= 0 && input !== '\r') || visibility?.(snapshot) !== true)
+      )
+        return;
       picker?.input(boundary >= 0 ? '' : input, submitted ? { ...key, return: true } : key);
     } else if (snapshot.kind === 'select') routeSelect(key, submitted, stamp);
     else routeEditor(input, key, submitted);
@@ -1207,7 +1205,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
               ...withoutFinal(snapshot),
               kind: 'picker',
               message: sanitizeInline(options.message),
-              note: '',
+              note: state.notice ?? '',
               options: state.options,
               selected: state.selected,
               display: state.display,

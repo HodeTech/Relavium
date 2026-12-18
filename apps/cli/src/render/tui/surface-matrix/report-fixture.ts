@@ -41,7 +41,7 @@ export const REPORT_LANDMARKS = {
   'workflows-empty': 'No workflows or agents found in this project.',
   'workflows-loading': 'Reading the project catalog',
   'workflows-error': 'Could not list the workflows',
-  help: 'Commands',
+  help: 'Keys',
 } as const;
 
 export type ReportState = keyof typeof REPORT_LANDMARKS;

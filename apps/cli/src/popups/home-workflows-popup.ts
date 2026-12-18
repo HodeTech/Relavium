@@ -51,7 +51,7 @@ export const LAST_RUNS = 3;
 /** The controls of the catalogue: `[r] run` and `[h] runs`; `[x]` and `[p]` live in the detail, which has the room for them. */
 export const RUN_CONTROL: PopupControl = { key: 'r', verb: 'run' };
 export const EXPORT_CONTROL: PopupControl = { key: 'x', verb: 'export' };
-export const RUNS_CONTROL: PopupControl = { key: 'h', verb: 'runs' };
+export const RUNS_CONTROL: PopupControl = { key: 'h', verb: 'Runs' };
 /** `[p]`: the verb says what it does NOW, for the workflow in front. */
 export const pinControl = (pinned: boolean): PopupControl => ({
   key: 'p',
@@ -71,7 +71,7 @@ export const WORKFLOWS_LOADING_CONTENT: PopupContent = {
 export const WORKFLOWS_EMPTY_CONTENT: PopupContent = {
   kind: 'empty',
   what: 'No workflows in this project.',
-  next: 'Add one under .relavium/workflows (see /init).',
+  next: `Use /create, /author or Try sample. ${keyToken('h')} Runs and history.`,
 };
 
 /** What the catalogue says when it could not be read at all: the next action is inside the TUI. */

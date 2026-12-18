@@ -976,12 +976,12 @@ describe('RootApp — the Home landing and its title', () => {
   /** The frame's lines, trimmed — so "is the title a row of its own anywhere on screen" is one question, not a position. */
   const rows = (frame: string): string[] => frame.split('\n').map((l) => l.trim());
 
-  it('an EMPTY Home shows the block: the spaced wordmark, the rail and its three labels and notes', async () => {
+  it('an EMPTY Home shows the block: the spaced wordmark, a product line and two ways to continue', async () => {
     const frame = await frameOf({});
     expect(rows(frame)).toContain(WORDMARK);
-    for (const text of ['Start as an agent', 'Ship the workflow', 'Own every run'])
+    for (const text of ['Chat with an agent', 'Other folders', '/resume then Tab'])
       expect(frame).toContain(text);
-    for (const text of ['talk to an agent', 'save it as YAML', 'every run kept'])
+    for (const text of ['Runs via /workflows [h]', 'Screen reader', '--no-alt-screen'])
       expect(frame).toContain(text);
     // The old plain heading and welcome line are gone: the title is the spaced wordmark and nothing of the old words is drawn.
     expect(rows(frame)).not.toContain('relavium');
@@ -997,7 +997,7 @@ describe('RootApp — the Home landing and its title', () => {
         ...(showBanner === undefined ? {} : { showBanner }),
       });
       expect(rows(frame), `show_banner=${String(showBanner)}`).toContain(WORDMARK);
-      expect(frame.includes('Start as an agent'), `show_banner=${String(showBanner)}`).toBe(
+      expect(frame.includes('This folder'), `show_banner=${String(showBanner)}`).toBe(
         showBanner !== false,
       );
       expect(rows(frame)).not.toContain('relavium');
@@ -1008,15 +1008,15 @@ describe('RootApp — the Home landing and its title', () => {
   it('`show_banner = true` and an absent setting both show the block on an empty Home', async () => {
     for (const opts of [{ showBanner: true }, {}]) {
       const frame = await frameOf(opts);
-      expect(frame, JSON.stringify(opts)).toContain('Start as an agent');
+      expect(frame, JSON.stringify(opts)).toContain('Chat with an agent');
     }
   });
 
   it('`show_banner = false` shows the one-line title INSTEAD of the block on an empty Home: no rail, the prompt, the rule and the hint stay', async () => {
     const frame = await frameOf({ showBanner: false });
     expect(rows(frame)[0]).toBe(WORDMARK);
-    expect(frame).not.toContain('Start as an agent');
-    expect(frame).not.toContain('talk to an agent');
+    expect(frame).not.toContain('Chat with an agent');
+    expect(frame).not.toContain('Other folders');
     expect(frame).not.toMatch(/@\.{5}/u); // the plain-form rail
     expect(frame).toContain('e.g. summarize the files in this folder');
     expect(frame).toContain('[/] commands');
@@ -1024,7 +1024,7 @@ describe('RootApp — the Home landing and its title', () => {
 
   it('on an 80x24 terminal the landing never obscures the prompt and no line is wider than the terminal', async () => {
     const frame = await frameOf({ size: { cols: 80, rows: 24 } });
-    expect(frame).toContain('Start as an agent');
+    expect(frame).toContain('Chat with an agent');
     // The prompt marker still renders, and no line wrapped past 80 columns.
     expect(frame).toContain('> e.g. summarize the files in this folder');
     expect(frame.split('\n').length).toBeLessThanOrEqual(23);

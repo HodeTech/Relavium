@@ -144,11 +144,11 @@ describe('the landing names the most urgent item', () => {
     expect(at(40)).toBe('Enter start the chat · [Ctrl+C] review draft');
   }); // prettier-ignore
 
-  it('with no key the call to connect gives way before any part of the head', () => {
+  it('the status row owns the invitation to connect, leaving the hint for the urgent item', () => {
     expect(landing({ columns: 140, keyless: true }).text).toBe(
       '[/] commands · ↓ release-notes needs approval · expires in 5m · +2 more need you · 4 sessions · 5 runs · [Ctrl+C] exit (twice)',
     );
-    expect(landing({ columns: 200, keyless: true }).text.startsWith('Enter connect a provider · ')).toBe(true);
+    expect(landing({ columns: 200, keyless: true }).text).not.toContain('connect a provider');
   }); // prettier-ignore
 });
 

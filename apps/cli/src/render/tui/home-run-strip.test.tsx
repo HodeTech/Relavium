@@ -93,9 +93,13 @@ const RUN_ROW = /^\s*(?:~|#|\.\.) \S+ {2}\| {2}(?:running|cancelling|starting)/u
 const runRows = (frame: string): string[] => rowsOf(frame).filter((line) => RUN_ROW.test(line));
 
 function hintRow(frame: string): string {
-  const row = rowsOf(frame).find((line) => withoutStyles(line).includes('[Ctrl+C] exit (twice)'));
+  const row = rowsOf(frame).find((line) => /\[Ctrl\+[CD]\] exit/u.test(withoutStyles(line)));
   if (row === undefined) throw new Error(`missing landing hint in:\n${frame}`);
-  expect(row).toContain('\x1b[1m[Ctrl+C]\x1b[22m exit (twice)');
+  expect(row).toContain(
+    row.includes('[Ctrl+D]')
+      ? '\x1b[1m[Ctrl+D]\x1b[22m exit'
+      : '\x1b[1m[Ctrl+C]\x1b[22m exit (twice)',
+  );
   return withoutStyles(row);
 }
 
@@ -106,7 +110,7 @@ describe('the landing hint while a leg executes', () => {
     // FULL holds 50 unreadable runs under Attention (the store's true total) and 8 sessions: page 1 names the most urgent item (MVP-11 unit 7)
     // and counts the others; at 80 columns the session count and the long form of `+49 more` give way.
     ['a Home with sessions', FULL, 'Down a run cannot be read | +49 more', 80],
-    ['an empty Home at 100 columns', EMPTY, 'type a message to chat', 100],
+    ['an empty Home at 100 columns', EMPTY, 'Tab fill the example', 100],
   ] as const)(
     'leaves `Enter show it` to the run row, and keeps its own door (%s)',
     (_name, snapshot, door, cols) => {

@@ -27,6 +27,11 @@ export const SETTINGS_SECTIONS = [
     effect: 'Choose a model, reasoning effort and mode. Review permissions.',
   },
   {
+    id: 'web',
+    label: 'Web access',
+    effect: 'Search the internet, read pages and review authored HTTP domains.',
+  },
+  {
     id: 'safeguards',
     label: 'Auto & safeguards',
     effect: 'Review Auto consent, command isolation and the optional second-model review.',

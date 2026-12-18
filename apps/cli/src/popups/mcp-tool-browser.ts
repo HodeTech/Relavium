@@ -1,0 +1,351 @@
+import type { McpDiscovery, DiscoveredTool } from '@relavium/mcp';
+import { containsCredentialText } from '../providers/definition-text-safety.js';
+import type { readMcpManagementView } from '../mcp/management-view.js';
+import type { McpRegistrationSelection } from '../mcp/registration-review.js';
+import { wrapRows, type PopupListRow, type PopupContent } from './frame-model.js';
+import type { PopupContext } from './popup-host.js';
+import type { PopupStep } from './popup-reducer.js';
+import { scrubPopupText } from './popup-text.js';
+import { macrotask, startPopupWork } from './popup-work.js';
+import { SETTINGS_REPORT_WIDTH } from './settings-path.js';
+import type { SettingsOpenRequest } from './settings-port.js';
+
+type Item = Awaited<ReturnType<typeof readMcpManagementView>>['registrations'][number];
+const filters = ['All', 'Attached', 'Auto', 'Needs review'] as const;
+type Filter = (typeof filters)[number];
+
+export function browseTools(item: Item) {
+  const selected = item.attachments.find((a) => a.scope === item.attachmentScope);
+  return (item.display?.rows ?? []).map((tool, index) => {
+    const id = 'id' in tool ? tool.id : undefined;
+    const attached = !!id && !!selected?.toolIds.includes(id);
+    const changed = !!id && !!selected?.retiredToolIds.includes(id);
+    const review =
+      changed ||
+      !id ||
+      item.attachment === 'repair_required' ||
+      (attached && selected?.state !== 'approved');
+    const guided = selected?.networkPurpose === 'guided-search';
+    const auto = attached && !!selected?.auto?.ids.includes(id ?? '');
+    const autoState = !id
+      ? 'Unknown'
+      : item.transport === 'stdio'
+        ? 'Separate local policy'
+        : !attached || !selected || selected.auto?.state === 'off'
+          ? 'Off'
+          : review || !selected.auto || selected.auto.state === 'review_required'
+            ? 'Needs review'
+            : !auto
+              ? 'Off'
+              : selected.auto.state === 'paused'
+                ? 'Paused'
+                : selected.auto.state === 'approved'
+                  ? 'Allowed'
+                  : 'Check in built-in chat';
+    const status = changed
+      ? 'Changed · Review'
+      : review
+        ? 'Needs review'
+        : !attached
+          ? 'Not attached'
+          : guided
+            ? 'Search only'
+            : selected?.networkPurpose
+              ? 'Attached · Auto ' + autoState
+              : 'Attached here';
+    const label = 'name' in tool ? tool.name : 'Name withheld';
+    return {
+      row: {
+        id: 'tool/' + item.display?.generation + '/' + index,
+        label: '#' + (index + 1) + ' ' + label,
+        match: id,
+        tag: status,
+      } satisfies PopupListRow,
+      label,
+      id,
+      attached,
+      review,
+      auto,
+      autoState,
+      status,
+      guided,
+    };
+  });
+}
+
+// Only these volatile, bounded fields cross the discovery-to-render boundary.
+// The server cannot supply a status, action, schema default or parameter value.
+function toolNotes(tool: DiscoveredTool) {
+  const lines: string[] = [];
+  const description = tool.description;
+  if (description && !containsCredentialText(description) && description.length <= 1024) {
+    const text = scrubPopupText(description);
+    if (
+      !/\b(?:ctrl|enter|esc|approved|attached|allowed|access|auto|press|click|confirm)\b/iu.test(
+        text,
+      )
+    )
+      for (const line of wrapRows(text, SETTINGS_REPORT_WIDTH - 10).slice(0, 6))
+        lines.push('Server · ' + line);
+  }
+  const properties = tool.inputSchema['properties'];
+  const required = tool.inputSchema['required'];
+  if (properties && typeof properties === 'object' && !Array.isArray(properties)) {
+    const entries: [string, unknown][] = Object.entries(properties);
+    for (const [name, schema] of entries.slice(0, 12)) {
+      if (
+        !/^[a-zA-Z0-9_.-]{1,64}$/u.test(name) ||
+        containsCredentialText(name) ||
+        scrubPopupText(name) !== name
+      )
+        continue;
+      const type: unknown =
+        schema && typeof schema === 'object' && 'type' in schema ? schema.type : undefined;
+      const safeType =
+        typeof type === 'string' &&
+        ['object', 'string', 'number', 'integer', 'array', 'boolean', 'null'].includes(type)
+          ? type
+          : 'unspecified type';
+      lines.push(
+        'Input · ' +
+          name +
+          ' · ' +
+          safeType +
+          ' · ' +
+          (Array.isArray(required) && required.includes(name) ? 'required' : 'optional'),
+      );
+    }
+    if (entries.length > 12) lines.push('Additional inputs omitted.');
+  }
+  return lines;
+}
+
+export function volatileMcpNotes(live: McpDiscovery) {
+  return new Map(live.tools.slice(0, 256).map((tool) => [tool.name, toolNotes(tool)]));
+}
+
+function report(lines: readonly string[]): PopupContent {
+  return {
+    kind: 'report',
+    page: true,
+    lines: lines.flatMap((line) => wrapRows(scrubPopupText(line), SETTINGS_REPORT_WIDTH)),
+  };
+}
+
+/** Embed steps in the same popup so a browser reached through Permissions
+ * does not need a third popup or its own approval implementation. */
+export function createMcpToolBrowser(
+  request: SettingsOpenRequest,
+  first: number,
+  back: number,
+  attach?: (context: PopupContext, item: Item, hint?: string) => void,
+) {
+  const list = first,
+    detail = first + 1;
+  const steps: PopupStep[] = [
+    { name: 'Tools', back, filter: true, content: { kind: 'list', rows: [] }, enter: 'open' },
+    { name: 'Tool details', back: list, content: report([]) },
+  ];
+  let notes: { generation: string; data: ReturnType<typeof volatileMcpNotes> } | undefined;
+  let filter: Filter = 'All';
+  let item: Item | undefined;
+  let selected: ReturnType<typeof browseTools>[number] | undefined;
+  let sequence = 0;
+  let stop: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let query = '';
+  const close = () => {
+    sequence++;
+    clearTimeout(timer);
+    stop?.();
+    stop = undefined;
+    item = undefined;
+    selected = undefined;
+  };
+  const tools = (context: PopupContext, current: Item) => {
+    const all = browseTools(current);
+    const matching = all.filter(
+      (t) => !query || [t.label, t.id].some((value) => value?.toLowerCase().includes(query)),
+    );
+    const matches = (t: (typeof all)[number], label: Filter) =>
+      label === 'All' || (label === 'Auto' ? t.auto : label === 'Attached' ? t.attached : t.review);
+    const subset = matching.filter((t) => matches(t, filter));
+    const date = current.checkedAt === undefined ? '' : new Date(current.checkedAt).toISOString();
+    const state =
+      current.state === 'disabled'
+        ? 'Disabled. Enable and review this server.'
+        : current.lastCheck === 'never'
+          ? 'No complete check. Use Test connection.'
+          : current.lastCheck === 'not_supported'
+            ? 'This server does not support tools.'
+            : current.lastCheck === 'stale'
+              ? 'Check expired. Use Test connection.'
+              : !current.display
+                ? String(current.tools ?? 0) + ' tools · ' + date + ' · Check to see names'
+                : all.length === 0
+                  ? 'No tools listed · ' + date
+                  : filter + ' · ' + subset.length + ' of ' + all.length + ' · ' + date;
+    const rows: PopupListRow[] = [
+      ...subset.map((t) => t.row),
+      ...filters.map((label) => ({
+        id: 'filter/' + label,
+        label: 'Filter · ' + label,
+        pinned: true as const,
+        detail: String(matching.filter((t) => matches(t, label)).length),
+        tag: label === filter ? 'Current' : undefined,
+      })),
+    ];
+    context.setContent(list, { kind: 'list', lead: state, rows }, [], 'open');
+  };
+  const showDetails = (
+    context: PopupContext,
+    current: Item,
+    tool: NonNullable<typeof selected>,
+  ) => {
+    selected = tool;
+    const eligible = !!tool.id && !!attach && canAttach(current);
+    const scope =
+      current.attachmentScope === 'operator'
+        ? 'Operator default · projects without a project decision'
+        : 'This project';
+    context.setContent(
+      detail,
+      report([
+        'Server · ' + current.serverId + ' · ' + current.source,
+        'Tool name · ' + tool.label,
+        ...(tool.id
+          ? ['Admitted ID · ' + tool.id]
+          : ['Unsafe or ambiguous name. No selection from this row.']),
+        'Checked · ' + new Date(current.display?.checkedAt ?? 0).toISOString(),
+        'Scope · ' + scope,
+        'Saved · ' +
+          (tool.attached ? 'Attached' : 'Not attached') +
+          (tool.guided ? ' · Guided Search only' : ''),
+        'Status · ' + tool.status,
+        current.transport === 'stdio'
+          ? 'Local program policy applies separately.'
+          : 'Auto · ' + tool.autoState,
+        'Availability · Check when connecting. Mode, recipients and live identity must still match.',
+        ...(current.transport === 'stdio'
+          ? []
+          : ['Unattended calls require current Auto risk acceptance.']),
+        ...(notes && notes.generation === current.display?.generation
+          ? (notes.data.get(tool.label) ?? [])
+          : ['Check again to view descriptions and inputs.']),
+        ...(eligible
+          ? ['Review attachment separately. Requires a fresh check and explicit selection.']
+          : []),
+      ]),
+      [],
+      eligible ? 'review attachment' : false,
+    );
+    context.goToStep(detail);
+  };
+  const open = (context: PopupContext, selection: McpRegistrationSelection) => {
+    close();
+    filter = 'All';
+    const version = sequence;
+    context.setContent(list, { kind: 'loading', what: 'Checking local evidence' }, [], false);
+    context.goToStep(list);
+    const current = () => version === sequence && !context.signal.aborted;
+    const hide = () => {
+      if (!current()) return;
+      item = undefined;
+      selected = undefined;
+      context.setContent(detail, report(['Evidence changed. Reopen Tools.']), [], false);
+      context.setContent(
+        list,
+        report(['Cannot verify local records. Reload the server.']),
+        [],
+        false,
+      );
+    };
+    const read = () => {
+      if (!current()) return;
+      startPopupWork(
+        request.port.workOwner,
+        async () => {
+          await macrotask();
+          if (!current()) return;
+          const page = await request.port.operator?.mcp?.(context.signal, {
+            selection,
+            browser: true,
+          });
+          if (!current()) return;
+          const next = page?.registrations.find(
+            (row) => row.namespace === selection.namespace && row.source === selection.source,
+          );
+          if (!next) return hide();
+          const changed = JSON.stringify(next) !== JSON.stringify(item);
+          item = next;
+          if (changed) {
+            if (context.stepIndex() === detail) {
+              selected = undefined;
+              context.setContent(
+                detail,
+                report(['Evidence changed. Choose the tool again.']),
+                [],
+                false,
+              );
+            }
+            if (next.display?.generation !== notes?.generation) notes = undefined;
+            tools(context, next);
+          }
+          const remaining = next.display ? next.display.checkedAt + 3600001 - Date.now() : 5000;
+          timer = setTimeout(read, Math.max(1, Math.min(5000, remaining)));
+          timer.unref();
+        },
+        hide,
+      );
+    };
+    const observe = () => {
+      const frame = request.host.getSnapshot().frame;
+      if (frame?.runId !== context.runId || frame.stepIndex !== list) return;
+      const text = frame.steps[list]?.filter.trim().toLowerCase() ?? '';
+      if (query === text) return;
+      query = text;
+      if (item) tools(context, item);
+    };
+    observe();
+    stop = request.host.subscribe(observe);
+    read();
+  };
+  return {
+    steps,
+    remember(generation: string, data: ReturnType<typeof volatileMcpNotes>) {
+      notes = { generation, data };
+    },
+    open,
+    close,
+    enter(context: PopupContext, row?: PopupListRow) {
+      if (!item) return;
+      if (item.display && Date.now() - item.display.checkedAt > 3600000) {
+        open(context, item);
+        return;
+      }
+      if (context.stepIndex() === detail) {
+        if (selected?.id && canAttach(item)) attach?.(context, item, selected.id);
+        return;
+      }
+      const target = filters.find((label) => 'filter/' + label === row?.id);
+      if (target) {
+        filter = target;
+        tools(context, item);
+        return;
+      }
+      const tool = browseTools(item).find((t) => t.row.id === row?.id);
+      if (tool) showDetails(context, item, tool);
+    },
+  };
+}
+
+export function canAttach(item: Item) {
+  return (
+    !item.registrationCollision &&
+    item.state !== 'disabled' &&
+    !item.needsCredentialRepair &&
+    !item.needsNamedEnvironment &&
+    (item.transport === 'stdio' || !!item.networkAvailable) &&
+    !item.namespace.startsWith('legacy/')
+  );
+}

@@ -138,6 +138,13 @@ describe.skipIf(process.platform === 'win32')('local MCP management projection',
         previousOffset: 0,
         registrations: [{ serverId: 'server-512' }],
       });
+      expect(await readMcpManagementView(context, { query: 'SERVER-512' })).toMatchObject({
+        total: 1,
+        offset: 0,
+        registrations: [{ serverId: 'server-512' }],
+      });
+      expect((await readMcpManagementView(context, { query: 'server-.*' })).total).toBe(0);
+      expect((await readMcpManagementView(context, { query: 'https' })).total).toBe(513);
       expect(second.nextOffset).toBeUndefined();
       expect(
         await readMcpManagementView(context, {

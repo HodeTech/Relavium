@@ -104,6 +104,9 @@ function call(id: string, name: string, args: unknown): StreamChunk[] {
 
 type Access =
   | 'fresh'
+  | 'limited'
+  | 'disconnected'
+  | 'paid-unknown'
   | 'selected-key'
   | 'changed'
   | 'lookup'
@@ -124,7 +127,8 @@ async function setup(
   scripts: StreamChunk[][] | undefined,
   access: Access,
 ) {
-  const fresh = access === 'fresh' || access === 'changed';
+  const fresh =
+    access === 'fresh' || access === 'changed' || access === 'disconnected' || access === 'limited';
   const sends: string[] = [];
   const argumentsSent: unknown[] = [];
   let release: () => void = accept;
@@ -134,27 +138,34 @@ async function setup(
           release = resolve;
         })
       : Promise.resolve();
-  const mcp = offlineMcpEndpoint(listing, (tool, args) => {
-    argumentsSent.push(args);
-    sends.push(tool);
-    return {
-      content: [
-        {
-          type: 'text',
-          text:
-            tool === 'lookup'
-              ? 'Team policy follows the current guide.'
-              : first + ' and ' + second + ' · Search excerpt ' + String(sends.length),
-        },
-      ],
-    };
-  });
+  const mcp = offlineMcpEndpoint(
+    listing,
+    (tool, args) => {
+      argumentsSent.push(args);
+      sends.push(tool);
+      if (access === 'disconnected') throw new Error('Offline disconnect after admission.');
+      return {
+        content: [
+          {
+            type: 'text',
+            text:
+              tool === 'lookup'
+                ? 'Team policy follows the current guide.'
+                : first + ' and ' + second + ' · Search excerpt ' + String(sends.length),
+          },
+        ],
+      };
+    },
+    access === 'limited' ? 429 : 200,
+  );
   const egress = offlineWebEgress();
   egress.resolveHost.mockResolvedValue(access === 'offline' ? [] : ['93.184.216.34']);
   egress.openConnection.mockImplementation((hop) => {
     const search = hop.method === 'POST';
     if (search) argumentsSent.push(JSON.parse(hop.body ?? 'null'));
     sends.push(search ? 'web_search' : hop.url);
+    if (access === 'paid-unknown')
+      return Promise.reject(new Error('Offline disconnect after admission.'));
     const body = search
       ? JSON.stringify({
           results:
@@ -188,7 +199,9 @@ async function setup(
   const keys = new Map<string, string>();
   const qualified = composeNetworkProfiles(
     {
-      ...(fresh || access === 'selected-key' ? { publicWeb: true } : {}),
+      ...(fresh || access === 'selected-key' || access === 'paid-unknown'
+        ? { publicWeb: true }
+        : {}),
       pages: true,
       keyed: 'unattended',
       connections: [{ transport: 'http', local: false, bearer: false }],
@@ -258,6 +271,8 @@ async function setup(
       action: 'add',
       registration: { name, url, transport: 'http' },
     }).publish();
+  if (access === 'limited' || access === 'disconnected')
+    searchAccount(home, keyed).change('save', accept, 'example-search-key-synthetic');
   if (!fresh) {
     register('team', 'https://team.example/mcp');
     if (guided) register('search', GUIDED_SEARCH_ENDPOINT);
@@ -1106,8 +1121,8 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         expect(frameText(screen)).toContain('Page excerpt');
         if (guided) expect(frameText(screen)).toContain('Server text');
         if (!guided) {
-          expect(screen.lastFrame()).toContain('Results returned');
-          expect(screen.lastFrame()).toContain('May use credits');
+          expect(frameText(screen)).toContain('Results returned');
+          expect(frameText(screen)).toContain('May use credits');
         }
         expect(screen.lastFrame()).not.toContain(query);
         const read = displays[1];
@@ -1250,6 +1265,66 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     20000,
   );
 
+  it.each(
+    runs
+      .filter((r) => !r.guided)
+      .flatMap(({ host, alt }) =>
+        (['limited', 'disconnected', 'paid-unknown'] as const).map((access) => ({
+          host,
+          alt,
+          access,
+        })),
+      ),
+  )(
+    '$host with alternate screen $alt stops after one search on $access',
+    async ({ host, alt, access }) => {
+      const { deps, f, prompts } = await fixture(
+        false,
+        alt,
+        [call('one-search', 'web_search', { query }), textTurn('Continue locally.')],
+        access,
+      );
+      await mounted(host, alt, deps, f, async (store, screen) => {
+        const paid = access === 'paid-unknown';
+        const target = paid ? 'Exa API' : 'Exa MCP';
+        const label =
+          access === 'limited'
+            ? 'Rate limited'
+            : paid
+              ? 'May use credits'
+              : 'Query may have been sent';
+        await vi.waitFor(() => {
+          const text = frameText(screen);
+          expect(text).toContain(target);
+          expect(text).toContain(label);
+          expect(text).not.toContain(query);
+        }, wait);
+        screen.stdin.write('Draft after a search');
+        await vi.waitFor(() => expect(frameText(screen)).toContain('Draft after a search'), wait);
+        const [call] = store.getSnapshot().toolDisplays.values();
+        if (!call) throw new Error('Missing search receipt.');
+        store.openDetails(call.callId);
+        const fields = JSON.stringify(store.getSnapshot().review?.document);
+        if (access === 'limited') {
+          expect(fields).toContain('No other search service contacted');
+          expect(fields).toContain('Continue locally');
+        } else if (paid) expect(fields).toContain('Check credits');
+        store.closeDetails();
+        await vi.waitFor(() => expect(frameText(screen)).toContain('Draft after a search'), wait);
+        screen.stdin.write('\u0015');
+        await vi.waitFor(
+          () => expect(frameText(screen)).not.toContain('Draft after a search'),
+          wait,
+        );
+      });
+      const paid = access === 'paid-unknown';
+      expect(f.sends).toEqual([paid ? 'web_search' : 'web_search_exa']);
+      expect(f.egress.openConnection).toHaveBeenCalledTimes(paid ? 1 : 0);
+      expect(f.mcp.methods.filter((method) => method === 'tools/call')).toHaveLength(paid ? 0 : 1);
+      expect(prompts).not.toHaveBeenCalled();
+    },
+    20000,
+  );
   const attempted = [
     ['offline', 'Search not sent'],
     ['empty', 'No matches'],

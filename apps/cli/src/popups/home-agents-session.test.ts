@@ -61,7 +61,7 @@ describe('the list', () => {
     const { rig } = await opened(fakeAgents([]));
     expect(rig.content().kind).toBe('empty');
     expect(rig.words()).toContain('No agents in this project.');
-    expect(rig.words()).toContain('.relavium/agents (see /init)');
+    expect(rig.words()).toContain('Use /create to make an agent.');
   });
 
   it('a catalog the project cannot give is a state in the popup, in its own words; any other fault is the owner’s and says nothing of its message', async () => {

@@ -201,6 +201,11 @@ describe('every command the registry places on the Home is handled by the Home�
       type(m.controller, `/${name}`);
       m.controller.handleKey('', ENTER);
       expect(m.startChat).not.toHaveBeenCalled();
+      if (name === 'permissions') {
+        expect(m.controller.getSnapshot().palette).toBeDefined();
+        expect(m.controller.getSnapshot().notice).toContain('no permission controls here');
+        return;
+      }
       expect(m.controller.getSnapshot().palette, 'the palette is closed').toBeUndefined();
       expect(outcomeOf(name, m), `/${name}`).toBeUndefined();
     },
@@ -361,6 +366,11 @@ describe('a word that is a chat’s is not the Home’s (the table has no entry 
       type(m.controller, name);
       m.controller.handleKey('', ENTER);
       await flush();
+      if (name === 'permissions') {
+        expect(m.controller.getSnapshot().palette).toBeDefined();
+        expect(m.lines).toEqual([]);
+        return;
+      }
       expect(m.lines, `/${name} reached the chat`).toEqual([`/${name}`]);
       expect(m.controller.getSnapshot().screen).toBeUndefined();
     },
@@ -410,11 +420,11 @@ describe('`/` then `Enter` never leaves the application, and /exit runs only on 
     expect(m.controller.getSnapshot().mode).toBe('home');
   });
 
-  it('on a Home with none, runs /run: /resume is dim and the highlight starts past it', () => {
+  it('on a Home with none, runs /run and still offers /resume', () => {
     const launchRun = vi.fn(() => Promise.resolve('The launch ran.'));
     const m = mount({ sessions: 0, extra: { launchRun } });
     m.controller.handleKey('/', {});
-    expect(m.controller.getSnapshot().palette?.state.index).toBe(1);
+    expect(m.controller.getSnapshot().palette?.state.index).toBe(0);
     m.controller.handleKey('', ENTER);
     expect(launchRun).toHaveBeenCalledOnce();
     expect(m.onExit).not.toHaveBeenCalled();
@@ -503,7 +513,7 @@ describe('a row that cannot act says why and runs nothing', () => {
     expect(m.onExit).not.toHaveBeenCalled();
   });
 
-  it('/resume with nothing to resume is dim in the same way, and its picker is never opened', async () => {
+  it('a deliberate /resume can search other folders when this one has no sessions', async () => {
     const pickSession = vi.fn(() => Promise.resolve(undefined));
     const m = mount({
       sessions: 0,
@@ -513,11 +523,8 @@ describe('a row that cannot act says why and runs nothing', () => {
     type(m.controller, 'resume');
     m.controller.handleKey('', ENTER);
     await flush();
-    expect(m.controller.getSnapshot().notice).toBe(
-      unavailableNotice('resume', 'nothing to resume'),
-    );
-    expect(m.controller.getSnapshot().palette).toBeDefined();
-    expect(pickSession).not.toHaveBeenCalled();
+    expect(m.controller.getSnapshot().palette).toBeUndefined();
+    expect(pickSession).toHaveBeenCalledTimes(1);
   });
 
   it('keeps working after the reason: Esc closes the palette and the Home is as it was', () => {

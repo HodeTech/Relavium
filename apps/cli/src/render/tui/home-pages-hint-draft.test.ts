@@ -61,7 +61,8 @@ describe('a draft of nothing but spaces is no draft for the hint (CO77)', () => 
         expect(text.replace(/ · Tab fill the example/u, '')).toBe(
           landing(EMPTY, counts, 200)
             .text.replace(/ · Tab fill the example/u, '')
-            .replace('exit (twice)', 'review draft'),
+            .replace('exit (twice)', 'review draft')
+            .replace('[Ctrl+D] exit', '[Ctrl+C] review draft'),
         );
       }
     },

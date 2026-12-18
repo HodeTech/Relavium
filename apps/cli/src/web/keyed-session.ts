@@ -268,9 +268,15 @@ export function keyedSession(
           );
           if (notSent) sent = false;
           failed = !sent || !evidence || evidence.kind === 'No usable response';
+          const limited = sent && failure === 'Rate limited';
           summary = failed
-            ? (failure ?? 'No usable response') +
-              (sent ? '. Search sent. Check before trying again.' : '. Search not sent.')
+            ? limited
+              ? 'Exa MCP rate limited. No other search service contacted.'
+              : !sent
+                ? (failure ?? 'No usable response') + '. Search not sent.'
+                : evidence
+                  ? 'Exa MCP · No usable response. Check before trying again.'
+                  : 'Could not confirm a response. Your query may have been sent to Exa MCP.'
             : 'Exa MCP · Unverified server text' +
               (evidence && 'truncated' in evidence && evidence.truncated ? ' · shortened' : '') +
               (reservation?.exhausted() ? ' · Search limit reached' : '');
@@ -286,7 +292,9 @@ export function keyedSession(
               ? evidence.kind === 'No usable response'
                 ? 'No usable response'
                 : 'Server text'
-              : undefined,
+              : limited
+                ? 'Rate limited'
+                : 'Query may have been sent',
           );
           if (!evidence && failure !== 'Rate limited') throw new Error('Search outcome unknown.');
           return (

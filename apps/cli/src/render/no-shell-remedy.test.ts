@@ -521,7 +521,7 @@ const SURFACE_OVERRIDES: readonly {
   },
   {
     file: 'onboarding/setup-notes.ts',
-    includes: '/providers connects a provider anytime',
+    includes: 'Setup skipped · reopen in /providers',
     surfaces: ['home'],
   },
   { file: 'home/provider-setup.ts', includes: 'Open /providers to retry', surfaces: ['home'] },
@@ -530,6 +530,11 @@ const SURFACE_OVERRIDES: readonly {
   {
     file: 'onboarding/setup-notes.ts',
     includes: 'or /init to set up this folder',
+    surfaces: ['home'],
+  },
+  {
+    file: 'home/provider-setup-steps.ts',
+    includes: 'Key not enabled · review in /providers',
     surfaces: ['home'],
   },
   // The keychain step's Done line: a Done step is the popup's alone (a card keeps its notice, which names no command).
@@ -860,6 +865,7 @@ describe('no remedy inside the TUI names a shell command (ADR-0122 §6, ADR-0146
     files.delete('home/provider-setup-steps.ts');
     expect(staleSurfaceEntries(files)).toEqual([
       'FILE_SURFACES: home/provider-setup-steps.ts does not exist',
+      `SURFACE_OVERRIDES: home/provider-setup-steps.ts no longer contains ${JSON.stringify('Key not enabled · review in /providers')}`,
       `SURFACE_OVERRIDES: home/provider-setup-steps.ts no longer contains ${JSON.stringify('/providers retries the keychain any time.')}`,
     ]);
   });

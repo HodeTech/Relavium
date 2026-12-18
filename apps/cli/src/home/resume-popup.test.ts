@@ -5,13 +5,22 @@
  * the controller's side: the whole resume inside the host's frame, and everything it has to say on the Home's notification channel, never in
  * the Home's notice or the conversation. The restore itself (`resumeChat`) is `drive-home.test.ts`'s and `home-resume-cancellation.test.ts`'s.
  */
-import type { SessionPage, SessionPageRow } from '@relavium/db';
+import {
+  createClient,
+  createSessionStore,
+  runMigrations,
+  type SessionPage,
+  type SessionPageRow,
+} from '@relavium/db';
 import type { Key } from 'ink';
 import { describe, expect, it, vi } from 'vitest';
 
 import { retryRestoredHistory } from '../chat/restore-history.js';
+import { pickerPageText, pickerLegendParts } from '../popups/native-popup-body.js';
 import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
 import type { NativePickerResult } from '../render/tui/native-picker.js';
+import { pauseQueue } from '../render/tui/type-ahead-queue.js';
+import { queueDraft } from '../render/tui/queue-host.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import {
   createHomeController,
@@ -33,6 +42,7 @@ import {
   RESUME_STEP,
   resumePopup,
   runSessionPicker,
+  type SessionPickerMemory,
 } from './session-picker.js';
 
 const none: Key = {
@@ -142,6 +152,9 @@ describe('one frame from the picker to the restore', () => {
       r.show();
       r.advance(POPUP_SELECT_SETTLE_MS + 1);
       r.key(DOWN);
+      r.key(ENTER); // The new selection has not been drawn yet.
+      expect(r.snapshot().picker?.loading).toBe(false);
+      r.show();
       r.key(ENTER);
       expect(await picked).toBe('s2');
       const afterPick = r.published.length;
@@ -304,7 +317,9 @@ describe('the Home runs the whole resume inside the frame, and says what it has 
     const order: string[] = [];
     const announced: string[] = [];
     const frames: string[] = [];
+    let now = 10000;
     const controller = createHomeController({
+      now: () => now,
       startChat: () => Promise.resolve(session),
       homeStore: {
         read: () => ({
@@ -345,7 +360,17 @@ describe('the Home runs the whole resume inside the frame, and says what it has 
             },
           }),
     });
-    return { controller, note, order, announced, frames, store };
+    return {
+      controller,
+      note,
+      order,
+      announced,
+      frames,
+      store,
+      advance: () => {
+        now += 3000;
+      },
+    };
   }
   const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
   const typeResume = async (controller: ReturnType<typeof home>['controller']): Promise<void> => {
@@ -358,6 +383,62 @@ describe('the Home runs the whole resume inside the frame, and says what it has 
     h.controller.handleKey('', { return: true });
     await vi.waitFor(() => expect(h.controller.getSnapshot().mode).toBe('chat'));
   };
+
+  it.each(['cancel', 'unavailable', 'queue changed', 'report attached'])(
+    'keeps paused sends in the original chat on %s',
+    async (reason) => {
+      const replacement = {
+        store: createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND),
+        sessionId: 's1',
+        processLine: vi.fn(() => Promise.resolve()),
+        shouldStop: () => false,
+        stopReason: () => 'exit' as const,
+        teardown: vi.fn(() => Promise.resolve()),
+      };
+      const h = home({
+        pick: 's1',
+        resume: () => {
+          if (reason === 'cancel') return Promise.resolve(undefined);
+          if (reason === 'unavailable') return Promise.resolve({ notice: 'Unavailable' });
+          if (reason === 'report attached') {
+            h.store.showReports?.({
+              labels: ['new result'],
+              mode: 'ask',
+              phase: 'draft',
+              remove: vi.fn(),
+              clear: vi.fn(),
+              submit: vi.fn(() => Promise.resolve()),
+            });
+          } else {
+            queueDraft(h.store, 'added during restore', [], false);
+            h.store.updateQueue(pauseQueue);
+          }
+          return Promise.resolve(replacement);
+        },
+      });
+      await toChat(h);
+      queueDraft(h.store, 'unsent', [], false);
+      h.store.updateQueue(pauseQueue);
+      await typeResume(h.controller);
+      const decision = h.controller.discard.getSnapshot();
+      if (!decision) throw new Error('Expected a discard review');
+      expect(decision.question).toContain('1 waiting message');
+      expect(h.order).toEqual([]);
+      h.controller.discard.shown(decision, () => true);
+      h.advance();
+      h.controller.handleKey('y', { ctrl: true });
+      await settle();
+      expect(h.order).toEqual(['open', 'pick', 'resume s1', 'close']);
+      expect(h.controller.getSnapshot().session?.sessionId).toBe('open-chat');
+      expect(h.store.getSnapshot().queue.items).toHaveLength(reason === 'queue changed' ? 2 : 1);
+      expect(replacement.processLine).not.toHaveBeenCalled();
+      if (reason === 'report attached')
+        expect(h.store.getSnapshot().resultChips?.labels).toEqual(['new result']);
+      expect(replacement.teardown).toHaveBeenCalledTimes(
+        reason === 'queue changed' || reason === 'report attached' ? 1 : 0,
+      );
+    },
+  );
 
   it('opens the frame once, from Home, around the picker and the restore', async () => {
     const h = home({ pick: 's1', resume: () => Promise.resolve(undefined) });
@@ -408,5 +489,180 @@ describe('the Home runs the whole resume inside the frame, and says what it has 
     await typeResume(h.controller);
     expect(h.order).toEqual(['pick', 'resume s1']);
     expect(h.announced).toEqual([RESUME_CANCELLED]);
+  });
+});
+
+describe('bounded resume navigation and stale selection', () => {
+  const up = { ...none, upArrow: true };
+  const loaded = (s: NativePromptSnapshot) => s.kind === 'picker' && s.picker?.loading === false;
+  it.each(['standalone', 'home', 'chat'] as const)(
+    'navigates 13 equally recent sessions and rechecks before restore in %s',
+    async (origin) => {
+      const client = createClient(':memory:');
+      const r = rig();
+      const memory: SessionPickerMemory = {};
+      try {
+        runMigrations(client.db);
+        const store = createSessionStore(client.db);
+        const flow = origin === 'standalone' ? r.channel.flow : resumePopup(r.channel.flow, origin);
+        const id = (n: number) => 'saved-' + String(14 - n).padStart(2, '0');
+        const iso = new Date(NOW - 1000).toISOString();
+        for (let n = 1; n <= 13; n++)
+          store.createSession({
+            id: id(n),
+            agentSlug: 'reviewer',
+            title: 'x%_ review',
+            context: { workingDir: r.picker.cwd, fsScopeTier: 'sandboxed' },
+            status: 'ended',
+            totalInputTokens: 0,
+            totalOutputTokens: 0,
+            totalCostMicrocents: 0,
+            totalConservativeMicrocents: 0,
+            createdAt: iso,
+            updatedAt: iso,
+          });
+        const load = vi.spyOn(store, 'loadSession');
+        const read = vi.spyOn(store, 'listSessionPage');
+        const open = () => runSessionPicker({ ...r.picker, store, flow, memory });
+        const result = open();
+        const ready = async (n: number) => {
+          await until(r, loaded);
+          const s = r.snapshot();
+          expect(s.picker?.page).toBe(Math.ceil(n / 6));
+          expect(s.options[s.selected]?.value).toBe(id(n));
+          expect(s.options).toHaveLength(n < 13 ? 6 : 1);
+          expect(pickerPageText(s)).toContain(n === 13 ? 'End of results' : 'More below');
+          expect(pickerPageText(s).includes('Newer above')).toBe(n > 6);
+          r.show();
+          r.advance(POPUP_SELECT_SETTLE_MS + 1);
+        };
+        await ready(1);
+        r.key(up);
+        r.key({ ...DOWN, eventType: 'repeat' });
+        r.channel.ui.input('x', { ...none, ctrl: true });
+        expect(r.snapshot().display).toBe('');
+        await ready(1);
+        r.channel.ui.input('x%_', none);
+        await ready(1);
+        for (let n = 2; n <= 13; n++) {
+          r.key(DOWN);
+          r.key(ENTER); // A loading or unpainted target cannot be opened.
+          await ready(n);
+        }
+        r.key(DOWN);
+        await ready(13);
+        for (let n = 12; n >= 6; n--) {
+          r.key(up);
+          await ready(n);
+        }
+        r.key({ ...none, pageDown: true });
+        await ready(7);
+        r.key({ ...none, tab: true });
+        await ready(1);
+        expect(r.snapshot()).toMatchObject({ display: 'x%_', picker: { allDirectories: true } });
+        r.key({ ...none, pageDown: true });
+        await ready(7);
+        r.key(DOWN);
+        await ready(8);
+        r.key({ ...ENTER, eventType: 'repeat' });
+        r.channel.ui.input('\r\r', ENTER);
+        expect(r.snapshot().picker?.loading).toBe(false);
+        expect(load).not.toHaveBeenCalled();
+        const target = store.loadSession(id(8));
+        if (!target) throw new Error('missing saved chat');
+        store.updateSession({ ...target, title: 'x%_ revised' });
+        r.key(ENTER);
+        await ready(8);
+        expect(r.snapshot().note).toContain('Choose again');
+        expect(r.snapshot().options[1]?.label).toContain('revised');
+        read.mockImplementationOnce(() => {
+          throw new Error('private location');
+        });
+        r.key(ENTER);
+        await until(r, loaded);
+        expect(r.snapshot().picker?.retryable).toBe(true);
+        expect(r.snapshot().error).not.toContain('private');
+        r.show();
+        r.advance(3000);
+        r.key(ENTER);
+        await ready(8);
+        expect(memory.current).toBeUndefined();
+        r.key(ENTER);
+        expect(await result).toBe(id(8));
+        // A failed or cancelled restore keeps the one bookmark until successful adoption.
+        const again = open();
+        await ready(8);
+        expect(r.snapshot()).toMatchObject({ display: 'x%_', picker: { allDirectories: true } });
+        store.updateSession({ ...target, deletedAt: new Date(NOW).toISOString() });
+        r.key(ENTER);
+        await until(r, loaded);
+        expect(r.snapshot().note).toContain('no longer listed');
+        expect(r.snapshot().options.map((o) => o.value)).not.toContain(id(8));
+        r.key(ENTER);
+        expect(r.snapshot().picker?.loading).toBe(false);
+        r.key(ESC);
+        expect(await again).toBeUndefined();
+        expect(read.mock.calls.every(([options]) => options?.limit === 6)).toBe(true);
+      } finally {
+        r.channel.ui.dispose();
+        client.sqlite.close();
+      }
+    },
+  );
+  it('keeps colliding, shortened folder labels distinguishable and read-only', async () => {
+    const suffix = '/' + 'nested/'.repeat(26) + 'work';
+    const rows = ['/a', '/b'].map(
+      (prefix): SessionPageRow => ({
+        id: 'same-prefix-' + prefix,
+        workingDir: prefix + suffix,
+        updatedAt: new Date(NOW).toISOString(),
+        title: 'Shared title',
+        agentSlug: 'reviewer',
+      }),
+    );
+    const r = rig(rows);
+    const result = runSessionPicker({ ...r.picker, flow: r.channel.flow });
+    await until(r, loaded);
+    r.show();
+    r.key({ ...none, tab: true });
+    await until(r, loaded);
+    const s = r.snapshot();
+    expect(s.options[0]?.hint).toBe(s.options[1]?.hint);
+    expect(s.options[0]?.label.split(' / ').at(-1)).not.toBe(
+      s.options[1]?.label.split(' / ').at(-1),
+    );
+    expect(s.note).toContain('Open Home in that folder');
+    expect(pickerLegendParts(s).items).not.toContainEqual({ keys: 'Enter', verb: 'resume' });
+    r.show();
+    r.key(ENTER);
+    expect(r.snapshot()).toBe(s);
+    r.key(ESC);
+    expect(await result).toBeUndefined();
+    r.channel.ui.dispose();
+  });
+  it('recovers from a vanished next page and retains the prior boundary ID', async () => {
+    const r = rig();
+    const cursor = { updatedAt: new Date(NOW).toISOString(), id: 's2' };
+    const pages = vi
+      .fn<() => SessionPage>()
+      .mockReturnValueOnce({ sessions: ROWS, next: cursor })
+      .mockReturnValueOnce({ sessions: [] })
+      .mockReturnValue({ sessions: ROWS });
+    const result = runSessionPicker({
+      ...r.picker,
+      flow: r.channel.flow,
+      store: { listSessionPage: pages },
+    });
+    await until(r, loaded);
+    r.show();
+    r.key(DOWN);
+    r.show();
+    r.key(DOWN);
+    await until(r, loaded);
+    expect(r.snapshot()).toMatchObject({ selected: 1, picker: { page: 1, hasNext: false } });
+    expect(r.snapshot().note).toContain('No more chats');
+    r.key(ESC);
+    expect(await result).toBeUndefined();
+    r.channel.ui.dispose();
   });
 });

@@ -152,6 +152,8 @@ export interface HomeTotals {
 }
 
 export interface HomeSnapshot {
+  /** A temporary lock stopped a complete read. Rows are the last known snapshot. */
+  readonly unavailable?: true;
   /** "Attention required": the failed runs of this directory created inside the window and readable, newest first. */
   readonly failedRuns: readonly HomeRunRow[];
   /** This directory's sessions, most recently updated first. */

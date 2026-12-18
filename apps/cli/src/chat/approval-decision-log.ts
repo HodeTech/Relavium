@@ -4,7 +4,7 @@ import type { ApprovalDecisionRecord } from '@relavium/shared';
 import type { ApprovalDecisionLog } from './chat-mode.js';
 
 export interface SessionApprovalDecisions extends ApprovalDecisionLog {
-  recent(): ReturnType<ApprovalDecisionStore['recent']>;
+  recent(): ReturnType<ApprovalDecisionStore['recent']> & { readonly unavailable?: true };
   readonly dropped: number;
   close(): void;
 }
@@ -59,7 +59,7 @@ export function batchApprovalDecisions(
       try {
         return store.recent(sessionId);
       } catch {
-        return { rows: [], total: 0 };
+        return { rows: [], total: 0, unavailable: true };
       }
     },
     get dropped() {

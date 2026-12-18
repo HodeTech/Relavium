@@ -79,7 +79,7 @@ describe('keyless Home view', () => {
       />,
     );
     const frame = view.lastFrame() ?? '';
-    expect(frame).toContain('No provider key yet | Enter connect | /providers');
+    expect(frame).toContain('No provider connected | Enter connect');
     // At 80 columns the landing's hint keeps the indicator and gives up the call to connect, which the status row above it says (MVP-11
     // unit 7). The indicator names the most urgent item and counts the others TRULY, the store's total: forty-nine more, all of them loaded.
     expect(withoutStyles(frame)).toContain(
@@ -159,9 +159,7 @@ describe('the Home hint bar', () => {
       '[/] commands | Down 1 session | Tab fill the example | [Ctrl+C] exit (twice)',
     );
     // The empty Home also names `Tab`, which fills the prompt's example in (ADR-0146 §1).
-    expect(frameOf({})).toContain(
-      '[/] commands | type a message to chat | Tab fill the example | [Ctrl+C] exit (twice)',
-    );
+    expect(frameOf({})).toContain('[/] commands | Tab fill the example | [Ctrl+D] exit');
   });
 });
 
@@ -177,9 +175,9 @@ describe('the keyless line and the other things Enter does first', () => {
   };
   const IDLE_HOST: RunHostSnapshot = { launching: false, active: undefined, last: undefined };
   const PARKED = [{ runId: 'run-0002', kind: 'approval' as const, gates: 1 }];
-  const LINE = 'No provider key yet | Enter connect | /providers';
+  const LINE = 'No provider connected | Enter connect';
   /** The line while something else owns `Enter`: it promises only the command word, because `Enter` does not connect there. */
-  const LINE_ENTER_TAKEN = 'No provider key yet | /providers connects one';
+  const LINE_ENTER_TAKEN = 'No provider connected | /providers';
   const frameOf = (over: {
     hostedRun?: RunHostSnapshot;
     parkedFocus?: string;
@@ -252,7 +250,7 @@ describe('the keyless line and the other things Enter does first', () => {
 
   it('is absent with a key', () => {
     const frame = frameOf({ keyless: false });
-    expect(frame).not.toContain('No provider key yet');
+    expect(frame).not.toContain('No provider connected');
     expect(frame).not.toContain('Enter connect a provider');
   });
 });
@@ -381,7 +379,7 @@ describe('the keyless Home hint bar by what the draft is', () => {
   };
 
   it('promises that a message is kept, because Enter opens the setup with it', () => {
-    expect(frameOf('hello')).toContain('Enter connect a provider | your message is kept');
+    expect(frameOf('hello')).toContain('your message is kept');
   });
 
   // `submit` trims the draft before it reads it, so a command line with blanks before its slash runs, and the hint must say so (round 2, U2).
@@ -392,7 +390,7 @@ describe('the keyless Home hint bar by what the draft is', () => {
       expect(frame).not.toContain('your message is kept');
       expect(frame).not.toContain('Enter connect a provider |');
       expect(frame).not.toContain('Enter connect |');
-      expect(frame).toContain('No provider key yet | /providers connects one');
+      expect(frame).toContain('No provider connected | /providers');
       expect(frame).toContain('Enter run | [Ctrl+J] newline | [Ctrl+C] review draft');
       expect(frame).not.toContain('Enter start the chat');
     },

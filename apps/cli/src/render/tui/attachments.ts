@@ -220,9 +220,23 @@ export interface Outbound {
   readonly consumed: readonly PendingAttachment[];
 }
 
+/** Evaluate the editor text before expanding files or command chips.
+ * Count display markers only when the same attachment will be consumed. */
+export function hasInstruction(line: string, consumed: readonly PendingAttachment[]): boolean {
+  let prose = line;
+  const files = consumed.flatMap((item) =>
+    item.kind === 'file' ? [mentionMarker(item.path)] : [],
+  );
+  // Long markers first for paths with spaces and shared prefixes.
+  for (const marker of files.sort((a, b) => b.length - a.length))
+    prose = prose.replaceAll(marker, ' ');
+  return prose.trim().length > 0;
+}
+
 export function withSubmittedFileTouches(
   source: SubmittedNoteSource | undefined,
   consumed: readonly PendingAttachment[],
+  original?: string,
 ): SubmittedNoteSource | undefined {
   const fileTouches = [
     ...new Set(
@@ -231,6 +245,13 @@ export function withSubmittedFileTouches(
       ),
     ),
   ];
+  if (original !== undefined && consumed.length > 0 && !hasInstruction(original, consumed))
+    return {
+      ...source,
+      text: source?.text ?? '',
+      attachmentOnly: true,
+      ...(fileTouches.length ? { fileTouches } : {}),
+    };
   return fileTouches.length === 0 ? source : { ...source, text: source?.text ?? '', fileTouches };
 }
 

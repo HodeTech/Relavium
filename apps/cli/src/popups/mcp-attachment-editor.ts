@@ -40,6 +40,7 @@ export function openMcpAttachmentEditor(
   prepare: NonNullable<OperatorSettingsPort['mcpAttach']>,
   owner: PopupWorkOwner | undefined,
   refresh: () => void,
+  hint?: string,
 ): void {
   let prepared: Awaited<ReturnType<typeof prepare>> | undefined;
   let available: readonly string[] = [];
@@ -61,7 +62,11 @@ export function openMcpAttachmentEditor(
             id,
             label: id,
             detail: prepared?.summary(id),
-            tag: chosen.has(id) ? 'selected' : undefined,
+            tag: chosen.has(id)
+              ? 'selected'
+              : prepared?.previousIds.includes(id)
+                ? 'saved before'
+                : undefined,
           })),
           { id: NEXT, label: 'Review selected tools', pinned: true },
         ],
@@ -109,7 +114,7 @@ export function openMcpAttachmentEditor(
           if (error instanceof McpAttachmentTooLargeError) {
             if (!signal.aborted && context.stepIndex() === step) {
               context.goToStep(TOOLS);
-              showTools(context);
+              showTools(context, hint && available.includes(hint) ? hint : undefined);
               context.notify(error.message);
             }
             return;
@@ -209,6 +214,7 @@ export function openMcpAttachmentEditor(
             ATTACH_REVIEW,
             report([
               ...prepared.attachLines,
+              ...prepared.selectionLines([...chosen]),
               'Only tools whose identity and schema still match can be attached.',
               ...[...chosen].map((id) =>
                 prepared?.summary(id) ? id + ' · ' + prepared.summary(id) : id,
@@ -258,7 +264,7 @@ export function openMcpAttachmentEditor(
             const result = await review.discover(signal);
             if (signal.aborted || context.stepIndex() !== TOOLS) return;
             available = result;
-            showTools(context);
+            showTools(context, hint && available.includes(hint) ? hint : undefined);
           });
           return;
         }
@@ -276,7 +282,7 @@ export function openMcpAttachmentEditor(
           const committed = () => {
             if (reported) return;
             reported = true;
-            const message = 'MCP tools attached. Use Refresh tools in open chats.';
+            const message = 'Selection saved. Refresh tools in idle chats.';
             if (context.signal.aborted) parent.notify(message);
             else context.close(message);
           };

@@ -153,7 +153,7 @@ export function prepareMcpAutoReview(
       'Registration · ' + exactMcpReviewValue(target.name) + ' · ' + row.source,
       ...networkScopeLines(target),
       'Results go to ' + recipients.labels.map(exactMcpReviewValue).join(', ') + '.',
-      'In Auto these tools can run without a prompt, including on queued turns.',
+      'In Auto these tools can run without a prompt, including on queued turns. Calls can incur charges or change remote data.',
       'This replaces the previous Auto selection for this scope. It persists across chats and restarts until stopped or invalidated.',
       'Auto also requires separate acceptance of its risks. Ask and Accept Edits still review every call.',
     ],

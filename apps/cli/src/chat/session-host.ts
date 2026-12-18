@@ -1,4 +1,5 @@
 import { LiveEvidence } from './live-evidence.js';
+import { ToolChoice } from './tool-choice.js';
 import { EvidenceTools } from './evidence-tools.js';
 import { extractChatHttpAuthority } from '@relavium/shared';
 import { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
@@ -449,6 +450,7 @@ function preferenceReader({ cwd, fsPolicy }: Pick<BuildChatSessionOptions, 'cwd'
 }
 
 export interface BuiltChatSession {
+  readonly toolChoice?: ToolChoice | undefined;
   readonly liveEvidence?: LiveEvidence;
   /** Keep the project lookup path only across replacements of a live chat.
    * A separate resume uses its saved workspace. */
@@ -732,6 +734,7 @@ function buildSessionRuntime(
   memoryless: boolean,
   outputStore?: SessionOutputStore,
 ): {
+  toolChoice: ToolChoice | undefined;
   liveEvidence: LiveEvidence;
   attachUsageWriter: (writer: SessionUsageWriter) => void;
   delegatedUsage: DelegatedUsageWriter;
@@ -1042,136 +1045,148 @@ function buildSessionRuntime(
   const innerRegistry = createToolRegistry({ tools, host });
   const governed = governedToolIds(tools);
   const evidenceTools = new EvidenceTools(governed, opts.delegation, sessionId);
+  const dispatch: ToolRegistry['dispatch'] = async (call, context) => {
+    const ctx = evidenceTools.context(call, context, liveEvidence);
+    let completed:
+      | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
+      | undefined;
+    const pending =
+      call.name === 'http_request'
+        ? (pages ?? http)?.pending(ctx.approval)
+        : call.name === 'web_search'
+          ? keyed?.pending(ctx.approval)
+          : network?.pending(call.name, ctx.approval);
+    // A host-owned, credential-free page read has one candidate host for
+    // this call only. The registry still enforces HTTPS, strict parsing
+    // and the private approval. Authored HTTP keeps the invocation ceiling.
+    const pageHost =
+      pages &&
+      network?.profiles.publicWeb &&
+      call.name === 'http_request' &&
+      call.args &&
+      typeof call.args === 'object' &&
+      'url' in call.args &&
+      typeof call.args.url === 'string'
+        ? extractChatHttpAuthority(call.args.url)?.host
+        : undefined;
+    const mediation = delegationDispatch(call, ctx, opts.delegation, sessionId);
+    const outcome = await innerRegistry
+      .dispatch(call, {
+        ...ctx,
+        ...mediation?.context,
+        ...(pageHost ? { toolPolicy: { ...ctx.toolPolicy, allowedDomains: [pageHost] } } : {}),
+        ...pending?.context,
+        ...(undo === undefined || ctx.onToolLiveEvent === undefined
+          ? {}
+          : {
+              onToolLiveEvent: (event) => {
+                if (event.phase === 'completed' && event.outcome === 'success') completed = event;
+                else ctx.onToolLiveEvent?.(event);
+              },
+            }),
+        beforeDispatch: (toolId, target) => {
+          if (toolId === 'http_request' || toolId === 'web_search' || network?.includes(toolId)) {
+            if (pending === undefined)
+              throw new ToolExecutionError(toolId, 'Network tool unavailable for this chat.');
+            pending.admit(target);
+          }
+          ctx.beforeDispatch?.(toolId, target);
+          assertDurableDispatch(toolId);
+          activateUndo();
+          if (opts.startingMode !== undefined)
+            assertStartingModeDispatch(
+              opts.startingMode.authority,
+              ctx.approval?.confirm,
+              toolId,
+              governed,
+            );
+        },
+      })
+      .finally(() => pending?.close());
+    const coverage = toolUndoOutcome(outcome.output);
+    const summary =
+      coverage?.state === 'uncovered'
+        ? `Undo: ${undoCoverageText(coverage)} · ${outcome.events.result.outputSummary ?? ''}`
+        : undefined;
+    if (completed !== undefined) {
+      try {
+        ctx.onToolLiveEvent?.(
+          coverage?.state !== 'uncovered'
+            ? completed
+            : {
+                ...completed,
+                undoUncovered: coverage.reason,
+                ...(summary === undefined ? {} : { summary }),
+              },
+        );
+      } catch {
+        // The renderer is advisory, including the undo status it draws.
+      }
+    }
+    for (const notice of skills?.claimToolNotices() ?? []) ownedContextFault?.(notice);
+    for (const path of nativeFileTouches(outcome.output)) {
+      if (ctx.signal?.aborted === true) break;
+      try {
+        const result = await instructions?.touchFile(
+          path,
+          false,
+          ctx.signal instanceof AbortSignal ? ctx.signal : undefined,
+        );
+        if (result !== undefined && result.limited > 0) {
+          ownedContextFault?.(
+            `${result.limited} workspace context sources did not fit the activation limits.`,
+          );
+        }
+        for (const { kind, path: name } of result?.activated ?? []) {
+          ownedContextFault?.(
+            `${kind} active: ${instructionDisplayPath(name)} · from the next turn · /context`,
+          );
+        }
+        // `auto` does not wait for a nested source that needs approval: it names it, and the chat offers it after the turn.
+        for (const { path: name, queued } of result?.deferred ?? [])
+          ownedContextFault?.(nestedDeferredNotice(name, queued));
+        if (
+          result !== undefined &&
+          result.skipped > 0 &&
+          instructions?.option.mode === 'headless'
+        ) {
+          ownedContextFault?.(
+            `Workspace sources skipped without approval: ${result.skipped} · /context`,
+          );
+        }
+      } catch {
+        if (!ctx.signal?.aborted) contextFault?.('capture');
+      }
+    }
+    mediation?.returned(outcome, () => {
+      if (call.name === 'delegate_task' || call.name === 'invoke_agent')
+        liveEvidence.protectLaunch();
+      else liveEvidence.protect();
+    });
+    return summary === undefined
+      ? outcome
+      : {
+          ...outcome,
+          events: {
+            ...outcome.events,
+            result: { ...outcome.events.result, outputSummary: summary },
+          },
+        };
+  };
+  const toolChoice =
+    opts.builtInChat && opts.noticeSurface === 'tui'
+      ? new ToolChoice(
+          new Set(tools.filter((tool) => tool.source === 'mcp').map((tool) => tool.id)),
+          (name) =>
+            (name === 'web_search' && !!keyed) ||
+            (name === 'http_request' && !!pages) ||
+            network?.isGuidedSearch?.(name) === true,
+          (notice) => ownedContextFault?.(notice),
+        )
+      : undefined;
   const registry: ToolRegistry = {
     ...innerRegistry,
-    dispatch: async (call, context) => {
-      const ctx = evidenceTools.context(call, context, liveEvidence);
-      let completed:
-        | Extract<Parameters<NonNullable<typeof ctx.onToolLiveEvent>>[0], { phase: 'completed' }>
-        | undefined;
-      const pending =
-        call.name === 'http_request'
-          ? (pages ?? http)?.pending(ctx.approval)
-          : call.name === 'web_search'
-            ? keyed?.pending(ctx.approval)
-            : network?.pending(call.name, ctx.approval);
-      // A host-owned, credential-free page read has one candidate host for
-      // this call only. The registry still enforces HTTPS, strict parsing
-      // and the private approval. Authored HTTP keeps the invocation ceiling.
-      const pageHost =
-        pages &&
-        network?.profiles.publicWeb &&
-        call.name === 'http_request' &&
-        call.args &&
-        typeof call.args === 'object' &&
-        'url' in call.args &&
-        typeof call.args.url === 'string'
-          ? extractChatHttpAuthority(call.args.url)?.host
-          : undefined;
-      const mediation = delegationDispatch(call, ctx, opts.delegation, sessionId);
-      const outcome = await innerRegistry
-        .dispatch(call, {
-          ...ctx,
-          ...mediation?.context,
-          ...(pageHost ? { toolPolicy: { ...ctx.toolPolicy, allowedDomains: [pageHost] } } : {}),
-          ...pending?.context,
-          ...(undo === undefined || ctx.onToolLiveEvent === undefined
-            ? {}
-            : {
-                onToolLiveEvent: (event) => {
-                  if (event.phase === 'completed' && event.outcome === 'success') completed = event;
-                  else ctx.onToolLiveEvent?.(event);
-                },
-              }),
-          beforeDispatch: (toolId, target) => {
-            if (toolId === 'http_request' || toolId === 'web_search' || network?.includes(toolId)) {
-              if (pending === undefined)
-                throw new ToolExecutionError(toolId, 'Network tool unavailable for this chat.');
-              pending.admit(target);
-            }
-            ctx.beforeDispatch?.(toolId, target);
-            assertDurableDispatch(toolId);
-            activateUndo();
-            if (opts.startingMode !== undefined)
-              assertStartingModeDispatch(
-                opts.startingMode.authority,
-                ctx.approval?.confirm,
-                toolId,
-                governed,
-              );
-          },
-        })
-        .finally(() => pending?.close());
-      const coverage = toolUndoOutcome(outcome.output);
-      const summary =
-        coverage?.state === 'uncovered'
-          ? `Undo: ${undoCoverageText(coverage)} · ${outcome.events.result.outputSummary ?? ''}`
-          : undefined;
-      if (completed !== undefined) {
-        try {
-          ctx.onToolLiveEvent?.(
-            coverage?.state !== 'uncovered'
-              ? completed
-              : {
-                  ...completed,
-                  undoUncovered: coverage.reason,
-                  ...(summary === undefined ? {} : { summary }),
-                },
-          );
-        } catch {
-          // The renderer is advisory, including the undo status it draws.
-        }
-      }
-      for (const notice of skills?.claimToolNotices() ?? []) ownedContextFault?.(notice);
-      for (const path of nativeFileTouches(outcome.output)) {
-        if (ctx.signal?.aborted === true) break;
-        try {
-          const result = await instructions?.touchFile(
-            path,
-            false,
-            ctx.signal instanceof AbortSignal ? ctx.signal : undefined,
-          );
-          if (result !== undefined && result.limited > 0) {
-            ownedContextFault?.(
-              `${result.limited} workspace context sources did not fit the activation limits.`,
-            );
-          }
-          for (const { kind, path: name } of result?.activated ?? []) {
-            ownedContextFault?.(
-              `${kind} active: ${instructionDisplayPath(name)} · from the next turn · /context`,
-            );
-          }
-          // `auto` does not wait for a nested source that needs approval: it names it, and the chat offers it after the turn.
-          for (const { path: name, queued } of result?.deferred ?? [])
-            ownedContextFault?.(nestedDeferredNotice(name, queued));
-          if (
-            result !== undefined &&
-            result.skipped > 0 &&
-            instructions?.option.mode === 'headless'
-          ) {
-            ownedContextFault?.(
-              `Workspace sources skipped without approval: ${result.skipped} · /context`,
-            );
-          }
-        } catch {
-          if (!ctx.signal?.aborted) contextFault?.('capture');
-        }
-      }
-      mediation?.returned(outcome, () => {
-        if (call.name === 'delegate_task' || call.name === 'invoke_agent')
-          liveEvidence.protectLaunch();
-        else liveEvidence.protect();
-      });
-      return summary === undefined
-        ? outcome
-        : {
-            ...outcome,
-            events: {
-              ...outcome.events,
-              result: { ...outcome.events.result, outputSummary: summary },
-            },
-          };
-    },
+    dispatch: toolChoice?.guard(dispatch) ?? dispatch,
   };
   // The chat `ToolPolicy` (ADR-0055's single source) extended with the `[chat].allowed_commands` /
   // `allowed_command_globs` `!`-shell allowlist (2.5.D, ADR-0061). Absent/empty ⇒ the factory default (`{}`) ⇒ nothing is
@@ -1712,6 +1727,9 @@ function buildSessionRuntime(
   );
   const deps: SessionDeps = {
     liveEvidence,
+    ...(toolChoice
+      ? { describeCommand: toolChoice.describeCommand, onToolsOffered: toolChoice.offered }
+      : {}),
     ...liveMcpAdvertisement(mcp, pages ?? http, keyed, opts.workflows?.sharing),
     ...(network
       ? {
@@ -2036,6 +2054,7 @@ function buildSessionRuntime(
   return {
     boundEffortTiers,
     liveEvidence,
+    toolChoice,
     attachUsageWriter: (writer) => {
       usageWriter = writer;
     },
@@ -2879,6 +2898,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       agent,
       ...freshSessionFeatures(runtime),
       liveEvidence: runtime.liveEvidence,
+      toolChoice: runtime.toolChoice,
       hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
       ...(boundReasoning === undefined ? {} : { boundReasoning }),
@@ -3589,6 +3609,7 @@ export async function buildResumedChatSession(
     const {
       boundEffortTiers,
       liveEvidence,
+      toolChoice,
       attachUsageWriter,
       delegatedUsage,
       whenHostSafeToClose,
@@ -3726,6 +3747,7 @@ export async function buildResumedChatSession(
       handle,
       sessionId: record.id,
       liveEvidence,
+      toolChoice,
       ...(!workflow.queue || !workflow.sharing
         ? {}
         : {

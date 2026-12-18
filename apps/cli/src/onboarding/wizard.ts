@@ -32,6 +32,7 @@ import {
   SAVED_UNCONFIRMED,
   SETUP_INLINE_HINT,
   SETUP_NEXT_STEP,
+  STANDALONE_SAMPLE,
   STARTER_SAVING_TEXT,
   UNKNOWN_KEY_HOST,
   keyCheckText,
@@ -392,7 +393,10 @@ async function runNative(
  */
 function noteProviderStep(run: NativeRun): void {
   if (run.native.selectStarterDefault !== false)
-    run.native.flow.note(FIRST_RUN_SENTENCE, FIRST_RUN_NOTE_TITLE);
+    run.native.flow.note(
+      run.native.surface === 'standalone-chat' ? STANDALONE_SAMPLE : FIRST_RUN_SENTENCE,
+      FIRST_RUN_NOTE_TITLE,
+    );
   else if (run.native.stages !== undefined) run.native.flow.note('');
 }
 

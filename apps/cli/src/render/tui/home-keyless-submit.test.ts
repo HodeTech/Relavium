@@ -137,11 +137,11 @@ describe('Enter on a typed message while keyless', () => {
     const f = fixture();
     type(f.c, 'hello');
     f.c.handleKey('', ENTER);
-    await f.close(true, 'Setup skipped · /providers connects a provider anytime');
+    await f.close(true, 'Setup skipped · reopen in /providers');
     expect(f.c.getSnapshot().input.text).toBe('hello');
     // The skip is one notification, never the Home's notice (ADR-0148 §6, MVP-11 unit 6).
     expect(f.c.getSnapshot().notice).toBeUndefined();
-    expect(f.announced).toEqual(['Setup skipped · /providers connects a provider anytime']);
+    expect(f.announced).toEqual(['Setup skipped · reopen in /providers']);
     expect(f.c.getSnapshot().nativeActionBusy).toBe(false);
     expect(f.startChat).not.toHaveBeenCalled();
     expect(f.lines).toEqual([]);
@@ -270,11 +270,11 @@ describe('a draft that looks like a provider key is never kept and never recorde
     const skipped = fixture();
     skipped.c.handlePaste(FAKE_KEY);
     skipped.c.handleKey('', ENTER);
-    await skipped.close(true, 'Setup skipped · /providers connects a provider anytime');
+    await skipped.close(true, 'Setup skipped · reopen in /providers');
     expect(skipped.c.getSnapshot().notice).toBeUndefined();
     expect(skipped.announced).toEqual([
       KEY_SHAPED_DRAFT_NOTICE,
-      'Setup skipped · /providers connects a provider anytime',
+      'Setup skipped · reopen in /providers',
     ]);
 
     // Any OTHER notice survives a close that has nothing to say, as it always did.
@@ -301,7 +301,7 @@ describe('a draft that looks like a provider key is never kept and never recorde
     expect(channel.getSnapshot().current?.text, 'shown again, whole, when the hold ends').toBe(
       KEY_SHAPED_DRAFT_NOTICE,
     );
-    await f.close(true, 'Setup skipped · /providers connects a provider anytime');
+    await f.close(true, 'Setup skipped · reopen in /providers');
     expect(channel.getSnapshot().current?.text, 'the setup’s word does not replace it').toBe(
       KEY_SHAPED_DRAFT_NOTICE,
     );
@@ -311,7 +311,7 @@ describe('a draft that looks like a provider key is never kept and never recorde
     );
     time.advance(1);
     expect(channel.getSnapshot().current?.text, 'and then the setup’s word has its own time').toBe(
-      'Setup skipped · /providers connects a provider anytime',
+      'Setup skipped · reopen in /providers',
     );
     time.advance(NOTIFICATION_MS);
     expect(channel.getSnapshot().current).toBeUndefined();
@@ -373,7 +373,7 @@ describe('a draft that looks like a provider key is never kept and never recorde
       const f = fixture();
       f.c.handlePaste('/Zzzz');
       f.c.handleKey('', ENTER);
-      expect(f.c.getSnapshot().notice).toBe('Unknown command: /Zzzz. /help lists the commands.');
+      expect(f.c.getSnapshot().notice).toBe('Unknown command. Type / for commands.');
     });
 
     it('says it without a promise about storage and without naming a setup that did not open', () => {
@@ -576,4 +576,15 @@ describe('a draft that looks like a provider key on a keyed Home (round 2, A1)',
     expect(f.startChat).toHaveBeenCalledTimes(1);
     expect(f.lines).toEqual(['sk-learn is a library']);
   });
+});
+
+it.each([true, false])('keeps ! commands local before the first chat (keyless=%s)', (keyless) => {
+  const f = fixture({ keyless });
+  type(f.c, '  !git status');
+  f.c.handleKey('', { return: true });
+  expect(f.c.getSnapshot().notice).toContain('! commands work inside a chat.');
+  expect(f.c.getSnapshot().input.text).toBe('  !git status');
+  expect(f.c.getSnapshot().historyEntries).toEqual([]);
+  expect(f.open).not.toHaveBeenCalled();
+  expect(f.startChat).not.toHaveBeenCalled();
 });

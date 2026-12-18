@@ -2154,8 +2154,10 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
         onError: vi.fn(),
       });
       c.handleKey('/', {});
-      // This Home has no saved session: /resume (row 0) is dim, so the highlight is /run (row 1), the first row that can act.
-      expect(c.getSnapshot().palette?.state).toEqual({ query: '', index: 1 });
+      // With no recent chats here /run leads, and /resume can still search other folders.
+      const palette = c.getSnapshot().palette;
+      expect(palette?.state).toEqual({ query: '', index: 0 });
+      expect(palette?.list.entries[0]?.command.name).toBe('run');
       c.handleKey('', ENTER);
       expect(onExit).not.toHaveBeenCalled();
       expect(c.getSnapshot().palette).toBeUndefined();

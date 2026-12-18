@@ -249,6 +249,35 @@ describe('owned searchable session picker', () => {
     h.controller.dispose();
   });
 
+  it('aborts a pending verification on scope change but owns it to completion', async () => {
+    const pending = deferred<NativePickerResult>();
+    const remember = vi.fn();
+    const signals: AbortSignal[] = [];
+    const h = fixture((_query, wide, signal) => {
+      signals.push(signal);
+      return Promise.resolve({ ...page(wide ? 'fresh' : 'stale'), verify: () => pending.promise });
+    });
+    h.controller.start();
+    await h.controller.whenSettled();
+    h.controller.input('', { return: true });
+    await Promise.resolve();
+    h.controller.input('', { tab: true });
+    await vi.waitFor(() => expect(h.snapshot().options[0]?.value).toBe('fresh'));
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    const done = vi.fn();
+    const drain = h.controller.whenSettled().then(done);
+    await Promise.resolve();
+    expect(done).not.toHaveBeenCalled();
+    pending.resolve({ ...page('stale'), verified: { id: 'stale', remember } });
+    await drain;
+    expect(remember).not.toHaveBeenCalled();
+    expect(h.onChoose).not.toHaveBeenCalled();
+    expect(h.snapshot().options[0]?.value).toBe('fresh');
+    h.controller.dispose();
+    expect(signals[1]?.aborted).toBe(true);
+  });
+
   it('holds flow completion and native custody until a cancelled actual read settles', async () => {
     const read = deferred<NativePickerResult>(),
       load = vi.fn(() => read.promise);

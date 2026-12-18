@@ -211,7 +211,7 @@ export interface LaunchStep {
 
 export const LAUNCH_CANCELLED = 'Run cancelled.';
 export const LAUNCH_NO_WORKFLOWS =
-  'No workflows to run in this project. Add one under .relavium/workflows (see /init).';
+  'No workflows to run in this project. Use /create, /author or Try sample in /workflows.';
 
 /** What `open(slug)` says when no valid workflow of the project carries that slug: no flow is begun and nothing is read by it. */
 export function launchNotOffered(slug: string): string {

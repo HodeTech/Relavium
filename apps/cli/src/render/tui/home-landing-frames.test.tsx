@@ -104,38 +104,18 @@ interface Oracle {
   readonly rows: number;
   readonly margin: number;
   readonly rail: number;
-  /** The columns of the three nodes from the margin. */
-  readonly nodes: readonly [number, number, number];
-  /** The columns of the three labels and of the three notes from the margin. */
-  readonly labels: readonly [number, number, number];
-  readonly notes: readonly [number, number, number];
-  /** The row of the wordmark in the alternate screen (the gap above it). */
   readonly gap: number;
 }
 const ORACLES: readonly Oracle[] = [
-  {
-    cols: 80,
-    rows: 24,
-    margin: 6,
-    rail: 68,
-    nodes: [0, 33, 67],
-    labels: [0, 25, 55],
-    notes: [0, 26, 54],
-    gap: 3,
-  },
-  {
-    cols: 100,
-    rows: 30,
-    margin: 8,
-    rail: 84,
-    nodes: [0, 41, 83],
-    labels: [0, 33, 71],
-    notes: [0, 34, 70],
-    gap: 6,
-  },
+  { cols: 80, rows: 24, margin: 6, rail: 68, gap: 3 },
+  { cols: 82, rows: 24, margin: 6, rail: 70, gap: 3 },
+  { cols: 87, rows: 24, margin: 6, rail: 75, gap: 3 },
+  { cols: 99, rows: 24, margin: 6, rail: 87, gap: 3 },
+  { cols: 100, rows: 30, margin: 8, rail: 84, gap: 6 },
+  { cols: 120, rows: 30, margin: 8, rail: 96, gap: 6 },
+  { cols: 200, rows: 30, margin: 8, rail: 96, gap: 6 },
 ];
-/** The offsets of the rows from the wordmark's: the rail, the labels, the notes, the prompt, the rule, the status line, the hint. */
-const OFFSET = { rail: 2, labels: 3, notes: 4, prompt: 7, rule: 8, status: 9, hint: 11 } as const;
+const OFFSET = { labels: 3, notes: 4, prompt: 7, rule: 8, status: 9, hint: 11 } as const;
 
 describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
   describe.each([
@@ -144,15 +124,11 @@ describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
   ] as const)('in %s', (_renderer, alternateScreen) => {
     const wordmarkRow = alternateScreen ? oracle.gap : 0;
     const at = (name: keyof typeof OFFSET): number => wordmarkRow + OFFSET[name];
-    const column = (offset: number): number => oracle.margin + offset;
 
     const taggedHint = (separator: string): string =>
-      [
-        '⟦bold: [/]⟧ commands',
-        ...(oracle.cols === 100 ? ['type a message to chat'] : []),
-        '⟦bold: Tab⟧ fill the example',
-        '⟦bold: [Ctrl+C]⟧ exit (twice)',
-      ].join(separator);
+      ['⟦bold: [/]⟧ commands', '⟦bold: Tab⟧ fill the example', '⟦bold: [Ctrl+D]⟧ exit'].join(
+        separator,
+      );
 
     describe.each([
       ['with colour', true],
@@ -160,42 +136,19 @@ describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
     ] as const)('%s', (_colour, color) => {
       const frame = (): Mounted => mount({ ...oracle, alternateScreen, color });
 
-      it('draws the wordmark, the rail, the labels and the notes on the rows and the columns of the frame', () => {
+      it('aligns the wordmark, product line and secondary routes on the prompt edge', () => {
         const rows = frame().rows();
         // The wordmark: the spaced letters, hung at the margin.
         expect(rows[wordmarkRow], 'the wordmark row').toBe(
           `${' '.repeat(oracle.margin)}${WORDMARK}`,
         );
-        // The rail: a node at its two ends and its middle, the line between, exactly as wide as the rail.
-        const [line, start, other] = color ? ['╌', '◉', '○'] : ['.', '@', 'o'];
-        const rail = rows[at('rail')] ?? '';
-        expect(rail, 'the rail row').toBe(
-          `${' '.repeat(oracle.margin)}${[...line.repeat(oracle.rail)]
-            .map((cell, index) =>
-              index === oracle.nodes[0]
-                ? start
-                : oracle.nodes.includes(index as never)
-                  ? other
-                  : cell,
-            )
-            .join('')}`,
-        );
-        // The labels and the notes, each at its own column.
-        const labels = rows[at('labels')] ?? '';
-        expect(labels.indexOf('Start as an agent'), 'first label').toBe(column(oracle.labels[0]));
-        expect(labels.indexOf('Ship the workflow'), 'middle label').toBe(column(oracle.labels[1]));
-        expect(labels.indexOf('Own every run'), 'last label').toBe(column(oracle.labels[2]));
-        expect(labels.trimEnd().length, 'the last label ends at the rail’s last column').toBe(
-          column(oracle.rail),
-        );
-        const notes = rows[at('notes')] ?? '';
-        expect(notes.indexOf('talk to an agent'), 'first note').toBe(column(oracle.notes[0]));
-        expect(notes.indexOf('save it as YAML'), 'middle note').toBe(column(oracle.notes[1]));
-        expect(notes.indexOf('every run kept'), 'last note').toBe(column(oracle.notes[2]));
-        expect(notes.trimEnd().length).toBe(column(oracle.rail));
+        expect(rows[wordmarkRow + 1]?.indexOf('Chat with an agent')).toBe(oracle.margin);
+        expect(rows[at('labels')]?.indexOf('Other folders')).toBe(oracle.margin);
+        expect(rows[at('notes')]?.indexOf('Screen reader')).toBe(oracle.margin);
+        expect(rows.join(' ')).not.toContain('Start as an agent');
       });
 
-      it('draws the prompt with the example inside the row, the rule the rail’s width, the status line and the hint, and nothing above, between or below', () => {
+      it('draws the prompt with the example inside the row, the measured rule, the status line and the hint, and nothing above, between or below', () => {
         const rows = frame().rows();
         const example = color ? EXAMPLE_PROMPT : `e.g. ${EXAMPLE_PROMPT}`;
         const glyph = color ? '›' : '>';
@@ -209,7 +162,7 @@ describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
         );
         expect(rows[at('hint')], 'the hint').toMatch(
           new RegExp(
-            `^ {${String(oracle.margin)}}\\[/\\] commands ${color ? '·' : '\\|'} .*\\[Ctrl\\+C\\] exit \\(twice\\)$`,
+            `^ {${String(oracle.margin)}}\\[/\\] commands ${color ? '·' : '\\|'} .*\\[Ctrl\\+D\\] exit$`,
             'u',
           ),
         );
@@ -240,13 +193,8 @@ describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
     it('has the rows of the frame, in the roles the frame has them in (colour)', () => {
       const tagged = mount({ ...oracle, alternateScreen, color: true }).tagged();
       expect(tagged[wordmarkRow]?.trim()).toBe(`⟦bold,cyan: ${WORDMARK}⟧`);
-      // The node the person is on is in the accent, the line and the nodes to come dim.
-      expect(tagged[at('rail')]?.trim().startsWith('⟦cyan: ◉⟧⟦dim: ╌')).toBe(true);
-      const labels = tagged[at('labels')] ?? '';
-      expect(labels).toContain('⟦bold: Start as an agent⟧');
-      expect(labels).toContain('⟦dim: Ship the workflow⟧');
-      expect(labels).toContain('⟦dim: Own every run⟧');
-      expect(tagged[at('notes')]?.trim().startsWith('⟦dim: talk to an agent')).toBe(true);
+      expect(tagged[at('labels')]).toContain('⟦dim: Other folders');
+      expect(tagged[at('notes')]).toContain('⟦dim: Screen reader');
       // The prompt: the marker in the accent, the cursor on the example's first letter, the rest of the example dim.
       expect(tagged[at('prompt')]?.trim()).toBe(
         `⟦cyan: › ⟧⟦inverse: ${EXAMPLE_PROMPT[0] ?? ''}⟧⟦dim: ${EXAMPLE_PROMPT.slice(1)}⟧`,
@@ -265,7 +213,7 @@ describe.each(ORACLES)('the landing at $cols×$rows', (oracle) => {
       const tagged = m.tagged();
       expect(tagged[at('prompt')]?.trim()).toBe(`> ⟦inverse: e⟧.g. ${EXAMPLE_PROMPT}`);
       expect(tagged[wordmarkRow]?.trim()).toBe(`⟦bold: ${WORDMARK}⟧`);
-      expect(tagged[at('labels')]).toContain('⟦bold: Start as an agent⟧');
+      expect(tagged[at('labels')]).toContain('Other folders');
       expect(tagged[at('hint')]?.trim()).toBe(taggedHint(' | '));
     });
   });
@@ -306,24 +254,20 @@ describe('the keyless landing: the status line is the call to connect, in the ac
       const m = mount({ cols: 80, rows: 24, alternateScreen: true, color, keyless: true });
       const rows = m.rows();
       expect(rows[12]?.trim(), `colour=${String(color)}`).toBe(
-        color
-          ? 'No provider key yet · Enter connect · /providers'
-          : 'No provider key yet | Enter connect | /providers',
+        color ? 'No provider connected · Enter connect' : 'No provider connected | Enter connect',
       );
       expect(rows.join('\n'), 'the status line is replaced, not repeated').not.toContain(
         'claude-haiku-5-5',
       );
       expect(rows[14]?.trim(), 'the hint keeps its keyless words').toBe(
         color
-          ? 'Enter connect a provider · [/] commands · [Ctrl+C] exit (twice)'
-          : 'Enter connect a provider | [/] commands | [Ctrl+C] exit (twice)',
+          ? '[/] commands · Tab fill the example · [Ctrl+D] exit'
+          : '[/] commands | Tab fill the example | [Ctrl+D] exit',
       );
       // Above the prompt there is the blank row of the gap and no line of its own: the call moved into the status row.
       expect(rows[9]?.trim()).toBe('');
       if (color)
-        expect(m.tagged()[12]?.trim()).toBe(
-          '⟦cyan: No provider key yet · Enter connect · /providers⟧',
-        );
+        expect(m.tagged()[12]?.trim()).toBe('⟦cyan: No provider connected · Enter connect⟧');
     }
   });
 });
@@ -393,7 +337,7 @@ describe('a notice on the landing is laid out for the columns the margin leaves'
       for (const row of rows) expect(row.length, row).toBeLessThanOrEqual(80);
       // The prompt, the rule and the hint are all still there, and the notice says where its page is.
       expect(rows.some((row) => row.includes('e.g. summarize'))).toBe(true);
-      expect(rows.some((row) => row.includes('[Ctrl+C] exit (twice)'))).toBe(true);
+      expect(rows.some((row) => row.includes('[Ctrl+D] exit'))).toBe(true);
       expect(rows.some((row) => row.includes('PgUp/PgDn read'))).toBe(true);
       // A notice row is a whole wrapped row of 74 columns at most (the margin is 6).
       const noticeRows = rows.filter((row) => row.includes('abcde'));

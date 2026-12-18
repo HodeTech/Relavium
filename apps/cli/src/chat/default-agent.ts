@@ -166,9 +166,29 @@ export function builtInNetworkPrompt(prompt: string): string {
 const BUILT_IN_CHAT_PROMPT_V10_NETWORK = builtInNetworkPrompt(BUILT_IN_CHAT_PROMPT_V10);
 
 // V11 stores the base instruction. Optional advice belongs to the active runtime copy.
-export const DEFAULT_CHAT_SYSTEM_PROMPT =
+const BUILT_IN_CHAT_PROMPT_V11 =
   builtInNetworkPrompt(BUILT_IN_CHAT_PROMPT_V6) +
   ' Check the current tool list before each action. If a capability is missing, explain the limit and work directly within the available scope.';
+
+// Keep tool-specific advice out of the saved base. The runtime supplies it
+// only on the effective offer, including a correction after a withdrawal.
+const BASE_PROMPT_V12 = replaceExactly(
+  replaceExactly(
+    BUILT_IN_CHAT_PROMPT_V11,
+    "In ask mode each write and command needs the user's approval; plan mode is read-only; accept-edits applies file edits without asking; auto acts without asking except for a few actions the user must approve.",
+    'Plan is read-only. Ask and Accept Edits use approval rules and prior grants. Accept Edits applies eligible edits directly. Auto can act without asking, subject to mandatory reviews and hard stops.',
+  ),
+  'You can run a program with the run_command tool: give the executable and its arguments, exactly as they should be passed, because there is no shell (no pipes, redirects, globs or variables). Outside auto, every command is shown to the user and needs their approval, except an exact command or a test, lint or build kind they approved for this session; an approved file write pauses a kind grant. Plan mode cannot run commands. If an action is refused, explain that and ask what they would like instead of trying another way around it.',
+  'Respect the user’s choice of tool, account and target. After refusal, withdrawal or uncertain execution stop that action, report what is known and wait for new instructions. Never switch tools to repeat it.',
+);
+
+export const DEFAULT_CHAT_SYSTEM_PROMPT =
+  replaceExactly(
+    BASE_PROMPT_V12,
+    'inspect Git status, history, diffs and commits with the git_inspect tool',
+    'inspect local Git history and changes',
+  ) +
+  ' Use git_inspect only for local history and changes. It has no service or pull request data. For service requests, issue exactly one tool call in your reply and wait for its result. Follow the routing priority in the tool descriptions. Never call multiple tools to do the same job.';
 
 export function builtInWiredPrompt(tools: readonly string[]): string {
   const parts = [DEFAULT_CHAT_SYSTEM_PROMPT];
@@ -231,6 +251,7 @@ export const RECOGNISED_BUILT_IN_DEFINITIONS: readonly {
   readonly tools: readonly string[];
 }[] = [
   { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: DEFAULT_CHAT_TOOLS },
+  { systemPrompt: BUILT_IN_CHAT_PROMPT_V11, tools: DEFAULT_CHAT_TOOLS },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V10_NETWORK, tools: BUILT_IN_CHAT_TOOLS_V10 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V10, tools: BUILT_IN_CHAT_TOOLS_V10 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V8, tools: BUILT_IN_CHAT_TOOLS_V10 },

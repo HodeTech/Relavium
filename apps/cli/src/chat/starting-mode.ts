@@ -70,6 +70,7 @@ export interface StartingModeRuntime {
   /** The current and initial lookup starts can discover different repository layers. */
   configWriteDirectories(cwd: string): readonly string[];
   read(cwd: string, purpose?: 'budget'): LoadedConfig;
+  inspectHttp?(cwd: string): Pick<ChatBuild, 'loaded' | 'http'>;
   refreshHttp(cwd: string, onIgnored?: PendingDomainNotice): ChatBuild;
   observeHttp(listener: () => void): () => void;
   httpSuspended(): boolean;
@@ -187,6 +188,7 @@ export function createStartingModeRuntime(
     configPath: initial.globalConfigPath,
     configWriteDirectories: writeDirectories,
     read,
+    inspectHttp: (cwd: string) => http.inspect(cwd),
     refreshHttp,
     observeHttp: (listener: () => void) => http.observe(listener),
     httpSuspended: () => http.suspended(),

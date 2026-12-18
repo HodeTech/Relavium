@@ -91,15 +91,41 @@ describe('the keyless hint bar', () => {
     return withoutStyles(frame);
   };
 
-  it('keyless and idle: Enter connects a provider, / opens the commands, Ctrl+C twice exits', () => {
+  it.each([
+    ['present-standard-not-allowed', 'Key found | Enter review source'],
+    ['repair-required', 'Interrupted key change | Enter review connection'],
+    ['unavailable', 'OS keychain unavailable | Enter review connection'],
+    ['ineligible-custom-endpoint', 'Key ineligible for custom address | Enter review connection'],
+    ['unchecked', 'Connection status unavailable | /doctor'],
+  ] as const)('gives the next action once for %s, with the draft intact', (issue, expected) => {
+    const view = render(
+      <HomeView
+        snapshot={EMPTY}
+        editor={{ text: 'hello', cursor: 5 }}
+        nowMs={0}
+        cols={80}
+        rows={24}
+        color={false}
+        keyless
+        connectionIssue={issue}
+      />,
+    );
+    const frame = withoutStyles(view.lastFrame() ?? '');
+    view.unmount();
+    expect(frame).toContain(expected);
+    expect(frame).toContain('your message is kept');
+    expect(frame).not.toContain('Enter connect');
+    expect(frame).not.toContain('[Ctrl+D]');
+  });
+  it('keyless and idle: Enter connects a provider, / opens the commands, Ctrl+D exits', () => {
     const frame = frameOf('', true);
-    expect(frame).toContain('No provider key yet | Enter connect | /providers');
-    expect(frame).toContain('Enter connect a provider | [/] commands | [Ctrl+C] exit (twice)');
+    expect(frame).toContain('No provider connected | Enter connect');
+    expect(frame).toContain('[/] commands | Tab fill the example | [Ctrl+D] exit');
   });
 
   it('keyless with a draft: Enter connects a provider and says the message is kept', () => {
     const frame = frameOf('hello', true);
-    expect(frame).toContain('Enter connect a provider | your message is kept');
+    expect(frame).toContain('your message is kept');
     expect(frame, 'the keyed draft hint would promise a chat that cannot start').not.toContain(
       'Enter start the chat',
     );
@@ -110,7 +136,7 @@ describe('the keyless hint bar', () => {
       'Enter start the chat | [Ctrl+J] newline | [Ctrl+C] review draft',
     );
     expect(frameOf('', false)).toContain(
-      '[/] commands | Tab fill the example | [Ctrl+C] exit (twice)', // 80 columns: the standing sentence is what does not fit
+      '[/] commands | Tab fill the example | [Ctrl+D] exit', // 80 columns: the standing sentence is what does not fit
     );
   });
 });

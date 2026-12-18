@@ -4,6 +4,7 @@ import { isSlashCommandLine } from '../../commands/slash-line.js';
 import type { SubmittedNoteSource } from '../../notes/quote-sources.js';
 import {
   buildOutbound,
+  hasInstruction,
   mentionMarker,
   refreshAttachments,
   restoreQueuedAttachments,
@@ -30,6 +31,7 @@ export const QUEUE_FILE_REFUSED =
 const QUEUE_SEND_PAUSED = 'Send unconfirmed · review waiting messages';
 
 export interface QueuedTurnAdmission {
+  readonly manualInstruction?: boolean;
   readonly signal: AbortSignal;
   readonly noteSources: readonly SubmittedNoteSource[];
   /**
@@ -281,6 +283,11 @@ export function releaseQueuedDrafts(args: {
         signal: scope.signal,
         noteSources,
         typedSources,
+        manualInstruction:
+          args.manual &&
+          release.messages.some((item, index) =>
+            hasInstruction(item.text, prepared[index]?.consumed ?? []),
+          ),
         refuse,
         begin: () => {
           if (!claimedByCaller() || !args.canCommit()) return false;

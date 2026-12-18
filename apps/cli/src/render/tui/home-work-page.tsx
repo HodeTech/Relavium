@@ -1,3 +1,4 @@
+import { EmphText } from './emphasis-view.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { Box, type DOMElement } from 'ink';
 import type { ReactElement, ReactNode, RefObject } from 'react';
@@ -357,15 +358,20 @@ function WorkSections(
   props: Readonly<{ model: SectionsModel; budget: number; color: boolean }>,
 ): ReactElement {
   const { color, model } = props;
+  const plain = usePlainGlyphs(color);
   const hasAttention = model.attention.length > 0;
   const hasContinue = model.sessions.length + model.runs.length + model.agents.length > 0;
   return (
     <Box flexDirection="column" height={Math.max(0, props.budget)} overflow="hidden" flexShrink={0}>
       {hasAttention && (
         <>
-          <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
+          <EmphText
+            emphasis="bold"
+            {...colorProps(color, ROLE_COLOUR.attention)}
+            wrap="truncate-end"
+          >
             Attention required
-          </Text>
+          </EmphText>
           <Box marginLeft={2} flexDirection="column">
             <SectionLines lines={model.attention} color={color} />
           </Box>
@@ -374,12 +380,16 @@ function WorkSections(
       )}
       {hasContinue && (
         <>
-          <Text {...dimProps(color)} wrap="truncate-end">
+          <EmphText emphasis="bold" wrap="truncate-end">
             Continue
-          </Text>
+          </EmphText>
           <Section title="Sessions" lines={model.sessions} color={color} />
           <Section title="Runs" lines={model.runs} color={color} />
-          <Section title="Agents" lines={model.agents} color={color} />
+          <Section
+            title={'Recent agents' + legendSeparator(plain) + '/agents'}
+            lines={model.agents}
+            color={color}
+          />
         </>
       )}
     </Box>

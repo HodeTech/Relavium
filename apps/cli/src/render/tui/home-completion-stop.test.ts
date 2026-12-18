@@ -1,3 +1,4 @@
+import { confirmClear } from './confirm-clear.test-support.js';
 import type { UserCommandOutcome } from '@relavium/core';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -185,6 +186,7 @@ describe('Home deferred results respect permanent controller stop', () => {
         clearing = true;
         f.controller.handlePaste('/clear');
         f.controller.handleKey('', { return: true });
+        confirmClear(f.controller);
         expect(f.controller.getSnapshot().submitBusy).toBe(true);
         if (stopped) await f.controller.teardownActive();
         raw.resolve(undefined);

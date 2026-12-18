@@ -300,11 +300,16 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
 
   /** The catalogue as the list step shows it, with its controls (none for a state that has no row to act on, but `[h]`: the runs are there). */
   const land = (context: PopupContext, data: DefinedRead, initialRow?: string): void => {
+    workflows.onCatalogRead?.(data.model.total === 0);
     const content = workflowsListContent(data, workflows.now(), initialRow);
     context.setContent(
       WORKFLOWS_STEP.list,
       content,
-      content.kind === 'list' ? LIST_CONTROLS : [RUNS_CONTROL],
+      !data.model.hasRunnable && workflows.sample !== undefined
+        ? [{ key: 's', verb: 'Try sample' }, RUNS_CONTROL]
+        : content.kind === 'list'
+          ? LIST_CONTROLS
+          : [RUNS_CONTROL],
       content.kind === 'list' ? LIST_ENTER : false,
     );
   };
@@ -323,7 +328,15 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
       const onList = context.stepIndex() === WORKFLOWS_STEP.list;
       // The workflow a letter acts on: the highlighted row of the catalogue, or the one whose detail is open.
       const target = onList ? definedRowOf(read, row) : view?.row;
-      if (key === 'r') startFlow(context, 'run', target, row?.id);
+      if (
+        key === 's' &&
+        onList &&
+        read?.model.hasRunnable === false &&
+        workflows.sample !== undefined
+      ) {
+        context.close();
+        workflows.sample();
+      } else if (key === 'r') startFlow(context, 'run', target, row?.id);
       else if (key === 'h' && onList) leaveForRuns(context);
       else if (key === 'x' && !onList) startFlow(context, 'export', target, row?.id);
       else if (key === 'p' && !onList) pin(context, target);
@@ -337,6 +350,7 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
   // What the flow this popup was reopened from said is this popup's own first word: its next word replaces it at once, and it goes with the popup.
   if (request.at?.said !== undefined) context.notify(request.at.said);
   const landed = (content: PopupContent): void => {
+    workflows.onCatalogRead?.(undefined);
     context.setContent(WORKFLOWS_STEP.list, content, [RUNS_CONTROL], false);
   };
   startPopupWork(

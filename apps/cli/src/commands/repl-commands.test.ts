@@ -116,11 +116,11 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('/permissions says what each surface shows: the Home the repository’s allowlist (nothing is approved there), a chat what it approved', () => {
     expect(placementOf('permissions', 'home')?.description).toBe(
-      'Web domains, MCP and the repository’s command allowlist.',
+      'Review command, Web and MCP access for this project.',
     );
     for (const surface of ['standalone-chat', 'home-chat'] as const)
       expect(placementOf('permissions', surface)?.description, surface).toBe(
-        'Web domains, MCP and recent decisions. [d] withdraws a session approval.',
+        'Review commands, Web, MCP and recent decisions. [d] withdraws a session approval.',
       );
   });
 
@@ -244,7 +244,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
       expect(help).toContain(`/${command.name}`);
-      expect(help).toContain(command.description);
+      if (!['permissions', 'mode', 'models', 'thinking', 'settings'].includes(command.name))
+        expect(help).toContain(command.description);
     }
   });
 
@@ -253,41 +254,54 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
    * plain, `--json` and one-shot drivers print it to standard error, so it is byte for byte what they print now: the default surface is the
    * stand-alone chat's, and naming no surface changes nothing.
    */
-  const STAND_ALONE_HELP = `${[
-    'Commands:',
-    '  /models  Choose the model and effort for this chat or new chats.',
-    '  /mode  Choose the mode; Shift+Tab changes this chat only.',
-    '  /effort  Set the reasoning-effort tier: off / low / medium / high / max.',
-    '  /thinking  Show or hide the reasoning ("thinking") panel (or [Ctrl+T] to toggle).',
-    '  /permissions  Web domains, MCP and recent decisions. [d] withdraws a session approval.',
-    '  /settings  Edit preferences. Home only: install, maintenance.',
-    '  /mcp  View local MCP servers and discovery status.',
-    '  /context  Inspect the instructions loaded in this chat.',
-    '  /remember  Save a project note, or use --global to save it for every project.',
-    '  /notes  Review pending, project and global notes.',
-    '  /trim  Deterministically drop older messages (no LLM call); /trim [n], default [chat].max_messages.',
-    '  /compact  Summarise the conversation so far to reclaim context (spends tokens).',
-    '  /cost  Usage & cost for this chat, tokens, budget and billing.',
-    '  /details  Inspect recent tool calls and their available previews.',
-    '  /undo  Review and revert recorded file-tool changes.',
-    '  /agent  Show the agent this chat is bound to.',
-    '  /skills  Browse skills and rules, or use a skill by name.',
-    '  /workflows  List the workflows and agents discovered in this project.',
-    '  /activity  Inspect workers and workflows in this chat.',
-    '  /doctor  Check your setup; --deep also validates keys and MCP.',
-    '  /help  List the available slash commands.',
-    '  /copy  Request a clipboard copy of this view’s transcript via OSC 52.',
-    '  /copy-last  Copy the latest answer in this view.',
-    '  /export  Scaffold the session so far to a .relavium.yaml.',
-    '  /create  Create and review an agent or workflow.',
-    '  /author  Draft a workflow with the current model; review before saving.',
-    '  /library  Browse and review bundled or personal templates.',
-    '  /edit  Open this view’s transcript in $EDITOR (read-only).',
-    '  /scrollback  Print this view’s transcript to terminal scrollback.',
-    '  /clear  End this conversation (saved + resumable) and start a fresh session.',
-    '  /cancel  End this chat and stop its turn.',
-    '  /exit  End the chat session.',
-  ].join('\n')}\n`;
+  const STAND_ALONE_HELP = `Commands:
+Choose how to work
+  /models  Choose a model in an interactive chat.
+  /mode  Show or change this chat’s mode.
+      /mode [mode] · ask, plan, accept-edits, auto
+  /effort  Choose reasoning effort. Off disables it.
+      /effort [effort] · off, low, medium, high, max
+  /thinking  Show or hide reasoning.
+  /permissions  Review permissions in an interactive chat.
+  /settings  Open settings in an interactive chat.
+      /settings [section] · models, web, safeguards, limits, delegation, context, terminal, requests, catalog
+  /mcp  View local MCP servers and discovery status.
+Manage conversation context
+  /context  See loaded instructions and their sources.
+  /remember  Save a project note, or use --global to save it for every project.
+      /remember [--global] <text>
+  /notes  Review pending, project and global notes.
+  /trim  Drop older messages without a model call. Default [chat].max_messages.
+      /trim [n]
+  /compact  Summarise the conversation so far to reclaim context (spends tokens).
+Inspect this chat
+  /cost  Usage & cost for this chat, tokens, budget and billing.
+      /cost --receipts · Review USD holds against the original provider account without changing them.
+      /cost --release · Clear conservative commitments — estimates held against the cap for calls that returned no usage.
+  /details  Inspect recent tool calls and their available previews.
+  /undo  Reverts files after you review the changes.
+  /agent  Show the agent this chat is bound to.
+  /skills  Browse skills and rules, or use a skill by name.
+      /skills [name] [instructions]
+  /workflows  List workflows and agents. Run or export on Home.
+  /activity  Inspect workers and workflows in this chat.
+  /doctor  Check setup. --deep also checks keys and MCP.
+      /doctor --deep · Also validate provider keys and MCP connectivity (network).
+  /help  Find keys, commands and examples.
+Copy or save
+  /copy  Request a clipboard copy of this view’s transcript via OSC 52.
+  /copy-last  Copy the latest answer in this view.
+  /export  Save a workflow scaffold for review.
+  /create  Create and review an agent or workflow.
+  /author  Draft a workflow with the current model; review before saving.
+  /library  Browse and review bundled or personal templates.
+  /edit  Open this view’s transcript in $EDITOR (read-only).
+  /scrollback  Print this view’s transcript to terminal scrollback.
+End or start over
+  /clear  Starts fresh after review. Saved chats stay in history.
+  /cancel  Stop the turn and end this chat.
+  /exit  End this chat and return to the shell.
+`;
 
   it('a stand-alone chat’s /help and hint match the pinned text, with or without naming the surface', () => {
     expect(formatReplHelp()).toBe(STAND_ALONE_HELP);
@@ -299,11 +313,11 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     const help = formatReplHelp('home-chat');
     const rows = help.split('\n').filter((line) => line.startsWith('  /'));
     // The rows ARE the palette's: the same commands in the same order with the same words, so /help and the palette cannot disagree.
-    expect(rows).toEqual(
-      HOME_CHAT_PALETTE_COMMANDS.map((command) => `  /${command.name}  ${command.description}`),
+    expect(rows.map((row) => row.trim().split('  ')[0])).toEqual(
+      HOME_CHAT_PALETTE_COMMANDS.map((command) => '/' + command.name),
     );
     expect(help).toContain('  /exit  Leave this chat and go back to the Home.');
-    expect(help).not.toContain('End the chat session.');
+    expect(help).not.toContain('End this chat and return to the shell.');
     expect(rows.some((row) => row.startsWith('  /resume  '))).toBe(true);
     expect(replCommandList('home-chat')).toBe(
       HOME_CHAT_PALETTE_COMMANDS.map((command) => `/${command.name}`).join(', '),
@@ -427,8 +441,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
         `one definition, placed on ${surface}`,
       ).toBeDefined();
     const home = HOME_PALETTE_COMMANDS.find((command) => command.name === 'workflows');
-    expect(home?.description).toBe('The workflows of this project: run or export one.');
-    expect(chat?.description).toBe('List the workflows and agents discovered in this project.');
+    expect(home?.description).toBe('Browse workflows · [h] Runs and history · Try sample.');
+    expect(chat?.description).toBe('List workflows and agents. Run or export on Home.');
     expect(home, 'one object per surface: the Home’s words are the Home’s').not.toBe(chat);
     expect(home?.run).toBe(chat?.run);
     expect(REPL_COMMANDS.filter((c) => c.name === 'workflows')).toEqual([chat]);

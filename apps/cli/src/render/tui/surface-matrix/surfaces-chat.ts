@@ -348,7 +348,7 @@ function chatReportSurface(state: ReportState, title: string): ChatSurfaceDefini
 
 /** The legend row of each `/models` step, whole on one row of every cell. */
 const MODELS_LEGEND_ROW: Readonly<Record<ModelsState, string | readonly string[]>> = {
-  list: '↑/↓ select · Enter next · Esc close',
+  list: '↑/↓ select · Enter review · Esc close',
   // A guarded form (the provider changes): its `Enter` waits (`(wait)`, dim) for the lockout after the `Enter` that reached it; at 80 columns
   // the longer part drops `↑/↓ scope` (the form keeps `Enter` first, `legendKeep`); once the lock has opened, the row is whole again.
   form: [
@@ -719,7 +719,7 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
   ),
   chatSettingsSurface(
     'mode-use',
-    'The /mode popup over the chat: another mode highlighted, its effect stated before Enter, `Enter use in this chat` and `[s]`',
+    'The /mode popup over the chat: another mode highlighted, its effect stated before Enter, `Enter use in chat` and `[s]`',
   ),
   {
     name: 'popup',

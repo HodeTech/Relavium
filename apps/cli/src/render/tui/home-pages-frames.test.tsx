@@ -156,9 +156,9 @@ describe.each([
     const empty = rowsOf({ cols, rows, snapshot: EMPTY, parked: [] });
     const hintAt = busy.findIndex((row) => row.includes('[Ctrl+C] exit (twice)'));
     expect(hintAt).toBeGreaterThan(0);
-    expect(busy.slice(0, hintAt), 'every row above the hint is the empty Home’s').toEqual(
-      empty.slice(0, hintAt),
-    );
+    expect(busy.some((line) => line.startsWith(pad + 'This folder'))).toBe(true);
+    expect(empty.some((line) => line.startsWith(pad + 'Other folders'))).toBe(true);
+    expect(busy.slice(hintAt - 5, hintAt)).toEqual(empty.slice(hintAt - 5, hintAt));
     expect(busy[hintAt]).toBe(`${pad}${H3_HINT[cols]}`);
     expect(busy.join('\n')).not.toContain('Attention required');
     expect(busy.length).toBeLessThanOrEqual(rows - 1);
@@ -411,10 +411,10 @@ describe('the work page’s other bottom blocks', () => {
 
   it('with no key the status row is the call to connect, and it promises only the command word while a row has `Enter`', () => {
     expect(rowsOf({ page: 'work', keyless: true }).at(-2)?.trim()).toBe(
-      'No provider key yet | Enter connect | /providers',
+      'No provider connected | Enter connect',
     );
     expect(rowsOf({ page: 'work', keyless: true, focus: FIRST_ROW }).at(-2)?.trim()).toBe(
-      'No provider key yet | /providers connects one',
+      'No provider connected | /providers',
     );
   });
 });

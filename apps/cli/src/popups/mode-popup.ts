@@ -6,8 +6,8 @@
  * - **The rows.** The four modes, each with its effect in a few words and, right-aligned and never cut, the state words `this chat` (the mode in
  *   force, a chat only) and `startup` (the saved startup default), both on one row when both are true. The highlighted mode's WHOLE effect is stated
  *   under the list (amber for `accept-edits` and `auto`, which approve without a card), so the effect is read before the key.
- * - **The keys follow the row.** In a chat `Enter` uses the highlighted mode in this chat now (`use in this chat`), or, on the mode in force, keeps
- *   (`keep`: nothing changes); `[s]` saves the highlighted mode as the startup default (`startup default`, written `startup` where the whole
+ * - **The keys follow the row.** In a chat `Enter` uses the highlighted mode in this chat now (`use in chat`), or, on the mode in force, keeps
+ *   (`keep`: nothing changes); `[s]` saves the highlighted mode as the startup default (`save startup`, written `startup` where the whole
  *   legend does not fit), and is absent from the row of the mode that already is the startup default. On the Home `Enter` sets the startup default
  *   (`set as startup default`), or, on the saved value, keeps. The `Enter` verb and `Esc close` never drop from the legend; `↑/↓ select` goes
  *   first when the row is short (`legendKeep`).
@@ -49,7 +49,7 @@ export const MODE_INTRO_HOME = 'Choose the startup default for new chats.';
 const INTRO_ROW = 'intro';
 
 /** What `Enter` says on a mode that is not the one in force in this chat: it applies at once, and the popup closes. */
-export const MODE_USE_VERB = 'use in this chat';
+export const MODE_USE_VERB = 'use in chat';
 /** What `Enter` says on the mode that is already in force (or already the startup default on the Home): nothing changes. */
 export const MODE_KEEP_VERB = 'keep';
 /** What `Enter` says on `auto` while its risks are not accepted (ADR-0174 §3): it opens `Risks` over the list, and nothing is applied or saved by it. */
@@ -58,7 +58,7 @@ export const MODE_REVIEW_RISKS_VERB = 'review risks';
 export const MODE_SET_STARTUP_VERB = 'set as startup default';
 /** The letter that opens the persistent write's confirmation in a chat, and its two verbs: the whole one and the one written where the row is short. */
 export const MODE_STARTUP_KEY = 's';
-const STARTUP_VERB = 'startup default';
+const STARTUP_VERB = 'save startup';
 const STARTUP_VERB_SHORT = 'startup';
 
 /** The width of the name column: the longest mode name (the list's two-space gap after it makes the plus two), so every row's effect starts in one column. */
@@ -110,6 +110,8 @@ export function modeEnterVerb(facts: ModeListFacts, mode: ChatMode): string {
 /** The letters `mode`'s row answers to: `[s]` in a chat, unless the mode already is the startup default; none on the Home (its `Enter` is the write). */
 function modeControls(facts: ModeListFacts, mode: ChatMode): readonly PopupRowControl[] {
   if (facts.surface === 'home' || mode === facts.startup) return [];
+  if (mode === 'auto' && facts.autoAccepted === false)
+    return [{ key: MODE_STARTUP_KEY, verb: 'review startup risks', short: 'startup risks' }];
   return [{ key: MODE_STARTUP_KEY, verb: STARTUP_VERB, short: STARTUP_VERB_SHORT }];
 }
 

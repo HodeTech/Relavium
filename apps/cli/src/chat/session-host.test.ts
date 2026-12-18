@@ -6210,6 +6210,10 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
         await fresh.closeMcp?.();
         await fresh.closeOutputStore?.();
         const date = '2026-06-25T00:00:00.000Z';
+        const original = RECOGNISED_BUILT_IN_DEFINITIONS.find((definition) =>
+          definition.systemPrompt.includes('You have no network'),
+        );
+        if (!original) throw new Error('Missing pre-network fixture');
         return buildResumedChatSession({
           operatorHomeDir: home,
           instructions: noInstructions,
@@ -6226,9 +6230,8 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
             agentSlug: fresh.agent.id,
             agentSnapshot: {
               ...fresh.agent,
-              system_prompt:
-                RECOGNISED_BUILT_IN_DEFINITIONS[2]?.systemPrompt ?? fresh.agent.system_prompt,
-              tools: [...(RECOGNISED_BUILT_IN_DEFINITIONS[2]?.tools ?? [])],
+              system_prompt: original.systemPrompt,
+              tools: [...original.tools],
             },
             context: fresh.context,
             status: 'ended',
@@ -6508,7 +6511,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
           if (action === 'throttle')
             expect(fields).toContainEqual({
               name: 'Outcome',
-              value: 'Search rate limited. Try again later.',
+              value: 'Exa MCP rate limited. No other search service contacted.',
             });
           for (let i = 0; i < 32; i++)
             built.networkReview?.sources?.guided(
@@ -6519,7 +6522,7 @@ describe.skipIf(process.platform === 'win32')('controlled built-in network sessi
             );
           store.openDetails(display.callId);
           expect(JSON.stringify(store.getSnapshot().review?.document?.fields)).toContain(
-            'Live details expired',
+            'Source details expired',
           );
           expect(sends).toHaveLength(1);
         }

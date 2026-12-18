@@ -159,6 +159,15 @@ describe('the per-attempt deadline is wired on every chain-building surface (ADR
       needles: [/setTimer:\s*(?:opts\.deadlineTimer\s*\?\?\s*)?hostDeadlineTimer\b/],
     },
     {
+      file: 'home/sample-workflow.ts',
+      what: 'the embedded sample admits only the fixed local input, transform and output steps',
+      needles: [
+        /source !== HELLO_WORKFLOW_YAML/,
+        /host: createInMemoryHost\(\)/,
+        /executor:\s*createDispatchingNodeExecutor\(\{\s*input:\s*createInputNodeExecutor\(\),\s*transform:\s*createTransformNodeExecutor\(\{ sandbox \}\),\s*output:\s*createOutputNodeExecutor\(\),\s*\}\)/,
+      ],
+    },
+    {
       file: 'history/reconcile.ts',
       what: 'the reconcile-only engine — the Home-open liveness pass (2.6.G); it runs no node, so no chain',
       // Not a deadline: the PROOF that no chain exists. The engine is built with an executor that rejects

@@ -189,7 +189,10 @@ describe('the legend golden', () => {
       '[Ctrl+Y] Continue | [Ctrl+N] Stop here',
     );
     expect(row('home-view-hint', 'idle, nothing to continue colour=off [1]')).toBe(
-      '[/] commands | type a message to chat | Tab fill the example | [Ctrl+C] exit (twice)',
+      'Other folders | /resume then Tab | Runs via /workflows [h]',
+    );
+    expect(row('home-view-hint', 'idle, nothing to continue colour=off [2]')).toBe(
+      '[/] commands | Tab fill the example | [Ctrl+D] exit',
     );
     expect(row('chat-idle-hint', 'armed=false emptyDraft=false')).toBe(
       'Enter send · [Ctrl+J] newline · [Ctrl+C] review draft',

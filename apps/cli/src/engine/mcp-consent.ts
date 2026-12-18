@@ -238,10 +238,16 @@ export const MAX_CONSENT_LINE_BYTES = 16 * 1024;
  * reversed without anyone saying so.
  */
 export function readGrants(path: string): ReadonlyMap<string, ConsentGrant> | undefined {
+  return readGrantLog(path)?.grants;
+}
+
+/** Bind a withdrawal review to the folded bytes, including intervening identical grants. */
+export function readGrantLog(path: string) {
   // The same read the operator's two permission files get: a link, a FIFO, a device or a directory at the path, or a file over the size
   // bound, is "could not be read" (no grants) instead of being followed, waited on or slurped whole. An absent file is simply empty.
   const read = readRegularFile(path, MAX_CONSENT_STORE_BYTES);
-  if (read.kind === 'absent') return new Map();
+  if (read.kind === 'absent')
+    return { grants: new Map<string, ConsentGrant>(), version: undefined };
   if (read.kind === 'refused') return undefined;
   const { text } = read;
   const grants = new Map<string, ConsentGrant>();
@@ -262,7 +268,7 @@ export function readGrants(path: string): ReadonlyMap<string, ConsentGrant> | un
     if (!grant.success) return undefined;
     grants.set(grant.data.digest, grant.data);
   }
-  return grants;
+  return { grants, version: createHash('sha256').update(text).digest('hex') };
 }
 
 /**

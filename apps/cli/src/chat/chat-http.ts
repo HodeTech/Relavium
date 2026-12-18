@@ -146,6 +146,14 @@ export class ChatHttpInvocation {
     this.#refreshPending();
   }
 
+  /** Display only. A passive menu read must not create a page generation,
+   * invalidate a pending edit, or admit requests with a new hostname. */
+  inspect(cwd: string): Pick<ChatBuild, 'loaded' | 'http'> {
+    const loaded = loadChatConfig({ cwd, home: this.#home, configPath: this.#file });
+    if (this.#present && !loaded.globalConfig) throw unreadableChatPolicy();
+    return { loaded, http: this.#access };
+  }
+
   begin(cwd: string, onIgnored?: PendingDomainNotice): ChatBuild {
     const generation = {};
     this.#latest = generation;

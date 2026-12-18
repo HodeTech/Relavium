@@ -384,25 +384,25 @@ describe('the landing’s hint', () => {
 
   it('with nothing to continue is the empty Home’s hint, with no `↓` at all', () => {
     expect(landing({ columns: 92 }).text).toBe(
-      '[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)',
+      '[/] commands · Tab fill the example · [Ctrl+D] exit',
     );
     expect(landing({}).text).not.toContain('↓');
   });
 
   it('with no key keeps the call to connect while it fits, and it gives way before the counts do (the status line says it too)', () => {
     expect(landing({ keyless: true, counts: H3, columns: 120 }).text).toBe(
-      'Enter connect a provider · [/] commands · ↓ 1 needs you · 2 sessions · 2 runs · [Ctrl+C] exit (twice)',
+      '[/] commands · ↓ 1 needs you · 2 sessions · 2 runs · Tab fill the example · [Ctrl+C] exit (twice)',
     );
     expect(landing({ keyless: true, counts: H3 }).text).toBe(
       '[/] commands · ↓ 1 needs you · 2 sessions · 2 runs · [Ctrl+C] exit (twice)',
     );
     expect(landing({ keyless: true, columns: 92 }).text).toBe(
-      'Enter connect a provider · [/] commands · Tab fill the example · [Ctrl+C] exit (twice)',
+      '[/] commands · Tab fill the example · [Ctrl+D] exit',
     );
     expect(
       landing({ keyless: true }).text,
       'nothing to continue: the call stays, the example goes',
-    ).toBe('Enter connect a provider · [/] commands · [Ctrl+C] exit (twice)');
+    ).toBe('[/] commands · Tab fill the example · [Ctrl+D] exit');
   });
 
   it('with a draft says the draft’s keys, then the indicator’s `↓`, which `[Ctrl+J] newline` gives way to', () => {
@@ -417,7 +417,7 @@ describe('the landing’s hint', () => {
       'Enter run · [Ctrl+J] newline · ↓ 1 needs you · [Ctrl+C] review draft',
     );
     expect(landing({ draft: ONE_LINE, keyless: true }).text).toBe(
-      'Enter connect a provider · your message is kept · [Ctrl+C] review draft',
+      'your message is kept · [Ctrl+C] review draft',
     );
   });
 
@@ -486,18 +486,17 @@ describe('the work page’s hint', () => {
       'Enter run · ↑ back to the list · [Ctrl+J] newline · Esc start page',
     );
     expect(work({ draft: ONE_LINE, keyless: true, columns: 120 })).toBe(
-      'Enter connect a provider · your message is kept · ↑ back to the list · Esc start page',
+      'your message is kept · ↑ back to the list · Esc start page',
     );
-    expect(work({ draft: ONE_LINE, keyless: true }), '84 columns: `↑` gives way').toBe(
-      'Enter connect a provider · your message is kept · Esc start page',
-    );
+    expect(
+      work({ draft: ONE_LINE, keyless: true }),
+      'the shorter hint leaves room for returning to the list',
+    ).toBe('your message is kept · ↑ back to the list · Esc start page');
   });
 
   it('on the empty docked prompt says what `Enter` does on an empty prompt: the run, the setup, or nothing (the palette’s key instead)', () => {
     expect(work({})).toBe('[/] commands · ↑ back to the list · Esc start page');
-    expect(work({ keyless: true })).toBe(
-      'Enter connect a provider · ↑ back to the list · Esc start page',
-    );
+    expect(work({ keyless: true })).toBe('[/] commands · ↑ back to the list · Esc start page');
     expect(work({ runCanBeShown: true, keyless: true })).toBe(
       'Enter show it · ↑ back to the list · Esc start page',
     );

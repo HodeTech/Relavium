@@ -307,7 +307,7 @@ describe('the documents are byte-stable (plan §4, invariant 4)', () => {
         'there',
         '› a reply',
         ' error: provider_auth · ↑1 ↓2',
-        ' → Provider authentication failed — check the API key, or unlock the OS keychain if it locked mid-session. The session is still active; fix the key from the Home (/providers) and resend.',
+        ' → Provider authentication failed. Check the key or unlock the OS keychain, then choose the connection again. Review Providers on the Home (/providers). The session is still active.',
         '▸ t0 ✓ completed · ▸ t1 ✓ completed · ▸ t2 ✓ completed · ▸ t3 ✓ completed',
         '▸ t4 ✓ completed · 2 omitted calls',
         '› Asked: H — Q',

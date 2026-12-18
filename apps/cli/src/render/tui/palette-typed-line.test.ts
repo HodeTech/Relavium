@@ -103,7 +103,9 @@ describe('a line typed in the palette of the chat the Home hosts', () => {
       const { c, lines } = await homeChat();
       c.handleKey('/', {});
       type(c, line.slice(1));
-      expect(c.getSnapshot().palette?.state.index, 'nothing is highlighted').toBe(-1);
+      const open = c.getSnapshot().palette;
+      expect(open).toBeDefined();
+      expect(open?.list.rows[open.state.index], 'nothing is highlighted').toBeUndefined();
       c.handleKey('', ENTER);
       await flush();
       expect(lines, 'the line the person typed, and not /clear, /compact, /exit or /trim').toEqual([

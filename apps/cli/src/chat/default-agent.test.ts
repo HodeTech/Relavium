@@ -86,13 +86,10 @@ describe('buildDefaultChatAgent', () => {
     expect(agent.system_prompt).toContain(
       'otherwise ask a brief clarifying question in plain text',
     );
-    expect(agent.system_prompt).toContain('In ask mode each write and command needs the user');
-    expect(agent.system_prompt).toContain('plan mode is read-only');
-    // ADR-0118: the prompt says what a command is and who decides it, and no longer claims there is no command execution.
-    expect(agent.system_prompt).toContain('run_command');
-    expect(agent.system_prompt).toContain('there is no shell');
-    expect(agent.system_prompt).toContain('needs their approval');
-    expect(agent.system_prompt).toContain('Plan mode cannot run commands');
+    expect(agent.system_prompt).toContain('use approval rules and prior grants');
+    expect(agent.system_prompt).toContain('Plan is read-only');
+    expect(agent.system_prompt).not.toContain('run_command');
+    expect(agent.system_prompt).not.toContain('every command is shown');
     expect(agent.system_prompt).not.toContain('no command execution');
     expect(agent.system_prompt).toContain('Only use network tools in the current tool list.');
     expect(agent.system_prompt).not.toContain('You have no network');
@@ -155,20 +152,18 @@ describe('the default agent’s command prompt says who decides (ADR-0118 §4, A
   const prompt = buildDefaultChatAgent(DEFAULT_CHAT_MODEL).system_prompt;
   it('a refusal is final for that call: it explains and asks, and does not look for another way', () => {
     expect(prompt).toContain(
-      'If an action is refused, explain that and ask what they would like instead of trying another way around it.',
+      'After refusal, withdrawal or uncertain execution stop that action, report what is known and wait for new instructions.',
     );
     expect(prompt).not.toContain('instead of trying another way to run it');
   });
-  it('describes exact session grants and a paused verify grant, outside auto only', () => {
-    expect(prompt).toContain(
-      'Outside auto, every command is shown to the user and needs their approval, except an exact command or a test, lint or build kind they approved for this session; an approved file write pauses a kind grant.',
-    );
+  it('keeps conditional route advice out of the saved prompt', () => {
+    expect(prompt).toContain('Respect the user’s choice of tool, account and target.');
   });
   it('tells the model auto acts without asking except for a few actions, and is not told a remembered command or the allowlist matters there', () => {
     expect(prompt).toContain(
-      'auto acts without asking except for a few actions the user must approve.',
+      'Auto can act without asking, subject to mandatory reviews and hard stops.',
     );
-    expect(prompt).toContain('accept-edits applies file edits without asking');
+    expect(prompt).toContain('Accept Edits applies eligible edits directly');
     expect(prompt).not.toContain('accept-edits and auto apply file edits without asking');
     expect(prompt).not.toContain('remember exact commands');
     expect(prompt).not.toContain('allowlist');
@@ -223,6 +218,7 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 it('recognises all frozen prompts and grants alongside the current definition', () => {
   const [
     latest,
+    beforeChoice,
     beforeWired,
     beforeNetwork,
     beforeSaveGate,
@@ -238,6 +234,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   ] = RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforeChoice === undefined ||
     beforeWired === undefined ||
     beforeNetwork === undefined ||
     beforeSaveGate === undefined ||
@@ -257,6 +254,8 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   );
   const current = buildDefaultChatAgent(DEFAULT_CHAT_MODEL);
   expect(current.system_prompt).toBe(latest.systemPrompt);
+  expect(beforeChoice.systemPrompt).toContain('Outside auto, every command is shown');
+  expect(beforeChoice.tools).toEqual(latest.tools);
   expect(beforeNetwork.systemPrompt).toContain('You have no network');
   expect(beforeWired.systemPrompt).toBe(builtInNetworkPrompt(beforeNetwork.systemPrompt));
   for (const definition of RECOGNISED_BUILT_IN_DEFINITIONS) {

@@ -337,8 +337,15 @@ export function createNetworkSession(
             if (sent && guided && status === 429 && !ctx.signal?.aborted) {
               stopSearch = active;
               failed = true;
-              summary = 'Search rate limited. Try again later.';
-              sources.guided(ctx.effectAttempt?.toolCallId, summary, '', false);
+              summary = 'Exa MCP rate limited. No other search service contacted.';
+              sources.guided(
+                ctx.effectAttempt?.toolCallId,
+                summary,
+                '',
+                false,
+                false,
+                'Rate limited',
+              );
               return {
                 source: 'Exa MCP · web_search_exa',
                 kind: 'Rate limited',
@@ -346,13 +353,19 @@ export function createNetworkSession(
               };
             }
             if (sent) {
-              if (guided)
+              if (guided) {
+                stopSearch = active;
+                summary ??=
+                  'Could not confirm a response. Your query may have been sent to Exa MCP.';
                 sources.guided(
                   ctx.effectAttempt?.toolCallId,
-                  summary ?? 'Sent · Outcome unknown. Check before trying again.',
+                  summary,
                   '',
                   false,
+                  false,
+                  'Query may have been sent',
                 );
+              }
               throw error;
             }
             // The POST was either refused before admission or its fresh

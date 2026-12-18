@@ -181,10 +181,9 @@ export type SurfaceClass = 'popup' | 'screen' | 'instant';
  * handler re-validates when the command runs.
  *
  * The context is the one [ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §7 names, and the hosts fill all of
- * it. TODAY the availability functions read only `hasSession` (`/clear`) and `hasSavedSessions` (`/resume`); `hasKey` is read by the
- * palette's own lead rule (`buildPaletteEntries`: a keyless Home leads with `/providers`) and by no availability function. `surface` and
- * `turnRunning` are **declared ahead of use (ADR-0145 §1, §7), read by tests until the popup step**: {@link availabilityOf} sets `surface`,
- * the hosts fill `turnRunning`, and no availability function reads either yet.
+ * it. A folder with no recent conversations still has cross-folder discovery.
+ * Session, workflow and permission facts gate actions. Connection and recent
+ * history decide which entry leads an empty Home palette.
  */
 export interface AvailabilityContext {
   readonly surface: PaletteSurface;
@@ -194,6 +193,9 @@ export interface AvailabilityContext {
   readonly hasKey?: boolean | undefined;
   /** There is a saved conversation to continue. Unknown while the Home's snapshot has not loaded. */
   readonly hasSavedSessions?: boolean | undefined;
+  /** Only a successful read can establish that a project has no workflows. */
+  readonly hasWorkflows?: boolean | undefined;
+  readonly hasPermissions?: boolean | undefined;
   /** A turn is streaming. */
   readonly turnRunning?: boolean | undefined;
 }
@@ -302,14 +304,8 @@ const unavailable = (reason: string): Availability => Object.freeze({ enabled: f
 
 /** The Home has no conversation: `/clear` there is shown, dim, with this reason (ADR-0145 §7.4). */
 const NO_CONVERSATION_TO_CLEAR = 'no conversation to clear';
-/** `/resume` with no saved conversation is dim: the picker would be empty. */
-const NOTHING_TO_RESUME = 'nothing to resume';
-
 const clearNeedsAConversation = (ctx: AvailabilityContext): Availability =>
   ctx.hasSession === false ? unavailable(NO_CONVERSATION_TO_CLEAR) : ENABLED;
-const resumeNeedsASavedSession = (ctx: AvailabilityContext): Availability =>
-  ctx.hasSavedSessions === false ? unavailable(NOTHING_TO_RESUME) : ENABLED;
-
 /**
  * The two chat placements of one command: a stand-alone chat and the chat the Home hosts differ only where a row says so (`/exit` says where it
  * goes, `/resume` exists only in the Home's). `homeChat` overrides what differs.
@@ -322,7 +318,7 @@ function inChats(
 }
 
 /** What `/doctor` says in the palette, on every surface that has it: the Home too opens the deep tier on its confirmation line (ADR-0148 §8). */
-const DOCTOR_DESCRIPTION = 'Check your setup; --deep also validates keys and MCP.';
+const DOCTOR_DESCRIPTION = 'Check setup. --deep also checks keys and MCP.';
 
 /** The `run` of a {@link HomeOpenedCommand} in the flattened view: the Home opens the command itself, so a call here is a routing mistake. */
 const refuseToRun =
@@ -346,13 +342,13 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'check',
         rank: 20,
-        description: 'List the available slash commands.',
+        description: 'Find keys, commands and examples.',
         surface: 'popup',
       },
       ...inChats({
         group: 'inspect',
         rank: 60,
-        description: 'List the available slash commands.',
+        description: 'Find keys, commands and examples.',
         surface: 'popup',
       }),
     },
@@ -365,7 +361,12 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: {
       home: { group: 'end', rank: 20, description: 'Leave Relavium.', surface: 'instant' },
       ...inChats(
-        { group: 'end', rank: 30, description: 'End the chat session.', surface: 'instant' },
+        {
+          group: 'end',
+          rank: 30,
+          description: 'End this chat and return to the shell.',
+          surface: 'instant',
+        },
         { description: 'Leave this chat and go back to the Home.' },
       ),
     },
@@ -378,7 +379,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'end',
       rank: 20,
-      description: 'End this chat and stop its turn.',
+      description: 'Stop the turn and end this chat.',
       surface: 'instant',
     }),
   },
@@ -411,7 +412,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'work',
         rank: 36,
-        description: 'Describe a workflow, then review the YAML.',
+        description: 'Describe a workflow for a model to draft. Review the YAML.',
         surface: 'popup',
       },
       ...inChats({
@@ -450,7 +451,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'takeaway',
       rank: 20,
-      description: 'Scaffold the session so far to a .relavium.yaml.',
+      description: 'Save a workflow scaffold for review.',
       surface: 'popup',
     }),
   },
@@ -519,13 +520,13 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'work',
         rank: 30,
-        description: 'The workflows of this project: run or export one.',
+        description: `Browse workflows · ${keyToken('h')} Runs and history · Try sample.`,
         surface: 'popup',
       },
       ...inChats({
         group: 'inspect',
         rank: 40,
-        description: 'List the workflows and agents discovered in this project.',
+        description: 'List workflows and agents. Run or export on Home.',
         surface: 'popup',
       }),
     },
@@ -603,7 +604,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       ...inChats({
         group: 'model',
         rank: 20,
-        description: `Choose the mode; ${keyToken('Shift+Tab')} changes this chat only.`,
+        description: `Choose a mode. ${keyToken('Shift+Tab')} changes this chat only.`,
         surface: 'popup',
       }),
     },
@@ -619,7 +620,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'model',
       rank: 30,
-      description: 'Set the reasoning-effort tier: off / low / medium / high / max.',
+      description: 'Choose reasoning effort. Off disables it.',
       surface: 'popup',
     }),
   },
@@ -704,7 +705,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'inspect',
       rank: 25,
-      description: 'Review and revert recorded file-tool changes.',
+      description: 'Reverts files after you review the changes.',
       surface: 'popup',
     }),
   },
@@ -716,7 +717,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'context',
       rank: 0,
-      description: 'Inspect the instructions loaded in this chat.',
+      description: 'See loaded instructions and their sources.',
       surface: 'popup',
     }),
   },
@@ -778,13 +779,13 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'setup',
         rank: 40,
-        description: 'Web domains, MCP and the repository’s command allowlist.',
+        description: 'Review command, Web and MCP access for this project.',
         surface: 'popup',
       },
       ...inChats({
         group: 'model',
         rank: 50,
-        description: `Web domains, MCP and recent decisions. ${keyToken('d')} withdraws a session approval.`,
+        description: `Review commands, Web, MCP and recent decisions. ${keyToken('d')} withdraws a session approval.`,
         surface: 'popup',
       }),
     },
@@ -799,8 +800,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     placements: inChats({
       group: 'context',
       rank: 10,
-      description:
-        'Deterministically drop older messages (no LLM call); /trim [n], default [chat].max_messages.',
+      description: 'Drop older messages without a model call. Default [chat].max_messages.',
       surface: 'instant',
     }),
   },
@@ -816,14 +816,14 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'end',
         rank: 10,
-        description: 'End this conversation (saved + resumable) and start a fresh session.',
+        description: 'Starts fresh after review. Saved chats stay in history.',
         surface: 'instant',
         available: clearNeedsAConversation,
       },
       ...inChats({
         group: 'end',
         rank: 10,
-        description: 'End this conversation (saved + resumable) and start a fresh session.',
+        description: 'Starts fresh after review. Saved chats stay in history.',
         surface: 'instant',
       }),
     },
@@ -915,7 +915,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'setup',
         rank: 10,
-        description: 'Connect, login, or manage provider API keys.',
+        description: 'Connect a provider or manage keys and accounts.',
         surface: 'popup',
       },
     },
@@ -929,7 +929,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'setup',
         rank: 60,
-        description: 'Initialize project workflow and agent directories after confirmation.',
+        description: 'Set up optional workflow and agent folders after review.',
         surface: 'popup',
       },
     },
@@ -967,7 +967,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
   {
     name: 'resume',
     label: 'Resume session',
-    // The Home and the chat it hosts have it (a stand-alone chat has no Home to go back to). Dim when there is nothing to continue.
+    // The Home and the chat it hosts have it (a stand-alone chat has no Home to go back to). Tab can find sessions in other folders.
     effect: 'read',
     opener: 'home',
     placements: {
@@ -976,14 +976,12 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
         rank: 10,
         description: 'Search saved conversations and continue one.',
         surface: 'popup',
-        available: resumeNeedsASavedSession,
       },
       'home-chat': {
         group: 'end',
         rank: 5,
-        description: 'Search saved conversations and continue one.',
+        description: 'Switch this chat for a saved one.',
         surface: 'popup',
-        available: resumeNeedsASavedSession,
       },
     },
   },
@@ -1012,7 +1010,7 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'work',
         rank: 40,
-        description: 'The agents of this project: start a chat with one.',
+        description: 'Start a chat with a project agent.',
         surface: 'popup',
       },
     },
@@ -1101,6 +1099,10 @@ export function availabilityOf(
 ): Availability {
   const placement = placementOf(name, surface);
   if (placement === undefined) return unavailable('not offered here');
+  if (name === 'run' && ctx.hasWorkflows === false)
+    return unavailable('no workflows yet. Use /create');
+  if (name === 'permissions' && ctx.hasPermissions === false)
+    return unavailable('no permission controls here');
   return placement.available?.({ ...ctx, surface }) ?? ENABLED;
 }
 
@@ -1198,12 +1200,56 @@ export function replCommandList(surface: CommandListSurface = 'standalone-chat')
     .join(', ');
 }
 
-/**
- * The multi-line `/help` body — one line per command (`/name  description`), in the surface's palette order and with the surface's words
- * (`/exit` reads "End the chat session." in a stand-alone chat and "Leave this chat and go back to the Home." in the Home's), so `/help` and
- * the palette cannot disagree.
- */
+export const commandHeadings: Readonly<Record<CommandGroup, string>> = {
+  work: 'Work',
+  setup: 'Set up',
+  check: 'Check',
+  model: 'Choose how to work',
+  context: 'Manage conversation context',
+  inspect: 'Inspect this chat',
+  takeaway: 'Copy or save',
+  end: 'End or start over',
+};
+
+/** Syntax is derived from the same arguments and scoped choices used at dispatch. */
+export function commandExamples(command: ReplCommand): string[] {
+  const prefix = '/' + command.name;
+  if (command.rest) {
+    const flag = command.args?.[0]?.flag;
+    return [
+      command.name === 'skills'
+        ? prefix + ' [name] [instructions]'
+        : prefix + (flag === undefined ? '' : ' [' + flag + ']') + ' <text>',
+    ];
+  }
+  if (command.positional !== undefined) {
+    const { name, values } = command.positional;
+    return [prefix + ' [' + name + ']' + (values.length ? ' · ' + values.join(', ') : '')];
+  }
+  return (command.args ?? []).map(
+    ({ flag, description }) => prefix + ' ' + flag + ' · ' + description,
+  );
+}
+
+/** Keep plain help in placement order without advertising interactive shortcuts. */
 export function formatReplHelp(surface: CommandListSurface = 'standalone-chat'): string {
-  const rows = commandsOf(surface).map((command) => `  /${command.name}  ${command.description}`);
-  return `Commands:\n${rows.join('\n')}\n`;
+  const rows = ['Commands:'];
+  let previous: CommandGroup | undefined;
+  for (const command of commandsOf(surface)) {
+    const group = placementOf(command.name, surface)?.group;
+    if (group !== undefined && group !== previous) rows.push(commandHeadings[group]);
+    previous = group;
+    const plain: Readonly<Record<string, string>> = {
+      mode: 'Show or change this chat’s mode.',
+      thinking: 'Show or hide reasoning.',
+      permissions: 'Review permissions in an interactive chat.',
+      models: 'Choose a model in an interactive chat.',
+      settings: 'Open settings in an interactive chat.',
+    };
+    rows.push(
+      '  /' + command.name + '  ' + (plain[command.name] ?? command.description),
+      ...commandExamples(command).map((example) => '      ' + example),
+    );
+  }
+  return rows.join('\n') + '\n';
 }

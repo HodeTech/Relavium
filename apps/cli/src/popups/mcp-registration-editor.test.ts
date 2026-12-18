@@ -9,6 +9,8 @@ import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadResolvedConfig } from '../config/load.js';
 import { McpRegistrationRestrictedError, prepareMcpRegistration } from '../config/write.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
+import { appendGrant, readGrants } from '../engine/mcp-consent.js';
+import { mcpConsentPath } from '../engine/mcp-consent-gate.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { approveMcpAttachment, withdrawMcpAttachment } from '../mcp/attachment-authority.js';
 import { prepareMcpAttachmentTarget } from '../mcp/attachment-target.js';
@@ -154,6 +156,59 @@ async function editExisting(
 }
 
 describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
+  it('opens device approvals independently of the current registration and defaults to Keep', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'mcp-approval-popup-'));
+    try {
+      prepareMcpRegistration(
+        { home, cwd: home },
+        {
+          action: 'add',
+          registration: { name: 'local', transport: 'stdio', command: 'missing-program' },
+        },
+      ).publish();
+      const path = mcpConsentPath(home);
+      const digest = 'v1:' + 'b'.repeat(64);
+      appendGrant(path, {
+        v: 1,
+        command: '/elsewhere/other',
+        args: ['hidden-phrase'],
+        envNames: ['PRIVATE'],
+        cwd: '/elsewhere',
+        grantedAt: new Date().toISOString(),
+        digest,
+      });
+      const editor = openEditor(home);
+      try {
+        await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/operator/local'));
+        editor.enter();
+        for (let i = 0; i < 15 && editor.rows().highlighted !== 'programs'; i++) editor.down();
+        expect(editor.rows().highlighted).toBe('programs');
+        editor.enter();
+        await vi.waitFor(() => expect(editor.rows().highlighted).toBe(digest));
+        editor.enter();
+        expect(editor.body().join(' ')).not.toMatch(/hidden-phrase|PRIVATE/u);
+        editor.enter();
+        expect(editor.rows().highlighted).toBe('keep');
+        editor.down();
+        editor.enter();
+        editor.back();
+        editor.enter();
+        expect(editor.rows().highlighted).toBe('keep');
+        editor.down();
+        editor.enter();
+        editor.enter();
+        expect(readGrants(path)?.has(digest)).toBe(true);
+        editor.approve();
+        expect(readGrants(path)?.has(digest)).toBe(false);
+        expect(editor.mcpTest).not.toHaveBeenCalled();
+      } finally {
+        editor.host.dispose();
+      }
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  });
   it('distinguishes saved local tools from the effective project selection after withdrawal', async () => {
     await preparePermissionState();
     const home = mkdtempSync(join(tmpdir(), 'mcp-scopes-'));
@@ -234,7 +289,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       expect(before).not.toContain('Auto');
       withdrawMcpAttachment(context, 'local', 'project', revision, () => undefined);
       const after = await inspect();
-      expect(after).toContain('Chat attachment: detached');
+      expect(after).toContain('Saved attachment: detached');
       expect(after).not.toContain('Effective scope');
       expect(after).not.toContain('mcp_local_project');
       expect(after).toContain('mcp_local_operator');
@@ -344,7 +399,6 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
           editor.paste('https://fixture.invalid/mcp');
           editor.enter();
           editor.enter();
-          editor.enter();
           await vi.waitFor(() => expect(editor.body().join(' ')).toContain('remote-fixture'));
           editor.enter();
           editor.approve();
@@ -356,6 +410,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
             expect(editor.rows().highlighted).toBe('server/operator/remote-fixture'),
           );
           expect(editor.step().state.filter).toBe(filter === 'fixture' ? filter : '');
+          expect(editor.rows().all.join(' ')).toContain('Review connection test');
           expect(editor.mcpTest).not.toHaveBeenCalled();
         } finally {
           editor.host.dispose();
@@ -401,6 +456,11 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
             for (let n = 0; editor.rows().highlighted !== action && n < 20; n++) editor.down();
             expect(editor.rows().highlighted).toBe(action);
             editor.enter();
+            if (action === 'remove') {
+              expect(editor.rows().highlighted).toBe('keep');
+              editor.down();
+              editor.enter();
+            }
             await vi.waitFor(() => expect(editor.body().join(' ')).toContain('Review change'));
             editor.enter();
             editor.approve();
@@ -461,6 +521,9 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
           'Remove registration',
         ]);
         editor.down();
+        editor.down();
+        editor.enter();
+        expect(editor.rows().highlighted).toBe('keep');
         editor.down();
         editor.enter();
         await vi.waitFor(() =>
@@ -604,7 +667,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         if (retry) mcpRead.mockRejectedValueOnce(new Error('offline'));
         editor.back();
         if (retry) {
-          await vi.waitFor(() => expect(editor.rows().all).toContain('Retry'));
+          await vi.waitFor(() => expect(editor.rows().all).toContain('Retry local read'));
           editor.enter();
           await vi.waitFor(() =>
             expect(editor.rows().highlighted).toBe('server/operator/tested-fixture'),
@@ -617,6 +680,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
           ),
         );
         expect(mcpRead).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
+          inspectRetired: true,
           offset: 0,
           selection: { namespace: 'tested-fixture', source: 'operator' },
         });
@@ -645,6 +709,9 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       editor.enter();
       expect(editor.body()[0]).toContain('Server URL: ');
       editor.paste('https://fixture.invalid/mcp');
+      editor.enter();
+      expect(editor.rows().highlighted).toBe('default');
+      editor.down();
       editor.enter();
       expect(editor.body()[0]).toContain('Credential reference: ');
       editor.paste('fixture-reference');
@@ -679,6 +746,8 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       editor.enter();
       editor.paste('https://fixture.invalid/path');
       editor.enter();
+      editor.down();
+      editor.down();
       editor.enter();
       editor.paste('5600');
       editor.enter();
@@ -716,7 +785,6 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       editor.paste('paged-fixture');
       editor.enter();
       editor.paste('https://fixture.invalid/' + 'a'.repeat(320));
-      editor.enter();
       editor.enter();
       editor.enter();
       await vi.waitFor(() => expect(editor.body().join('\n')).toContain('Registration name'));
@@ -764,6 +832,9 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       editor.paste('name-fixture');
       editor.enter();
       editor.paste('https://fixture.invalid/mcp');
+      editor.enter();
+      expect(editor.rows().highlighted).toBe('default');
+      editor.down();
       editor.enter();
       const credential = 'sk-proj-' + 'a'.repeat(52);
       editor.paste(credential);

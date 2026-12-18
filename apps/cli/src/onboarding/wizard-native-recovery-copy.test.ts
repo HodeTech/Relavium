@@ -68,7 +68,7 @@ describe('native setup recovery names the reachable host action', () => {
         if (failure === 'skip')
           expect(copy).toContain(
             surface === 'home'
-              ? 'Setup skipped · /providers connects a provider anytime'
+              ? 'Setup skipped · reopen in /providers'
               : 'Setup skipped · restart this chat to open provider setup any time',
           );
         else
@@ -79,7 +79,12 @@ describe('native setup recovery names the reachable host action', () => {
           );
         expect(copy).not.toContain('relavium');
         expect(copy).not.toContain('provider add');
-        if (surface === 'standalone-chat') expect(copy).not.toContain('/providers');
+        if (surface === 'standalone-chat') {
+          expect(copy).toContain(
+            'Start Relavium without arguments and open /providers on the Home.',
+          );
+          expect(copy.match(/\/providers/gu)).toHaveLength(1);
+        }
         expect(copy).not.toContain('3847');
         expect(copy).not.toContain('private store detail');
         expect(writeDefaultModel).not.toHaveBeenCalled();

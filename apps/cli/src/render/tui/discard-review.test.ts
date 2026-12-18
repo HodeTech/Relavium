@@ -119,6 +119,21 @@ it.each(['/exit', '/cancel', '/clear'])(
     try {
       await m.settle();
       await m.typeLine(command);
+      if (command === '/clear') {
+        expect(await m.until(() => m.text().includes('Start a new chat?'))).toBe(true);
+        expect(m.submitted).toEqual([]);
+        expect(m.text()).not.toContain('Discard and continue');
+        m.key('\r');
+        await m.settle();
+        expect(m.submitted).toEqual([]);
+        const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 3000);
+        try {
+          m.key('\x19');
+          await m.settle();
+        } finally {
+          clock.mockRestore();
+        }
+      }
       m.key('late');
       m.key('\x1b[200~injected\x1b[201~');
       m.key('\r');

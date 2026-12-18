@@ -107,6 +107,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     publicWeb = false,
   ) => {
     const authored = keyed?.authored;
+    const closed = vi.fn();
     const rig = settingsRig(surface === 'standalone-chat' ? 'replace' : 'overlay');
     const runtime = createStartingModeRuntime(loadChatConfig(context), true);
     const models = fakeModels({ scope: surface === 'home' ? 'home' : 'chat' });
@@ -242,14 +243,16 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         },
         'permissions',
         surface,
+        surface === 'home' ? { closed } : {},
       ).opened,
     ).toBe(true);
     key('w');
-    await until('Domains');
-    for (const renderer of ['alt', 'inline'] as const) expect(screen(renderer)).toContain('[s]');
+    await until('Tasks');
+    for (const renderer of ['alt', 'inline'] as const)
+      expect(screen(renderer)).toContain('Search the web');
     key('s');
     await until('Project');
-    return { ...rig, models, key, enter, escape, choose, step, screen, until, confirm };
+    return { ...rig, closed, models, key, enter, escape, choose, step, screen, until, confirm };
   };
   it('preserves the project choice and withdrawal in keyed-only chats', () => {
     const readProject = () =>
@@ -273,7 +276,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     const ui = await open('home-chat', true, undefined, true, undefined, false, true);
     try {
       expect(ui.screen('inline')).toContain('/models');
-      expect(ui.screen('inline')).not.toContain('On demand');
+      expect(ui.screen('inline')).not.toContain('Available on request');
       expect(connect).not.toHaveBeenCalled();
     } finally {
       ui.host.dispose();
@@ -282,7 +285,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
   it('can disable and restore on-demand search with no connection or registration', async () => {
     const ui = await open('home', true, undefined, false, undefined, false, true);
     try {
-      expect(ui.screen('inline')).toContain('On demand');
+      expect(ui.screen('inline')).toContain('Available on request');
       ui.choose('off');
       await ui.until('Turn off search');
       ui.confirm();
@@ -354,6 +357,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         input.paste(key);
         input.input('', { ...submit, return: false, escape: true });
         await ui.until('With my search key');
+        expect(ui.closed).not.toHaveBeenCalled();
         expect(keys.size).toBe(0);
         ui.choose('save');
         await ui.until('Review key change');
@@ -370,6 +374,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         now += 2000;
         input.input('\r', submit);
         await ui.until('With my search key');
+        expect(ui.closed).not.toHaveBeenCalled();
         expect(keys.size).toBe(2);
         expect(projectSearch(context).state).toBe('off');
         ui.choose('test');
@@ -419,6 +424,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await vi.waitFor(() => expect(input.getSnapshot().active).toBe(false));
         await new Promise((resolve) => setImmediate(resolve));
         expect(ui.host.getSnapshot().frame).toBeUndefined();
+        expect(ui.closed).toHaveBeenCalledTimes(surface === 'home' ? 1 : 0);
         expect(keys.size).toBe(1);
       } finally {
         ui.host.dispose();
@@ -568,7 +574,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         expect(ui.rows().highlighted).toBe('guide');
         expect(ui.screen('alt')).not.toContain('Manage connection');
         ui.escape();
-        await ui.until('Domains');
+        await ui.until('Tasks');
         expect(ui.rows().highlighted).toBe('search');
         expect(connect).not.toHaveBeenCalled();
       } finally {
@@ -583,6 +589,8 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       try {
         expect(ui.models.switched).toHaveLength(0);
         ui.choose('refresh-tools');
+        expect(ui.models.switched).toHaveLength(0);
+        ui.enter();
         expect(ui.host.getSnapshot().frame).toBeUndefined();
         expect(ui.models.switched).toEqual([
           {
@@ -606,13 +614,14 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       try {
         expect(JSON.stringify(ui.step().state.content)).toContain('Other approved servers');
         ui.escape();
-        await ui.until('Domains');
+        await ui.until('Tasks');
         ui.escape();
         await ui.until('Permissions');
         for (const renderer of ['alt', 'inline'] as const)
           expect(ui.screen(renderer)).toContain('Refresh tools');
         auto.configured = false;
         ui.key('t');
+        ui.enter();
         expect(ui.models.switched).toMatchObject([{ refreshTools: 'auto' }]);
         expect(connect).not.toHaveBeenCalled();
       } finally {
@@ -626,7 +635,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.choose('link');
       await ui.until('Read pages');
       ui.escape();
-      await ui.until('Domains');
+      await ui.until('Tasks');
       expect(ui.rows().highlighted).toBe('pages');
       expect(connect).not.toHaveBeenCalled();
     } finally {
@@ -647,7 +656,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.key('s');
       await ui.until('Project');
       ui.escape();
-      await ui.until('Domains');
+      await ui.until('Tasks');
       expect(ui.rows().highlighted).toBe('search');
       expect(connect).not.toHaveBeenCalled();
     } finally {
@@ -1205,12 +1214,13 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       const ui = await open(surface);
       try {
         ui.escape();
-        await ui.until('Domains');
+        await ui.until('Tasks');
         mkdirSync(join(context.cwd, '.relavium'), { recursive: true });
         writeFileSync(join(context.cwd, '.relavium', 'project.toml'), 'invalid [');
         ui.key('r');
-        expect(ui.screen('alt')).toContain('Could not refresh');
-        expect(ui.screen('inline')).toContain('[s] search');
+        await ui.until('Tasks');
+        expect(ui.screen('alt')).toContain('Cannot verify');
+        expect(ui.screen('inline')).toContain('Search the web');
         ui.key('s');
         await ui.until('Project');
         ui.choose('off');

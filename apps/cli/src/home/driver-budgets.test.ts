@@ -21,16 +21,24 @@ it('Home captures worker limits on start, resume and model change, and reads the
       delegationChildMaxTotalTokens: 15,
     });
     limits(15, 30);
-    expect(first.reports?.cost?.checkBudget?.()).toMatchObject({
+    const paused = first.reports?.cost?.checkBudget?.();
+    expect(paused).toMatchObject({
       kind: 'reached',
       used: 15,
       cap: 15,
     });
+    expect(paused?.kind === 'reached' && paused.message).toContain('Operator limit');
     expect((await first.reports?.cost?.read())?.presentation).toMatchObject({
       budget: { kind: 'reached', cap: 15 },
       activeBudgets: { worker: { tokens: 15 } },
     });
     expect(first.settings?.operator?.activeBudgets?.delegation_child_max_total_tokens).toBe(15);
+    expect(
+      first.settings?.operator?.activeSources?.delegation_child_max_total_tokens,
+    ).toMatchObject({
+      source: 'Operator',
+      value: 15,
+    });
     f.command('/exit');
     await vi.waitFor(() => expect(f.props.controller.getSnapshot().mode).toBe('home'));
     const resumed = await f.resume();
@@ -48,6 +56,12 @@ it('Home captures worker limits on start, resume and model change, and reads the
     });
     expect(switched.sessionId).toBe(first.sessionId);
     expect(switched.settings?.operator?.activeBudgets?.delegation_child_max_total_tokens).toBe(45);
+    expect(
+      switched.settings?.operator?.activeSources?.delegation_child_max_total_tokens,
+    ).toMatchObject({
+      source: 'Operator',
+      value: 45,
+    });
     expect(f.resumedOptions[1]?.chat).toMatchObject({
       maxTotalTokens: 200,
       delegationChildMaxTotalTokens: 45,

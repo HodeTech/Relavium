@@ -86,28 +86,15 @@ const work =
     );
 
 describe('the landing’s hint, width by width', () => {
-  it('nothing to continue: the commands, the example, then the invitation', () => {
-    expect(ladder(landing({}), 10, 120)).toEqual([
-      [10, 58, '[/] commands · [Ctrl+C] exit (twice)'],
-      [59, 83, '[/] commands · Tab fill the example · [Ctrl+C] exit (twice)'],
-      [
-        84,
-        120,
-        '[/] commands · type a message to chat · Tab fill the example · [Ctrl+C] exit (twice)',
-      ],
-    ]);
-  });
-
-  it('no key: `Enter connect a provider` first, and it stays at every width', () => {
-    expect(ladder(landing({ keyless: true }), 10, 120)).toEqual([
-      [10, 85, 'Enter connect a provider · [/] commands · [Ctrl+C] exit (twice)'],
-      [
-        86,
-        120,
-        'Enter connect a provider · [/] commands · Tab fill the example · [Ctrl+C] exit (twice)',
-      ],
-    ]);
-  });
+  it.each([true, false])(
+    'the empty hint leaves the provider action to status (keyless=%s)',
+    (keyless) => {
+      expect(ladder(landing({ keyless }), 10, 120)).toEqual([
+        [10, 50, '[/] commands · [Ctrl+D] exit'],
+        [51, 120, '[/] commands · Tab fill the example · [Ctrl+D] exit'],
+      ]);
+    },
+  );
 
   it('something to continue and no item named: `↓ 3 need you`, then the sessions, then the runs, then the example', () => {
     expect(ladder(landing({ counts: COUNTS }), 10, 120)).toEqual([
@@ -140,23 +127,10 @@ describe('the landing’s hint, width by width', () => {
     ]);
   });
 
-  it('no key and something to continue: the call to connect comes back last, when the counts all fit', () => {
-    expect(ladder(landing({ keyless: true, counts: COUNTS }), 10, 120)).toEqual([
-      [10, 63, '[/] commands · ↓ 3 need you · [Ctrl+C] exit (twice)', '15-27'],
-      [64, 72, '[/] commands · ↓ 3 need you · 2 sessions · [Ctrl+C] exit (twice)', '15-27'],
-      [
-        73,
-        99,
-        '[/] commands · ↓ 3 need you · 2 sessions · 2 runs · [Ctrl+C] exit (twice)',
-        '15-27',
-      ],
-      [
-        100,
-        120,
-        'Enter connect a provider · [/] commands · ↓ 3 need you · 2 sessions · 2 runs · [Ctrl+C] exit (twice)',
-        '42-54',
-      ],
-    ]);
+  it('the provider action never displaces a work count', () => {
+    expect(ladder(landing({ keyless: true, counts: COUNTS }), 10, 120)).toEqual(
+      ladder(landing({ counts: COUNTS }), 10, 120),
+    );
   });
 
   it('the most urgent item named, its deadline ahead', () => {
@@ -531,14 +505,9 @@ describe('the landing’s hint, width by width', () => {
     expect(
       ladder(landing({ draft: editor('hi'), keyless: true, counts: COUNTS }), 10, 120),
     ).toEqual([
-      [10, 62, 'Enter connect a provider · [Ctrl+C] review draft'],
-      [63, 85, 'Enter connect a provider · ↓ 3 need you · [Ctrl+C] review draft', '27-39'],
-      [
-        86,
-        120,
-        'Enter connect a provider · your message is kept · ↓ 3 need you · [Ctrl+C] review draft',
-        '50-62',
-      ],
+      [10, 35, '[Ctrl+C] review draft'],
+      [36, 58, '↓ 3 need you · [Ctrl+C] review draft', '0-12'],
+      [59, 120, 'your message is kept · ↓ 3 need you · [Ctrl+C] review draft', '23-35'],
     ]);
   });
 
@@ -716,8 +685,8 @@ describe('the work page’s hint, width by width', () => {
 
   it('the docked prompt with no key', () => {
     expect(ladder(work({ keyless: true }), 10, 90)).toEqual([
-      [10, 61, 'Enter connect a provider · Esc start page'],
-      [62, 90, 'Enter connect a provider · ↑ back to the list · Esc start page'],
+      [10, 49, '[/] commands · Esc start page'],
+      [50, 90, '[/] commands · ↑ back to the list · Esc start page'],
     ]);
   });
 
@@ -769,12 +738,8 @@ describe('the work page’s hint, width by width', () => {
 
   it('no key and a draft', () => {
     expect(ladder(work({ draft: editor('hi'), keyless: true }), 10, 90)).toEqual([
-      [10, 84, 'Enter connect a provider · your message is kept · Esc start page'],
-      [
-        85,
-        90,
-        'Enter connect a provider · your message is kept · ↑ back to the list · Esc start page',
-      ],
+      [10, 57, 'your message is kept · Esc start page'],
+      [58, 90, 'your message is kept · ↑ back to the list · Esc start page'],
     ]);
   });
 

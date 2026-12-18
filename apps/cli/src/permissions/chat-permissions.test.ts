@@ -307,3 +307,39 @@ describe('ApprovalCache.forgetCommandApproval', () => {
     expect(cache.forgetCommandApproval(['nope'])).toBeUndefined();
   });
 });
+
+it('never withdraws replacement approvals under stale rows or hides them on a history fault', () => {
+  const fixture = deps({ session: [['pnpm', 'test']] });
+  const { cache } = fixture;
+  cache.allowVerify(cache.writeEpoch);
+  cache.rememberAlways('edit_file');
+  const owner = createPermissionsPort(
+    {
+      ...fixture,
+      decisions: {
+        dropped: 0,
+        recent() {
+          throw new Error('unreadable');
+        },
+      },
+    },
+    'chat',
+  );
+  const first = owner.load();
+  expect(first.decisions).toBeUndefined();
+  const command = first.session?.[0],
+    kind = first.kindGrant,
+    tool = first.toolGrants?.[0];
+  if (!command || !kind || !tool) throw new Error('Missing approvals');
+  cache.forgetCommandApproval(command.argv);
+  cache.rememberAlwaysCommand(command.argv);
+  cache.noteWrite();
+  cache.forgetAlways(tool.toolId);
+  cache.rememberAlways(tool.toolId);
+  expect(owner.withdraw({ kind: 'session', row: command }).tone).toBe('failed');
+  expect(owner.withdraw({ kind: 'kind-grant', row: kind }).tone).toBe('failed');
+  expect(owner.withdraw({ kind: 'tool', row: tool }).tone).toBe('failed');
+  expect(cache.verifyKind()).toBe('paused');
+  expect(cache.isAlways(tool.toolId)).toBe(true);
+  expect(cache.isAlwaysCommand(command.argv)).toBe(true);
+});

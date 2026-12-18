@@ -96,26 +96,28 @@ export function pickerLoadingText(snapshot: NativePromptSnapshot, plain: boolean
   );
 }
 /** What the picker says when its page has no row for what is typed, or in any directory. */
-export const NATIVE_PICKER_EMPTY = 'No matching sessions';
-/**
- * What the picker says when THIS directory has no session and nothing is typed: there is nothing to match, so it says where the others are
- * (`Tab` flips to all directories; MVP-11 unit 6 round 2, OB-7: `No matching sessions` read as a filter that matched nothing).
- */
+export const NATIVE_PICKER_EMPTY = 'No matching chats';
+/** Describe an empty scope and the search action without assuming there are chats elsewhere. */
 const NONE_HERE: readonly LegendItem[] = [
-  { text: 'No sessions in this directory' },
-  { keys: 'Tab', verb: 'shows all' },
+  { text: 'No saved chats in this folder' },
+  { keys: 'Tab', verb: 'searches all folders' },
 ];
 
-/** What the picker's page says when it has no row: {@link NONE_HERE} in this directory with nothing typed, else {@link NATIVE_PICKER_EMPTY}. */
+/** What the picker's page says when it has no row: {@link NONE_HERE} in this folder with nothing typed, else {@link NATIVE_PICKER_EMPTY}. */
 export function pickerEmptyText(snapshot: NativePromptSnapshot, plain = false): string {
   if (snapshot.picker?.purpose === 'choose') return 'No matches';
   const here = snapshot.picker?.allDirectories !== true && snapshot.display === '';
-  return here ? keyHint(NONE_HERE, plain) : NATIVE_PICKER_EMPTY;
+  if (here) return keyHint(NONE_HERE, plain);
+  return snapshot.display === '' ? 'No saved chats' : NATIVE_PICKER_EMPTY;
 }
 
 /** Whether `Enter` resumes a session now: there is a row, and the page is not being read (the picker ignores `Enter` while it loads). */
 function pickerCanResume(snapshot: NativePromptSnapshot): boolean {
-  return snapshot.options.length > 0 && snapshot.picker?.loading !== true;
+  return (
+    snapshot.options.length > 0 &&
+    snapshot.picker?.loading !== true &&
+    !snapshot.options[snapshot.selected]?.otherFolder
+  );
 }
 
 /** The page a framed prompt's body is drawn on: its rows, the rows a list may use of them (ten inline), and the columns of each row. */
@@ -443,23 +445,29 @@ function pickerStateRows(snapshot: NativePromptSnapshot, width: number): SheetLi
   return [];
 }
 
+/** Page directions describe storage cursors. The list window has its own overflow markers. */
+export function pickerPageText(snapshot: NativePromptSnapshot, plain = false): string {
+  const state = snapshot.picker;
+  const page = 'Page ' + String(state?.page ?? 1);
+  if (state?.purpose === 'choose') return page;
+  const parts = [state?.allDirectories ? 'All folders' : 'This folder', page];
+  if (state && !state.loading && !snapshot.error && snapshot.options.length) {
+    if (state.hasPrevious) parts.push('Newer above');
+    parts.push(state.hasNext ? 'More below' : 'End of results');
+  }
+  return parts.join(legendSeparator(plain));
+}
+
 /** The picker: its question, its scope and page, its filter line, its state, and its rows in a window. */
 function pickerLayout(
   snapshot: NativePromptSnapshot,
   geometry: NativeBodyGeometry,
 ): NativeBodyLayout {
   const width = geometry.innerWidth;
-  const page = `Page ${String(snapshot.picker?.page ?? 1)}`;
-  const scope = snapshot.picker?.allDirectories === true ? 'All directories' : 'This directory';
   const head: SheetLine[] = [
+    ...wrapped('text', popupText(snapshot.note), width),
     ...wrapped('message', popupText(snapshot.message), width),
-    {
-      kind: 'text',
-      text:
-        snapshot.picker?.purpose === 'choose'
-          ? page
-          : `${scope}${legendSeparator(plainFormInForce())}${page}`,
-    },
+    ...wrapped('text', pickerPageText(snapshot, plainFormInForce()), width),
     { kind: 'row', text: pickerFilterRow(snapshot, width) },
     ...pickerStateRows(snapshot, width),
   ];
@@ -597,11 +605,11 @@ export function nextPin(
   return { flow, cols: size.cols, rows: size.rows, bodyRows: box.bodyRows, top: box.top };
 }
 
-/** `Tab` flips the picker between this directory and all of them, and the legend says which one it goes to. */
+/** `Tab` flips the picker between this folder and all of them, and the legend says which one it goes to. */
 function scopeKey(snapshot: NativePromptSnapshot): LegendKey {
   return {
     keys: 'Tab',
-    verb: snapshot.picker?.allDirectories === true ? 'this directory' : 'all directories',
+    verb: snapshot.picker?.allDirectories === true ? 'this folder' : 'all folders',
   };
 }
 

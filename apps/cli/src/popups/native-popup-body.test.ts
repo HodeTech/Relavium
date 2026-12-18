@@ -571,7 +571,7 @@ describe('a field, a wait and the picker', () => {
     const lines = plain(PICKER).lines;
     expect(lines.map((line) => line.text)).toEqual([
       'Resume a session',
-      'This directory | Page 1',
+      'This folder | Page 1 | End of results',
       'Filter: fix_',
       '> Fix the flaky test',
       '  2 days ago · 14 messages',
@@ -587,7 +587,7 @@ describe('a field, a wait and the picker', () => {
     ]);
     expect(texts({ ...PICKER, picker: { ...PICKER.picker!, cursor: 1 } })[2]).toBe('Filter: f_ix');
     expect(legendText(PICKER)).toBe(
-      '↑/↓ select · Enter resume · Tab all directories · PgUp/PgDn page · Esc close',
+      '↑/↓ select · Enter resume · Tab all folders · PgUp/PgDn page · Esc close',
     );
   });
 
@@ -613,7 +613,7 @@ describe('a field, a wait and the picker', () => {
     ).toBe('Enter retry · Esc close');
   });
 
-  it('OB-7: a picker with no row, through the real picker: this directory says where the others are, a filter or all directories says nothing matches, and no `Enter resume` is named where nothing can be resumed', async () => {
+  it('OB-7: a picker with no row, through the real picker: this folder says where the others are, a filter or all folders says nothing matches, and no `Enter resume` is named where nothing can be resumed', async () => {
     const abort = new AbortController();
     let rows: NativePromptSnapshot['options'] = [];
     let state: NativePickerSnapshot | undefined;
@@ -647,34 +647,40 @@ describe('a field, a wait and the picker', () => {
     try {
       controller.start();
       await controller.whenSettled();
-      // This directory, nothing typed, no session: where the others are, and no `Enter resume`.
+      // This folder, nothing typed, no session: where the others are, and no `Enter resume`.
       expect(state?.allDirectories).toBe(false);
-      expect(texts(framed())).toContain('No sessions in this directory | Tab shows all');
-      expect(pickerEmptyText(framed())).toBe('No sessions in this directory · Tab shows all');
+      expect(texts(framed())).toContain('No saved chats in this folder | Tab searches all folders');
+      expect(pickerEmptyText(framed())).toBe(
+        'No saved chats in this folder · Tab searches all folders',
+      );
       expect(texts(framed())).not.toContain(NATIVE_PICKER_EMPTY);
-      expect(row()).toBe('↑/↓ select · Tab all directories · PgUp/PgDn page · Esc close');
+      expect(row()).toBe('↑/↓ select · Tab all folders · PgUp/PgDn page · Esc close');
       // A filter typed: nothing matches it.
       controller.input('z', {});
       await controller.whenSettled();
       expect(state?.display).toBe('z');
       expect(texts(framed())).toContain(NATIVE_PICKER_EMPTY);
-      expect(texts(framed())).not.toContain('No sessions in this directory | Tab shows all');
+      expect(texts(framed())).not.toContain(
+        'No saved chats in this folder | Tab searches all folders',
+      );
       expect(row()).not.toContain('Enter resume');
-      // The filter cleared, and `Tab` to all directories: nothing anywhere matches, and it says so.
+      // The filter cleared, and `Tab` to all folders: nothing anywhere matches, and it says so.
       controller.input('', { backspace: true });
       controller.input('', { tab: true });
       await controller.whenSettled();
       expect(state?.display).toBe('');
       expect(state?.allDirectories).toBe(true);
-      expect(texts(framed())).toContain(NATIVE_PICKER_EMPTY);
-      expect(texts(framed())).not.toContain('No sessions in this directory | Tab shows all');
-      expect(row()).toBe('↑/↓ select · Tab this directory · PgUp/PgDn page · Esc close');
+      expect(texts(framed())).toContain('No saved chats');
+      expect(texts(framed())).not.toContain(
+        'No saved chats in this folder | Tab searches all folders',
+      );
+      expect(row()).toBe('↑/↓ select · Tab this folder · PgUp/PgDn page · Esc close');
       // With a session to resume, `Enter resume` is named again (and the 66 columns drop `PgUp/PgDn page` first, as they always did).
       rows = [{ value: 's1', label: 'Fix the flaky test' }];
       controller.input('', { tab: true });
       await controller.whenSettled();
       expect(state?.options).toHaveLength(1);
-      expect(row()).toBe('↑/↓ select · Enter resume · Tab all directories · Esc close');
+      expect(row()).toBe('↑/↓ select · Enter resume · Tab all folders · Esc close');
     } finally {
       controller.dispose();
       abort.abort();
@@ -683,14 +689,14 @@ describe('a field, a wait and the picker', () => {
 
   it('OB-7: the card draws the same words with the same rule (one legend for both surfaces)', () => {
     const empty: NativePromptSnapshot = { ...PICKER, options: [], display: '' };
-    expect(pickerEmptyText(empty)).toBe('No sessions in this directory · Tab shows all');
+    expect(pickerEmptyText(empty)).toBe('No saved chats in this folder · Tab searches all folders');
     expect(pickerEmptyText({ ...empty, display: 'fix' })).toBe(NATIVE_PICKER_EMPTY);
     expect(pickerEmptyText({ ...empty, picker: { ...empty.picker!, allDirectories: true } })).toBe(
-      NATIVE_PICKER_EMPTY,
+      'No saved chats',
     );
     const card = nativeLegendParts(empty, false, 'card');
     expect(legend(card.items, card.exit)).toBe(
-      '↑/↓ select · Tab all directories · PgUp/PgDn page · Esc close',
+      '↑/↓ select · Tab all folders · PgUp/PgDn page · Esc close',
     );
     // While a page loads the picker ignores `Enter`, so the key is not named, with or without the rows of the page it replaces.
     const loading = { ...empty, picker: { ...empty.picker!, loading: true } };

@@ -1,3 +1,4 @@
+import { confirmClear } from './confirm-clear.test-support.js';
 import './force-color.js';
 
 import { cleanup, render } from 'ink-testing-library';
@@ -377,6 +378,7 @@ describe('the chat the Home hosts, inline: the header belongs to a chat’s star
     // printed by the NEW tree, which is what a swap must not do.
     controller.handlePaste('/clear');
     controller.handleKey('', ENTER);
+    confirmClear(controller);
     await waitFor(() => controller.getSnapshot().session === fresh);
     await waitFor(() => frame().includes('Started a fresh conversation'));
     expect(frame(), 'a swapped conversation is not a new introduction').not.toContain(WORDMARK);

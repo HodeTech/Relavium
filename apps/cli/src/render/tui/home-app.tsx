@@ -1661,7 +1661,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
           )}
           {suspended && (
             <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
-              {tooSmallMessage(size.cols, size.rows)}
+              {tooSmallMessage(size.cols, size.rows, true)}
             </Text>
           )}
           {state.startupRecovery && (
@@ -1756,6 +1756,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             snapshot={state.snapshot}
             editor={composer}
             hasAttachments={state.attachments.length > 0}
+            fileCount={state.attachments.filter((a) => a.kind === 'file').length}
             recovery={state.recovery}
             notice={state.notice}
             nowMs={props.nowMs()}
@@ -1769,6 +1770,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             alternateScreen={props.alternateScreen === true}
             status={state.status}
             keyless={state.keyless}
+            connectionIssue={state.connectionIssue}
             modelSetupRequired={state.modelSetupRequired}
             parkedRuns={state.parkedRuns}
             stripFocus={state.stripFocus}
@@ -1792,12 +1794,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 /** The line under the echo of a message while the first chat is built: `Ctrl+C` leaves the Home from here (ADR-0145 §3). Exported for the legend golden. */
 export function startingMessageLine(files: number, plain = false): string {
   const loss =
-    'lose message' +
+    'loses message' +
     (files ? ' + ' + String(files) + (files === 1 ? ' attachment' : ' attachments') : '');
-  return startingChatLine(plain, 'exit and ' + loss);
+  return startingChatLine(plain, 'exits Relavium and ' + loss);
 }
 
-function startingChatLine(plain: boolean, verb = 'exit'): string {
+function startingChatLine(plain: boolean, verb = 'exits Relavium'): string {
   return legend(
     [{ text: plain ? 'Starting chat...' : 'Starting chat…' }],
     exitKey.leave(verb, 'Ctrl+C'),

@@ -1,17 +1,22 @@
-import type { McpDiscovery } from '@relavium/mcp';
+import { startMcpClient, type McpDiscovery } from '@relavium/mcp';
 import type { EgressWorkOptions } from '@relavium/db';
 import { canonicalJson, mcpServerNamespace } from '@relavium/shared';
 
 import { resolveHomeDir } from '../config/load.js';
 import { McpRegistrationCredentialFieldsError, withMcpOperatorClaim } from '../config/write.js';
-import { fingerprint, StdioResolutionError } from '../engine/mcp-consent.js';
+import { mcpConsentPath } from '../engine/mcp-consent-gate.js';
+import { fingerprint, readGrants, StdioResolutionError } from '../engine/mcp-consent.js';
 import type { ConnectAgentMcpOptions } from '../engine/mcp-servers.js';
 import { CliError } from '../process/cli-error.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import { createMcpSecretResolver } from '../secrets/mcp-secret.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import { currentMcpAttachmentTarget, prepareMcpStdioTestTarget } from './attachment-target.js';
-import { mcpDiscoveryKey, retainMcpDiscovery } from './discovery-cache.js';
+import {
+  mcpDiscoveryInvalidation,
+  mcpDiscoveryKey,
+  retainMcpDiscovery,
+} from './discovery-cache.js';
 import { assertSafeNetworkEndpoint } from './endpoint.js';
 import {
   inspectMcpNetworkCredential,
@@ -82,6 +87,7 @@ export async function prepareMcpConnectionReview(
       'invalid_invocation',
       'Review the HTTPS credential before testing this server.',
     );
+  const remembered = program && readGrants(mcpConsentPath(home))?.has(fingerprint(program.spawn));
   const destinationLines = [
     'Source: ' + entry.source + ' · transport: ' + registration.transport,
     ...(program === undefined
@@ -107,11 +113,21 @@ export async function prepareMcpConnectionReview(
     destinationLines,
     lines: [
       ...destinationLines,
-      'Run one bounded connection and tool listing. This action grants no tool access.',
+      ...(program
+        ? [
+            ...(remembered ? ['A separate device approval matches this program.'] : []),
+            'Start this local program once. Its own actions may have effects.',
+          ]
+        : status
+          ? ['Connect and send the bound credential to this destination.']
+          : ['Connect to this destination.']),
+      'List tools without running them. This action grants no tool access.',
     ],
     async run(
       signal: AbortSignal,
       inspect?: (live: McpDiscovery, stillCurrent: () => boolean) => void,
+      reading?: () => void,
+      onPublished?: (generation: string) => void,
     ) {
       const assertAdmitting = () => {
         signal.throwIfAborted();
@@ -127,8 +143,34 @@ export async function prepareMcpConnectionReview(
         throw new CliError('invalid_invocation', 'This registration changed after review.');
       const start = Date.now();
       const key = await mcpDiscoveryKey(context, entry).catch(() => undefined);
+      const observe = key === undefined ? undefined : mcpDiscoveryInvalidation(home, key);
       const options: Omit<ConnectAgentMcpOptions, 'registrations'> = {
         cwd: context.cwd,
+        ...(reading
+          ? {
+              startMcpClient: (servers, abort, work, lifecycle) =>
+                startMcpClient(
+                  servers.map((server) => ({
+                    ...server,
+                    async open(signal, options) {
+                      const connection = await server.open(signal, options);
+                      if (!signal?.aborted) {
+                        try {
+                          reading();
+                        } catch {
+                          // A display callback cannot take ownership of an opened connection.
+                          // Return it to the manager so cancellation and close stay joined.
+                        }
+                      }
+                      return connection;
+                    },
+                  })),
+                  abort,
+                  work,
+                  lifecycle,
+                ),
+            }
+          : {}),
         ...(owner.attachmentListing && registration.transport !== 'stdio' && registration.url
           ? {
               networkAdmission: {
@@ -185,6 +227,7 @@ export async function prepareMcpConnectionReview(
         entry,
         options,
         (live, current, unsupported) => {
+          if (live.hasUnadmittedTools) observe?.(mcpServerNamespace(registration.name), live);
           inspect?.(live, current);
           return key === undefined
             ? Promise.resolve(false)
@@ -197,6 +240,7 @@ export async function prepareMcpConnectionReview(
                 assertAdmitting,
                 current,
                 unsupported,
+                onPublished,
               );
         },
         program,

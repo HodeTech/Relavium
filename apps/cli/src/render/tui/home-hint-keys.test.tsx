@@ -135,7 +135,7 @@ function hintOf(
 ): string {
   return (
     rowsOf(controller, hostedRun, size, keyless).findLast((row) =>
-      /\[Ctrl\+C\] (?:exit|review draft)|Esc start page$/u.test(row),
+      /\[Ctrl\+[CD]\] (?:exit|review draft)|Esc start page$/u.test(row),
     ) ?? ''
   );
 }
@@ -179,7 +179,9 @@ function keylessLineOf(
   size: { readonly cols: number; readonly rows: number } = { cols: 100, rows: 30 },
 ): string {
   return (
-    rowsOf(controller, hostedRun, size, true).find((row) => row.startsWith('No provider key')) ?? ''
+    rowsOf(controller, hostedRun, size, true).find((row) =>
+      row.startsWith('No provider connected'),
+    ) ?? ''
   );
 }
 
@@ -191,13 +193,11 @@ const listedKeys = (row: string): string[] =>
     .filter((word) => /^(\[[^\]]+\]|Enter|Esc|Up\/Down|Down|Tab)$/u.test(word));
 
 describe('the Home hint bar at the prompt', () => {
-  it('an empty Home lists [/], Tab and [Ctrl+C]: the first opens the palette, Tab fills the example, the last arms and the next leaves', () => {
+  it('an empty Home lists [/], Tab and [Ctrl+D]. The interrupt guard still works', () => {
     const { controller, exits } = rig({});
     const hint = hintOf(controller);
-    expect(hint).toBe(
-      '[/] commands | type a message to chat | Tab fill the example | [Ctrl+C] exit (twice)',
-    );
-    expect(listedKeys(hint)).toEqual(['[/]', 'Tab', '[Ctrl+C]']);
+    expect(hint).toBe('[/] commands | Tab fill the example | [Ctrl+D] exit');
+    expect(listedKeys(hint)).toEqual(['[/]', 'Tab', '[Ctrl+D]']);
     controller.handleKey('/', {});
     expect(controller.getSnapshot().palette, '/ opens the palette').toBeDefined();
     controller.handleKey('', ESC);
@@ -254,7 +254,7 @@ describe('the Home hint bar at the prompt', () => {
   it('a live run: its own row says Enter shows it (the hint keeps its doors), and Enter does', () => {
     const { controller } = rig({ host: EXECUTING });
     expect(hintOf(controller, EXECUTING)).toBe(
-      '[/] commands | type a message to chat | Tab fill the example | [Ctrl+C] exit (twice)',
+      '[/] commands | Tab fill the example | [Ctrl+C] exit (twice)',
     );
     expect(
       rowsOf(controller, EXECUTING, { cols: 100, rows: 30 }, false).some((row) =>
@@ -309,8 +309,8 @@ describe('the Home hint bar for a draft that is a command', () => {
 });
 
 describe('the keyless line promises Enter only where Enter connects', () => {
-  const CONNECTS = 'No provider key yet | Enter connect | /providers';
-  const COMMAND_ONLY = 'No provider key yet | /providers connects one';
+  const CONNECTS = 'No provider connected | Enter connect';
+  const COMMAND_ONLY = 'No provider connected | /providers';
 
   it('at an empty prompt with nothing else to open, Enter connects, and the line says so', () => {
     const { controller } = rig({});

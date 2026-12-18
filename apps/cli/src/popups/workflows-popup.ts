@@ -35,7 +35,7 @@ export function workflowsContent(reading: WorkflowsReading): PopupContent {
       return {
         kind: 'empty',
         what: NO_PROJECT_NOTICE,
-        next: 'Open Relavium in a project folder, or use /init on the Home.',
+        next: 'Use /create or /author. Try sample in /workflows on Home.',
       };
     case 'fault':
       // The fault's own words are the second line, scrubbed: they are what a project or a catalog cap wrote and are as long as they are.
@@ -50,7 +50,7 @@ export function workflowsContent(reading: WorkflowsReading): PopupContent {
         return {
           kind: 'empty',
           what: CATALOG_EMPTY_NOTICE,
-          next: 'Add a workflow or an agent to the project.',
+          next: 'Use /create or /author. Try sample in /workflows on Home.',
         };
       return {
         kind: 'report',

@@ -4,7 +4,7 @@
  * runs); `[r]`, `[x]` and `[h]` close the popup and ask the host; `[p]` pins in place; `Esc` steps back and closes; a stored word is the Home's row
  * scrub's; a read that lands late lands nowhere; and a held key answers nothing.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { CliError } from '../process/errors.js';
 import {
@@ -37,6 +37,49 @@ async function opened(fakes = fakeWorkflows(), at?: WorkflowsAt) {
 }
 
 describe('the catalogue', () => {
+  it.each(['invalid', 'stale', 'other'] as const)(
+    'still offers sample review alongside %s rows',
+    async (kind) => {
+      const rig = homeRig();
+      const fakes = fakeWorkflows(
+        kind === 'invalid' ? [invalidWorkflowEntry('broken', 'Invalid definition')] : [],
+        {
+          pinned: kind === 'stale' ? ['gone'] : [],
+          otherPins: kind === 'other' ? [{ ref: 'remote', projectRoot: '/another' }] : [],
+        },
+      );
+      const sample = vi.fn();
+      rig.open('workflows', { workflows: { ...fakes.port, sample } });
+      await settleWork();
+      rig.settle();
+      expect(rig.content().kind).toBe('list');
+      expect(rig.controls()).toEqual(['s', 'h']);
+      rig.press('s');
+      expect(sample).toHaveBeenCalledOnce();
+      expect(fakes.asked).toEqual([]);
+    },
+  );
+
+  it('offers sample review on an empty catalog and run on a usable catalog', async () => {
+    for (const empty of [false, true]) {
+      const fakes = fakeWorkflows(empty ? [] : undefined);
+      const calls: string[] = [];
+      const rig = homeRig();
+      rig.open('workflows', {
+        workflows: {
+          ...fakes.port,
+          sample: () => calls.push('sample'),
+          onCatalogRead: (seen) => calls.push(String(seen)),
+        },
+      });
+      await settleWork();
+      rig.settle();
+      expect(rig.controls()).toEqual(empty ? ['s', 'h'] : ['r', 'h']);
+      rig.press('s');
+      expect(calls).toEqual(empty ? ['true', 'sample'] : ['false']);
+      expect(fakes.asked).toEqual([]);
+    }
+  });
   it('opens loading, then lists the workflows: a heading with the count, a row each, the first highlighted, `[r]` and `[h]` offered', async () => {
     const rig = homeRig();
     const fakes = fakeWorkflows();
@@ -87,7 +130,8 @@ describe('the catalogue', () => {
     const { rig } = await opened(fakeWorkflows([]));
     expect(rig.content().kind).toBe('empty');
     expect(rig.words()).toContain('No workflows in this project.');
-    expect(rig.words()).toContain('/init');
+    expect(rig.words()).toContain('/create');
+    expect(rig.words()).toContain('[h] Runs');
     expect(rig.controls()).toEqual(['h']);
   });
 

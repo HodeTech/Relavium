@@ -125,9 +125,7 @@ describe.each([true, false])('Home reports and minimum geometry alternate=%s', (
         expect(h.frame('REPORT_START')).toContain(`${color ? '›' : '>'} Saved conversation 0`);
         // a saved conversation is focused, so `Enter` resumes it: the line promises only the command word
         expect(h.frame('REPORT_START')).toContain(
-          color
-            ? 'No provider key yet · /providers connects one'
-            : 'No provider key yet | /providers connects one',
+          color ? 'No provider connected · /providers' : 'No provider connected | /providers',
         );
         expect(h.frame('REPORT_START')).toContain('PgUp/PgDn');
         expect(h.frame('REPORT_START').split('\n').length).toBeLessThanOrEqual(24);

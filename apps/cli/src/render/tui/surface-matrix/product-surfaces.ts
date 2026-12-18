@@ -93,7 +93,7 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
   ],
   [
     'settings-mode-use',
-    'the /mode popup: another mode highlighted, its effect stated before Enter, `Enter use in this chat` and `[s]`',
+    'the /mode popup: another mode highlighted, its effect stated before Enter, `Enter use in chat` and `[s]`',
   ],
 ];
 

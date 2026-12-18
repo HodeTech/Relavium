@@ -49,6 +49,7 @@ export type DoctorRemedyOpener = (remedy: DoctorRemedy, context: PopupContext) =
 export interface DoctorKeySample {
   readonly id: ProviderId;
   readonly usable: boolean;
+  readonly status?: import('../engine/providers.js').ProviderKeyAvailability['status'];
 }
 
 /** What a host hands the popup. Built once per surface; nothing in it is read until the popup runs a check. */
@@ -71,6 +72,9 @@ export interface DoctorPort extends PopupPortBase {
   /** The owner of the quick tier's work and of the deep tier's run. Its `clipboard` and `plainGlyphs` are the copy's ({@link PopupPortBase}). */
   readonly workOwner?: DoctorWorkOwner | undefined;
   /** The key presence the host already sampled (the Home samples it when it opens and after a provider run); a check past its bound falls back on it. */
+  readonly checkedKeys?: (
+    observed: readonly import('../home/provider-setup-steps.js').Observation[] | undefined,
+  ) => void;
   readonly cachedKeys?: (() => readonly DoctorKeySample[] | undefined) | undefined;
   /** The seam for the provider popup ({@link DoctorRemedyOpener}): the Home wires its hand-off; a chat wires none. */
   readonly openRemedy?: DoctorRemedyOpener | undefined;

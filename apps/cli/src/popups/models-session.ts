@@ -41,6 +41,9 @@ import {
   currentModelEntry,
   currentProviderOf,
   defaultModelAnnouncement,
+  formatModelPrice,
+  priceBasis,
+  supportOf,
   modelRowId,
   MODELS_READ_FAILED,
   MODELS_FILTER_ROW,
@@ -443,6 +446,7 @@ export function openModels(
       presentation,
       filters.count,
       port.surface === 'standalone-chat',
+      { scope: models.scope, effort: inForce?.effort },
     );
   };
 
@@ -460,6 +464,17 @@ export function openModels(
     if (read === undefined) {
       chosen = undefined;
       context.goToStep(MODELS_STEP.model);
+      if (preserve && view.entries.length > 0) {
+        const previous = listed({ kind: 'idle' });
+        if (previous.kind === 'list') {
+          context.setContent(MODELS_STEP.model, {
+            ...previous,
+            preserveChoice: true,
+            lead: 'Local read failed · last known list. Reopen /models to retry.',
+          });
+          return;
+        }
+      }
       context.setContent(MODELS_STEP.model, MODELS_READ_FAILED);
       return;
     }
@@ -528,7 +543,7 @@ export function openModels(
         const result = change(current, patch);
         savingPreference = false;
         if (result === 'saved') {
-          reload(context, refreshStatus);
+          reload(context, refreshStatus, patch.alias !== undefined);
           context.goToStep(MODELS_STEP.model);
           context.notify('Model preferences saved.');
         } else
@@ -671,16 +686,15 @@ export function openModels(
     const alternative =
       entry.toolRestriction === undefined ? undefined : view.entries.find(verifiedTools);
     const exact = entry.connectionCapabilities;
-    const fact = (value: boolean | undefined, verified = false) =>
-      value === true
-        ? verified
-          ? 'verified'
-          : 'declared'
-        : value === false
-          ? 'unsupported'
-          : 'unverified';
     return [
       `${entry.provider}/${entry.modelId}`,
+      ...(entry.alias !== undefined ? ['Local alias · ' + entry.alias] : []),
+      (models.scope === 'chat' ? 'This chat' : 'New chats') +
+        ' · current effort · ' +
+        (inForce?.effort ?? 'Provider default'),
+      ...(!entry.creditVerificationRequired
+        ? ['Price · ' + priceBasis(entry) + ' · ' + formatModelPrice(entry)]
+        : []),
       ...(entry.nativeApi === undefined ? [] : [`Native API ${entry.nativeApi}`]),
       ...(entry.destination === undefined ? [] : [`Sends to ${entry.destination}`]),
       ...(entry.protocol === undefined ? [] : [`Protocol ${entry.protocol}`]),
@@ -703,10 +717,10 @@ export function openModels(
         ? `Route ${entry.routeId ?? 'default'}`
         : `Catalog route ${entry.catalogRouteId}`,
       `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
+      supportOf(entry),
       ...(exact === undefined
         ? [`Features ${capabilities.length === 0 ? 'unverified' : capabilities.join(', ')}`]
         : [
-            `Streaming ${entry.streamAttempt ? 'unconfirmed' : fact(exact.streaming)} · Tools ${entry.toolAttempt ? 'unconfirmed' : fact(exact.tools, entry.toolsQualified === true)}`,
             ...(entry.toolAttempt || entry.streamAttempt
               ? ['Chat can try unconfirmed support. Check the first reply.']
               : []),
@@ -725,18 +739,16 @@ export function openModels(
         : entry.available
           ? 'Available to select'
           : unavailableModelReason(entry, models.providerName),
-      ...(entry.creditVerificationRequired === true
-        ? [creditBillingDetail]
-        : entry.effectiveRateLabel === undefined
-          ? []
-          : [entry.effectiveRateLabel]),
+      ...(entry.creditVerificationRequired === true ? [creditBillingDetail] : []),
       ...(entry.rateEffectiveFrom === undefined ? [] : [`Effective ${entry.rateEffectiveFrom}`]),
-      ...(entry.observedAt === undefined
+      ...(entry.accountListing === undefined
         ? []
         : [
             `Account list ${entry.accountListing === 'not-listed' ? 'omitted this model' : 'confirmed this model'}`,
-            `Checked ${new Date(entry.observedAt).toISOString()}`,
           ]),
+      ...(entry.observedAt === undefined || !Number.isFinite(new Date(entry.observedAt).getTime())
+        ? []
+        : [`Checked ${new Date(entry.observedAt).toISOString()}`]),
     ].flatMap((label) => wrapRows(scrubPopupText(label), 56));
   };
   const currentCatalogRow = (context: PopupContext, row: string): ModelPickerEntry | undefined => {
@@ -983,6 +995,7 @@ export function openModels(
       defaultDeployment: resolved.defaultDeployment,
       defaultProvider: resolved.defaultProvider,
       projectDefault: snapshot.project?.choice ?? resolved.future,
+      projectInherits: snapshot.project !== undefined && snapshot.project.choice === undefined,
       nextDefault: resolved.future,
       canReconnect:
         exactConnection &&
@@ -1052,6 +1065,8 @@ export function openModels(
       models.providerName,
       inForce?.provider,
       inForce?.deployment,
+      false,
+      { scope: models.scope, effort: inForce?.effort },
     ).filter((row) => row.id !== MODELS_REFRESH_ROW);
     const content: PopupContent =
       rows.length === 0
@@ -1238,8 +1253,10 @@ export function openModels(
         // With no tier in force (the provider's own default) the form opens on a stand-in tier; for ANOTHER model the tier the form shows is
         // the one that applies (ADR-0066 §6), but for the model in force a stand-in left alone changes nothing, and must not be said as a tier.
         const standIn =
-          inForce?.effort === undefined &&
           picked.form.tabs !== undefined &&
+          (inForce?.effort === undefined ||
+            (inForce.effort === 'off' &&
+              !picked.form.tabs.options.some((option) => option.id === 'off'))) &&
           values.tab === picked.form.tabs.initial;
         const reconnect = values.radio === SCOPE_RECONNECT;
         const same = !reconnect && unchanged(picked, values);
@@ -1263,6 +1280,20 @@ export function openModels(
         }
         const scope = scopeOfValues(models.scope, values);
         if (scope === 'project' || scope === 'once') {
+          // Inheritance is distinct from an explicit override, even when both
+          // resolve to the same effective model and effort today.
+          const project = scopeSnapshot.project?.choice;
+          if (
+            scope === 'project' &&
+            project?.provider === choice.provider &&
+            project.model === choice.modelId &&
+            project.deployment?.route === choice.deployment?.route &&
+            project.deployment?.routeKey === choice.deployment?.routeKey &&
+            project.reasoningEffort === choice.reasoningEffort
+          ) {
+            port.announce('Already the project default.');
+            return;
+          }
           const action =
             scope === 'project'
               ? () => models.saveProjectDefault?.(choice, scopeSnapshot.project)

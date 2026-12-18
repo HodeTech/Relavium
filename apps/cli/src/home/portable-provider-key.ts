@@ -136,6 +136,11 @@ export async function changePortableProviderKey(
     } else {
       const answer = await ui.prompt.select({
         message: `Remove the saved key for ${provider} / ${route}?`,
+        details: [
+          'Removes this saved key. The connection and past runs stay.',
+          'Environment keys and defaults stay. Models may stop working.',
+          ...(ui.references ? [ui.references(provider)] : []),
+        ],
         initialValue: 'cancel',
         options: [
           { value: 'cancel', label: 'Keep key' },

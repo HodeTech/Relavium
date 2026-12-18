@@ -121,6 +121,8 @@ export interface DefinedPort {
 }
 
 export interface DefinedModel {
+  /** Check the entire catalog before bounding its rows. Stale pins never count. */
+  readonly hasRunnable: boolean;
   /** At most {@link DEFINED_ROWS_MAX} rows, pinned first. */
   readonly rows: readonly DefinedRow[];
   /** How many rows the bound left out. */
@@ -277,5 +279,6 @@ export function buildDefinedModel(input: DefinedModelInput): DefinedModel {
     more,
     ...(more > 0 ? { moreText: `${String(more)} more` } : {}),
     total: ranked.length,
+    hasRunnable: input.entries.some((entry) => entry.valid),
   };
 }

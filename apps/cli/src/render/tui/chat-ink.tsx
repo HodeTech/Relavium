@@ -3241,7 +3241,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     void submit(
       message,
       display,
-      withSubmittedFileTouches(source, consumed),
+      withSubmittedFileTouches(source, consumed, line),
       undefined,
       false,
       undefined,
@@ -3300,7 +3300,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         void submit(
           message,
           display,
-          withSubmittedFileTouches(source, consumed),
+          withSubmittedFileTouches(source, consumed, line),
           undefined,
           false,
           restore,
@@ -4038,6 +4038,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             'standalone-chat',
             {
               hasSession: true,
+              hasPermissions: props.settings?.permissions !== undefined,
               hasKey: true,
               turnRunning: isRunning,
             },
@@ -4286,7 +4287,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         void submit(
           message,
           display,
-          withSubmittedFileTouches(source, consumed),
+          withSubmittedFileTouches(source, consumed, action.line),
           undefined,
           false,
           restore,

@@ -142,7 +142,7 @@ describe('a picker row folds the line and paragraph separators of every word of 
       ],
       false,
     );
-    expect(titled?.label).toMatch(/^first second · /u);
+    expect(titled?.label).toMatch(/^first second — chat · /u);
     const [untitled] = await rowsOf(
       [
         {

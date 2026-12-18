@@ -438,7 +438,7 @@ it.each(['approved', 'missing', 'cancelled', 'unlisted'] as const)(
         prompts.push(message);
         expect(details?.join(' ') ?? '').not.toContain('fixture-transient-key');
         if (message === 'Connect to EVREN?') {
-          expect(options[0]?.label).toBe('Review environment key');
+          expect(options[0]?.label).toBe('Review source');
           return Promise.resolve('continue');
         }
         if (message === 'EVREN account checked') return Promise.resolve('model');
@@ -450,6 +450,7 @@ it.each(['approved', 'missing', 'cancelled', 'unlisted'] as const)(
           return Promise.resolve('use');
         expect(details).toContain(name);
         expect(initialValue).toBe('back');
+        expect(options[0]?.label).toBe(outcome === 'missing' ? 'Back' : 'Not now');
         expect(options.some(({ value }) => value === 'approve')).toBe(outcome !== 'missing');
         return Promise.resolve(
           outcome === 'approved' || outcome === 'unlisted' ? 'approve' : 'back',

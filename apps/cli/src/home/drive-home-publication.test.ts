@@ -149,6 +149,7 @@ function setup(onFlush: (count: number, path: string) => void) {
 async function grantTheEnvironmentKey(p: RootAppProps): Promise<void> {
   const ui = p.nativePrompt;
   if (ui === undefined) throw new Error('Native prompt missing');
+  await choose(ui, 'openai');
   await vi.waitFor(() => expect(ui.getSnapshot().message).toContain('OPENAI_API_KEY'), {
     timeout: STEP_WAIT_MS,
   });

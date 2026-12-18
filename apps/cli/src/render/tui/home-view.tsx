@@ -121,6 +121,8 @@ interface HomeViewProps {
   readonly status?: HomeStatusFacts | undefined;
   /** Cached key availability, sampled by the host on opening and changes. */
   readonly keyless?: boolean;
+  readonly connectionIssue?: import('./home-controller.js').HomeConnectionIssue | undefined;
+  readonly fileCount?: number | undefined;
   readonly modelSetupRequired?: boolean | undefined;
   readonly noticePage?: number;
   /** The interrupt keymap is armed (ADR-0115 §1): a second `Ctrl+C` exits the Home, and the hint says so. */
@@ -213,40 +215,35 @@ export function ExitGuardCard(
   );
 }
 
-/**
- * The standing call to action of a Home with no key (ADR-0146 §5): `Enter` opens the provider setup. A key and a command word, so it has no leaving
- * key of its own: the hint bar under it carries that. On both pages it takes the place of the status line.
- */
-const keylessSetupLine = () =>
-  keyHint(
-    [{ text: 'No provider key yet' }, { keys: 'Enter', verb: 'connect' }, { text: '/providers' }],
-    plainFormInForce(),
-  );
-/** The same call to action while something else owns `Enter` (a focused row, a live run, a command being typed): only the command word is promised. */
-const keylessSetupLineBusy = () =>
-  keyHint(
-    [{ text: 'No provider key yet' }, { text: '/providers connects one' }],
-    plainFormInForce(),
-  );
-
-/**
- * What the status row says (ADR-0146 §2, §5): with no provider key the call to connect (promising `Enter` only where `Enter` does connect),
- * else the facts of the next chat when the controller holds them, else nothing.
- */
 function landingStatusOf(view: HomeViewProps, enterIsTaken: boolean): LandingStatus {
-  if (view.modelSetupRequired === true)
+  const plain = plainFormInForce();
+  if (view.connectionIssue === 'unchecked')
     return {
       kind: 'keyless',
-      line: keyHint(
-        [{ text: 'Provider configured' }, { text: 'Choose a chat model' }, { text: '/models' }],
-        plainFormInForce(),
-      ),
+      line: keyHint([{ text: 'Connection status unavailable' }, { text: '/doctor' }], plain),
     };
-  if (view.keyless === true)
+  if (view.modelSetupRequired || view.keyless) {
+    const [fact, verb, route] = view.modelSetupRequired
+      ? (['Connected', 'choose chat model', '/models'] as const)
+      : (
+          {
+            missing: ['No provider connected', 'connect', '/providers'],
+            'present-standard-not-allowed': ['Key found', 'review source', '/providers'],
+            'ineligible-custom-endpoint': [
+              'Key ineligible for custom address',
+              'review connection',
+              '/providers',
+            ],
+            unavailable: ['OS keychain unavailable', 'review connection', '/providers'],
+            'repair-required': ['Interrupted key change', 'review connection', '/providers'],
+          } as const
+        )[view.connectionIssue ?? 'missing'];
+    const taken = enterIsTaken || view.editor.text.trimStart().startsWith('!');
     return {
       kind: 'keyless',
-      line: enterIsTaken ? keylessSetupLineBusy() : keylessSetupLine(),
+      line: keyHint([{ text: fact }, taken ? { text: route } : { keys: 'Enter', verb }], plain),
     };
+  }
   return view.status === undefined ? { kind: 'none' } : { kind: 'facts', facts: view.status };
 }
 
@@ -415,6 +412,7 @@ function landingHintOf(input: PageInput, editor: EditorState): HintRow {
       interruptArmed: view.interruptArmed === true,
       draft: editor,
       hasAttachments: view.hasAttachments,
+      fileCount: view.fileCount,
       recovery: view.recovery,
       keyless: view.keyless === true,
       modelSetupRequired: view.modelSetupRequired,
@@ -474,6 +472,8 @@ function landingPage(
         color={color}
         topGap={geometry.topGap}
         showBlock={showsLandingBlock(view.showBanner)}
+        counts={input.canContinue ? input.counts : undefined}
+        unavailable={view.snapshot.unavailable}
         editor={editor}
         editorRows={geometry.editorRows}
         status={landingStatusOf(view, enterIsTaken)}
@@ -629,8 +629,22 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
       budget={budget}
       editor={editor}
       promptFocused={promptFocused}
-      status={landingStatusOf(view, enterIsTaken)}
-      hint={hint}
+      status={
+        view.snapshot.unavailable
+          ? {
+              kind: 'keyless',
+              line: keyHint(
+                [{ text: 'History unavailable' }, { text: 'retrying' }],
+                plainFormInForce(),
+              ),
+            }
+          : landingStatusOf(view, enterIsTaken)
+      }
+      hint={
+        view.snapshot.unavailable && cue && cue.role !== 'unreadable'
+          ? { text: legend([], exitKey.step('Esc', 'start page'), plainFormInForce()) }
+          : hint
+      }
       notice={noticeLayout}
       bottom={bottom}
       guardCard={

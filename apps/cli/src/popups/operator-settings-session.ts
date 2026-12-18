@@ -1,3 +1,4 @@
+import { openAccess, type SettingsAnchor } from './access-navigation.js';
 import { basename, join } from 'node:path';
 
 import { REVIEWER_SESSION_MODEL, type GlobalConfig } from '@relavium/shared';
@@ -225,12 +226,16 @@ function saveError(cause: unknown): string {
 export function openOperatorSettings(
   request: SettingsOpenRequest,
   port: OperatorSettingsPort,
+  anchor?: SettingsAnchor,
 ): PopupOpenResult {
+  if (request.section === 'web') return openAccess(request);
   const { host, origin } = request;
   const confinement = request.port.permissions?.confinement;
   const projectConfinement = confinement?.currentProject;
   const atHome = request.port.surface === 'home';
-  const sections = settingsSectionsFor(atHome);
+  const available = settingsSectionsFor(atHome);
+  const sections = available.filter((section) => section.id !== 'web');
+  const webSection = available.find((section) => section.id === 'web');
   const target = reviewedPath(displayPath(port.target, displayRoots(undefined, port.home)));
   const fileLabel = reviewedPath(basename(port.target));
   const targetSummary = displayWidth(target) <= 42 ? target : clipLine(`…/${fileLabel}`, 42);
@@ -254,7 +259,8 @@ export function openOperatorSettings(
     {
       name: 'Search',
       back: 0,
-      content: { kind: 'list', rows: [] },
+      ...(anchor ? { initialFilter: anchor.filter } : {}),
+      content: { kind: 'loading', what: 'Reading settings' },
       filter: true,
       legendKeep: ['Enter'],
       closeGivesWay: true,
@@ -385,7 +391,7 @@ export function openOperatorSettings(
   let pending: PendingSave | undefined;
   let pendingRestore: PreparedPreferenceRestore | undefined;
   let restorePreparation: symbol | undefined;
-  let searchedFrom = 0;
+  let searchedFrom = anchor?.from ?? 0;
   const config = (): GlobalConfig => loaded?.globalConfig ?? {};
 
   const activeLimit = (row: OperatorSetting): string | undefined => {
@@ -396,15 +402,27 @@ export function openOperatorSettings(
       return `Next chat: ${valueLabel(row, configuredSetting(config(), row))}`;
     }
     if (row.chatLimit === undefined) return;
-    if (!atHome && port.activeLimits !== undefined)
-      return `This chat: ${valueLabel(row, port.activeLimits()[row.chatLimit])}`;
     const { value, source } = describeChatLimit(
       row.chatLimit,
       loaded.projectConfig?.chat,
       loaded.workspaceConfig?.chat,
       loaded.globalConfig,
     );
-    return `Next chat: ${valueLabel(row, value ?? row.default)} (${source})`;
+    const next = `Next chat: ${valueLabel(row, value ?? row.default)} (${source})`;
+    if (atHome || !port.activeLimits) return next;
+    const active = port.activeLimits()[row.chatLimit];
+    const initial =
+      row.chatLimit === 'max_turns' || row.chatLimit === 'max_tool_turns'
+        ? port.activeSources?.[row.chatLimit]
+        : undefined;
+    const owner = !initial
+      ? ''
+      : initial.value === active
+        ? ' (' + initial.source + ')'
+        : active !== undefined && (initial.value === undefined || active < initial.value)
+          ? ' (lower agent limit)'
+          : ' (session)';
+    return `This chat: ${valueLabel(row, active)}${owner} · ${next}`;
   };
 
   const budgetDetails = (row: OperatorSetting, editing = false): string[] => {
@@ -424,8 +442,16 @@ export function openOperatorSettings(
     if (!atHome && row.name !== 'chat_max_total_tokens') {
       const active = port.activeBudgets?.[row.name];
       const warn = money && port.activeCostWarn && active ? ' · warn only' : '';
-      const shown = port.activeBudgets ? valueLabel(row, active) : 'Unavailable';
-      lines.unshift(`This chat: ${shown}${warn}`);
+      const workerMissing = !money && port.workerAvailable === false;
+      const shown = workerMissing
+        ? 'Workers unavailable'
+        : port.activeBudgets
+          ? valueLabel(row, active)
+          : 'Unavailable';
+      const pin = port.activeSources?.[row.name];
+      const owner =
+        !workerMissing && pin && pin.value === active && active ? ' (' + pin.source + ')' : '';
+      lines.unshift(`This chat: ${shown}${owner}${warn}`);
     }
     if (!editing && configuredSetting(config(), row) !== undefined) {
       const reset = describeBudget(row.name, project, workspace, undefined);
@@ -844,16 +870,25 @@ export function openOperatorSettings(
     };
   };
 
-  const shortcuts = LINKS.filter(
+  const shortcuts: PopupListRow[] = LINKS.filter(
     ({ id }) => (id === 'permissions' || id === 'mcp') && settingsAvailable(request.port, id),
   ).map(({ id, label, detail, effect }) => ({
     id: 'link:' + id,
     label,
     detail,
     effect,
-    match: effect,
+    match: effect + ' tools',
     enterVerb: 'open',
   }));
+  if (webSection && port.web)
+    shortcuts.unshift({
+      id: webSection.id,
+      label: webSection.label,
+      detail: 'Open /settings web',
+      effect: webSection.effect,
+      match: 'search page fetch domain internet web tools',
+      enterVerb: 'open',
+    });
   const searchSections = new Map<string, SettingsSection>();
 
   const paintSections = (context: PopupContext): void => {
@@ -898,7 +933,7 @@ export function openOperatorSettings(
         searchSections.set(row.id, id);
       }
     }
-    context.setContent(1, { kind: 'list', lead: header, rows });
+    context.setContent(1, { kind: 'list', lead: header, rows, initialRow: anchor?.selection });
   };
 
   const read = (context: PopupContext, publishedResult?: string): boolean => {
@@ -916,20 +951,24 @@ export function openOperatorSettings(
               what: publishedResult,
               next: 'The configuration could not be reloaded. Correct it and retry.',
             };
-      if (atHome) {
+      if (atHome || shortcuts.length) {
         context.setContent(
           0,
           {
             kind: 'list',
             lead: error.what,
-            rows: sections
-              .filter(({ id }) => homeOnlySettingsSection(id))
-              .map(({ id, label, effect }) => ({ id, label, effect })),
+            initialRow: anchor?.selection,
+            rows: [
+              ...shortcuts,
+              ...sections
+                .filter(({ id }) => homeOnlySettingsSection(id))
+                .map(({ id, label, effect }) => ({ id, label, effect })),
+            ],
           },
           [REFRESH, PATH],
           'open',
         );
-        context.setContent(1, { kind: 'list', rows: [] });
+        context.setContent(1, { kind: 'list', rows: shortcuts });
       } else context.setContent(0, error, [REFRESH, PATH], false);
       for (const steps of sectionSteps.values()) {
         const install = steps.section === 'install';
@@ -951,6 +990,7 @@ export function openOperatorSettings(
       {
         kind: 'list',
         lead: header,
+        initialRow: anchor?.selection,
         rows: sections.flatMap(({ id, label, effect }) => [
           { id, label, effect },
           ...(id === 'models' ? shortcuts : []),
@@ -1495,7 +1535,8 @@ export function openOperatorSettings(
   };
 
   const initial =
-    request.section === undefined ? 0 : (sectionSteps.get(request.section)?.list ?? 0);
+    anchor?.step ??
+    (request.section === undefined ? 0 : (sectionSteps.get(request.section)?.list ?? 0));
   const opened = host.openForUser(
     {
       id: 'operator-settings',
@@ -1506,6 +1547,9 @@ export function openOperatorSettings(
       initialStep: initial,
     },
     {
+      closed: (reason) => {
+        if (reason === 'escape') request.returnToSettings?.();
+      },
       switchList: (context, direction, selected) => {
         const step = context.stepIndex();
         if (step === undefined || step !== safeguardsList) return;
@@ -1517,6 +1561,28 @@ export function openOperatorSettings(
       },
       enter: (context, selected, entry) => {
         const step = context.stepIndex();
+        if (step !== undefined && selected && shortcuts.some((link) => link.id === selected.id)) {
+          const target = selected.id;
+          const frame = host.getSnapshot().frame;
+          const place: SettingsAnchor = {
+            step,
+            filter: frame?.steps[1]?.filter ?? '',
+            selection: target,
+            from: searchedFrom,
+          };
+          const returnToSettings = () => {
+            openOperatorSettings(request, port, place);
+          };
+          context.close();
+          if (target === 'web') openAccess({ ...request, returnToSettings });
+          else
+            void openSettings({
+              ...request,
+              command: target === 'link:mcp' ? 'mcp' : 'permissions',
+              returnToSettings,
+            }).catch(() => request.port.announce('The selected popup could not open.'));
+          return;
+        }
         if (selected?.id.startsWith(UNAVAILABLE_SETTING_PREFIX) === true) {
           context.openChild({
             id: 'operator-setting-details',
@@ -1622,7 +1688,13 @@ export function openOperatorSettings(
           const link = LINKS.find(({ id }) => `link:${id}` === selected.id);
           if (link !== undefined && settingsAvailable(request.port, link.id)) {
             context.close();
-            void openSettings({ host, command: link.id, port: request.port, origin }).catch(() => {
+            void openSettings({
+              ...request,
+              host,
+              command: link.id,
+              port: request.port,
+              origin,
+            }).catch(() => {
               request.port.announce('The selected popup could not open.');
             });
           }
@@ -1776,7 +1848,12 @@ export function openOperatorSettings(
         if (save !== undefined && context.stepIndex() === save.draft.steps.confirm)
           publish(context, save.draft, save.prepared, save.value);
       },
-      stepChanged: (context, from) => {
+      stepChanged: (context, from, to) => {
+        if (to === 0 && from === initial && request.returnToSettings && request.section) {
+          context.close();
+          request.returnToSettings();
+          return;
+        }
         if (from === projectConfirm) pendingProject = undefined;
         if (from === restore) {
           restorePreparation = undefined;
@@ -1791,7 +1868,12 @@ export function openOperatorSettings(
   );
   if (opened.opened) {
     const { context } = opened;
-    if (read(context) && confinement !== undefined && confinement.peek() === undefined) {
+    const loadedNow = read(context);
+    if (loadedNow && anchor && anchor.step > 1) {
+      const current = [...sectionSteps.values()].find((steps) => steps.list === anchor.step);
+      if (current) openSection(context, current.section, anchor.selection);
+    }
+    if (loadedNow && confinement !== undefined && confinement.peek() === undefined) {
       const redraw = () => {
         if (!context.signal.aborted && loaded !== undefined) paintSections(context);
       };

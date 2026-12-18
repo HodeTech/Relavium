@@ -102,6 +102,7 @@ const APPROVAL_RUN = (runId: string): RunGates => ({
 });
 
 interface RigOptions {
+  readonly firstError?: Error;
   readonly snapshot: HomeSnapshot;
   readonly parked?: readonly ParkedRunRow[];
   readonly hosted?: RunHostSnapshot;
@@ -127,6 +128,7 @@ function rig(options: RigOptions) {
   const timers = new Map<number, { at: number; run: () => void; delayMs: number }>();
   let readsFail = false;
   const read = vi.fn(() => {
+    if (read.mock.calls.length === 1 && options.firstError) throw options.firstError;
     if (options.commitDuringFirstRead === true && read.mock.calls.length === 1)
       token.generation += 1;
     if (readsFail) throw new Error('database is locked');
@@ -976,5 +978,38 @@ describe('a resume the person cancelled says so', () => {
     expect(r.controller.getSnapshot().notice).toBeUndefined();
     expect(r.controller.getSnapshot().mode).toBe('home');
     expect(r.controller.getSnapshot().nativeActionBusy).toBe(false);
+  });
+});
+
+describe('History on entry', () => {
+  it('retries a temporary SQLite lock without a change token and restores the same reader', async () => {
+    const snapshot = strip([], ['returned']);
+    const r = rig({
+      snapshot,
+      firstError: Object.assign(new Error('busy'), { code: 'SQLITE_BUSY' }),
+    });
+    expect(r.controller.getSnapshot().snapshot.unavailable).toBe(true);
+    await r.advance(STRIP_REFRESH_MS);
+    expect(r.controller.getSnapshot().snapshot).toBe(snapshot);
+  });
+  it('does not hide failed ownership, open or unexpected faults', () => {
+    for (const code of ['SQLITE_CANTOPEN', 'SQLITE_CORRUPT', 'OTHER']) {
+      const error = Object.assign(new Error('fatal'), { code });
+      expect(() => rig({ snapshot: strip([], []), firstError: error })).toThrow(error);
+    }
+  });
+  it('keeps known rows but blocks stale actions during a failed read', async () => {
+    const r = rig({ snapshot: strip([], ['held']) });
+    r.controller.handleKey('', DOWN);
+    r.read.mockImplementationOnce(() => {
+      throw Object.assign(new Error('busy'), { code: 'SQLITE_LOCKED' });
+    });
+    r.moveToken();
+    await r.advance(STRIP_REFRESH_MS);
+    expect(r.controller.getSnapshot().snapshot.unavailable).toBe(true);
+    r.controller.handleKey('', ENTER);
+    expect(r.resumeChat).not.toHaveBeenCalled();
+    await r.advance(STRIP_REFRESH_MS * 2);
+    expect(r.controller.getSnapshot().snapshot.unavailable).toBeUndefined();
   });
 });

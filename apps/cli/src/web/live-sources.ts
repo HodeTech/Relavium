@@ -6,8 +6,13 @@ import type { PageEvidence } from './page-evidence.js';
 
 export type KeyedSearchStatus = SearchOutcome | 'not-sent';
 
+export type GuidedSearchStatus =
+  | 'Server text'
+  | 'No usable response'
+  | 'Rate limited'
+  | 'Query may have been sent';
 interface Observation {
-  readonly guidedSearch?: 'Server text' | 'No usable response';
+  readonly guidedSearch?: GuidedSearchStatus;
   readonly keyedSearch?: KeyedSearchStatus;
   readonly id: string;
   readonly kind: 'Search hit' | 'Server text' | 'Page read' | 'Page attempt' | 'Search attempt';
@@ -262,7 +267,21 @@ export function liveSources() {
             .join('\n'),
         },
       ];
-      if (own[0]) fields.push({ name: 'Outcome', value: own[0].outcome });
+      const first = own[0];
+      if (first) {
+        fields.push({ name: 'Outcome', value: first.outcome });
+        if (
+          first.guidedSearch === 'Rate limited' ||
+          first.keyedSearch === 'throttle' ||
+          first.webLimit === 'search'
+        ) {
+          fields.push({
+            name: 'Next steps',
+            value:
+              'Continue locally, ask to read a known URL if eligible, or change /settings web between turns. No search will repeat.',
+          });
+        }
+      }
       for (const item of own) {
         const matching = entries.filter(
           (other) =>

@@ -58,7 +58,7 @@ export function searchSummary(reply: SearchReply): string {
     key: 'Check the search key.',
     budget: 'Search credits unavailable.',
     access: 'Account access denied.',
-    throttle: 'Rate limited. Try again later.',
+    throttle: 'Exa API rate limited. No other search service contacted.',
     service: 'Search service unavailable.',
     locked: 'Unlock the keychain.',
     lost: 'Key changed. Review the search account.',
@@ -74,7 +74,7 @@ export function searchSummary(reply: SearchReply): string {
     reason[reply.state] +
     (reply.sent
       ? uncertain
-        ? ' Sent · Outcome unknown. Check credits before retrying.'
+        ? ' Outcome unknown. Query may have been sent. Check credits before retrying.'
         : ' Search sent · May use credits.'
       : ' Search not sent.')
   );

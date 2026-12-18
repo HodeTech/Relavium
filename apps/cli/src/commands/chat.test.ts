@@ -359,9 +359,9 @@ describe('chatCommand', () => {
               await ctx.onActivated?.(() => !ctx.shouldStop());
               await ctx.processLine('first question');
               await ctx.processLine('second question');
-              expect(notices.filter((text) => text.includes('Tip: /export'))).toHaveLength(
-                enabled ? 1 : 0,
-              );
+              expect(
+                notices.filter((text) => text.includes('Save a workflow scaffold with /export')),
+              ).toHaveLength(enabled ? 1 : 0);
               await ctx.processLine('/exit');
               return { kind: ctx.stopReason() };
             } finally {
@@ -1004,7 +1004,7 @@ describe('chatCommand', () => {
   // A read-only or rejected slash command is reported on stderr and the session CONTINUES (the following user turn
   // still persists → 2 messages). One case per command; only that the session continued is asserted, not the content.
   it.each([
-    { label: 'an unknown command', command: '/bogus', expectedErr: "unknown command '/bogus'" },
+    { label: 'an unknown command', command: '/bogus', expectedErr: 'Unknown command.' },
     {
       label: 'activity in standalone chat',
       command: '/activity',
@@ -1018,7 +1018,7 @@ describe('chatCommand', () => {
     {
       label: 'an undeclared slash argument',
       command: '/exit now',
-      expectedErr: "/exit: unknown argument 'now'",
+      expectedErr: '/exit accepts no arguments.',
     },
   ])(
     '$label is reported on stderr without ending the session',
@@ -1158,7 +1158,7 @@ describe('chatCommand', () => {
       doctorProbes: fakeDoctorProbes,
     });
     await chatCommand({ agent: undefined }, d);
-    expect(err()).toContain("/doctor: unknown argument '--bogus'");
+    expect(err()).toContain('/doctor accepts --deep.');
   });
 
   it('headless /mode explains the options and keeps direct mode changes at ask (ADR-0116)', async () => {
@@ -1286,7 +1286,7 @@ describe('chatCommand', () => {
     const { d, err } = deps(['/mode bogus', '/exit'], [textTurn('hi')]);
     await chatCommand({ agent: undefined }, d);
     const out = err();
-    expect(out).toContain("/mode: unknown argument 'bogus'"); // the positional-value validation rejects it
+    expect(out).toContain('/mode needs a valid mode.'); // the positional-value validation rejects it
     expect(out).toContain('Valid: ask, plan, accept-edits, auto.'); // …and teaches the four names
   });
 
@@ -1618,7 +1618,7 @@ describe('chatCommand', () => {
       out,
       'the typed forms are gone: the dispatch rejects the token and says where the job went',
     ).toContain(
-      "/permissions: unknown argument '--revoke'. Open /permissions and press [d] on a row to withdraw it.",
+      '/permissions accepts no arguments. Open /permissions and press [d] on a row to withdraw it.',
     );
     expect(store.loadFull(sessionId)?.messages).toHaveLength(2); // read-only: only the 'hello' turn persisted
   });
@@ -1706,7 +1706,7 @@ describe('chatCommand', () => {
     const { d, err } = deps(['/permissions now please', '/exit'], [textTurn('hi')]);
     await chatCommand({ agent: undefined }, d);
     expect(err()).toContain(
-      "/permissions: unknown argument 'now'. Open /permissions and press [d] on a row to withdraw it.",
+      '/permissions accepts no arguments. Open /permissions and press [d] on a row to withdraw it.',
     );
   });
 
@@ -1732,7 +1732,7 @@ describe('chatCommand', () => {
     expect(
       out,
       'the dispatch rejects a typed token, as it does for every zero-argument command',
-    ).toContain("/agent: unknown argument 'now'.");
+    ).toContain('/agent accepts no arguments.');
     expect(store.loadFull(sessionId)?.messages).toHaveLength(2); // read-only: only the 'hello' turn persisted
   });
 
@@ -4075,8 +4075,8 @@ describe('chatCommand', () => {
     expect(types.filter((type) => type === 'session:context_loaded')).toHaveLength(1);
     expect(types).toContain('session:turn_completed');
     expect(types.at(-1)).toBe('session:cancelled'); // the terminal flushed via runReplLoop's finalize wiring
-    expect(out()).not.toContain('unknown command'); // the diagnostic did NOT leak to stdout
-    expect(err()).toContain("unknown command '/bogus'"); // it went to stderr
+    expect(out()).not.toContain('Unknown command'); // the diagnostic did NOT leak to stdout
+    expect(err()).toContain('Unknown command.'); // it went to stderr
     expect(requests).toHaveLength(1);
     const request = requests[0];
     if (request === undefined) throw new Error('Expected the default chat to prepare a request');
@@ -4271,12 +4271,12 @@ describe('chatCommand', () => {
     expect(exported?.workflowPath).toBe(exportedAt(cwd, 'hello'));
   });
 
-  it('strips control bytes from an unknown-slash echo (terminal-injection guard) and lists /export', async () => {
+  it('answers an unknown slash line without echoing any text or control bytes', async () => {
     const { d, err } = deps(['/\x1b[2Jboom', '/exit'], [textTurn('x')]);
     await chatCommand({ agent: undefined }, d);
     expect(err()).not.toContain('\x1b'); // the raw ESC never reached stderr
-    expect(err()).toContain('?'); // it was replaced
-    expect(err()).toContain('/export'); // the help line advertises the /export affordance
+    expect(err()).not.toContain('boom');
+    expect(err()).toContain('Use /help for commands.');
   });
 
   it('propagates a driver rejection AND still runs teardown (the anti-hang/propagation contract)', async () => {

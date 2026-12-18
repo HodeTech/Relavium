@@ -201,7 +201,7 @@ describe('the settings a chat session hands its driver', () => {
     await chatWith(true, async (ctx) => {
       ctx.setAnnouncer?.(() => undefined);
       await ctx.processLine('/effort ultra');
-      expect(transcriptText(ctx)).toContain("/effort: unknown argument 'ultra'");
+      expect(transcriptText(ctx)).toContain('/effort needs a valid effort.');
     });
   });
 

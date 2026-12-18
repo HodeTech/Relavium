@@ -19,7 +19,7 @@ const NOTICE = 'Global startup default saved: plan.';
 const promptRow = (frame: readonly string[]): number =>
   frame.findIndex((row) => /^ +> /u.test(row));
 const hintRow = (frame: readonly string[]): number =>
-  frame.findIndex((row) => row.includes('[Ctrl+C] exit (twice)'));
+  frame.findIndex((row) => row.includes('[Ctrl+D] exit'));
 
 async function withNotice(
   m: HomeMount,

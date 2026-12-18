@@ -117,7 +117,7 @@ async function typeKeys(m: HomeMount, line: string): Promise<void> {
 
 /** The legend row of each step of the bare Home's `/models`: its second step sets the default (there is no live chat, so no `Apply to`). */
 const HOME_MODELS_LEGEND_ROW: Readonly<Record<ModelsState, string | readonly string[]>> = {
-  list: '↑/↓ select · Enter next · Esc close',
+  list: '↑/↓ select · Enter review · Esc close',
   // A guarded form (the provider changes): its `Enter` waits (`(wait)`, dim) for the lockout after the `Enter` that reached it.
   form: [
     '←/→ effort · Enter set default (wait) · [Ctrl+C] close · Esc back',
@@ -349,8 +349,8 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     host: 'home',
     id: 'home.empty-keyed',
     title: 'The empty Home with a provider key',
-    exitKey: 'Ctrl+C',
-    landmark: 'Start as an agent',
+    exitKey: 'Ctrl+D',
+    landmark: 'Chat with an agent',
     open: async () => {},
   },
   {
@@ -358,7 +358,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     id: 'home.empty-title',
     // `show_banner = false` applies to page 1 of the Home in every state (empty or populated); this surface shows it with nothing to continue
     title: 'Page 1 of the Home with `show_banner = false`: the one-line title instead of the block',
-    exitKey: 'Ctrl+C',
+    exitKey: 'Ctrl+D',
     landmark: 'R  E  L  A  V  I  U  M',
     setup: { props: { showBanner: false } },
     open: async () => {},
@@ -367,8 +367,8 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     host: 'home',
     id: 'home.empty-keyless',
     title: 'The empty Home with no provider key (first run)',
-    exitKey: 'Ctrl+C',
-    landmark: 'No provider key yet',
+    exitKey: 'Ctrl+D',
+    landmark: 'No provider connected',
     setup: { keyless: true },
     open: async () => {},
   },
@@ -523,7 +523,7 @@ export const HOME_SURFACES: readonly HomeSurface[] = [
     id: 'home.notice',
     // `/doctor` is a popup now (ADR-0148 §8) and writes no notice; a command that answers in a line still does.
     title: 'A command’s one-line answer as the Home’s notice (`/clear` with no conversation)',
-    exitKey: 'Ctrl+C',
+    exitKey: 'Ctrl+D',
     landmark: 'no conversation to clear',
     open: async (m) => {
       await typeCommand(m, '/clear');

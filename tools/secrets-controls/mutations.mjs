@@ -1836,14 +1836,14 @@ export const mutations = [
   control(
     'startup-auto-final-dispatch',
     'apps/cli/src/chat/session-host.ts',
-    '            if (opts.startingMode !== undefined)\n' +
-      '              assertStartingModeDispatch(\n' +
-      '                opts.startingMode.authority,\n' +
-      '                ctx.approval?.confirm,\n' +
-      '                toolId,\n' +
-      '                governed,\n' +
-      '              );',
-    '            void governed;',
+    '          if (opts.startingMode !== undefined)\n' +
+      '            assertStartingModeDispatch(\n' +
+      '              opts.startingMode.authority,\n' +
+      '              ctx.approval?.confirm,\n' +
+      '              toolId,\n' +
+      '              governed,\n' +
+      '            );',
+    '          void governed;',
     ['apps/cli/src/chat/starting-mode-dispatch.test.ts'],
     5,
     'narrower while durable preparation is in flight',

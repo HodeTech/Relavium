@@ -41,6 +41,8 @@ describe('homeFitsTerminal / tooSmallMessage', () => {
       expect(homeFitsTerminal(80, rows)).toBe(false);
       expect(tooSmallMessage(80, rows)).toBe('Enlarge to 80x24');
     }
+    expect(tooSmallMessage(80, 20, true)).toBe('Enlarge to 80x24 | relavium --help | 80x20');
+    expect(tooSmallMessage(30, 20, true)).toBe('Enlarge to 80x24 | 30x20');
     expect(tooSmallMessage(40, 10)).toBe('Enlarge to 80x24 | relavium --help');
   });
 });

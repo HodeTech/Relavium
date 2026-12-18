@@ -196,8 +196,8 @@ const withDeps = (deps: Partial<typeof SETUP_DEPS>): HomeSetup => ({
 const plainWorkflowList = (columns: number) => ({
   legendRow:
     columns < 84
-      ? 'Enter details | [r] run | [h] runs | Esc back to Home'
-      : 'Up/Down select | Enter details | [r] run | [h] runs | Esc back to Home',
+      ? 'Enter details | [r] run | [h] Runs | Esc back to Home'
+      : 'Up/Down select | Enter details | [r] run | [h] Runs | Esc back to Home',
 });
 
 /**
@@ -432,7 +432,7 @@ export const HOME_MANAGE_SURFACES: readonly HomeSurface[] = [
     title: 'The /workflows popup: the catalogue',
     command: '/workflows',
     landmark: 'alpha',
-    legendRow: '↑/↓ select · Enter details · [r] run · [h] runs · Esc back to Home',
+    legendRow: '↑/↓ select · Enter details · [r] run · [h] Runs · Esc back to Home',
     plain: plainWorkflowList,
     selectedRow: 'beta   1 node',
   }),
@@ -443,7 +443,7 @@ export const HOME_MANAGE_SURFACES: readonly HomeSurface[] = [
     command: '/workflows',
     landmark: 'workflow-16',
     ready: 'workflow-01',
-    legendRow: '↑/↓ select · Enter details · [r] run · [h] runs · Esc back to Home',
+    legendRow: '↑/↓ select · Enter details · [r] run · [h] Runs · Esc back to Home',
     plain: plainWorkflowList,
     selectedRow: 'workflow-16  2 nodes',
     setup: withDeps({ defined: definedOf(MANY_WORKFLOWS) }),
@@ -456,7 +456,7 @@ export const HOME_MANAGE_SURFACES: readonly HomeSurface[] = [
     title: 'The /workflows popup: a project with no workflow',
     command: '/workflows',
     landmark: 'No workflows in this project.',
-    legendRow: '[h] runs · Esc back to Home',
+    legendRow: '[h] Runs · Esc back to Home',
     setup: withDeps({ defined: definedOf([]) }),
   }),
   manageSurface({
@@ -464,8 +464,8 @@ export const HOME_MANAGE_SURFACES: readonly HomeSurface[] = [
     title: 'The /workflows popup: a catalogue that could not be listed',
     command: '/workflows',
     landmark: 'could not be listed',
-    // `[h] runs` does not need the catalogue, so it stays on a catalogue that could not be read.
-    legendRow: '[h] runs · Esc back to Home',
+    // `[h] Runs` does not need the catalogue, so it stays on a catalogue that could not be read.
+    legendRow: '[h] Runs · Esc back to Home',
     setup: withDeps({ defined: UNREADABLE_DEFINED }),
   }),
   manageSurface({

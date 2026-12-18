@@ -47,13 +47,8 @@ function connection(context: McpRegistrationContext) {
   const matches = registrations.filter(
     (row) => row.registration.auth === undefined && sameGuidedService(row),
   );
-  const entry =
-    matches.find(
-      (row) =>
-        row.source === 'operator' &&
-        row.registration.url === GUIDED_SEARCH_ENDPOINT &&
-        !row.registration.disabled,
-    ) ?? matches[0];
+  const entry = matches.length === 1 ? matches[0] : undefined;
+  const ambiguous = matches.length > 1;
   const name = entry?.registration.name ?? NAME;
   const namespace = mcpRegistrationSelectionNamespace(name);
   const selection = { source: 'operator', namespace };
@@ -62,6 +57,7 @@ function connection(context: McpRegistrationContext) {
   const guided =
     project?.state === 'approved' && project.payload.networkPurpose === 'guided-search';
   const blocked =
+    ambiguous ||
     guidedServiceConflict(matches, name) ||
     namespace.startsWith('legacy/') ||
     (entry
@@ -98,11 +94,19 @@ export function readGuidedSetup(
     }
   };
   const choice = readChoice();
-  const capable = !!(
-    access?.profiles.publicWeb &&
-    access.profiles.guidedSchema &&
-    access.profiles.enabled('http', false, false)
-  );
+  const capable = (() => {
+    try {
+      return !!(
+        access?.profiles.publicWeb &&
+        access.profiles.guidedSchema &&
+        access.profiles.current() &&
+        /^[0-9a-f]{64}$/u.test(access.profiles.guidedSchema) &&
+        access.profiles.enabled('http', false, false)
+      );
+    } catch {
+      return false;
+    }
+  })();
   const anonymous = choice && capable && usesPublicSearch(choice);
   const stored = choice?.value?.route;
   const route = stored === 'exa-mcp' || stored === 'exa-api' ? stored : undefined;
@@ -213,6 +217,7 @@ export function readGuidedSetup(
   );
   const base = {
     ...(keyed ? { keyed } : {}),
+    unavailable: !!(choice && usesPublicSearch(choice) && (!capable || access?.keyedOnly)),
     project,
     route,
     previous,
@@ -248,12 +253,14 @@ export function readGuidedSetup(
       return { ...base, reason: conflict, saved: false, selected: false };
     }
   };
-  if (capable && choice.state !== 'review_required') {
+  if (access && capable && choice.state !== 'review_required') {
+    let models: string[] | undefined;
     const status = () => {
       try {
         const chat = access.chat?.('web_search');
-        if (!reviewedRecipients(() => access.recipients()) || chat?.toolModel === false)
-          return 'model';
+        const recipients = reviewedRecipients(() => access.recipients());
+        if (!recipients || chat?.toolModel === false) return 'model';
+        models = recipients.labels.map(exactMcpReviewValue);
         if (chat?.mode === 'auto' && !chat.autoAccepted) return 'auto-blocked';
         if (chat && !chat.inRegistry) return 'refresh';
         return undefined;
@@ -261,7 +268,8 @@ export function readGuidedSetup(
         return 'model';
       }
     };
-    const readiness = anonymous ? status() : undefined;
+    const availability = status();
+    const readiness = anonymous ? availability : undefined;
     const saved = attachment();
     let edit: ReturnType<typeof prepareSearchChoice> | undefined;
     if (!anonymous) {
@@ -278,6 +286,7 @@ export function readGuidedSetup(
       ...(readiness ? { readiness } : {}),
       publicSearch: {
         active: !!anonymous,
+        ...(models ? { models } : {}),
         ...(proposal
           ? {
               previousAuto: proposal.previousAuto,
@@ -565,8 +574,10 @@ export interface DiscoveryReview {
   discover(signal: AbortSignal): Promise<UseSearchReview>;
 }
 export interface GuidedSetup {
+  readonly unavailable?: boolean;
   readonly publicSearch?: {
     readonly active: boolean;
+    readonly models?: readonly string[];
     readonly previousAuto?: ReturnType<typeof prepareSearchChoice>['previousAuto'];
     readonly enable?: () => void;
   };

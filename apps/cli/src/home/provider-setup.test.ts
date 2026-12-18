@@ -549,7 +549,7 @@ describe('provider setup coordinator', () => {
   describe('only the automatic first run says how it ended, and only what is true (MVP-11 unit 6: C-F5, O13)', () => {
     it.each([
       // A card remembers nothing, so on the Home's surface the line says the setup opens again; a stand-alone chat's says how to reopen it.
-      ['home' as const, 'Setup closed · it opens again next launch'],
+      ['home' as const, 'Skipped this time · setup may reopen'],
       [
         'standalone-chat' as const,
         'Setup skipped · restart this chat to open provider setup any time',
@@ -572,7 +572,7 @@ describe('provider setup coordinator', () => {
       expect(result).toEqual({
         status: 'deferred',
         changed: false,
-        notice: 'Setup closed · it opens again next launch',
+        notice: 'Skipped this time · setup may reopen',
       });
     });
 

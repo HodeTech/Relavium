@@ -82,7 +82,7 @@ describe('Home provider setup', () => {
   it('runs palette and typed setup, rejects arguments and suggests the nearest name', async () => {
     const { c, open } = fixture();
     c.handleKey('/', {});
-    for (const ch of 'login') c.handleKey(ch, {});
+    for (const ch of 'connect') c.handleKey(ch, {});
     c.handleKey('', { return: true });
     await flush();
     expect(open).toHaveBeenCalledTimes(1);

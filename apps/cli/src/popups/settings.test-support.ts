@@ -125,7 +125,7 @@ export function settingsRig(placement: 'overlay' | 'replace' = 'overlay') {
     members: Partial<SettingsPort>,
     command: SettingsKind,
     surface: SettingsSurface = 'standalone-chat',
-    extra: Pick<SettingsOpenRequest, 'risksFirst'> = {},
+    extra: Pick<SettingsOpenRequest, 'risksFirst' | 'closed'> = {},
   ): PopupOpenResult =>
     openSettingsPopup({
       ...extra,

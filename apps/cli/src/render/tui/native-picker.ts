@@ -3,6 +3,7 @@ import {
   applyEditorAction,
   emptyEditor,
   insertAtCursor,
+  isBareEnter,
   reduceEditorMotion,
   type EditorState,
   type ChatKey,
@@ -18,6 +19,11 @@ export const PICKER_READ_FAILED = legend(
   exitKey.close(),
 );
 export interface NativePickerPage {
+  /** Session rows are re-read before activation. A retry always paints the result first. */
+  readonly onLeave?: (index: number) => void;
+  readonly verify?: (id: string) => Promise<NativePickerResult>;
+  readonly verified?: { readonly id: string; readonly remember: () => void };
+  readonly notice?: string;
   /** A restored page supplies its current position after the list is re-read. */
   readonly position?: { readonly page: number; readonly value: string };
   readonly options: readonly NativePromptOption[];
@@ -29,6 +35,7 @@ export interface NativePickerOptions {
   readonly message: string;
   readonly purpose?: 'choose';
   readonly initialQuery?: string;
+  readonly initialAllDirectories?: boolean;
   readonly escape?: NativePromptEscape;
   readonly load: (
     query: string,
@@ -38,6 +45,7 @@ export interface NativePickerOptions {
 }
 export interface NativePickerSnapshot {
   readonly display: string;
+  readonly notice?: string;
   readonly cursor: number;
   readonly allDirectories: boolean;
   readonly page: number;
@@ -68,7 +76,8 @@ export function createNativePicker(
   },
 ): NativePickerController {
   let editor: EditorState = emptyEditor();
-  let allDirectories = false,
+  let view: AbortController | undefined;
+  let allDirectories = options.initialAllDirectories ?? false,
     page = 1,
     loading = false,
     selected = 0,
@@ -82,7 +91,16 @@ export function createNativePicker(
   const active = (): boolean => !sealed && !options.signal.aborted;
   const publish = (): void => {
     if (!active()) return;
+    const notice = [
+      current?.notice,
+      current?.options[selected]?.otherFolder
+        ? 'Open Home in that folder to resume this chat.'
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join(' ');
     options.onChange({
+      ...(notice ? { notice } : {}),
       display: sanitizeInline(editor.text),
       cursor: sanitizeInline(editor.text.slice(0, editor.cursor)).length,
       allDirectories,
@@ -96,7 +114,11 @@ export function createNativePicker(
       error,
     });
   };
-  const load = (read: () => Promise<NativePickerResult>, landAtEnd = false): void => {
+  const load = (
+    read: () => Promise<NativePickerResult>,
+    landAtEnd = false,
+    verifyId?: string,
+  ): void => {
     if (!active() || invalid) return;
     const identity = ++generation;
     retry = () => load(read, landAtEnd);
@@ -125,11 +147,22 @@ export function createNativePicker(
         unavailable();
         return;
       }
+      retry = undefined;
+      if (
+        verifyId !== undefined &&
+        result.verified?.id === verifyId &&
+        result.options.some((option) => option.value === verifyId && !option.otherFolder)
+      ) {
+        result.verified.remember();
+        options.onChoose(verifyId);
+        return;
+      }
       current = {
         ...result,
         options: result.options.map((option) => ({
           value: option.value,
           label: sanitizeInline(option.label),
+          ...(option.otherFolder ? { otherFolder: true } : {}),
           ...(option.hint === undefined ? {} : { hint: sanitizeInline(option.hint) }),
         })),
       };
@@ -140,7 +173,8 @@ export function createNativePicker(
           current.options.findIndex(({ value }) => value === result.position?.value),
         );
       }
-      if (landAtEnd) selected = Math.max(0, current.options.length - 1);
+      if (landAtEnd && result.position === undefined)
+        selected = Math.max(0, current.options.length - 1);
       loading = false;
       publish();
     }, unavailable);
@@ -162,12 +196,16 @@ export function createNativePicker(
     page = 1;
     const query = editor.text,
       wide = allDirectories;
-    load(() => options.load(query, wide, options.signal));
+    view?.abort();
+    if (options.purpose !== 'choose') view = new AbortController();
+    const signal = view ? AbortSignal.any([options.signal, view.signal]) : options.signal;
+    load(() => options.load(query, wide, signal));
   };
   const edit = (next: EditorState, clearRejected = false): void => {
     if (!active()) return;
     // eslint-disable-next-line no-control-regex -- Reject control-bearing search input as a whole before publication.
     if (next.text.length > NATIVE_PICKER_QUERY_LIMIT || /[\x00-\x1f\x7f]/u.test(next.text)) {
+      view?.abort();
       invalid = true;
       error = legend(
         [{ text: 'Filter must be one line of at most 256 characters' }, { text: 'Edit it' }],
@@ -194,6 +232,17 @@ export function createNativePicker(
     },
     input: (input, key) => {
       if (!active()) return;
+      if (options.purpose !== 'choose') {
+        // Ctrl+X belongs to list actions. An ordinary x still edits the filter.
+        if (key.ctrl && input.toLowerCase() === 'x') return;
+        if (key.eventType === 'release' || key.eventType === 'repeat') return;
+        if (key.return && !isBareEnter(input, key)) return;
+        if (
+          (key.tab || key.upArrow || key.downArrow || key.pageDown || key.pageUp) &&
+          (key.shift || key.ctrl || key.meta || key.hyper || key.super)
+        )
+          return;
+      }
       if (key.tab && !invalid && options.purpose !== 'choose') {
         allDirectories = !allDirectories;
         reload();
@@ -206,7 +255,10 @@ export function createNativePicker(
           return;
         }
         const choice = current?.options[selected];
-        if (choice !== undefined) options.onChoose(choice.value);
+        if (choice === undefined || choice.otherFolder) return;
+        const verify = current?.verify;
+        if (verify) load(() => verify(choice.value), false, choice.value);
+        else options.onChoose(choice.value);
         return;
       }
       if (key.pageDown || key.pageUp) {
@@ -223,12 +275,10 @@ export function createNativePicker(
         if (loading || count === 0) return;
         const direction = key.upArrow ? -1 : 1;
         const index = selected + direction;
-        if (options.purpose !== 'choose') {
-          selected = (index + count) % count;
-        } else if (index < 0 || index >= count) {
+        if (index < 0 || index >= count) {
           const read = key.upArrow ? current?.previous : current?.next;
           if (read !== undefined) {
-            page += direction;
+            page = Math.max(1, page + direction);
             load(read, key.upArrow);
           }
           return;
@@ -245,8 +295,10 @@ export function createNativePicker(
     },
     paste: (text) => edit(insertAtCursor(editor, text)),
     dispose: () => {
+      current?.onLeave?.(selected);
       sealed = true;
       generation++;
+      view?.abort();
       editor = emptyEditor();
       current = undefined;
       retry = undefined;

@@ -65,7 +65,7 @@ describe('a notification raised while the terminal is below the Home’s floor i
         .frame()
         .split('\n')
         .find((row) => row.includes('Saved')),
-    ).toContain('... | [Ctrl+C] exit (twice)');
+    ).toContain('... | [Ctrl+D] exit');
   });
 
   it('at the floor (80×24) the same notification is shown at once', async () => {

@@ -52,6 +52,7 @@ import {
   KNOWN_PROVIDER_IDS,
   providerEndpointOrigin,
   type ProviderKeySource,
+  type ProviderKeyAvailability,
 } from '../engine/providers.js';
 import { tryCall } from '../process/attempt.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -200,12 +201,16 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     progress: (done: number) => void,
   ): Promise<
     | {
+        readonly observed: readonly import('../home/provider-setup-steps.js').Observation[];
+        readonly states: ReadonlyMap<ProviderId, ProviderKeyAvailability['status']>;
         readonly present: ReadonlyMap<ProviderId, boolean>;
         readonly sources: ReadonlyMap<ProviderId, ProviderKeySource['kind']>;
         readonly unchecked: readonly ProviderId[];
       }
     | undefined
   > => {
+    const observed: import('../home/provider-setup-steps.js').Observation[] = [];
+    const states = new Map<ProviderId, ProviderKeyAvailability['status']>();
     const present = new Map<ProviderId, boolean>();
     const sources = new Map<ProviderId, ProviderKeySource['kind']>();
     const unchecked: ProviderId[] = [];
@@ -221,16 +226,21 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
           const observation = resolver.availability?.(id);
           value =
             observation === undefined ? resolver.hasKey?.(id) : observation.status === 'usable';
+          if (observation !== undefined) {
+            states.set(id, observation.status);
+            observed.push({ id, availability: observation });
+          }
           if (observation?.status === 'usable') sources.set(id, observation.source.kind);
         } catch {
           value = undefined; // a read that failed is not a key
         }
       }
-      value ??= sample?.find((entry) => entry.id === id)?.usable;
+      const cached = sample?.find((entry) => entry.id === id);
+      if (cached?.status === undefined) value ??= cached?.usable;
       if (value === undefined) unchecked.push(id);
       else present.set(id, value);
     }
-    return { present, unchecked, sources };
+    return { present, unchecked, sources, states, observed };
   };
 
   /** Run the quick tier again (it keeps the kept deep rows). */
@@ -272,7 +282,9 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
         if (live()) refresh(context);
       });
       if (keys === undefined || !live()) return;
-      checks.push(providerKeysCheck(keys.present, keys.unchecked));
+      if (keys.observed.length === KNOWN_PROVIDER_IDS.length) port.checkedKeys?.(keys.observed);
+      else if (keys.unchecked.length) port.checkedKeys?.(undefined);
+      checks.push(providerKeysCheck(keys.present, keys.unchecked, keys.states));
       quick = checks;
       refresh(context);
     };

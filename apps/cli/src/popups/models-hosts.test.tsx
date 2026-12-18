@@ -13,6 +13,7 @@ import '../render/tui/force-color.js';
  * row (a refusal included), never as the Home's notice; the inline popup holds the tallest second step whole, so its `Enter` applies there
  * too; `/models x` and a host with no switch or no catalog dispatch the line; and the retired picker draws nothing.
  */
+import { modelRowId } from './models-popup.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ReasoningEffort } from '@relavium/shared';
@@ -29,7 +30,7 @@ import {
 import { KEYS, mountHome, type HomeMount } from '../render/tui/surface-matrix/home-host.js';
 import { APPROVAL_LOCKOUT_MS } from '../render/tui/tool-review-model.js';
 import type { Variant } from '../render/tui/surface-matrix/variants.js';
-import { CATALOG, fakeModels, GRADED, OPENAI } from './models.test-support.js';
+import { CATALOG, model, fakeModels, GRADED, OPENAI } from './models.test-support.js';
 import { currentStep, visibleRows } from './popup-reducer.js';
 import { MODEL_SWITCH_FAILED, type SettingsPort } from './settings-port.js';
 
@@ -229,8 +230,8 @@ const highlighted = (m: { readonly popups: ChatMount['popups'] }): string | unde
 async function toOpenAiForm(m: ChatMount | HomeMount): Promise<void> {
   await vi.waitFor(
     () => {
-      if (highlighted(m) !== OPENAI) m.key(KEYS.down);
-      expect(highlighted(m)).toBe(OPENAI);
+      if (highlighted(m) !== modelRowId(model(OPENAI, 'openai'))) m.key(KEYS.down);
+      expect(highlighted(m)).toBe(modelRowId(model(OPENAI, 'openai')));
     },
     { timeout: WAIT_MS, interval: 50 },
   );

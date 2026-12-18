@@ -111,7 +111,7 @@ export function consentCardText(subject: ConsentSubject): ConsentCardText {
   if (subject.previouslyApprovedIn !== undefined)
     details.push(`(you approved this same program in ${subject.previouslyApprovedIn})`);
   return {
-    message: `Allow MCP server '${authorLine(subject.serverId)}' to run this program on this machine?`,
+    message: `Allow MCP server '${authorLine(subject.serverId)}' on this machine? Forget in /permissions.`,
     details,
     allow: CONSENT_ALLOW_LABEL,
     deny: CONSENT_REFUSE_LABEL,

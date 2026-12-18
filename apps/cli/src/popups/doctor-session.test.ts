@@ -1790,7 +1790,8 @@ describe('the seams of the doctor, each pinned by the line of code that removes 
     r.open({ probes: stubProbes(seam.resolver) });
     r.show();
     await settleWork();
-    expect(r.words()).toContain('no provider has a key');
+    expect(r.words()).not.toContain('no provider has a key');
+    expect(r.words()).toContain('Connection status unavailable');
     expect(r.words()).toContain('could not be checked');
     expect(r.words()).not.toMatch(/providers have a key/u);
     r.clock.advance(600);

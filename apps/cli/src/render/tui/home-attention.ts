@@ -285,7 +285,7 @@ function parkedKindWords(row: Pick<ParkedRunRow, 'kind' | 'gates'>): string {
     case 'several':
       return `${String(row.gates)} open gates`;
     case 'admission':
-      return 'model admission needs review';
+      return 'Model request paused';
     case 'media':
       return 'waiting for media';
     case 'media-unverified':
@@ -437,7 +437,7 @@ function parkedHeadWords(row: ParkedRunRow): string {
     case 'several':
       return `has ${String(row.gates)} open gates`;
     case 'admission':
-      return 'needs model admission review';
+      return 'model request paused';
     case 'media':
       return 'is waiting for media';
     case 'media-unverified':

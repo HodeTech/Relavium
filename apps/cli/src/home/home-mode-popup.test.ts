@@ -273,7 +273,9 @@ describe('/mode in the chat the Home hosts', () => {
       f.command('first message');
       await f.ready();
       const before = f.transcriptNotices();
-      expect(f.notified.filter((text) => text.startsWith('Tip: /export'))).toHaveLength(1);
+      expect(
+        f.notified.filter((text) => text.startsWith('Save a workflow scaffold with /export')),
+      ).toHaveLength(1);
       const priorNotices = f.notified.length;
       f.command('/mode');
       await vi.waitFor(() => expect(f.popupStep()).toBe('mode:0'), WAIT);

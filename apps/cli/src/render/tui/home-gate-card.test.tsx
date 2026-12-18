@@ -284,7 +284,7 @@ describe('the Attention rows', () => {
     expect(frame).not.toContain('||');
     expect(frame).not.toContain('Attention required');
     expect(frame).not.toContain('need');
-    expect(frame).toContain('Start as an agent'); // the empty Home's landing (ADR-0146 §1)
+    expect(frame).toContain('Chat with an agent'); // the empty Home's landing (ADR-0146 §1)
   });
 
   it('`Down` at the empty prompt goes down onto the row, which then names Enter, and `Esc` goes back up to the landing', async () => {

@@ -18,7 +18,7 @@ import {
   prepareNetworkAttachmentTarget,
   prepareMcpAttachmentTarget,
 } from './attachment-target.js';
-import { readMcpDiscoverySummaries } from './discovery-cache.js';
+import { readMcpDiscoverySummaries, readMcpToolDisplay } from './discovery-cache.js';
 import { inspectMcpToolRetirements } from './tool-retirement.js';
 import { readMcpNetworkManagement } from './network-custody.js';
 import { reviewableMcpBearerEndpoint } from './endpoint.js';
@@ -37,6 +37,9 @@ export const MCP_MANAGEMENT_PAGE_SIZE = 512;
 
 export interface McpManagementPageRequest {
   readonly offset?: number;
+  readonly query?: string;
+  readonly browser?: true;
+  readonly inspectRetired?: true;
   readonly selection?: McpRegistrationSelection;
 }
 
@@ -121,18 +124,33 @@ export async function readMcpManagementView(
 ) {
   const home = resolveHomeDir(context);
   const { entries: all, conflicted } = readMcpRegistrationInventory(context);
+  const query = request.query?.trim().toLowerCase();
+  const matches = !query
+    ? all
+    : all.filter((row) => {
+        const safe = projectMcpRegistration(row);
+        return [
+          safe.serverId,
+          safe.source,
+          safe.transport,
+          safe.transport === 'http' ? 'https' : safe.transport === 'stdio' ? 'local program' : '',
+        ].some((field) => field.toLowerCase().includes(query));
+      });
   const selected = request.selection;
   const index =
     selected === undefined
       ? -1
-      : all.findIndex(
+      : matches.findIndex(
           ({ source, namespace }) => source === selected.source && namespace === selected.namespace,
         );
   const pageSize = MCP_MANAGEMENT_PAGE_SIZE;
-  const lastOffset = Math.floor(Math.max(0, all.length - 1) / pageSize) * pageSize;
+  const lastOffset = Math.floor(Math.max(0, matches.length - 1) / pageSize) * pageSize;
   const requested = index >= 0 ? index : (request.offset ?? 0);
   const offset = Math.min(Math.floor(Math.max(0, requested) / pageSize) * pageSize, lastOffset);
-  const rows = all.slice(offset, offset + pageSize);
+  const rows =
+    request.browser && index >= 0
+      ? matches.slice(index, index + 1)
+      : matches.slice(offset, offset + pageSize);
   const lastComplete = conflicted ? undefined : readMcpDiscoverySummaries(home);
   const credentials = conflicted ? undefined : readMcpNetworkManagement(context, rows);
   const retirements = new Map<string, readonly string[]>();
@@ -181,6 +199,14 @@ export async function readMcpManagementView(
         !needsCredentialRepair && hasUnsafeMcpRegistrationFields(row.registration);
       const state = credentials?.get(row);
       const check = await lastComplete?.(context, row);
+      const display =
+        request.browser &&
+        selected?.source === row.source &&
+        selected.namespace === row.namespace &&
+        check?.status === 'complete' &&
+        !repairOnly
+          ? await readMcpToolDisplay(context, row)
+          : undefined;
       const attachments = await Promise.all(
         (['operator', 'project'] as const).map(async (scope) => {
           if (scope === 'operator' && row.source !== 'operator') return undefined;
@@ -257,12 +283,25 @@ export async function readMcpManagementView(
         }),
       );
       const attached = attachments.filter((item) => item !== undefined);
+      const old = attached.flatMap((a) => a.retiredToolIds);
+      const recent =
+        request.inspectRetired && old.length && check?.status === 'complete' && !repairOnly
+          ? await readMcpToolDisplay(context, row)
+          : undefined;
+      const missing =
+        recent && recent.checkedAt === check?.checkedAt && recent.rows.every((tool) => 'id' in tool)
+          ? old.filter((id) => !recent.rows.some((tool) => 'id' in tool && tool.id === id))
+          : [];
       const scoped = decisions?.get(row.registration.name);
       const effectiveScope: 'project' | 'operator' =
         scoped?.project !== undefined ? 'project' : 'operator';
       const effective = attached.find(({ scope }) => scope === effectiveScope);
       return {
         ...safe,
+        ...(missing.length ? { missing } : {}),
+        ...(display && display.checkedAt === check?.checkedAt && display.rows.length === check.tools
+          ? { display }
+          : {}),
         namespace: row.namespace,
         ...(effective ? { attachmentScope: effectiveScope } : {}),
         // The row summary follows project precedence. A saved decision in
@@ -321,9 +360,9 @@ export async function readMcpManagementView(
   return {
     registrations,
     offset,
-    total: all.length,
+    total: matches.length,
     ...(conflicted ? { conflicted: true as const } : {}),
     ...(offset === 0 ? {} : { previousOffset: offset - pageSize }),
-    ...(offset + rows.length === all.length ? {} : { nextOffset: offset + pageSize }),
+    ...(offset + rows.length === matches.length ? {} : { nextOffset: offset + pageSize }),
   };
 }

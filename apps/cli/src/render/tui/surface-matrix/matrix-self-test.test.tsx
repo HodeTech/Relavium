@@ -484,8 +484,8 @@ describe.each([
   {
     entry: HOME,
     host: 'the Home',
-    greeting: 'Start as an agent',
-    exitKey: 'Ctrl+C',
+    greeting: 'Chat with an agent',
+    exitKey: 'Ctrl+D',
     plain: ALT_80,
   },
   {
@@ -699,7 +699,7 @@ describe('a known failure cannot rot', () => {
     const rowsOf = (count: number) => (
       <Box flexDirection="column">
         {Array.from({ length: count }, (_, index) => (
-          <Text key={index}>{index === 0 ? 'Ctrl+C row 0' : `row ${String(index)}`}</Text>
+          <Text key={index}>{index === 0 ? 'Ctrl+D row 0' : `row ${String(index)}`}</Text>
         ))}
       </Box>
     );

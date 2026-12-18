@@ -144,7 +144,7 @@ export async function testMcpConnection(
     return {
       discovery: unsupported
         ? 'not_supported'
-        : client.skipped.length === 0 && read() !== undefined
+        : client.skipped.length === 0 && live?.hasUnadmittedTools !== true && read() !== undefined
           ? 'complete'
           : 'partial',
       authentication: registration.auth === undefined ? 'none' : 'bearer_sent',
@@ -152,7 +152,7 @@ export async function testMcpConnection(
         options.networkAdmission?.purpose === 'listing'
           ? (live?.tools.length ?? 0)
           : client.toolDefs.length,
-      skipped: client.skipped.length,
+      skipped: Math.max(client.skipped.length, live?.omittedCount ?? 0),
       cached,
     };
   } finally {

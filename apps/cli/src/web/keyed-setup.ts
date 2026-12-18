@@ -356,7 +356,13 @@ export function readKeyedSetup(
         });
       }
     }
-    return { status, tag, lines, actions, ...(readiness ? { readiness } : {}) };
+    return {
+      status: test.pending ? 'May have been charged · Inspect account test' : status,
+      tag,
+      lines,
+      actions,
+      ...(readiness ? { readiness } : {}),
+    };
   } catch {
     return {
       status: 'Cannot read search account',

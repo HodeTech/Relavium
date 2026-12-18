@@ -1,3 +1,4 @@
+import { creditAdvice, providerAdvice, spendingAdvice, turnAdvice } from './chat-recovery.js';
 import { tokenComponents } from '../receipt-text.js';
 import { launchText } from './launch-summary.js';
 import { toolOutcome } from './tool-fold.js';
@@ -456,6 +457,7 @@ export function errorRecoveryHint(
     | 'toolsRan'
     | 'stoppedAtCheckpoint'
     | 'sessionTurnCap'
+    | 'advice'
     | 'exhaustedWeb'
     | 'toolStop'
   >,
@@ -488,11 +490,7 @@ export function errorRecoveryHint(
   }
   if (context?.toolsRan) {
     if (code === 'provider_auth')
-      return (
-        (message === PROVIDER_KEY_REJECTED
-          ? 'Update the API key in Providers on the Home, then reconnect the model. '
-          : 'Check the key in Providers on the Home or unlock the OS keychain. ') + check
-      );
+      return providerAdvice(message === PROVIDER_KEY_REJECTED, context.advice) + ' ' + check;
     if (code === 'content_filter') return 'The provider blocked the content. ' + check;
     if (code === 'tool_failed' || code === 'internal')
       return 'The turn stopped after a tool call. ' + check;
@@ -500,14 +498,12 @@ export function errorRecoveryHint(
   switch (code) {
     case 'provider_rate_limit':
       if (message === 'The provider reported a credit or account usage limit.')
-        return 'Check Account usage under Providers on the Home. Add credit, wait for the provider’s reset, or switch model with /models.';
+        return creditAdvice(context?.advice);
       return 'Check the provider’s usage limit, credit balance or reset time. The session is still active.';
     case 'provider_unavailable':
       return 'Check the provider connection or choose another model in /models. The session is still active.';
     case 'provider_auth':
-      if (message === PROVIDER_KEY_REJECTED)
-        return 'Update the API key in Providers on the Home, then reconnect the model.';
-      return 'Provider authentication failed — check the API key, or unlock the OS keychain if it locked mid-session. The session is still active; fix the key from the Home (/providers) and resend.';
+      return providerAdvice(message === PROVIDER_KEY_REJECTED, context?.advice);
     case 'content_filter':
       return 'The provider blocked the content by its policy. The session is still active; rephrase and resend.';
     case 'context_overflow':
@@ -540,7 +536,7 @@ export function errorRecoveryHint(
         return 'Inspect the last search in /details before trying again. The session is still active.';
       return "The tool was denied. Check the reported reason and the session's permissions or safety requirements. Help: https://github.com/HodeTech/Relavium/blob/main/docs/runbooks/troubleshoot-tool-denials.md. The session is still active.";
     case 'budget_exceeded':
-      return 'The turn hit the session cost cap — raise `[chat].max_cost_microcents`, or `/clear` to reset the running total. The session is still active.';
+      return spendingAdvice(message, context?.advice) + (context?.toolsRan ? ' ' + check : '');
     case 'effect_needs_attention':
       // An external effect whose outcome this process cannot establish (ADR-0080). The session SURVIVES — a
       // chat discloses and continues rather than blocking, because there is no operator queue here — but the
@@ -550,9 +546,7 @@ export function errorRecoveryHint(
     case 'turn_limit':
       if (context?.stoppedAtCheckpoint !== undefined)
         return 'You stopped the turn at a checkpoint. The session is still active; send another message to continue.';
-      if (context?.sessionTurnCap !== undefined)
-        return `Session turn limit reached (limit ${context.sessionTurnCap}). No message was sent. Take back and copy waiting drafts with ↑ before /clear. Check max_turns in your settings, project or saved agent.`;
-      return 'This task reached a tool limit. The session is still active. Start a smaller task or review the configured tool-round limit.';
+      return turnAdvice(context?.sessionTurnCap, context?.advice);
     case 'internal':
       // No `correlationId` on the session path (that field is WorkflowEngine-only, ADR-0036), so do not send the
       // user looking for a log id that this surface never produces — and no dangling "report it" with no channel.
@@ -1810,8 +1804,18 @@ function toolTarget(
   if (call.networkNotSent) return arrow + 'Request not sent';
   if (call.keyedSearch === 'not-sent') return arrow + 'Search not sent';
   if (call.keyedSearch) {
-    if (outcome === 'unknown') return arrow + 'Sent' + gap + 'May use credits';
-    return arrow + 'Sent' + gap + searchLabel(call.keyedSearch) + gap + 'May use credits';
+    if (outcome === 'unknown' || ['timeout', 'cancelled', 'unavailable'].includes(call.keyedSearch))
+      return arrow + 'Exa API' + gap + 'Outcome unknown' + gap + 'May use credits';
+    return (
+      arrow +
+      'Exa API' +
+      gap +
+      'Sent' +
+      gap +
+      searchLabel(call.keyedSearch) +
+      gap +
+      'May use credits'
+    );
   }
   if (display?.target === undefined) return call.pageExcerpt ? arrow + 'Page excerpt' : '';
   return arrow + blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)));

@@ -1,3 +1,4 @@
+import { scrubbedCommandDisplay } from '@relavium/core';
 /**
  * The `/permissions` popup in a chat ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
  * §2, [ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §3, §10; MVP-11 step 5c,
@@ -345,6 +346,7 @@ export function recentDecisionsContent(
   const lines = [
     `${decisions.rows.length} of ${decisions.total} decisions · newest first`,
     'Command text is never stored here.',
+    ...(decisions.dropped ? ['Some approval decisions could not be recorded.'] : []),
   ];
   for (const record of decisions.rows) {
     const label =
@@ -543,6 +545,37 @@ export function withdrawLineContent(entry: PermissionEntry): PopupContent {
 }
 
 /** The popup's spec: the lists, and the withdrawal's line reached from them (`rail: 'path'`: the lists alone draw no rail). */
+export function permissionReview(
+  entry: PermissionEntry,
+  snapshot: PermissionsSnapshot,
+): Extract<PopupContent, { kind: 'report' }> {
+  const text =
+    entry.kind === 'session'
+      ? permissionText(scrubbedCommandDisplay(entry.row.argv))
+      : entryText(entry);
+  const impact =
+    entry.kind === 'kind-grant'
+      ? entry.row.state === 'paused'
+        ? 'This kind is paused. Exact approvals still apply.'
+        : 'Other exact approvals still apply.'
+      : entry.kind === 'session' && snapshot.kindGrant
+        ? snapshot.kindGrant.state === 'paused'
+          ? 'The verify kind remains paused.'
+          : 'The verify kind can still cover a matching command.'
+        : WITHDRAW_EFFECT[entry.kind];
+  return {
+    kind: 'report',
+    page: true,
+    lines: [
+      WITHDRAW_QUESTION[entry.kind],
+      ...wrapPopupText(text, POPUP_TEXT_COLUMNS - 2).map((line) => '  ' + line),
+      impact,
+      'This chat loses this approval.',
+      'Other permissions and Auto rules still apply.',
+    ],
+  };
+}
+
 export function permissionsSpec(
   origin: PopupOrigin,
   content: PopupContent,

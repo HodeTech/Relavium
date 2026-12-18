@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CATALOG,
+  model,
   DOWN,
   ENTER,
   fakeModels,
@@ -23,7 +24,7 @@ import {
   settleWork,
   UP,
 } from './models.test-support.js';
-import { alreadyDefaultAnnouncement } from './models-popup.js';
+import { alreadyDefaultAnnouncement, modelRowId } from './models-popup.js';
 
 /** Open `/models` over `fake`, let the popup appear and its settle pass. */
 function opened(fake: ReturnType<typeof fakeModels>) {
@@ -144,7 +145,7 @@ describe('/models, a chat’s `New chats`: what already is the default of new ch
       defaultProvider: 'openai',
     });
     const rig = opened(fake);
-    highlight(rig, NO_TIER);
+    highlight(rig, modelRowId(model(NO_TIER, 'openai')));
     rig.press('', ENTER);
     rig.press('', DOWN); // `New chats`
     rig.settle();
@@ -212,7 +213,7 @@ describe('/models: the "Already the default" rule from a default the PORT names 
     const rig = modelsRig(fake.member);
     expect(rig.open().opened).toBe(true);
     rig.settle();
-    highlight(rig, OPENAI);
+    highlight(rig, modelRowId(model(OPENAI, 'openai')));
     rig.press('', ENTER);
     rig.settle();
     rig.press('', ENTER);

@@ -51,7 +51,7 @@ export interface ToolCallView {
   readonly webLimit?: 'search' | 'page';
   readonly pageExcerpt?: true;
   readonly networkNotSent?: true;
-  readonly guidedSearch?: 'Server text' | 'No usable response';
+  readonly guidedSearch?: import('../../web/live-sources.js').GuidedSearchStatus;
   readonly keyedSearch?: import('../../web/live-sources.js').KeyedSearchStatus;
 }
 
@@ -149,6 +149,7 @@ function stoppedTurn(
 
 /** The per-turn summary shown after a completed assistant turn. */
 export interface TurnSummary {
+  readonly advice?: import('./chat-recovery.js').TurnAdvice;
   readonly recovery?: StopDetails;
   readonly toolStop?: TurnCompletedEvent['toolStop'];
   readonly incomplete?: TurnComponents;
@@ -679,7 +680,7 @@ function trackSeq(last: number | undefined, seq: number): SeqDecision {
  */
 export function reduceSessionEvent(
   state: SessionViewState,
-  event: TurnEvent & { readonly stage?: TurnStage },
+  event: TurnEvent & { readonly stage?: TurnStage; readonly advice?: TurnSummary['advice'] },
 ): SessionViewState {
   const seq = trackSeq(state.lastSequenceNumber, event.sequenceNumber);
   const base: SessionViewState = {
@@ -825,7 +826,7 @@ export function reduceSessionEvent(
       };
 
     case 'session:turn_completed':
-      return reduceTurnCompleted(base, event, event.stage);
+      return reduceTurnCompleted(base, event, event.stage, event.advice);
 
     case 'session:cancelled':
       // The session's sole terminal — and the primary cancellation path arrives MID-turn, so clear the
@@ -978,6 +979,7 @@ function reduceTurnCompleted(
   base: SessionViewState,
   event: TurnCompletedEvent & Pick<TurnSummary, 'incomplete'>,
   stage?: TurnStage,
+  advice?: TurnSummary['advice'],
 ): SessionViewState {
   // The engine uses the same code for within-turn stops. Recognize its fixed admission
   // diagnostic precisely and project only the bounded number, never the diagnostic text.
@@ -1011,6 +1013,7 @@ function reduceTurnCompleted(
       ? lastCall.webLimit
       : undefined;
   const summary: TurnSummary = {
+    ...(event.error && advice ? { advice } : {}),
     ...(stage && (event.error || event.stopReason === 'aborted')
       ? { recovery: stoppedTurn(event, stage, base.liveToolCalls) }
       : {}),

@@ -228,10 +228,10 @@ describe('the picker drawn in the popup frame', () => {
         await m.settle();
         const text = m.frame().join('\n');
         expect(text).toContain('/resume');
-        expect(text).toContain('This directory | Page 1');
+        expect(text).toContain('This folder | Page 1');
         expect(text).toContain('Filter: _');
         // the picker's legend fitted to the popup's 66 columns: the paging item goes first, the way back never
-        expect(text).toContain('Up/Down select | Enter resume | Tab all directories | Esc close');
+        expect(text).toContain('Up/Down select | Enter resume | Tab all folders | Esc close');
         m.key('p');
         await m.until(() => !m.frame().join('\n').includes('Fix the flaky test'));
         expect(m.frame().join('\n')).toContain('Filter: p_');
@@ -279,7 +279,7 @@ it('pages provider choices at 80×24 and returns to the owning flow on Escape', 
     await m.until(() => m.frame().join('\n').includes('Provider 1'));
     const first = m.frame().join('\n');
     expect(first).toContain('Enter choose');
-    expect(first).not.toContain('This directory');
+    expect(first).not.toContain('This folder');
     expect(first).not.toContain('Enter resume');
     await pause(PAST_THE_GUARDS_MS);
     m.key(KEYS.pageDown);

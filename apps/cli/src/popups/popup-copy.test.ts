@@ -220,9 +220,13 @@ describe('what a hostile field never carries to the clipboard', () => {
     const text = await copied(r, clip.texts);
     // The heading is there: a slice from a missing heading would be the whole text, or its last character, and prove nothing.
     expect(text.split('\n')).toContain('Keys');
-    const keys = text.slice(text.indexOf('\nKeys\n'));
+    const keys = text
+      .split('\n')
+      .slice(0, text.split('\n').indexOf('Commands'))
+      .filter((line) => line.startsWith('  '))
+      .join('\n');
     // The key row is there with the visible start of the hostile name, so there is something that has to be clean.
-    expect(keys.split('\n').length).toBeGreaterThan(1);
+    expect(keys.length).toBeGreaterThan(1);
     expect(keys).toMatch(/^ {2}x/mu);
     clean(keys);
   });

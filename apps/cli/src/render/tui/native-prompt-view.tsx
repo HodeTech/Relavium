@@ -16,7 +16,6 @@ import {
   legend,
   legendItems,
   legendRows,
-  legendSeparator,
   renderedLegendRows,
   waitMark,
   type LegendRender,
@@ -33,6 +32,7 @@ import {
   nativeLegendParts,
   pickerEmptyText,
   pickerLoadingText,
+  pickerPageText,
   pickerLegendParts,
   withLiveBullets,
 } from '../../popups/native-popup-body.js';
@@ -267,13 +267,7 @@ export function NativePromptView({
         ))}
       {snapshot.kind === 'picker' && (
         <>
-          <Text wrap="truncate-end">
-            {snapshot.picker?.purpose === 'choose'
-              ? ''
-              : (snapshot.picker?.allDirectories === true ? 'All directories' : 'This directory') +
-                legendSeparator(plain)}
-            Page {snapshot.picker?.page ?? 1}
-          </Text>
+          <Text wrap="truncate-end">{pickerPageText(snapshot, plain)}</Text>
           <PromptEditor
             editor={{
               text: snapshot.display,

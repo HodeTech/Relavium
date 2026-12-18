@@ -8,7 +8,7 @@
  * - **The guarded option**: its `Enter` counts only when the approval card's layers pass (`GUARDED_SELECT_GUARD`: dwell 800 ms from the
  *   acknowledged frame, quiet 300 ms, the typing window 1.5 s, the lockout 2 s that an early `Enter` restarts); a held key at any repeat rate
  *   never answers it, and one patient press after the lockout does.
- * - **Arrows stop at the ends** of a framed select and a framed picker; a card wraps, as it always did.
+ * - **Arrows stop at the ends** of a framed select and a framed picker; an unframed select wraps.
  * - **Any resize clears a secret**: a masked field that held anything is emptied and says `NATIVE_PROMPT_RESIZED`; nothing of it survives.
  *
  * The acknowledgement is played by hand here (`ui.bindVisibility`, `ui.shown`): what it does for real is pinned in its own suites and in the
@@ -717,7 +717,7 @@ describe('arrows stop at the ends of a framed list; a card wraps (ADR-0148 §3)'
   });
 
   it.each([true, false])(
-    'the picker, framed=%s: stops at its ends only when framed',
+    'the session picker, framed=%s: stops at both true ends',
     async (framed) => {
       const r = rig({ framed });
       void r.channel.flow.pick({
@@ -736,11 +736,11 @@ describe('arrows stop at the ends of a framed list; a card wraps (ADR-0148 §3)'
       r.show();
       r.advance(1);
       r.key('', UP);
-      expect(r.snapshot().selected).toBe(framed ? 0 : 1);
+      expect(r.snapshot().selected).toBe(0);
       r.key('', DOWN);
-      expect(r.snapshot().selected).toBe(framed ? 1 : 0);
+      expect(r.snapshot().selected).toBe(1);
       r.key('', DOWN);
-      expect(r.snapshot().selected).toBe(framed ? 1 : 1);
+      expect(r.snapshot().selected).toBe(1);
       await r.channel.flow.end();
     },
   );

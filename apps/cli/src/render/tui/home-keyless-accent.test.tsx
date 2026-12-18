@@ -13,7 +13,7 @@ import { tagStyles } from './legend-golden/frames.js';
  */
 const CYAN = '\x1b[36m';
 const DIM = '\x1b[2m';
-const LINE = 'No provider key yet · Enter connect · /providers';
+const LINE = 'No provider connected · Enter connect';
 
 function rowOf(color: boolean, needle: string): string {
   const view = render(
@@ -50,7 +50,7 @@ describe('the keyless line colour', () => {
   });
 
   it('is plain words with colour off: no colour and no dim sequence', () => {
-    const line = 'No provider key yet | Enter connect | /providers';
+    const line = 'No provider connected | Enter connect';
     const row = rowOf(false, line);
     expect(row).toContain(line);
     expect(row).not.toContain(CYAN);
@@ -60,17 +60,15 @@ describe('the keyless line colour', () => {
   it.each([true, false])(
     'draws the keys in bold and their verbs at full contrast (colour=%s)',
     (color) => {
-      const hint = rowOf(color, 'Enter connect a provider');
+      const hint = rowOf(color, 'commands');
       const separator = color ? ' · ' : ' | ';
       expect(withoutStyles(hint).trim()).toBe(
-        ['Enter connect a provider', '[/] commands', '[Ctrl+C] exit (twice)'].join(separator),
+        ['[/] commands', 'Tab fill the example', '[Ctrl+D] exit'].join(separator),
       );
       expect(tagStyles(hint).trim()).toBe(
-        [
-          '⟦bold: Enter⟧ connect a provider',
-          '⟦bold: [/]⟧ commands',
-          '⟦bold: [Ctrl+C]⟧ exit (twice)',
-        ].join(separator),
+        ['⟦bold: [/]⟧ commands', '⟦bold: Tab⟧ fill the example', '⟦bold: [Ctrl+D]⟧ exit'].join(
+          separator,
+        ),
       );
       expect(hint).not.toContain(DIM);
       expect(hint).not.toContain(CYAN);

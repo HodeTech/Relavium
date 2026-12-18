@@ -13,6 +13,11 @@ import { buildRunPlan, parseAgent, parseWorkflow } from '../../packages/core/dis
 const read = (path) => readFileSync(path, 'utf8');
 const hello = parseWorkflow(read('site/hello.relavium.yaml'));
 assert.deepEqual(buildRunPlan(hello).order, ['start', 'greet', 'out']);
+const embedded = read('apps/cli/src/home/sample-workflow.ts').match(
+  /export const HELLO_WORKFLOW_YAML = \x60([^\x60]*)\x60;/u,
+);
+assert.ok(embedded, 'The embedded workflow must be a static literal');
+assert.deepEqual(parseWorkflow(embedded[1]), hello, 'Home and downloadable workflow drifted');
 const quickStart = read('README.md').match(/\x60{3}yaml\n([\s\S]*?)\x60{3}/);
 assert.deepEqual(hello, parseWorkflow(quickStart[1]), 'README and downloadable workflow drifted');
 

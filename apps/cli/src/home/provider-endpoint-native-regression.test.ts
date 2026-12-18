@@ -18,7 +18,7 @@ import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import type { RootAppProps } from '../render/tui/home-app.js';
 import { captureIo, OwnedTtyInput, OwnedTtyOutput } from '../test-support.js';
 import { driveHome } from './drive-home.js';
-import { acknowledgePopupFrames, pasteKey } from './provider-popup.test-support.js';
+import { acknowledgePopupFrames, choose, pasteKey } from './provider-popup.test-support.js';
 
 const oldUrl = 'https://old.example:8443/private-path?secret-query=hidden';
 const newUrl = 'https://new.example:9443/other-path?secret-query=hidden';
@@ -230,6 +230,7 @@ it('Home checks the disclosed recipient again before validating entered credenti
     p.onRendererReady?.(async (publish) => {
       await publish?.();
     });
+    await choose(p.nativePrompt, 'openai');
     await vi.waitFor(() => expect(p.nativePrompt?.getSnapshot().kind).toBe('password'));
     const card = JSON.stringify(p.nativePrompt.getSnapshot());
     expect(card).toContain('https://old.example:8443');

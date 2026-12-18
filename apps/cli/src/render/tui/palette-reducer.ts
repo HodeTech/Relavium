@@ -1,12 +1,14 @@
-import type { ReplCommand } from '../../commands/repl-commands.js';
+import { homeOnlyPointer, type ReplCommand } from '../../commands/repl-commands.js';
 import { isAbsolutePathPrompt } from '../../commands/slash-line.js';
 import { isUnmarkedBulkInput } from '../../notes/quote-sources.js';
-import { dropLastCodePoint } from './chat-input.js';
+import { dropLastCodePoint, isBareEnter } from './chat-input.js';
 import {
   bestMatchIndex,
   filterPaletteEntries,
   firstEnabledIndex,
   lastEnabledIndex,
+  mustTypeName,
+  isExactNameMatch,
   type PaletteEntry,
 } from './palette-entries.js';
 
@@ -25,6 +27,10 @@ import {
 
 /** The `ink` `Key` fields the palette reads (a structural subset, so a test needs no ink import). */
 export interface PaletteKey {
+  readonly shift?: boolean;
+  readonly hyper?: boolean;
+  readonly super?: boolean;
+  readonly eventType?: 'press' | 'repeat' | 'release' | undefined;
   readonly upArrow?: boolean;
   readonly downArrow?: boolean;
   readonly home?: boolean;
@@ -42,7 +48,8 @@ export interface PaletteState {
   readonly query: string;
   readonly index: number;
   readonly navigated?: true;
-  readonly unmarkedBulk?: true;
+  readonly changed?: true;
+  readonly unmarkedBulk?: true | undefined;
 }
 
 /**
@@ -94,11 +101,20 @@ export function refreshPaletteEntries(
     palette.state.navigated === true && selected !== undefined
       ? rows.findIndex((row) => row.command === selected.command && row.skill === selected.skill)
       : -1;
+  const index = retained < 0 ? bestMatchIndex(rows, query) : retained;
+  const next = rows[index];
+  const changed =
+    selected !== undefined &&
+    next !== undefined &&
+    (selected.command !== next.command ||
+      selected.skill !== next.skill ||
+      selected.enabled !== next.enabled);
   return {
     list: { ...palette.list, entries, rows },
     state: {
       query,
-      index: retained < 0 ? bestMatchIndex(rows, query) : retained,
+      index,
+      ...(changed || palette.state.changed ? { changed: true } : {}),
       ...(retained < 0 ? {} : { navigated: true }),
       ...(palette.state.unmarkedBulk === true ? { unmarkedBulk: true } : {}),
     },
@@ -128,7 +144,7 @@ export function reducePaletteKey(
   layout: PaletteLayout = 'down',
 ): PaletteKeyAction {
   if (key.escape === true) return { kind: 'cancel' };
-  if (key.return === true) return { kind: 'select' };
+  if (key.return === true) return isBareEnter(char, key) ? { kind: 'select' } : { kind: 'none' };
   const next = layout === 'down' ? 1 : -1;
   if (key.upArrow === true) return { kind: 'move', delta: -next };
   if (key.downArrow === true) return { kind: 'move', delta: next };
@@ -219,6 +235,20 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
         return { kind: 'run', command: undefined };
       const row = list.rows[state.index];
       if (row === undefined) return { kind: 'run', command: undefined };
+      if (state.changed && row.skill === undefined)
+        return { kind: 'unavailable', reason: 'list changed. Move to the row again' };
+      if (mustTypeName(row, typed))
+        return { kind: 'unavailable', reason: 'type the command name to review it' };
+      // A host pointer and an explicit command line with arguments take precedence
+      // over a match in another description. A skill with this name still wins.
+      if (
+        !state.navigated &&
+        !isExactNameMatch(row, typed) &&
+        (typed === 'runs' ||
+          homeOnlyPointer(typed, 'standalone-chat') !== undefined ||
+          /\s/u.test(typed))
+      )
+        return { kind: 'run', command: undefined };
       if (!row.enabled) return { kind: 'unavailable', reason: row.reason ?? 'unavailable' };
       if (row.skill !== undefined) return { kind: 'draft', text: `/${row.skill} ` };
       return { kind: 'run', command: row.command };
@@ -236,7 +266,10 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
       return {
         kind: 'state',
         palette: {
-          state: index === state.index ? state : { ...state, index, navigated: true },
+          state:
+            index === state.index
+              ? state
+              : { query: state.query, unmarkedBulk: state.unmarkedBulk, index, navigated: true },
           list,
         },
       };
@@ -244,7 +277,13 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
     case 'jump': {
       const index =
         action.to === 'first' ? firstEnabledIndex(list.rows) : lastEnabledIndex(list.rows);
-      return { kind: 'state', palette: { state: { ...state, index, navigated: true }, list } };
+      return {
+        kind: 'state',
+        palette: {
+          state: { query: state.query, unmarkedBulk: state.unmarkedBulk, index, navigated: true },
+          list,
+        },
+      };
     }
     case 'none':
       return { kind: 'state', palette };

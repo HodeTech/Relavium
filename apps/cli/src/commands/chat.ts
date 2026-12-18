@@ -1,4 +1,5 @@
 import { readChatBudget, seedMeter } from '../render/usage-summary.js';
+import { keyToken } from '../render/tui/legend.js';
 import { startDisplay } from '../render/surface-display.js';
 import { transcriptBoundFor } from '../chat/terminal-state.js';
 export { transcriptBoundFor } from '../chat/terminal-state.js';
@@ -164,7 +165,6 @@ import {
 import {
   formatReplHelp,
   homeOnlyPointer,
-  replCommandList,
   REPL_COMMANDS_BY_NAME,
   type CommandListSurface,
   type ReplCommand,
@@ -268,6 +268,7 @@ import {
 } from '../config/load.js';
 import {
   chatDriverPreferenceFields,
+  describeBudget,
   requiresVerifiedChatPricing,
   type ResolvedChatConfig,
 } from '../config/resolve.js';
@@ -279,7 +280,11 @@ import {
 } from '../chat/starting-mode.js';
 import type { AutoRisksMember } from '../chat/auto-risks-text.js';
 import type { AutoAcceptance } from '../chat/auto-acceptance.js';
-import { runSessionPicker } from '../home/session-picker.js';
+import {
+  runSessionPicker,
+  sameSelectedChat,
+  type SessionPickerMemory,
+} from '../home/session-picker.js';
 import { prepareRestoredHistory, retryRestoredHistory } from '../chat/restore-history.js';
 import { admitFsInvocation, admitChatFsPolicy } from '../engine/tool-host/fs-admission.js';
 import type { FsPathPolicy } from '../engine/tool-host/fs-policy.js';
@@ -352,6 +357,7 @@ import {
 } from '../render/suspend.js';
 import { DISABLE_BRACKETED_PASTE } from '../render/tui/home-input.js';
 import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
+import { limitSource } from '../render/tui/chat-recovery.js';
 import {
   errorRecoveryHint,
   contextOverflowRemedy,
@@ -1616,7 +1622,7 @@ async function chatCommandBody(
                   ...delegationLimits(driverChat),
                 },
               }),
-          driverLimits: delegationLimits(driverChat),
+          driverLimits: delegationLimits(driverChat, start.loaded),
           startSession: () => built.session.start(),
           modelCatalog: buildChatModelsPort(
             opened,
@@ -1750,6 +1756,8 @@ async function chatResumeCommandBody(
         );
   let chosen = args.sessionId;
   let continueWorkingDir: string | undefined;
+  const bookmark: SessionPickerMemory = {};
+  let pick: (() => Promise<string | undefined>) | undefined;
   try {
     if (chosen === undefined) {
       let cwd: string;
@@ -1758,8 +1766,9 @@ async function chatResumeCommandBody(
       } catch {
         throw new CliError('invalid_invocation', 'The current directory is unavailable.');
       }
+      // Discovery never changes project. An explicit shell ID keeps its original admission path.
+      continueWorkingDir = cwd;
       if (args.continueLatest === true) {
-        continueWorkingDir = cwd;
         chosen = opened.store.listSessionPage({ workingDir: cwd, limit: 1 }).sessions[0]?.id;
         if (chosen === undefined)
           throw new CliError(
@@ -1772,24 +1781,27 @@ async function chatResumeCommandBody(
         // later re-derives its own project and authority, as explicit resume does.
         const pickerConfig = initial;
         const { runStandaloneNativeFlow } = await import('../render/tui/interactive.js');
-        chosen = await runStandaloneNativeFlow(
-          {
-            lifetime: ownership,
-            io: deps.io,
-            global: deps.global,
-            altScreen: pickerConfig.config.altScreen,
-          },
-          ({ flow }) =>
-            runSessionPicker({
-              flow,
-              store: opened.store,
-              cwd,
-              paths: displayRoots(cwd, homeDir),
-              now,
-              assertAdmitting: ownership.surface.work.assertAdmitting,
-              runRead: (read) => ownership.surface.work.enter(read),
-            }),
-        );
+        pick = () =>
+          runStandaloneNativeFlow(
+            {
+              lifetime: ownership,
+              io: deps.io,
+              global: deps.global,
+              altScreen: pickerConfig.config.altScreen,
+            },
+            ({ flow }) =>
+              runSessionPicker({
+                memory: bookmark,
+                flow,
+                store: opened.store,
+                cwd,
+                paths: displayRoots(cwd, homeDir),
+                now,
+                assertAdmitting: ownership.surface.work.assertAdmitting,
+                runRead: (read) => ownership.surface.work.enter(read),
+              }),
+          );
+        chosen = await pick();
       }
     }
   } catch (cause) {
@@ -1800,8 +1812,7 @@ async function chatResumeCommandBody(
     if (ownership === undefined) closeQuietly(deps.io, 'session store', () => opened.close());
     return EXIT_CODES.success;
   }
-  const selectedSessionId = chosen;
-  const prepare = async (host?: SessionHostOwner) => {
+  const prepare = async (selectedSessionId: string, host?: SessionHostOwner) => {
     const assertResumeAdmitting = (): void => {
       host?.work.assertAdmitting();
       ownership?.surface.work.assertAdmitting();
@@ -1815,6 +1826,7 @@ async function chatResumeCommandBody(
 
     let built: BuiltChatSession;
     let driverChat: ResolvedChatConfig;
+    let driverLimits: ReturnType<typeof delegationLimits>;
     const delegationPort = chatIsInteractive(deps.io, deps.global)
       ? createDelegationPort()
       : undefined;
@@ -1835,6 +1847,13 @@ async function chatResumeCommandBody(
       // The current `[chat]` config governs the resumed turn/cost caps; the agent, model, and context are the
       // frozen originals from the record. An absent session is a clean exit-2 invocation fault.
       const loaded = loadSessionSpendSnapshot(opened.db, opened.store, selectedSessionId);
+      if (
+        pick &&
+        (!loaded || !loaded.session.agentSnapshot || !sameSelectedChat(bookmark, loaded.session))
+      ) {
+        bookmark.notice = 'Saved chat changed or cannot be restored. Choose again.';
+        return undefined;
+      }
       if (loaded === undefined) {
         throw new CliError('invalid_invocation', `no session found with id ${selectedSessionId}`);
       }
@@ -1850,7 +1869,9 @@ async function chatResumeCommandBody(
       if (continueWorkingDir !== undefined && originalCwd !== continueWorkingDir)
         throw new CliError(
           'invalid_invocation',
-          'The latest saved session has an inconsistent workspace anchor.',
+          args.continueLatest === true
+            ? 'The latest saved session has an inconsistent workspace anchor.'
+            : 'The selected chat belongs to another folder. Open it there.',
         );
       if (!isAbsolute(originalCwd)) {
         throw new CliError(
@@ -1961,6 +1982,14 @@ async function chatResumeCommandBody(
         }
       }
 
+      // Recheck after a history retry or interactive setup before the actual build.
+      if (pick) {
+        const current = opened.store.loadSession(selectedSessionId);
+        if (!current?.agentSnapshot || !sameSelectedChat(bookmark, current)) {
+          bookmark.notice = 'Saved chat changed. Choose again.';
+          return undefined;
+        }
+      }
       // The ADR-0065 §2 user-pricing overlay (2.5.G S10), read from the ALREADY-OPEN session db — so a resumed
       // session enforces + tracks a user-priced model exactly like a fresh `chat`. Non-fatal (an empty map on a
       // read fault): a corrupt pricing row must not fail an otherwise-valid resume.
@@ -1973,6 +2002,7 @@ async function chatResumeCommandBody(
       });
       const start = startingModes.forBuild(originalCwd);
       driverChat = start.loaded.config.chat;
+      driverLimits = delegationLimits(driverChat, start.loaded);
       const askPort = createAskUserPort();
       const build = (workOwner?: SessionWorkOwner) =>
         (deps.buildResumedSession ?? buildResumedChatSession)({
@@ -2088,8 +2118,12 @@ async function chatResumeCommandBody(
       // silently trapped. The session owns the merged host and agent limit.
       const cap = resumed.session.turnLimits.max_turns;
       if (cap !== undefined && turns >= cap) {
+        const owner = limitSource(cap, driverLimits.sources?.max_turns);
+        const review = chatIsInteractive(deps.io, deps.global)
+          ? 'Review /settings limits. Saved turns still count when reopening.'
+          : 'Review the configured turn limit and saved agent before reopening.';
         deps.io.writeErr(
-          `note: this session has ${turns} turns, at or over its ${cap}-turn cap. New turns will be refused. Check max_turns in your settings, project and saved agent before reopening it.\n`,
+          `note: this session has ${turns} turns, at or over its ${cap}-turn cap. New turns will be refused. ${owner}${review}\n`,
         );
       }
     } catch (err) {
@@ -2233,7 +2267,7 @@ async function chatResumeCommandBody(
                 ...delegationLimits(driverChat),
               },
             }),
-        driverLimits: delegationLimits(driverChat),
+        driverLimits,
         startSession: () => {
           if (
             !chatIsInteractive(deps.io, deps.global) ||
@@ -2286,8 +2320,21 @@ async function chatResumeCommandBody(
       reseatRebuild,
     };
   };
+  // Only pre-build, recoverable interruptions return undefined. A new selection must
+  // come from another visible picker. Fatal faults still follow normal host cleanup.
+  const openSelected = async (host?: SessionHostOwner) => {
+    let id: string | undefined = chosen;
+    while (id !== undefined) {
+      const ready = await prepare(id, host);
+      if (ready || !pick) return ready;
+      host?.work.assertAdmitting();
+      bookmark.notice ??= 'Restore cancelled. Choose a chat to try again.';
+      id = await pick();
+    }
+    return undefined;
+  };
   const prepared =
-    ownership === undefined ? await prepare() : await ownership.hosts.construct(prepare);
+    ownership === undefined ? await openSelected() : await ownership.hosts.construct(openSelected);
   if (prepared === undefined) return EXIT_CODES.success;
   return await runReplLoop(
     prepared.wiring,
@@ -2894,7 +2941,10 @@ function validateSlashTokens(command: ReplCommand, tokens: readonly string[]): s
     const bad = nonFlag.find((token) => !positionalValues.includes(token));
     if (bad !== undefined) {
       const hint = command.rejectHint === undefined ? '' : ` ${command.rejectHint}`;
-      return `/${command.name}: unknown argument '${bad.replace(/[^\x20-\x7e]/g, '?').slice(0, 32)}'.${validHint}${hint}`;
+      if (flags.size > 0) return `/${command.name} accepts ${[...flags].join(' or ')}.`;
+      return positional === undefined
+        ? `/${command.name} accepts no arguments.${hint}`
+        : `/${command.name} needs a valid ${positional.name}.${validHint}${hint}`;
     }
   }
   // A single positional value (fixed OR free) — more than one is rejected, not silently dropped downstream.
@@ -3071,6 +3121,12 @@ export function createChatLineHandler(
   // answers `requestApproval`, so the mode control uses a reject-immediately prompt (no deadlock). Also drives
   // `emitOutput` (a NOTICE in-view vs. a stderr diagnostic).
   const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
+  store.bindTurnAdvice?.(() => ({
+    host: deps.surface === 'home-chat' ? 'home-chat' : interactive ? 'standalone-chat' : 'plain',
+    saved: persister.durabilityFailure ? 'failed' : persister.hasSavedTurns ? 'saved' : 'empty',
+    ...(wiring.driverLimits?.sources ? { sources: wiring.driverLimits.sources } : {}),
+    toolRounds: built.session.turnLimits.max_tool_turns,
+  }));
   /** The wording of every notice this handler composes: the interactive chat's remedies name its own commands, a scripted chat's name the shell's. */
   const noticeSurface: NoticeSurface = noticeSurfaceOf(chatSurface(interactive));
 
@@ -3480,18 +3536,40 @@ export function createChatLineHandler(
   const readAccounting = () =>
     opened.store.loadSessionCostBreakdown(built.sessionId, { includeSaved: true });
   const checkBudget = (snapshot?: ReturnType<typeof readAccounting>) => {
-    const budget = readChatBudget(
-      () =>
-        (
+    let source: ReturnType<typeof describeBudget>['source'] | undefined;
+    const check = readChatBudget(
+      () => {
+        const loaded =
           wiring.startingModes?.read(preferenceDirectory(), 'budget') ??
           loadChatBudgetConfig({
             cwd: preferenceDirectory(),
             configPath: deps.global.configPath,
             home: built.operatorHomeDir,
-          })
-        ).config.chat.maxTotalTokens,
+          });
+        const policy = describeBudget(
+          'chat_max_total_tokens',
+          loaded.projectConfig?.chat,
+          loaded.workspaceConfig?.chat,
+          loaded.globalConfig,
+        );
+        // Display provenance only for the resolved value used in this exact admission.
+        if (policy.value === loaded.config.chat.maxTotalTokens) source = policy.source;
+        return loaded.config.chat.maxTotalTokens;
+      },
       () => snapshot ?? readAccounting(),
     );
+    const budget =
+      (check.kind === 'hold' || check.kind === 'reached') && source && source !== 'Default'
+        ? {
+            ...check,
+            message:
+              check.message +
+              ' · ' +
+              source +
+              ' limit' +
+              (check.kind === 'hold' ? ' · Usage unconfirmed' : ''),
+          }
+        : check;
     store.setChatTokenCap?.(
       budget.kind === 'hold' ? 'unverified' : budget.kind === 'off' ? undefined : budget.cap,
     );
@@ -3964,7 +4042,7 @@ export function createChatLineHandler(
         return;
       }
       if (!Number.isInteger(n) || n <= 0) {
-        emitOutput(`/trim: <n> must be a positive whole number (got '${trimmed.slice(0, 16)}').`);
+        emitOutput('/trim needs a positive whole number.');
         return;
       }
       emitOutput(trimNotice(built.session.trimHistory(n)));
@@ -4044,10 +4122,13 @@ export function createChatLineHandler(
         emitOutput(pointer);
         return;
       }
-      // Echo a SANITIZED form — strip non-printable bytes + truncate — so a crafted slash can't smuggle a
-      // terminal control sequence (or a flood).
-      const safe = line.replace(/[^\x20-\x7e]/g, '?').slice(0, 64);
-      emitOutput(`unknown command '${safe}'. Available: ${replCommandList(deps.surface)}.`);
+      emitOutput(
+        name === 'runs' && tokens.length === 0
+          ? `Open /workflows on Home and press ${keyToken('h')} Runs. Start Relavium without arguments for Home.`
+          : interactive
+            ? 'Unknown command. Type / for commands.'
+            : 'Unknown command. Use /help for commands.',
+      );
       return;
     }
     if (command.rest === true) {
@@ -4090,8 +4171,24 @@ export function createChatLineHandler(
     onPause?: OnBudgetPause,
   ): Promise<void> {
     const { signal } = userStop;
+    const instruction = admit
+      ? admit.manualInstruction === true
+      : source?.attachmentOnly !== true && line.trim().length > 0;
+    const prepare = instruction ? built.toolChoice?.prepare() : undefined;
     await withTurnSlot(() =>
-      sendUserTurnNow(line, display, source, skillName, admit, 'user', signal, onPause),
+      sendUserTurnNow(
+        line,
+        display,
+        source,
+        skillName,
+        admit,
+        'user',
+        signal,
+        onPause,
+        undefined,
+        undefined,
+        prepare,
+      ),
     );
   }
 
@@ -4120,6 +4217,7 @@ export function createChatLineHandler(
     onPause?: OnBudgetPause,
     attempt?: AutomaticDelivery,
     reportTurn?: ReportTurn,
+    prepareInstruction?: () => () => void,
   ): Promise<void> {
     if (preparing?.aborted) return;
     const refusal = wiring.sendGuard?.();
@@ -4135,7 +4233,11 @@ export function createChatLineHandler(
       if (checked.kind === 'hold' || checked.kind === 'reached') {
         // Even a paused submit must withdraw Auto if its acceptance is gone or unreadable.
         modeControl.beforeTurn();
-        const reason = checked.message + ' Review /settings delegation or check again with /cost.';
+        const reason =
+          checked.message +
+          (interactive || deps.surface === 'home-chat'
+            ? ' Review /settings delegation or check again with /cost.'
+            : ' Check the current chat limit and saved usage before submitting again.');
         if (admit) admit.refuse(reason);
         else if (onPause) onPause(checked);
         else emitOutput(reason);
@@ -4363,6 +4465,7 @@ export function createChatLineHandler(
           )
             deliveryPaused = false;
         });
+        const finishInstruction = prepareInstruction?.();
         try {
           if (reportTurn && evidence) {
             const wire = [line, ...evidence.frames.map((frame) => frame.excerpt)].join('\n\n');
@@ -4371,6 +4474,7 @@ export function createChatLineHandler(
           else if (perspectives === undefined) await built.session.sendMessage(line);
           else await built.session.sendMessage(line, perspectives);
         } finally {
+          finishInstruction?.();
           if (attempt) attempt.saved = receipt.saved;
           observeDelivery();
         }
@@ -4404,7 +4508,7 @@ export function createChatLineHandler(
         ) {
           exportHintShown = true;
           announce(
-            'Tip: /export turns this conversation into a workflow scaffold. Change tips in /settings.',
+            'Save a workflow scaffold with /export. Review it before running. Change tips in /settings.',
           );
         }
       }
@@ -5060,16 +5164,20 @@ export function createChatLineHandler(
                           }),
                     },
                   ),
-                  ...(wiring.delegation === undefined
+                  ...(wiring.driverLimits?.sources
+                    ? { activeSources: wiring.driverLimits.sources }
+                    : {}),
+                  ...(wiring.driverLimits === undefined
                     ? {}
                     : {
-                        activeCostWarn: wiring.delegation.parentCostWarn === true,
+                        activeCostWarn: wiring.driverLimits.parentCostWarn === true,
                         activeBudgets: {
-                          chat_max_cost_microcents: wiring.delegation.parentMaxCostMicrocents,
+                          chat_max_cost_microcents: wiring.driverLimits.parentMaxCostMicrocents,
                           delegation_child_max_cost_microcents:
-                            wiring.delegation.childMaxCostMicrocents,
-                          delegation_child_max_total_tokens: wiring.delegation.childMaxTotalTokens,
+                            wiring.delegation?.childMaxCostMicrocents,
+                          delegation_child_max_total_tokens: wiring.delegation?.childMaxTotalTokens,
                         },
+                        workerAvailable: wiring.delegation !== undefined,
                       }),
                   activeLimits: () => ({
                     ...built.session.turnLimits,
@@ -5413,7 +5521,7 @@ async function buildFreshChatWiring(
             ...delegationLimits(driverChat),
           },
         }),
-    driverLimits: delegationLimits(driverChat),
+    driverLimits: delegationLimits(driverChat, start.loaded),
     startSession: () => built.session.start(),
     intro,
     modelCatalog: buildChatModelsPort(
@@ -5910,7 +6018,7 @@ async function buildReseatWiring(
         })()),
     // A resumed session already landed at idle inside AgentSession.resume; start() would throw + re-emitting
     // session:started would double a lifecycle event. Wait for the reseated driver's live notice sink.
-    driverLimits: delegationLimits(driverChat),
+    driverLimits: delegationLimits(driverChat, start.loaded),
     startSession: () => {
       if (
         !chatIsInteractive(deps.io, deps.global) ||
@@ -7056,6 +7164,8 @@ export async function runReplLoop(
                 );
               }
               if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
+              if (outcome.kind === 'reseat')
+                nextWiring.built.toolChoice?.adopt(current.built.toolChoice);
               current = nextWiring;
               // A `/models` reseat continues the conversation, so what the reviewer remembers of it continues (ADR-0158 section 11); a `/clear` is a new chat.
               if (outcome.kind === 'reseat') current.store.adoptReviewer(oldStore);
@@ -7402,6 +7512,7 @@ export function makePlainPrinter(
             ? contextOverflowRemedy(memoryPolicy, toolsRan)
             : errorRecoveryHint(event.error.code, event.error.message, {
                 ...(memoryPolicy === undefined ? {} : { memoryPolicy }),
+                advice: { host: 'plain' },
                 toolsRan,
               })
           : undefined;

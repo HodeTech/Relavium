@@ -254,9 +254,19 @@ export function nonInteractiveApprovalPrompt(context: string): ApprovalPrompt {
  * nothing (it approves a single invocation, then the next identical call re-prompts).
  */
 export class ApprovalCache {
-  readonly #always = new Set<string>();
+  readonly #always = new Map<string, object>();
   /** Commands approved for the rest of this session, keyed by their exact argv (see {@link isAlwaysCommand}). */
-  readonly #commands = new Set<string>();
+  readonly #commands = new Map<string, object>();
+  #verifyStamp: object | undefined;
+  /** A withdrawal must refer to the instance reviewed, including when
+   * the same argv has since been approved again. Never persisted. */
+  approvalStamp(key: string | readonly string[] | undefined): object | undefined {
+    return key === undefined
+      ? this.#verifyStamp
+      : typeof key === 'string'
+        ? this.#always.get(key)
+        : this.#commands.get(JSON.stringify(key));
+  }
   #confinementIntroduced = false;
   #unconfinedFallbackNoted = false;
 
@@ -290,6 +300,7 @@ export class ApprovalCache {
 
   allowVerify(epoch: number): boolean {
     if (this.#verifyEpoch !== undefined && this.#verifyEpoch > epoch) return false;
+    this.#verifyStamp = {};
     this.#verifyEpoch = epoch;
     this.#pausedAt = epoch === this.#writeEpoch ? undefined : this.#lastWriteAt;
     return this.verifyKind() === 'live';
@@ -297,6 +308,7 @@ export class ApprovalCache {
 
   forgetVerify(): boolean {
     if (this.#verifyEpoch === undefined) return false;
+    this.#verifyStamp = undefined;
     this.#verifyEpoch = undefined;
     this.#pausedAt = undefined;
     return true;
@@ -311,10 +323,10 @@ export class ApprovalCache {
   }
   /** Remember an "always" approval for a tool id (the remainder of this session instance). */
   rememberAlways(toolId: string): void {
-    this.#always.add(toolId);
+    this.#always.set(toolId, {});
   }
   alwaysTools(): readonly string[] {
-    return [...this.#always];
+    return [...this.#always.keys()];
   }
   forgetAlways(toolId: string): boolean {
     return this.#always.delete(toolId);
@@ -330,12 +342,12 @@ export class ApprovalCache {
   }
   /** Allow one exact argv for the remainder of this session instance. */
   rememberAlwaysCommand(argv: readonly string[]): void {
-    this.#commands.add(JSON.stringify(argv));
+    this.#commands.set(JSON.stringify(argv), {});
   }
   /** The commands approved for this session, in the order they were approved (the `/permissions` popup lists them so). */
   commandApprovals(): readonly SessionCommandApproval[] {
     const approvals: SessionCommandApproval[] = [];
-    for (const key of this.#commands) {
+    for (const key of this.#commands.keys()) {
       const parsed: unknown = JSON.parse(key);
       if (Array.isArray(parsed) && parsed.every((element) => typeof element === 'string'))
         approvals.push({ argv: parsed });
@@ -361,6 +373,7 @@ export class ApprovalCache {
     const wasLive = this.verifyKind() === 'live';
     this.#writeEpoch += 1;
     this.#lastWriteAt = Date.now();
+    if (wasLive) this.#verifyStamp = {};
     if (wasLive) this.#pausedAt = this.#lastWriteAt;
     return wasLive;
   }

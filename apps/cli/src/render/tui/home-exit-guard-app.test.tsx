@@ -326,7 +326,7 @@ describe('the exit-guard card through RootApp', () => {
     const frame = harness.lastFrame() ?? '';
     // `waitFor` never throws, so the echo must be shown to be on screen before an absence on it means anything.
     expect(frame, 'the loading echo is what is drawn').toContain(
-      'Starting chat... | [Ctrl+C] exit and lose message',
+      'Starting chat... | [Ctrl+C] exits Relavium and loses message',
     );
     expect(frame).not.toContain('Enlarge to 80x24');
   });

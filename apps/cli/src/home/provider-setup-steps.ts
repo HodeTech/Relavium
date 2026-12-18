@@ -41,6 +41,7 @@ import type { FramedDone } from './framed-flow.js';
 export interface ProviderSetupOutcome {
   readonly status: 'ready' | 'cancelled' | 'deferred' | 'incomplete';
   readonly changed: boolean;
+  readonly sampleOnly?: boolean;
   /**
    * What the host says once the setup has closed: on a card the notice it keeps; in the popup ONE notification (a skip, a setup that could not
    * show its Done step), never a Home notice or a transcript line (ADR-0148 §6). Absent when the setup said everything itself.
@@ -59,7 +60,7 @@ export type Back = typeof NATIVE_PROMPT_BACK;
 
 /**
  * How `Esc` leaves a step of the setup: `skip` on the automatic first run's step that has nothing before it (its step back IS the skip, and its
- * legend says `Esc skip for now`: ADR-0146 §6), `back` on a step reached from another (it returns there), `cancel` on a card (`Esc` leaves the
+ * legend says `Esc skip setup`: ADR-0146 §6), `back` on a step reached from another (it returns there), `cancel` on a card (`Esc` leaves the
  * setup, as it always did).
  */
 export type StepExit = 'skip' | 'back' | 'cancel';
@@ -91,6 +92,7 @@ export interface SetupRun {
   readonly firstRun: boolean;
   /** Drawn as the Home's popup (the guarded `Use it`, the popup's words); a card otherwise. */
   readonly popup: boolean;
+  readonly destination?: (id: BuiltInProviderId) => string;
   readonly surface: SetupSurface;
   /** The run's flow signal: aborted once the person left it or the host stopped it. */
   readonly signal: AbortSignal;
@@ -99,8 +101,7 @@ export interface SetupRun {
   /** The prompts of the popup's `Provider` step (the card's own flow on a card). */
   readonly prompts: SetupPrompts;
   /**
-   * The same step's prompts where its `Esc` is the skip of the automatic first run ({@link StepExit} `skip`): their legend says `Esc skip for
-   * now` (ADR-0146 §6). The card's own flow on a card, where they are never asked for.
+   * The same step's prompts where its `Esc` is the skip of the automatic first run ({@link StepExit} `skip`): their legend says `Esc skip setup` (ADR-0146 §6). The card's own flow on a card, where they are never asked for.
    */
   readonly skipPrompts: SetupPrompts;
   /** The host's admission and the flow's signal: throws once the host stopped admitting or the flow was cancelled. */
@@ -172,6 +173,7 @@ export async function consent(
   for (;;) {
     const answer = await promptsOf(run, exit).select({
       message: consentText(run, id, source),
+      ...(run.destination ? { details: [run.destination(id), 'No key is copied or tested.'] } : {}),
       initialValue: 'defer',
       options: [
         { value: 'use', label: 'Use it', ...(run.popup ? { guarded: true as const } : {}) },
@@ -213,7 +215,11 @@ async function settleConsent(
     return {
       status: 'deferred',
       changed: false,
-      ...(run.firstRun ? { notice: setupClosedNotice(run.surface) } : {}),
+      ...(run.popup
+        ? { notice: 'Key not enabled · review in /providers' }
+        : run.firstRun
+          ? { notice: setupClosedNotice(run.surface) }
+          : {}),
     };
   }
   return await publishConsent(run, id, source);
@@ -436,6 +442,9 @@ export async function unavailable(
       message:
         'The OS keychain is unavailable, so a key cannot be stored. ' +
         `To use one anyway, set ${providerKeyEnvVar(id)} in the environment before starting Relavium.`,
+      ...(run.destination
+        ? { details: ['Unlock the OS keychain, then choose this connection again.'] }
+        : {}),
       options: keychainOptions(run.reminder.acknowledged),
       escape: escapeOf(exit),
     });

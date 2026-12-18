@@ -22,6 +22,7 @@ import { AUTO_RISKS_VERSION, GlobalConfigSchema } from '@relavium/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { driverSources } from '../delegation/driver-limits.js';
 import { createSurfaceDisplay } from '../render/surface-display.js';
 import { captureIo } from '../test-support.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
@@ -71,6 +72,7 @@ describe('operator Settings', () => {
       openDoctor?: () => Promise<void>;
       history?: HistoryMaintenancePort;
       activeLimits?: OperatorSettingsPort['activeLimits'];
+      activeSources?: OperatorSettingsPort['activeSources'];
       catalog?: NonNullable<OperatorSettingsPort['catalog']>;
       permissions?: SettingsPort['permissions'];
     } = {},
@@ -85,6 +87,7 @@ describe('operator Settings', () => {
       onChatTokenCap: vi.fn(),
       ...(options.display ? { display: options.display } : {}),
       ...(options.history === undefined ? {} : { history: options.history }),
+      ...(options.activeSources ? { activeSources: options.activeSources } : {}),
       ...(options.activeLimits ? { activeLimits: options.activeLimits } : {}),
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
     };
@@ -570,6 +573,25 @@ describe('operator Settings', () => {
     expect(saved.kind === 'list' ? saved.lead : undefined).toContain('Saved Chat turns');
     test.key('d');
     expect(test.stored()?.preferences?.max_turns).toBeUndefined();
+  });
+
+  it('distinguishes the bound agent limit from the next chat operator setting', () => {
+    mkdirSync(join(home, '.relavium'), { recursive: true });
+    writeFileSync(globalConfigPath(home), '[preferences]\nmax_turns = 80\n');
+    const test = rig('limits', {
+      surface: 'home-chat',
+      activeSources: driverSources({ globalConfig: { preferences: { max_turns: 50 } } }),
+      activeLimits: () => ({
+        max_turns: 3,
+        max_tool_turns: undefined,
+        checkpoint_tool_turns: undefined,
+        max_tool_corrections: 3,
+      }),
+    });
+    const state = test.step().state;
+    expect(visibleRows(state)[state.selected]?.effectDetails).toContain(
+      'This chat: 3 (lower agent limit) · Next chat: 80 (Operator)',
+    );
   });
 
   it.each([
@@ -1080,6 +1102,9 @@ describe('operator Settings', () => {
     test.key('', ENTER);
     test.key('', ENTER);
     test.key('', ESC);
+    expect(test.rows().all.join()).toContain('Web access');
+    test.key('', DOWN);
+    test.key('', DOWN);
     expect(test.rows().highlighted).toBe('install');
     test.key('', ENTER);
     expect(test.lines()).toContain('Relavium 0.0.0-dev · source run');
@@ -1252,6 +1277,7 @@ describe('operator Settings', () => {
     (surface) => {
       const sections = [
         ['models', 'Models & mode'],
+        ['web', 'Web access Open /settings web'],
         ['safeguards', 'Auto & safeguards'],
         ['limits', 'Turn limits'],
         ['delegation', 'Agents & budgets'],
@@ -1281,7 +1307,7 @@ describe('operator Settings', () => {
           continue;
         }
         expect(direct).toEqual({ kind: 'operator-settings', section: id });
-        const title = label + ' · ' + id;
+        const title = id === 'web' ? 'Tasks' : label + ' · ' + id;
         expect(rig(id, { surface }).step().spec.name).toBe(title);
         expect(listed.rows().all).toContain(label);
         for (let left = listed.rows().all.length; left > 0; left--) {
@@ -1330,7 +1356,10 @@ describe('operator Settings', () => {
       });
       expect(test.rows().all).toContain('Permissions Open /permissions');
       expect(load).not.toHaveBeenCalled();
-      if (section === undefined) test.key('', DOWN);
+      if (section === undefined) {
+        test.key('', DOWN);
+        test.key('', DOWN);
+      }
       expect(test.rows().highlighted).toBe('link:permissions');
       test.key('', ENTER);
       await vi.waitFor(() => expect(test.host.getSnapshot().frame?.spec.id).toBe('permissions'));

@@ -6,6 +6,7 @@
  * the chat in front. The popup itself is `popups/models-*.test.ts`; the hosts are `popups/models-hosts.test.tsx`. The cases of the retired
  * picker that are about these writers moved here (`home-controller.test.ts`' `/models picker` block).
  */
+import { confirmClear } from './confirm-clear.test-support.js';
 import type { ModelCatalogEntry } from '@relavium/llm';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -772,6 +773,7 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
         },
       );
       typeLine('/clear');
+      confirmClear(c);
       await flush();
       expect(c.getSnapshot().session).toBe(active.session);
       expect(prior.teardown).toHaveBeenCalledOnce();

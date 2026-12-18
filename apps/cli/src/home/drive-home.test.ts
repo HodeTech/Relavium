@@ -1,3 +1,4 @@
+import { confirmClear } from '../render/tui/confirm-clear.test-support.js';
 import * as operatorSettings from '../popups/operator-settings-port.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { createCliInvocation } from '../process/invocation.js';
@@ -99,6 +100,7 @@ import { NOTES_EXPORT_ATTENTION } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import * as notesPort from '../popups/notes-port.js';
 import type { PopupHost } from '../popups/popup-host.js';
+import { currentStep, visibleRows } from '../popups/popup-reducer.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { PRICING_ACTION_SET, PRICING_NOT_RECORDED } from '../render/tui/pricing-card.js';
 import {
@@ -134,6 +136,50 @@ async function openedReport(props: RootAppProps, id: string): Promise<string> {
   });
   const content = popups.getSnapshot().frame?.steps[0]?.content;
   return content?.kind === 'report' ? content.lines.join('\n') : '';
+}
+
+// These injected renders do not mount the popup slot. Acknowledge the
+// actual frame, then navigate the same visible rows as the host.
+async function permissionReport(props: RootAppProps, category: 'commands' | 'repository') {
+  const host = props.popups;
+  if (!host) throw new Error('Missing popup host');
+  host.bindVisibility(() => true);
+  host.bindPageRows(() => 14);
+  host.bindInnerWidth(() => 66);
+  const step = () => {
+    const frame = host.getSnapshot().frame;
+    if (!frame) throw new Error('Missing Permissions');
+    return currentStep(frame);
+  };
+  const selected = () => {
+    const { state } = step();
+    return visibleRows(state)[state.selected]?.id;
+  };
+  const show = () => host.shown(host.getSnapshot());
+  show();
+  await new Promise<void>((resolve) => setTimeout(resolve, POPUP_SELECT_SETTLE_MS + 100));
+  const rows = visibleRows(step().state);
+  expect(rows.some((row) => row.id === 'commands')).toBe(category === 'commands');
+  expect(rows.some((row) => row.id === category)).toBe(true);
+  for (let left = rows.length; left > 0 && selected() !== category; left--) {
+    host.input('', { downArrow: true });
+    show();
+  }
+  expect(selected()).toBe(category);
+  host.input('', { return: true });
+  await vi.waitFor(() => expect(step().state.content.kind).toBe('report'));
+  show();
+  const content = step().state.content;
+  if (content.kind !== 'report') throw new Error('Expected the permissions report.');
+  const back = async () => {
+    host.input('', { escape: true });
+    await vi.waitFor(() => {
+      expect(step().state.content.kind).toBe('list');
+      expect(selected()).toBe(category);
+    });
+    show();
+  };
+  return { content, back };
 }
 
 /** `Esc` on the open popup: the render is injected in these tests, so nothing routes a key to the popup host but the test. */
@@ -407,6 +453,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           previous = ui.controller.getSnapshot().session;
           ui.controller.handlePaste('/clear');
           ui.controller.handleKey('', ENTER);
+          confirmClear(ui.controller);
         }
         await vi.waitFor(() => expect(builds).toBe(cut === 'fresh' ? 1 : 2), { timeout: WAIT_MS });
         await flush();
@@ -1388,8 +1435,9 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
 
     props.controller.handleKey('/', {});
     type(props, 'clear');
-    // The filter also matches /cost's "clears held estimates" description, but the name that equals the query leads: Enter runs /clear.
+    // The exact name leads. Enter opens the departure review.
     props.controller.handleKey('', ENTER);
+    confirmClear(props.controller);
     await vi.waitFor(
       () => expect(invocation.registry.activeOwners, 'NATIVE_HOME_FRESH_FORWARDING').toBe(6),
       { timeout: WAIT_MS },
@@ -1640,6 +1688,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       expect(original).toBeDefined();
       props.controller.handlePaste('/clear');
       props.controller.handleKey('', ENTER);
+      confirmClear(props.controller);
       await vi.waitFor(() => expect(permits, 'NATIVE_HOME_PENDING_FORWARDING').toHaveLength(1), {
         timeout: WAIT_MS,
       });
@@ -2004,11 +2053,10 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       timeout: WAIT_MS,
     });
     // Nothing remembered and nothing approved: the popup says so, and writes nothing into the Home's notice or the transcript.
-    const permissionContent = props.popups?.getSnapshot().frame?.steps[0]?.content;
-    expect(permissionContent).toMatchObject({ kind: 'report' });
-    if (permissionContent?.kind !== 'report') throw new Error('Expected the permissions report.');
+    const { content: permissionContent, back } = await permissionReport(props, 'commands');
     expect(permissionContent.lines).toContain('Confinement · unavailable');
     expect(permissionContent.lines).toContain('Nothing is approved for this session.');
+    await back();
     expect(props.controller.getSnapshot().notice).toBeUndefined();
     closeReport(props);
 
@@ -2462,7 +2510,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
 
   it('ADR-0145 §7: the chat the Home hosts prints its own commands in /help and in the unknown-slash hint, the rows its palette shows', async () => {
     // Wired through the REAL `startChat`: the line handler is built with the `home-chat` surface only where the Home's chat is built, and a
-    // handler built with the default would print a stand-alone chat's list (`/exit` reading "End the chat session.", no `/resume`).
+    // handler built with the default would print a stand-alone chat's list (`/exit` reading "End this chat and return to the shell.", no `/resume`).
     let captured: RootAppProps | undefined;
     const { deps } = makeDeps((p) => (captured = p));
     const drivePromise = driveHome(deps);
@@ -2497,7 +2545,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const help = await openedReport(props, 'help');
     const commandLines = help
       .split('\n')
-      .slice(1, help.split('\n').indexOf(''))
+      .slice(help.split('\n').indexOf('Commands') + 1, help.split('\n').indexOf('Elsewhere'))
       .filter((line) => line.startsWith('  /'));
     expect(
       commandLines.map((line) => line.trim().split(/\s+/u)[0]),
@@ -2505,7 +2553,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     ).toEqual((palette?.list.rows ?? []).map((row) => `/${row.command.name}`));
     expect(help).toMatch(/\/exit\s+Leave this chat and go back to the Home\./u);
     expect(help).toMatch(/\/resume\s/u);
-    expect(help).not.toContain('End the chat session.');
+    expect(help).not.toContain('End this chat and return to the shell.');
     expect(rows.length).toBe(commandLines.length);
     expect(notices().some((text) => text.startsWith('Commands:'))).toBe(false); // nothing in the transcript
     closeReport(props);
@@ -2514,15 +2562,12 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     props.controller.handlePaste('/nosuchword');
     props.controller.handleKey('', ENTER);
     await vi.waitFor(
-      () => expect(notices().some((text) => text.includes('Available:'))).toBe(true),
+      () => expect(notices().includes('Unknown command. Type / for commands.')).toBe(true),
       {
         timeout: WAIT_MS,
       },
     );
-    const hint = notices().find((text) => text.includes('Available:')) ?? '';
-    expect(hint).toBe(
-      `unknown command '/nosuchword'. Available: ${(palette?.list.rows ?? []).map((row) => `/${row.command.name}`).join(', ')}.`,
-    );
+    expect(notices().join(' ')).not.toContain('/nosuchword');
 
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)
@@ -2532,7 +2577,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     expect(await drivePromise).toBe(EXIT_CODES.success);
   });
 
-  it('ADR-0137 §3 as a popup (MVP-11 unit 8): a bare `relavium permissions` opens the read-only permissions report with no chat behind it, and ends the run when it is closed', async () => {
+  it('ADR-0137 §3 as a popup (MVP-11 unit 8): a bare `relavium permissions` opens the overview and read-only repository report with no chat behind it, and ends the run when it is closed', async () => {
     // The wired-but-dead field again: a Home built without the port would answer "not available" and every controller test would
     // still pass. This drives the REAL `driveHome` with `openPermissions` and reads what it built.
     let captured: RootAppProps | undefined;
@@ -2550,12 +2595,12 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     expect(props.controller.getSnapshot().mode).toBe('home');
     expect(props.controller.getSnapshot().session, 'no chat behind it').toBeUndefined();
     expect(popups.getSnapshot().frame?.spec.origin).toBe('home');
-    const content = popups.getSnapshot().frame?.steps[0]?.content;
-    expect(content?.kind, 'a report, not a list of anything approved').toBe('report');
-    const text = content?.kind === 'report' ? content.lines.join('\n') : '';
+    const { content, back } = await permissionReport(props, 'repository');
+    const text = content.lines.join('\n');
     expect(text).toContain('Nothing is approved here. Commands are approved in a chat.');
     expect(text).not.toContain('This session');
-    // Esc closes it, and the run ends with it: the popup was the whole job.
+    await back();
+    // Closing the overview ends this invocation.
     popups.input('', { escape: true });
     expect(await drivePromise).toBe(EXIT_CODES.success);
   });
@@ -3340,6 +3385,7 @@ workflow:
       // `/clear` carries the agent the session holds: the same grant, no reading of a file again.
       props.controller.handlePaste('/clear');
       props.controller.handleKey('', ENTER);
+      confirmClear(props.controller);
       await vi.waitFor(
         () => expect(props.controller.getSnapshot().session?.sessionId).not.toBe(first.sessionId),
         { timeout: WAIT_MS },
@@ -3387,6 +3433,7 @@ workflow:
       const first = props.controller.getSnapshot().session;
       props.controller.handlePaste('/clear');
       props.controller.handleKey('', ENTER);
+      confirmClear(props.controller);
       await vi.waitFor(
         () => expect(props.controller.getSnapshot().session?.sessionId).not.toBe(first?.sessionId),
         { timeout: WAIT_MS },
@@ -3816,13 +3863,13 @@ workflow:
     });
   });
 
-  describe('ADR-0137 §3 as a popup (MVP-11 unit 8): the bare Home’s `/permissions` is a read-only report', () => {
+  describe('ADR-0137 §3 as a popup (MVP-11 unit 8): the bare Home’s `/permissions` includes a read-only repository report', () => {
     const hostOf = (props: RootAppProps): PopupHost => {
       if (props.popups === undefined) throw new Error('the Home was rendered without a popup host');
       return props.popups;
     };
 
-    it('opens without any selectable row: nothing is approved outside a chat', async () => {
+    it('keeps repository entries read-only outside a chat', async () => {
       let captured: RootAppProps | undefined;
       const { deps } = makeDeps((p) => (captured = p));
       const drivePromise = driveHome({ ...deps, openPermissions: true });
@@ -3832,17 +3879,16 @@ workflow:
       await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
         timeout: WAIT_MS,
       });
-      const frame = popups.getSnapshot().frame;
-      const content = frame?.steps[frame.stepIndex]?.content;
-      expect(content?.kind).toBe('report');
-      expect(
-        content?.kind === 'report' ? content.lines.join('\n') : '',
-        'the note says where approvals live',
-      ).toContain('Nothing is approved here. Commands are approved in a chat.');
+      const { content, back } = await permissionReport(props, 'repository');
+      const reportIndex = popups.getSnapshot().frame?.stepIndex;
+      expect(content.lines.join('\n'), 'the note says where approvals live').toContain(
+        'Nothing is approved here. Commands are approved in a chat.',
+      );
       popups.input('d', {});
       expect(popups.getSnapshot().frame?.stepIndex, 'a read-only report arms no withdrawal').toBe(
-        0,
+        reportIndex,
       );
+      await back();
       popups.input('', { escape: true });
       expect(await drivePromise).toBe(EXIT_CODES.success);
     });
@@ -3872,9 +3918,11 @@ workflow:
       await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
         timeout: WAIT_MS,
       });
+      const first = await permissionReport(props, 'repository');
       expect(shown()).toContain('npm test');
       // The two lists are told apart by their counts (3 and 2 here, so a swap shows); the rows show the commands first.
       expect(shown()).toContain('(3 commands, 2 patterns)');
+      await first.back();
       popups.input('', { escape: true });
       expect(popups.getSnapshot().open).toBe(false);
 
@@ -3888,9 +3936,11 @@ workflow:
       await vi.waitFor(() => expect(popups.getSnapshot().frame?.spec.id).toBe('permissions'), {
         timeout: WAIT_MS,
       });
+      const second = await permissionReport(props, 'repository');
       expect(shown()).toContain('cargo test');
       expect(shown()).toContain('(2 commands, 3 patterns)');
       expect(shown()).not.toContain('npm test');
+      await second.back();
       popups.input('', { escape: true });
       props.controller.handleKey('c', CTRL_C);
       props.controller.handleKey('c', CTRL_C);
@@ -4125,6 +4175,7 @@ workflow:
     const old = session()?.sessionId;
     props.controller.handlePaste('/clear');
     props.controller.handleKey('', ENTER);
+    confirmClear(props.controller);
     await vi.waitFor(() => expect(limits).toHaveLength(3), { timeout: WAIT_MS });
     await vi.waitFor(() => expect(session()?.sessionId).toBeTruthy(), { timeout: WAIT_MS });
     await vi.waitFor(() => expect(session()?.sessionId).not.toBe(old), { timeout: WAIT_MS });
@@ -5293,6 +5344,7 @@ workflow:
         } else if (surface === 'cleared') {
           type(props, '/clear');
           props.controller.handleKey('', ENTER);
+          confirmClear(props.controller);
           await vi.waitFor(
             () => {
               expect(props.controller.getSnapshot().session).not.toBe(first);

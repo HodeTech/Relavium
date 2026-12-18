@@ -1,0 +1,356 @@
+import { permissionsCommand } from './permissions-command.js';
+import { readPermissions, type PermissionsSnapshot } from '../permissions/chat-permissions.js';
+import { openAccess, toolRefresh } from './access-navigation.js';
+import { inspectAccess, type AccessFacts } from './access-summary.js';
+import { openMcpManagement } from './mcp-management-session.js';
+import { openMcpProgramApprovals } from './mcp-program-approvals.js';
+import { homePermissionsContent, recentDecisionsContent } from './permissions-popup.js';
+import type { PopupContext, PopupOpenResult } from './popup-host.js';
+import type { PopupListRow } from './frame-model.js';
+import { openSettings, type SettingsOpenRequest } from './settings-port.js';
+import { startPopupWork } from './popup-work.js';
+
+type Category =
+  | 'commands'
+  | 'decisions'
+  | 'web'
+  | 'mcp'
+  | 'repository'
+  | 'auto'
+  | 'programs'
+  | 'refresh'
+  | 'reload'
+  | 'context';
+const unreadable = 'Cannot verify';
+function read<T>(fn: () => T) {
+  try {
+    return fn();
+  } catch {
+    return undefined;
+  }
+}
+const heading = (label: string): PopupListRow => ({
+  id: label,
+  label,
+  section: true,
+  enabled: false,
+  sectionStyle: 'divider' as const,
+});
+
+/** An offline directory of the actual editors. Failures belong to their
+ * own row, even when a later withdrawal changes the authorization state. */
+export function openAccessOverview(
+  initial: SettingsOpenRequest,
+  commands: (parent: PopupContext, back: () => void) => void,
+  initialRow?: Category,
+): PopupOpenResult {
+  const request = permissionsCommand(initial);
+  const { host, port, origin } = request;
+  const { operator, permissions } = port;
+  if (!permissions || !operator) return { opened: false, reason: 'closed' };
+  const { web } = operator;
+  const refresh = toolRefresh(request);
+  const home = permissions.port.surface === 'project';
+  let local: PermissionsSnapshot | undefined;
+  let webFacts: AccessFacts | undefined;
+  let epoch = 0;
+  const overview = (context: PopupContext) => {
+    const grants = local?.session;
+    const counts = grants
+      ? grants.length +
+        ' exact · ' +
+        (local?.kindGrant ? 1 : 0) +
+        ' kind · ' +
+        (local?.toolGrants?.length ?? 0) +
+        ' tools'
+      : unreadable;
+    const rows: PopupListRow[] = [
+      ...(!home
+        ? [
+            heading('This chat'),
+            {
+              id: 'commands',
+              label: 'Commands and tools',
+              tag: counts,
+              effect: 'Review active approvals, paused kinds and isolation.',
+            },
+            {
+              id: 'decisions',
+              label: 'Recent decisions',
+              tag: local?.decisions ? local.decisions.total + ' recorded' : unreadable,
+              effect: local?.decisions?.dropped
+                ? 'Some decisions could not be recorded.'
+                : 'History only. Review current approvals separately.',
+            },
+          ]
+        : []),
+      heading('This project'),
+      {
+        id: 'web',
+        label: 'Web access',
+        tag: web ? 'Search · ' + (webFacts?.search ?? 'Checking') : 'Unavailable',
+        effect: web
+          ? 'Pages · ' +
+            (webFacts?.pages ?? 'Checking') +
+            ' · ' +
+            (webFacts?.service ?? 'Review access')
+          : 'Project access is unavailable here.',
+      },
+      {
+        id: 'mcp',
+        label: 'MCP servers',
+        tag: operator.mcp ? 'Inspect tools' : 'Unavailable',
+        effect: 'Review attachments, connections and separate Auto access.',
+      },
+      {
+        id: 'repository',
+        label: 'Repository commands',
+        tag: !local || local.allowlist?.ok === false ? unreadable : 'View only',
+        effect: 'Repository entries cannot authorize execution.',
+      },
+      ...(refresh
+        ? [
+            {
+              id: 'refresh',
+              label: 'Refresh tools',
+              effect: 'Reconnect approved servers. Session approvals can end.',
+            },
+          ]
+        : []),
+      heading('This device'),
+      {
+        id: 'auto',
+        label: 'Auto and command isolation',
+        tag: read(() => permissions.confinement?.peek()?.kind) ?? 'Unverified',
+        effect: 'Review Auto safeguards, isolation and reviewer settings.',
+      },
+      {
+        id: 'programs',
+        label: 'Local program approvals',
+        effect: 'Review remembered MCP starts on this device.',
+      },
+      {
+        id: 'context',
+        label: 'Instructions and skills',
+        effect: 'Review local context settings and their limits.',
+      },
+      {
+        id: 'reload',
+        label: 'Reload local status',
+        effect: 'Recheck local settings without connecting.',
+      },
+    ];
+    const mode = read(() => permissions.mode?.());
+    context.setContent(
+      0,
+      {
+        kind: 'list',
+        lead: home
+          ? 'Home · Project and device settings'
+          : 'This chat · ' + (mode ?? 'Mode unknown'),
+        initialRow,
+        rows,
+      },
+      [
+        ...(web ? [{ key: 'w', verb: 'Web' }] : []),
+        ...(operator.mcp ? [{ key: 'm', verb: 'MCP' }] : []),
+        ...(!home ? [{ key: 'r', verb: 'decisions' }] : []),
+        ...(refresh ? [{ key: 't', verb: 'refresh tools' }] : []),
+      ],
+      'inspect',
+    );
+  };
+  const reload = (context: PopupContext) => {
+    const readAt = ++epoch;
+    local = read(permissions.port.load);
+    webFacts = undefined;
+    overview(context);
+    if (!web) return;
+    const active = () =>
+      !context.signal.aborted &&
+      epoch === readAt &&
+      context.stepIndex() === 0 &&
+      host.getSnapshot().frame?.runId === context.runId;
+    const fail = () => {
+      if (active()) {
+        webFacts = { search: unreadable, pages: unreadable, domains: unreadable };
+        overview(context);
+      }
+    };
+    startPopupWork(
+      port.workOwner,
+      async () => {
+        try {
+          await web.ready();
+          if (!active()) return;
+          const facts = await inspectAccess(web, context.signal);
+          if (active()) {
+            webFacts = facts;
+            overview(context);
+          }
+        } catch {
+          fail();
+        }
+      },
+      fail,
+    );
+  };
+  const select = (context: PopupContext, id?: string) => {
+    const back = () => reload(context);
+    const restore = (category: Category) => {
+      const result = openAccessOverview(request, commands, category);
+      return result.opened ? result.context : undefined;
+    };
+    switch (id) {
+      case 'commands':
+        return commands(context, back);
+      case 'decisions': {
+        const decisions = local?.decisions;
+        context.setContent(
+          1,
+          decisions?.rows.length
+            ? recentDecisionsContent(decisions)
+            : {
+                kind: 'report',
+                lines: decisions
+                  ? [
+                      decisions.dropped
+                        ? 'Some approval decisions could not be recorded.'
+                        : 'No decisions recorded.',
+                    ]
+                  : ['Cannot read recent decisions. Reload local status.'],
+              },
+        );
+        context.goToStep(1);
+        return;
+      }
+      case 'repository': {
+        const snapshot = home
+          ? local
+          : read(() =>
+              readPermissions({
+                session: undefined,
+                allowlist: () => {
+                  const { chat } = operator.load().config;
+                  return { commands: chat.allowedCommands, globs: chat.allowedCommandGlobs };
+                },
+              }),
+            );
+        context.setContent(
+          2,
+          snapshot?.allowlist
+            ? homePermissionsContent(snapshot)
+            : { kind: 'report', lines: ['Repository commands unavailable.'] },
+        );
+        context.goToStep(2);
+        return;
+      }
+      case 'web':
+        openAccess(request, context, () => restore('web'), back);
+        return;
+      case 'mcp': {
+        if (!operator.mcp) return context.notify('MCP unavailable here.');
+        const launch = (
+          parent: PopupContext,
+          selection?: import('../mcp/registration-review.js').McpRegistrationSelection,
+        ) => {
+          openMcpManagement(
+            request,
+            parent,
+            selection,
+            (current) => {
+              const restored = restore('mcp');
+              if (restored) launch(restored, current);
+            },
+            (current) => {
+              if (current === context) back();
+            },
+          );
+        };
+        launch(context);
+        return;
+      }
+      case 'auto':
+      case 'context':
+        context.close();
+        void openSettings({
+          ...request,
+          command: 'operator',
+          section: id === 'auto' ? 'safeguards' : 'context',
+          returnToSettings: () => {
+            restore(id);
+          },
+        }).catch(() => port.announce('Settings unavailable.'));
+        return;
+      case 'programs':
+        openMcpProgramApprovals(request, context, back);
+        return;
+      case 'refresh':
+        if (refresh) context.goToStep(3);
+        return;
+      case 'reload':
+        back();
+        return;
+    }
+  };
+  const result = host.openForUser(
+    {
+      id: 'permissions',
+      title: '/permissions',
+      origin,
+      rail: 'path',
+      steps: [
+        { name: 'Permissions', content: { kind: 'loading', what: 'Reading permissions' } },
+        { name: 'Recent decisions', back: 0, content: { kind: 'report', lines: [] } },
+        { name: 'Repository commands', back: 0, content: { kind: 'report', lines: [] } },
+        {
+          name: 'Refresh tools',
+          back: 0,
+          enter: 'refresh',
+          deliberateEnter: true,
+          content: {
+            kind: 'report',
+            lines: [
+              'Reconnect approved tools in this chat.',
+              'Keep the provider, model, effort and mode.',
+              'Session approvals can end. Saved permissions remain.',
+              'New device domains still require a restart.',
+            ],
+          },
+        },
+      ],
+    },
+    {
+      enter(context, row) {
+        if (context.stepIndex() === 0) select(context, row?.id);
+        else if (context.stepIndex() === 3 && refresh) {
+          context.close();
+          refresh();
+        }
+      },
+      control(context, key) {
+        if (context.stepIndex() === 0)
+          select(
+            context,
+            key === 'w'
+              ? 'web'
+              : key === 'm'
+                ? 'mcp'
+                : key === 'r'
+                  ? 'decisions'
+                  : key === 't'
+                    ? 'refresh'
+                    : undefined,
+          );
+      },
+      stepChanged(context, _from, to) {
+        if (to === 0) reload(context);
+      },
+      closed(reason) {
+        if (reason === 'escape') request.returnToSettings?.();
+      },
+    },
+  );
+  if (result.opened) reload(result.context);
+  return result;
+}

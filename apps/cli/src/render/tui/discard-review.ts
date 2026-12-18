@@ -87,7 +87,11 @@ function describe(
     if (messages) losses.push(count(messages, 'paused message'));
     if (files) losses.push(count(files, 'saved attachment'));
   }
-  if (losses.length === 0) return undefined;
+  const fresh = 'The current chat will end. Saved messages remain in history.';
+  if (!losses.length)
+    return action === 'clear'
+      ? { question: 'Start a new chat?', detail: fresh, verb: 'Start fresh' }
+      : undefined;
   const loss = losses.join(' and ');
   if (action === 'draft' || action === 'queue')
     return {
@@ -108,7 +112,12 @@ function describe(
           : 'Exit Relavium';
   return {
     question: destination + ' and discard ' + loss + '?',
-    detail: action === 'cancel' ? 'End this chat and stop its turn.' : undefined,
+    detail:
+      action === 'clear'
+        ? fresh
+        : action === 'cancel'
+          ? 'End this chat and stop its turn.'
+          : undefined,
     verb: 'Discard and continue',
   };
 }

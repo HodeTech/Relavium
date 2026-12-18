@@ -38,13 +38,15 @@ interactive build on `main` for maintainer validation.
 remain open.
 
 ```bash
-# 1 · Open Home and connect a provider through its native masked setup
+# 1 · Open Home. The development build offers Try a sample workflow on first launch.
 relavium
-#     /providers manages keys; eligible standard environment keys ask for consent.
+#     Review Ada and 3, then use Ctrl+Y to run the example locally.
+#     /providers manages connections and reviews eligible environment keys.
 
-# 2 · Initialize this project, then start talking in the same Home
-#     /init previews its directories before creation; /resume finds saved conversations.
-#     /export ships a proven conversation into .relavium/workflows/.
+# 2 · Type a message on Home to start a chat.
+#     /resume finds saved conversations. Tab searches other folders.
+#     /init previews optional project setup. /create starts a definition.
+#     /export in a chat saves a scaffold in .relavium/workflows/.
 
 # 3 · Own every run — execute the workflow, streaming live (or --json for CI)
 relavium run ./my-workflow.relavium.yaml --input file=./src/index.ts

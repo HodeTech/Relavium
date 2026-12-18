@@ -7,7 +7,7 @@ import { CHAT_KEYBOARD_OPTIONS } from '../render/tui/composer-keyboard.js';
 import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
 import type { SavedDraft } from '../authoring/draft.js';
 import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
-import { resolveChatAgent } from '../chat/agent-source.js';
+import { defaultChatModel, resolveChatAgent } from '../chat/agent-source.js';
 import { installedNetworkProfiles } from '../web/installed-profiles.js';
 import { homeWebRecipients } from './network-recipients.js';
 import { inferProviderFromModel } from '../chat/default-agent.js';
@@ -36,6 +36,8 @@ import {
   RESUME_STEP,
   resumePopup,
   runSessionPicker,
+  type SessionPickerMemory,
+  sameSelectedChat,
 } from './session-picker.js';
 import type { FramedFlow } from './framed-flow.js';
 import { isDefaultModelCancelled, withDefaultModelCard } from '../chat/default-model-save.js';
@@ -173,7 +175,11 @@ import { openUnreadableRun } from '../popups/unreadable-run-port.js';
 import { createNotificationChannel, type NotificationSource } from '../popups/notifications.js';
 import { createPopupHost, type PopupHost } from '../popups/popup-host.js';
 import { nativePromptFits } from '../render/tui/native-prompt-acknowledgement.js';
-import { createProviderSetupCoordinator, sampleProviderSetup } from './provider-setup.js';
+import {
+  createProviderSetupCoordinator,
+  keyCheckTimedOut,
+  sampleProviderSetup,
+} from './provider-setup.js';
 import { createPortableProviderSetup } from './portable-provider-setup.js';
 import type { OnboardingDefaultResult } from '../onboarding/wizard.js';
 import {
@@ -205,6 +211,7 @@ import {
   type HomeChatSession,
   type HomeController,
   type HomeControllerState,
+  type HomeConnectionIssue,
   type HomeModelsPort,
 } from '../render/tui/home-controller.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -819,21 +826,43 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // The runs it answers are this directory's, by the one root the lists use; its legs still work in the cwd as spelled.
       projectRoot: here,
     }));
-    // The key presence the Home last sampled (when it opened, and after a provider run): the `/doctor` popup falls back on it for a key it could
-    // not read in time. Booleans only, never a value.
+    // Only availability and source labels cross the UI boundary. A timeout is never proof that a key is missing.
     let keySample: readonly DoctorKeySample[] = [];
+    let observations: ReturnType<typeof sampleProviderSetup> = [];
     let selectedChat = () => applyProjectModelDefault(initialConfig, opened.db).config.chat;
-    const sampleProviderState = () => {
-      keySample = sampleProviderSetup(providers).map(({ id, availability }) => ({
+    const sampleProviderState = (checked?: ReturnType<typeof sampleProviderSetup>) => {
+      let connectionIssue: HomeConnectionIssue | undefined;
+      try {
+        observations = checked ?? sampleProviderSetup(providers);
+      } catch (cause) {
+        if (!keyCheckTimedOut(cause)) throw cause;
+        observations = [];
+        connectionIssue = 'unchecked';
+      }
+      keySample = observations.map(({ id, availability }) => ({
         id,
+        status: availability.status,
         usable: availability.status === 'usable',
       }));
       const hasNativeConnection = keySample.some((entry) => entry.usable);
-      let defaultAvailable = hasNativeConnection;
+      let defaultAvailable = false;
+      if (connectionIssue === 'unchecked')
+        return { keyless: true, modelSetupRequired: false, connectionIssue };
       try {
         const chat = selectedChat();
         const next = nextChatSettings(chat, config.chat);
         const { defaultProvider, defaultModel, defaultDeployment } = next;
+        if (defaultModel === undefined && hasNativeConnection) {
+          const starter = defaultChatModel({
+            defaultModel,
+            ...(defaultProvider === undefined ? {} : { defaultProvider }),
+            hasKey: (id) => keySample.some((entry) => entry.id === id && entry.usable),
+          });
+          defaultAvailable =
+            keySample.some((entry) => entry.id === starter.provider && entry.usable) &&
+            (!requiresVerifiedChatPricing(chat) ||
+              reviewedModelSatisfiesChatCap(providers, defaultDeployment));
+        }
         if (defaultModel !== undefined) {
           const legacy =
             defaultProvider === undefined
@@ -854,13 +883,27 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       } catch (cause) {
         if (cause instanceof CliError && cause.code === 'invalid_invocation')
           defaultAvailable = false;
-        else if (!(cause instanceof ConfigError)) throw cause;
+        else if (cause instanceof ConfigError) connectionIssue = 'unchecked';
+        else throw cause;
       }
-      if (defaultAvailable) return { keyless: false, modelSetupRequired: false };
+      if (defaultAvailable)
+        return { keyless: false, modelSetupRequired: false, connectionIssue: undefined };
       const hasConnection =
         hasNativeConnection ||
         hasLocalReviewedConnection(opened.db, now(), globalConfigDir(homeDir), deps.io.env);
-      return { keyless: !hasConnection, modelSetupRequired: hasConnection };
+      if (!hasConnection && connectionIssue === undefined) {
+        connectionIssue =
+          (
+            [
+              'present-standard-not-allowed',
+              'repair-required',
+              'ineligible-custom-endpoint',
+              'unavailable',
+            ] as const
+          ).find((issue) => observations.some((entry) => entry.availability.status === issue)) ??
+          'missing';
+      }
+      return { keyless: !hasConnection, modelSetupRequired: hasConnection, connectionIssue };
     };
     let providerState = sampleProviderState();
     const refreshProviderState = () => {
@@ -1020,6 +1063,30 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // The Home draws the setup as its `/providers` popup (ADR-0148 §1, ADR-0146 §6) and remembers a skip of the automatic first run.
       popup: true,
       rememberSkip: true,
+      sample: {
+        cached: () => observations,
+        plain: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
+        chord: promptFlow.chord,
+      },
+      references: (provider) => {
+        const prefs = startingModes.read(deps.global.cwd).globalConfig?.preferences;
+        const next = nextChatSettings(selectedChat(), config.chat);
+        const saved =
+          prefs?.default_provider ??
+          (prefs?.default_model ? inferProviderFromModel(prefs.default_model) : undefined);
+        const current =
+          next.defaultProvider ??
+          (next.defaultModel
+            ? inferProviderFromModel(next.defaultModel)
+            : keySample.find((item) => item.usable)?.id);
+        const match = (id: string | undefined) =>
+          id === undefined ? 'unknown' : id === provider ? 'this provider' : 'other provider';
+        const globalReference =
+          prefs?.default_model === undefined && prefs?.default_provider === undefined
+            ? 'unset'
+            : match(saved);
+        return 'Global default · ' + globalReference + ' / Next chat · ' + match(current);
+      },
       archiveNativeConnection: providerStore.archive,
       nativeModels: { ...modelCatalog, saveDefault: writeStarterDefault },
       wizard: {
@@ -1051,9 +1118,14 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             preferredProvider,
             catalogUpdateRoute,
           );
-          if (homeInputSealed) return;
+          if (homeInputSealed || result.sampleOnly) return;
           const next = refreshProviderState();
-          controller?.setProviderState(next.keyless, undefined, next.modelSetupRequired);
+          controller?.setProviderState(
+            next.keyless,
+            undefined,
+            next.modelSetupRequired,
+            next.connectionIssue,
+          );
           // What the popup did not say itself (a skip, a setup that could not show its Done step) is ONE notification on the Home's channel,
           // never a Home notice or a transcript line (ADR-0148 §6).
           if (result.notice !== undefined) notifications.notify(result.notice, homeAnnouncements);
@@ -1107,6 +1179,19 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       ...(ownership === undefined ? {} : { workOwner: ownership.surface.work }),
       clipboard,
       cachedKeys: () => keySample,
+      checkedKeys: (checked) => {
+        if (homeInputSealed) return;
+        providerState =
+          checked === undefined
+            ? { keyless: true, modelSetupRequired: false, connectionIssue: 'unchecked' }
+            : sampleProviderState(checked);
+        controller?.setProviderState(
+          providerState.keyless,
+          undefined,
+          providerState.modelSetupRequired,
+          providerState.connectionIssue,
+        );
+      },
       plainGlyphs: deps.global.display?.snapshot().plainGlyphs ?? !deps.global.color,
       // The doctor's remedy is a HAND-OFF (maintainer, 2026-11-25; MVP-11 unit 6): `Enter` on a failing key row closes the doctor and opens
       // `/providers` on the Home, through the Home's own opening gate (a refusal is one notification); `Esc` there returns to the Home. The
@@ -1319,6 +1404,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       opts: {
         readonly open: boolean;
         readonly driverChat: ResolvedChatConfig;
+        readonly driverLimits: ReturnType<typeof delegationLimits>;
         readonly current: () => boolean;
         readonly usedNext?: InvocationModelDefault | undefined;
         readonly initialSequenceNumber?: number;
@@ -1465,7 +1551,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             store,
             persister,
             doctorProbes: chatDoctorProbes,
-            driverLimits: delegationLimits(opts.driverChat),
+            driverLimits: opts.driverLimits,
             startingModes,
             sendGuard,
             authoringServices: { providers, mcpSecretResolver },
@@ -1666,6 +1752,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           return teardownWork;
         };
         const chat: HomeChatSession = {
+          toolChoice: built.toolChoice,
           buildCurrent: opts.current,
           clear: (signal) => startChat(built, undefined, signal),
           resumeAfterFailedClear,
@@ -2034,6 +2121,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           store.notice('Resume the previous chat and open /undo to see its covered changes.');
         return wireHomeChatSession(runtime, built, store, {
           driverChat: start.loaded.config.chat,
+          driverLimits: delegationLimits(start.loaded.config.chat, start.loaded),
           open: true,
           delegationPort,
           current: () => !clearSignal?.aborted && start.current(),
@@ -2327,6 +2415,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           transferred = true;
           return await wireHomeChatSession(runtime, built, store, {
             driverChat: start.loaded.config.chat,
+            driverLimits: delegationLimits(start.loaded.config.chat, start.loaded),
             open: false,
             // The picker releases its signal on successful close, before adoption.
             // Only the controller's model switch owns a signal across publication.
@@ -2384,6 +2473,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     };
     /** The `/resume` popup while the controller holds it open ({@link resumeFrame}): the picker and the restore are its two stages. */
     let resumeFlow: FramedFlow | undefined;
+    const resumeMemory: SessionPickerMemory = {};
     /**
      * `/resume` as ONE popup (ADR-0148 §1, MVP-11 unit 6): the controller runs its resume's stages (the picker, the check that the session is
      * not the one open, the restore) inside this frame, so nothing closes between the picker and the restore and the popup's opening settle runs
@@ -2402,6 +2492,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         await run();
       } finally {
         resumeFlow = undefined;
+        delete resumeMemory.confirmed;
         await framed.end();
       }
     };
@@ -2421,6 +2512,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // Discovery scope never grants authority. Check the canonical context, not the indexed picker column.
         if (loaded.session.context.workingDir !== fsPolicyWorkspace(fsPolicy))
           return { notice: RESUME_ANOTHER_DIRECTORY };
+        if (resumeMemory.confirmed && !sameSelectedChat(resumeMemory, loaded.session))
+          return { notice: 'Saved chat changed. Choose again in /resume.' };
         // The restore is the `/resume` popup's second step (MVP-11 unit 6): inside the one frame the controller holds from the picker to here
         // (`resumeFrame`), or a frame of its own when it is asked directly. Its wait and its retry question are drawn there, `Esc` cancels it.
         const flow = resumeFlow ?? resumePopup(promptFlow, 'home');
@@ -2442,6 +2535,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           flow.note('');
           restoring.busy(RESUME_RESTORING);
           if (!requested.current()) throw superseded();
+          // A retry can keep the prompt open while another process changes the target.
+          if (resumeMemory.confirmed) {
+            const current = opened.store.loadSession(sessionId);
+            if (!current?.agentSnapshot || !sameSelectedChat(resumeMemory, current))
+              return { notice: 'Saved chat changed. Choose again in /resume.' };
+          }
           const built = await restoreChat(sessionId, undefined, transcript, true, loaded, signal);
           if (signal.aborted) {
             await built.teardown();
@@ -3189,9 +3288,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         reseatChat,
         resumeChat,
         resumeFrame,
+        resumed: () => {
+          delete resumeMemory.current;
+        },
         // The picker is the `/resume` popup's first step, inside the frame `resumeFrame` holds (the raw card only when asked outside it).
         pickSession: () =>
           runSessionPicker({
+            memory: resumeMemory,
             flow: resumeFlow ?? promptFlow,
             store: opened.store,
             cwd: fsPolicyWorkspace(fsPolicy),
@@ -3276,6 +3379,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         },
         providerSetup: {
           initialKeyless: providerState.keyless,
+          initialIssue: providerState.connectionIssue,
+          sample: providerSetup.sample,
           initialModelSetupRequired: providerState.modelSetupRequired,
           open: (options) =>
             openProviders(
@@ -3377,7 +3482,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         );
       };
       const openAutomaticSetup = (): void => {
-        if (!providerState.keyless) return;
+        if (!providerState.keyless || providerState.connectionIssue === 'unchecked') return;
         automaticSetupStarted = true;
         const operation = () => openProviders('automatic');
         // Admission is synchronous: `enter` throws when the owner has stopped admitting before the Home's input was sealed, and this runs

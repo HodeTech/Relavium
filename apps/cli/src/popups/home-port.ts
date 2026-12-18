@@ -25,6 +25,7 @@ import type { PopupPortBase } from './popup-work.js';
 
 /** What `/help` lists beside the commands: the Home's keys, as the controller's table gives them (`HOME_KEYS`). */
 export interface HomeHelpPort {
+  readonly availability?: import('../render/tui/palette-entries.js').PaletteContext;
   readonly keys: readonly { readonly keys: string; readonly verb: string }[];
 }
 
@@ -70,6 +71,8 @@ export interface WorkflowsAt {
 
 /** What `/workflows` reads and starts. */
 export interface HomeWorkflowsPort {
+  readonly sample?: () => void;
+  readonly onCatalogRead?: (empty: boolean | undefined) => void;
   /** The catalogue and its pins and last runs, read now (the `/workflows` popup's own read). May throw: the popup says so. */
   readonly read: DefinedPort['read'];
   /** The detail of the file at `path` (a catalog entry's own path). May throw a `CliError`. Absent ⇒ the detail says it cannot be read. */

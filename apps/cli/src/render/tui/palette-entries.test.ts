@@ -57,7 +57,9 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     const byName = (surface: PaletteSurface, name: string): PaletteEntry | undefined =>
       buildPaletteEntries(surface, HOME).find((entry) => entry.command.name === name);
     expect(byName('home', 'exit')?.description).toBe('Leave Relavium.');
-    expect(byName('standalone-chat', 'exit')?.description).toBe('End the chat session.');
+    expect(byName('standalone-chat', 'exit')?.description).toBe(
+      'End this chat and return to the shell.',
+    );
     expect(byName('home-chat', 'exit')?.description).toBe(
       'Leave this chat and go back to the Home.',
     );
@@ -82,13 +84,12 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     }
   });
 
-  it('marks /resume dim when there is nothing to resume, and reads an unknown fact as enabled', () => {
+  it('keeps all-folder discovery available even with no recent chats', () => {
     const resume = (hasSavedSessions: boolean | undefined) =>
       buildPaletteEntries('home', { ...HOME, hasSavedSessions }).find(
         (entry) => entry.command.name === 'resume',
       );
-    expect(resume(false)?.enabled).toBe(false);
-    expect(resume(false)?.reason).toBe('nothing to resume');
+    expect(resume(false)?.enabled).toBe(true);
     expect(resume(true)?.enabled).toBe(true);
     expect(resume(undefined)?.enabled, 'the snapshot has not said').toBe(true);
     // The chat the Home hosts does not know the saved sessions (its snapshot may predate this Home's chats): unknown ⇒ enabled.
@@ -163,7 +164,7 @@ describe('the row `/` then `Enter` lands on is never destructive and never ends 
 
   it('finds the first and the last row that can act, and 0 when none can', () => {
     const entries = buildPaletteEntries('home', { ...HOME, hasSavedSessions: false });
-    expect(firstEnabledIndex(entries)).toBe(1);
+    expect(firstEnabledIndex(entries)).toBe(0);
     expect(lastEnabledIndex(entries), '/clear is dim, /exit is last').toBe(entries.length - 1);
     expect(firstEnabledIndex([])).toBe(0);
     expect(lastEnabledIndex([])).toBe(0);

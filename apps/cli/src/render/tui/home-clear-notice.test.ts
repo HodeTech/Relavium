@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { clearedNotice } from '../../chat/repl-info.js';
 import type { HomeSnapshot } from '../../home/home-store.js';
@@ -62,6 +62,18 @@ describe('the notice a /clear in the chat the Home hosts opens the fresh convers
     expect(c.getSnapshot().session).toBe(first);
     c.handlePaste('/clear');
     c.handleKey('', ENTER);
+    const review = c.discard.getSnapshot();
+    expect(review?.question).toBe('Start a new chat?');
+    if (!review) throw new Error('missing departure review');
+    c.discard.shown(review, () => true);
+    c.handleKey('', ENTER);
+    expect(c.getSnapshot().session).toBe(first);
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 3000);
+    try {
+      c.handleKey('y', { ctrl: true });
+    } finally {
+      clock.mockRestore();
+    }
     await flush();
     await flush();
     expect(c.getSnapshot().session, 'the chat was swapped for the fresh one').toBe(fresh);

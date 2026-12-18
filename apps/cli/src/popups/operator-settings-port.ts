@@ -83,6 +83,11 @@ export interface WebPermissionsPort {
   readonly pages?: () => PageSettings;
   readonly publicWeb?: true;
   readonly pagesVisible?: () => boolean;
+  /** Read-only overview. No form, journal refresh or new admission. */
+  readonly inspect?: () => {
+    readonly pages?: () => PageSettings;
+    readonly domains: () => ReturnType<WebPermissionsPort['refresh']>;
+  };
   readonly runtimeTools?: boolean;
   readonly configuredAuto?: () => boolean;
   search?(this: void, signal: AbortSignal): Promise<import('../web/guided-setup.js').GuidedSetup>;
@@ -171,6 +176,8 @@ export interface OperatorSettingsPort {
   readonly assertMaintenanceAdmitting?: () => void;
   /** The driver keeps these limits. The chat token limit reloads before each user turn. */
   readonly activeCostWarn?: boolean;
+  readonly activeSources?: import('../delegation/driver-limits.js').DriverSources;
+  readonly workerAvailable?: boolean;
   readonly activeBudgets?: Readonly<
     Record<Exclude<BudgetKey, 'chat_max_total_tokens'>, number | undefined>
   >;
@@ -231,6 +238,37 @@ export function createOperatorSettingsPort(
     prepare: (id, value) => prepareOperatorSetting(id, value, writeOptions()),
     prepareRestore: () => preparePreferenceRestore(writeOptions()),
     web: {
+      ...(runtime.inspectHttp
+        ? {
+            inspect() {
+              assertAdmitting();
+              const snapshot = runtime.inspectHttp?.(cwd);
+              if (!snapshot) throw new Error('HTTP status unavailable');
+              const { loaded, http } = snapshot;
+              const saved = loaded.globalConfig?.chat_http?.allowed_domains ?? [];
+              return {
+                ...(!explicit
+                  ? {
+                      pages() {
+                        if (!mcpAccess?.profiles.publicWeb) checkPageRefresh(http);
+                        return pageSettings(
+                          { home: runtime.homeDir, cwd },
+                          http,
+                          saved,
+                          mcpAccess,
+                          assertAdmitting,
+                        );
+                      },
+                    }
+                  : {}),
+                domains() {
+                  checkPageRefresh(http);
+                  return { saved, effective: http.domains() };
+                },
+              };
+            },
+          }
+        : {}),
       ...(catalogOptions?.chatSave ? { chatSave: catalogOptions.chatSave } : {}),
       standardFile,
       ...(mcpAccess && catalogOptions && !explicit
