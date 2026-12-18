@@ -727,22 +727,36 @@ describe('the sentence after an answer says what the answer did (unit 8 fix wave
 describe('ordinary text at a parked gate', () => {
   const input = gate('typed', { gateType: 'input', accepts: ['input_provided', 'rejected'] });
   const enter = { return: true };
-  it.each(['\u2800', '\u{16fe4}', '\u{1d159}', ' \u2800\u200d\u2800 '])(
-    'keeps a blank display pending (%#)',
-    (value) => {
-      const { card, resume } = rig([input]);
-      card.input('', enter);
-      card.paste(value);
-      const shown = projectRunCard(state(card), { columns: 80, rows: 24, nowMs: 0 })
-        .rows.map((row) => row.text)
-        .join('\n');
-      expect(shown).not.toContain('send value');
-      card.input('', enter);
-      expect(resume).not.toHaveBeenCalled();
-      expect(state(card).notice).toBeDefined();
-    },
-  );
-  it.each(['0042', '\u261d'.repeat(40), '\u2800ok\u2800'])(
+  it.each([
+    '\u1161',
+    '\u11a8',
+    '\ud7b0',
+    ' \u1160\u1161\u11a8\u200d\ud7ff ',
+    '\u1161 \u2800 \u11a8',
+    '\u2800',
+    '\u{16fe4}',
+    '\u{1d159}',
+    ' \u2800\u200d\u2800 ',
+  ])('keeps a blank display pending (%#)', (value) => {
+    const { card, resume } = rig([input]);
+    card.input('', enter);
+    card.paste(value);
+    const shown = projectRunCard(state(card), { columns: 80, rows: 24, nowMs: 0 })
+      .rows.map((row) => row.text)
+      .join('\n');
+    expect(shown).not.toContain('send value');
+    card.input('', enter);
+    expect(resume).not.toHaveBeenCalled();
+    expect(state(card).notice).toBeDefined();
+  });
+  it.each([
+    '0042',
+    '\u1100\u1161\u11a8',
+    '\uac00',
+    '\u11610042',
+    '\u261d'.repeat(40),
+    '\u2800ok\u2800',
+  ])(
     'opens a separate editor, waits for the exact field and sends the raw string once (%#)',
     (answer) => {
       let now = 0;

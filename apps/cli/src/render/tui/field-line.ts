@@ -16,6 +16,12 @@ const ordinaryAscii = /^[\x20-\x7e]*$/u;
  * A presentation selector makes a narrow emoji base agree with the terminal.
  * Where the screen filter would discard input, show the code points instead. */
 function fieldCell(part: MeasuredCluster, text: string): MeasuredCluster {
+  // A literal token opener must remain distinct from a character the
+  // terminal cannot display. Keep the cursor on the whole original cell.
+  if (part.segment === '<' && text.startsWith('<U+', part.index)) {
+    const segment = escapeScreenText(part.segment);
+    return { segment, index: part.index, width: segment.length };
+  }
   if (ordinaryAscii.test(part.segment)) return part;
   // A wide base plus one skin tone takes at most four cells even if the
   // terminal draws the tone separately. Keep both where the layout paid for both.
@@ -41,7 +47,7 @@ function fieldCell(part: MeasuredCluster, text: string): MeasuredCluster {
 /** Only a display projection of an ordinary field. Cursor movement, submission
  * and recall always use the original editor. Do not pass a password. */
 export function fieldEditorView(editor: EditorState): EditorState {
-  if (ordinaryAscii.test(editor.text)) return editor;
+  if (ordinaryAscii.test(editor.text) && !editor.text.includes('<U+')) return editor;
   let text = '';
   let cursor = 0;
   for (const part of measuredClusters(editor.text)) {

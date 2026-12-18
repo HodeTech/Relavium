@@ -22,6 +22,13 @@ it('does not detach an emoji selector when deleting the next word', () => {
   expect(editGateInput(symbol, '', { ctrl: true, leftArrow: true }).editor.cursor).toBe(0);
 });
 
+it('keeps a literal code point token distinct at the caret', () => {
+  const text = '<U+261D>';
+  expect(fieldEditorView({ text, cursor: 1 })).toEqual({ text: '<U+003C>U+261D>', cursor: 8 });
+  const row = fieldLine({ kind: 'text', display: text, fieldCursor: 0 }, 72);
+  expect(row).toMatchObject({ text: '> <U+003C>U+261D>', spans: [{ from: 2, to: 10 }] });
+});
+
 describe('a long ordinary field', () => {
   it.each(['👩‍'.repeat(60) + '👩', 'क्'.repeat(100) + 'क', 'ᄀ'.repeat(100)])(
     'refuses a whole edit when one grapheme cannot fit',

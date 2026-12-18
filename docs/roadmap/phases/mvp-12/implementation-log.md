@@ -476,3 +476,11 @@ The focused run passed 198 checks. Lint identified a misleading character class 
 In an 80×24 tmux session with the Home controller, a synthetic pending input and an in-memory receiver, paste U+2800 alone and press Enter after 2.6 seconds. The action still read “Type a value” and the card asked for nonempty text. Append `0042`, wait another 2.6 seconds and press Enter. The receiver got exactly the original blank followed by those four digits, once, without a Home history entry.
 
 All 28 tasks passed (24 cached), including 34,892 passing CLI tests and 84 skipped. The 257-round replay took 8.71 seconds. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.
+
+### A visible answer in the reference terminal
+
+The cumulative inspection through `25cfe1b74` found one medium and one low issue. The separate defensive sitting passed by inspection. Four parked-gate checks failed with isolated Hangul vowels and tails. The 80×24 tmux fixture offered to submit U+1161 alone and called the receiver. Exclude the ranges that the measured reference draws in zero cells without a leading consonant when checking for visible content. Leave the original string intact. The corrected terminal trial held that same pending answer, then submitted U+1161 followed by `0042` exactly once after the visible edit. The 208 focused checks included a leading consonant, vowel and tail together and a composed syllable.
+
+The second control paired U+261D with the literal characters `<U+261D>`. Two tests reproduced the ambiguity. A literal opener gets its own code point token, with the caret still on the original cell. Review now also offers full answers for rewritten free text. Use the same projection for the overview and detail in a single paint. The test for the exact string accounts for both angle brackets because the second bracket is also a host mark. All 247 gate, field and question checks passed, including the two original values at submission. The integrated run was restarted to include both changes.
+
+All 28 tasks passed (24 cached), including 34,902 passing CLI tests and 84 skipped. The 257-round replay took 8.35 seconds. All seven builds passed (six cached). Changed TypeScript formatting and relative links passed.

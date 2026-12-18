@@ -288,7 +288,12 @@ function ownRow(state: QuestionCardState, entry: QuestionEntry, width: number): 
 }
 
 /** What a question's answer reads as on the Review tab: the chosen labels, then the person's own text in quotes. */
-function summaryOf(state: QuestionCardState, index: number, width: number): string {
+function summaryOf(
+  state: QuestionCardState,
+  index: number,
+  width: number,
+  ownTokens: string | undefined,
+): string {
   const question = state.request.questions[index];
   const entry = state.entries[index];
   if (question === undefined || entry === undefined) return '';
@@ -304,7 +309,7 @@ function summaryOf(state: QuestionCardState, index: number, width: number): stri
       if (label === undefined) return [];
       return [numbered ? String(optionIndex + 1) + '. ' + label : label];
     });
-  if (entry.own !== undefined) labels.push(`“${wideAnswerTokens(entry.own) ?? entry.own}”`);
+  if (entry.own !== undefined) labels.push(`“${ownTokens ?? entry.own}”`);
   return labels.join(', ');
 }
 
@@ -487,8 +492,11 @@ function projectReview(
   const rest = Math.max(1, width - REVIEW_INDENT.length);
   const answers = state.request.questions.map((question, index) => {
     const answered = isAnswered(state, index);
-    const line = `${glyph(answered ? 'answered' : 'pending')} ${String(index + 1)} ${drawnHeaders(state, width)[index] ?? ''} → ${answered ? summaryOf(state, index, width) : 'not answered yet'}`;
+    const own = state.entries[index]?.own;
+    const ownTokens = own === undefined ? undefined : wideAnswerTokens(own);
+    const line = `${glyph(answered ? 'answered' : 'pending')} ${String(index + 1)} ${drawnHeaders(state, width)[index] ?? ''} → ${answered ? summaryOf(state, index, width, ownTokens) : 'not answered yet'}`;
     return {
+      ownTokens,
       tone: answered ? ('chosen' as const) : ('pending' as const),
       lines: wrapRows(line, width, rest),
     };
@@ -500,11 +508,13 @@ function projectReview(
   // A bounded overview keeps every question visible together. When that
   // would shorten or rewrite an answer, offer its full text as well.
   const shortened = answers.some((answer, i) => answer.lines.length > (allowed[i] ?? 1));
-  const rewritten = state.request.questions.some((question, index) =>
-    state.entries[index]?.ticked.some(
+  const rewritten = state.request.questions.some((question, index) => {
+    const entry = state.entries[index];
+    if (answers[index]?.ownTokens !== undefined) return true;
+    return entry?.ticked.some(
       (i) => question.options[i]?.label !== drawnLabels(question, width)[i],
-    ),
-  );
+    );
+  });
   let reviewPages = 0;
   if (shortened || rewritten) {
     const content: QuestionCardRow[] = [];
@@ -519,7 +529,7 @@ function projectReview(
           return label === undefined ? [] : [String(k + 1) + '. ' + exact(label)];
         });
       if (entry?.own !== undefined)
-        selected.push('“' + (wideAnswerTokens(entry.own) ?? exact(entry.own)) + '”');
+        selected.push('“' + (answers[i]?.ownTokens ?? exact(entry.own)) + '”');
       const values = selected.length ? selected : ['not answered yet'];
       for (const [index, value] of values.entries()) {
         const line = (index === 0 ? String(i + 1) + ' ' + exact(q.header) + ' → ' : '') + value;

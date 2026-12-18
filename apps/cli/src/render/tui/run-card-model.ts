@@ -1204,7 +1204,14 @@ function factRows(lines: readonly string[], width: number): readonly RunCardRow[
 // Preserve legitimate joiners and selectors in the raw payload. They
 // cannot by themselves constitute a visible answer.
 function hasVisibleValue(field: GateInput): boolean {
-  return displayWidth(spaceBlankCells(field.editor.text).replace(INVISIBLE_CHARS, '').trim()) > 0;
+  // tmux draws an isolated Hangul vowel or tail in zero cells (DRAWN_EMPTY
+  // in terminal-wrap.test-support). A real syllable retains its leading
+  // consonant or composed block here. Do not alter previews or the answer.
+  const visible = spaceBlankCells(field.editor.text)
+    .replace(INVISIBLE_CHARS, '')
+    .replace(/[\u1160-\u11ff\ud7b0-\ud7ff]/gu, '')
+    .trim();
+  return displayWidth(visible) > 0;
 }
 
 function acceptsText(gate: RunCardGate): gate is RunGate & { gateType: 'input' } {

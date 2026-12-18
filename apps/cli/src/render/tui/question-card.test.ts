@@ -1039,6 +1039,23 @@ describe('the Review tab shows the whole answer, or says how much it hides (ADR-
     }
   });
 
+  it('distinguishes literal escape tokens from escaped answers through review and submission', () => {
+    const state = reviewOf(['\u261d', '<U+261D>']);
+    const overview = projectQuestionCard(state, COLUMNS);
+    expect(overview.keys[0]).toContain('↑/↓ full text');
+    for (const reviewPage of [0, 1]) {
+      const rows = projectQuestionCard({ ...state, reviewPage }, COLUMNS).body.map(
+        (row) => row.text,
+      );
+      expect(rows[1]).toContain('“<U+261D>”');
+      expect(rows[2]).toContain('“<U+003C>U+261D<U+003E>”');
+    }
+    expect(reduceQuestionKey(state, '', { return: true }, true)).toMatchObject({
+      kind: 'submit',
+      answer: { answers: [{ other: '\u261d' }, { other: '<U+261D>' }] },
+    });
+  });
+
   it('shows the code points of an own answer with a terminal-width mismatch', () => {
     const rows = answerRowsOf(reviewOf(['\u261d'.repeat(40), 'ok']));
     expect(rows.join('')).toContain('<U+261D>');
