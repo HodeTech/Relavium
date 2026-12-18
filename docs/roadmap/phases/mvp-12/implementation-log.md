@@ -2112,3 +2112,61 @@ The final run passed all 28 workspace tasks and seven builds. The CLI
 reported 36,785 passed and 84 skipped. The permanent CLI cohort stayed
 at 571. The code reviews close 6a with the external qualifications
 recorded above still separate.
+
+### Step 6b · Connection and accounting review
+
+**Design before implementation.** Reviewed the actual admission path,
+the selected model and the usage owner in separate sittings. A model
+can be selected by the project. A chat connection alone cannot supply
+operator intent. An effective override or signed price can supersede
+a local declaration. A process-local connection ID cannot be passed to
+a second resolver as proof. The provider and usage writers both retry,
+even on connections with zero SQLite timeout. Reusing the chat money
+queue would block the foreground and turn a skipped optional attempt
+into a session failure. Pending acknowledgements from two producers
+can arrive in a different order from their durable ordinals.
+
+[ADR-0249](../../../decisions/0249-use-one-cli-child-per-title-attempt-for-accounting.md)
+keeps dispatch and publication with the live CLI and blocking settlement
+with a dedicated receipt owner. The package rejects worker loaders.
+The first design covered an ordinary exit. Independent host and safety
+reviews required evidence against takeover after a crash, the physical
+database identity at handoff, a private startup channel, bounded drain
+with ownership through actual closure, lost preparation acknowledgements
+and both durable records even at zero tariff. Both reviewed the revision.
+A drain deadline cannot promise that a native write returned. Hold the
+second claim through closure and check it during maintenance as well.
+
+**Delivery order.** Keep the command groups lazy for both dispatchers
+and preserve offline provider definitions. Start with closed purposes,
+activation, bounded input and the one-shot tool-free engine request.
+Prove a separate slot and independently verified exact route before
+enabling any UI. Bind attempted usage, reserves and settlement to the
+original invocation. Recheck the additional token numerator and root
+limits without moving history. Exercise contention, death, duplicate
+receipts and late settlement. Finally wire withdrawal, new-chat timing
+and the one-use live review. Prove both hosts and the two renderer
+paths under Q32 and Q33.
+
+**Local model preflight.** A disposable loopback-only Ollama process
+served the installed Devstral 24B model with cloud disabled. Used only
+synthetic tasks. Six English and Turkish pairs shared a release-planning
+prefix and differed in subject after character 40. Added one short task
+and one change of subject per language. Measured requests directly on
+the local Chat Completions route. No production authority or chat history
+in this experiment.
+
+One candidate asked for the reference first and invented issue numbers.
+Others split a topic change into multiple lines. Reject both outcomes.
+With the final candidate, temperature zero and the 128-token cap, 15 of
+16 tasks kept the exact target reference. One used “token refresh”
+instead of the literal code symbol. All 12 long prefix baselines omitted
+the reference, while the candidate kept 11. Both topic changes chose the
+latest issue. The language matched in all 16. One Turkish title omitted
+which value was lost. No invented issues or claims of completed work.
+Six held-out tasks with different references, including another change
+of subject per language, kept all six references. All 22 responses
+stopped normally, at most 54 characters and 18 output tokens. The first
+16 warm calls took a median of 490.5 ms, maximum 776 ms. The held-out
+six took a median of 518 ms, maximum 693 ms. Direct observations on this
+machine do not qualify CLI cancellation, deadline or participant results.
