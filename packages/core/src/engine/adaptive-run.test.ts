@@ -651,3 +651,51 @@ it('identifies missing coverage on required tasks and permits reuse of the same 
   });
   expect(revise(r, [task('a'), task('b')], 'correct').accepted).toBe(true);
 });
+
+it('checks operation identity and the shared limit on a late final observation', () => {
+  const r = launch();
+  revise(r, [task('a')]);
+  success(r);
+  for (let n = 3; n < cap.operations - 1; n++)
+    expect(
+      r.decide({ action: 'lookup', page: 1, operation: 'page' + String(n) }, 0, admission).accepted,
+    ).toBe(true);
+  expect(join(r).accepted).toBe(true);
+  expect(r.waitingForFinal).toBe(true);
+  success(r);
+  expect(r.waitingForFinal).toBe(false);
+  const observe = { action: 'observe', run, base: r.revision, after: 0, operation: 'last' };
+  expect(r.decide(observe, 0, admission).accepted).toBe(true);
+  expect(r.decide(observe, 0, admission).replayed).toBe(true);
+  expect(r.decide({ ...observe, operation: 'another' }, 0, admission)).toMatchObject({
+    accepted: false,
+    reason: 'Operation limit reached.',
+  });
+  expect(r.observe(0).status).toBe('complete');
+  const other = launch();
+  revise(other, [task('a')]);
+  success(other);
+  expect(join(other).accepted).toBe(true);
+  success(other);
+  expect(other.decide({ ...observe, operation: 'join' }, 0, admission)).toMatchObject({
+    accepted: false,
+    reason: 'Operation ID already used.',
+  });
+  expect(other.decide({ ...observe, operation: 'late' }, cap.defaultMs, admission).accepted).toBe(
+    false,
+  );
+});
+it('declines a separate synthesis if it would leave no room to observe it', () => {
+  const r = launch();
+  revise(r, [task('a')]);
+  success(r);
+  for (let n = 3; n < cap.operations; n++)
+    expect(
+      r.decide({ action: 'lookup', page: 1, operation: 'page' + String(n) }, 0, admission).accepted,
+    ).toBe(true);
+  expect(join(r)).toMatchObject({
+    accepted: false,
+    reason: 'Leave one operation for the final observation.',
+  });
+  expect(r.claim(0)).toBeUndefined();
+});

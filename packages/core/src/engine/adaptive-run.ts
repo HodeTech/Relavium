@@ -221,6 +221,16 @@ export class AdaptiveRun {
   get terminal() {
     return terminal(this.#phase);
   }
+  /** Keep the last operation available for the observation of a
+   * separately scheduled final result. Waiting does not consume it. */
+  get waitingForFinal() {
+    const last = this.#jobs.get(this.#linked?.id ?? 'synthesis');
+    return (
+      this.#phase === 'active' &&
+      this.#ops.size + this.#invalid === cap.operations - 1 &&
+      (last?.state === 'queued' || last?.state === 'running')
+    );
+  }
   get sequence() {
     return this.#sequence;
   }
@@ -335,7 +345,14 @@ export class AdaptiveRun {
    * replay never allocates a second job, question answer or revision. */
   decide(raw: unknown, now: number, admission: AdaptiveAdmission): AdaptiveDecision {
     const result = AdaptiveOperationSchema.safeParse(raw);
-    if (!this.#tick(now))
+    const active = this.#tick(now);
+    const finalRead =
+      !active &&
+      (this.#phase === 'complete' || this.#phase === 'partial') &&
+      now === this.#now &&
+      now < this.#deadline &&
+      result.data?.action === 'observe';
+    if (!active && !finalRead)
       return { accepted: false, reason: 'Workflow closed.', revision: this.#revision };
     if (!result.success) return this.reject('Use the offered action and fields.');
     const op = freeze(result.data);
@@ -552,6 +569,11 @@ export class AdaptiveRun {
     host: AdaptiveAdmission,
     answer?: string,
   ): Decision {
+    if (
+      (this.#linked || assignments.some((task) => task.role === 'synthesis')) &&
+      this.#ops.size + this.#invalid >= cap.operations - 1
+    )
+      return refuse('Leave one operation for the final observation.');
     const next = new Map(this.#jobs);
     let changed = false;
     const continued = new Set<string>();

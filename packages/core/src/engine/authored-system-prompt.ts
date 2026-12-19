@@ -136,9 +136,9 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
             ...(source.mode === 'linked'
               ? []
               : [
-                  'To revise, send one adaptive object with action "revise", operation, run, base, reason and tasks. No plan field. Each review needs dependsOn ["scout"] or another dependency. Copy relevant IDs from requiredIds into covers. Files require kind "file" and read_file. Join with omissions [] after all required outcomes are covered.',
+                  'To revise, send one adaptive object with action "revise", operation, run, base, reason and tasks. No plan field. Each review needs dependsOn ["scout"] or another dependency. Copy relevant IDs from requiredIds into covers. Files require kind "file", read_file and the exact relative filename from discovery. Only a directory can use ".". Join with omissions [] after all required outcomes are covered.',
                 ]),
-            'Report actual outcomes, gaps, uncertainty and costs.',
+            'Report actual outcomes, gaps, uncertainty and costs. Compare findings directly and flag conflicting values even if a synthesis lists no disagreements. Stop calling tools once the final report arrives.',
             ...(source.mode === 'review' && source.requiresSynthesis
               ? [
                   'A final model is required for this request. Include synthesis: {"key":"inherit"} or a reviewed final choice in plan.',
