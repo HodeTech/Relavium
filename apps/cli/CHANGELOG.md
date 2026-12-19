@@ -31,9 +31,20 @@ D59 still blocks publication.
 - Review Web permissions and stored MCP tools, distinguish a saved
   inventory from a live test and withdraw access. The built-in agent
   can prefer an eligible local command for a supported operation.
-- Filter saved chats, rename with `/rename` and restore deleted chats.
-  Automatic titles require separate approval. A new name leaves the
-  workflow export identity unchanged.
+- Compare model, provider and context window in `/models`. Select a row
+  for price status. A `(catalog)` value is a reference when the
+  connection's own limit is unknown.
+- In full-screen chat, click a collapsed note or group of workflow
+  requests to read it. Use `/details` and `t` from the keyboard.
+  The summary distinguishes accepted, denied and uncertain requests.
+- New chats get a short local name from the first task. Filter saved
+  chats and rename with `/rename`. Model-generated titles require
+  separate approval. Renaming preserves workflow export identity.
+- Open [Maintenance](../../docs/reference/cli/settings.md#runs-and-activity)
+  on Home to remove or restore chats, workflow runs and earlier agent
+  or inline workflow summaries, individually or in groups. Removal
+  keeps local data and charges. A chat retains its newest 32 summaries
+  across the visible and deleted lists.
 - Check known tokens, estimates and missing usage in `/cost`. Review
   budget stops before continuing. Human shell output explains the
   result and next action. Machine output retains its existing contracts.

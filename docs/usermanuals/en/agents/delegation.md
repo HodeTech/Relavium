@@ -32,6 +32,6 @@ Earlier settled work can appear as bounded summaries in `/activity`. You cannot 
 
 ## Remove or restore Activity summaries
 
-From Home in this folder choose `/settings maintenance` → **Agent & inline runs**. Highlight the earlier entry in `/activity` to see **History #**. Match that reference, the parent chat and the start time before making a change. Use Enter for one, Space for several or `a` for page and folder actions. Read all review pages, press Enter and then Ctrl+Y. Esc goes back. Press `d` on the receipt or `a` → **Open Deleted summaries** in the list to review a restore.
+From Home in this folder choose `/settings maintenance` → **Agent & inline runs**. Highlight the earlier entry in `/activity` to see **History #** and its UTC start time. Match both in Settings and check the parent chat. If **Unverified** appears, highlight the entry to see why it was kept. Use Enter for one, Space for several or `a` for page and folder actions. Read all review pages, press Enter and then Ctrl+Y. Esc goes back. Press `d` on the receipt or `a` → **Open Deleted summaries** in the list to review a restore.
 
 Only earlier Activity changes. Each chat keeps its newest 32 summaries across both lists, so older ones can expire. Restore the parent [chat](../chat/sessions.md) first if it was deleted or archived. Restoring a summary sends no message and starts no work. Use **Chat history** for a saved agent chat or **Workflow runs** for a [separate run](../workflows/runs.md).
