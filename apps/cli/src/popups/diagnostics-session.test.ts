@@ -103,6 +103,27 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
     }
 
     it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+      'retires save feedback when another event needs a write on %s',
+      async (surface) => {
+        const t = open(surface);
+        await t.settle();
+        t.select('mode');
+        await t.consent();
+        controller.observe({ site: 'tool_failed' });
+        await t.settle();
+        t.select('save');
+        await t.settle();
+        expect(controller.health()).toMatchObject({ saved: 1, pending: 0 });
+        expect(t.host.getSnapshot().notice).toContain('pending events in this CLI.');
+        controller.observe({ site: 'tool_failed' });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(controller.health()).toMatchObject({ saved: 1, pending: 1 });
+        expect(t.host.getSnapshot().notice).toBeUndefined();
+        t.host.dispose();
+      },
+    );
+
+    it.each(['home', 'home-chat', 'standalone-chat'] as const)(
       'guards start, save, stop and private support copy on %s',
       async (surface) => {
         const t = open(surface);
@@ -166,6 +187,40 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         expect(t.load).not.toHaveBeenCalled();
       },
     );
+    it('refreshes a revision learned during Save before accepting Stop', async () => {
+      const t = open();
+      await t.settle();
+      t.select('mode');
+      await t.consent();
+      const peer = new DiagnosticService(service.native, home);
+      try {
+        controller.observe({ site: 'tool_failed' });
+        const read = peer.run({ kind: 'state' });
+        if (read.kind !== 'view' || !read.state.active) throw new Error('missing authority');
+        const { settings, revision } = read.state;
+        const review = peer.run({
+          kind: 'prepare',
+          change: 'change',
+          revision,
+          settings: { ...settings, interval: 30 },
+        });
+        if (review.kind !== 'review') throw new Error('no review');
+        expect(peer.run({ kind: 'confirm', ticket: review.ticket }).kind).toBe('view');
+        t.select('save');
+        await t.settle();
+        expect(controller.health()).toMatchObject({ saved: 1, pending: 0 });
+        expect(t.rows().all).toContain('Write every 30 seconds');
+        if (t.rows().highlighted !== 'mode') t.key('', { upArrow: true });
+        t.select('mode');
+        await t.settle();
+        const result = peer.run({ kind: 'state' });
+        expect(result.kind === 'view' && result.state.active).toBeNull();
+      } finally {
+        t.host.dispose();
+        peer.close();
+      }
+    });
+
     it.each([false, true])(
       'tracks another command while a child page is open=%s',
       async (nested) => {

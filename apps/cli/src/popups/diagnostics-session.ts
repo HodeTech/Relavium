@@ -125,6 +125,9 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     controls: PopupControl[] = [],
     value?: string,
   ) {
+    // The overview's transient receipt describes one snapshot. A fresh
+    // event, peer change or navigation can supersede it before timeout.
+    if (ctx.stepIndex() === MAIN) ctx.discardNotices();
     ctx.setContent(
       step,
       content,
@@ -176,7 +179,12 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         } catch {
           if (current()) problem('unavailable');
         } finally {
-          if (epoch === task) running = false;
+          if (current()) {
+            running = false;
+            // A save can be the first operation to learn of a peer edit.
+            // Reload before accepting actions against the old revision.
+            if (stale && state && ctx.stepIndex() === MAIN) load();
+          }
         }
       },
       () => {
@@ -415,13 +423,10 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     work(async (current) => {
       if (!stop) {
         const ok = await link.controller.save();
-        if (current()) {
+        if (current() && !stale) {
           main();
-          ctx.notify(
-            ok
-              ? 'Saved all pending events in this CLI.'
-              : 'Save unconfirmed. Check recording status.',
-          );
+          if (!ok) ctx.notify('Save unconfirmed. Check recording status.');
+          else if (!link.controller.health().pending) ctx.notify('No pending events in this CLI.');
         }
         return;
       }
