@@ -6132,3 +6132,48 @@ entry. A standalone rerun on the same build passed all 177 controls,
 including 17 paired human and JSON diagnostic comparisons with recording
 off and on. The first witness failure remains unexplained. Closure
 passed with 256 outputs, 1,217 inputs and 18 dependencies.
+
+### Step 8b · Fifth cumulative D64 review
+
+The independent full and defensive sittings on `18885df0e..0a773191e`
+ran 704 and 304 focused cases respectively. Both withheld acceptance.
+The full review reproduced a truncated turn without an exception,
+missed command errors and unread history. Both identified the gap
+between an authored snapshot warning and the local recording.
+
+- A length stop is actionable even with no exception. Keep explicit
+  declines and cancellation quiet. Count a repeated completion only
+  once within its ordered stream.
+- Classify bad command arguments at the provider, MCP and pricing
+  owners even after admission. Keep the existing exit and output.
+  The first pricing probe still missed a malformed model identifier.
+  The corrected built checks compare twenty cases with recording off
+  and on in each of human and JSON modes.
+- Carry only closed notice kinds through import preparation. A
+  preview can be abandoned or recalculated. Record its notices on
+  successful publication. Cover the authoring advisory and withheld
+  effort at their owners as well. Three built JSON imports in a
+  private home returned success. The ordinary one created no report.
+  The long fixture and the synthetic credential shape produced one
+  closed warning apiece, `scan_incomplete` and `snapshot_review`.
+  Rebind the snapshot mutation to the notice owner and include the
+  additional permanent case.
+- Both active and detail readers keep retrying a failed outbox read.
+  Record one `history_partial` per outage, rearmed by recovery. No
+  storage message or outbox payload goes into that record.
+
+The new cases first reproduced the missing events. The focused run
+passed 150 tests in eleven files. The source register now accounts
+for all 78 sites. Tool lint and type checking passed. The separate
+usage run at `0a773191e` completed all 23 mutation comparisons.
+Five of the 651 permanent tests hit the crash worker deadline under
+concurrent load. That run did not pass. Keep the original deadlines
+and repeat the series separately.
+
+All 28 workspace tasks and seven builds passed (six builds cached).
+CLI passed 37,528 with 84 skips. The 177 bootstrap controls and
+closure check passed with 256 outputs, 1,218 inputs and 18 dependencies.
+A full source archive of `b20440331` with unchanged native sources
+also passed `node tools/native-fs/build.mjs --verify-profile` for
+macOS arm64. It recorded 85 Rust passes, five ignored fixtures and
+13 Node lifecycle cases. The local scope remains `development-current`.

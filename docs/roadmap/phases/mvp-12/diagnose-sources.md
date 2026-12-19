@@ -131,11 +131,33 @@ teardown notice also covers MCP close. `commands/provider.test.ts`
 distinguishes authentication from a response ending in error. The
 key check keeps its existing receipt and exit code.
 
+[Import checks](../../../../apps/cli/src/commands/import.test.ts)
+distinguish an incomplete content check (`scan_incomplete`, W),
+an authored literal that needs review (`snapshot_review`, W) and
+a definition advisory (`authoring_advisory`, W). Import and export
+previews are repeatable. Record after publication, without the checked
+value, count or explanatory text. A direct run and file creation
+check their authored definition at preparation. A repeated
+[effort notice](../../../../apps/cli/src/chat/effort-notice.test.ts)
+produces `effort_withheld` (W) only when issued.
+
+[Turn checks](../../../../apps/cli/src/diagnostics/stream.test.ts)
+cover a truncated terminal, including the absence of an exception.
+A second notification of that terminal cannot create another
+`turn_failed`. An aborted turn alone stays quiet. The
+[Active tab](../../../../apps/cli/src/history/active-source.test.ts)
+and [run detail](../../../../apps/cli/src/history/run-detail-source.test.ts)
+each count a continuous unreadable terminal outbox once. Both keep
+polling and can report another outage after a successful read.
+
 The handled model result in `commands/model-command-result.ts` uses the
 same site mapping as `run.ts`. Provider lifecycle failures are observed
 at `providers/provider-lifecycle.ts` for command and interactive callers.
 The price override in `commands/models-route-pricing.ts` distinguishes
-a failed registry from an invalid price. The OS adapter marks its opaque
+a failed registry from an invalid price. Malformed provider, model
+and MCP arguments after admission also have a returned-result path.
+The compiled controls exercise a bad provider name, pricing route
+and list offset in human and JSON mode. The OS adapter marks its opaque
 error so a credential refusal does not count the same access twice.
 The attachment, test, registration and credential commands in `commands/mcp-*.ts`
 cover handled authority, access and custody failures. A pending cleanup
@@ -171,7 +193,7 @@ in coverage persists independently of numeric losses.
 ### Change scan and limits
 
 The TypeScript syntax scan of the seven source roots went from 1,332 to
-1,356 files, 2,039 to 2,083 catch clauses (907 to 936 without a binding)
+1,357 files, 2,039 to 2,083 catch clauses (907 to 936 without a binding)
 and 332 to 335 property calls to `catch`. Both scans saw 101 `writeErr`
 calls and zero direct console calls. Exclude test, spec and declaration
 suffixes, test and fixture directories and `test-support.ts`. Count
