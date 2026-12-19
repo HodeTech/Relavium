@@ -181,7 +181,20 @@ attachment review ports also classify resolution errors before
 returning the existing refusal. With a healthy authority store the
 compiled cases include both attachment scopes (exit 9) and a test
 using an alternate operator config (exit 2). Consent pending on
-a valid program stays quiet on either config path. The OS adapter marks its opaque
+a valid program stays quiet on either config path.
+
+The [program gate](../../../../apps/cli/src/engine/mcp-consent-gate.ts)
+records `mcp_consent_unreadable` (W) before displaying a warning.
+The [connection review](../../../../apps/cli/src/mcp/registration-review.test.ts)
+and [program approvals](../../../../apps/cli/src/mcp/program-approvals.test.ts)
+also distinguish an unavailable log from an absent one. An approval
+append failure or an unconfirmed withdrawal produces one
+`mcp_consent_unconfirmed` (E), including any failed immediate readback.
+Count each new explicit inspection separately. Do not report absent
+grants, a normal refusal, a stale review or a later reapproval as
+storage failures.
+
+The OS adapter marks its opaque
 error so a credential refusal does not count the same access twice.
 The attachment, test, registration and credential commands in `commands/mcp-*.ts`
 cover handled authority, access and custody failures. A pending cleanup

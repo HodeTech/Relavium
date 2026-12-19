@@ -6263,3 +6263,30 @@ The repeat passed all 28 tasks (24 cached), CLI 37,531 passed,
 suite passed all 177 controls including the human and JSON cases.
 The closure check passed with 256 outputs, 1,218 inputs and 18
 dependencies.
+
+### Step 8b · Eighth cumulative D64 review
+
+The general reviewer passed 387 tests across 16 files and the
+compiled suite on `ce9a53d6c`. The independent defensive sitting
+passed 374 across 19 files and paired the agent and MCP command
+results. Both reported one medium gap in the recording of local
+program approvals.
+
+A truncated file and a healthy empty store both produced zero events
+on `mcp test`, even when the former printed an explicit warning.
+An isolated reproduction also produced zero events for the failed
+grant append, an interrupted withdrawal and three new read requests.
+Keep the existing exits and output. Give the warning and the uncertain
+mutation separate closed classifications, with no grant, digest,
+path or program data. Include the connection review and program list.
+Do not count an absent file, pending permission, a decline or concurrent
+reapproval as a store failure. See [the source register](diagnose-sources.md).
+
+The three focused files passed 148 cases. Tool type checking and lint
+passed. The source scan counts were unchanged.
+All 28 workspace tasks passed uncached. The six library packages
+passed 14,055 tests and skipped 13. CLI passed 37,533 and skipped 84.
+Seven builds passed (six cached), followed by all 177 bootstrap
+controls and the closure check (256 outputs, 1,218 inputs and
+18 dependencies). The healthy and damaged grant cases retained
+their human and JSON command outcomes with recording Off and On.
