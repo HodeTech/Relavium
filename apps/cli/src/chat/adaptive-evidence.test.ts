@@ -78,6 +78,12 @@ describe('live read witnesses on the inline engine', () => {
     expect(await evidence.current(undefined)).toBe(true);
     writeFileSync(join(dir, 'docs', 'item'), 'different');
     expect(await evidence.current(undefined)).toBe(false);
+    const baseline = await evidence.baseline(undefined);
+    expect(await evidence.current(undefined)).toBe(false);
+    expect(await baseline.current(undefined)).toBe(true);
+    expect(baseline.examined).toEqual([]);
+    writeFileSync(join(dir, 'docs', 'item'), 'changed again');
+    expect(await baseline.current(undefined)).toBe(false);
   });
   it('charges search options and every retained assignment through a clarification', async () => {
     const assignment: AdaptiveAssignment = {

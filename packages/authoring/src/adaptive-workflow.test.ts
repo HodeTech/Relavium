@@ -67,6 +67,13 @@ describe('fixed project snapshot', () => {
     expect(yaml).toContain('run.outputs["task-1"].report');
     expect(yaml).not.toMatch(/private|inherit|workspace|adaptive-/u);
     expect(detectAndParse(yaml, 'test', 'fixed.relavium.yaml').kind).toBe('workflow');
+    expect(() =>
+      fixedProjectWorkflow('example', [scout, review], {
+        catalog: () => undefined,
+        routeStatus: () => 'ambiguous',
+        unwired: [],
+      }),
+    ).toThrow('Resolve the selected model and limits before saving.');
     expect(() => fixedProjectWorkflow('example', [scout, job])).toThrow();
     expect(() =>
       fixedProjectWorkflow('example', [

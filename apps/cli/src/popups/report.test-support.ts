@@ -133,6 +133,7 @@ export function reportRig(options: ReportRigOptions = {}) {
   // A host's gate is bound when it mounts, and a host with none opens nothing: this rig's host lets every open through.
   host.bindOpenGate(() => undefined);
   host.bindPageRows(() => 18);
+  host.bindInnerWidth(() => 66);
   let turn = options.turn === true;
   const open = (
     port: Partial<ReportsPort>,

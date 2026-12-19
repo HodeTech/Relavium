@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
-import { posix } from 'node:path';
 import type { AdaptiveAssignment, FsCapability } from '@relavium/core';
-import { isWorkspaceRelativeDelegationFile } from '@relavium/shared';
+import { isAdaptiveReadPath } from '@relavium/shared';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
 
 type Signal = Parameters<FsCapability['readFile']>[2];
 export type ListedKind = (path: string, kind: 'file' | 'directory') => void;
 type Inspection = {
-  readonly verify: (signal: Signal, listed?: ListedKind) => Promise<boolean>;
+  readonly read: (signal: Signal, expected?: string, listed?: ListedKind) => Promise<string>;
+  readonly digest: string;
   readonly input?: string;
   readonly empty: boolean;
   seen: boolean;
@@ -21,27 +21,27 @@ function fingerprint(value: object) {
 // consult a matching listing in this read only. Do not retain entries.
 function verifier<T extends object>(
   read: (signal: Signal) => Promise<T>,
-  digest: string,
+  complete: (result: T) => boolean,
   visit?: (value: T, listed: ListedKind) => void,
-): Inspection['verify'] {
-  return async (signal, listed) => {
+): Inspection['read'] {
+  return async (signal, expected, listed) => {
     const value = await read(signal);
-    if (signal?.aborted || fingerprint(value) !== digest) return false;
-    if (listed) visit?.(value, listed);
-    return true;
+    if (signal?.aborted) refused();
+    const digest = fingerprint(value);
+    if (
+      expected === undefined &&
+      (!complete(value) || untrustedSecretMaskRanges(JSON.stringify(value)).length)
+    )
+      refused();
+    if (listed && digest === expected) visit?.(value, listed);
+    return digest;
   };
 }
 
 function relative(path: string) {
-  return (
-    isWorkspaceRelativeDelegationFile(path) &&
-    !/[\\:\p{Cc}\p{Cf}]/u.test(path) &&
-    posix.normalize(path) === path &&
-    !path.endsWith('/') &&
-    !untrustedSecretMaskRanges(path).length
-  );
+  return isAdaptiveReadPath(path) && !untrustedSecretMaskRanges(path).length;
 }
-export function feasibleRead(task: AdaptiveAssignment) {
+export function feasibleRead(task: Pick<AdaptiveAssignment, 'inputs'>) {
   return task.inputs.every(
     ({ path, kind }) => relative(path) && (kind === 'directory' || path !== '.'),
   );
@@ -64,7 +64,7 @@ export class AdaptiveEvidence {
   }
   readonly assignment: Pick<AdaptiveAssignment, 'inputs' | 'tools'>;
   constructor(
-    assignment: AdaptiveAssignment,
+    assignment: AdaptiveAssignment | Pick<AdaptiveAssignment, 'inputs' | 'tools'>,
     readonly prior?: AdaptiveEvidence,
   ) {
     if (!feasibleRead(assignment)) refused();
@@ -111,7 +111,8 @@ export class AdaptiveEvidence {
       const value = await read(signal);
       if (!complete(value) || untrustedSecretMaskRanges(JSON.stringify(value)).length) refused();
       const receipt: Inspection = {
-        verify: verifier(read, fingerprint(value), visit),
+        read: verifier(read, complete, visit),
+        digest: fingerprint(value),
         seen: false,
         empty: empty?.(value) === true,
         ...(item ? { input: item.id } : {}),
@@ -186,11 +187,31 @@ export class AdaptiveEvidence {
       )
     );
   }
+  /** A new linked assignment may revisit a changed file. Freeze the
+   * current read versions separately. Never refresh a past report in
+   * place or treat these checks as inspections by the new reviewer. */
+  async baseline(signal: Signal): Promise<AdaptiveEvidence> {
+    const prior = await this.prior?.baseline(signal);
+    const next = new AdaptiveEvidence(this.assignment, prior);
+    let changed = prior !== this.prior;
+    for (const receipt of this.#inspections) {
+      if (signal?.aborted || !receipt.seen) refused();
+      const digest = await receipt.read(signal);
+      if (digest !== receipt.digest) changed = true;
+      next.#inspections.push({ read: receipt.read, digest, empty: false, seen: true });
+    }
+    next.#retained = this.#retained;
+    return changed ? next : this;
+  }
   async current(signal: Signal, listed?: ListedKind): Promise<boolean> {
     try {
       if (this.prior && !(await this.prior.current(signal, listed))) return false;
       for (const receipt of this.#inspections) {
-        if (signal?.aborted || !receipt.seen || !(await receipt.verify(signal, listed)))
+        if (
+          signal?.aborted ||
+          !receipt.seen ||
+          (await receipt.read(signal, receipt.digest, listed)) !== receipt.digest
+        )
           return false;
       }
       return !signal?.aborted;

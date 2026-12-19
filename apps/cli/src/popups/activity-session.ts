@@ -15,6 +15,7 @@ import { formatDateTime, formatElapsed, formatWorkerCost } from '../render/notat
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
+import { wrapPopupText } from './popup-text.js';
 import type { PopupSpec } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest } from './report-port.js';
@@ -192,6 +193,10 @@ function sameWorkflow(first: InlineWorkflowSnapshot, current: InlineWorkflowSnap
   );
 }
 
+function activityReport(lines: readonly string[]): PopupContent {
+  return { kind: 'report', page: true, lines: lines.flatMap((line) => wrapPopupText(line)) };
+}
+
 function openInline(
   request: ReportOpenRequest,
   context: PopupContext,
@@ -363,7 +368,9 @@ function openInline(
     ],
   });
   const openingGroup = later();
-  const releaseStep = resultStep + (current.project || openingGroup?.results.length ? 1 : 0);
+  // Results and idle reviewers can arrive after the popup opens. Keep
+  // the step indices stable even if neither exists in the first frame.
+  const releaseStep = resultStep + 1;
   let release: (() => boolean) | undefined;
   const spec: PopupSpec = {
     id: `activity-inline-${run.id}`,
@@ -378,7 +385,7 @@ function openInline(
       },
       {
         name: 'Detail',
-        content: { kind: 'report', lines: detailLines, page: true },
+        content: activityReport(detailLines),
         back: 0,
         controls: copyControlsFor({ kind: 'report' }),
       },
@@ -406,7 +413,7 @@ function openInline(
             },
           ]
         : []),
-      ...(!historical && (current.project || openingGroup?.results.length)
+      ...(!historical
         ? [
             {
               name: 'Review result',
@@ -419,7 +426,7 @@ function openInline(
             },
           ]
         : []),
-      ...(!historical && (current.project || openingGroup?.reviewers.length)
+      ...(!historical
         ? [
             {
               name: 'Release context',
@@ -448,7 +455,7 @@ function openInline(
     if (!snapshot) return false;
     detailLines = linesOf(snapshot);
     child.setContent(0, menu(snapshot, later()));
-    child.setContent(1, { kind: 'report', lines: detailLines, page: true });
+    child.setContent(1, activityReport(detailLines));
     return true;
   };
   const result = context.openChild(spec, {
@@ -478,7 +485,7 @@ function openInline(
       );
     },
     enter: (child, row, entry) => {
-      if (child.stepIndex() === 3) {
+      if (current.project && child.stepIndex() === 3) {
         if (!pending || !child.reportRead()) {
           child.notify('Read all guidance before confirming.');
           return;
@@ -512,18 +519,14 @@ function openInline(
         pending = text;
         child.setContent(
           3,
-          {
-            kind: 'report',
-            page: true,
-            lines: [
-              'Task · ' + selected.job,
-              'Planner at the next update. A new attempt on this task can also receive the text.',
-              'Recipient · ' + flowLine(selected.recipient),
-              'This does not start another call or change sent content.',
-              '',
-              text,
-            ],
-          },
+          activityReport([
+            'Task · ' + selected.job,
+            'Planner at the next update. A new attempt on this task can also receive the text.',
+            'Recipient · ' + flowLine(selected.recipient),
+            'This does not start another call or change sent content.',
+            '',
+            text,
+          ]),
           [],
           'confirm',
         );
@@ -537,13 +540,13 @@ function openInline(
           child.close('This task changed. Reopen Activity.');
           return;
         }
-        child.setContent(2, {
-          kind: 'report',
-          lines: [
+        child.setContent(
+          2,
+          activityReport([
             'Guide ' + selected.job + ' · ' + flowLine(selected.recipient),
             'Ask for a checkpoint or guide the next assignment. No secrets.',
-          ],
-        });
+          ]),
+        );
         child.goToStep(2);
         return;
       }
@@ -559,7 +562,7 @@ function openInline(
             '',
             flowLine(choices.brief),
           ];
-          child.setContent(1, { kind: 'report', lines: detailLines, page: true });
+          child.setContent(1, activityReport(detailLines));
           child.goToStep(1);
           return;
         }

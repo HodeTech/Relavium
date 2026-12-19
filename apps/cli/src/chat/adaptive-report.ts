@@ -6,7 +6,7 @@ import {
   type AdaptiveSettlement,
   type RunWorkflowResult,
 } from '@relavium/core';
-import { ADAPTIVE_LIMITS, type AdaptivePlan } from '@relavium/shared';
+import { ADAPTIVE_LIMITS, byCodeUnit, type AdaptivePlan } from '@relavium/shared';
 import { z } from 'zod';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
@@ -55,6 +55,7 @@ export function assignmentPacket(
   reports: ReadonlyMap<string, AcceptedReport>,
   gaps: readonly string[],
   guidance?: string,
+  historical = false,
 ) {
   const { assignment: a, answer } = task;
   const format =
@@ -63,13 +64,19 @@ export function assignmentPacket(
       : a.role === 'synthesis'
         ? 'Return {observations:[{source:jobId,detail:string}],hypotheses:string[],disagreements:string[],uncertainty:string[],omissions:string[]}. Cite each report. Compare actual findings and record conflicting values even when individual reviewers did not label them as disagreements. Copy the supplied gap IDs exactly into omissions.'
         : 'Return {scope:jobId,examined:inputId[],conclusion:{kind:"findings",items:[{evidenceId:inputId,detail:string}]} OR {kind:"no-findings",basis:string},uncertainty:string[],omissions:inputId[]}. Examine each input with its read tool.';
-  const sources = [...a.dependsOn].sort().map((job) => {
+  const sources = [...a.dependsOn].sort(byCodeUnit).map((job) => {
     const report = reports.get(job);
     if (!report) throw new Error('Review missing evidence.');
     return { job, attempt: report.task.attempt, report: report.text };
   });
   const packet = JSON.stringify({
     format,
+    ...(historical
+      ? {
+          history:
+            'Project inputs changed. Earlier claims are historical only. Re-read the assigned inputs and cite only current evidence.',
+        }
+      : {}),
     ...(answer || a.role === 'synthesis'
       ? {}
       : {
@@ -149,7 +156,9 @@ export function assessAssignment(
     // report bytes inside the model-facing envelope.
     Buffer.byteLength(JSON.stringify(body)) > DEFAULT_TOOL_RESULT_LIMITS.maxBytes - 20 * 1024 ||
     untrustedSecretMaskRanges(body).length ||
-    /(?:choice|adaptive|work)-[a-f0-9]{32}|[\p{Cf}]|\\u00(?:0[0-8bcef]|1[0-9a-f]|7f)/iu.test(body)
+    /(?:choice|adaptive|work)-[a-f0-9]{32}|[\p{Cc}\p{Cf}]|\\u00(?:0[0-8bcef]|1[0-9a-f]|7f)/iu.test(
+      body,
+    )
   )
     return failure('Report unavailable. Narrow the job and remove protected data.');
   const { assignment: a } = task;

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   adaptiveIntent,
   requestedRecipient,
+  recipientAllowed,
   matchesRecipient,
   synthesisPreference,
 } from './adaptive-intent.js';
@@ -454,5 +455,54 @@ it.each(['Preview', 'Run'])(
     expect(synthesisPreference(verb + ' an adaptive project review. Use Grok for reviews.')).toBe(
       'optional',
     );
+  },
+);
+
+it.each([
+  'Inspect the repository and explain how the parallel workers work.',
+  'Review the project and fix the parallel workers.',
+  'Review how the project handles independent jobs.',
+  'Projeyi incele, paralel görevlere ait hatayı düzelt.',
+  'Depoyu incele ve paralel işlerin nasıl çalıştığını anlat.',
+])('keeps code about workers on the ordinary tool path · %s', (brief) => {
+  expect(adaptiveIntent(brief)).toBeUndefined();
+});
+it.each([
+  'Do not use a final model.',
+  'Skip using a final model.',
+  'Never add a synthesis step.',
+  "Don't include a separate final agent.",
+  'Son model kullanma.',
+  'Sentez yapma.',
+  'Sonuçları birleştirme.',
+])('lets a negated step win over a synthesis request · %s', (clause) => {
+  expect(synthesisPreference('Review and combine the results. ' + clause)).toBe('excluded');
+});
+
+it.each([
+  'Do not use Grok for synthesis.',
+  'Avoid using Grok for the final answer.',
+  'Skip using Grok to reconcile.',
+  'Sentez için Grok kullanma.',
+  "Grok'u sentez için kullanma.",
+  'Grok ile birleştirme.',
+])('allows other synthesis recipients but never the excluded one · %s', (brief) => {
+  const grok = { provider: 'xai', model: 'grok-4.7' };
+  const other = { provider: 'other', model: 'savant' };
+  expect(requestedRecipient(brief, 'synthesis')).toBeUndefined();
+  expect(synthesisPreference(brief)).toBe('optional');
+  expect(recipientAllowed(brief, 'synthesis', grok)).toBe(false);
+  expect(recipientAllowed(brief, 'review', grok)).toBe(true);
+  expect(recipientAllowed(brief, 'synthesis', other)).toBe(true);
+  expect(requestedRecipient(brief + ' Use Savant for synthesis.', 'synthesis')).toBe('savant');
+  expect(recipientAllowed('Use Grok for synthesis. ' + brief, 'synthesis', grok)).toBe(false);
+});
+it.each(['Do not use Grok for reviews.', 'İncelemeler için Grok kullanma.'])(
+  'keeps a negative reviewer constraint on its role · %s',
+  (brief) => {
+    const grok = { provider: 'xai', model: 'grok-4.7' };
+    expect(requestedRecipient(brief, 'review')).toBeUndefined();
+    expect(recipientAllowed(brief, 'review', grok)).toBe(false);
+    expect(recipientAllowed(brief, 'scout', grok)).toBe(true);
   },
 );

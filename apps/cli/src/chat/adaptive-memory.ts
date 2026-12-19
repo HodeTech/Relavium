@@ -206,7 +206,7 @@ export class ProjectMemory {
       reviewers: row.contexts.map((c) => ({
         id: c.assignment.id,
         recipient: c.route.recipient,
-        available: this.#idle.has(c) && available(c.current),
+        available: this.#idle.has(c) && available(c.current) && available(c.route.valid),
         ...(this.#idle.has(c)
           ? {
               release: () => {
@@ -228,7 +228,7 @@ export class ProjectMemory {
         }
         const context = row.contexts.find((item) => item.assignment.id === job);
         if (!context || !this.#idle.has(context)) return false;
-        if (!context.current()) return false;
+        if (!context.current() || !context.route.valid()) return false;
         this.#selection = { row, context, mode };
         return true;
       },
@@ -262,7 +262,8 @@ export class ProjectMemory {
       instruction.length > 2000 ||
       containsCredentialText(instruction) ||
       !this.#idle.has(context) ||
-      !context.current()
+      !context.current() ||
+      !context.route.valid()
     )
       return expired;
     const restore = this.ledger.activate(context);

@@ -39,6 +39,12 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     /\b(?:divide|split|fan out|specialists|reviewers|subtasks|plan and run|in parallel|(?:parallel|independent) (?:reviews?|tasks?|jobs?|work(?:ers)?|agents?|checks?))\b|paralel (?:olarak )?(?:çalıştır|yürüt|incele|görev|işler)|bağımsız (?:görev|işler|parça|incele)|\b(?:böl|ayır)\b|uzmanlara|inceleyici/u.test(
       text,
     );
+  // Reviewing the implementation of a worker pool is ordinary coding.
+  // A team noun by itself is not a directive to create that team.
+  const teamRequest =
+    /\b(?:divide|split|fan out|plan and run|in parallel|(?:with|using|use|assign|to|by|launch|ask|run|start|coordinate|have|delegate)(?: [\w-]+){0,4} (?:specialists?|reviewers?|subtasks?|(?:parallel|independent) (?:reviews?|tasks?|jobs?|work(?:ers)?|agents?|checks?)))\b|paralel (?:olarak )?(?:çalıştır|yürüt|incele)|(?:görev|işler|parça|incele|ajan|uzman)\p{L}* (?:dağıt|ver|ata|böl|ayır|çalıştır|yürüt|ile)|(?:böl|ayır)(?!\p{L})/u.test(
+      text,
+    );
   const coalesce =
     /\b(?:reconcile|synthesize|combine|merge|synthesis)\b|birleştir|sentez|uzlaştır/u.test(text);
   // A report or projection is not a project reference. Include Turkish
@@ -47,7 +53,7 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     /(?<![\p{L}\p{M}\p{N}_])(?:projects?|repos?|repositor(?:y|ies)|workflows?|proje(?:[dlmnsyt]\p{L}*)?|depo(?:(?:[dlmny]|su)\p{L}*)?|iş akış\p{L}*)(?![\p{L}\p{M}\p{N}_])/u.test(
       text,
     );
-  if (!named && !(scout && divide && (coalesce || projectScope))) return;
+  if (!named && !(scout && divide && teamRequest && (coalesce || projectScope))) return;
   const scoped = /^(?:please\s+)?(?:run|execute|start|launch)\b/u.test(text)
     ? text
         .replace(/\bread[-‐\s]only\b/gu, 'read-restricted')
@@ -121,16 +127,58 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
   return 'review';
 }
 
+type Role = 'scout' | 'synthesis' | 'review';
+
+/** Remove only explicit negative directives, preserving the rest of the
+ * sentence for positive assignment. Excluding a recipient does not
+ * exclude the entire role. An unqualified exclusion applies to all roles. */
+function recipientConstraints(brief: string, role: Role) {
+  const excluded = new Set<string>();
+  const exclude = (name: string, duty?: string) => {
+    const model = name.toLowerCase().replace(/\.$/u, '');
+    if (
+      !duty ||
+      role ===
+        (/^(?:scout|discover|inspect|explore|keş|incele$)/iu.test(duty)
+          ? 'scout'
+          : /^(?:review|inceleme)/iu.test(duty)
+            ? 'review'
+            : 'synthesis')
+    )
+      excluded.add(model);
+    return ' ';
+  };
+  const positive = brief
+    .normalize('NFKC')
+    .replaceAll('İ', 'i')
+    .replace(
+      /\b(?:(?:not|never|don['’]t|avoid|skip|without)\s+(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring|ask|asking)|exclude|omit|avoid|skip)\s+(?!using\b|use\b|including\b|a\b|the\b|any\b|final\b|synthesis\b|synthesi[sz]e\b|reconcile\b|combine\b|merge\b)([\w.-]+)(?:\s+(?:for|as|to)\s+(?:(?:the|all|a)\s+)?(scout(?:ing)?|discovery|inspect|explore|synthesis|synthesi[sz]e|final (?:model|synthesis|answer)|combine|merge|reconcile|reviews?|reviewers?|review jobs)\b)?/giu,
+      (_: string, name: string, duty?: string) => exclude(name, duty),
+    )
+    .replace(
+      /(?<![\p{L}\p{M}\p{N}_.-])(?:(sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|yanıt))\s+için\s+)?([\p{L}\p{M}\p{N}_.-]+)(?:['’][ıiuü]|['’]y[ıiuü]| modelini)?(?:\s+(sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|yanıt))\s+için)?\s+(?:kullanma|seçme|atama|istemi(?:yorum|yoruz))(?!\p{L})/giu,
+      (phrase: string, prefix: string | undefined, name: string, suffix?: string) =>
+        /^(?:model|modeli|sentez|birleştirme)$/iu.test(name)
+          ? phrase
+          : exclude(name, prefix ?? suffix),
+    )
+    .replace(
+      /(?<![\p{L}\p{M}\p{N}_.-])([\p{L}\p{M}\p{N}_.-]+)(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle))\s+(?:projeyi\s+)?(incele|keşfet|birleştir|uzlaştır|sentez yap)m[ae](?!\p{L})/giu,
+      (_: string, name: string, duty: string) => exclude(name, duty),
+    );
+  return { positive, excluded };
+}
+
 /** Derive the planner constraint and the admission check from one choice.
  * A file restriction in a different clause does not negate synthesis. */
 export function synthesisPreference(brief: string) {
-  const text = brief
-    .normalize('NFKC')
+  const text = recipientConstraints(brief, 'synthesis')
+    .positive.normalize('NFKC')
     .toLowerCase()
     .replaceAll('i\u0307', 'i')
     .replace(/\s+/gu, ' ');
   if (
-    /\b(?:no|without|skip|omit|exclude|avoid|never|not|don't|don’t) (?:(?:a|the|any|separate|additional|extra|dedicated|new|final) ){0,4}(?:synthesi[sz]\w*|reconcil\w*|final model|final agent|final step|final call|combining|combine|merge)\b|(?:sentez|birleştirme) (?:olmasın|istemiyorum|yapma|yok)|(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)(?!\p{L})/u.test(
+    /\b(?:no|without|skip|omit|exclude|avoid|never|not|don't|don’t) (?:(?:use|using|include|including|require|requiring|add|adding|choose|choosing|change|changing) )?(?:(?:a|the|any|separate|additional|extra|dedicated|new|final) ){0,4}(?:synthesi[sz]\w*|reconcil\w*|final model|final agent|final step|final call|combining|combine|merge)\b|(?:(?:son|nihai|final) (?:modeli?|ajanı?)|sentez|birleştirme) (?:olmasın|istemiyorum|yapma|yok|kullanma|ekleme|seçme)|(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)(?!\p{L})/u.test(
       text,
     )
   )
@@ -173,8 +221,25 @@ function teamDescription(phrase: string) {
 
 /** Recognize explicit role requests conservatively. Model and provider
  * are compared privately. An unmatched name never selects a substitute. */
-export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 'review') {
-  const normalized = brief.normalize('NFKC');
+export function requestedRecipient(brief: string, role: Role) {
+  const { positive, excluded } = recipientConstraints(brief, role);
+  const name = positiveRecipient(positive, role);
+  return name && !excluded.has(name) ? name : undefined;
+}
+
+export function recipientAllowed(
+  brief: string,
+  role: Role,
+  route: { model: string; provider: string } | undefined,
+) {
+  const { positive, excluded } = recipientConstraints(brief, role);
+  return (
+    matchesRecipient(positiveRecipient(positive, role), route) &&
+    ![...excluded].some((name) => matchesRecipient(name, route))
+  );
+}
+
+function positiveRecipient(normalized: string, role: Role) {
   // Resolve named assignments before generic phrases. In "review with
   // A for discovery and B for synthesis", neither name binds reviewers.
   const assignments =

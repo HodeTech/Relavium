@@ -7,7 +7,7 @@ import {
   type WorkerChoices,
   type WorkerRoute,
 } from '../delegation/worker-choices.js';
-import { requestedRecipient, matchesRecipient } from './adaptive-intent.js';
+import { recipientAllowed } from './adaptive-intent.js';
 import { feasibleRead } from './adaptive-evidence.js';
 
 export type ChoiceHost = Pick<
@@ -46,7 +46,6 @@ export class AdaptiveRoutes {
   }
   describeFacts(keys: readonly string[]) {
     if (!keys.length) return [];
-    if (this.#linked) return;
     return this.choices.workflowFacts(keys, this.#approved, this);
   }
   confirmFacts(keys: readonly string[], shown: readonly string[]) {
@@ -64,13 +63,10 @@ export class AdaptiveRoutes {
     const routes = [...this.#routes.values()];
     const tests = routes.map((route) => choices.retained(this.#facts, route));
     const linked = this.#linked;
-    return (
-      linked ??
-      (() => {
-        const inspect = inspectRoutes();
-        return tests.every((check) => check(inspect));
-      })
-    );
+    return () => {
+      const inspect = inspectRoutes();
+      return (!linked || linked()) && tests.every((check) => check(inspect));
+    };
   }
   get recipients() {
     return [...this.#routes.values()].map(
@@ -88,7 +84,6 @@ export class AdaptiveRoutes {
     const keys = new Set(this.#approved);
     const facts = new Set(this.#facts);
     let issue: string | undefined;
-    const required = requestedRecipient(brief, 'review');
     for (const job of jobs) {
       const id = routeId(job.choice, false);
       if (!this.#routes.has(id)) {
@@ -100,7 +95,7 @@ export class AdaptiveRoutes {
         this.#routes.set(id, next);
         this.#approved.add(job.choice.key);
       }
-      if (!matchesRecipient(required, this.route(job))) {
+      if (!recipientAllowed(brief, 'review', this.route(job))) {
         issue = 'Review the required reviewer model before continuing.';
         break;
       }
@@ -159,18 +154,12 @@ export class AdaptiveRoutes {
     if (reason) return reason;
     if (
       plan.reviewers.some(
-        (choice) =>
-          !matchesRecipient(
-            requestedRecipient(brief, 'review'),
-            this.#routes.get(routeId(choice, false)),
-          ),
+        (choice) => !recipientAllowed(brief, 'review', this.#routes.get(routeId(choice, false))),
       ) ||
-      !matchesRecipient(
-        requestedRecipient(brief, 'scout'),
-        this.#routes.get(routeId(plan.scout.choice, false)),
-      ) ||
-      !matchesRecipient(
-        requestedRecipient(brief, 'synthesis'),
+      !recipientAllowed(brief, 'scout', this.#routes.get(routeId(plan.scout.choice, false))) ||
+      !recipientAllowed(
+        brief,
+        'synthesis',
         plan.synthesis ? this.#routes.get(routeId(plan.synthesis, true)) : undefined,
       )
     )
@@ -210,11 +199,11 @@ export class AdaptiveRoutes {
   current(check?: object) {
     try {
       const inspect = inspectRoutes(check);
-      return this.#linked
-        ? this.#linked()
-        : [...this.#routes.values()].every(inspect) &&
-            this.choices.workflowFacts([...this.#facts], this.#approved, this, inspect) !==
-              undefined;
+      return (
+        (!this.#linked || this.#linked()) &&
+        [...this.#routes.values()].every(inspect) &&
+        this.choices.workflowFacts([...this.#facts], this.#approved, this, inspect) !== undefined
+      );
     } catch {
       return false;
     }

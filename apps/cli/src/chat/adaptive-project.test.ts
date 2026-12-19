@@ -111,6 +111,60 @@ function setup(
   return { project, live, choices, key, abort, execute, admit, release, retention };
 }
 describe('activity and recipient ownership', () => {
+  it.each(['Do not use two for synthesis.', 'Sentez için two kullanma.'])(
+    'refuses a denied recipient before consent or dispatch (%s)',
+    async (instruction) => {
+      const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
+      const { project, execute, key } = setup({
+        intent: 'review',
+        review,
+        brief: 'Run a project review. ' + instruction,
+      });
+      try {
+        const synthesis = await key('synthesis', 'two');
+        const reply = await project.run({ ...start, plan: { ...plan, synthesis } }, undefined);
+        expect(reply.status, reply.reason).toBe('refused');
+        expect(review).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+      } finally {
+        await project.close();
+      }
+    },
+  );
+  it.each([0x7f, 0x9b])('refuses control %i in a reviewer question', async (code) => {
+    const { project, execute } = setup();
+    execute.mockResolvedValue({
+      status: 'completed',
+      workflowId: 'review',
+      outputs: {
+        result: { question: 'clarify', detail: 'Need' + String.fromCharCode(code) + 'direction' },
+      },
+      summary: [
+        {
+          nodeId: 'inspect',
+          status: 'completed',
+          evidence: {
+            stage: 'generation',
+            send: 'received',
+            stopReason: 'stop',
+            delivery: 'structured',
+          },
+        },
+      ],
+      costMicrocents: 1,
+      tokens: { input: 1, output: 1 },
+      durationMs: 1,
+      note: 'done',
+    });
+    try {
+      await project.run(start, undefined);
+      await vi.waitFor(() => expect(project.view.observation.jobs[0]?.state).toBe('failed'));
+      expect(project.view.observation.jobs[0]?.reason).toMatch(/Report unavailable/u);
+      expect(project.view.questions).toEqual([]);
+    } finally {
+      await project.close();
+    }
+  });
   it.each(['match', 'wrong scout', 'wrong synthesis', 'qualifiers', 'Turkish', 'Turkish mismatch'])(
     'checks explicit role assignments before the scope review (%s)',
     async (mode) => {
@@ -255,15 +309,90 @@ describe('activity and recipient ownership', () => {
       }
     },
   );
+  it('checks a closed workflow grant independently of retained account identity', async () => {
+    const source = setup({}, 'task');
+    const selected = await source.key('workflow', 'one');
+    const route = source.choices.admit(selected, 'workflow', true, {});
+    if ('reason' in route) throw new Error(route.reason);
+    const context = {
+      route,
+      history: [],
+      sources: [],
+      current: source.choices.retained([selected.key], route),
+      assignment: {
+        ...plan.scout,
+        id: 'reviewer',
+        role: 'review' as const,
+        dependsOn: [],
+        optional: false,
+        covers: [],
+      },
+    };
+    const memory = new ProjectMemory(source.retention);
+    memory.add('original', { brief: 'Review', contexts: [context] });
+    expect(memory.actions('original')?.select('reviewer', 'follow')).toBe(true);
+    route.releaseReturn();
+    expect(context.current()).toBe(true);
+    expect(route.valid()).toBe(false);
+    expect(memory.consume('Follow up: Recheck')).toEqual({ kind: 'expired' });
+    expect(memory.actions('original')?.reviewers[0]?.available).toBe(false);
+    const { project, execute } = setup({
+      choices: source.choices,
+      selected: {
+        kind: 'follow',
+        context,
+        owned: () => true,
+        finish: () => {},
+        instruction: 'Review',
+        independent: false,
+      },
+    });
+    try {
+      expect((await project.run({ action: 'follow', operation: 'begin' }, undefined)).status).toBe(
+        'refused',
+      );
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      memory.close();
+      await project.close();
+      await source.project.close();
+    }
+  });
+  it.each([false, true])(
+    'records invocation evidence before classifying a local failure (%s)',
+    async (invoked) => {
+      const { project, execute } = setup();
+      execute.mockImplementationOnce((job) => {
+        if (invoked) job.adaptive.attempts.invoked?.();
+        return Promise.reject(new Error('private error'));
+      });
+      try {
+        await project.run(start, undefined);
+        await vi.waitFor(() =>
+          expect(project.view.usage[0]).toMatchObject({
+            requests: invoked ? 1 : 0,
+            effort: invoked ? 'unknown' : 'unsent',
+          }),
+        );
+        expect(project.view.observation.jobs[0]?.state).toBe(invoked ? 'unknown' : 'failed');
+        expect(project.view.usage[0]?.reason?.includes('provider usage')).toBe(invoked);
+        expect(JSON.stringify(project.view)).not.toContain('private error');
+      } finally {
+        await project.close();
+      }
+    },
+  );
   it('cancels an active follow-up when a contributing scout permission is withdrawn', async () => {
     const source = setup();
     const choices = source.choices;
     const scout = await source.key('workflow', 'one');
-    await source.key('workflow', 'two');
+    const alternative = await source.key('workflow', 'two');
     const route = choices.admit(inherit, 'workflow', true, {});
     if ('reason' in route) throw new Error(route.reason);
     const finish = vi.fn();
-    const { project, execute, abort, release } = setup({
+    const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
+    const { project, execute, abort, release, live } = setup({
+      review,
       choices,
       selected: {
         kind: 'follow',
@@ -288,8 +417,11 @@ describe('activity and recipient ownership', () => {
       },
     });
     try {
+      live.protect([{ source: 'model-discovery', id: scout.key, revision: 1 }]);
+      expect(alternative.key).not.toBe(scout.key);
       const follow = project.run({ action: 'follow', operation: 'follow' }, undefined);
       await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+      expect(review.mock.calls[0]?.[0].lines.join(' ')).toContain('Comparison only');
       const withdraw = (model: string) =>
         choices.actions
           .inspect()
@@ -455,7 +587,8 @@ describe('activity and recipient ownership', () => {
           () => next('ready'),
           () => next('stopped'),
         );
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        // A parked planner synchronously installs its observation wait.
+        await new Promise<void>((resolve) => setImmediate(resolve));
         expect(next).not.toHaveBeenCalled();
         expect(project.attempts.reserve({}, root.provider, root.model, undefined)).toBe(false);
         if (event === 'resume') expect(project.pause(false)).toBe(true);
@@ -479,13 +612,16 @@ describe('activity and recipient ownership', () => {
       if (!state) throw new Error(initial.reason);
       const target = { run: state.run, base: state.revision };
       const seen = vi.fn();
+      const controller = new AbortController();
+      const observe = vi.spyOn(controller.signal, 'addEventListener');
       const waiting = project
         .run(
           { ...target, action: 'observe', after: state.sequence, operation: 'wait', waitMs: 3000 },
-          undefined,
+          controller.signal,
         )
         .then(seen);
-      await new Promise((r) => setTimeout(r, 25));
+      // The first listener stops the operation. The second wakes the observation wait.
+      await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(2));
       expect(seen).not.toHaveBeenCalled();
       expect(project.pause(true)).toBe(true);
       await waiting;
@@ -622,6 +758,7 @@ it('interrupts root ownership even during an unanswered planning call', async ()
   expect(abort).toHaveBeenCalledOnce();
 });
 it('requires the complete guidance review on the live activity surface', async () => {
+  const { reportLinesFit } = await import('../popups/frame-model.js');
   const { createInlineWorkflowActivity } = await import('./inline-activity.js');
   const { createDelegationsActivityPort } = await import('../home/hosted-activity.js');
   const { reportRig, settleWork } = await import('../popups/report.test-support.js');
@@ -669,11 +806,16 @@ it('requires the complete guidance review on the live activity surface', async (
     rig.press('', { return: true });
     await paint();
     expect(rig.words()).toContain('Guide scout');
-    rig.host.paste('Please checkpoint');
+    const guidance = 'Please checkpoint ' + '確認'.repeat(55) + ' here';
+    rig.host.paste(guidance);
     await paint();
     rig.press('', { return: true });
     await paint();
     expect(rig.words()).toContain('Please checkpoint');
+    const content = rig.content();
+    if (content.kind !== 'report') throw new Error('Missing review.');
+    expect(reportLinesFit(content.lines, 66)).toBe(true);
+    expect(content.lines.join('')).toContain('here');
     expect(rig.words()).toContain('parent');
     const state = initial.observation;
     if (!state) throw new Error('No start');
@@ -686,7 +828,7 @@ it('requires the complete guidance review on the live activity surface', async (
     const woken = vi.fn();
     const waiting = project.attempts.ready?.().then(woken);
     project.attempts.invoked?.();
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(woken).not.toHaveBeenCalled();
     rig.press('', { return: true });
     await paint();
@@ -694,7 +836,7 @@ it('requires the complete guidance review on the live activity surface', async (
     await waiting;
     expect(woken).toHaveBeenCalledOnce();
     await paint();
-    expect(JSON.stringify(await read('after'))).toContain('Please checkpoint');
+    expect(JSON.stringify(await read('after'))).toContain(guidance);
     const inspect = await project.run(
       { action: 'lookup', page: 1, operation: 'lookup' },
       undefined,
@@ -886,6 +1028,56 @@ function scheduling(large?: 'question' | 'report' | 'kind' | 'linked') {
     },
   };
 }
+it('continues the same reviewer after a file change without refreshing the earlier report', async () => {
+  const source = scheduling('kind');
+  try {
+    await source.begin();
+    await source.revise('review', [
+      {
+        ...source.task('reviewer'),
+        inputs: [{ id: 'folder', kind: 'file', path: 'docs/file' }],
+        tools: ['read_file'],
+      },
+    ]);
+    await source.settled('reviewer');
+    await source.send({ action: 'observe', operation: 'seen', after: 0, waitMs: 0 });
+    const joinResult = await source.send({ action: 'join', operation: 'join', omissions: [] });
+    expect(joinResult.observation?.status).toBe('complete');
+    await source.project.close();
+    const context = source.retain.mock.calls[0]?.[0].contexts[0];
+    if (!context) throw new Error('No retained context');
+    writeFileSync(join(source.workspaceDir, 'docs', 'file'), 'fixed');
+    const { project } = setup({
+      choices: source.choices,
+      review: source.review,
+      execute: source.execute,
+      selected: {
+        kind: 'follow',
+        context,
+        owned: () => true,
+        finish: () => {},
+        instruction: 'Check the fix.',
+        independent: false,
+      },
+    });
+    try {
+      const reply = await project.run({ action: 'follow', operation: 'follow' }, undefined);
+      expect(reply.status, reply.reason).toBe('ok');
+      expect(project.view.observation.jobs[0]?.state).toBe('usable');
+      expect(source.review.mock.calls.at(-1)?.[0].lines.join(' ')).toContain('Inputs changed');
+      const assignment = source.execute.mock.calls.at(-1)?.[0];
+      expect(assignment?.adaptive.attempts.history).toEqual(context.history);
+      expect(assignment?.inputs['packet']).toContain('historical only');
+      expect(await Promise.all(context.sources.map((item) => item.current(undefined)))).toContain(
+        false,
+      );
+    } finally {
+      await project.close();
+    }
+  } finally {
+    await source.close();
+  }
+});
 it.each(['reset', 'answer'])(
   'ends a linked question with changed evidence before another request (%s)',
   async (mode) => {
@@ -1078,7 +1270,7 @@ it('keeps the exact reviewer available in lookup and Activity when its continuat
   ]);
 });
 
-it.each(['stale', 'confirmed', 'retained', 'skipped', 'cancel', 'stop'])(
+it.each(['stale', 'confirmed', 'arrived', 'retained', 'skipped', 'cancel', 'stop'])(
   'preserves reviewer context until explicit release (%s)',
   async (mode) => {
     const { createInlineWorkflowActivity } = await import('./inline-activity.js');
@@ -1108,20 +1300,22 @@ it.each(['stale', 'confirmed', 'retained', 'skipped', 'cancel', 'stop'])(
       ],
       results: [],
     };
-    memory.add('recorded', record);
+    if (mode !== 'arrived') memory.add('recorded', record);
     const store = createInlineWorkflowActivity({ now: Date.now });
     store.bindProjects?.(memory);
     store.start({ id: 'recorded', workflowId: 'review', startedAt: 0, stop: () => {} });
-    store.finish('recorded', {
-      status: 'completed',
-      workflowId: 'review',
-      summary: [],
-      outputs: {},
-      costMicrocents: 42,
-      tokens: { input: 1, output: 1 },
-      durationMs: 1,
-      note: 'done',
-    });
+    const finish = () =>
+      store.finish('recorded', {
+        status: 'completed',
+        workflowId: 'review',
+        summary: [],
+        outputs: {},
+        costMicrocents: 42,
+        tokens: { input: 1, output: 1 },
+        durationMs: 1,
+        note: 'done',
+      });
+    if (mode !== 'arrived') finish();
     const activity = createDelegationsActivityPort(
       { list: () => [], result: () => ({ status: 'refused', reason: 'None' }), stop: () => false },
       store,
@@ -1251,6 +1445,11 @@ it.each(['stale', 'confirmed', 'retained', 'skipped', 'cancel', 'stop'])(
       rig.open({ activity }, { kind: 'activity' });
       await paint();
       await enter();
+      if (mode === 'arrived') {
+        memory.add('recorded', record);
+        finish();
+        await paint();
+      }
       rig.press('', { escape: true });
       await paint();
       const menu = rig.content();
@@ -1285,7 +1484,7 @@ it.each(['stale', 'confirmed', 'retained', 'skipped', 'cancel', 'stop'])(
       rig.press('', { downArrow: true });
       await paint();
       await enter();
-      expect(remaining()).toBe(mode === 'confirmed' ? 0 : 1);
+      expect(remaining()).toBe(mode === 'stale' ? 1 : 0);
       expect(store.detail('recorded')?.costMicrocents).toBe(42);
     } finally {
       rig.host.dispose();
@@ -1599,7 +1798,7 @@ it.each(['planner', 'reviewer'] as const)(
       expect(project.pause(true)).toBe(true);
       const calls = read.mock.calls.length;
       release?.();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(boundary).not.toHaveBeenCalled();
       expect(project.pause(false)).toBe(true);
       await ready;

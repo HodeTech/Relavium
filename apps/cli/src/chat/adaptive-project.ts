@@ -25,6 +25,7 @@ import {
   type AdaptiveObservation,
 } from '@relavium/shared';
 import type { DelegationTree } from '../delegation/host.js';
+import { withAuthoringFacts } from '../authoring/preflight.js';
 import type { WorkerRoute } from '../delegation/worker-choices.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { AdaptiveEvidence, feasibleRead, type ListedKind } from './adaptive-evidence.js';
@@ -72,6 +73,8 @@ export interface ProjectView {
   readonly questions: readonly { id: string; detail: string }[];
 }
 export interface ProjectOptions {
+  /** Read current capability and route facts when preparing an optional fixed copy. */
+  readonly authoringHome?: string;
   readonly selected?: Extract<ProjectSelection, { kind: 'follow' }>;
   readonly retain?: (record: ProjectRecord) => void;
   readonly intent: 'preview' | 'run' | 'review';
@@ -299,6 +302,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   }
   #started = false;
   #prepared = false;
+  #historical = false;
+  #baseline: readonly AdaptiveEvidence[] | undefined;
   #pumpTimer: ReturnType<typeof setTimeout> | undefined;
   readonly #synthesisPreference: ReturnType<typeof synthesisPreference>;
   constructor(readonly options: ProjectOptions) {
@@ -679,9 +684,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         });
       const sources = [
         ...new Set([
-          ...(this.options.selected && !this.options.selected.independent
-            ? this.options.selected.context.sources
-            : []),
+          ...(this.#baseline ?? []),
           ...[...this.#dependencies([id])].flatMap((job) => {
             const prior = this.#receipts.get(job);
             return prior ? [prior.evidence] : [];
@@ -723,7 +726,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       this.view.observation.status === 'complete'
     ) {
       try {
-        fixed = { yaml: fixedProjectWorkflow('project-review', jobs), current };
+        const yaml = this.options.authoringHome
+          ? withAuthoringFacts(this.options.authoringHome, (facts) =>
+              fixedProjectWorkflow('project-review', jobs, facts),
+            )
+          : fixedProjectWorkflow('project-review', jobs);
+        fixed = { yaml, current };
       } catch {
         /* A narrowing or a nonportable choice needs fresh authoring. */
       }
@@ -802,9 +810,22 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     if (this.#closed || this.#abort.signal.aborted || signal?.aborted) return false;
     const selected = this.options.selected;
     if (selected && !selected.independent) {
-      for (const source of selected.context.sources) {
-        if (!(await source.current(signal))) return false;
-      }
+      if (!this.#baseline) {
+        const snapshot: AdaptiveEvidence[] = [];
+        for (const source of selected.context.sources) {
+          if (!this.#valid() || signal?.aborted) return false;
+          const checked = await source.baseline(signal);
+          if (source !== checked) this.#historical = true;
+          snapshot.push(checked);
+        }
+        this.#baseline = snapshot;
+      } else
+        for (const source of this.#baseline) {
+          if (!(await source.current(signal))) {
+            if (!signal?.aborted) this.stop('failed');
+            return false;
+          }
+        }
     }
     const relevant = dependencies ? this.#dependencies(dependencies) : undefined;
     for (const [id, reader] of [...this.#questionEvidence]) {
@@ -1009,7 +1030,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
                 op,
                 this.#routes,
                 jobs,
-                this.options.brief,
+                this.#historical
+                  ? this.options.brief +
+                      '\nInputs changed since the last review. Earlier reports are historical. The reviewer must inspect current inputs.'
+                  : this.options.brief,
                 this.#assignments,
                 this.#state.plan,
                 comparisons,
@@ -1322,7 +1346,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         .catch(() => {
           this.#state.settle(
             job,
-            { state: 'unknown', reason: 'Check the assignment and provider usage.' },
+            { state: 'failed', reason: 'Could not prepare this assignment.' },
             this.#clock(),
           );
         })
@@ -1390,70 +1414,70 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       );
       return;
     }
-    const prior = job.answer ? this.#questionEvidence.get(a.id) : undefined;
-    const evidence = new AdaptiveEvidence(a, prior);
-    const { gaps: required, optionalOmissions = [] } = this.view.observation;
-    const gaps = [...required, ...optionalOmissions];
-    const guidance = this.#guidance.get(a.id);
-    const packet = assignmentPacket(job, plan, this.#receipts, gaps, guidance);
-    const source = job.answer ? a.id : a.continueFrom?.id;
-    const history = source
-      ? this.#history.get(source)
-      : this.options.selected?.independent
-        ? undefined
-        : this.options.selected?.context.history;
-    if ((source && !history) || (job.answer && !prior)) {
-      this.#state.settle(
-        job,
-        { state: 'failed', reason: 'Earlier conversation unavailable.' },
-        this.#clock(),
-      );
-      return;
-    }
     let requests = 0;
-    let verifiedEpoch = this.#pauseEpoch;
-    const attempts: AdaptiveAttemptGuard = {
-      needsRecheck: () => verifiedEpoch !== this.#pauseEpoch,
-      ...(history ? { history } : {}),
-      ready: async () => {
-        for (;;) {
-          await this.#ready(signal);
-          const epoch = this.#pauseEpoch;
-          if (
-            !current() ||
-            !(await this.#refresh(signal, a.dependsOn)) ||
-            !(await evidence.current(signal)) ||
-            !current()
-          ) {
-            if (current()) this.#state.invalidate(a.id);
-            throw new Error('Check changed evidence.');
-          }
-          if (!this.#paused && this.#pauseEpoch === epoch) {
-            verifiedEpoch = epoch;
-            return;
-          }
-        }
-      },
-      invoked: () => {
-        requests++;
-        this.#invoked();
-      },
-      reserve: (logical, provider, model, effort) => {
-        if (
-          this.#paused ||
-          !current() ||
-          route.provider !== provider ||
-          route.model !== model ||
-          (route.effort !== undefined && route.effort !== effort) ||
-          !this.#state.request(this.#clock(), logical, job)
-        )
-          return false;
-        return true;
-      },
-      current: () => !this.#paused && current(),
-    };
     let result: RunWorkflowResult | undefined;
     try {
+      const prior = job.answer ? this.#questionEvidence.get(a.id) : undefined;
+      const evidence = new AdaptiveEvidence(a, prior);
+      const { gaps: required, optionalOmissions = [] } = this.view.observation;
+      const gaps = [...required, ...optionalOmissions];
+      const guidance = this.#guidance.get(a.id);
+      const packet = assignmentPacket(job, plan, this.#receipts, gaps, guidance, this.#historical);
+      const source = job.answer ? a.id : a.continueFrom?.id;
+      const history = source
+        ? this.#history.get(source)
+        : this.options.selected?.independent
+          ? undefined
+          : this.options.selected?.context.history;
+      if ((source && !history) || (job.answer && !prior)) {
+        this.#state.settle(
+          job,
+          { state: 'failed', reason: 'Earlier conversation unavailable.' },
+          this.#clock(),
+        );
+        return;
+      }
+      let verifiedEpoch = this.#pauseEpoch;
+      const attempts: AdaptiveAttemptGuard = {
+        needsRecheck: () => verifiedEpoch !== this.#pauseEpoch,
+        ...(history ? { history } : {}),
+        ready: async () => {
+          for (;;) {
+            await this.#ready(signal);
+            const epoch = this.#pauseEpoch;
+            if (
+              !current() ||
+              !(await this.#refresh(signal, a.dependsOn)) ||
+              !(await evidence.current(signal)) ||
+              !current()
+            ) {
+              if (current()) this.#state.invalidate(a.id);
+              throw new Error('Check changed evidence.');
+            }
+            if (!this.#paused && this.#pauseEpoch === epoch) {
+              verifiedEpoch = epoch;
+              return;
+            }
+          }
+        },
+        invoked: () => {
+          requests++;
+          this.#invoked();
+        },
+        reserve: (logical, provider, model, effort) => {
+          if (
+            this.#paused ||
+            !current() ||
+            route.provider !== provider ||
+            route.model !== model ||
+            (route.effort !== undefined && route.effort !== effort) ||
+            !this.#state.request(this.#clock(), logical, job)
+          )
+            return false;
+          return true;
+        },
+        current: () => !this.#paused && current(),
+      };
       result = await this.options.execute(
         {
           yaml: documentFor(a, route),
@@ -1499,7 +1523,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     } catch {
       this.#state.settle(
         job,
-        { state: 'unknown', reason: 'Check the assignment and provider usage.' },
+        requests
+          ? { state: 'unknown', reason: 'Check the assignment and provider usage.' }
+          : { state: 'failed', reason: 'No request sent. Review the assignment and its inputs.' },
         this.#clock(),
       );
     } finally {
