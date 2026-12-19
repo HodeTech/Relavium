@@ -72,6 +72,49 @@ function externalProvider(usage: UsageEvidence, started: () => void): LlmProvide
 
 describe('native predecessor settlement', () => {
   for (const streaming of [false, true]) {
+    it.each(['throw', 'reject', 'abort'])(
+      'settles the predecessor and refuses the repair at its dispatch hold (' +
+        String(streaming) +
+        '/%s)',
+      async (reason) => {
+        const controller = new AbortController();
+        const started = vi.fn();
+        const records: AttemptRecord[] = [];
+        let ordinal = 0;
+        const chain = new FallbackChain(
+          [{ provider: externalProvider(positive, started), model, maxAttempts: 2 }],
+          {
+            keyFor: () => 'offline',
+            sleep: () => Promise.resolve(),
+            beginUsageInvocation: () => Promise.resolve(identity(++ordinal)),
+            onAttempt: (record) => records.push(record),
+            dispatchHold: () => {
+              if (ordinal < 2) return;
+              if (reason === 'throw') throw new Error('PRIVATE');
+              if (reason === 'reject') return Promise.reject(new Error('PRIVATE'));
+              queueMicrotask(() => controller.abort());
+              return new Promise<void>(() => {});
+            },
+          },
+        );
+        const expected =
+          reason === 'abort'
+            ? { kind: 'cancelled' }
+            : { kind: 'bad_request', code: 'dispatch_admission_refused' };
+        await expect(
+          consume(chain, streaming, { model, messages: [], signal: controller.signal }),
+        ).rejects.toMatchObject({ llmError: expected });
+        expect(started).not.toHaveBeenCalled();
+        expect(records).toHaveLength(2);
+        expect(records[0]).toMatchObject({
+          invocation: identity(1),
+          usage: positive,
+          coverageOnly: true,
+          providerInvoked: true,
+        });
+        expect(records[1]).toMatchObject({ invocation: identity(2), providerInvoked: false });
+      },
+    );
     for (const typed of [false, true]) {
       it(`actual SDK observer preserves identity and settles once (${streaming}/${typed})`, async () => {
         const marker = typed
