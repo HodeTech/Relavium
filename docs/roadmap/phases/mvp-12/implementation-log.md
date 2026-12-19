@@ -5750,3 +5750,106 @@ external dependencies. The platform predicate shares the existing
 internal entry module after a separate entry added a 257th output.
 The original ceiling is unchanged. The eleven pinned CLI accounting
 files still contribute 573 tests.
+
+### Step 8b · Review round one
+
+Three fresh reviewers independently checked `18885df0e..e2457fff6`.
+They exercised a compiled terminal on private temporary homes, native
+service transactions, synthetic clocks, a held IPC channel, real Ink
+input, in-memory ledgers, scripted provider responses and the existing
+event readers. Each requested changes. The CLI, core, shared and MCP
+owners reproduced and corrected the following cases.
+
+- A timed consent could appear Off, then return after clock correction.
+  Retire the observed generation under the home lock and reject a
+  duration inconsistent with its absolute deadline. Use the original
+  start when shortening a persistent window. Check both clocks again
+  on confirmation, including a 15-minute boundary crossed during review.
+- A first save whose acknowledgement was lost could recreate a removed
+  recording. A separate reservation now precedes delivery. Resume
+  requires the existing record. Cover explicit removal and eviction.
+  An identity change in saved data pauses the writer and retains the
+  pending prefix for review. Only loss of authority ends admission.
+- A stalled writer could consume the whole fatal budget before a healthy
+  stderr received the final error. Report after ordinary owners restore
+  the terminal. Keep the writer registered for its actual exit and
+  preserve the shared deadline. Send a fatal event behind an older batch
+  as soon as the first acknowledgement arrives.
+- Keep the marker check for private and linked files. The
+  [packaging contract](../../../reference/cli/packaging.md) now explains
+  the read restriction when that component is missing. Test verified
+  unrelated files, a marked alias after original removal, an unverified
+  private file, both names of a link and an ordinary accessible file
+  through full access and attachment discovery.
+- Refresh a peer's edited interval or withdrawal, including on return
+  from a child page. When a folder becomes inaccessible, separately
+  review a switch with pending events or an unconfirmed end alone.
+  Keep the same deadline. Bind a shorter retention review to the
+  affected closed set. Reject transformed path pastes. A different
+  preference opens on its current value and a different incident starts
+  with one event even after highlighting a wider scope.
+- Put recording status in the chat separator so the 68-cell status
+  row keeps effort, approval mode, qualified usage and instruction
+  warnings in both glyph profiles. Re-enter the command observer
+  from the native input stream without admitting unrelated callbacks.
+  The mounted input test starts with an asynchronous resource created
+  before the command. It exercises typing and paste through Ink.
+- Carry the optional observer into participating auxiliary requests.
+  The isolated title child stays outside admission. Verify the single
+  attempt, no pre-cancelled send and unchanged event count for review,
+  authoring and sample evaluation. Suppress forwarded duplicate usage
+  on worker and inline readers. Two incomplete worker receipts produced
+  exactly two ordered incidents on the same root stream.
+- Cover handled listener errors and cleanup advisories, failed draft
+  correction, returned provider file and registry errors, export
+  tracking, signed catalog outcomes and partial MCP discovery. Keep
+  intentional allowlisting separate in tool mapping. Check a refused
+  429, a filter stop, missing usage and a complete check in four
+  attempts. Retain distinct joined receipt, effect and terminal or
+  ownership conditions without changing exit precedence. See the
+  [source register](diagnose-sources.md).
+
+The compiled command comparison passed again in all 28 invocations.
+Home reproduced the one-event report. Standalone and hosted chat kept
+the edited draft and cursor. The local model call counts stayed at zero
+and one respectively. With 2,000 synthetic warnings in groups of 20 at
+100 ms intervals, the new writer saved 2,000 in one part (264,893 bytes),
+with a peak queue of 236. Median and p95 intake per group were 0.45 and
+0.93 ms. Final drain took 233 ms during concurrent testing. Off created
+no recordings. These observations do not replace the overload trials.
+
+The reviewer also found incorrect advice to press `r` on an unconfirmed
+stop receipt. Both guides now use Enter or Esc to return and reload.
+Python 3.13.14 generated and verified 242,144 bytes. The Chromium smoke
+and script type check passed after the browser listener was qualified
+with `globalThis`. The initial tools run exposed an outdated synthetic
+85-test fixture. The actual command suite and independent inventory
+already required 87. The fixture now requires all 87, with both named
+failures and negative controls retained. The early CI attempt overlapped
+source edits and an interim acceptance run detected the changed fixture
+using its owned-file digest. Neither is acceptance evidence.
+
+**Disabled operation after interruption.** Using the compiled entry in a
+temporary home, reserve and save one canonical test row, kill only the
+owned writer after its save reply and join its exit. A second child
+confirmed withdrawal and read the same single row with an unconfirmed
+end. Save its reviewed report while Off. Running the same missing-file
+command under CI with piped input returned the original JSON, stderr
+and exit 2. All managed file names and bytes stayed identical. Removing
+the closed recording left the report byte-identical. Removing that copy
+required a separate confirmation. A final command again matched the
+baseline and Settings remained Off. Keep the reader and private-file
+exclusions when disabling capture. Do not downgrade to a build without
+those protections while private files remain.
+
+The corrected tools checks passed all 1,233 acceptance tests and 21
+reviewer evaluations, including the independent reader controls. The
+closed vocabulary contains 69 sites after review. All appear in the
+register. The count alone says nothing about unobserved producers.
+
+On the corrected source, all 28 workspace tasks and seven builds passed.
+The CLI ran 37,480 tests with 84 skipped. Core ran 6,869 with one
+skipped. The compiled writer and 177 bootstrap controls passed. The
+bundle retained 256 outputs, 1,217 inputs and 18 external dependencies.
+All 23 usage and 141 secrets anchors matched. The eleven permanent CLI
+files still supplied 573 tests.
