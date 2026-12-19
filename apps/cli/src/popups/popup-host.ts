@@ -1495,7 +1495,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       lock.sync();
       return true;
     },
-    paste: (text) => {
+    paste: (pasted) => {
       const record = top();
       if (record === undefined || disposed) return false;
       const stamp = chord.stamp();
@@ -1513,6 +1513,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       const { spec } = currentStep(record.frame);
       if (spec.filter !== true) return true;
       if (visibility?.(snapshot) !== true || !record.guard.admits('type', stamp.now)) return true;
+      // A clipboard line terminator is not part of the path. Additional breaks
+      // and every other non-exact edit still reject the entire paste.
+      const text = spec.exactPaste ? pasted.replace(/\r?\n$/u, '') : pasted;
       if (editPrivate(record, { kind: 'append', text })) return true;
       if (spec.integerEntry !== true && spec.textEntry === true && text.length > TEXT_ENTRY_LIMIT) {
         notify(ENTRY_OVERFLOW_NOTICE);

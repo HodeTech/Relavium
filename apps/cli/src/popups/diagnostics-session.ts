@@ -4,7 +4,7 @@ import type { diagnosticsAccess } from '../diagnostics/entry.js';
 
 import type { Options, Issue } from '../diagnostics/schema.js';
 import type { Snapshot, Reply } from '../diagnostics/protocol.js';
-import type { Selection } from '../diagnostics/report.js';
+import { deliveryWord, type Selection } from '../diagnostics/report.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { concisePath } from './settings-path.js';
 import { type PopupContent, type PopupListRow } from './frame-model.js';
@@ -685,7 +685,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         id: 'incident',
         label: 'Preview this incident',
         detail: '1 event',
-        effect: description + ' Delivery ' + (selected.delivery ?? 'unknown') + '.',
+        effect: description + ' Delivery ' + deliveryWord(selected.delivery) + '.',
       },
     ];
     if (selected.operation !== undefined)

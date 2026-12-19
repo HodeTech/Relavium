@@ -1,3 +1,4 @@
+import { deliveryWord } from '../diagnostics/report.js';
 import { join, isAbsolute, resolve } from 'node:path';
 import { DIAGNOSTIC_SITES, readDiagnosticLine, type DiagnosticRecord } from '@relavium/shared';
 import type { Health } from '../diagnostics/controller.js';
@@ -260,7 +261,7 @@ export function incidentRow(r: DiagnosticRecord, id: string, label?: string): Po
     id,
     label: label ?? '#' + String(r.order) + ' · ' + component + ' · ' + operation,
     detail: severity + ' · ' + r.utc.slice(11, 19) + ' UTC',
-    effect: description + ' Delivery ' + (r.delivery ?? 'unknown') + '.',
+    effect: description + ' Delivery ' + deliveryWord(r.delivery) + '.',
     enterVerb: 'inspect',
   };
 }

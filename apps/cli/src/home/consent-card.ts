@@ -92,7 +92,7 @@ export function consentCardText(subject: ConsentSubject): ConsentCardText {
   )
     throw new CliError('invalid_invocation', CONSENT_PATH_REFUSED);
   const details = [
-    'Same declaration in this folder · ~/.relavium/mcp-consent.ndjson',
+    'Remember this declaration in this folder · mcp-consent.ndjson',
     `${subject.total > 1 ? `Program ${String(subject.index)} of ${String(subject.total)} · ` : ''}${label('server')}${authorLine(subject.serverId)} (${authorLine(subject.provenance)})`,
   ];
   if (subject.artifact !== undefined)

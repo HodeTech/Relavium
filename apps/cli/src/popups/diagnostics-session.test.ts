@@ -140,7 +140,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         t.select('mode');
         await t.consent();
         expect(controller.health().active).toBe(true);
-        controller.observe({ site: 'tool_failed', delivery: 'unknown' });
+        controller.observe({ site: 'tool_failed', delivery: 'not_sent' });
         await t.settle();
         t.select('save');
         await t.settle();
@@ -160,6 +160,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         t.select('incident');
         await t.settle();
         expect(copies.length).toBe(1);
+        expect(copies[0]).toContain('Delivery not sent');
         t.enter();
         expect(t.step().state.chordArmed).not.toBe(true);
         await t.consent();
@@ -447,6 +448,25 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       await t.settle();
       expect(copies).toHaveLength(1);
     });
+    it.each(['resize', 'enter'])(
+      'never publishes a reviewed change after a second %s',
+      async (action) => {
+        const t = open();
+        await t.settle();
+        t.select('mode');
+        await t.settle();
+        t.enter();
+        expect(t.step().state.chordArmed).toBe(true);
+        if (action === 'resize') t.host.resized(100, 35);
+        else t.enter();
+        await t.settle();
+        expect(t.step().state.chordArmed).not.toBe(true);
+        expect(JSON.stringify(t.step().state.content)).not.toContain('selection changed');
+        t.key('y', { ctrl: true });
+        await t.settle();
+        expect(controller.health().active).toBe(false);
+      },
+    );
     it('rejects an incomplete review, pasted answers and stale settings', async () => {
       const t = open();
       await t.settle();
@@ -498,6 +518,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       t.select('folder');
       t.select('edit');
       t.host.paste('aa\tbb');
+      t.host.paste('aa\nbb');
+      t.host.paste('aa\n\n');
       expect(t.step().state.filter ?? '').toBe('');
       t.host.paste('relative');
       t.enter();
@@ -505,7 +527,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(t.step().state.filter).toBe('relative');
       t.esc();
       t.select('edit');
-      t.host.paste(parent);
+      t.host.paste(parent + '\r\n');
+      expect(t.step().state.filter).toBe(parent);
       t.enter();
       await t.consent();
       expect(controller.health().active).toBe(false);

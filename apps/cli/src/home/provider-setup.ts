@@ -174,6 +174,7 @@ export function keyCheckTimedOut(cause: unknown): boolean {
 }
 
 function setupRemedy(cause: unknown): string | undefined {
+  if (keyCheckTimedOut(cause)) return 'Connection status unavailable. Retry from /doctor.';
   if (cause instanceof KeychainUnavailableError)
     return 'Unlock the OS keychain, then choose this connection again.';
   if (cause instanceof ConfigError || cause instanceof ConfigWriteRefusedError)
@@ -464,9 +465,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           : sampleProviderSetup(deps.resolver);
       firstUsable = !hasUsableConnection();
     } catch (error) {
-      const remedy = keyCheckTimedOut(error)
-        ? 'Connection status unavailable. Retry from /doctor.'
-        : setupRemedy(error);
+      const remedy = setupRemedy(error);
       const frame = frameFor(mode === 'automatic');
       if (remedy === undefined || frame === undefined) throw error;
       frame.begin();
@@ -1141,7 +1140,14 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
             });
             return { status: 'incomplete', changed: true };
           } else if (result === 'removed' || result === 'absent') {
-            observations = sampleProviderSetup(deps.resolver);
+            try {
+              observations = sampleProviderSetup(deps.resolver);
+            } catch (error) {
+              const remedy = setupRemedy(error);
+              if (!framed || signal.aborted || !remedy) throw error;
+              await framed.fail(0, 'Saved key cleared. Refresh failed.', remedy);
+              return { status: 'incomplete', changed: true };
+            }
             await showDone({
               message: `${KNOWN_PROVIDERS[id].displayName} removed`,
               lines: [

@@ -104,9 +104,10 @@ describe('the card says what Ctrl+Y does', () => {
     expect(everything).not.toContain('for this run');
     expect(everything).not.toMatch(/this run\b/);
     expect(text.allow).toBe(CONSENT_ALLOW_LABEL);
-    expect(everything).toContain('Same declaration in this folder');
+    expect(everything).toContain('Remember this declaration in this folder');
     expect(everything).not.toContain('across projects');
-    expect(everything).toContain('~/.relavium/mcp-consent.ndjson');
+    expect(everything).toContain('mcp-consent.ndjson');
+    expect(everything).not.toContain('~/.relavium');
   });
 
   it('shows every field of the decision, one row per argument and per variable', () => {

@@ -698,6 +698,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
         withdrawal = undefined;
         if (!offer || working || turnInFlight()) {
           context.goToStep(LIST);
+          context.notify('Nothing withdrawn. Review the approval again.');
           return;
         }
         const confirmed = offer.withdraw();

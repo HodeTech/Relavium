@@ -397,7 +397,10 @@ it.each(['home-chat', 'standalone-chat'] as const)(
     expect(help).toContain('/settings maintenance');
     expect(help).toContain('Workflow runs');
     expect(help).toContain('Agent & inline runs');
-    expect(help).toContain('/resume');
+    expect(help.replace(/\s+/gu, ' ')).toContain(
+      surface === 'home-chat' ? '/resume' : 'relavium chat resume',
+    );
+    if (surface === 'standalone-chat') expect(help).not.toContain('/resume');
     expect(help).toContain(surface === 'home-chat' ? '/exit' : 'without arguments');
     ui.esc();
     expect(ui.step().spec.name).toBe('Search');
@@ -899,7 +902,7 @@ describe.each(['alt', 'inline'] as const)('Settings maintenance at 80×24 · %s'
     await ui.settings('/settings');
     expect(ui.rows().all.slice(0, 2)).toEqual([
       'Models & mode',
-      'Maintenance Chat history, runs & recovery',
+      'Maintenance Chats, workflow runs, agents & archives',
     ]);
     ui.choose('maintenance');
     expect(ui.rows().all.slice(0, 3)).toEqual([

@@ -602,9 +602,7 @@ describe('Web access in /permissions', () => {
           ui.choose('one.example:443');
           const review = JSON.stringify(ui.content());
           expect(review).toContain('Copy unsent drafts');
-          expect(review).toContain(
-            surface === 'home-chat' ? '/resume' : 'standalone resume picker',
-          );
+          expect(review).toContain(surface === 'home-chat' ? '/resume' : 'relavium chat resume');
           expect(review).toContain('Chat save status unknown');
         } finally {
           ui.host.dispose();

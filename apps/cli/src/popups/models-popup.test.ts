@@ -39,6 +39,7 @@ import {
   defaultModelAnnouncement,
   formatContextWindow,
   formatModelPrice,
+  priceBasis,
   markedCurrent,
   MODELS_LOADING,
   MODELS_READ_FAILED,
@@ -77,6 +78,9 @@ describe('the formatters the picker had (moved, their cases kept)', () => {
       pricingSource: 'none' as const,
     };
     expect(formatModelPrice(unpriced)).toBe('Price unknown · token limits available');
+    const credit = { ...unpriced, creditVerificationRequired: true as const };
+    expect(formatModelPrice(credit)).toBe('Credit billing unverified');
+    expect(priceBasis(credit)).toBe(formatModelPrice(credit));
     const noPricing = {
       modelId: 'z',
       provider: 'anthropic',

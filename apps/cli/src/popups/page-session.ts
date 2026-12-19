@@ -188,10 +188,18 @@ export function pageControls(
     try {
       const { saved, effective } = port.refresh();
       const names = port.recent?.() ?? [];
-      const previous = selected.size;
-      for (const name of selected)
-        if (!names.includes(name) || saved.includes(name)) selected.delete(name);
-      const expired = previous - selected.size;
+      let expired = 0;
+      let alreadySaved = 0;
+      for (const name of selected) {
+        if (saved.includes(name)) alreadySaved++;
+        else if (!names.includes(name)) expired++;
+        else continue;
+        selected.delete(name);
+      }
+      const removed = [
+        ...(expired ? [expired + ' expired'] : []),
+        ...(alreadySaved ? [alreadySaved + ' already saved'] : []),
+      ].join(' · ');
       const rows = names.map((name) => ({
         id: name,
         label: name,
@@ -214,10 +222,10 @@ export function pageControls(
           lead: names.length
             ? String(selected.size) +
               ' selected · ' +
-              (expired ? expired + ' expired or saved · ' : '') +
+              (removed ? removed + ' · ' : '') +
               'Global allowance only'
-            : expired
-              ? expired + ' selected results expired. Nothing added.'
+            : removed
+              ? removed + '. Nothing added.'
               : 'No structured links · Type a hostname or paste a link',
           initialRow: focus ?? rows[0]?.id,
           rows: [

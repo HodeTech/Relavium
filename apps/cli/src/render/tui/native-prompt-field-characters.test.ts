@@ -110,6 +110,41 @@ function open(kind: 'text' | 'password') {
   return { ...channel, answer };
 }
 
+it.each(['Name\n', 'Name\r\n', 'A\nB', 'A\r\nB\r\n', 'A\n\n', 'A\tB\n'])(
+  'takes one copied title line, never a carried Enter (%j)',
+  async (value) => {
+    for (const paste of [true, false]) {
+      const { flow, ui } = createNativePromptChannel();
+      flow.begin();
+      ui.bindVisibility(() => true);
+      try {
+        const answer = flow.text({ message: 'Name', chatNameField: true });
+        if (paste) ui.paste(value);
+        else ui.input(value, { ...none, return: true });
+        const field = ui.getSnapshot();
+        expect(field.kind).toBe('text');
+        if (value.startsWith('Name')) {
+          expect(field.display).toBe('Name');
+          expect(field.error).toBe('');
+          ui.input('', { ...none, return: true });
+          expect(ui.getSnapshot().kind).toBe('text');
+          ui.input('', { ...none, tab: true });
+          expect(await answer).toBe('Name');
+        } else {
+          expect(field.display).toBe('');
+          expect(field.error).toContain('unsupported control');
+          flow.cancel();
+          await answer;
+        }
+      } finally {
+        flow.cancel();
+        await flow.end();
+        ui.dispose();
+      }
+    }
+  },
+);
+
 it.each(['A ', 'İş ', '👩‍💻', 'O\u0308'])(
   'restores the caret after a title suggestion following %s',
   async (prefix) => {

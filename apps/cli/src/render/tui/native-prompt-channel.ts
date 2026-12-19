@@ -806,7 +806,11 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     });
     return true;
   };
-  const append = (text: string): void => {
+  const append = (input: string): void => {
+    // A copied title often includes its line ending. Remove only that terminator.
+    // This is still typing and a carried return cannot answer the field.
+    const text =
+      snapshot.chatNameField && snapshot.kind === 'text' ? input.replace(/\r?\n$/u, '') : input;
     if (snapshot.kind === 'picker') {
       picker?.paste(text);
       return;

@@ -1,3 +1,4 @@
+import { formatTimestamp } from '../render/notation.js';
 import { historyFailure, historyRefreshed } from './history-observer.js';
 import { tryCall } from '../process/attempt.js';
 import {
@@ -23,10 +24,6 @@ interface Confirmation extends HistoryArchiveCounts {
 
 function countsText({ sessionCount, runCount }: HistoryArchiveCounts): string {
   return `${String(sessionCount)} ${sessionCount === 1 ? 'conversation' : 'conversations'} · ${String(runCount)} ${runCount === 1 ? 'run' : 'runs'}`;
-}
-
-function timestamp(time: number): string {
-  return new Date(time).toISOString().replace('T', ' ').replace('Z', ' UTC');
 }
 
 function report(lines: readonly string[], page = true): PopupContent {
@@ -115,7 +112,7 @@ export function openHistoryMaintenance(
           const archive = savedArchives.find(({ id }) => row?.id === id);
           if (archive !== undefined)
             preview(context, { ...archive, publish: () => port.restore(archive) }, [
-              `Archived ${timestamp(archive.archivedAt)}`,
+              `Archived ${formatTimestamp(archive.archivedAt)}`,
               'Return these entries to History and Resume.',
             ]);
           return;
@@ -133,7 +130,7 @@ export function openHistoryMaintenance(
               countsText(selection),
               ...(selection.archivedAt === undefined
                 ? []
-                : [`Archived ${timestamp(selection.archivedAt)}`]),
+                : [`Archived ${formatTimestamp(selection.archivedAt)}`]),
               `Project ${concisePath(port.projectRoot, 48)}`,
               `Database ${concisePath(port.database, 48)}`,
             ],
@@ -181,7 +178,7 @@ export function openHistoryMaintenance(
                     : []),
                   'Project',
                   ...pathLines(port.projectRoot),
-                  `Archive created ${timestamp(archive.archivedAt)}`,
+                  `Archive ${isArchive ? 'created' : 'from'} ${formatTimestamp(archive.archivedAt)}`,
                 ]),
               );
             } catch (cause) {
@@ -247,7 +244,7 @@ export function openHistoryMaintenance(
             kind: 'list',
             rows: savedArchives.map((archive) => ({
               id: archive.id,
-              label: timestamp(archive.archivedAt),
+              label: formatTimestamp(archive.archivedAt),
               detail: countsText(archive),
               enterVerb: 'review restore',
             })),

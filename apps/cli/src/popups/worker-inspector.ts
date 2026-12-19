@@ -29,7 +29,7 @@ import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js
 import { copyReport } from './popup-copy.js';
 import type { PopupContext } from './popup-host.js';
 import { POPUP_TEXT_COLUMNS } from './popup-text.js';
-import { formatElapsed } from '../render/notation.js';
+import { formatElapsed, formatTimestamp } from '../render/notation.js';
 import { intentLabels } from '../delegation/report-selection.js';
 import type { ReportOpenRequest } from './report-port.js';
 
@@ -314,7 +314,7 @@ export function inspectWorker(
         return history.length
           ? history.flatMap((item) => [
               'Earlier report ' + String(item.revision) + ' · Historical',
-              ...block('Completed', new Date(item.endedAt).toISOString()),
+              ...block('Completed', formatTimestamp(item.endedAt)),
               ...block('Assignment', item.task),
               ...block('Delivery', item.delivery),
               ...block(item.truncated ? 'Excerpt' : 'Report', item.result),
@@ -612,10 +612,8 @@ export function inspectWorker(
           child.goToStep(REVIEW);
           return;
         }
-        if (values.radio !== 'stop' || !preview || !op) {
-          child.close();
-          return;
-        }
+        if (values.radio !== 'stop') return child.goToStep(SUMMARY);
+        if (!preview || !op) return unavailable(child);
         const result = op.confirmStop(preview);
         preview = undefined;
         if (result === 'changed') return confirm(child, true);

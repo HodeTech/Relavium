@@ -1,3 +1,4 @@
+import { formatTimestamp } from '../render/notation.js';
 import { ConfigError } from '../config/errors.js';
 import { keyToken } from '../render/tui/legend.js';
 import { McpConnectionFailedError } from '../engine/mcp-servers.js';
@@ -232,7 +233,7 @@ export function openMcpManagement(
             detail:
               item.checkedAt === undefined
                 ? 'Inspect local evidence'
-                : new Date(item.checkedAt).toISOString(),
+                : formatTimestamp(item.checkedAt),
             effect: 'Browse without connecting or granting access.',
           },
           ...(parent ||
@@ -480,7 +481,7 @@ export function openMcpManagement(
                     ? 'No complete check'
                     : item.checkedAt === undefined
                       ? item.lastCheck
-                      : 'Checked ' + new Date(item.checkedAt).toISOString(),
+                      : 'Checked ' + formatTimestamp(item.checkedAt),
                   'Key ' + item.credential.replaceAll('_', ' '),
                   item.state === 'disabled' ? 'Manage to enable' : 'Open to inspect tools',
                 ].join(' · '),
@@ -901,7 +902,7 @@ export function openMcpManagement(
                 'Discovery: ' + (item.lastCheck === 'never' ? 'no complete check' : item.lastCheck),
                 ...(item.checkedAt === undefined
                   ? []
-                  : ['Checked · ' + new Date(item.checkedAt).toISOString()]),
+                  : ['Checked · ' + formatTimestamp(item.checkedAt)]),
                 ...(item.tools === undefined ? [] : ['Discovered tools: ' + item.tools]),
                 'Credential: ' + item.credential.replaceAll('_', ' '),
                 ...(item.cleanupPending === true ? ['Keychain cleanup is pending.'] : []),

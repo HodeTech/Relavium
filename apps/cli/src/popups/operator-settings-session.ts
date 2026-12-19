@@ -102,7 +102,7 @@ const LOAD_ERROR: Extract<PopupContent, { kind: 'error' }> = {
   next: 'Correct the configuration and retry.',
 };
 const RESTORE = 'Restore editable preferences';
-const RESTORE_UNAVAILABLE = 'Private recovery publication is unavailable on this platform.';
+const RESTORE_UNAVAILABLE = 'Bulk reset is unavailable on Windows. Edit each setting here.';
 
 const LINKS = [
   {
@@ -1150,7 +1150,7 @@ export function openOperatorSettings(
     effect:
       request.port.surface === 'home-chat'
         ? 'Use /exit to return to Home when ready. Use /resume in this folder to return to a saved chat.'
-        : 'Start Relavium without arguments for Home. Use /resume in this folder to return to a saved chat.',
+        : 'Start relavium without arguments for Home. Run relavium chat resume in this folder for saved chats.',
   });
   // Keep frequent tasks together and support tools last, including on a config error.
   const rootRows = (failed: boolean): PopupListRow[] => {
@@ -1161,7 +1161,7 @@ export function openOperatorSettings(
           id,
           label,
           effect,
-          ...(id === 'maintenance' ? { detail: 'Chat history, runs & recovery' } : {}),
+          ...(id === 'maintenance' ? { detail: 'Chats, workflow runs, agents & archives' } : {}),
         })),
       ...shortcuts,
       ...(!atHome ? [historyHelp] : []),

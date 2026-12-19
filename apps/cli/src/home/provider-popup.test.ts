@@ -1195,6 +1195,37 @@ describe('the gaps the mutation review found (MVP-11 unit 6, round 1: M6)', () =
     };
   }
 
+  it('keeps a timeout on Retry keychain on a failed step until dismissed', async () => {
+    let retry = false;
+    const r = rig({
+      keychain: recoveringKeychain(),
+      resolver: (base) => ({
+        ...base,
+        availability: (id) => {
+          if (retry) throw new DOMException('sensitive cause', 'TimeoutError');
+          if (!base.availability) throw new Error('Missing availability');
+          return base.availability(id);
+        },
+      }),
+    });
+    const running = r.coordinator.run('automatic');
+    try {
+      await r.until((s) => s.options.some((o) => o.value === 'retry'));
+      retry = true;
+      await r.choose('retry');
+      await r.until((s) => s.message === 'Setup could not finish.');
+      const frame = frameRows(r.snapshot()).join(' ');
+      expect(frame).toContain('Connection status unavailable');
+      expect(frame).not.toContain('sensitive cause');
+      await r.closeDone('esc');
+      expect(await running).toEqual({ status: 'incomplete', changed: false });
+    } finally {
+      r.channel.flow.cancel();
+      await running;
+      r.close();
+    }
+  });
+
   it('P22: `Retry keychain` after the keychain recovered goes on to the key step', async () => {
     const keychain = recoveringKeychain();
     const r = rig({ keychain });

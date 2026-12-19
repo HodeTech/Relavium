@@ -1365,6 +1365,7 @@ describe('operator Settings', () => {
             test.answer();
             await new Promise<void>((resolve) => setImmediate(resolve));
             expect(test.lines()).toContain('Archived 1 conversation · 0 runs.');
+            expect(test.lines()).toContain('Archive created 2026-12-03 08:00 UTC');
             if (fault) expect(test.lines()).toContain('Reopen Home to refresh the list.');
             expect(sessions.loadSession('settled-chat')).toBeUndefined();
             test.key('', ESC);
@@ -1380,6 +1381,7 @@ describe('operator Settings', () => {
             test.answer();
             await new Promise<void>((resolve) => setImmediate(resolve));
             expect(test.lines()).toContain('Restored 1 conversation · 0 runs.');
+            expect(test.lines()).toContain('Archive from 2026-12-03 08:00 UTC');
             if (fault) expect(test.lines()).toContain('Reopen Home to refresh the list.');
             expect(sessions.loadSession('settled-chat')).toBeDefined();
             expect(changed).toHaveBeenCalledTimes(2);
@@ -1467,7 +1469,7 @@ describe('operator Settings', () => {
           id === 'diagnostics' ? 'Diagnostics' : id === 'web' ? 'Tasks' : label + ' · ' + id;
         expect(rig(id, { surface }).step().spec.name).toBe(title);
         expect(listed.rows().all).toContain(
-          id === 'maintenance' ? label + ' Chat history, runs & recovery' : label,
+          id === 'maintenance' ? label + ' Chats, workflow runs, agents & archives' : label,
         );
         expect(listed.rows().all.slice(-1)).toEqual([
           surface === 'home' ? 'This install' : 'Diagnostics',

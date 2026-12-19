@@ -1,3 +1,4 @@
+import { formatTimestamp } from '../render/notation.js';
 import type { McpDiscovery, DiscoveredTool } from '@relavium/mcp';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import type { DisplayEntry } from '../mcp/discovery-display.js';
@@ -201,7 +202,7 @@ export function createMcpToolBrowser(
       if (!unknown) return String(known);
       return known ? known + ' known · ' + unknown + ' unknown' : 'Unknown';
     };
-    const date = current.checkedAt === undefined ? '' : new Date(current.checkedAt).toISOString();
+    const date = formatTimestamp(current.checkedAt);
     const state =
       current.state === 'disabled'
         ? 'Disabled. Enable and review this server.'
@@ -247,7 +248,7 @@ export function createMcpToolBrowser(
         ...(tool.id
           ? ['Admitted ID · ' + tool.id]
           : ['Unsafe or ambiguous name. No selection from this row.']),
-        'Checked · ' + new Date(current.display?.checkedAt ?? 0).toISOString(),
+        'Checked · ' + formatTimestamp(current.display?.checkedAt),
         'Scope · ' + scope,
         'Saved · ' +
           (tool.attached === undefined ? 'Unknown' : tool.attached ? 'Attached' : 'Not attached') +

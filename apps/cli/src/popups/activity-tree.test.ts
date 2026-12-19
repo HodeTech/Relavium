@@ -306,6 +306,21 @@ describe('Activity worker inspection', () => {
     expect(text).toContain('Follow-up 33 · discarded');
   });
 
+  it('returns from Stop to the same inspector when Cancel is selected', async () => {
+    const { projection: p, owner, rig: r, open, stop } = arrange();
+    p.register(worker('a'), undefined, owner);
+    open();
+    await painted(r);
+    r.press('s');
+    await painted(r);
+    const inspector = r.host.getSnapshot().frame?.spec.id;
+    r.press('', { return: true });
+    await painted(r);
+    expect(r.host.getSnapshot().frame?.spec.id).toBe(inspector);
+    expect(r.host.getSnapshot().frame?.stepIndex).toBe(0);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   it('rejects a stale preview, resets to Cancel and stops only the reviewed owner', async () => {
     const { projection: p, owner, rig: r, open, stop, fallbackStop } = arrange();
     const other = vi.fn(() => true);

@@ -64,6 +64,8 @@ export type ModelListView = (typeof MODEL_VIEWS)[number];
 /** The id of the heading row above the models this person cannot use (never an `Enter` answer: a heading is not `enabled`). */
 const UNAVAILABLE_SECTION_ID = 'unavailable-section';
 
+const CREDIT_UNVERIFIED = 'Credit billing unverified';
+
 // ── the formatters the picker had ───────────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -71,7 +73,7 @@ const UNAVAILABLE_SECTION_ID = 'unavailable-section';
  * (user or catalog) pricing. A missing rate leaves the token limit available. A binding policy still governs admission.
  */
 export function formatModelPrice(entry: ModelPickerEntry, scrub = scrubPopupText): string {
-  if (entry.creditVerificationRequired === true) return 'credit billing unverified';
+  if (entry.creditVerificationRequired === true) return CREDIT_UNVERIFIED;
   if (entry.effectiveRateLabel !== undefined) return scrub(entry.effectiveRateLabel);
   if (!entry.priceKnown || entry.pricing === undefined)
     return 'Price unknown · token limits available';
@@ -315,7 +317,7 @@ function effectiveEffort(entry: ModelPickerEntry, effort: ReasoningEffort | unde
 }
 
 export function priceBasis(entry: ModelPickerEntry): string {
-  if (entry.creditVerificationRequired === true) return 'credits unverified';
+  if (entry.creditVerificationRequired === true) return CREDIT_UNVERIFIED;
   const source = entry.routePriceSource ?? entry.pricingSource;
   return source === 'user' ? 'operator' : source === 'none' ? 'unknown' : source;
 }
@@ -356,7 +358,10 @@ function selectionEffect(
     (!isCurrent || entry.nativeApi !== undefined || entry.deployment !== undefined);
   const scope = status.scope === 'chat' ? 'This chat' : 'New chats';
   return {
-    effect: supportOf(entry) + ' · Price ' + priceBasis(entry),
+    effect:
+      supportOf(entry) +
+      ' · ' +
+      (entry.creditVerificationRequired ? CREDIT_UNVERIFIED : 'Price ' + priceBasis(entry)),
     effectDetails: switching
       ? SWITCH_EFFECT
       : isCurrent

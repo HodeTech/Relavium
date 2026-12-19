@@ -288,6 +288,13 @@ export function formatDateTime(iso: string): string {
   return date === '' ? '' : `${date} ${formatClock(iso)} UTC`;
 }
 
+/** Display a stored millisecond timestamp without inventing a date for missing evidence. */
+export function formatTimestamp(ms: number | undefined): string {
+  if (ms === undefined) return 'unknown';
+  const at = new Date(ms);
+  return Number.isFinite(at.getTime()) ? formatDateTime(at.toISOString()) || 'unknown' : 'unknown';
+}
+
 /** The freshness of the newest live refresh: `never refreshed` when there is none (or its time is not a number), else `updated` and its {@link formatAge}. */
 export function formatRefreshed(refreshedAtMs: number | undefined, nowMs: number): string {
   const age = refreshedAtMs === undefined ? NO_TIME : formatAge(nowMs - refreshedAtMs);
