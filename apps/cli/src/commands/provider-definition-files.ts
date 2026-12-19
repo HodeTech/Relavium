@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { resolve } from 'node:path';
 import {
   CustomProviderIdentitySchema,
@@ -24,6 +25,8 @@ function fileActionFailure(
   message: string,
 ): ExitCode {
   const failed = reason === 'commit_failed';
+  if (failed) incident('storage_failed');
+  if (reason === 'invalid_definition') incident('validation_failed');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       { schemaVersion: 1, action, status: failed ? 'failed' : 'refused', reason },

@@ -1,3 +1,4 @@
+import { propagateFailure } from '../diagnostics/source.js';
 import { shellGuidance } from './shell-guidance.js';
 import { shellTable } from '../render/shell-table.js';
 import { interactiveReport, shellProgress } from '../process/terminal-display.js';
@@ -519,11 +520,12 @@ async function providerTest(args: ProviderCommandArgs, deps: ProviderCommandDeps
   const result = await runNativeCheck(host, deps.resolver, target, 'test', deps.workOwner);
   deps.assertAdmitting?.();
   if (!result.ok) {
-    throw new CliError(
+    const failure = new CliError(
       'invalid_invocation',
       `${id}: ${cleanDetail(result.detail)}` +
         (!deps.global.json && interactiveReport(deps.io) ? ' ' + shellGuidance.connection : ''),
     );
+    throw result.observed ? propagateFailure(failure) : failure;
   }
   deps.io.writeOut(`${id}: ${cleanDetail(result.detail)}.\n`);
 }

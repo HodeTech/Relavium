@@ -1,8 +1,51 @@
+import { AsyncResource } from 'node:async_hooks';
+import { incident, observeTurn } from '../../diagnostics/source.js';
+import { recordingCase, verifyRecording } from '../../diagnostics/recording.test-support.js';
 import { useInput, usePaste } from 'ink';
 import { expect, it, vi } from 'vitest';
 import { OwnedTtyInput } from '../../test-support.js';
 import { legacyMouseFilter, withoutLegacyMouse } from './legacy-mouse.js';
 import { mountInk } from './surface-matrix/mount.js';
+
+recordingCase(
+  'restores the initiating invocation for native keys and paste from an older stream',
+  async () => {
+    const stream = new AsyncResource('input-before-enrollment');
+    function Read() {
+      useInput(() => {
+        const attached = observeTurn().onTurnFailure;
+        void Promise.resolve().then(() => {
+          if (attached) incident('tool_failed');
+        });
+      });
+      usePaste(() => {
+        incident('worker_failed');
+      });
+      return null;
+    }
+    try {
+      await verifyRecording(['tool_failed', 'worker_failed'], async () => {
+        const m = mountInk(<Read />, {
+          size: { cols: 80, rows: 24 },
+          color: false,
+          renderer: 'alt',
+        });
+        try {
+          await m.settle();
+          stream.runInAsyncScope(() => m.key('x'));
+          await m.settle();
+          stream.runInAsyncScope(() => m.key('\x1b[200~hello\x1b[201~'));
+          await m.settle();
+          stream.runInAsyncScope(() => incident('cleanup_failed'));
+        } finally {
+          m.unmount();
+        }
+      });
+    } finally {
+      stream.emitDestroy();
+    }
+  },
+);
 
 const REPORT = '\x1b[M #!';
 const PASTE = '\x1b[200~' + REPORT + '\x1b[201~';

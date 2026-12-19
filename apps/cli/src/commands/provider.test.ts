@@ -1,3 +1,5 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { LlmProviderError, makeLlmError } from '@relavium/llm';
 import {
   createModelDiagnosticStore,
   createClient,
@@ -539,6 +541,43 @@ describe('relavium provider commands (2.C)', () => {
     },
   );
 
+  recordingCase(
+    'classifies a refused check, filter stop and missing usage with one attempt each',
+    async () => {
+      const events = await verifyRecording(
+        ['provider_limited', 'provider_filter', 'usage_unknown'],
+        async () => {
+          let calls = 0;
+          const d = deps({
+            resolver: stubResolver(async () => {
+              await Promise.resolve();
+              calls++;
+              if (calls === 1)
+                throw new LlmProviderError(
+                  makeLlmError({
+                    provider: 'anthropic',
+                    kind: 'rate_limit',
+                    status: 429,
+                    message: 'PRIVATE_RATE',
+                  }),
+                );
+              if (calls === 2) return { ...pong, stopReason: 'content_filter' };
+              if (calls === 3)
+                return { ...pong, usage: { kind: 'missing', reason: 'not_reported' } };
+              return pong;
+            }),
+          });
+          const check = () => runProviderCommand({ action: 'test', name: 'anthropic' }, d);
+          await expect(check()).rejects.toThrow();
+          await expect(check()).rejects.toThrow();
+          await expect(check()).resolves.toBe(0);
+          await expect(check()).resolves.toBe(0);
+          expect(calls).toBe(4);
+        },
+      );
+      expect(events.map((e) => e.delivery)).toEqual(['refused', 'received', undefined]);
+    },
+  );
   it('test reports success when the provider generate resolves', async () => {
     const d = deps({
       resolver: stubResolver(() => Promise.resolve(pong)),

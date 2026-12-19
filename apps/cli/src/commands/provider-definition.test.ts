@@ -866,6 +866,19 @@ describe('provider draft lifecycle', () => {
     expect(JSON.parse(missing.out)).toMatchObject({ reason: 'route_not_found' });
   });
 
+  recordingCase(
+    'records returned publication failures without inferring failure from every refusal',
+    async () => {
+      writeFileSync(join(cwd, 'occupied'), 'preserve');
+      await verifyRecording(['storage_failed'], async () => {
+        const result = await invoke('init', 'example-ai', true, {
+          output: 'occupied/example.yaml',
+        });
+        expect(result.code).toBe(1);
+        expect(JSON.parse(result.out)).toMatchObject({ reason: 'commit_failed' });
+      });
+    },
+  );
   it('emits controlled machine outcomes for an inaccessible registry on both entry points', async () => {
     writeFileSync(join(cwd, 'example.toml'), toml);
     mkdirSync(join(cwd, '.relavium', 'history.db'), { recursive: true });

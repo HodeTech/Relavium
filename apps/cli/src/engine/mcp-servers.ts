@@ -1,4 +1,4 @@
-import { classified } from '../diagnostics/source.js';
+import { classified, incident } from '../diagnostics/source.js';
 import type { WorkflowDefinition, ToolHostCallOptions } from '@relavium/core';
 import {
   MCP_DEADLINES,
@@ -798,6 +798,7 @@ export async function connectAgentMcp(
   );
   try {
     opts.assertAdmitting?.();
+    if (client.partialDiscovery) incident('mcp_partial', { stage: 'admission' });
     if (checks === undefined) return client;
     checks.assertCurrent();
     for (const ref of inline) {

@@ -1043,6 +1043,24 @@ describe('connectAgentMcp', () => {
     expect(client).toBe(expected);
   });
 
+  recordingCase(
+    'distinguishes discovery loss from intentional allowlist exclusions without reading the reason',
+    async () => {
+      await verifyRecording(['mcp_partial'], async () => {
+        for (const partial of [false, true]) {
+          const client = fakeClient({
+            skipped: [{ server: 'fs', name: 'PRIVATE_TOOL', reason: 'PRIVATE_REASON' }],
+            ...(partial ? { partialDiscovery: true as const } : {}),
+          });
+          await connectAgentMcp([stdioRef()], {
+            cwd: '/work',
+            consentGate: PASS_CONSENT,
+            startMcpClient: () => Promise.resolve(client),
+          });
+        }
+      });
+    },
+  );
   it('keeps connection timeouts distinct from consent refusals', async () => {
     await expect(
       connectAgentMcp([stdioRef()], {

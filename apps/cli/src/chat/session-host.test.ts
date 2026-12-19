@@ -1382,6 +1382,18 @@ describe('buildChatSession — the onListenerError sink (#228)', () => {
    * out-of-band, and Node kills the process on the resulting unhandled rejection, asynchronously, AFTER the
    * user already saw the reply. A billed turn is lost and the session dies with it.
    */
+  recordingCase('records one isolated subscriber failure while the turn succeeds', async () => {
+    await verifyRecording(['background_failed'], async () => {
+      const notes: string[] = [];
+      const built = await build({ onListenerError: (note) => notes.push(note) });
+      built.handle.subscribe((e) => {
+        if (e.type === 'session:turn_started') throw new Error('PRIVATE_LISTENER');
+      });
+      built.session.start();
+      await built.session.sendMessage('hi');
+      expect(notes).toHaveLength(1);
+    });
+  });
   it('routes a throwing subscriber to onListenerError instead of an out-of-band rejection', async () => {
     const notes: string[] = [];
     const built = await build({ onListenerError: (note: string) => notes.push(note) });

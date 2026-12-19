@@ -1,4 +1,4 @@
-import { classified } from '../diagnostics/source.js';
+import { classified, incident } from '../diagnostics/source.js';
 import { observeStream } from '../diagnostics/stream.js';
 import {
   EngineStateError,
@@ -223,6 +223,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     code: 'cleanup_pending' | 'cleanup_failed' | 'media_status_unavailable',
     message: string,
   ): void => {
+    incident(code, { stage: code === 'media_status_unavailable' ? 'settlement' : 'cleanup' });
     try {
       io.writeErr(
         deps.json === true
@@ -869,6 +870,16 @@ export function reportDepartureHealth(
   const exitCode = outcomeToExitCode(outcome, durability, terminalErrorCode, departure);
   const effectNeedsAttention =
     departure.effectNeedsAttention || terminalErrorCode === 'effect_needs_attention';
+  // Only this final joined snapshot owns these facts. The health publisher
+  // may have offered several provisional snapshots to the exit coordinator.
+  if (departure.moneyDurability === 'uncertain')
+    incident('receipt_uncertain', { stage: 'settlement' });
+  if (effectNeedsAttention)
+    incident('effect_uncertain', { stage: 'settlement', delivery: 'unknown' });
+  if (durability === 'uncertain')
+    incident(isTerminalOutcome(outcome) ? 'terminal_uncertain' : 'run_fenced', {
+      stage: 'settlement',
+    });
   const code =
     exitCode === EXIT_CODES.moneyDurabilityUncertain
       ? 'money_durability_uncertain'

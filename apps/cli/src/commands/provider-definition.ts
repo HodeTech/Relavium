@@ -127,6 +127,7 @@ function refusal(
   message: string,
   evidence?: DefinitionEvidence,
 ): ExitCode {
+  if (reason === 'invalid_definition') incident('validation_failed');
   if (ctx.global.json) {
     const validation = evidence === undefined ? {} : { valid: true, diagnostics: [], ...evidence };
     writeRecordLines(ctx.io, [
@@ -147,6 +148,7 @@ function registryFailure(
   reason: 'commit_failed' | 'registry_unavailable' | 'invalid_saved_draft',
   evidence?: DefinitionEvidence,
 ): ExitCode {
+  incident(reason === 'invalid_saved_draft' ? 'validation_failed' : 'storage_failed');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       {

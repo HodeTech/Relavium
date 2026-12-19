@@ -49,6 +49,10 @@ export function observeStream(source: object = {}) {
             failedCodes.add(event.error.code);
           return;
         }
+        case 'run:dispatch_blocked':
+          if (event.reason === 'catalog_unavailable')
+            sink(event.sequenceNumber, event.type, 'catalog_unavailable', { stage: 'admission' });
+          return;
         case 'run:timeout':
           timedOut = sink(event.sequenceNumber, event.type, 'run_timeout');
           return;

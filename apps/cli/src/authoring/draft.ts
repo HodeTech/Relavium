@@ -1,3 +1,4 @@
+import { incident, propagateFailure } from '../diagnostics/source.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 import {
@@ -544,12 +545,15 @@ export async function generateDraft(
     } catch (error) {
       if (!isCorrectableDraftError(error)) throw error;
       // Only fixed, value-free correction guidance goes back to the provider.
+      incident('validation_failed', { stage: 'validation' });
       correction = correctionFor(error);
     }
   }
-  throw new CliError(
-    'invalid_invocation',
-    `The model could not produce a valid workflow in two attempts. ${correction}`,
+  throw propagateFailure(
+    new CliError(
+      'invalid_invocation',
+      `The model could not produce a valid workflow in two attempts. ${correction}`,
+    ),
   );
 }
 

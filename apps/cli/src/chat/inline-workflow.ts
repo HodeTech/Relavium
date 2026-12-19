@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { observeStream } from '../diagnostics/stream.js';
 import { AuthoringError, detectAndParse, validateGeneratedArtifact } from '@relavium/authoring';
 import { InlineReceipts, inlineFailure } from './inline-receipts.js';
@@ -311,7 +312,11 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   try {
     const observe = observeStream(handle);
     for await (const event of handle.events) {
-      if (event.runId === handle.runId) observe?.(event);
+      if (
+        event.runId === handle.runId &&
+        (event.type !== 'cost:usage_disposition' || !input.onUsageDisposition)
+      )
+        observe?.(event);
       if (isAborted()) stop();
       receipts.observe(event);
       switch (event.type) {
@@ -375,9 +380,16 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     input.signal?.removeEventListener('abort', stop);
     try {
       const departure = await handle.depart();
-      if (departure.kind !== 'continue' && departure.moneyDurability === 'uncertain')
-        costFailure ??= 'The engine could not verify the final cost record.';
+      if (departure.kind !== 'continue') {
+        if (departure.moneyDurability === 'uncertain') {
+          incident('receipt_uncertain', { stage: 'settlement' });
+          costFailure ??= 'The engine could not verify the final cost record.';
+        }
+        if (departure.effectNeedsAttention)
+          incident('effect_uncertain', { stage: 'settlement', delivery: 'unknown' });
+      }
     } catch {
+      incident('cleanup_failed', { stage: 'cleanup' });
       departureFault = true;
       try {
         input.onListenerError?.('An inline workflow could not confirm its cleanup.');

@@ -16,6 +16,11 @@ export function wasClassified(slot: Slot | undefined, error: unknown) {
     observed.get(slot)?.has(error) === true
   );
 }
+/** Mark a fresh command error that only presents an already observed outcome. */
+export function propagateFailure<E extends object>(error: E): E {
+  observation.getStore()?.seen.add(error);
+  return error;
+}
 export function classified<E>(site: DiagnosticSite, error: E): E {
   const target = observation.getStore();
   if (target) {
@@ -49,6 +54,12 @@ export function duringCommand<T>(slot: Slot, body: () => T) {
     },
     body,
   );
+}
+// A terminal's native stream predates command activation. Restore only
+// this passive observer, including for asynchronous work started by Ink.
+export function captureCommandObservation() {
+  const owner = observation.getStore();
+  return owner ? <T>(body: () => T) => observation.run(owner, body) : undefined;
 }
 export function incident(site: DiagnosticSite, evidence?: Omit<DiagnosticFact, 'site'>) {
   try {

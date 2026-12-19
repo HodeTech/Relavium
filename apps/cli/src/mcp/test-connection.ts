@@ -180,7 +180,7 @@ export async function testMcpConnection(
       : client.skipped.length === 0 && live?.hasUnadmittedTools !== true && read() !== undefined
         ? 'complete'
         : 'partial';
-    if (discovery === 'partial') incident('mcp_partial');
+    if (discovery === 'partial' && !client.partialDiscovery) incident('mcp_partial');
     return {
       discovery,
       authentication: registration.auth === undefined ? 'none' : 'bearer_sent',

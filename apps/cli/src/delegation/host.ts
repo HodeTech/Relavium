@@ -2038,7 +2038,9 @@ export class DelegationHost {
       }
       const observe = observeStream(worker);
       worker.unsubscribe = built.handle.subscribe((event) => {
-        if (event.type !== 'session:turn_completed') observe?.(event);
+        // The root owns the forwarded usage disposition, including late receipts.
+        if (event.type !== 'session:turn_completed' && event.type !== 'cost:usage_disposition')
+          observe?.(event);
         this.#observe(worker, event);
       });
       if (childPort !== undefined) this.#wireNested(worker, childPort, built);

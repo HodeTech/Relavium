@@ -1,3 +1,4 @@
+import { captureCommandObservation } from '../../diagnostics/source.js';
 import { StringDecoder } from 'node:string_decoder';
 
 /**
@@ -85,6 +86,8 @@ export function legacyMouseFilter() {
 /** Ink installs exactly one readable callback at a time. Keep its identity
  * on the native stream so suspension and the final owner can detach it. */
 export function withoutLegacyMouse(input: NodeJS.ReadStream): NodeJS.ReadStream {
+  const resume = captureCommandObservation();
+  const readers = new WeakMap<object, () => unknown>();
   const filter = legacyMouseFilter();
   // X10's offset coordinates are individual bytes. Decoding first can
   // combine them into one character and consume the next key as a coordinate.
@@ -145,6 +148,20 @@ export function withoutLegacyMouse(input: NodeJS.ReadStream): NodeJS.ReadStream 
         property === 'setRawMode'
       ) {
         return (...args: unknown[]) => {
+          const listener = args[1];
+          if (resume && args[0] === 'readable' && typeof listener === 'function') {
+            if (property === 'addListener') {
+              const invoke = () =>
+                resume(() => {
+                  Reflect.apply(listener, input, []);
+                });
+              readers.set(listener, invoke);
+              args[1] = invoke;
+            } else if (property === 'removeListener') {
+              args[1] = readers.get(listener) ?? listener;
+              readers.delete(listener);
+            }
+          }
           if (property === 'addListener' && args[0] === 'readable') wake = args[1];
           if (
             (property === 'removeListener' && args[0] === 'readable' && args[1] === wake) ||

@@ -1,4 +1,4 @@
-import { incident } from '../diagnostics/source.js';
+import { incident, classified } from '../diagnostics/source.js';
 import { observeTurn, observeMcp } from '../diagnostics/source.js';
 import { LiveEvidence } from './live-evidence.js';
 import { ToolChoice } from './tool-choice.js';
@@ -863,6 +863,7 @@ function buildSessionRuntime(
   const bus = new RunEventBus({
     now: () => new Date(opts.now()).toISOString(),
     onListenerError: (error, event) => {
+      classified('background_failed', error);
       const report = onListenerError;
       if (report === undefined) {
         // Rethrowing from the sink is not a shrug — `RunEventBus.#reportListenerError` catches a throwing sink
@@ -2197,6 +2198,7 @@ function buildSessionRuntime(
     whenHostSafeToClose: async () => {
       await hostWork.join();
       await confinement?.close().catch(() => {
+        incident('cleanup_failed', { stage: 'cleanup' });
         try {
           opts.onListenerError?.('Confinement scratch could not be removed.');
         } catch {
@@ -4296,6 +4298,7 @@ function reportOutputStartupSweep(
   onListenerError: BuildChatSessionOptions['onListenerError'],
 ): void {
   if (outputStore?.startupSweep.incomplete !== true) return;
+  incident('cleanup_pending', { stage: 'cleanup' });
   try {
     onListenerError?.('Output cleanup scanned a bounded subset; remaining folders were preserved.');
   } catch {

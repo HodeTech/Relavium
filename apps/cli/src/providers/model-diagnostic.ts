@@ -241,10 +241,12 @@ export async function runNativeCheck(
   timeoutMs = VALIDATE_KEY_TIMEOUT_MS,
 ) {
   const { providerId, model, routeKey, bindingRevision, maxTokens } = target;
+  let observed = false;
   const fail = (detail: string, keyUnavailable = false) => ({
     ok: false as const,
     detail,
     keyUnavailable,
+    observed,
   });
   work?.assertAdmitting();
   if (host.requiresVerifiedPrice()) return fail(UNBOUNDED_CHECK);
@@ -275,11 +277,16 @@ export async function runNativeCheck(
   let missingKey = false;
   let refused = false;
   const record = (attempt: AttemptRecord) => {
+    const reason =
+      attempt.deliveryUncertain === true || attempt.error?.code === 'outcome_unknown'
+        ? undefined
+        : failure(attempt);
     if (
       attempt.outcome === 'failed' &&
       !attempt.receiptFinal &&
       (attempt.error?.kind !== 'cancelled' || attempt.deliveryUncertain)
-    )
+    ) {
+      observed = true;
       incident(
         attempt.deliveryUncertain
           ? 'delivery_unknown'
@@ -297,20 +304,19 @@ export async function runNativeCheck(
             ? 'unknown'
             : attempt.contentReceived
               ? 'partial'
-              : attempt.providerInvoked
-                ? 'unknown'
-                : 'not_sent',
+              : !attempt.providerInvoked
+                ? 'not_sent'
+                : reason !== undefined
+                  ? 'refused'
+                  : 'unknown',
           attempt: attempt.attemptNumber,
         },
       );
+    }
     if (attempt.error?.kind === 'timeout') timedOut = true;
     if (receipt === undefined || attempt.receiptPending) return;
     if (attempt.receiptFinal && attempt.providerInvoked)
       incident('receipt_late', { stage: 'settlement' });
-    const reason =
-      attempt.deliveryUncertain === true || attempt.error?.code === 'outcome_unknown'
-        ? undefined
-        : failure(attempt);
     const complete = attempt.outcome === 'succeeded';
     const saved = (() => {
       try {
@@ -325,10 +331,13 @@ export async function runNativeCheck(
               },
         );
       } catch (error) {
+        observed = true;
         incident('persistence_failed');
         throw error;
       }
     })();
+    if (complete && saved.usage?.kind !== 'complete')
+      incident('usage_unknown', { stage: 'settlement' });
     settled = true;
     detail = !attempt.providerInvoked
       ? CHANGED_CHECK
@@ -413,8 +422,11 @@ export async function runNativeCheck(
       ...(work === undefined ? {} : { signal: work.signal }),
     });
     if (!settled) return fail(UNKNOWN);
-    if (result.stopReason === 'content_filter')
+    if (result.stopReason === 'content_filter') {
+      observed = true;
+      incident('provider_filter', { delivery: 'received', stage: 'generation' });
       return fail('The provider declined this test. Review Diagnostic usage.');
+    }
     return { ok: true as const, detail };
   } catch {
     if (ownershipFault !== undefined) throw ownershipFault.cause;

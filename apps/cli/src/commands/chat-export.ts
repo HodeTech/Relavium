@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
 import { closeQuietly } from '../process/close-quietly.js';
@@ -102,6 +103,7 @@ export function chatExportCommand(
     } catch (cause) {
       if (!(cause instanceof ChatNameError) && toUserFacing(cause).code !== 'storage_unavailable')
         throw cause;
+      incident('persistence_failed');
       deps.io.writeErr('note: scaffold written but could not mark the session exported\n');
     }
 
