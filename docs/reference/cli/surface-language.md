@@ -40,20 +40,20 @@ A command declares a class on **every placement**: `SurfaceClass = 'popup' | 'sc
 
 ### 1.3 Where each command lives
 
-The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **39 definitions** and **87 placements**. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
+The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **40 definitions** and **89 placements**. A name offered on several surfaces is one definition with a **placement** each (`home`, `standalone-chat`, `home-chat`), and the words may differ (`/exit` leaves Relavium, ends a chat or goes back to the Home).
 
 | Placement | Entries | Popup | Screen | Instant |
 | --- | --- | --- | --- | --- |
 | `home` (the bare Home) | 22 | 20 | 0 | 2 |
-| `standalone-chat` (`relavium chat`) | 32 | 21 | 0 | 11 |
-| `home-chat` (the chat the Home hosts) | 33 | 22 | 0 | 11 |
+| `standalone-chat` (`relavium chat`) | 33 | 22 | 0 | 11 |
+| `home-chat` (the chat the Home hosts) | 34 | 23 | 0 | 11 |
 
 | Class and where | Commands |
 | --- | --- |
 | Popup, on the Home and in both chats | `/help`, `/workflows`, `/doctor`, `/mode`, `/permissions`, `/models`, `/notes`, `/skills`, `/settings`, `/mcp`, `/create`, `/author`, `/library` |
 | Popup, on the Home only | `/providers`, `/init`, `/import`, `/pricing`, `/run`, `/agents` |
 | Popup, on the Home and in the Home-hosted chat | `/resume` |
-| Popup, in both chats only | `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context`, `/undo`, `/activity` |
+| Popup, in both chats only | `/rename`, `/export`, `/agent`, `/cost`, `/effort`, `/details`, `/context`, `/undo`, `/activity` |
 | Instant, on the Home and in both chats | `/exit`, `/clear` |
 | Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/copy-last`, `/remember` |
 
@@ -291,7 +291,7 @@ The human text that changed on scripted paths (glyph retirements, `$3 per M`, `B
 | You add | Edit | Tests that fail if you forget |
 | --- | --- | --- |
 | A command | A `CommandDefinition` in `COMMAND_TABLE` ([`repl-commands.ts`](../../../apps/cli/src/commands/repl-commands.ts)): a placement per surface with its group, a rank unique in the group, a one-line description and a class. A `run` over the session, or `opener: 'home'` and an entry in `homeWords` | [`repl-registry.test.ts`](../../../apps/cli/src/commands/repl-registry.test.ts): the fields, a total order, the surface's groups, the pinned order and counts, the pinned class table, the popup bookkeeping (a popup placement is in exactly one of `POPUP_NOT_BUILT_YET` and `POPUP_MODULES`, and its command is in `BUILT_BY`), `/exit` last. [`home-registry-dispatch.test.ts`](../../../apps/cli/src/render/tui/home-registry-dispatch.test.ts): every Home placement has an outcome, and a chat's word is not the Home's. [`palette-entries.test.ts`](../../../apps/cli/src/render/tui/palette-entries.test.ts): the rows. [`no-shell-remedy.test.ts`](../../../apps/cli/src/render/no-shell-remedy.test.ts): no string names a shell command or a `/command` the surface lacks |
-| A surface for it | A row in `PRODUCT_SURFACES` and a mounted entry in `surfaces-home.ts` or `surfaces-chat.ts` under [`surface-matrix/`](../../../apps/cli/src/render/tui/surface-matrix/) | [`surface-matrix-completeness.test.ts`](../../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts): a row that is neither mounted nor listed in `NOT_COVERED_YET` fails. The table is hand-kept and is **not derived from the registry**, so a new command does not fail it by itself |
+| A surface for it | A row in `PRODUCT_SURFACES` and a mounted entry in `surfaces-home.ts` or `surfaces-chat.ts` under [`surface-matrix/`](../../../apps/cli/src/render/tui/surface-matrix/) | [`surface-matrix-completeness.test.ts`](../../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts): a row that is neither mounted nor listed in `NOT_COVERED_YET` fails. The test compares each surface with the command registry. Every popup placement needs a registered witness or a named gap with a reason. Instant commands are checked separately. |
 | A glyph | An entry in `ENTRIES` ([`glyphs.ts`](../../../apps/cli/src/render/tui/glyphs.ts)): one column wide, a plain form of at most three columns, a word and a tone for a status; `hostBlanked: false` only for ordinary text, `guarded` only for a transcript marker | [`glyphs.test.ts`](../../../apps/cli/src/render/tui/glyphs.test.ts): the table is pinned cell by cell, plain forms and glyphs are distinct, widths. [`host-glyphs.test.ts`](../../../apps/cli/src/render/tui/host-glyphs.test.ts): the core's refusal against the CLI set. [`glyph-table-only.test.ts`](../../../apps/cli/src/render/tui/glyph-table-only.test.ts): a symbol character written anywhere else needs an allow-list entry with a reason. [`glyph-form-scope.test.ts`](../../../apps/cli/src/render/tui/glyph-form-scope.test.ts): a read of the form outside `withGlyphForm` |
 | A key hint | A call to `legend(items, exit)` with an `exitKey` class | [`legend.test.ts`](../../../apps/cli/src/render/tui/legend.test.ts) and its siblings (`legend-wait`, `legend-rows`, `legend-separator-lookalikes`). [`legend-golden/legend-completeness.test.ts`](../../../apps/cli/src/render/tui/legend-golden/legend-completeness.test.ts): a hint-shaped literal outside the builder fails; list the producer in `producers.ts`. [`legend-golden/legend-golden.test.ts`](../../../apps/cli/src/render/tui/legend-golden/legend-golden.test.ts): a wording change moves the golden, regenerated with `UPDATE_LEGEND_GOLDEN=1`. The key table's own test presses every key it lists |
 | A notation | A function in [`notation.ts`](../../../apps/cli/src/render/notation.ts) | [`notation.test.ts`](../../../apps/cli/src/render/notation.test.ts) and [`notation-surfaces.test.ts`](../../../apps/cli/src/render/notation-surfaces.test.ts) |

@@ -21,6 +21,26 @@ D59 still blocks publication.
   question or checkpoint. Decision keys and their actions remain readable
   while locked. A write with a missing folder can be corrected by a new
   request to create it. Review shows how many folders would be created.
+- Try a sample in Home before configuring a provider. Edit a draft,
+  interrupt a turn and inspect grouped tools and past messages. Find the
+  active keys in the prompt and review terminal appearance in Settings.
+- Follow worker assignments in Activity. Inspect the selected model,
+  evidence and delivery, ask an eligible worker a follow-up question or
+  request independent review. Interactive project reviews can choose
+  branches after discovery and repair one part before synthesis.
+- Review Web permissions and stored MCP tools, distinguish a saved
+  inventory from a live test and withdraw access. The built-in agent
+  can prefer an eligible local command for a supported operation.
+- Filter saved chats, rename with `/rename` and restore deleted chats.
+  Automatic titles require separate approval. A new name leaves the
+  workflow export identity unchanged.
+- Check known tokens, estimates and missing usage in `/cost`. Review
+  budget stops before continuing. Human shell output explains the
+  result and next action. Machine output retains its existing contracts.
+- On supported Apple silicon development builds use Settings to start
+  local incident recording for a limited time. Recording starts Off.
+  Review one incident before saving a support report. Nothing is
+  automatically sent. See the [guide](../../docs/usermanuals/en/reference/diagnose-mode.md).
 
 - [PR #108](https://github.com/HodeTech/Relavium/pull/108) adds
   [manual signed setup updates](../../docs/reference/shared-core/signed-model-catalog.md#current-stable-scope).
