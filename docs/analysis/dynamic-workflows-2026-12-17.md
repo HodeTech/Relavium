@@ -4,6 +4,10 @@
 
 **Extended investigation** · 2026-12-17 · `development` at `3ae919ba7` · [Agent continuity](../roadmap/phases/mvp-12/agent-continuity.md)
 
+> [2026-12-18 qualification](dynamic-workflows-2026-12-18.md) clarifies
+> that “None is unsupported” below means the literal value `none` is
+> rejected, and records the later Savant catalog evidence.
+
 ## Reading guide
 
 - [Incident](#what-the-record-establishes) separates the retained evidence
@@ -255,7 +259,7 @@ remains a separate question under [D57](../roadmap/current.md#wave-gating-decisi
 At investigation time the provider's [chat API](https://docs.subq.ai/endpoints/chat-completions-api/)
 recommended omitting the output limit or setting it above 16,000.
 Reasoning can exhaust that allowance before text appears. Medium maps to
-the high default, minimal to low and xhigh to max. The provider rejects the literal effort value `none`.
+the high default, minimal to low and xhigh to max. None is unsupported.
 This makes the observed client default a plausible contributor. The
 original per-request limits and reasons are unavailable. A [large context
 window](https://docs.subq.ai/using-the-api/models/) does not establish a
@@ -288,21 +292,13 @@ They do not assert that every mechanism occurred on every run.
 ### P0 · A small output allowance can exhaust itself in reasoning
 
 The [packaged proposal](../../apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts)
-at `d9fac70d` and the sibling catalog at `9237056` in
+and the sibling catalog at `9237056` in
 `curation/models/subq/subq-savant-1.4.toml` agree on 4,000,000 context
 tokens, documented tools, streaming, vision, structured output and
 the three named effort levels. Cache mode is unverified. Neither entry
 establishes a numeric maximum output. The preview's zero-rate observations
 are explicitly observation-only. The [provider model description](https://docs.subq.ai/using-the-api/models/)
 and a customer invoice answer different questions.
-
-**Qualification on 2026-12-18.** Sibling revision `dbd31df` records
-4,000,000 as the upper bound shared with input and now documents
-automatic caching. The curation evidence is dated 2026-12-17. Neither
-snapshot supplies a recommended output setting. A shared maximum leaves
-less room when input is present. The controls below describe the
-original investigation. They cannot establish a historical request's
-actual limit, charge or cause of failure.
 
 Trace the client request through the [route adapter](../../apps/cli/src/providers/route-adapter.ts),
 [output cap](../../packages/llm/src/output-cap.ts) and

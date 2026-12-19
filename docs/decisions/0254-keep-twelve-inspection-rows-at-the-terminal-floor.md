@@ -37,6 +37,17 @@ available space at the supported floor.
 
 ## Consequences
 
+> Amended 2026-12-20: separate the consequences of the
+> [ADR-0148](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
+> layout correction. The row count and decision are unchanged.
+
+### Positive
+
+At the supported floor the target, message and controls stay visible
+alongside the evidence.
+
+### Negative
+
 Long changes may require another page. Keep explicit progress,
 the refusal path and the measurement checks. The [mounted
 misfit tests](../../apps/cli/src/render/tui/inspection-popup-misfit.test.tsx)

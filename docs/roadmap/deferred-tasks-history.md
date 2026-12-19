@@ -33,7 +33,11 @@ keeps its recurrence trigger.
   at 80×24. Keep the target and message visible. A one-row Ask reason
   reduces the twelve-row base to eleven evidence rows.
   The earlier 14-row estimate did not account for those rows.
-- [x] **D7 approval.** Keep 12 rows. Combine related warnings and
+- [x] **D7 approval.** Under the maintainer's delegated MVP-12 authority,
+  Codex retained the [ADR-0129](../decisions/0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md)
+  limit of 12 rows for the docked approval card at 80×24. The
+  [second integrated review](phases/mvp-12/implementation-log.md#step-8c--second-integrated-review)
+  verified 984 frames. Combine related warnings and
   show keys that work in the current state. The [command host cases](../../apps/cli/src/render/tui/command-card-host.test.tsx)
   include masked and shortened commands and a denial in both chats.
   Shortened targets and masked values keep Allow locked until inspected.

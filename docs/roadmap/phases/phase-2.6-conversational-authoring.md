@@ -915,7 +915,7 @@ the security review is the gate.
 
 **Scope update · 2026-12-14.** [MVP-12](mvp-12.md) takes shared CLI roles, two opt-in [colour profiles](mvp-12/palette.md), reduced motion and the [settings inventory](mvp-12/management.md). Reuse that implementation here. Leave the broader theme and localization work in this workstream. The planning decision does not qualify a renderer.
 
-**Scope update · 2026-12-16.** [MVP-A40](mvp-12/diagnose-mode.md) adds opt-in local recording to Settings, with a private directory, adjustable write interval, stop and expiry, review before manual sharing and a warning about personal data. The [analysis](../../analysis/diagnose-mode-2026-12-16.md) covers the CLI stack. The [technical decisions](mvp-12.md#readiness-on-2026-12-16) remain proposed.
+**Scope update · 2026-12-16.** [MVP-A40](mvp-12/diagnose-mode.md) adds opt-in local recording to Settings, with a private directory, adjustable write interval, stop and expiry, review before manual sharing and a warning about personal data. The [analysis](../../analysis/diagnose-mode-2026-12-16.md) covers the CLI stack. The [technical decisions](mvp-12.md#readiness-on-2026-12-16) were proposed on that date. The [implementation review](mvp-12/findings.md#implementation-decisions--2026-12-17) records acceptance of ADR-0234 and ADR-0235 on 2026-12-17.
 
 > **D102 (2026-12-02).** The [Unit 10 popup](mvp-5/unit-10-settings.md) owns the single `/settings` entry point under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md). This workstream extends that popup for its later preferences.
 
@@ -1585,7 +1585,7 @@ The [2026-12-16 review](mvp-12.md#readiness-on-2026-12-16) adds MVP-A36
 through MVP-A39. The maintainer added [MVP-A40](mvp-12/diagnose-mode.md)
 on the same date and [MVP-A41](mvp-12/dynamic-workflows.md) on 2026-12-17.
 The maintainer also added [MVP-A42](mvp-12/agent-continuity.md) and [MVP-A43](mvp-12/chat-titles.md) on 2026-12-17.
-The [evidence protocol](mvp-12/verification.md) covers MVP-A31 through MVP-A43. Proposed decisions remain open for the affected work.
+The [evidence protocol](mvp-12/verification.md) covers MVP-A31 through MVP-A43. See [implementation decisions](mvp-12/findings.md#implementation-decisions--2026-12-17) for accepted ADRs and [integrated results](mvp-12/results.md) for the separate qualification status.
 
 | ID | Workstream | Item and acceptance |
 |---|---|---|

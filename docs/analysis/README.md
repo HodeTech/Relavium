@@ -30,6 +30,7 @@ It has two parts:
 | [diagnose-mode-2026-12-16.md](diagnose-mode-2026-12-16.md) | [MVP-12 unit 10.6](../roadmap/phases/mvp-12/diagnose-mode.md) · CLI Diagnose mode. Settings walkthrough, source coverage, private recording and reviewed support reports. |
 | [provider-subscription-access-2026-12-16.md](provider-subscription-access-2026-12-16.md) | Subscription eligibility for ChatGPT, Claude, GitHub Copilot and Google AI. Direct model access, local runtimes, credential renewal, account-specific model selection and spending controls. |
 | [dynamic-workflows-2026-12-17.md](dynamic-workflows-2026-12-17.md) | Six parallel review attempts, authoring, failure and cost analysis, controlled context probes and the rationale for [dynamic workflows](../roadmap/phases/mvp-12/dynamic-workflows.md) and [agent continuity](../roadmap/phases/mvp-12/agent-continuity.md). |
+| [dynamic-workflows-2026-12-18.md](dynamic-workflows-2026-12-18.md) | Savant effort and output limits. Clarifies the original investigation and distinguishes the two catalog revisions. |
 | [_archive/README.md](_archive/README.md) | Provenance map: which living docs were seeded by which frozen raw-analysis section. The archive is frozen apart from its explicitly recorded maintainer-directed editorial redaction. |
 
 ## Conventions
