@@ -11,6 +11,7 @@ Part of [reference/](../README.md).
 | File | Reference |
 |------|-----------|
 | [settings.md](settings.md) | Operator preferences, the installed version and environment, recovery copies for preference reset, and reversible project history archives. |
+| [diagnose-mode.md](diagnose-mode.md) | Operator consent, private local recording, event file format, retention and support copies. |
 | [commands.md](commands.md) | The full `relavium` command surface (run, chat, chat-resume/list/export, agent run, list, create, import, export, logs, gate, init, provider) plus interactive TUI vs CI JSON mode. |
 | [provider-and-model-management.md](provider-and-model-management.md) | Proposed MVP-9 journeys for connecting providers, choosing models, reviewing catalog changes, and recovering from errors. |
 | [mcp-management.md](mcp-management.md) | Proposed MVP-9 MCP registration, connection checks, built-in agent grants, and CLI parity. |

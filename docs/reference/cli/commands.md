@@ -276,7 +276,9 @@ offers different scopes on the Home and in a chat.
 
 [`/settings`](settings.md) opens the section list on Home and between
 turns in either interactive chat. Type one section ID to open it directly,
-as in `/settings delegation`. Use `/settings web` to inspect Web access. Only Home accepts `/settings install` and
+as in `/settings delegation`. Press `Ctrl+P` to open Settings with the draft
+intact. Use `/settings diagnostics` for [local incident recording](settings.md#diagnostics)
+and `/settings web` to inspect Web access. Only Home accepts `/settings install` and
 `/settings maintenance`. The **Permissions** and **MCP servers** shortcuts
 open [`/permissions`](command-permissions.md) and [`/mcp`](mcp-management.md)
 when available.

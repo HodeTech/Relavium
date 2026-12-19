@@ -16,7 +16,8 @@ as in `/settings limits`. The ID also appears beside the section title.
 | `terminal` | Terminal & display | Choose [colours and motion](#terminal--display), screen and mouse behaviour, copy on select, Home banner, workflow export hint and attention bell. |
 | `requests` | Requests & data | Set prompt caching and review [automatic chat titles](#automatic-chat-titles). |
 | `catalog` | Model catalog | Manage refresh on shell model listing and open [Signed catalog](provider-and-model-management.md#catalog-health-and-change-review) for local status, manual updates and import. |
-| `install` | This install | On Home only, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Press `Enter` for local diagnostics. |
+| `diagnostics` | Diagnostics | Control [local recording](#diagnostics), inspect saved incidents and prepare a support copy. |
+| `install` | This install | On Home only, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Press `Enter` for local checks. |
 | `maintenance` | Maintenance | On Home only, manage [Chat history](#chat-history), restore editable preferences, archive settled history for this project or restore an archive. |
 
 Open `/settings web` for [Search and page reads](chat-session.md#interactive-web-access)
@@ -53,6 +54,31 @@ while a save is pending, the popup refuses that save and shows how to retry.
 The file can still be edited by another program in the interval between
 the final check and atomic rename. For configuration, defaults and
 publication outcomes, see the [operator config contract](../contracts/config-spec.md).
+
+## Diagnostics
+
+Use `Ctrl+P` on Home or at an idle chat prompt to open Settings and
+keep the draft. Select **Diagnostics** or press `/` and search for
+`logs`, `support`, `warnings`, `errors` or `crashes`. With an empty
+prompt, `/settings diagnostics` opens the same section directly.
+
+Select **Diagnose mode** to review the full private destination,
+cross-project scope, time limit, save interval and retention.
+Read each page. Press `Enter` to reach the confirmation and use a
+fresh `Ctrl+Y` after the prompt is ready. Check the result. `Esc` backs
+out of an edit or review. A fresh review is required after a change.
+
+**Save now** and **Retry write** concern diagnostic storage in this
+command. **Stop and save** also requests withdrawal across commands.
+Check both results. **Review logs** works while Off. Select a recording
+and one event to preview a private support copy. Saving, removing a
+closed recording and removing a report each have their own review.
+The [recording contract](diagnose-mode.md) explains limits, format,
+deadlines, conditions for participation and uncertain writes.
+Installation checks, provider tests and history maintenance remain
+separate actions.
+
+> Before sharing logs with technical support, check them for personal information and secrets.
 
 ## Automatic chat titles
 

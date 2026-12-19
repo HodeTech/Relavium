@@ -309,6 +309,12 @@ settings and account observations retain their local authority. See the
 
 ## Data, Files & Storage
 
+- **Diagnostic recording** — an optional local sequence of classified
+  failures and warnings from one participating CLI invocation. A
+  [support copy](reference/cli/diagnose-mode.md#support-copies) contains
+  only reviewed evidence from a selected recording. The operator
+  decides separately whether to share the file.
+
 - **`.relavium.yaml`** — a workflow definition file; git-committable, the unit
   shared between teammates.
 - **`.agent.yaml`** — an agent definition file; git-committable.

@@ -9,6 +9,17 @@ package; the LLM layer (`@relavium/llm`) and the engine (`packages/core`) are th
 highest-stakes consumers because a misclassified error there breaks the fallback chains
 and cost accounting that are product features.
 
+## Recording a CLI failure
+
+[ADR-0234](../decisions/0234-record-classified-cli-failures-without-user-content.md)
+restricts the separate, optional [diagnostic recording](../reference/cli/diagnose-mode.md).
+Classify at the existing owner. Keep original causes, typed error
+context, request data and delivery receipts there. Supply only a closed
+fact. Preserve the original failure, accounting, exit precedence and
+rendered result when observation fails. Do not count a rethrow, a
+redraw or a replay as a new attempt. A normal refusal or cancellation
+can still leave an independently uncertain effect. Preserve that fact.
+
 ## Typed errors, never strings
 
 Owned production error families inherit the minimal `RelaviumError` exported by

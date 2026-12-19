@@ -26,6 +26,12 @@ and request or response text. Neither debug mode nor consent relaxes
 this rule. Reject extra fields before enqueueing. Observation failures
 must leave command output, control flow and event order unchanged.
 
+Use the [recording contract](../reference/cli/diagnose-mode.md) and
+the [source register](../roadmap/phases/mvp-12/diagnose-sources.md)
+when adding a producer. Prove recovery, propagation, cancellation and
+the contents of the resulting private file. Never emit an incident
+about recorder failure into the recorder itself.
+
 ## Structured logging
 
 - Logs are **structured** (one JSON object per line: `level`, `timestamp` (ISO 8601),
