@@ -71,7 +71,7 @@ describe('run', () => {
     ['--help', '--json'],
     ['--json', 'help', 'chat', 'list'],
     ['models', 'pricing', '--help', '--json'],
-  ])('prints text for a help request starting with %s', async (...args) => {
+  ])('prints text for help request %# starting with %s', async (...args) => {
     const screen = captureIo();
     expect(await run(argv(...args), screen.io)).toBe(0);
     expect(screen.err()).toBe('');

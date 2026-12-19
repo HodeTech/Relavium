@@ -190,10 +190,11 @@ describe('interactive tool groups in both chat hosts', () => {
       await vi.waitFor(() => expect(highlighted()).toBe(true));
       for (const verb of ['Expand', 'Collapse']) {
         m.store.openDetails();
-        await vi.waitFor(() => expect(m.text()).toContain('[t] ' + verb));
+        expect(m.store.getSnapshot().review).toBeDefined();
+        expect(await m.until(() => m.text().includes('[t] ' + verb))).toBe(true);
         m.key('t');
         const nextVerb = verb === 'Expand' ? 'Collapse' : 'Expand';
-        await vi.waitFor(() => expect(m.text()).toContain('[t] ' + nextVerb));
+        expect(await m.until(() => m.text().includes('[t] ' + nextVerb))).toBe(true);
         m.key('\x1b');
         await vi.waitFor(() => expect(m.store.getSnapshot().review).toBeUndefined());
         await m.settle();
