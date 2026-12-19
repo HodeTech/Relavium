@@ -235,6 +235,14 @@ workflow:
         site: null,
       },
       {
+        args: ['--json', 'mcp', 'test', 'sample'],
+        code: 2,
+        reason: 'stdio_consent_required',
+        stdio: process.execPath,
+        brokenConsent: true,
+        site: 'mcp_consent_unreadable',
+      },
+      {
         args: ['--json', 'mcp', 'test', 'sample', '--allow-mcp-stdio', 'bad'],
         code: 2,
         reason: 'invalid_stdio_digest',
@@ -398,11 +406,15 @@ workflow:
         : sample.networkRegistration
           ? '[[mcp_servers]]\nname="sample"\ntransport="http"\nurl="https://docs.example/mcp"\nauth={mode="bearer",secret="fake"}\n'
           : '[unterminated\n';
+      const consent = join(home, '.relavium', 'mcp-consent.ndjson');
+      if (sample.brokenConsent)
+        writeFileSync(consent, '{PRIVATE_INCOMPLETE\n', { mode: 0o600, flag: 'wx' });
       writeFileSync(config, input, { mode: 0o600, flag: 'wx' });
       try {
         return await cli(sample.args);
       } finally {
         rmSync(config);
+        if (sample.brokenConsent) rmSync(consent);
         if (sample.stdio) {
           for (const suffix of ['', '-wal', '-shm', '-journal'])
             rmSync(authority + suffix, { force: true });
@@ -414,6 +426,7 @@ workflow:
     for (const sample of variants) {
       const result = await runCase(sample);
       assert.equal(result.code, sample.code, sample.args.join(' '));
+      if (sample.brokenConsent) assert.match(result.stderr, /could not be read/u);
       if (sample.closedPipe)
         assert.match(result.stderr, /output_unavailable|CLI output could not be delivered/u);
       else if (!sample.checks && sample.args[0] === '--json')
