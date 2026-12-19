@@ -11,6 +11,8 @@ Type `relavium` to open Home. Type `/` to browse the available commands or `/hel
 
 ## Inside a chat
 
+Ctrl+P opens Settings between turns and keeps your draft. Use `/settings diagnostics` on Home or in chat for [local recording and support reports](diagnose-mode.md).
+
 - **Inspect** — `/agent` shows the current agent. `/activity` shows workers and workflows. `/details` shows tool activity. `/cost` shows spend.
 - **Control** — `/mode` changes behavior. `/permissions` reviews grants. `/undo` reviews reversible file changes. `/models` changes the model. `/effort` reports reasoning effort. `/thinking` toggles the display when available.
 - **Context** — `/context`, `/notes`, `/remember` and `/skills` manage guidance. `/compact` summarizes. `/trim` narrows context. `/clear` starts fresh.

@@ -19,6 +19,8 @@ Open `/workflows` and inspect invalid files. Check UTF-8, indentation, IDs, refe
 
 ## From the shell
 
+If you can reproduce the failure safely, [record the problem](diagnose-mode.md) and inspect one incident. Review any existing effects before repeating a command.
+
 ```bash
 relavium --help
 relavium status

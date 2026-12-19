@@ -11,6 +11,8 @@ Yerel öncelikli çalışma, iş akışı motorunun ve geçmişin bilgisayarın�
 
 ## Diskte neler tutulur?
 
+[Tanılama modu](diagnose-mode.md) başlangıçta kapalıdır. Açıldığında aynı kullanıcı dizini altındaki farklı projelerden teknik olayları kaydedebilir. Günlükler ve destek raporları özel düz metin dosyalarıdır. Raporları günlüklerden ve geçmişten ayrı silin.
+
 - **Sağlayıcı kimlik bilgileri** işletim sistemi anahtarlığını kullanır. Etkileşimsiz işler ortam değişkenlerini kullanabilir. Yerel kaydı kaldırın ve açığa çıkan anahtarları sağlayıcıda iptal edin.
 - **Geçmiş** `~/.relavium/history.db` içinde dosya izinleriyle korunur ve şifrelenmez. Mesajlar, araç sonuçları ve çalıştırma kayıtları özel içerik barındırabilir.
 - **Notlar** `~/.relavium/notes-v1/` altında tutulur. Proje ve genel kayıtları ayrı inceleyin.

@@ -245,6 +245,69 @@ function exerciseManual({ document, Event, localStorage, scrollY }) {
   check(topics.getAttribute('aria-expanded') === 'false', 'mobile topics did not close');
 }
 
+async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth }, locale) {
+  const find = (selector) => document.querySelector(selector);
+  function check(ok, message) {
+    if (!ok) throw Error(locale + ' Diagnostics: ' + message);
+  }
+  function topic() {
+    return find('.edition:not([hidden]) article:not([hidden])');
+  }
+  const guide = topic();
+  const warning =
+    locale === 'tr'
+      ? 'Günlük dosyalarını teknik ekiple paylaşmadan önce kişisel bilgi ya da parola, API anahtarı, özel anahtar veya erişim belirteci gibi gizli bilgiler içerip içermediklerini kontrol edin.'
+      : 'Before sharing logs with technical support, check them for personal information and secrets.';
+  check(
+    guide.dataset.page === 'diagnose-mode' && guide.closest('.edition').lang === locale,
+    'direct link',
+  );
+  check(guide.querySelector('blockquote').innerText === warning, 'sharing warning');
+  check(
+    guide.innerText.includes('saved rows.\n\n+0 s · error') ||
+      [...guide.querySelectorAll('pre')].some((p) =>
+        p.textContent.includes('saved rows.\n\n+0 s · error'),
+      ),
+    'report line breaks',
+  );
+  check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow');
+  const select = find('#language');
+  for (const lang of [locale === 'tr' ? 'en' : 'tr', locale]) {
+    select.value = lang;
+    select.dispatchEvent(new Event('change'));
+    check(
+      topic().dataset.page === 'diagnose-mode' && topic().closest('.edition').lang === lang,
+      'language switch',
+    );
+  }
+  async function open(slug) {
+    const link = topic().querySelector('a[href="#' + slug + '"]');
+    check(link, 'missing link to ' + slug);
+    const changed = new Promise((resolve) =>
+      window.addEventListener('hashchange', resolve, { once: true }),
+    );
+    link.click();
+    await changed;
+    check(
+      topic().dataset.page === slug && document.activeElement === topic().querySelector('h1'),
+      'keyboard focus at ' + slug,
+    );
+  }
+  for (const slug of ['settings', 'troubleshooting']) {
+    await open(slug);
+    await open('diagnose-mode');
+  }
+  document.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: 'k', bubbles: true }));
+  const input = find('#lookup input');
+  check(document.activeElement === input, 'shortcut focus');
+  input.value = locale === 'tr' ? 'sorunu tanılama' : 'prepare a support report';
+  input.dispatchEvent(new Event('input'));
+  check(find('#matches a[href^="#diagnose-mode"]'), 'search result');
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  check(document.activeElement === find('#matches a'), 'result navigation');
+  find('#lookup button').click();
+}
+
 async function run({ send, wait, errors }, directory, url) {
   await send('Browser.setDownloadBehavior', {
     behavior: 'allow',
@@ -257,6 +320,7 @@ async function run({ send, wait, errors }, directory, url) {
   const evaluate = async (expression) => {
     const result = await page('Runtime.evaluate', {
       expression,
+      awaitPromise: true,
       returnByValue: true,
       userGesture: true,
     });
@@ -315,6 +379,25 @@ async function run({ send, wait, errors }, directory, url) {
     'agents',
   );
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+  for (const lang of ['en', 'tr']) {
+    const loadedGuide = wait('Page.loadEventFired');
+    await page('Page.navigate', { url: url + '/docs?lang=' + lang + '#diagnose-mode' });
+    await loadedGuide;
+    await evaluate('(' + exerciseDiagnostics + ')(window,' + JSON.stringify(lang) + ')');
+  }
+  await page('Emulation.setScriptExecutionDisabled', { value: true });
+  const withoutScripts = wait('Page.loadEventFired');
+  await page('Page.navigate', { url: url + '/docs?lang=en#diagnose-mode' });
+  await withoutScripts;
+  const { root } = await page('DOM.getDocument');
+  const { nodeId } = await page('DOM.querySelector', {
+    nodeId: root.nodeId,
+    selector: '.edition[lang="en"] article#diagnose-mode blockquote',
+  });
+  assert.ok(nodeId > 0);
+  const { model } = await page('DOM.getBoxModel', { nodeId });
+  assert.ok(model.width > 0 && model.height > 0);
+  await page('Emulation.setScriptExecutionDisabled', { value: false });
   assert.deepEqual(errors, []);
 }
 

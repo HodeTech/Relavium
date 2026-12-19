@@ -19,6 +19,8 @@ Home veya sohbette `/doctor` ile başlayın. Home'da `/settings install` ile pro
 
 ## Kabuk komutlarıyla
 
+Hatayı güvenle tekrarlayabiliyorsanız [sorunu kaydedin](diagnose-mode.md) ve tek bir olayı inceleyin. Komutu yinelemeden önce gerçekleşmiş olabilecek işlemleri kontrol edin.
+
 ```bash
 relavium --help
 relavium status

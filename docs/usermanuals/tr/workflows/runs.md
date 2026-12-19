@@ -8,6 +8,8 @@ Etkin çalıştırma satırı görünüyorsa Enter ile ilerlemeyi açın. Home i
 
 ## Geçmiş bir çalıştırmayı bulun
 
+Çalıştırma günlükleri verilerinizi içerebilir. Bu günlükleri gizli tutun. Teknik ayrıntı paylaşmak için [ayrı bir destek raporu hazırlayıp inceleyin](../reference/diagnose-mode.md).
+
 Home’daki `/workflows` penceresinde `h` ile **History** bölümünü açın. Sağ ve sol oklarla **Active** ve **History** arasında geçin. `f` geçmiş filtresini değiştirir, `a` diğer projeleri de gösterir. Enter ile kaydı açın. Düğüm durumlarını, süreyi, maliyeti ve olayları karşılaştırın. **Nodes** altından bir düğümü seçip Enter ile denemeleri, araç çağrılarını ve çıktıyı inceleyin. İlk başarısız düğümü bulmak için `n` tuşuna basın. Esc bir adım geri gider.
 
 Sizden girdi bekleniyorsa Home’a dönüp aşağı oka basın. Asıl projede **Attention required** bölümünden ilgili satırı seçin. [İnsan onayı](approvals.md) veya [bütçe kararı](../providers/costs.md) ile ilerleyin.

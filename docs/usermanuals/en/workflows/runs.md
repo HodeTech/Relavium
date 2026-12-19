@@ -8,6 +8,8 @@ When the live run row is visible, press Enter on that row for progress. In a Hom
 
 ## Find a past run
 
+Run logs can contain your data. Keep them private. To share technical details, [prepare and check a separate support report](../reference/diagnose-mode.md).
+
 Press `h` in Home's `/workflows` popup to open **History**. Use Left and Right for **Active** and **History**, `f` for the history filter and `a` to widen the scope to other projects. Open the run with Enter. Compare node states, duration, cost and events. Move to a row under **Nodes** and press Enter for the attempts, tool activity and output. Press `n` to find the first failed node. Esc backs out one level.
 
 If a run needs your input, go back to Home and press Down. Select its **Attention required** row from the original project. Continue through [human approval](approvals.md) or a [budget decision](../providers/costs.md).

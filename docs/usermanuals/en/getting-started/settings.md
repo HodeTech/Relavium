@@ -14,13 +14,14 @@ Enter `/settings` on Home or between messages in a chat. The popup tells you whe
 - **Models and accounts** — Use `/settings models` for model and mode controls and `/settings catalog` for [catalog updates](../providers/models.md). Open `/providers` on Home to manage credentials.
 - **Tool use** — Review Auto consent, confinement and the Reviewer in `/settings safeguards`. Check the current chat's [permissions](../chat/permissions.md) separately.
 - **Spending** — Open `/settings delegation` for [budgets](../providers/costs.md) and worker counts. Use `/settings limits` for turns, tool rounds, command time and [Web limits](../integrations/web.md).
+- **Local diagnostics** — To [record a problem and review one incident](../reference/diagnose-mode.md), use `/settings diagnostics`. Ctrl+P opens Settings while keeping your draft.
 - **Conversation** — Use `/settings context` for [instructions and notes](../chat/context.md), skills, automatic compaction and undo. Open `/settings requests` for prompt caching.
 
 ## Check which value applies
 
 A project or workspace can supply its own limits. Turning off a personal cap can leave a stricter project limit in place. After changing a turn limit, reopen the chat and compare the saved value with the live limit. For an unavailable option, select it to see why.
 
-Open `/settings install` on Home to check the running CLI, Node runtime and local files. Press Enter to open diagnostics. If the configuration changed while you were editing, reopen Settings and review the current values before trying again.
+Open `/settings install` on Home to check the running CLI, Node runtime and local files. Press Enter for installation checks. If the configuration changed while you were editing, reopen Settings and review the current values before trying again.
 
 ## Restore preferences carefully
 

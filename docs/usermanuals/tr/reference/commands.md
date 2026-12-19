@@ -11,6 +11,8 @@ Home'u açmak için `relavium` yazın. Kullanılabilir komutlara `/` ile göz at
 
 ## Sohbet içinde
 
+Ctrl+P turlar arasında taslağınızı koruyarak ayarları açar. [Yerel kayıt ve destek raporları](diagnose-mode.md) için Home’da veya sohbette `/settings diagnostics` kullanın.
+
 - **İnceleme** — `/agent` etkin ajanı, `/activity` alt ajanları ve iş akışlarını, `/details` araç etkinliğini, `/cost` harcamayı gösterir.
 - **Denetim** — `/mode` davranışı değiştirir. `/permissions` izinleri, `/undo` geri alınabilir dosya değişikliklerini gösterir. `/models` modeli değiştirir. `/effort` akıl yürütme düzeyini gösterir. `/thinking` destekleniyorsa ilgili görünümü açıp kapatır.
 - **Bağlam** — `/context`, `/notes`, `/remember` ve `/skills` yönlendirmeleri yönetir. `/compact` özetler. `/trim` bağlamı daraltır. `/clear` yeni konuşma başlatır.

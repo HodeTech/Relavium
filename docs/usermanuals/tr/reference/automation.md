@@ -29,6 +29,8 @@ printf '%s\n' 'We added CSV export.' | relavium agent run editor --fixture ./rep
 
 ## Girdileri koruyun ve hataları yönetin
 
+[Tanılama modu](diagnose-mode.md) açıkken aynı kullanıcı dizininde başlatılan yeni komutlar özel yerel kayıtlar yazabilir. Betiklerin başlattığı komutlar da kapsama girer. Cihazı paylaşmadan önce kapsamı kontrol edin. İşiniz bitince ayarlardan kaydı durdurun.
+
 `RELAVIUM_ANTHROPIC_API_KEY` gibi desteklenen sağlayıcı değişkenlerini CI'ın gizli bilgi yönetiminden alın. İş akışında gizli olarak tanımlanmış girdileri `name=value` satırları halinde `run --secret-inputs-stdin` komutuna standart girdiden iletin. Devam ettirirken `--secret-stdin` kullanılır. Gizli değerleri argümanlara, onay yanıtlarına veya yüklenen günlüklere koymayın.
 
 Yerel MCP süreci bu çalıştırma için `--allow-mcp-stdio` ile incelenmiş bir doğrulama özeti isteyebilir. Özet beklenmedik biçimde değişirse durun. Yeniden denemeden önce hatayı inceleyin. `2` geçersiz çağrıyı, `3` duraklamayı ve `4` sohbet oturumunun sonlandığını gösterir. `5` ile `9` arasında [kurtarma rehberine](troubleshooting.md) bakın. [Makine çıktısı başvurusunu](../../../reference/cli/commands.md) inceleyin.

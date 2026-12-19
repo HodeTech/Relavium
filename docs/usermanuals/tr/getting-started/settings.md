@@ -14,13 +14,14 @@ Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin
 - **Modeller ve hesaplar** — Model ve mod seçenekleri için `/settings models`, [katalog güncellemeleri](../providers/models.md) için `/settings catalog` kullanın. Kimlik bilgilerini yönetmek için Home’da `/providers` açın.
 - **Araçlar** — `/settings safeguards` bölümünde Auto onayını, yalıtımı ve değerlendiriciyi inceleyin. Geçerli sohbetin [izinlerini](../chat/permissions.md) ayrıca kontrol edin.
 - **Harcama** — [Bütçeler](../providers/costs.md) ve alt ajan sayısı için `/settings delegation` açın. Tur, araç, komut süresi ve [web sınırları](../integrations/web.md) için `/settings limits` kullanın.
+- **Yerel tanılama** — [Sorunu kaydedip tek bir olayı incelemek](../reference/diagnose-mode.md) için `/settings diagnostics` kullanın. Ctrl+P taslağınızı koruyarak ayarları açar.
 - **Sohbet** — [Talimatlar ve notlar](../chat/context.md), beceriler, otomatik özetleme ve geri alma için `/settings context` kullanın. İstemlerin önbelleğe alınmasıyla ilgili tercihleri `/settings requests` içinde bulabilirsiniz.
 
 ## Hangi değerin uygulandığını kontrol edin
 
 Proje veya çalışma alanı kendi sınırlarını belirleyebilir. Kişisel bir sınırı kapattığınızda daha düşük bir proje sınırı geçerli kalabilir. Tur sınırını değiştirdikten sonra sohbeti yeniden açıp kaydedilen değer ile uygulanan değeri karşılaştırın. Bir seçenek kullanılamıyorsa nedenini görmek için onu seçin.
 
-Home’da `/settings install` ile çalışan CLI sürümünü, Node ortamını ve yerel dosyaları kontrol edin. Enter tanılamayı açar. Siz düzenlerken yapılandırma değiştiyse ayarları yeniden açın ve tekrar denemeden önce güncel değerleri inceleyin.
+Home’da `/settings install` ile çalışan CLI sürümünü, Node ortamını ve yerel dosyaları kontrol edin. Enter kurulum kontrollerini açar. Siz düzenlerken yapılandırma değiştiyse ayarları yeniden açın ve tekrar denemeden önce güncel değerleri inceleyin.
 
 ## Tercihleri sıfırlamadan önce
 
