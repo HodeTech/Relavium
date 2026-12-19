@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -148,6 +149,35 @@ describe('InstructionLedger', () => {
     if (result?.kind !== 'source') throw new Error('Missing source');
     return result;
   }
+
+  recordingCase(
+    'observes one ledger outage until recovery and one failed change per writer call',
+    async () => {
+      const ledger = new InstructionLedger(home);
+      const original = source();
+      await verifyRecording(
+        [
+          'instruction_approvals_unreadable',
+          'instruction_approval_unconfirmed',
+          'instruction_approval_unconfirmed',
+          'instruction_approvals_unreadable',
+        ],
+        () => {
+          expect(ledger.read().kind).toBe('ready');
+          mkdirSync(state, { mode: 0o700 });
+          writeFileSync(path, '{PRIVATE_INCOMPLETE', { mode: 0o600 });
+          expect(ledger.read().kind).toBe('unavailable');
+          expect(ledger.read().kind).toBe('unavailable');
+          expect(ledger.approve([original], 'sheet')).toBe('unavailable');
+          expect(ledger.withdraw({ root: ROOT, path: 'AGENTS.md' })).toBe('unconfirmed');
+          writeFileSync(path, '');
+          expect(ledger.read().kind).toBe('ready');
+          writeFileSync(path, '{PRIVATE_INCOMPLETE');
+          expect(ledger.read().kind).toBe('unavailable');
+        },
+      );
+    },
+  );
 
   it('keeps absent reads passive and publishes baseline content before a saved approval', () => {
     const store = new InstructionLedger(home, () => Date.parse(AT));
@@ -351,7 +381,7 @@ describe('InstructionLedger', () => {
     });
   });
 
-  it('preserves tombstone space even when a new notice would otherwise fit', () => {
+  it('preserves tombstone space even when a new notice would otherwise fit', async () => {
     mkdirSync(state, { mode: 0o700 });
     const live = frame(approval());
     const globalFile = join(state, 'AGENTS.md');
@@ -385,7 +415,12 @@ describe('InstructionLedger', () => {
     expect(total + INSTRUCTION_WITHDRAWAL_BYTES).toBeLessThan(MAX_INSTRUCTION_LEDGER_BYTES);
     const store = new InstructionLedger(home, () => Date.parse(AT));
     const payload = source(home);
-    expect(store.recordNotice(payload)).toBe('full');
+    const checkCapacity = () => {
+      expect(store.recordNotice(payload)).toBe('full');
+    };
+    if (process.platform === 'darwin' || process.platform === 'linux')
+      await verifyRecording(['instruction_approvals_full'], checkCapacity);
+    else checkCapacity();
     expect(store.withdraw({ root: ROOT, path: 'AGENTS.md' })).toBe('withdrawn');
     expect(store.read()).toMatchObject({ kind: 'ready', state: { withdrawableCount: 0 } });
   });
