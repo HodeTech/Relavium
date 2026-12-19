@@ -4953,3 +4953,31 @@ CLI passed 37,230 with 84 skips in 1,442 files. Core passed 6,856
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Nineteenth cumulative D64 review
+
+The separate defensive review cleared `a6a79a5dc..47c36e70f`.
+General review held two medium findings on reviewer continuity.
+
+- A continuation reserves the specific source attempt. A new, approved
+  repair of the source can supply an eligible conversation even when
+  an earlier optional branch is stale. The current-attempt check feeds
+  both task lookup and the selection in Activity. Keep the original
+  reservation for an uncertain send against the original attempt.
+- At the eight-record bound, preserve active conversations and pinned
+  reports. A failed follow-up can have no result, context, brief or
+  fixed plan. In that case keep only the existing Activity outcome.
+  When every slot is held, decline a new record. An unheld replacement
+  for the same ID retires the old ledger entries and invalidates its
+  selection.
+
+All three new scheduler cases failed on the earlier revision. Four
+cases reproduced the record pressure issue. The initial correction
+also blocked a legitimate same-ID replacement and was narrowed before
+commit. All 53 scheduler and 55 project tests passed.
+
+All 28 integrated checks (15 cached) and seven builds passed.
+CLI passed 37,231 with 84 skips in 1,442 files. Core passed 6,859
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
