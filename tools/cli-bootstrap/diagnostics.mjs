@@ -154,7 +154,57 @@ export async function verifyDiagnostics(entry) {
     });
     writeFileSync(join(cwd, 'rates.json'), '{broken', { mode: 0o600, flag: 'wx' });
     assert.equal((await cli(['provider', 'init', 'fake-ai', '--output', 'fake.toml'])).code, 0);
+    const invalidFile = 'invalid.relavium.yaml';
+    writeFileSync(
+      join(cwd, invalidFile),
+      "schema_version: '1.0'\nworkflow: {id: bad, nodes: []}\n",
+    );
+    const unwired = 'unwired.relavium.yaml';
+    writeFileSync(
+      join(cwd, unwired),
+      `schema_version: '1.0'
+workflow:
+  id: test-workflow
+  agents:
+    - { id: reviewer, provider: anthropic, model: fixture-model, system_prompt: Check, tools: [notify] }
+  nodes:
+    - { id: start, type: input }
+    - { id: review, type: agent, agent_ref: reviewer }
+    - { id: result, type: output }
+  edges:
+    - { from: start, to: review }
+    - { from: review, to: result }
+`,
+    );
     const cases = [
+      ...[invalidFile, unwired].flatMap((file) =>
+        ['run', 'import'].map((command) => ({
+          args: ['--json', command, file],
+          code: 2,
+          checks: true,
+          site: 'validation_failed',
+        })),
+      ),
+      {
+        args: ['--json', 'mcp', 'test', 'sample'],
+        code: 2,
+        reason: 'stdio_unavailable',
+        stdio: './missing-fixture-program',
+        site: 'mcp_failed',
+      },
+      {
+        args: ['--json', 'mcp', 'test', 'sample'],
+        code: 2,
+        reason: 'stdio_consent_required',
+        stdio: process.execPath,
+        site: null,
+      },
+      {
+        args: ['--json', 'mcp', 'test', 'sample', '--allow-mcp-stdio', 'bad'],
+        code: 2,
+        reason: 'invalid_stdio_digest',
+        site: 'invocation_refused',
+      },
       {
         args: ['--json', 'provider', 'rebind', 'Bad Name'],
         code: 2,
@@ -300,11 +350,15 @@ export async function verifyDiagnostics(entry) {
           renameSync(saved, database);
         }
       }
-      if (!sample.config && !sample.networkRegistration) return cli(sample.args);
+      if (!sample.config && !sample.networkRegistration && !sample.stdio) return cli(sample.args);
       // The unusable authority database stops admission before any connection.
-      const input = sample.networkRegistration
-        ? '[[mcp_servers]]\nname="sample"\ntransport="http"\nurl="https://docs.example/mcp"\nauth={mode="bearer",secret="fake"}\n'
-        : '[unterminated\n';
+      const input = sample.stdio
+        ? `[[mcp_servers]]\nname="sample"\ntransport="stdio"\ncommand=` +
+          JSON.stringify(sample.stdio) +
+          '\n'
+        : sample.networkRegistration
+          ? '[[mcp_servers]]\nname="sample"\ntransport="http"\nurl="https://docs.example/mcp"\nauth={mode="bearer",secret="fake"}\n'
+          : '[unterminated\n';
       writeFileSync(config, input, { mode: 0o600, flag: 'wx' });
       try {
         return await cli(sample.args);
@@ -336,6 +390,10 @@ export async function verifyDiagnostics(entry) {
       assert.deepEqual(await runCase(sample), controls[i]);
       const inventory = await support.request({ kind: 'collection', ...selection }, 'collection');
       const created = inventory.logs.filter((item) => !logs.some((old) => old.id === item.id));
+      if (sample.site === null) {
+        assert.equal(created.length, 0, sample.reason);
+        continue;
+      }
       assert.equal(created.length, 1, sample.args.join(' '));
       const item = created[0];
       assert.ok(item.closed && !item.unconfirmed);
