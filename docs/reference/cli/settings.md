@@ -18,7 +18,12 @@ as in `/settings limits`. The ID also appears beside the section title.
 | `catalog` | Model catalog | Manage refresh on shell model listing and open [Signed catalog](provider-and-model-management.md#catalog-health-and-change-review) for local status, manual updates and import. |
 | `diagnostics` | Diagnostics | Control [local recording](#diagnostics), inspect saved incidents and prepare a support copy. |
 | `install` | This install | On Home only, inspect the CLI version, platform, Node runtime, launch entry, local files and repository layers. Press `Enter` for local checks. |
-| `maintenance` | Maintenance | On Home only, manage [Chat history](#chat-history), restore editable preferences, archive settled history for this project or restore an archive. |
+| `maintenance` | Maintenance | On Home only, manage [chats](#chat-history), [runs and Activity](#runs-and-activity), archive or restore project history and reset editable preferences. |
+
+Home puts **Maintenance** after **Models & mode**. In a chat, open
+**Chat history** for instructions on returning to Home. The menu groups
+context, budgets and limits before network access, safeguards and display.
+Find **Diagnostics** at the bottom, just above **This install** on Home.
 
 Open `/settings web` for [Search and page reads](chat-session.md#interactive-web-access)
 or [Allowed domains](chat-session.md#global-http-allowance). Alongside **Web access**,
@@ -327,7 +332,7 @@ to Home. Use **Resume** to return to a saved conversation.
 - A name saved by an earlier version may be private under the current
   display rules. Clear the filter and look for **Untitled** with its
   reference, agent and date. You can restore that chat by reference.
-- Press `a` for **Select this page**, **Clear selection** or, with the
+- Press `a` to review the focused chat or your selection. Choose **Select this page**, **Clear selection** or, with the
   filter empty, **Select all eligible chats in this folder**. If a review
   is too large, choose smaller groups. The limit is 2,048 eligible
   chats per operation and 20,000 inspected for a whole-folder review.
@@ -336,7 +341,7 @@ to Home. Use **Resume** to return to a saved conversation.
   them or `Esc` to go back. An open chat, a retained draft or unresolved
   spending can keep a chat out of the review. Changed membership requires
   a fresh review.
-- Choose **Open Deleted chats** and review **Restore chats** the same
+- Press `d` on the receipt or `a` in the list. Choose **Open Deleted chats** from Actions and review **Restore chats** the same
   way. You can restore just some of a group. Nothing resumes automatically.
   A receipt confirms how many changed. If a refresh fails, reread history
   before deciding what to do next.
@@ -345,6 +350,33 @@ Removed chats remain on disk. They disappear from normal lists, direct
 resume and export. Their spending, pins, files, notes and media remain.
 The action affects no workflow runs. For the storage rules see
 [Saved names and deleted chats](../shared-core/database-schema.md#saved-names-and-deleted-chats).
+
+### Runs and Activity
+
+Open `/settings maintenance` at idle Home in the original project.
+Choose the entry that owns what you want to remove.
+
+| Task | What moves | Recovery |
+| --- | --- | --- |
+| **Workflow runs** | Finished runs disappear from History, direct reads and visible pins. The run, outputs, events and accounting remain on disk. | **Deleted workflow runs** returns the reviewed history and any remaining pins. |
+| **Agent & inline runs** | Saved worker and inline workflow summaries disappear from earlier Activity in the chat. Conversation text, model context, costs and permissions stay unchanged. | **Deleted summaries** returns surviving summaries to the same chat. Restore a deleted or archived chat first. |
+| **Chat history** | Conversations, including saved chats started with an agent. | **Deleted chats** returns the chat to Resume. |
+
+The newest 32 summaries per chat include removed ones. Older summaries
+can expire as new work finishes. A one-shot agent invocation without
+a saved chat or workflow has no selectable history entry.
+
+Use the same selection, paging, full review and fresh confirmation
+as [Chat history](#chat-history). Title search is for chats only.
+Use `a` to switch lists or `d` from the receipt for recovery.
+Restore never restarts an operation. The action frees no disk space.
+
+If an item says **In use**, finish or release it first. A live writer,
+missing terminal evidence, unsettled costs or effects, or an unverified
+summary can prevent a move. Close any other Relavium instance holding
+the database. Press `r` to reread, then review again. After a successful
+write with a refresh warning, check both lists before making any more
+changes. See [storage and recovery](../shared-core/database-schema.md#run-and-activity-removals).
 
 ### Project archives
 

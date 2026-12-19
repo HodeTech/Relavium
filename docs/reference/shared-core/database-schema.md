@@ -205,6 +205,19 @@ erDiagram
         text ref_id
         text status
     }
+    removed_session_activity {
+        uuid id PK
+        uuid session_id FK
+        text working_dir
+        text operation_id
+        integer removed_at
+    }
+    run_removals {
+        uuid run_id PK, FK
+        text operation_id
+        text project_root
+        integer removed_at
+    }
     session_usage_coverage {
         text session_id FK
         text model
@@ -269,11 +282,13 @@ erDiagram
     runs ||--o{ step_executions : "run_id CASCADE"
     runs ||--o{ run_events : "run_id CASCADE"
     runs ||--o{ run_costs : "run_id CASCADE"
+    runs ||--o| run_removals : "run_id CASCADE"
     runs ||--o| run_leases : "run_id CASCADE"
     step_executions ||--o{ messages : "step_execution_id CASCADE"
     agents |o--o{ step_executions : "agent_id (nullable)"
     agents |o--o{ agent_sessions : "agent_id (nullable)"
     agent_sessions ||--o{ session_messages : "session_id CASCADE"
+    agent_sessions ||--o{ removed_session_activity : "session_id CASCADE"
     agent_sessions ||--o{ session_activity : "session_id CASCADE"
     agent_sessions ||--o{ session_costs : "session_id CASCADE"
     agent_sessions ||--o{ session_usage_coverage : "session_id CASCADE"
@@ -627,6 +642,34 @@ the original database file's identity and the preview's database revision under 
 access before writing the tombstones. Migration `0027` includes `history_archive_id` in the
 session usage revision trigger's business column inventory.
 See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
+
+#### Run and activity removals
+
+[Migration 0064](../../../packages/db/drizzle/0064_recoverable_run_history.sql)
+implements [ADR-0256](../../decisions/0256-recover-individual-workflow-and-agent-history-items.md).
+[Settings](../cli/settings.md#runs-and-activity) uses the chat review
+and publication protocol for two independent sets of members.
+
+- `run_removals` stores a primary `run_id` referencing `runs(id)` with
+  cascade, `project_root`, `operation_id` and positive `removed_at`.
+  Index by project, newest removal first, then descending run ID.
+  Require the matching `deleted_at`, project and operation and a null
+  `history_archive_id`. Publish the removal and visibility change
+  together. Preserve run owners, pins and all receipts. Exclude removed
+  runs before paging pins. New archives and individual moves require a
+  settled terminal run. Check pending grants, charges and effects.
+  Match every settled USD receipt to a priced ledger event for the same
+  invocation and realized amount in microcents, even at zero.
+- `removed_session_activity` preserves the [activity row](#session_activity),
+  including its ID, parent foreign key, timestamps and payload. Require
+  `working_dir`, `operation_id` and positive `removed_at`. Use the same
+  project index order with the summary ID as the tie breaker. The parent
+  chat must be visible and settled in the same canonical folder. Page
+  through up to eight payloads at a time during review. Move only checked
+  summaries in one transaction. The two tables share the ID and
+  `(session_id, kind, ref_id)` uniqueness rules through insert and update
+  guards. Inserting new activity retains the newest 32 across both by
+  descending creation time and ID. A removed summary may expire.
 
 #### `step_executions`
 
@@ -1161,10 +1204,12 @@ detail. This JSON change does not require a migration.
 | `payload_json` | TEXT (JSON) | NOT NULL — the bounded snapshot the CLI validates (worker/result or inline run) |
 | `created_at` | INTEGER | NOT NULL — the run's start time, preserved across an update |
 | `updated_at` | INTEGER | NOT NULL — the last settle write |
+| `working_dir` | TEXT | Nullable for older clients. Migration 0064 backfills from the parent chat and a trigger fills it after insert. |
 
 ```sql
 CREATE UNIQUE INDEX idx_session_activity_ref ON session_activity (session_id, kind, ref_id);
 CREATE INDEX idx_session_activity_session ON session_activity (session_id, created_at DESC);
+CREATE INDEX idx_session_activity_scope ON session_activity (working_dir, updated_at DESC, id DESC);
 ```
 
 #### `session_costs`

@@ -16,6 +16,12 @@ Home’daki `/workflows` penceresinde `h` ile **History** bölümünü açın. S
 
 Sizden girdi bekleniyorsa Home’a dönüp aşağı oka basın. Asıl projede **Attention required** bölümünden ilgili satırı seçin. [İnsan onayı](approvals.md) veya [bütçe kararı](../providers/costs.md) ile ilerleyin.
 
+## Çalıştırmaları kaldırın veya geri yükleyin
+
+Projenin klasöründe Home’dan `/settings maintenance` → **Workflow runs** açın. Tek kayıt için Enter’a basın. Birden fazla kayıt için Boşluk ile seçin. `n` daha eski, `b` daha yeni kayıtları gösterir. Sayfayı veya klasördeki uygun kayıtları seçmek için `a` tuşuna basın. İnceleme ekranında tüm sayfaları okuyun. Enter’a ve ardından Ctrl+Y’ye basın. Esc ile geri dönebilirsiniz.
+
+Kayıt ve sabitlemesi gizlenir. Çıktılar ve maliyetler diskte kalır. Geri yüklemek için sonuç ekranında `d` veya listede `a` → **Open Deleted workflow runs** seçin ve aynı inceleme adımlarını izleyin. İş akışı yeniden başlamaz. Devam eden, bekleyen veya maliyeti kesinleşmeyen kayıtlar korunur. `r` ile yenileyin. Sohbet içindeki [ajan ve iş akışı özetlerini](../agents/delegation.md) ayrı yönetin.
+
 ## Yeniden denemeye karar verin
 
 İlk hatayı okuyup dosya değişikliklerini ve uzak işlemleri kontrol edin. Sonucu belirsiz bir araç, bekleyen medya işi veya doğrulanmamış maliyet, işlemin gerçekleşmiş olabileceğini gösterir. Önce hedefi veya asıl hesabı kontrol edin. Yeni çalıştırma etkileri tekrarlayabilir. Onay kararı, YAML sonradan düzenlenmiş olsa bile kayıtlı işi sürdürür.

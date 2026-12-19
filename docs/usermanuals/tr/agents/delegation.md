@@ -29,3 +29,9 @@ Yalnızca raporu iletmek için varsa **Use result in next message** seçin. **At
 ## Oturuma döndüğünüzde
 
 Önceki tamamlanmış işler `/activity` içinde sınırlı özetlerle gösterilebilir. Önceki süreçte çalışan alt ajanı kaldığı yerden sürdüremezsiniz. Yeni görev vermeden önce nelerin tamamlandığına bakın. [Görev devri başvurusunu](../../../reference/contracts/delegation-io.md) inceleyin.
+
+## Etkinlik özetlerini kaldırın veya geri yükleyin
+
+Proje klasöründe Home’dan `/settings maintenance` → **Agent & inline runs** açın. Ajanı veya sohbet içinde çalışan iş akışını ve sohbet referansını kontrol edin. Tek kayıt için Enter’a, birden fazla kayıt seçmek için Boşluk’a, sayfa ve klasör işlemleri için `a` tuşuna basın. İnceleme ekranında tüm sayfaları okuyup Enter’a ve ardından Ctrl+Y’ye basın. Esc ile geri dönebilirsiniz. Geri yüklemek için sonuç ekranında `d` veya listede `a` → **Open Deleted summaries** seçin.
+
+Yalnızca geçmiş etkinlik görünümü değişir. Her sohbet için iki listedeki en yeni 32 özet tutulur. Eskiler zamanla silinebilir. İlgili [sohbet](../chat/sessions.md) silinmiş veya arşivlenmişse önce onu geri yükleyin. Özeti geri yüklemek mesaj göndermez ve iş başlatmaz. Ajanla yaptığınız kayıtlı bir sohbeti kaldırmak için **Chat history**, [bağımsız bir iş akışını](../workflows/runs.md) kaldırmak için **Workflow runs** kullanın.

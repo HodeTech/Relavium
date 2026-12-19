@@ -19,6 +19,8 @@ Local-first means the workflow engine and history live on your machine. Data can
 - **Exports** and copied transcripts can include private text. Review files before committing them, uploading a CI artifact or sharing a screenshot.
 - **Chat names** can include your first task. Hidden older labels can still exist on disk. [Renaming](../chat/sessions.md) leaves earlier files and export names intact. Model suggestions require separate permission. **Deleted chats** is reversible and frees no disk space. Restore chats there, separately from project archives.
 
+Use `/settings maintenance` on Home to hide individual or multiple [workflow runs](../workflows/runs.md) and [agent summaries](../agents/delegation.md). This frees no disk space. Each chat retains its newest 32 summaries including removed ones.
+
 ## Archive and restore
 
 From Home open `/settings maintenance` and choose **Archive local history**. Review the current project's settled records before confirming. This hides them from History and Resume and leaves them on disk. It frees no space. **Restore archived history** reverses that choice. Close other Relavium processes using the database if required, then review a fresh preview.

@@ -1242,6 +1242,14 @@ safe path display and preserved startup-mode revocation. Keep opening and filter
 
 History maintenance uses the originally admitted SQLite location, the preview's database revision, an exclusive WAL lock, and a single transactional archive or restore. Pending and conservative usage, unresolved effects, parked or live runs, held receipts, and chat shutdown owners stay outside selection. Preserve the accounting rows and pins through both visibility changes. Keep OS keychain credentials outside the operation. See the [review and verification record](../roadmap/phases/mvp-5/implementation-log.md#u10-maintenance-acceptance).
 
+For [selective recovery](../decisions/0256-recover-individual-workflow-and-agent-history-items.md),
+review archive and removal provenance together. Verify the USD amount
+and invocation including zero, grants, local leases and writer claims.
+Check hidden pins, cached results, retained exit facts, collision guards,
+summary expiry with earlier writers and the rollback of a later failed
+batch. Review the disclosure and confirmation at the terminal floor.
+Restoring history cannot grant access, deliver a report or start work.
+
 #### U1 model-bound context
 
 Review changes to the model-bound sanitiser, provenance frame, capture port and request projection

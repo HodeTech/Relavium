@@ -28,6 +28,8 @@ Home’da `/settings maintenance` → **Chat history** açın. `/` ile filtreley
 
 Son sayfaya kadar okuyup Enter’a basın. **Move to Deleted chats** için Ctrl+Y, sohbetleri tutmak için Ctrl+N, geri dönmek için Esc kullanın. Sohbetler diskte kalır ancak normal listelerde, Resume’da ve dışa aktarmada görünmez. **Open Deleted chats** ile istediklerinizi seçin ve **Restore chats** işlemini aynı şekilde inceleyin. Sayıyı kontrol edip Resume’ı yeniden açın. Çalıştırmalar ve [proje arşivleri](../reference/privacy.md) ayrı tutulur.
 
+**In use** görünüyorsa çalışmayı bitirin, taslağınızı koruyun ve sohbetten çıkın. Veritabanı başka bir Relavium penceresinde açıksa o pencereyi kapatın. Listeyi `r` ile yenileyin. `a` ile seçimi inceleyin. Onaydan sonra `d` silinenler listesini açar. Geçmiş yenilenemedi uyarısı alırsanız işlemi yinelemeden önce her iki listeyi kontrol edin.
+
 ## Yeni mesaja yer açın
 
 - `/context` ile bağlamı ve talimatları inceleyin. Uzun konuşmalarda geçerli modelin bağlam penceresini kontrol edin.

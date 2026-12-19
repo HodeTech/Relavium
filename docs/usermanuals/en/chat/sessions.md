@@ -28,6 +28,8 @@ From Home choose `/settings maintenance` → **Chat history**. Filter with `/`. 
 
 Read through the last page, press Enter and use Ctrl+Y for **Move to Deleted chats**, Ctrl+N to keep them or Esc to go back. They stay on disk but disappear from ordinary lists, Resume and export. Choose **Open Deleted chats**, select the ones you want and review **Restore chats** the same way. Verify the count and reopen Resume. Runs and [project archives](../reference/privacy.md) stay separate.
 
+If you see **In use**, finish the work, save your draft and leave the chat. Close other Relavium instances using the same database. Press `r` to refresh, then `a` to review your selection. Press `d` on the receipt to see deleted chats. If the receipt warns that history could not refresh, check both lists before repeating the action.
+
 ## Make room for the next message
 
 - `/context` helps inspect context and instructions. For long conversations, check the current model's context window.

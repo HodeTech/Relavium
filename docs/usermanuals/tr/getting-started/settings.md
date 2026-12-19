@@ -18,7 +18,7 @@ Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin
 - **Harcama** — [Bütçeler](../providers/costs.md) ve alt ajan sayısı için `/settings delegation` açın. Tur, araç, komut süresi ve [web sınırları](../integrations/web.md) için `/settings limits` kullanın.
 - **Yerel tanılama** — [Sorunu kaydedip tek bir olayı incelemek](../reference/diagnose-mode.md) için `/settings diagnostics` kullanın. Ctrl+P taslağınızı koruyarak ayarları açar.
 - **Sohbet** — [Talimatlar ve notlar](../chat/context.md), beceriler, otomatik özetleme ve geri alma için `/settings context` kullanın. İstemlerin önbelleğe alınmasıyla ilgili tercihleri `/settings requests` içinde bulabilirsiniz.
-- **Erişim ve geçmiş** — [Web erişimi](../integrations/web.md) için `/settings web` açın. **Permissions** ve **MCP servers** seçeneklerini ayrı ayrı kontrol edin. `/settings requests` altında [otomatik sohbet adlarını](../chat/sessions.md) inceleyin. Kayıtlı sohbetleri Home’da `/settings maintenance` ile yönetin.
+- **Erişim ve geçmiş** — [Web erişimi](../integrations/web.md) için `/settings web` açın. **Permissions** ve **MCP servers** seçeneklerini ayrı ayrı kontrol edin. `/settings requests` altında [otomatik sohbet adlarını](../chat/sessions.md) inceleyin. Home’da **Models & mode** altındaki **Maintenance** ile [sohbetleri](../chat/sessions.md), [iş akışı kayıtlarını](../workflows/runs.md) ve [ajan özetlerini](../agents/delegation.md) yönetin. **Diagnostics** listenin sonunda, **This install** seçeneğinin hemen üstündedir.
 
 ## Hangi değerin uygulandığını kontrol edin
 

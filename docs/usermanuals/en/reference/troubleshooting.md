@@ -12,6 +12,7 @@ Use `relavium` directly in an interactive terminal without pipes, redirection, C
 - **Model missing or incompatible** — Refresh the account list and check the route and tool requirements in `/models`. For [local models](../providers/local-models.md), confirm that the server is running and the model is loaded.
 - **Context too large** — Remove unnecessary attachments and try `/trim` or `/compact`. Start fresh if needed. Review [costs](../providers/costs.md) before a paid retry.
 - **Tool refused** — Check `/mode`, `/permissions` and the actual call in `/details`. Inspect Web and MCP settings separately. A locked approval may require the full view. Changing mode cannot give a missing tool to an agent.
+- **Cannot remove history** — Return to Home in the project folder. Open the list under `/settings maintenance`. Close other Relavium instances and press `r`. Active work, drafts and unsettled costs can keep an item in place. Read each page of the [selection](../chat/sessions.md), press Enter and then press Ctrl+Y.
 - **Missing chat or title** — Check the folder, clear the Resume filter and look for the reference under **Untitled** or in **Deleted chats**. Use [local Rename](../chat/sessions.md) when automatic titles are unavailable. A failed or cancelled suggestion can still use tokens. Check `/cost`.
 
 ## A workflow is missing or stuck

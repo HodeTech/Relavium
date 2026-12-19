@@ -29,3 +29,9 @@ For a report alone, use **Use result in next message** when available. Check any
 ## After resuming
 
 Earlier settled work can appear as bounded summaries in `/activity`. You cannot resume a live worker from the earlier process. Check what completed before commissioning a replacement. See [delegation](../../../reference/contracts/delegation-io.md).
+
+## Remove or restore Activity summaries
+
+From Home in this folder choose `/settings maintenance` → **Agent & inline runs**. Check the worker or inline workflow and the chat reference. Use Enter for one, Space for several or `a` for page and folder actions. Read all review pages, press Enter and then Ctrl+Y. Esc goes back. Press `d` on the receipt or `a` → **Open Deleted summaries** in the list to review a restore.
+
+Only earlier Activity changes. Each chat keeps its newest 32 summaries across both lists, so older ones can expire. Restore the parent [chat](../chat/sessions.md) first if it was deleted or archived. Restoring a summary sends no message and starts no work. Use **Chat history** for a saved agent chat or **Workflow runs** for a [separate run](../workflows/runs.md).
