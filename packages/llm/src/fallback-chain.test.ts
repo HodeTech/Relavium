@@ -96,6 +96,53 @@ function entry(fake: FakeProvider, model: string, maxAttempts = 1): FallbackPlan
 }
 
 describe('request admission at provider dispatch', () => {
+  it.each(['generate', 'stream'])(
+    'rechecks eligibility after two holds inside key resolution for %s',
+    async (kind) => {
+      for (const active of [true, false]) {
+        const provider = makeProvider({
+          id: 'openai',
+          generate: resolves('fixture'),
+          stream: () => streamFrom([{ type: 'text_delta', text: 'fixture' }, STOP_CHUNK]),
+        });
+        let holds = 0;
+        let reservations = 0;
+        let checks = 0;
+        const attempts: AttemptRecord[] = [];
+        const chain = new FallbackChain([entry(provider, 'gpt-4o')], {
+          keyFor: () => {
+            holds = 2;
+            return 'fixture';
+          },
+          preAttempt: () => {
+            reservations++;
+          },
+          sleep: () => Promise.resolve(),
+          dispatchHold: () =>
+            holds
+              ? Promise.resolve().then(() => {
+                  holds--;
+                  checks++;
+                })
+              : undefined,
+          admitRequest: () => active && holds === 0,
+          onAttempt: (record) => attempts.push(record),
+        });
+        if (kind === 'stream') {
+          const chunks = await collect(chain.stream(userReq));
+          expect(chunks.at(-1)?.type).toBe(active ? 'stop' : 'error');
+        } else if (active) await chain.generate(userReq);
+        else
+          await expect(chain.generate(userReq)).rejects.toMatchObject({
+            llmError: { kind: 'bad_request' },
+          });
+        expect({ checks, reservations }).toEqual({ checks: 2, reservations: 1 });
+        expect(provider.calls).toHaveLength(active ? 1 : 0);
+        expect(attempts).toEqual([expect.objectContaining({ providerInvoked: active })]);
+      }
+    },
+  );
+
   it('refuses an unchanged prepared request after tools are withdrawn while its key resolves', async () => {
     const fake = makeProvider({ id: 'openai', generate: resolves('fixture') });
     let accepted = true;

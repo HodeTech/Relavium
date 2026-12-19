@@ -1583,6 +1583,25 @@ canonical quantities. Valid newly reported quantities replace their predecessors
 them; a partial or invalid later frame remains incomplete even if retained fields fill its gaps.
 Missing Gemini thoughts cannot be treated as zero to derive a new combined output count.
 
+#### Operator pause before dispatch
+
+For an [adaptive project review](../cli/chat-session.md#adaptive-project-reviews),
+`FallbackChainOptions.dispatchHold` can suspend an **unsent** request.
+It returns `undefined` synchronously when ready. An intervening pause
+can require a new evidence check even if the operator already resumed.
+Wait on the returned promise and check again before proceeding. The
+host rechecks the original assignment, authority and source evidence.
+The final synchronous request and binding checks still govern dispatch.
+
+Check after credential lookup and again at the transport boundary.
+In the CLI's validated transport the latter runs after address and header
+preparation, before the provider registry transaction. The callback is
+invocation-local. It never becomes part of a request body, persisted
+event, SDK option or usage record. Keep the same admission, coverage
+identity and existing deadlines. A hold neither starts another attempt
+nor retracts a dispatched call. Cancellation, expiry, changed authority
+or stale inputs can still prevent the send.
+
 #### Invocation correlation, repairs and late receipts
 
 `FallbackChainOptions.beginUsageInvocation(info: PreAttemptInfo): Promise<UsageInvocation>`

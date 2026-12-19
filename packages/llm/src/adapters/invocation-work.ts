@@ -12,6 +12,8 @@ const cancellations = new WeakSet<object>();
 const nativeInvocationReporters = new WeakSet<object>();
 const conservativeOutcomes = new WeakSet<object>();
 const chatDispatchObservers = new WeakMap<LlmInvocationOptions, () => void>();
+type DispatchHold = () => Promise<void> | undefined;
+const chatDispatchHolds = new WeakMap<LlmInvocationOptions, DispatchHold>();
 const chatDispatchGuards = new WeakMap<LlmInvocationOptions, () => void>();
 type ReceiptObserver = (receipt: UsageEvidence) => void;
 const chatReceipts = new WeakMap<LlmInvocationOptions, ReceiptObserver>();
@@ -85,7 +87,9 @@ export function withChatDispatchObserver(
   observer: (() => void) | undefined,
   guard?: () => void,
   receipt?: ReceiptObserver,
+  hold?: DispatchHold,
 ): LlmInvocationOptions {
+  if (hold !== undefined) chatDispatchHolds.set(options, hold);
   if (receipt !== undefined) chatReceipts.set(options, receipt);
   if (observer !== undefined) chatDispatchObservers.set(options, observer);
   if (guard !== undefined) chatDispatchGuards.set(options, guard);
@@ -134,6 +138,7 @@ export interface ProviderFetchWorkOptions extends LlmInvocationOptions {
   readonly signal: AbortSignal;
   readonly markChatDispatched?: () => void;
   readonly assertChatDispatch?: () => void;
+  readonly dispatchHold?: DispatchHold | undefined;
   readonly protectResponseCredential?: (value: string) => void;
 }
 
@@ -161,6 +166,7 @@ export function captureInvocationOptions(
     chatDispatchObserver(options),
     chatDispatchGuards.get(options),
     chatReceiptObserver(options),
+    chatDispatchHolds.get(options),
   );
 }
 
@@ -170,6 +176,7 @@ export class ProviderInvocationWork {
   readonly #controller = new AbortController();
   readonly #caller: AbortSignalLike | undefined;
   readonly #chatDispatched: (() => void) | undefined;
+  readonly dispatchHold: DispatchHold | undefined;
   readonly #guardChatDispatch: (() => void) | undefined;
   #acknowledge: () => void = () => {};
   #pending = 0;
@@ -180,6 +187,7 @@ export class ProviderInvocationWork {
   constructor(options: LlmInvocationOptions | undefined, caller: AbortSignalLike | undefined) {
     this.#caller = caller;
     this.#chatDispatched = chatDispatchObserver(options);
+    this.dispatchHold = options === undefined ? undefined : chatDispatchHolds.get(options);
     this.#guardChatDispatch = options === undefined ? undefined : chatDispatchGuards.get(options);
     this.#done = new Promise<void>((resolve) => {
       this.#acknowledge = resolve;
@@ -274,10 +282,12 @@ export class ProviderInvocationWork {
   ): ProviderFetch {
     return (input, init) => {
       this.assertActive();
-      return this.retainWork(() => {
+      const send = (): Promise<Response> => {
         if ((init?.signal ?? (input instanceof Request ? input.signal : undefined))?.aborted)
           throw new ProviderInvocationCancelledError();
         if (!deferDispatch) {
+          const hold = this.dispatchHold?.();
+          if (hold) return hold.then(send);
           this.assertChatDispatch();
           this.markChatDispatched();
         }
@@ -291,10 +301,12 @@ export class ProviderInvocationWork {
                 retainWork: this.retainWork,
                 markChatDispatched: this.markChatDispatched,
                 assertChatDispatch: this.assertChatDispatch,
+                dispatchHold: this.dispatchHold,
                 protectResponseCredential,
               },
         );
-      });
+      };
+      return this.retainWork(send);
     };
   }
 

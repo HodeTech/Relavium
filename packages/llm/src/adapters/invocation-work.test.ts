@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { ProviderInvocationWork, retiringStream } from './invocation-work.js';
+import {
+  captureInvocationOptions,
+  withChatDispatchObserver,
+  ProviderInvocationWork,
+  retiringStream,
+} from './invocation-work.js';
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => {};
@@ -29,6 +34,44 @@ function owner() {
 }
 
 describe('invocation-local SDK producer lifetime', () => {
+  it.each([true, false])(
+    'holds a local SDK dispatch without a second observer notification (cancel %s)',
+    async (cancel) => {
+      const caller = new AbortController();
+      const gate = deferred<void>();
+      let paused = true;
+      let sent = 0;
+      let dispatches = 0;
+      const options = withChatDispatchObserver(
+        owner().options,
+        () => {
+          dispatches++;
+        },
+        undefined,
+        undefined,
+        () => (paused ? gate.promise : undefined),
+      );
+      const work = new ProviderInvocationWork(captureInvocationOptions(options), caller.signal);
+      const send = work.bindFetch(() => {
+        sent++;
+        return Promise.resolve(new Response());
+      });
+      const result = send('https://fixture.invalid/');
+      await tick();
+      expect({ sent, dispatches }).toEqual({ sent: 0, dispatches: 0 });
+      if (cancel) caller.abort();
+      paused = false;
+      gate.resolve();
+      if (cancel) await expect(result).rejects.toThrow();
+      else await result;
+      work.retire();
+      await work.done;
+      expect({ sent, dispatches }).toEqual(
+        cancel ? { sent: 0, dispatches: 0 } : { sent: 1, dispatches: 1 },
+      );
+    },
+  );
+
   it.each([false, true])(
     'keeps opaque parent refusal outside all SDK work (post entry=%s)',
     async (entered) => {

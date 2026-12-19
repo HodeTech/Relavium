@@ -286,6 +286,10 @@ export interface FallbackChainOptions {
   readonly preAttempt?: PreAttemptHook;
   /** Synchronous host observer of the selected chat request at provider dispatch. */
   readonly admitRequest?: (request: LlmRequest) => boolean;
+  /** Only while a previously admitted request is still unsent. A
+   * resumed hold revalidates the same attempt without a second charge.
+   * Return undefined synchronously when ready. Never reset deadlines. */
+  readonly dispatchHold?: () => Promise<void> | undefined;
   /** After asynchronous accounting gates, before each credential lookup or refresh.
    * A local refusal must never invoke credential refresh or fall back. */
   readonly admitCredentials?: (operation: 'lookup' | 'refresh') => boolean;
@@ -1051,6 +1055,11 @@ export class FallbackChain {
       const coverage = await this.#options.beginUsageInvocation?.(info);
       if (coverage !== undefined) record = { ...record, invocation: coverage };
       const key = await this.#resolveKey(entry.provider.id, entryReq);
+      // Lookup and the first usage reservation both allow the operator to pause.
+      for (let wait = this.#options.dispatchHold?.(); wait; wait = this.#options.dispatchHold?.()) {
+        await wait;
+        this.#throwIfAborted(entryReq, entry.provider.id);
+      }
       // **Re-check the caller AFTER credential resolution, BEFORE the seam call.** `#resolveKey` is I/O — a
       // keychain read, and in Phase 2 a network one — so a cancel landing inside it used to be invisible
       // here: the provider was invoked, the deadline opened afterwards latched an already-aborted caller,
@@ -1453,6 +1462,11 @@ export class FallbackChain {
       const coverage = await this.#options.beginUsageInvocation?.(info);
       if (coverage !== undefined) record = { ...record, invocation: coverage };
       const key = await this.#resolveKey(entry.provider.id, entryReq);
+      // Lookup and the first usage reservation both allow the operator to pause.
+      for (let wait = this.#options.dispatchHold?.(); wait; wait = this.#options.dispatchHold?.()) {
+        await wait;
+        this.#throwIfAborted(entryReq, entry.provider.id);
+      }
       // **Re-check the caller AFTER credential resolution, BEFORE the seam call.** `#resolveKey` is I/O — a
       // keychain read, and in Phase 2 a network one — so a cancel landing inside it used to be invisible
       // here: the provider was invoked, the deadline opened afterwards latched an already-aborted caller,
@@ -2633,6 +2647,19 @@ export class FallbackChain {
           });
         }
         assertActive();
+        for (
+          let wait = this.#options.dispatchHold?.();
+          wait;
+          wait = this.#options.dispatchHold?.()
+        ) {
+          try {
+            await wait;
+          } catch (error) {
+            boundaryFailure({ kind: 'admission', error });
+            throw error;
+          }
+          assertActive();
+        }
       },
     };
     const effective =
@@ -2647,7 +2674,22 @@ export class FallbackChain {
     const owner = this.#options.scopedSpendOwner;
     const invocation = getRecord().invocation;
     return bindScopedSpend(
-      withChatDispatchObserver(effective, acknowledgeDispatch, assertActive, observeReceipt),
+      withChatDispatchObserver(
+        effective,
+        acknowledgeDispatch,
+        assertActive,
+        observeReceipt,
+        this.#options.dispatchHold === undefined
+          ? undefined
+          : () => {
+              assertActive();
+              const pending = this.#options.dispatchHold?.();
+              return pending?.catch((error: unknown) => {
+                boundaryFailure({ kind: 'admission', error });
+                throw error;
+              });
+            },
+      ),
       this.#scopedSpending.get(info),
       {
         ...(owner === undefined ? {} : { owner }),
