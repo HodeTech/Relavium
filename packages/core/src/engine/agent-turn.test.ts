@@ -1402,11 +1402,17 @@ describe('runAgentTurn — tool loop', () => {
       ],
       [{ type: 'text_delta', text: 'recovered' }, STOP()],
     ]);
+    const failures: import('./turn-failure.js').TurnFailureObservation[] = [];
     const params = baseParams(provider, {
       registry,
+      onTurnFailure: (fact) => {
+        failures.push(fact);
+        throw new Error('observer failed');
+      },
       limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
     });
     const result = await runAgentTurn(params);
+    expect(failures).toEqual([{ kind: 'tool', reason: 'execution_failed', delivery: 'unknown' }]);
     expect(result.text).toBe('recovered'); // the turn continued past the host failure
     expect(
       eventsOf(params).find((e) => e.type === 'agent:tool_result' && !e.success),

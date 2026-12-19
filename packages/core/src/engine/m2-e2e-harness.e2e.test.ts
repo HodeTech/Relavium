@@ -728,6 +728,7 @@ function buildEngine(
   // "the ledger write lands before the run mutates the world", and the only honest witness to that is the
   // dispatch itself — not an event, which would just be re-reading the thing under test.
   registry: ToolRegistry = echoRegistry,
+  onTurnFailure?: import('./turn-failure.js').TurnFailureObserver,
 ): WorkflowEngine {
   return new WorkflowEngine({
     host,
@@ -736,6 +737,7 @@ function buildEngine(
       sandbox,
       agent: {
         resolveProvider,
+        ...(onTurnFailure ? { onTurnFailure } : {}),
         // The synthetic account owns only the job issued by asyncMediaProvider.
         bindMediaJobStatus: (_runId, job) => {
           if (job.jobId !== 'job-1' || job.provider !== 'openai') return undefined;
@@ -2636,7 +2638,18 @@ workflow:
     // --- "Process" #1: run until the gate, persisting node-boundary + gate events to the shared store. ---
     const store = new InMemoryRunStore();
     const host1 = createInMemoryHost({ store });
-    const engine1 = buildEngine(host1, resolveProvider);
+    const failures: import('./turn-failure.js').TurnFailureObservation[] = [];
+    const engine1 = buildEngine(
+      host1,
+      resolveProvider,
+      undefined,
+      undefined,
+      echoRegistry,
+      (fact) => {
+        failures.push(fact);
+        throw new Error('observer failed');
+      },
+    );
     const handle1 = engine1.start({ workflow: FLAGSHIP, inputs: INPUTS });
     const {
       events: events1,
@@ -2645,6 +2658,16 @@ workflow:
     } = await drive(handle1, host1, { breakOnPause: true });
 
     expect(gateId).toBeDefined();
+    const calls = failures.filter((f) => f.kind === 'provider');
+    expect(calls.map((f) => [f.attempt, f.occurrence, f.reason === 'recovered'])).toEqual([
+      [1, 1, false],
+      [2, 2, false],
+      [1, 1, false],
+      [2, 2, true],
+    ]);
+    expect(calls[0]?.operation).toBe(calls[1]?.operation);
+    expect(calls[1]?.operation).not.toBe(calls[2]?.operation);
+    expect(calls[2]?.operation).toBe(calls[3]?.operation);
     // Node retry then failover, all pre-gate; the run parked at the gate (no terminal yet).
     expect(events1.filter((e) => e.type === 'node:retrying')).toHaveLength(1);
     const retrying = events1.find((e) => e.type === 'node:retrying');

@@ -287,6 +287,7 @@ export type { RunLoopInvariantCode } from './engine/invariant-error.js';
 // WorkflowEngineDeps.executor (ADR-0038). The correlation-agnostic turn core it wraps stays internal
 // to the package — AgentSession (1.V) imports it intra-package, not from this curated surface.
 export { createAgentNodeExecutor } from './engine/agent-runner.js';
+export type { TurnFailureObservation, TurnFailureObserver } from './engine/turn-failure.js';
 export type { AgentRunnerDeps } from './engine/agent-runner.js';
 // The per-model reasoning-effort gate (ADR-0071 §6). The engine decides WHETHER a tier is sent; the host injects
 // which tiers a model takes and receives the verdict when one is withheld, so it can say so in its own voice.

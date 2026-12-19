@@ -921,9 +921,17 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
         },
       ],
     ]);
-    const s = session(deps);
+    const observed: import('./turn-failure.js').TurnFailureObservation[] = [];
+    const s = session({
+      ...deps,
+      onTurnFailure: (fact) => {
+        observed.push(fact);
+        return Promise.reject(new Error('observer failed'));
+      },
+    });
     s.start();
     await s.sendMessage('go');
+    expect(observed.map((f) => f.reason)).toEqual(['rate_limit', 'recovered']);
 
     const completed = events.find((e) => e.type === 'session:turn_completed');
     // The turn SUCCEEDS: the retry landed. At maxAttempts 1 this is `stopReason: 'error'`.

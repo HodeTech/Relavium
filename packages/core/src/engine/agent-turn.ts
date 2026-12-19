@@ -27,6 +27,12 @@
  * so it shares this window).
  */
 
+import {
+  type TurnFailureObserver,
+  observeDispatchResult,
+  observeDispatchError,
+  providerFailures,
+} from './turn-failure.js';
 import { activeWorkflowTools } from '../tools/adaptive-workflow.js';
 import { isNotesTool } from '../notes/tools.js';
 import { isPrivateContextTool } from '../skills/tools.js';
@@ -290,6 +296,8 @@ export type ChainCapabilities = Pick<
 
 /** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
+  /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
+  readonly onTurnFailure?: TurnFailureObserver;
   readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
   /** Session-only recipient gate. The binding can tighten after a tool call. */
   readonly evidence?: {
@@ -2059,6 +2067,7 @@ async function dispatchToolCalls(
         }
       }
     } catch (err) {
+      if (params.onTurnFailure) observeDispatchError(params.onTurnFailure, err);
       const hostFailure = toolHostEntryFailure(err);
       if (hostFailure !== undefined) throw hostFailure.error;
       // A dispatch that ran and threw is measured on the same clock as a successful one, read FIRST so the span does not
@@ -2152,6 +2161,7 @@ async function dispatchToolCalls(
       } else otherFailures += 1;
       continue;
     }
+    if (params.onTurnFailure) observeDispatchResult(params.onTurnFailure, outcome);
     succeeded += 1;
     if (
       !outcome.replayed &&
@@ -3001,6 +3011,7 @@ async function driveAgentTurn(
     }
   };
 
+  const observeAttempt = params.onTurnFailure && providerFailures(params.onTurnFailure);
   const onAttempt = (record: AttemptRecord): void => {
     // A SKIPPED entry (cooldown / capability) was not invoked — it must not become `activeModel`, or
     // the next entry's streamed tokens would be mis-attributed to a provider that never ran.
@@ -3051,6 +3062,7 @@ async function driveAgentTurn(
         (record.preAttemptInfo?.scopedSpend?.providerManaged === true &&
           status === 402 &&
           record.error?.code === 'quota_exhausted'));
+    observeAttempt?.(coverageRound, record, officialRefusal);
     const disposition: UsageDisposition | undefined = !record.providerInvoked
       ? {
           kind: 'not_invoked',

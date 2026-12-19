@@ -23,6 +23,7 @@
  * `session:turn_completed` carrying `error.code: 'turn_limit'` — never a silent stop.
  */
 
+import type { TurnFailureObserver } from './turn-failure.js';
 import { HostWorkRegistry } from './host-work-registry.js';
 import { LedgerDurabilityError } from './money-durability.js';
 import {
@@ -443,6 +444,8 @@ export interface SessionTurnPolicy {
  * hook (no-op default; 1.AC supplies the estimator for both entry points through the same seam).
  */
 export interface SessionDeps {
+  /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
+  readonly onTurnFailure?: TurnFailureObserver;
   /** Live parent binding shared with private persistence and delegated tools (ADR-0245). */
   readonly liveEvidence?: LiveEvidence;
   readonly money?: import('./money-durability.js').TurnMoneyPort;
@@ -2595,6 +2598,9 @@ export class AgentSession {
       : undefined;
     const summaryEffort = this.#evidence?.host.summaryEffort?.();
     const params: AgentTurnParams = {
+      ...(this.#deps.onTurnFailure === undefined
+        ? {}
+        : { onTurnFailure: this.#deps.onTurnFailure }),
       ...(summaryEffort !== undefined ? { reasoningEffort: summaryEffort } : {}),
       system: authoredSystemPrompt({ kind: 'engine', prompt: 'compaction' }),
       messages: [],
@@ -3224,6 +3230,9 @@ export class AgentSession {
     const memoryNone = this.#memory?.type === 'none';
     const params: AgentTurnParams = {
       ...initial,
+      ...(this.#deps.onTurnFailure === undefined
+        ? {}
+        : { onTurnFailure: this.#deps.onTurnFailure }),
       ...(tools === undefined ? {} : { tools }),
       ...(this.#requestContext?.privateContext === true || this.#invocationData !== undefined
         ? { privateContext: true }

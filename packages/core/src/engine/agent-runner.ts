@@ -15,6 +15,7 @@
  * credential is threaded opaquely and never stored / logged / inspected by core.
  */
 
+import type { TurnFailureObserver } from './turn-failure.js';
 import {
   workflowPrimaryAttempts,
   MEDIA_BILLED_MODALITIES,
@@ -147,6 +148,8 @@ export function takeMediaJobAdmission(job: MediaJobSubmission): BudgetAdmission 
  * `CostTracker` and `onAttempt`→event are the turn core's, never the host's (ADR-0038).
  */
 export interface AgentRunnerDeps {
+  /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
+  readonly onTurnFailure?: TurnFailureObserver;
   readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
   readonly resolveProvider: (providerId: ProviderId, model?: string) => LlmProvider | undefined;
@@ -685,6 +688,7 @@ async function prepareDispatch(
         const outcome = await withAgentReceiptScope(execution, (money, retainWork) =>
           captureAgentTurnOutcome({
             ...fields,
+            ...(deps.onTurnFailure === undefined ? {} : { onTurnFailure: deps.onTurnFailure }),
             preparedRequest: first.request,
             chainCapabilities: chainCapabilities(deps),
             ...(execution.scopedSpendOwner === undefined
