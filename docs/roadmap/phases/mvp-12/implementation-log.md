@@ -4981,3 +4981,29 @@ CLI passed 37,231 with 84 skips in 1,442 files. Core passed 6,859
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Twentieth cumulative D64 review
+
+The separate defensive review including 2.6.O cleared
+`a6a79a5dc..e7da21e73`. General review found a medium issue in the
+[Turkish acceptance request](../../../analysis/dynamic-workflows-2026-12-17.md#preserve-the-original-acceptance-scenario).
+The original detector recognized the request, then treated the suffix
+`yla` in `ajanıyla` as the recipient. It refused the
+requested Grok synthesis on both hosts. Use a complete word and the
+Turkish instrumental construction for a named scout or synthesizer.
+An ordinary object of the verb does not specify a recipient.
+
+Twelve assertions failed on the old path, including both transport
+fixtures. After the correction, the 150 intent, project and transport
+tests passed. Both chat hosts used Savant for discovery, four reviews,
+one selective repair and tool-free Grok for synthesis with synthetic
+responses. When offered the other provider for that same request,
+both refused before the scope decision. No scout or final call ran.
+These checks exercise the bundled provider adapters with controlled
+connections. They do not measure model comprehension or live access.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,255 with 84 skips in 1,442 files. Core passed 6,859
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
