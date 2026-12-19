@@ -396,6 +396,7 @@ export function permissionsContent(
   const protection = [...confinementRows(confinement), ...reviewerRows(snapshot.reviewer)];
   if (
     entries.length === 0 &&
+    !snapshot.decisions?.unavailable &&
     (snapshot.decisions?.rows.length ?? 0) === 0 &&
     (snapshot.decisions?.dropped ?? 0) === 0
   ) {
@@ -415,6 +416,9 @@ export function permissionsContent(
     section('blank-session', ''),
     ...sessionRows(snapshot, entries),
     ...sessionGrantRows(entries),
+    ...(snapshot.decisions?.unavailable
+      ? sentence('decision-unavailable', 'Approval history could not be read.')
+      : []),
     ...(snapshot.decisions?.dropped
       ? sentence('decision-failure', 'Some approval decisions could not be recorded.')
       : []),

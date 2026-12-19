@@ -151,6 +151,19 @@ describe.each([
 ] as const)('at %i×%i (margin %i)', (cols, rows, margin) => {
   const pad = ' '.repeat(margin);
 
+  it('does not suggest connecting or imply any last known rows on a failed first read', () => {
+    const frame = rowsOf({
+      cols,
+      rows,
+      snapshot: { ...EMPTY, unavailable: true },
+      parked: [],
+      keyless: true,
+    }).join('\n');
+    expect(frame).toContain('History unavailable');
+    expect(frame).toContain('Provider setup paused');
+    expect(frame).not.toMatch(/Last known|Enter connect|0 chats/u);
+  });
+
   it('page 1 is the calm landing whatever there is to continue: the empty Home’s rows, and the indicator in its hint', () => {
     const busy = rowsOf({ cols, rows });
     const empty = rowsOf({ cols, rows, snapshot: EMPTY, parked: [] });

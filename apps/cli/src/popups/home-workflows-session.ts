@@ -26,6 +26,7 @@
 import type { DefinedRead, DefinedRow } from '../history/defined-model.js';
 import { isCliError } from '../process/errors.js';
 import type { WorkflowDetail } from '../home/workflow-detail.js';
+import { keyToken } from '../render/tui/legend.js';
 import type { PinPort, PinToggle } from '../render/tui/tab-host-pin.js';
 import { toggleWorkflowPin } from '../render/tui/tab-host-pin.js';
 import type { PopupContent } from './frame-model.js';
@@ -311,8 +312,17 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
       return;
     }
     const previous = read;
+    const identity = previous && sampleReturn(previous, row);
+    const selected = returnRow(next, identity);
     read = next;
-    land(context, next);
+    // Index IDs belong to one read. Rebind the selection using the original
+    // slug and exact path first, before publishing any replacement rows.
+    land(
+      context,
+      next,
+      selected && workflowRowId(selected),
+      !selected && row.entryIndex !== undefined,
+    );
     if (context.stepIndex() === WORKFLOWS_STEP.detail) {
       const after = sameRow(previous, next, row);
       if (after === undefined || view === undefined) context.goToStep(WORKFLOWS_STEP.list);
@@ -325,9 +335,34 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
   };
 
   /** The catalogue as the list step shows it, with its controls (none for a state that has no row to act on, but `[h]`: the runs are there). */
-  const land = (context: PopupContext, data: DefinedRead, initialRow?: string): void => {
+  const land = (
+    context: PopupContext,
+    data: DefinedRead,
+    initialRow?: string,
+    missing = false,
+  ): void => {
     workflows.onCatalogRead?.(data.model.total === 0);
-    const content = workflowsListContent(data, workflows.now(), initialRow);
+    let content = workflowsListContent(data, workflows.now(), initialRow);
+    if (content.kind === 'list') {
+      if (missing) {
+        const id = 'removed-workflow';
+        content = {
+          ...content,
+          focusRow: id,
+          rows: [
+            {
+              id,
+              label: 'Workflow changed. Use arrows to choose again.',
+              withdrawn: true,
+              enabled: false,
+            },
+            ...content.rows,
+          ],
+        };
+      } else if (initialRow !== undefined) content = { ...content, focusRow: initialRow };
+    } else if (content.kind === 'empty' && !workflows.sample) {
+      content = { ...content, next: `Use /create or /author. ${keyToken('h')} Runs and history.` };
+    }
     context.setContent(
       WORKFLOWS_STEP.list,
       content,
@@ -397,7 +432,12 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
       if (!live()) return;
       // Reopened on a workflow (a flow handed it back): the highlight is on it, and its detail is open when the flow was started from the detail.
       const back = returnRow(read, request.at);
-      land(context, read, back === undefined ? undefined : workflowRowId(back));
+      land(
+        context,
+        read,
+        back === undefined ? undefined : workflowRowId(back),
+        request.at !== undefined && !back,
+      );
       if (back !== undefined && request.at?.step === 'detail')
         openDetail(context, back, request.at.row);
     },

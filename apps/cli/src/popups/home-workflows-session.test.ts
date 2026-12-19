@@ -304,6 +304,11 @@ describe('the detail', () => {
     rig.press('p');
     expect(rig.step(), 'back on the catalogue').toBe(WORKFLOWS_STEP.list);
     expect(rig.words()).toContain('aaa-added');
+    expect(rig.highlighted()).toBe('wf:1');
+    rig.clock.advance(700);
+    rig.press('r');
+    expect(fakes.asked).toHaveLength(1);
+    expect(JSON.stringify(fakes.asked)).toContain('backup-db');
     expect(fakes.pins.calls, 'the pin was written for the workflow that was in front').toEqual([
       'pin backup-db',
     ]);
@@ -329,6 +334,12 @@ describe('the detail', () => {
       fakes.entries[0] = { ...workflowEntry('backup-db'), ...over };
       rig.press('p');
       expect(rig.step(), 'back on the catalogue').toBe(WORKFLOWS_STEP.list);
+      expect(rig.highlighted()).toBe('removed-workflow');
+      rig.clock.advance(700);
+      rig.press('r');
+      rig.press('', ENTER);
+      expect(fakes.asked).toEqual([]);
+      expect(rig.step()).toBe(WORKFLOWS_STEP.list);
     },
   );
 

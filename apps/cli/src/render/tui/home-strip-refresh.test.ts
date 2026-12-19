@@ -103,6 +103,7 @@ const APPROVAL_RUN = (runId: string): RunGates => ({
 
 interface RigOptions {
   readonly firstError?: Error;
+  readonly providerSetup?: HomeControllerDeps['providerSetup'];
   readonly snapshot: HomeSnapshot;
   readonly parked?: readonly ParkedRunRow[];
   readonly hosted?: RunHostSnapshot;
@@ -131,7 +132,7 @@ function rig(options: RigOptions) {
     if (read.mock.calls.length === 1 && options.firstError) throw options.firstError;
     if (options.commitDuringFirstRead === true && read.mock.calls.length === 1)
       token.generation += 1;
-    if (readsFail) throw new Error('database is locked');
+    if (readsFail) throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
     return current;
   });
   const list = vi.fn((): readonly ParkedRunRow[] => parked);
@@ -165,6 +166,7 @@ function rig(options: RigOptions) {
   const deps: HomeControllerDeps = {
     startChat: options.startChat ?? (() => new Promise(() => {})),
     homeStore: { read },
+    ...(options.providerSetup ? { providerSetup: options.providerSetup } : {}),
     ...(options.history === false ? {} : { history }),
     resumeChat,
     announce: (text) => announced.push(text),
@@ -317,11 +319,11 @@ describe('the idle tick reads the strip only when the change token moved', () =>
     const r = rig({ snapshot: strip([], ['s1']) });
     const first = r.controller.getSnapshot().snapshot;
     r.read.mockImplementationOnce(() => {
-      throw new Error('database is locked');
+      throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
     });
     r.moveToken();
     await r.advance(STRIP_REFRESH_MS);
-    expect(r.controller.getSnapshot().snapshot, 'the strip is as it was').toBe(first);
+    expect(r.controller.getSnapshot().snapshot).toEqual({ ...first, unavailable: true });
     expect(r.read).toHaveBeenCalledTimes(2);
     await r.advance(STRIP_REFRESH_MS);
     expect(
@@ -876,7 +878,7 @@ describe('a failed read of the parked rows is a failed read of the strip', () =>
 
     r.show(strip([], ['s1']), [before, raised]);
     r.list.mockImplementationOnce(() => {
-      throw new Error('database is locked');
+      throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
     });
     r.moveToken();
     await r.advance(STRIP_REFRESH_MS);
@@ -991,6 +993,50 @@ describe('History on entry', () => {
     expect(r.controller.getSnapshot().snapshot.unavailable).toBe(true);
     await r.advance(STRIP_REFRESH_MS);
     expect(r.controller.getSnapshot().snapshot).toBe(snapshot);
+  });
+  it('waits for a healthy read before starting setup and retains an ordinary draft', async () => {
+    const open = vi.fn(() => Promise.resolve());
+    const r = rig({
+      snapshot: strip([], []),
+      firstError: Object.assign(new Error('busy'), { code: 'SQLITE_BUSY' }),
+      providerSetup: { initialKeyless: true, open },
+    });
+    press(r.controller, ENTER);
+    r.controller.handlePaste('keep this text');
+    press(r.controller, ENTER);
+    expect(r.controller.getSnapshot().input.text).toBe('keep this text');
+    expect(open).not.toHaveBeenCalled();
+    expect(r.announced.at(-1)).toContain('History unavailable');
+    await r.advance(STRIP_REFRESH_MS);
+    press(r.controller, ENTER);
+    expect(open).toHaveBeenCalledOnce();
+  });
+  it.each(['SQLITE_CANTOPEN', 'SQLITE_CORRUPT', 'OTHER'])(
+    'stops on %s after a successful first read',
+    async (code) => {
+      const r = rig({ snapshot: strip([], ['old']), faultsEndTheHome: true });
+      const error = Object.assign(new Error('fatal'), { code });
+      r.read.mockImplementationOnce(() => {
+        throw error;
+      });
+      r.moveToken();
+      await r.advance(STRIP_REFRESH_MS);
+      expect(r.onError).toHaveBeenCalledWith(error);
+      expect(r.pending()).toBe(0);
+      expect(r.resumeChat).not.toHaveBeenCalled();
+    },
+  );
+  it('handles a temporary post-maintenance lock just like the first read', async () => {
+    const r = rig({ snapshot: strip([], ['old']) });
+    r.moveToken();
+    r.read.mockImplementationOnce(() => {
+      throw Object.assign(new Error('busy'), { code: 'SQLITE_LOCKED' });
+    });
+    r.controller.refreshChatHistory?.();
+    expect(r.controller.getSnapshot().snapshot.unavailable).toBe(true);
+    r.show(strip([], ['new']));
+    await r.advance(STRIP_REFRESH_MS);
+    expect(r.controller.getSnapshot().snapshot.recentSessions[0]?.sessionId).toBe('new');
   });
   it('does not hide failed ownership, open or unexpected faults', () => {
     for (const code of ['SQLITE_CANTOPEN', 'SQLITE_CORRUPT', 'OTHER']) {

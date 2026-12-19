@@ -119,7 +119,9 @@ function LandingBlock({
       <Blank rows={1} />
       <Text {...dimProps(color)} wrap="truncate-end">
         {unavailable
-          ? 'Last known history only.'
+          ? counts
+            ? 'Last known history only.'
+            : 'Waiting for history in this folder.'
           : counts
             ? 'Down to continue work in this folder'
             : [

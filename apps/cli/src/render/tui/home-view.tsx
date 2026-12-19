@@ -217,6 +217,8 @@ export function ExitGuardCard(
 
 function landingStatusOf(view: HomeViewProps, enterIsTaken: boolean): LandingStatus {
   const plain = plainFormInForce();
+  if (view.snapshot.unavailable && view.keyless)
+    return { kind: 'keyless', line: 'Provider setup paused until history returns.' };
   if (view.connectionIssue === 'unchecked')
     return {
       kind: 'keyless',

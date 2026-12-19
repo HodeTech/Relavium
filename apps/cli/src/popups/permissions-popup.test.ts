@@ -163,6 +163,25 @@ describe('the words the lists are made of (the sheet’s tests, kept: review rou
 });
 
 describe('the lists (the sheet’s content, in a popup)', () => {
+  it('distinguishes unreadable history from an empty session even alongside live approvals', () => {
+    for (const base of [EMPTY, FULL]) {
+      const content = permissionsContent(
+        {
+          ...base,
+          decisions: { rows: [], total: 0, dropped: 0, unavailable: true },
+        },
+        'ask',
+      );
+      const lines =
+        content.kind === 'report'
+          ? content.lines
+          : content.kind === 'list'
+            ? content.rows.map((row) => row.label)
+            : [];
+      expect(lines).toContain('Approval history could not be read.');
+      expect(lines).not.toContain(EMPTY_SESSION_TEXT);
+    }
+  });
   it('the note on what an approval is worth in the mode, then the session’s rows, as the frame draws them: nothing of a project, nothing remembered', () => {
     const rows = rowsOf(permissionsContent(FULL, 'ask'));
     const note = grantNote('ask');

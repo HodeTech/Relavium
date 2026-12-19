@@ -3334,6 +3334,11 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     readonly after?: () => void;
   }): void => {
     const port = deps.providerSetup;
+    if (state.snapshot.unavailable) {
+      if (options?.patch !== undefined) set(options.patch);
+      deps.announce?.('History unavailable' + separator + 'try setup when history returns.');
+      return;
+    }
     if (port === undefined) {
       // Whatever the caller had to change in the same breath (a draft that is a key is cleared) is still changed: nothing is kept for a
       // setup that will not open. Its own reason, which says where to paste the key, would be false here, so the notification is this one.
@@ -3519,7 +3524,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const homeAvailability = () => ({
     hasSession: false,
     hasKey: !state.keyless,
-    hasSavedSessions: state.snapshot.recentSessions.length > 0 || recovered.size > 0,
+    hasSavedSessions:
+      state.snapshot.recentSessions.length > 0 || recovered.size > 0
+        ? true
+        : state.snapshot.unavailable
+          ? undefined
+          : false,
     hasWorkflows,
     hasPermissions:
       deps.permissions !== undefined &&
@@ -3545,7 +3555,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               hasWorkflows = empty === undefined ? undefined : !empty;
             },
             read: deps.defined.read,
-            ...(deps.providerSetup?.sample === undefined ? {} : { sample: openSample }),
+            ...(deps.providerSetup?.sample === undefined || state.snapshot.unavailable
+              ? {}
+              : { sample: openSample }),
             describe: deps.workflowReads?.describe,
             lastRuns: deps.workflowReads?.lastRuns,
             pins: deps.pins,
@@ -3559,6 +3571,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
 
   /** The sample returns to the invoking workflow or pin on Back. Ctrl+C closes both popups. */
   const openSample = (at?: WorkflowsAt): void => {
+    if (state.snapshot.unavailable) {
+      deps.announce?.('History unavailable' + separator + 'try the sample when history returns.');
+      return;
+    }
     const sample = deps.providerSetup?.sample;
     if (!sample) return;
     let destination: 'home' | 'back' | 'connect' = 'home';
@@ -6707,10 +6723,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       },
       paused: stripPollPaused,
       isClosed: strip.isClosed,
-      // A failed read keeps the rows the strip has, and the next attempt comes later each time.
+      // Only SQLite contention is retriable. A broken history store must
+      // stop Home before another action can use a stale row.
       onError: (error) => {
+        if (!historyBusy(error)) {
+          failHome(error);
+          return;
+        }
         backoff.failed();
-        if (historyBusy(error) && !state.snapshot.unavailable) {
+        if (!state.snapshot.unavailable) {
           try {
             set({ snapshot: { ...state.snapshot, unavailable: true } });
           } catch (cause) {
@@ -6789,7 +6810,10 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     refreshChatHistory: () => {
       if (exiting || state.mode !== 'home') return;
       refreshHostedRun();
-      applyStripRead({ snapshot: deps.homeStore.read(), parked: state.parkedRuns });
+      applyStripRead({
+        snapshot: readSummary(deps.homeStore, state.snapshot),
+        parked: state.parkedRuns,
+      });
     },
     heldChatIds: () => [...recovered.keys(), ...(state.session ? [state.session.sessionId] : [])],
     afterAuthoredLaunch: (before) => {

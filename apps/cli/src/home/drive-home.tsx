@@ -421,6 +421,7 @@ function boundAgentOptions(
 export function homeClearForFirstRun(state: HomeControllerState, popupOpen: boolean): boolean {
   return (
     state.mode === 'home' &&
+    !state.snapshot.unavailable &&
     state.homePage === 'start' &&
     state.slide === undefined &&
     state.input.text === '' &&
@@ -2556,6 +2557,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           const restoring = flow.at(RESUME_STEP.restore);
           restoring.busy(RESUME_RESTORING);
           const transcript = await prepareRestoredHistory({
+            record: loaded.session,
             messages: loaded.messages,
             memory: loaded.session.agentSnapshot.memory,
             transcriptBound: transcriptBoundFor(altScreenActive),
@@ -3564,7 +3566,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         );
       };
       const openAutomaticSetup = (): void => {
-        if (!providerState.keyless || providerState.connectionIssue === 'unchecked') return;
+        if (
+          !providerState.keyless ||
+          providerState.connectionIssue === 'unchecked' ||
+          !homeIsClearForSetup()
+        )
+          return;
         automaticSetupStarted = true;
         const operation = () => openProviders('automatic');
         // Admission is synchronous: `enter` throws when the owner has stopped admitting before the Home's input was sealed, and this runs
@@ -3598,7 +3605,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
        */
       const waitForRoom = (): void => {
         waitingForRoom = true;
-        const unsubscribe = subscribeResize(() => {
+        const tryOpen = () => {
           if (homeInputSealed) {
             unsubscribe();
             return;
@@ -3610,7 +3617,17 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           stopWaitingForRoom = undefined;
           waitingForRoom = false;
           if (mayOfferFirstRunSetup()) openAutomaticSetup();
-        });
+        };
+        const stopResize = subscribeResize(tryOpen);
+        // A first read that hit a temporary lock can heal without a resize.
+        // Never spend the offer on an unavailable or occupied Home.
+        const stopHistory = actualController.getSnapshot().snapshot.unavailable
+          ? actualController.subscribe(tryOpen)
+          : undefined;
+        function unsubscribe() {
+          stopResize();
+          stopHistory?.();
+        }
         stopWaitingForRoom = unsubscribe;
       };
       const props: RootAppProps = {
@@ -3628,7 +3645,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             });
           }
           if (!mayOfferFirstRunSetup()) return;
-          if (nativePromptFits(getSize())) openAutomaticSetup();
+          if (nativePromptFits(getSize()) && !actualController.getSnapshot().snapshot.unavailable)
+            openAutomaticSetup();
           else waitForRoom();
         },
         onRendererError: (error) => {
