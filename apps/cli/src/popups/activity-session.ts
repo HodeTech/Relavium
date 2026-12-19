@@ -108,9 +108,10 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
   return [
     'Project review · ' + observation.status + ' · Revision ' + String(observation.revision),
     String(observation.requests) +
-      ' requests with planning · ' +
-      formatElapsed(observation.remainingMs) +
-      ' left',
+      (observation.requests === 1 ? ' request' : ' requests') +
+      ' with planning · Deadline ' +
+      project.deadline.slice(0, 19).replace('T', ' ') +
+      ' UTC',
     'Task totals exclude the root. Open /cost for the full conversation.',
     ...observation.jobs.flatMap((job) => {
       const a = assignments.find((task) => task.id === job.id);
@@ -122,6 +123,7 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
         ...(question ? ['Question · ' + flowLine(question.detail)] : []),
         ...(a
           ? [
+              'Recipient · ' + flowLine(project.recipient(a.id) ?? 'unavailable'),
               flowLine(a.instruction),
               flowLine(a.reason),
               'Depends on · ' + (a.dependsOn.join(', ') || 'brief'),

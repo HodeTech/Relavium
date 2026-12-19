@@ -124,6 +124,7 @@ function review(
   brief: string,
   previous: ReadonlyMap<string, AdaptiveAssignment>,
   plan: AdaptivePlan | undefined,
+  comparisons: readonly string[],
 ): AdaptiveReview {
   const proposed = 'plan' in op ? op.plan : plan;
   const description = (task: AdaptiveAssignment) => [
@@ -169,6 +170,12 @@ function review(
           ]
         : []),
       brief,
+      ...(comparisons.length
+        ? [
+            'Compare these other choices. The listed recipients may receive model names, capabilities, limits and prices derived from this comparison. The alternatives receive no assignments.',
+            ...comparisons.map((label) => 'Comparison only · ' + label),
+          ]
+        : []),
       ...(tasks.some((task) => task.inputs.some((i) => exactPath(i.path) !== i.path))
         ? ['Read paths show special characters as Unicode code points, e.g. \\u{20} for a space.']
         : []),
@@ -241,6 +248,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   readonly #receipts = new Map<string, AcceptedReport>();
   readonly #questions = new Map<string, string>();
   readonly #assignments = new Map<string, AdaptiveAssignment>();
+  readonly deadline: string;
   readonly #history = new Map<string, readonly Exchange[]>();
   readonly #usage: ProjectUsage[] = [];
   #shownUsage = 0;
@@ -273,6 +281,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   constructor(readonly options: ProjectOptions) {
     this.#clock = options.now ?? (() => performance.now());
     const durationMs = options.durationMs ?? cap.defaultMs;
+    this.deadline = new Date(Date.now() + durationMs).toISOString();
     const source = options.selected;
     const linked = source ? followAssignment(source) : undefined;
     this.#state = new AdaptiveRun(this.#id, this.#clock(), {
@@ -303,6 +312,22 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     (!this.#state.terminal ||
       (!this.#deliveredTerminal &&
         ['complete', 'partial'].includes(this.#state.observe(this.#clock()).status)));
+  recipient(id: string) {
+    const job = this.#assignments.get(id);
+    return job ? this.#routes.describe(job.choice, job.role === 'synthesis') : undefined;
+  }
+  #invoked() {
+    this.#invocations++;
+    // The attempt has started. Update only the display, never wake a
+    // parked planner or let a detached listener change the send.
+    if (this.#started && !this.#closed) {
+      try {
+        this.options.update(this.view);
+      } catch {
+        /* A detached display owns no request. */
+      }
+    }
+  }
   get view(): ProjectView {
     return {
       observation: { ...this.#state.observe(this.#clock()), requests: this.#invocations },
@@ -322,7 +347,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     const state = this.#state.observe(this.#clock());
     return (
       state.remainingMs > 0 &&
-      !['failed', 'settling', 'interrupted', 'cancelled'].includes(state.status) &&
+      (this.#state.skippedLink ||
+        !['failed', 'settling', 'interrupted', 'cancelled'].includes(state.status)) &&
       this.#routes.current(check)
     );
   }
@@ -391,7 +417,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       }
     },
     invoked: () => {
-      this.#invocations++;
+      this.#invoked();
     },
     reserve: (logical, provider, model) =>
       !this.#stale &&
@@ -790,27 +816,31 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         );
       let issue = extension?.issue;
       let approved = false;
+      const keys =
+        jobs && op.action !== 'preview'
+          ? this.options.live.grants.disclosures(this.options.live.current())
+          : [];
+      let comparisons: readonly string[] = [];
       if (jobs) {
         if ('plan' in op) {
           issue = this.#routes.resolve(op.plan, this.options.brief);
           if (this.options.requiresSynthesis && !op.plan.synthesis)
             issue = 'Select a permitted final model before starting.';
         }
-        if (
-          !issue &&
-          op.action !== 'preview' &&
-          !this.#routes.admitContributions(
-            this.options.live.grants.disclosures(this.options.live.current()),
-          )
-        )
-          issue =
-            'Use only reviewed choices in this plan. Review contributing model permissions first.';
+        if (!issue) {
+          const facts = this.#routes.describeFacts(keys);
+          if (!facts)
+            issue =
+              'Use only reviewed choices in this plan. Review contributing model permissions first.';
+          else comparisons = facts;
+        }
         if (!issue && !this.#routes.check(jobs))
           issue = jobs.some((job) => !feasibleRead(job))
             ? 'Use exact project-relative paths from discovery. Omit a leading ./ or trailing slash. Only directories can use . and files need the actual filename.'
             : 'Review tools and selected recipients.';
         const confirmation =
-          op.action === 'follow' || op.action === 'start'
+          (comparisons.length > 0 && this.#routes.undisclosed(keys)) ||
+          (op.action === 'follow' || op.action === 'start'
             ? op.action === 'follow' ||
               this.options.intent === 'review' ||
               this.#routes.crossing ||
@@ -836,7 +866,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
                           ),
                       ),
                   ))) ||
-              (op.action === 'answer' && this.#routes.crossing);
+              (op.action === 'answer' && this.#routes.crossing));
         approved =
           !issue &&
           (!confirmation ||
@@ -848,6 +878,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
                 this.options.brief,
                 this.#assignments,
                 this.#state.plan,
+                comparisons,
               ),
               this.#abort.signal,
             )));
@@ -876,7 +907,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           !signal?.aborted &&
           this.#valid() &&
           this.options.live.grants.mayPlan(this.options.live.current(), this.#id) &&
-          JSON.stringify(jobs) === JSON.stringify(assignments),
+          JSON.stringify(jobs) === JSON.stringify(assignments) &&
+          this.#routes.confirmFacts(keys, comparisons),
         reviewedChoices: approved && !!newChoice,
         reviewedRepair: approved,
         verifiedEmpty: empty,
@@ -931,6 +963,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           this.#started = true;
           this.#routes.watch(() => this.stop('interrupted'));
         }
+        if (jobs) this.#routes.identify(this.#state.revision);
         for (const job of jobs ?? []) {
           const prior = this.#assignments.get(job.id);
           if (op.action !== 'revise' || JSON.stringify(prior) !== JSON.stringify(job))
@@ -1261,7 +1294,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       },
       invoked: () => {
         requests++;
-        this.#invocations++;
+        this.#invoked();
       },
       reserve: (logical, provider, model, effort) => {
         if (

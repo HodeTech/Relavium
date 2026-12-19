@@ -63,6 +63,9 @@ export class ProjectMemory {
     | { row: ProjectRecord; context?: ProjectContext; mode: 'follow' | 'independent' | 'save' }
     | undefined;
   constructor(readonly ledger: AgentRetention) {}
+  hasRecord(id: string) {
+    return this.#rows.has(id);
+  }
   add(id: string, record: ProjectRecord) {
     if (this.#selection) this.#expire();
     if (this.#rows.size >= 8) {

@@ -117,7 +117,12 @@ function decision(request: Wire, ordinal: number, final: string) {
   if (!ordinal)
     return tool('delegation_status', {
       view: 'models',
-      inquiry: { query: final, purpose: 'synthesis', review: true, tools: false },
+      inquiry: {
+        query: final === 'grok-4.7' ? 'grok-4.' : final,
+        purpose: 'synthesis',
+        review: true,
+        tools: false,
+      },
     });
   const run = /adaptive-[0-9a-f]{32}/u.exec(text)?.[0];
   const key = /choice-[0-9a-f]{32}/u.exec(text)?.[0];
@@ -283,8 +288,12 @@ it.each(
             const review = request.modelReview;
             if (review) {
               const index = review.options.findIndex((entry) => entry.title === final);
-              if (index < 0 || !(await review.prepare?.([index]))) return 'skip';
-              review.decision([index], 'task');
+              const selected =
+                provider === 'xai'
+                  ? [index, review.options.findIndex((entry) => entry.title === 'grok-4.6')]
+                  : [index];
+              if (selected.includes(-1) || !(await review.prepare?.(selected))) return 'skip';
+              review.decision(selected, inline ? 'task' : 'chat');
             }
             return 'approve';
           });
@@ -371,6 +380,15 @@ it.each(
             'synthesis',
           ]);
           expect(summary, proof).toMatchObject({ status: 'completed' });
+          if (provider === 'xai') {
+            const comparisons = approvals.mock.calls.flatMap(
+              ([request]) =>
+                request.projectReview?.lines.filter((line) => line.startsWith('Comparison only')) ??
+                [],
+            );
+            expect(comparisons[0]).toContain('grok-4.6');
+            expect(log.some((w) => w.model === 'grok-4.6')).toBe(false);
+          }
           expect(log.filter((w) => w.tools?.length === 1).map((w) => w.reasoning_effort)).toEqual([
             'low',
             'low',

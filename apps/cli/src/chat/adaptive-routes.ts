@@ -12,7 +12,7 @@ import { feasibleRead } from './adaptive-evidence.js';
 
 export type ChoiceHost = Pick<
   WorkerChoices,
-  'admit' | 'retained' | 'reviewReturn' | 'workflowFacts'
+  'admit' | 'retained' | 'reviewReturn' | 'workflowFacts' | 'identifyAssignment' | 'watch'
 >;
 const routeId = (choice: WorkerChoice, synthesis: boolean) =>
   JSON.stringify([synthesis, choice.key, choice.effort]);
@@ -41,11 +41,23 @@ export class AdaptiveRoutes {
     this.#routes.set(routeId(job.choice, false), route);
     this.#linked = current;
   }
-  admitContributions(keys: readonly string[]) {
+  undisclosed(keys: readonly string[]) {
+    return keys.some((key) => !this.#facts.has(key));
+  }
+  describeFacts(keys: readonly string[]) {
+    if (!keys.length) return [];
+    if (this.#linked) return;
+    return this.choices.workflowFacts(keys, this.#approved, this);
+  }
+  confirmFacts(keys: readonly string[], shown: readonly string[]) {
     if (!keys.length) return true;
-    if (this.#linked || !this.choices.workflowFacts(keys, this.#approved, this)) return false;
+    const current = this.describeFacts(keys);
+    if (!current || JSON.stringify(shown) !== JSON.stringify(current)) return false;
     for (const key of keys) this.#facts.add(key);
     return true;
+  }
+  identify(revision: number) {
+    this.choices.identifyAssignment(this, 'Project workflow', revision);
   }
   witnesses() {
     const choices = this.choices;
@@ -180,6 +192,16 @@ export class AdaptiveRoutes {
       this.#releases.push(
         this.choices.reviewReturn('Workflow follow-up', this.recipients.join(' · '), () => stop()),
       );
+    if (!this.#linked)
+      this.#releases.push(
+        this.choices.watch((inspect) => {
+          if (
+            this.#facts.size &&
+            !this.choices.workflowFacts([...this.#facts], this.#approved, this, inspect)
+          )
+            stop();
+        }),
+      );
     for (const route of this.#routes.values()) this.#releases.push(route.revoke(() => stop()));
   }
   current(check?: object) {
@@ -188,7 +210,8 @@ export class AdaptiveRoutes {
       return this.#linked
         ? this.#linked()
         : [...this.#routes.values()].every(inspect) &&
-            this.choices.workflowFacts([...this.#facts], this.#approved, this, inspect);
+            this.choices.workflowFacts([...this.#facts], this.#approved, this, inspect) !==
+              undefined;
     } catch {
       return false;
     }

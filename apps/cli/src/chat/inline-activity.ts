@@ -158,13 +158,20 @@ const MAX_RUNS = 8;
 /**
  * The inline workflows of one chat, as `/activity` reads them. A run is registered after its YAML passed the
  * generated policy (so a refused definition leaves no row) and unregisters nothing: a finished run stays for the
- * operator until the session ends, bounded to the newest {@link MAX_RUNS}.
+ * operator in the newest {@link MAX_RUNS} or while its separately bounded project record survives.
  */
 export function createInlineWorkflowActivity(input: {
   readonly now: () => number;
 }): InlineWorkflowActivity {
   let projects: import('./adaptive-memory.js').ProjectMemory | undefined;
   const runs: RunRecord[] = [];
+  // A project still held by the chat owner has controls independent
+  // of the eight recent inline summaries. Never promote journal rows.
+  const retained = new Map<string, RunRecord>();
+  const prune = () => {
+    for (const id of retained.keys()) if (!projects?.hasRecord(id)) retained.delete(id);
+    return retained;
+  };
   let omitted = 0;
   const displays = new Set<() => void>();
   const changed = (): void => {
@@ -177,7 +184,8 @@ export function createInlineWorkflowActivity(input: {
     }
   };
   const listeners = new Set<(run: InlineWorkflowSnapshot) => void>();
-  const find = (id: string): RunRecord | undefined => runs.find((run) => run.id === id);
+  const find = (id: string): RunRecord | undefined =>
+    runs.find((run) => run.id === id) ?? prune().get(id);
   const snapshot = (run: RunRecord): InlineWorkflowSnapshot => {
     const endedAt = run.endedAt;
     return {
@@ -217,17 +225,20 @@ export function createInlineWorkflowActivity(input: {
       };
     },
     bindProjects: (memory) => {
+      if (memory !== projects) retained.clear();
       projects = memory;
     },
     projectUsage: (id) => find(id)?.projectUsage,
     actions: (id) => (find(id) ? projects?.actions(id) : undefined),
-    omitted: () => omitted,
-    liveCount: () => runs.length,
+    omitted: () => omitted - prune().size,
+    liveCount: () => runs.length + prune().size,
     start: (started) => {
       if (runs.length >= MAX_RUNS) {
         // Drop the oldest settled run before a live one; a running row is what the operator may still need to stop.
         const settledIndex = runs.findIndex((run) => run.status !== 'running');
-        runs.splice(Math.max(0, settledIndex), 1);
+        const [prior] = runs.splice(Math.max(0, settledIndex), 1);
+        if (prior && prior.status !== 'running' && projects?.hasRecord(prior.id))
+          prune().set(prior.id, prior);
         omitted++;
       }
       runs.push({
@@ -376,7 +387,7 @@ export function createInlineWorkflowActivity(input: {
         listeners.delete(listener);
       };
     },
-    list: () => runs.map(snapshot),
+    list: () => [...prune().values(), ...runs].map(snapshot),
     detail: (id) => {
       const run = find(id);
       return run === undefined ? undefined : snapshot(run);

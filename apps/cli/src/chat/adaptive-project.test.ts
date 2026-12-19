@@ -29,7 +29,10 @@ const plan: AdaptivePlan = {
   reviewers: [inherit],
 };
 const start = { action: 'start' as const, operation: 'begin', plan };
-function setup(options: Partial<ProjectOptions> = {}, permission: 'chat' | 'discover' = 'chat') {
+function setup(
+  options: Partial<ProjectOptions> = {},
+  permission: 'task' | 'chat' | 'discover' = 'chat',
+) {
   const live = new LiveEvidence(
     root,
     () => true,
@@ -127,6 +130,55 @@ describe('activity and recipient ownership', () => {
       await project.close();
     }
     expect(release).toHaveBeenCalledOnce();
+  });
+  it.each(['task', 'chat'] as const)(
+    'keeps %s synthesis comparisons separate from recipients',
+    async (permission) => {
+      const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
+      const { project, key, execute, choices, abort } = setup({ review }, permission);
+      try {
+        const synthesis = await key('synthesis', 'one');
+        await key('synthesis', 'two');
+        const reply = await project.run({ ...start, plan: { ...plan, synthesis } }, undefined);
+        expect(reply.status, reply.reason).toBe('ok');
+        const lines = review.mock.calls[0]?.[0].lines ?? [];
+        expect(lines.filter((line) => line.startsWith('Comparison only'))).toEqual([
+          expect.stringContaining('two'),
+        ]);
+        await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+        const entries = choices.actions.inspect();
+        if (permission === 'task') {
+          expect(entries.find((entry) => entry.title.includes('one'))?.details).toContain(
+            'Project workflow · revision 1',
+          );
+          expect(entries.find((entry) => entry.title.includes('two'))?.details).toContain(
+            'Unclaimed',
+          );
+        }
+        expect(entries.find((entry) => entry.title.includes('two'))?.withdraw()).toBe(true);
+        expect(execute.mock.calls[0]?.[1].aborted).toBe(true);
+        expect(abort).toHaveBeenCalledOnce();
+      } finally {
+        await project.close();
+      }
+    },
+  );
+  it('declining a comparison keeps even the inherited root unsent', async () => {
+    const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(false));
+    const { project, key, execute } = setup({ review });
+    try {
+      await key('synthesis', 'two');
+      const input = { id: 'root', kind: 'directory' as const, path: '.' };
+      const reply = await project.run(
+        { ...start, plan: { ...plan, scout: { ...plan.scout, inputs: [input] } } },
+        undefined,
+      );
+      expect(reply.status).toBe('refused');
+      expect(review.mock.calls[0]?.[0].lines.join(' ')).toContain('Comparison only');
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      await project.close();
+    }
   });
   it.each(['workflow', 'worker'] as const)(
     'keeps discovery-only %s details out of assignments',
@@ -352,6 +404,11 @@ it('requires the complete guidance review on the live activity surface', async (
     rig.press('', { return: true });
     await paint();
     expect(rig.words()).toContain('scout · running');
+    expect(rig.words()).toContain('Deadline');
+    expect(rig.words()).toContain('Recipient');
+    execute.mock.calls[0]?.[0].adaptive.attempts.invoked?.();
+    await paint();
+    expect(rig.words()).toContain('1 request with planning');
     rig.press('', { escape: true });
     await paint();
     expect(rig.words()).toContain('Guide scout');
@@ -377,6 +434,7 @@ it('requires the complete guidance review on the live activity surface', async (
     expect(JSON.stringify(await read('before'))).not.toContain('Please checkpoint');
     const woken = vi.fn();
     const waiting = project.attempts.ready?.().then(woken);
+    project.attempts.invoked?.();
     await new Promise((r) => setTimeout(r, 20));
     expect(woken).not.toHaveBeenCalled();
     rig.press('', { return: true });
@@ -614,7 +672,7 @@ it('keeps the exact reviewer available in lookup and Activity when its continuat
   ]);
 });
 
-it.each(['stale', 'confirmed'])(
+it.each(['stale', 'confirmed', 'retained', 'skipped'])(
   'requires separate consent to release reviewer context (%s)',
   async (mode) => {
     const { createInlineWorkflowActivity } = await import('./inline-activity.js');
@@ -674,6 +732,89 @@ it.each(['stale', 'confirmed'])(
     };
     const remaining = () => memory.actions('recorded')?.reviewers.length;
     try {
+      if (mode === 'retained') {
+        for (let i = 1; i <= 8; i++) {
+          const id = 'unrelated' + String(i);
+          store.start({ id, workflowId: 'other', startedAt: i, stop: () => {} });
+          store.finish(id, {
+            status: 'completed',
+            workflowId: 'other',
+            summary: [],
+            outputs: {},
+            costMicrocents: 0,
+            tokens: { input: 1, output: 1 },
+            durationMs: 1,
+            note: 'done',
+          });
+        }
+        expect(store.list()).toHaveLength(9);
+        expect(store.omitted?.()).toBe(0);
+        expect(store.actions?.('recorded')?.select('existing', 'follow')).toBe(true);
+        const selected = memory.consume('Follow up: Check again.');
+        if (selected?.kind !== 'follow') throw new Error('No selection');
+        selected.finish(false);
+        expect(store.actions?.('recorded')?.reviewers[0]?.release?.()).toBe(true);
+        expect(remaining()).toBe(0);
+        memory.close();
+        expect(store.detail('recorded')).toBeUndefined();
+        expect(store.omitted?.()).toBe(1);
+        return;
+      }
+      if (mode === 'skipped') {
+        expect(store.actions?.('recorded')?.select('existing', 'independent')).toBe(true);
+        const selected = memory.consume('New reviewer: Check again.');
+        if (selected?.kind !== 'follow') throw new Error('No selection');
+        const { project: linked } = setup({
+          selected,
+          execute: () =>
+            Promise.resolve({
+              status: 'completed',
+              workflowId: 'review',
+              outputs: { result: { question: 'clarify', detail: 'Need direction' } },
+              summary: [
+                {
+                  nodeId: 'inspect',
+                  status: 'completed',
+                  evidence: {
+                    stage: 'generation',
+                    send: 'received',
+                    stopReason: 'stop',
+                    delivery: 'structured',
+                  },
+                },
+              ],
+              costMicrocents: 1,
+              tokens: { input: 1, output: 1 },
+              durationMs: 1,
+              note: 'done',
+            }),
+        });
+        try {
+          const reply = await linked.run({ action: 'follow', operation: 'first' }, undefined);
+          expect(reply.observation?.jobs[0]?.state, reply.reason).toBe('question');
+          const skipped = await linked.run(
+            {
+              action: 'skip',
+              operation: 'pass',
+              base: 1,
+              run: linked.view.observation.run,
+              id: 'existing',
+              attempt: 1,
+              question: 'clarify',
+            },
+            undefined,
+          );
+          expect(skipped.observation?.status, skipped.reason).toBe('failed');
+          expect(linked.open()).toBe(false);
+          expect(linked.attempts.reserve({}, root.provider, root.model, undefined)).toBe(true);
+          expect(linked.attempts.reserve({}, root.provider, root.model, undefined)).toBe(false);
+        } finally {
+          await linked.close();
+        }
+        expect(linked.view.observation.status).toBe('failed');
+        expect(remaining()).toBe(1);
+        return;
+      }
       rig.open({ activity }, { kind: 'activity' });
       await paint();
       await enter();

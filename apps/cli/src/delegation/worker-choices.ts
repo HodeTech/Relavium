@@ -917,27 +917,39 @@ export class WorkerChoices {
       return false;
     }
   }
-  // Discovery and assignment are different scopes. A workflow can only
-  // use a contributing model fact after the very same live grant has
-  // been admitted for that role in this operation.
+  /** Compare only choices released for work in this role and turn.
+   * Return the alternatives for a separate, local comparison review.
+   * They never acquire a route, claim or right to receive a task here. */
   workflowFacts(
     keys: readonly string[],
     recipients: ReadonlySet<string>,
     owner: object,
     check = inspectRoutes(),
-  ) {
-    return keys.every((id) => {
+  ): readonly string[] | undefined {
+    const alternatives = new Set<Grant>();
+    for (const id of keys) {
       const grant = this.#grants.get(id) ?? this.#aliases.get(id);
-      return (
-        !!grant &&
-        (grant.purpose === 'workflow' || grant.purpose === 'synthesis') &&
-        grant.scope !== 'discover' &&
-        !grant.revoked &&
-        !grant.closed &&
-        recipients.has(grant.key) &&
-        (grant.scope !== 'task' || grant.owner === owner) &&
-        this.allowsDiscovery(id, 'turn', undefined, check, owner)
-      );
+      if (
+        !grant ||
+        (grant.purpose !== 'workflow' && grant.purpose !== 'synthesis') ||
+        grant.scope === 'discover' ||
+        grant.revoked ||
+        grant.closed ||
+        grant.expired ||
+        !this.allowsDiscovery(id, 'turn', undefined, check, owner)
+      )
+        return;
+      if (recipients.has(grant.key)) {
+        if (grant.scope === 'task' && grant.owner !== owner) return;
+      } else {
+        if (grant.scope === 'task' && (grant.owner || !this.#turn || grant.turn !== this.#turn))
+          return;
+        alternatives.add(grant);
+      }
+    }
+    return [...alternatives].map((grant) => {
+      const entry = local(grant.entry, undefined);
+      return grant.purpose + ' · ' + entry.title + ' · ' + entry.connection;
     });
   }
   allowsDiscovery(
