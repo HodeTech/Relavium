@@ -69,7 +69,7 @@ export function installNativeInvocation(
   let ordinaryRestored = false;
   let lateReport: Promise<void> | undefined;
   let stderrUsable = canWrite(ports.stderr);
-  let stdoutUsable = canWrite(ports.stdout);
+  const stdoutUsable = canWrite(ports.stdout);
   let disarm: (() => void) | undefined;
   let scheduledDeadline: number | undefined;
   let finish: (code: number) => void = () => undefined;
@@ -215,12 +215,9 @@ export function installNativeInvocation(
       ? registry.observeTermination(changed)
       : sharedExit.handoff(registry, changed);
   const stdoutFailed = (): void => {
-    if (stdoutUsable) registry.incident('output_failed');
-    stdoutUsable = false;
     fail('output_unavailable');
   };
   const stderrFailed = (): void => {
-    if (stderrUsable) registry.incident('output_failed');
     stderrUsable = false;
     fail('output_unavailable');
   };

@@ -165,7 +165,8 @@ function renderFailure(
 ): ExitCode {
   const facing = projectCliError(value) ?? projectCliError(new CliError('cli_internal', ''));
   if (facing === undefined) return EXIT_CODES.infrastructureFailed;
-  if (!wasClassified(invocation?.diagnostics, value))
+  if (facing.code === 'output_unavailable') invocation?.registry.incident('output_failed');
+  else if (!wasClassified(invocation?.diagnostics, value))
     invocation?.diagnostics?.current?.observe({
       site: CLI_FAILURE_SITE[facing.code],
     });

@@ -111,6 +111,7 @@ export function modelsRoutePricingCommand(
           throw new CatalogWireError('Invalid price file.');
         proposed = parsed.data;
       } catch {
+        if (!signal.aborted) incident('validation_failed');
         return refuse(
           owned,
           'invalid_rate_file',

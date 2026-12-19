@@ -144,7 +144,14 @@ const nativeThen: unknown = Object.getOwnPropertyDescriptor(Promise.prototype, '
 export class InvocationRegistry {
   readonly #incident: ((site: RuntimeIncident) => void) | undefined;
 
+  #reportedOutputLoss = false;
   incident(site: RuntimeIncident) {
+    // A failed write, owner close and late native stream error can all
+    // announce the same sticky loss of invocation output.
+    if (site === 'output_failed') {
+      if (this.#reportedOutputLoss) return;
+      this.#reportedOutputLoss = true;
+    }
     try {
       this.#incident?.(site);
     } catch {
@@ -533,6 +540,7 @@ export class InvocationRegistry {
 
   #observeRequest(request: TerminationRequest): void {
     if (request.kind === 'infrastructure') {
+      if (request.code === 'output_unavailable') this.incident('output_failed');
       this.observations.observeFailure(request.code);
       try {
         this.#tighten(this.#now() + FATAL_TERMINATION_MS);

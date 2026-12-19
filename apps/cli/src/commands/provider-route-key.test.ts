@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -222,6 +223,38 @@ describe.skipIf(process.platform === 'win32')('custom provider key custody', () 
     expect(history.includes(firstKey)).toBe(false);
     expect(history.includes(secondKey)).toBe(false);
   });
+
+  recordingCase(
+    'distinguishes failed readback, successful retry and deferred removal',
+    async () => {
+      await invoke('provider.import', 'provider.toml');
+      await approve();
+      vi.mocked(createOsKeychainStore).mockReturnValueOnce({
+        get: () => null,
+        set: (ref, key) => {
+          stored.set(ref, key);
+        },
+        delete: remove,
+      });
+      await verifyRecording(['credential_failed'], async () => {
+        expect(await setKey()).toMatchObject({
+          code: 2,
+          outcome: { reason: 'credential_unavailable' },
+        });
+      });
+      await verifyRecording([], async () => {
+        expect(await setKey()).toMatchObject({ code: 0 });
+      });
+      remove.mockImplementationOnce(() => {
+        throw new KeychainUnavailableError('simulated locked keychain');
+      });
+      await verifyRecording(['cleanup_pending'], async () => {
+        expect(
+          await invoke('provider.remove-key', provider, { route: 'adopted', force: true }),
+        ).toMatchObject({ code: 0, outcome: { cleanupPending: true } });
+      });
+    },
+  );
 
   it('keeps the last complete binding after readback failure and reclaims the unused key on retry', async () => {
     await invoke('provider.import', 'provider.toml');

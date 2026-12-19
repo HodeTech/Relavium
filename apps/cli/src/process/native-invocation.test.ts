@@ -334,6 +334,19 @@ describe('inert native invocation foundation', () => {
   });
 
   recordingCase(
+    'observes the first output failure even when shutdown precedes stream notification',
+    async () => {
+      await verifyRecording(['output_failed'], async () => {
+        const f = fixture(undefined, undefined, true);
+        f.native.fail('output_unavailable');
+        f.stdout.emit('close');
+        expect(await f.native.finished).toBe(9);
+        expect(f.stderr.frames.join('')).toContain('output_unavailable');
+      });
+    },
+  );
+
+  recordingCase(
     'observes background, broken output and fatal paths without changing exit or repeating a sink failure',
     async () => {
       await verifyRecording(['background_failed', 'output_failed', 'process_fatal'], async () => {

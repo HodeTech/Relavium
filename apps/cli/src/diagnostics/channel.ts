@@ -72,6 +72,11 @@ export class DiagnosticChannel implements Link {
       join: async (budget) => {
         try {
           await registry.beforeDiagnosticDrain();
+          // A final write can return before Node reports EPIPE. Let already
+          // queued stream callbacks run before sealing an ordinary session.
+          // A finite shutdown keeps its original deadline and immediate flush.
+          if (budget.deadline() === undefined)
+            await new Promise<void>((resolve) => setImmediate(resolve));
           if (budget.remainingMs() !== 0) await lifetime.drain(budget);
         } catch {
           /* Drain is strictly subordinate to the command. */

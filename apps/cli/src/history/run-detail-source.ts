@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import type { RunHistoryReader } from '@relavium/db';
 import { MAX_RUN_STEP_SUMMARIES, MAX_RUN_TAIL_EVENTS } from '@relavium/db';
 import type { RunEvent, RunStatus } from '@relavium/shared';
@@ -216,6 +217,7 @@ export function readRunDetail(input: ReadRunDetailInput): RunDetailLoad {
     terminalHeld,
   });
   const directory = directoryOf(run.projectRoot, input.projectRoot);
+  if (log.skipped > 0) incident('history_partial');
   return {
     kind: 'ready',
     detail: {

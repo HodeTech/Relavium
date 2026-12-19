@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
@@ -104,7 +105,8 @@ const WITHDRAWN = 'withdrawn';
 function publishActiveAccount(keys: KeychainStore, target: McpNetworkTarget, id: string): void {
   const control = activeAccount(target);
   keys.set(control, id);
-  if (keys.get(control) !== id) throw new McpNetworkCustodyError('credential_unavailable');
+  if (keys.get(control) !== id)
+    throw classified('credential_failed', new McpNetworkCustodyError('credential_unavailable'));
 }
 
 function validBearer(value: string | null): value is string {
@@ -577,7 +579,10 @@ export function provisionMcpNetworkCredential(
         admit();
         keys.set(account(currentId), value);
         if (keys.get(account(currentId)) !== value)
-          throw new McpNetworkCustodyError('credential_unavailable');
+          throw classified(
+            'credential_failed',
+            new McpNetworkCustodyError('credential_unavailable'),
+          );
         admit();
         // The external marker precedes the atomic change to both database decisions. A partial publication
         // disarms the old binding and its durable intent still owns each possibly written account.

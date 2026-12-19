@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The read behind the History tab's run detail ([ADR-0140](../../../../docs/decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md)
  * §2, §4, MVP-8 step 4): a run's log is read page by page with the cursor on the store's `scannedThroughSeq`, so a row a newer binary wrote
@@ -78,6 +79,25 @@ function ready(load: RunDetailLoad): RunDetailRead {
 }
 
 describe('the log is read page by page, with the cursor on scannedThroughSeq', () => {
+  recordingCase('reports one incomplete detail when more than one event is skipped', async () => {
+    await seedRun(client.db, { slug: 'wf', runId: 'run-a', state: 'completed', atMs: T0 });
+    const last = highestSeq('run-a');
+    insertNewerRow('run-a', last + 1);
+    insertNewerRow('run-a', last + 2);
+    await verifyRecording(['history_partial'], () => {
+      expect(
+        ready(
+          readRunDetail({
+            projectRoot: HOME_DIRECTORY,
+            reader: counted(),
+            runId: 'run-a',
+            terminalHeld: false,
+          }),
+        ).skippedRows,
+      ).toBe(2);
+    });
+  });
+
   it('moves over a trailing row of a newer type and counts it once: the skipped row is not read again', async () => {
     await seedRun(client.db, { slug: 'wf', runId: 'run-a', state: 'completed', atMs: T0 });
     const last = highestSeq('run-a');

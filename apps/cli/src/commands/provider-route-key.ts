@@ -249,6 +249,7 @@ async function reportKeyChange(
   cleanupComplete: boolean,
   revision?: number,
 ): Promise<ExitCode> {
+  if (!cleanupComplete) incident('cleanup_pending');
   // This projection has already committed. The captured terminal port
   // can deliver it during finite shutdown without admitting another mutation.
   const lifetime = ctx.commandLifetime;

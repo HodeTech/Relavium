@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { withMcpOperatorClaim } from '../config/write.js';
@@ -152,7 +153,8 @@ function marker(id: string, key: string) {
 
 function setMarker(keys: KeychainStore, expected: string) {
   keys.set(control, expected);
-  if (keys.get(control) !== expected) throw new SearchAccountError('locked');
+  if (keys.get(control) !== expected)
+    throw classified('credential_failed', new SearchAccountError('locked'));
 }
 
 function erase(keys: KeychainStore, id: string) {
@@ -247,13 +249,14 @@ export function searchAccount(home: string, profile: KeyedProfile) {
                 account(next),
                 JSON.stringify({ id: next, secret: input, check: mcpDigest([next, input]) }),
               );
-              if (readStored(keys, next) !== input) throw new SearchAccountError('incomplete');
+              if (readStored(keys, next) !== input)
+                throw classified('credential_failed', new SearchAccountError('incomplete'));
             }
             if (action !== 'cleanup') {
               const next = current.next;
               if (!next) return permissionConflict();
               const key = readStored(keys, next);
-              if (!key) throw new SearchAccountError('incomplete');
+              if (!key) throw classified('credential_failed', new SearchAccountError('incomplete'));
               failure = 'incomplete';
               // Stop the old generation before changing the independent
               // native marker. Neither generation works through a crash here.
@@ -269,6 +272,7 @@ export function searchAccount(home: string, profile: KeyedProfile) {
               publish({ ...current, retired: null });
             }
           } catch (error) {
+            if (failure === 'cleanup') incident('cleanup_pending');
             if (error instanceof SearchAccountError) throw error;
             throw new SearchAccountError(failure);
           }

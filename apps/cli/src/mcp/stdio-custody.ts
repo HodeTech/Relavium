@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 
 import { McpAuthorityDatabaseError } from '@relavium/db';
@@ -87,7 +88,8 @@ export function writeStdioSecret(
         if (secret === undefined) keys.delete(account);
         else {
           keys.set(account, secret);
-          if (keys.get(account) !== secret) throw new McpAuthorityDatabaseError('unavailable');
+          if (keys.get(account) !== secret)
+            throw classified('credential_failed', new McpAuthorityDatabaseError('unavailable'));
         }
         verify();
         const state = secret === undefined ? 'withdrawn' : 'approved';

@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { LogReceipt } from '../history/log-receipt.js';
 import { displayRunId, relaviumRunCommand } from '../render/run-command-text.js';
 import { interactiveReport } from '../process/terminal-display.js';
@@ -590,6 +591,7 @@ function gateAnswers(
 /** The stderr note for rows a newer binary wrote (ADR-0074 §5); nothing when no row was skipped. */
 function writeSkippedNote(io: CliIo, skipped: readonly SkippedRunEvent[]): void {
   if (skipped.length === 0) return;
+  incident('history_partial');
   // BOUNDED, like the fixed native background-diagnostic bound: a run replayed under a much newer binary could
   // skip thousands of rows, and one unbounded line of comma-separated integers is not a diagnostic. The count
   // is the signal; the first few numbers are the lead. Each is read back from history.db, whose `seq` column takes

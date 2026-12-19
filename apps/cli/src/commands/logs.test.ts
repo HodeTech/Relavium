@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   createClient,
   createRunHistoryReader,
@@ -135,11 +136,7 @@ describe('logsCommand', () => {
     expect(out()).toContain('node:skipped lo — branch_not_taken');
   });
 
-  it('reports rows written by a NEWER binary on stderr, keeping stdout`s contract intact (ADR-0074 §5)', async () => {
-    // A dropped row (§5) makes the count below and the `[seq]` column describe a log that is short and has a hole
-    // in its sequence — which `sse-event-schema.md` §Transport tells consumers to read as data loss. So it is
-    // announced. On STDERR in both modes, because `--json`'s stdout is contractually a pure `RunEvent` stream.
-    await seedRun(db, { slug: 'demo', runId: 'run-1', state: 'completed' });
+  function insertFutureEvent() {
     client.db
       .insert(runEvents)
       .values({
@@ -151,6 +148,32 @@ describe('logsCommand', () => {
         ts: 0,
       })
       .run();
+  }
+
+  recordingCase(
+    'records a partial history once per skipped batch without counting valid reads',
+    async () => {
+      await seedRun(db, { slug: 'demo', runId: 'run-1', state: 'completed' });
+      await verifyRecording(['history_partial', 'history_partial', 'history_partial'], async () => {
+        expect(logsCommand({ runId: 'run-1' }, deps(captureIo().io))).toBe(EXIT_CODES.success);
+        insertFutureEvent();
+        for (const json of [false, true])
+          expect(logsCommand({ runId: 'run-1' }, deps(captureIo().io, json))).toBe(
+            EXIT_CODES.success,
+          );
+        expect(await logsFollowCommand({ runId: 'run-1' }, deps(captureIo().io))).toBe(
+          EXIT_CODES.success,
+        );
+      });
+    },
+  );
+
+  it('reports rows written by a NEWER binary on stderr, keeping stdout`s contract intact (ADR-0074 §5)', async () => {
+    // A dropped row (§5) makes the count below and the `[seq]` column describe a log that is short and has a hole
+    // in its sequence — which `sse-event-schema.md` §Transport tells consumers to read as data loss. So it is
+    // announced. On STDERR in both modes, because `--json`'s stdout is contractually a pure `RunEvent` stream.
+    await seedRun(db, { slug: 'demo', runId: 'run-1', state: 'completed' });
+    insertFutureEvent();
 
     const human = captureIo();
     expect(logsCommand({ runId: 'run-1' }, deps(human.io))).toBe(EXIT_CODES.success);

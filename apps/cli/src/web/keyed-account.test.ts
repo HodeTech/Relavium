@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'node:
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { offlineWebEgress } from './offline-egress.test-support.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { withLocalMcpAuthority } from '../mcp/authority-store.js';
@@ -74,6 +75,29 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
     };
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
+  recordingCase(
+    'counts a silent search key readback failure and a retired key left for cleanup',
+    async () => {
+      const lost = {
+        ...profile,
+        keychain: () => ({ get: () => null, set: () => undefined, delete: () => false }),
+      };
+      await verifyRecording(['credential_failed'], () => {
+        expect(() => searchAccount(home, lost).change('save', accept, first)).toThrowError(
+          new SearchAccountError('incomplete'),
+        );
+      });
+      view().change('discard', accept);
+      view().change('save', accept, first);
+      cleanup = true;
+      await verifyRecording(['cleanup_pending'], () => {
+        expect(() => view().change('save', accept, second)).toThrowError(
+          new SearchAccountError('cleanup'),
+        );
+      });
+    },
+  );
+
   it('requires an explicit transport, including for an otherwise current profile', () => {
     const local = { ...profile, egress: undefined };
     expect(() => searchAccount(home, local).change('save', accept, first)).toThrow();

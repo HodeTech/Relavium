@@ -1,3 +1,4 @@
+import { classified, propagateFailure } from '../diagnostics/source.js';
 import { shellTable } from '../render/shell-table.js';
 import { interactiveReport } from '../process/terminal-display.js';
 import { lstatSync } from 'node:fs';
@@ -91,10 +92,13 @@ export function providerChecksCommand(input: CommandInput, ctx: DispatchContext)
   try {
     history = readPage(ctx, page);
   } catch (error) {
+    classified('storage_failed', error);
     if (error instanceof CliError) throw error;
-    throw new CliError(
-      'invalid_invocation',
-      'Cannot read model checks. Open Home to check the local history before trying again.',
+    throw propagateFailure(
+      new CliError(
+        'invalid_invocation',
+        'Cannot read model checks. Open Home to check the local history before trying again.',
+      ),
     );
   }
   const { rows, more } = history;
