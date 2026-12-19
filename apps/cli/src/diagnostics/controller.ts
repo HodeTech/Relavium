@@ -28,6 +28,8 @@ interface Running {
   saved: number;
   lastSave?: number;
   sealing: boolean;
+  switching?: boolean;
+  interruptedSwitch?: true;
   finishing?: boolean;
 }
 interface Confirmation {
@@ -165,19 +167,26 @@ export class DiagnosticController {
     s.lastElapsed = elapsed;
     return true;
   }
+  // A settings edit may fail and leave the old authority live. Track
+  // suppressed intake, never its payload. A final Stop has no resume.
+  #interrupted(s: Running) {
+    if (s.switching) {
+      s.interruptedSwitch = true;
+      s.queue.lost.interrupted = true;
+    }
+  }
   get queue() {
     const s = this.#session;
+    if (s?.sealing) this.#interrupted(s);
     return s && !s.unverified && !s.sealing && this.#valid(s) ? s.queue : undefined;
   }
   observe(fact: DiagnosticFact) {
     const s = this.#session;
-    if (
-      !s ||
-      s.unverified ||
-      !this.#valid(s) ||
-      (s.sealing && diagnosticFact(fact)?.site !== 'process_fatal')
-    )
+    if (!s || s.unverified || !this.#valid(s)) return;
+    if (s.sealing && diagnosticFact(fact)?.site !== 'process_fatal') {
+      this.#interrupted(s);
       return;
+    }
     if (s.finishing) {
       // The close transaction is already on the wire.
       s.queue.lost.fatal++;
@@ -413,7 +422,7 @@ export class DiagnosticController {
     s.end = end;
     s.priorLoss = this.health().lost;
     s.queue = new IncidentQueue();
-    if (s.unverified) s.queue.lost.interrupted = true;
+    if (s.unverified || s.interruptedSwitch) s.queue.lost.interrupted = true;
     s.recording = id();
     s.reserved = false;
     this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain');
@@ -583,9 +592,13 @@ export class DiagnosticController {
         previous?.generation === current.active.generation &&
         (previous.until !== review.until || this.#folder !== review.settings.folder);
       if (switching) {
+        current.switching = true;
         const saved = await this.#finish(current);
         if (!saved && !input.discard) {
           current.sealing = false;
+          delete current.switching;
+          delete current.interruptedSwitch;
+          this.#notify();
           this.#schedule(current);
           return fail('incomplete');
         }
@@ -631,8 +644,12 @@ export class DiagnosticController {
         this.#deactivate(participant, 'withdrawn');
       const resume = this.#resumeGeneration;
       this.#resumeGeneration = undefined;
-      if (!participant && result.state.active && resume === result.state.active.generation)
+      if (!participant && result.state.active && resume === result.state.active.generation) {
         this.#activate(result.state.active);
+        // The old recording was already sealed. Coverage between the
+        // failed edit and this fresh authority check was not continuous.
+        if (this.#session) this.#session.queue.lost.interrupted = true;
+      }
       this.#operator = result.state.active;
       this.#folder = result.state.settings.folder;
     }

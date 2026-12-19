@@ -264,6 +264,78 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       if (activated.kind !== 'view' || !activated.state.active) throw Error('inactive');
       return activated.state;
     }
+
+    it('marks interrupted intake after a failed switch when the operator keeps the old destination', async () => {
+      let refuse = true;
+      let release = () => {};
+      const waiting = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered = () => {};
+      const saving = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const current = new DiagnosticController(() => ({
+        send: async (input) => {
+          if (input.kind === 'save' && refuse) {
+            refuse = false;
+            entered();
+            await waiting;
+            return { kind: 'failed', reason: 'quota' };
+          }
+          return service.run(input);
+        },
+        close: () => Promise.resolve(service.close()),
+      }));
+      try {
+        const { active, revision, settings } = await start(current);
+        if (!active) throw Error('inactive');
+        current.observe({ site: 'tool_failed' });
+        const review = await current.request({
+          kind: 'prepare',
+          change: 'change',
+          revision,
+          settings: { ...settings, minutes: 15 },
+        });
+        if (review.kind !== 'review') throw Error('missing review');
+        const changing = current.request({ kind: 'confirm', ticket: review.ticket });
+        await saving;
+        current.observe({ site: 'runtime_warning' });
+        release();
+        expect(await changing).toEqual({ kind: 'failed', reason: 'incomplete' });
+        expect(current.health().lost.interrupted).toBe(true);
+        current.observe({ site: 'tool_failed' });
+        expect(await current.save()).toBe(true);
+        expect(
+          (
+            await current.request({
+              kind: 'stop',
+              generation: active.generation,
+              revision: active.revision,
+            })
+          ).kind,
+        ).toBe('stopped');
+        replaceWriter();
+        const target = { place: 0, revision: send({ kind: 'state' }, 'view').state.revision };
+        const [log] = send({ kind: 'collection', ...target }, 'collection').logs;
+        if (!log) throw Error('missing log');
+        expect(log.closed).toBe(true);
+        expect(log.lost.interrupted).toBe(true);
+        const recording = log.id;
+        const page = send({ kind: 'incidents', ...target, recording, offset: 0 }, 'incidents');
+        expect(page.count).toBe(2);
+        expect(page.gaps).toBe(true);
+        const selected = { order: 1, scope: 'window', recording, environment: false } as const;
+        expect(
+          reportText(
+            send({ kind: 'preview', ...target, selected, stamp: page.stamp }, 'preview').output,
+          ),
+        ).toContain('Gaps detected');
+      } finally {
+        release();
+        await current.drain();
+      }
+    });
     it.each([true, false])(
       'resolves an unconfirmed end before retrying after a cancelled switch, committed %s',
       async (committed) => {

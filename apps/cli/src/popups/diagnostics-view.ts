@@ -188,7 +188,7 @@ export function overview(state: Snapshot, h: Health): PopupContent {
   return { kind: 'list', safetyNotice: warning, lead, rows, preserveChoice: true };
 }
 
-export function reviewLines(review: Reply<'review'>, state: Snapshot, discard?: number) {
+export function reviewLines(review: Reply<'review'>, state: Snapshot, previous?: Health) {
   const { settings, change, until } = review;
   const old = state.settings;
   return [
@@ -225,17 +225,17 @@ export function reviewLines(review: Reply<'review'>, state: Snapshot, discard?: 
           'Logs are local plaintext. Choose a folder without sync. Nothing is sent to support.',
         ]),
     ...(settings.folder !== old.folder ? ['Existing logs stay where they are.'] : []),
-    ...(discard === undefined
+    ...(previous === undefined
       ? []
-      : discard === 0
-        ? [
-            'All events were saved. The previous recording could not be marked closed. Its end may remain unconfirmed.',
-          ]
-        : [
-            'The old folder could not be written. Discard ' +
-              String(discard) +
+      : [
+          'Previous recording in this CLI',
+          resultSummary(previous),
+          previous.pending === 0
+            ? 'No pending events. The previous recording could not be marked closed. Its end may remain unconfirmed.'
+            : 'The old folder could not be written. Discard ' +
+              String(previous.pending) +
               ' pending events there. Some may have reached disk.',
-          ]),
+        ]),
   ];
 }
 export function listing(items: Reply<'incidents'>) {

@@ -96,7 +96,7 @@ type Review = {
   ticket: string;
   prompt: string;
   settings?: Options;
-  discard?: number;
+  previous?: string;
   removing?: 'report' | 'log';
 };
 type Log = Reply<'collection'>['logs'][number];
@@ -296,7 +296,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     pending = next;
     show(next.step, page(lines), 'continue');
   }
-  function prepare(settings: Options, start = false, discard?: number) {
+  function prepare(settings: Options, start = false, incomplete = false) {
     const link = access,
       original = state;
     if (!link || !original || original.degraded) return;
@@ -321,6 +321,8 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         problem(reply.kind === 'failed' ? reply.reason : 'unavailable');
         return;
       }
+      const previous = incomplete ? link.controller.health() : undefined;
+      const discard = previous?.pending;
       review(
         {
           step: discard === undefined ? APPROVE : DISCARD,
@@ -336,9 +338,9 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
                   : change === 'change'
                     ? 'Apply these changes to the recording?'
                     : 'Save these preferences and keep recording off?',
-          ...(discard === undefined ? {} : { discard }),
+          ...(previous === undefined ? {} : { previous: resultSummary(previous) }),
         },
-        reviewLines(reply, original, discard),
+        reviewLines(reply, original, previous),
       );
     });
   }
@@ -347,7 +349,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       link = access;
     if (!item || !link || ctx.stepIndex() !== item.step || running) return;
     pending = undefined;
-    if (item.discard !== undefined && link.controller.health().pending !== item.discard) {
+    if (item.previous !== undefined && resultSummary(link.controller.health()) !== item.previous) {
       problem('changed');
       return;
     }
@@ -356,7 +358,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       const reply = await link.controller.request({
         kind: 'confirm',
         ticket: item.ticket,
-        ...(item.discard !== undefined ? { discard: true } : {}),
+        ...(item.previous !== undefined ? { discard: true } : {}),
       });
       if (!current()) return;
       switch (reply.kind) {
@@ -367,8 +369,12 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
           main();
           const previous = link.controller.previousHealth();
           if (
-            was?.generation !== state.active?.generation &&
-            (previous.discarded || previous.uncertain)
+            was &&
+            was.generation !== state.active?.generation &&
+            (previous.discarded ||
+              previous.uncertain ||
+              previous.endUnconfirmed ||
+              partial(previous.lost))
           )
             receipt(
               'Recording settings changed. Previous recording in this CLI',
@@ -403,9 +409,8 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
           return;
         case 'failed':
           if (reply.reason === 'incomplete' && item.settings) {
-            const n = link.controller.health().pending;
             running = false;
-            prepare(item.settings, false, n);
+            prepare(item.settings, false, true);
             return;
           }
           state = undefined;

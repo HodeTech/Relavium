@@ -274,8 +274,11 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         await t.settle();
         t.select('mode');
         await t.consent();
-        controller.observe({ site: 'tool_failed' });
+        for (let i = 0; i < 260; i++) controller.observe({ site: 'runtime_warning' });
         expect(await controller.save()).toBe(true);
+        const { saved, lost } = controller.health();
+        expect(lost.warn).toBeGreaterThan(0);
+        expect(saved + lost.warn).toBe(260);
         const before = service.run({ kind: 'state' });
         if (before.kind !== 'view' || !before.state.active) throw new Error('inactive');
         renameSync(before.state.settings.folder, join(home, 'away'));
@@ -288,6 +291,11 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         await t.consent();
         const review = t.step().state.content;
         if (review.kind !== 'report') throw new Error('missing follow-up review');
+        const summary = review.lines.join(' ');
+        expect(summary).not.toContain('All events were saved');
+        expect(summary).toContain(String(saved) + ' saved');
+        expect(summary).toContain(String(lost.warn) + ' lost');
+        expect(summary).toContain(String(pending) + ' pending');
         expect(review.lines.join(' ')).toContain(
           pending ? 'Discard 1' : 'could not be marked closed',
         );
@@ -296,6 +304,11 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         if (after.kind !== 'view' || !after.state.active) throw new Error('inactive');
         expect(after.state.settings.folder).toBe(join(home, '.relavium-diagnostics'));
         expect(after.state.active.until).toBe(before.state.active.until);
+        const receipt = t.step().state.content;
+        if (receipt.kind !== 'report') throw Error('missing previous recording receipt');
+        expect(receipt.lines.join(' ')).toContain(
+          String(lost.warn + controller.previousHealth().discarded) + ' lost',
+        );
         expect(controller.previousHealth().discarded + controller.previousHealth().uncertain).toBe(
           pending,
         );
