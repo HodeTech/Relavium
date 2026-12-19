@@ -37,6 +37,8 @@ export interface AdaptiveAttemptGuard {
   readonly resetPlanner?: () => Promise<boolean>;
   /** Pause at a safe request boundary before committing resources. */
   readonly ready?: () => Promise<void>;
+  /** A pause may have begun and ended since the last source check. */
+  readonly needsRecheck?: () => boolean;
   /** Exact tool observations in a planner request confirmed by the provider. */
   readonly confirmed?: (results: readonly unknown[]) => void;
   readonly invoked?: () => void;

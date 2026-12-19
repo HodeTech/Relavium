@@ -3312,10 +3312,23 @@ async function driveAgentTurn(
       );
     checkRecipient();
   };
+  const attemptGuard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
+  const recheckHeldDispatch = async () => {
+    throwIfAborted(params.signal);
+    await attemptGuard?.ready?.();
+    throwIfAborted(params.signal);
+    const verification = params.evidence?.verifySources?.(params.signal);
+    if (verification) await verifySources(verification);
+  };
   const chainOptions: FallbackChainOptions = {
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
+    ...(attemptGuard?.needsRecheck && attemptGuard.ready
+      ? {
+          dispatchHold: () => (attemptGuard.needsRecheck?.() ? recheckHeldDispatch() : undefined),
+        }
+      : {}),
     ...(params.networkRecipientsCurrent === undefined && !params.evidence
       ? {}
       : {
