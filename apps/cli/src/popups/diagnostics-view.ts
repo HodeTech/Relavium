@@ -91,6 +91,7 @@ export function resultSummary(h: Health) {
   const lost = countLost(h.lost) + h.discarded;
   if (lost) notes.push(String(lost) + ' lost');
   if (h.uncertain) notes.push(String(h.uncertain) + ' unconfirmed');
+  if (h.endUnconfirmed) notes.push('End unconfirmed');
   return notes.join(' · ');
 }
 export function overview(state: Snapshot, h: Health): PopupContent {

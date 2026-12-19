@@ -208,6 +208,27 @@ export class DiagnosticService {
       case 'finish': {
         const grant = tx.grant(input.generation);
         const lib = new Library(tx, tx.attach(grant.destination));
+        lib.reconcile();
+        const record = lib.data.recordings.find((r) => r.id === input.recording);
+        // An end can have reached disk before its acknowledgement.
+        // Accept only the same recording, grant, prefix and loss counts.
+        if (record?.closed) {
+          check(
+            record.owner === digest(grant.generation + input.recording) &&
+              (!this.#claim ||
+                (this.#claim.recording === input.recording &&
+                  this.#claim.identity === record.claim)) &&
+              record.lost.warn === input.lost.warn &&
+              record.lost.error === input.lost.error &&
+              record.lost.fatal === input.lost.fatal &&
+              record.lost.rejected === input.lost.rejected,
+            'uncertain',
+          );
+          lib.checkpoint(record, input);
+          tx.confirm(true, 'inventory.json', lib.revision);
+          this.#release();
+          return { kind: 'finished' };
+        }
         if (!this.#claim) {
           this.#claim = lib.acquire(input);
           this.#generation = grant.generation;
@@ -237,10 +258,20 @@ export class DiagnosticService {
     try {
       return locked(this.native, controlPath(this.home), input.kind === 'state', (tx) => {
         verified = true;
-        return this.#work(tx, input);
+        // Read-only polling in Settings can keep the child alive. A
+        // withdrawn generation must relinquish its file claim now.
+        const consent = tx.consent?.data;
+        if (this.#claim && (!consent?.active || consent.generation !== this.#generation))
+          this.#release();
+        try {
+          return this.#work(tx, input);
+        } finally {
+          if (this.#claim && !tx.consent?.data.active) this.#release();
+        }
       });
     } catch (error) {
       const reason = failure(error);
+      if (!verified && reason !== 'busy') this.#release();
       // A busy home is a transient scheduling conflict. A failed open or
       // invalid consent must fence intake even if the next read succeeds.
       return {

@@ -365,6 +365,21 @@ export class Library {
     record.lost = lost;
     this.#save();
   }
+  #registerPayload(build: (stage: string, identity: string) => NonNullable<Inventory['pending']>) {
+    const before = this.#id;
+    const item = this.tx.stage(true);
+    try {
+      this.data.pending = build(item.stage, item.identity);
+      this.#save();
+      return item;
+    } catch (error) {
+      // The pending entry may already be durable. Only an unchanged
+      // inventory proves that the exact private stage remains ours.
+      if (this.tx.document(true, index, inventory)?.id === before)
+        this.tx.remove(item.stage, item.identity);
+      throw error;
+    }
+  }
   append(claim: WriterClaim, batch: Batch, days: number) {
     const next = payload(batch);
     this.reconcile();
@@ -385,19 +400,16 @@ export class Library {
     const current = this.tx.read(true, marker(record.id), false);
     check(current?.id === record.claim, 'closed');
     const name = replace?.name ?? 'log-' + nonce() + '.jsonl';
-    const item = this.tx.stage(true);
-    const file = { name, id: item.identity, bytes: body.length, hash: digest(body) };
-    this.data.pending = {
+    const item = this.#registerPayload((stage, identity) => ({
       kind: 'log',
-      stage: item.stage,
-      file,
+      stage,
+      file: { name, id: identity, bytes: body.length, hash: digest(body) },
       recording: record.id,
       batch: next.hash,
       lost: batch.lost,
       order: next.order,
       at: this.tx.clock().wall,
-    };
-    this.#save();
+    }));
     this.tx.log(name, replace?.id ?? '', item, body);
     this.#finish();
   }
@@ -405,16 +417,17 @@ export class Library {
     check(!this.data.pending && !this.data.removing, 'uncertain');
     check(this.data.reports.length < MAX_REPORTS && body.length <= MAX_PREVIEW, 'quota');
     check(!this.tx.read(true, name, false), 'changed');
-    const item = this.tx.stage(true);
-    const file = {
-      name,
-      id: item.identity,
-      bytes: body.length,
-      hash: digest(body),
-      at: this.tx.clock().wall,
-    };
-    this.data.pending = { kind: 'report', stage: item.stage, file };
-    this.#save();
+    const item = this.#registerPayload((stage, identity) => ({
+      kind: 'report',
+      stage,
+      file: {
+        name,
+        id: identity,
+        bytes: body.length,
+        hash: digest(body),
+        at: this.tx.clock().wall,
+      },
+    }));
     this.tx.publish(true, name, '', item, body);
     this.#finish();
   }

@@ -8,7 +8,11 @@ import type { Answer, Binding, Reply, Request } from './protocol.js';
 import { type Issue, hasLoss, noLoss } from './schema.js';
 
 export type Transport = (lifetime: Lifetime) => Link;
+type End = Extract<Request, { kind: 'finish' }>;
 interface Running {
+  end?: End;
+  resolvingEnd?: Promise<boolean>;
+  priorLoss: ReturnType<typeof noLoss>;
   active: Binding;
   recording: string;
   reserved: boolean;
@@ -97,7 +101,13 @@ export class DiagnosticController {
       active: true,
       pending: s.queue.length,
       saved: s.saved,
-      lost: { ...s.queue.lost },
+      lost: {
+        warn: s.priorLoss.warn + s.queue.lost.warn,
+        error: s.priorLoss.error + s.queue.lost.error,
+        fatal: s.priorLoss.fatal + s.queue.lost.fatal,
+        rejected: s.priorLoss.rejected + s.queue.lost.rejected,
+      },
+      ...(s.end ? { endUnconfirmed: true } : {}),
       ...(s.paused ? { paused: s.paused } : {}),
       ...(s.lastSave === undefined ? {} : { lastSave: s.lastSave }),
     };
@@ -192,6 +202,7 @@ export class DiagnosticController {
       unconfirmed: 0,
       saved: 0,
       queue: new IncidentQueue(),
+      priorLoss: noLoss(),
       lastWall: wall,
       lastElapsed: elapsed,
       until: active.until === null ? Infinity : elapsed + active.until - wall,
@@ -219,6 +230,7 @@ export class DiagnosticController {
       active: false,
       discarded: s.queue.length - uncertain,
       uncertain,
+      ...(s.previous ? { endUnconfirmed: true } : {}),
       ...(issue ? { paused: issue } : {}),
     };
     this.#session = undefined;
@@ -279,6 +291,8 @@ export class DiagnosticController {
     if (!flight) return Promise.resolve(true);
     const before = s.unconfirmed;
     const send = async (): Promise<Answer> => {
+      if (s.end && !(await this.#resolveEnd(s))) return fail(s.paused ?? 'uncertain');
+      if (!this.#valid(s)) return fail('withdrawn');
       const target = { generation: s.active.generation, recording: s.recording };
       if (!s.reserved) {
         const reply = await this.#send({ kind: 'reserve', ...target });
@@ -320,9 +334,31 @@ export class DiagnosticController {
     s.saving = job;
     return job;
   }
+  #resolveEnd(s: Running): Promise<boolean> {
+    if (s.resolvingEnd) return s.resolvingEnd;
+    const end = s.end;
+    if (!end) return Promise.resolve(true);
+    const pending = this.#send(end)
+      .then((result) => {
+        if (!this.#valid(s)) return false;
+        if (result.kind !== 'finished') {
+          this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain');
+          return false;
+        }
+        delete s.end;
+        this.#notify();
+        return true;
+      })
+      .finally(() => {
+        delete s.resolvingEnd;
+      });
+    s.resolvingEnd = pending;
+    return pending;
+  }
   async save() {
     const s = this.#session;
     if (!s) return false;
+    if (s.end && !(await this.#resolveEnd(s))) return false;
     if (!s.queue.length && s.paused) {
       const answer = await this.#send({ kind: 'poll', generation: s.active.generation });
       if (!this.#valid(s)) return false;
@@ -344,20 +380,31 @@ export class DiagnosticController {
   async #finish(s: Running) {
     s.sealing = true;
     clearTimeout(this.#timer);
+    if (s.end && !(await this.#resolveEnd(s))) return false;
     // Only a fatal can arrive while sealing. Join its suffix before
     // issuing finish, even if it arrived during a pending normal save.
     while (s.queue.length) if (!(await this.save())) return false;
     if (!s.previous) return true;
     s.finishing = true;
-    const result = await this.#send({
+    const end: End = {
       kind: 'finish',
       generation: s.active.generation,
       recording: s.recording,
       previous: s.previous,
-      lost: s.queue.lost,
-    });
+      lost: { ...s.queue.lost },
+    };
+    const result = await this.#send(end);
     delete s.finishing;
+    if (s !== this.#session) return false;
+    s.previous = null;
     if (result.kind === 'finished') return true;
+    // Never reopen a possibly sealed file. If the operator cancels a
+    // switch, keep new events apart until this exact end is resolved.
+    s.end = end;
+    s.priorLoss = this.health().lost;
+    s.queue = new IncidentQueue();
+    s.recording = id();
+    s.reserved = false;
     this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain');
     return false;
   }
@@ -468,15 +515,10 @@ export class DiagnosticController {
       const current = this.#session;
       if (current && current.active.generation !== input.generation) return fail('changed');
       if (current) {
-        let finished = false;
         try {
-          finished = await this.#finish(current);
+          await this.#finish(current);
         } finally {
           this.#deactivate(current);
-          if (!finished && current.previous) {
-            this.#last.endUnconfirmed = true;
-            this.#notify();
-          }
         }
       }
       const stopped = await this.#send(input);
@@ -525,6 +567,7 @@ export class DiagnosticController {
           this.#session === current &&
           answer.kind === 'failed' &&
           answer.reason === 'changed' &&
+          !current.end &&
           !current.queue.length
         )
           this.#resumeGeneration = current.active.generation;

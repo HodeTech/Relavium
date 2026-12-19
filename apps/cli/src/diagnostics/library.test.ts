@@ -188,6 +188,35 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         }
       },
     );
+    it.each(['log', 'report'])(
+      'removes only unpublished %s stages on a failed inventory reservation',
+      (kind) => {
+        for (const published of [false, true]) {
+          const fault: DiagnosticNative = {
+            ...api,
+            diagnoseConfirm: () => {
+              throw Error('unconfirmed');
+            },
+            diagnoseCommit: (guard, op) => {
+              if (published) api.diagnoseCommit(guard, op);
+              throw Error('interrupted');
+            },
+          };
+          const name = 'support-' + nonce() + '.txt';
+          const attempt = (lib: Library) =>
+            kind === 'log'
+              ? lib.append(current, batch(published ? 2 : 1), 7)
+              : lib.copy(name, Buffer.from('fixture'));
+          const stages = () => readdirSync(folder).filter((n) => n.startsWith('.stage-'));
+          expect(() => use(attempt, fault)).toThrow();
+          expect(stages()).toHaveLength(published ? 1 : 0);
+          use((lib) => lib.reconcile());
+          expect(stages()).toHaveLength(0);
+          use(attempt);
+          expect(stages()).toHaveLength(0);
+        }
+      },
+    );
     it.each(['partial', 'published'])('reconciles a %s reservation without replay', (phase) => {
       let fail = false;
       const host: DiagnosticNative = {

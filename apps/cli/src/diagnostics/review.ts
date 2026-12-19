@@ -77,10 +77,18 @@ export function incidents(lib: Library, id: string, offset: number) {
     if (isError(event)) latest = event;
     // Use a circular buffer for the last page in the usual case.
     if (offset === 0) page[n % pageSize] = event;
+    else {
+      // On an intact sequence the committed last ordinal predicts
+      // the count. Keep at most one page during the validation pass.
+      const rank = rec.order - 1 - n;
+      if (rank >= offset && rank < offset + pageSize) page.push(event);
+    }
     n++;
   });
   const total = details.count;
-  if (offset > 0) {
+  if (offset > 0 && total !== rec.order) {
+    // Gaps can change the rank. Revalidate only when the count differs.
+    page.length = 0;
     let index = 0;
     const again = inspect(lib, rec, (event) => {
       const rank = total - 1 - index++;

@@ -29,7 +29,7 @@ function line(order: number, op?: number, recovered = false) {
   const row = diagnosticLine({
     version: 1,
     product: '0.1.1',
-    utc: '2026-12-19T01:00:0' + String(order) + 'Z',
+    utc: '2026-12-19T01:00:' + String(order).padStart(2, '0') + 'Z',
     platform: 'darwin',
     node: 22,
     order,
@@ -148,6 +148,101 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       if (activated.kind !== 'view' || !activated.state.active) throw Error('inactive');
       return activated.state;
     }
+    it.each([true, false])(
+      'resolves an unconfirmed end before retrying after a cancelled switch, committed %s',
+      async (committed) => {
+        const base = service.native;
+        let interrupt = false;
+        service = new DiagnosticService(
+          {
+            ...base,
+            diagnoseCommit: (lock, op) => {
+              if (!interrupt || op.name !== 'inventory.json') return base.diagnoseCommit(lock, op);
+              if (committed) base.diagnoseCommit(lock, op);
+              throw Error('lost reply');
+            },
+            diagnoseConfirm: (...args) => {
+              if (interrupt) throw Error('storage unavailable');
+              base.diagnoseConfirm(...args);
+            },
+          },
+          home,
+        );
+        const current = controller();
+        try {
+          const { revision, settings } = await start(current);
+          current.observe({ site: 'tool_failed' });
+          expect(await current.save()).toBe(true);
+          const review = await current.request({
+            kind: 'prepare',
+            change: 'change',
+            revision,
+            settings: { ...settings, minutes: 15 },
+          });
+          if (review.kind !== 'review') throw Error('no switch');
+          interrupt = true;
+          expect(await current.request({ kind: 'confirm', ticket: review.ticket })).toEqual({
+            kind: 'failed',
+            reason: 'incomplete',
+          });
+          expect(current.health().endUnconfirmed).toBe(true);
+          expect((await current.request({ kind: 'state' })).kind).toBe('view');
+          expect(await current.save()).toBe(false);
+          interrupt = false;
+          if (!committed) current.observe({ site: 'node_failed' });
+          expect(await current.save()).toBe(true);
+          expect(current.health().endUnconfirmed).toBeUndefined();
+          current.observe({ site: 'worker_failed' });
+          expect(await current.save()).toBe(true);
+          await current.drain();
+          const logs = send({ kind: 'collection', place: 0, revision }, 'collection').logs;
+          expect(logs).toHaveLength(2);
+          expect(logs.every((r) => r.closed && !r.unconfirmed)).toBe(true);
+          const pages = logs.map((log) =>
+            send(
+              { kind: 'incidents', recording: log.id, place: 0, revision, offset: 0 },
+              'incidents',
+            ),
+          );
+          expect(pages.every((p) => !p.gaps)).toBe(true);
+          expect(pages.reduce((n, p) => n + p.count, 0)).toBe(committed ? 2 : 3);
+        } finally {
+          await current.drain();
+        }
+      },
+    );
+    it('releases the old claim on peer withdrawal with the overview still open', async () => {
+      const current = controller();
+      const peer = new DiagnosticService(service.native, home);
+      try {
+        const { active, revision } = await start(current);
+        if (!active) throw Error('missing grant');
+        current.observe({ site: 'tool_failed' });
+        expect(await current.save()).toBe(true);
+        const live = peer.run({ kind: 'collection', place: 0, revision });
+        if (live.kind !== 'collection' || !live.logs[0]) throw Error('missing log');
+        const selected = { kind: 'log', item: live.logs[0].id } as const;
+        expect(peer.run({ kind: 'remove', place: 0, revision, selected })).toEqual({
+          kind: 'failed',
+          reason: 'closed',
+        });
+        expect(
+          peer.run({ kind: 'stop', generation: active.generation, revision: active.revision }).kind,
+        ).toBe('stopped');
+        const view = await current.request({ kind: 'state' });
+        if (view.kind !== 'view') throw Error('missing view');
+        expect(current.health()).toMatchObject({ active: false, endUnconfirmed: true });
+        const scope = { place: 0, revision: view.state.revision };
+        const released = peer.run({ kind: 'collection', ...scope });
+        expect(released).toMatchObject({
+          logs: [{ id: selected.item, closed: true, unconfirmed: true }],
+        });
+        expect(peer.run({ kind: 'remove', ...scope, selected }).kind).toBe('removal');
+      } finally {
+        peer.close();
+        await current.drain();
+      }
+    });
     it('fences intake after unverifiable consent even when the next read succeeds', async () => {
       const current = controller();
       try {
@@ -245,6 +340,17 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       );
       expect(items.count).toBe(5);
       expect(items.unconfirmed).toBe(false);
+    });
+    it.each([false, true])('pages by actual rank with missing ordinal %s', (gap) => {
+      const { save, target } = session();
+      const rows = Array.from({ length: 43 }, (_, i) => line(i + (gap ? 6 : 5)));
+      send({ ...save, rows, previous: batchStamp(save.rows) }, 'saved');
+      const page = send(
+        { kind: 'incidents', ...target, recording: save.recording, offset: 32 },
+        'incidents',
+      );
+      expect(page.gaps).toBe(gap);
+      expect(page.lines).toEqual([...save.rows, ...rows].toReversed().slice(32));
     });
     it('cannot recreate a removed recording when the first acknowledgement was lost', () => {
       const { save, target } = session();
