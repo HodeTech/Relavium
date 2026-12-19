@@ -13,6 +13,37 @@ export const DIAGNOSTIC_SITES = {
     'Read configuration',
     'Configuration unavailable or invalid.',
   ],
+  configuration_unsaved: ['error', 'CLI', 'Save configuration', 'The settings change failed.'],
+  configuration_uncertain: [
+    'warn',
+    'CLI',
+    'Publish configuration',
+    'Settings were written but disk sync is unconfirmed.',
+  ],
+  auto_consent_unreadable: [
+    'warn',
+    'CLI',
+    'Check Auto consent',
+    'Auto permission could not be verified.',
+  ],
+  approvals_unreadable: [
+    'warn',
+    'CLI',
+    'Read approvals',
+    'The approval history could not be loaded.',
+  ],
+  budget_unverified: [
+    'error',
+    'Budget',
+    'Check limit',
+    'The chat limit could not be verified. No message was sent.',
+  ],
+  budget_usage_unverified: [
+    'error',
+    'Budget',
+    'Check usage',
+    'The saved usage could not be verified. No message was sent.',
+  ],
   invocation_refused: ['error', 'CLI', 'Start command', 'The command could not start.'],
   scan_incomplete: [
     'warn',
