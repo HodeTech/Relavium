@@ -56,3 +56,21 @@ export function shellTable(
   const line = shellTableLine(io, columns, indent);
   return (row: readonly string[]) => io.writeOut(line(row));
 }
+
+/** Wrap at field boundaries so a long revision stays copyable. */
+export function shellDetails(io: CliIo, fields: readonly string[]) {
+  const width = reportColumns(io);
+  const rows: string[] = [];
+  let row = '';
+  for (const field of fields) {
+    const cell = sanitizeInline(field);
+    const joined = row + ' - ' + cell;
+    if (row && displayWidth(joined) <= width) row = joined;
+    else {
+      if (row) rows.push(row);
+      row = '    ' + cell;
+    }
+  }
+  if (row) rows.push(row);
+  return rows.map((value) => '\n' + value).join('');
+}

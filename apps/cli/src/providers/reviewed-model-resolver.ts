@@ -695,7 +695,6 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         const connection = openReviewedRoute(options, directory, provider, route, 'discover', now);
         if (connection.credentialSource === 'environment')
           return { ...target, status: 'skipped-no-key' };
-        beforeListing?.();
         const { result, superseded } = await refreshReviewedProviderModels(
           db,
           connection,
@@ -704,6 +703,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
           work,
           undefined,
           false,
+          beforeListing,
         );
         signal.throwIfAborted();
         if (superseded) return { ...target, status: 'superseded' };

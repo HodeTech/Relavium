@@ -1,6 +1,7 @@
+import { shouldEmitCategory } from './diagnostic-policy.js';
 import type { CliIo } from './io.js';
 import type { GlobalOptions } from './options.js';
-import { isInteractiveTerminal } from './output-mode.js';
+import { isCiEnv, isInteractiveTerminal } from './output-mode.js';
 
 export type Palette = 'terminal' | 'pastel-dark' | 'pastel-light';
 
@@ -56,4 +57,40 @@ export function admitScreen(io: CliIo, global: GlobalOptions): GlobalOptions | u
   if (terminal.cursor) return Object.freeze({ ...global, terminal });
   io.writeErr('Use a terminal with cursor positioning or run relavium --help.\n');
   return undefined;
+}
+
+const progress = {
+  catalog: 'Refreshing the public model catalog from models.dev...',
+  accounts: 'Checking available models with connected providers...',
+  provider: 'Checking the selected provider connection...',
+  batch: 'Checking the authorized provider connections...',
+  network: 'Discovering tools on the configured MCP server...',
+  local: 'Checking tools on the local MCP server...',
+};
+export function showShellProgress(io: CliIo, global: GlobalOptions) {
+  return (
+    shouldEmitCategory(global, 'decoration') &&
+    interactiveReport(io) &&
+    (io.nativeStderr === undefined || io.nativeStderr.isTTY === true)
+  );
+}
+
+/** One notice per eligible destination class. The caller decides when the first request
+ * is eligible. Never interpolate a provider ID, destination or secret. */
+export function shellProgress(io: CliIo, global: GlobalOptions) {
+  const sent = new Set<keyof typeof progress>();
+  return (step: keyof typeof progress) => {
+    if (sent.has(step) || !showShellProgress(io, global)) return;
+    sent.add(step);
+    io.writeErr(progress[step] + '\n');
+  };
+}
+
+export function showPlainChatHint(io: CliIo, global: GlobalOptions) {
+  return (
+    io.stdinIsTty &&
+    io.nativeStderr?.isTTY === true &&
+    shouldEmitCategory(global, 'decoration') &&
+    !isCiEnv(io.env)
+  );
 }

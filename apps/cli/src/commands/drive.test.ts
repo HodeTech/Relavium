@@ -168,6 +168,37 @@ workflow:
     );
   });
 
+  it.each([false, true])(
+    'passes the uncertain disposition after the last event (answered %s)',
+    async (answered) => {
+      const { engine, handle } = await startGatedRun();
+      const { renderer } = recordingRenderer();
+      const { io } = captureIo();
+      const lifetime = new WorkflowLifetime(
+        invocationFixture().invocation,
+        io,
+        () => () => undefined,
+      );
+      const uncertain = vi.spyOn(handle, 'durability').mockReturnValue('uncertain');
+      try {
+        const outcome = await driveRun({
+          lifetime,
+          engine,
+          handle,
+          makeRenderer: () => renderer,
+          io,
+          ...(answered
+            ? { gatePrompter: prompterReturning({ decision: 'approved', decidedBy: 'cli' }) }
+            : {}),
+        });
+        expect(outcome).toBe(answered ? 'completed' : 'paused');
+        expect(renderer.finalize).toHaveBeenCalledWith(answered ? 'unconfirmed' : 'taken-over');
+      } finally {
+        uncertain.mockRestore();
+        await lifetime.finish();
+      }
+    },
+  );
   it('resolves a gate inline (approve) — suspends the TUI, prompts, resumes the engine, drives to completion', async () => {
     const { engine, handle } = await startGatedRun();
     const { renderer, events } = recordingRenderer();

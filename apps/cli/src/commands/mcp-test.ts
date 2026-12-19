@@ -1,4 +1,4 @@
-import { shellProgress } from '../process/shell-progress.js';
+import { shellProgress } from '../process/terminal-display.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
 import { createConsentGate } from '../engine/mcp-consent-gate.js';

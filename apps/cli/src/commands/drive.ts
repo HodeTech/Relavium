@@ -566,7 +566,17 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     }
     publishHealth();
     try {
-      if (!terminal.sealed) await terminal.runViewOperation(() => renderer?.finalize?.(), false);
+      if (!terminal.sealed) {
+        // A buffered pause can predate another owner taking the run.
+        // Use the same terminal test as exit 5/6, after the final ACK.
+        const notice =
+          finalDurability === 'uncertain'
+            ? isTerminalOutcome(outcome)
+              ? 'unconfirmed'
+              : 'taken-over'
+            : undefined;
+        await terminal.runViewOperation(() => renderer?.finalize?.(notice), false);
+      }
     } catch (cause) {
       recordFault(cause);
       diagnostic('cleanup_failed', 'The run view could not write its final summary after cleanup.');

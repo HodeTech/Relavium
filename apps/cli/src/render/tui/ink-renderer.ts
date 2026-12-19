@@ -204,7 +204,7 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
         start();
       }
     },
-    finalize: () => {
+    finalize: (notice) => {
       if (finalized) return Promise.resolve();
       if (finalizing !== undefined) return finalizing;
       const pending = Promise.resolve().then(async () => {
@@ -219,7 +219,7 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
           ((text: string): void => {
             stdout.write(text);
           });
-        write(store.summaryText());
+        write(store.summaryText(notice));
       });
       finalizing = pending;
       void pending.then(

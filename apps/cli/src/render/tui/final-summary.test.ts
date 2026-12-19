@@ -57,6 +57,79 @@ describe('renderFinalSummary', () => {
     expect(cancelled).not.toMatch(/running|paused|relavium gate/u);
     expect(cancelled.match(/gate-\d - no final result recorded/gu)).toHaveLength(count);
   });
+  it('retires an answered gate before a second pause and keeps the decision at completion', () => {
+    const events: RunEvent[] = [
+      {
+        type: 'node:started',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 1,
+        nodeId: 'first',
+        nodeType: 'human_in_the_loop',
+      },
+      {
+        type: 'human_gate:paused',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 2,
+        nodeId: 'first',
+        gateId: 'g1',
+        gateType: 'approval',
+        message: '',
+      },
+      {
+        type: 'run:paused',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 3,
+        pendingGateCount: 1,
+        gateIds: ['g1'],
+      },
+      {
+        type: 'human_gate:resumed',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 4,
+        nodeId: 'first',
+        gateId: 'g1',
+        decision: 'approved',
+        decidedBy: 'cli',
+      },
+    ];
+    expect(reduceAll(events).summary).toBeUndefined();
+    const next = renderFinalSummary(
+      reduceAll([
+        ...events,
+        {
+          type: 'run:paused',
+          runId: RUN,
+          timestamp: TS,
+          sequenceNumber: 5,
+          gateIds: ['g2'],
+          pendingGateCount: 1,
+        },
+      ]),
+    );
+    expect(next).toMatch(/completed +first/u);
+    expect(next).not.toContain('g1');
+    const done = renderFinalSummary(
+      reduceAll([
+        ...events,
+        {
+          type: 'run:completed',
+          runId: RUN,
+          timestamp: TS,
+          sequenceNumber: 5,
+          totalTokensUsed: { input: 0, output: 0 },
+          totalCostMicrocents: 0,
+          durationMs: 9,
+          outputs: {},
+        },
+      ]),
+    );
+    expect(done).toMatch(/completed +first/u);
+    expect(done).not.toContain('no final result');
+  });
   it('summarizes a completed run with cost, duration, tokens, and per-node status', () => {
     const state = reduceAll([
       {
@@ -266,7 +339,9 @@ describe('renderFinalSummary', () => {
             pendingMediaJobNodeIds: ['render'],
           },
         ]);
-        const out = [ended, humanPaused, mediaOnly].map(renderFinalSummary).join('');
+        const out = [ended, humanPaused, mediaOnly]
+          .map((state) => renderFinalSummary(state))
+          .join('');
         // The commands that were written are the bare ones: no id, so nothing a shell could split.
         expect(commandsIn(out).sort()).toEqual([
           'relavium logs',

@@ -1,4 +1,4 @@
-import { shellTableLine } from '../render/shell-table.js';
+import { shellDetails, shellTableLine } from '../render/shell-table.js';
 import { interactiveReport } from '../process/terminal-display.js';
 import { select } from '@clack/prompts';
 import { McpServerRegistrationSchema, type McpServerRegistration } from '@relavium/shared';
@@ -251,44 +251,57 @@ export function mcpRegistrationCommand(
           registrations.length === 0
             ? 'No MCP registrations.'
             : registrations
-                .map(
-                  (row) =>
-                    (line
-                      ? line([row.serverId, row.source, row.transport, row.state]).trimEnd()
-                      : `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}`) +
-                    (row.transport === 'stdio'
+                .map((row) => {
+                  const details = [
+                    ...(row.transport === 'stdio'
+                      ? []
+                      : [
+                          row.attachmentScope ?? 'this project',
+                          'Auto ' +
+                            (row.unattended === 'none'
+                              ? 'off'
+                              : row.unattended.replaceAll('_', ' ')),
+                        ]),
+                    ...(row.namespace.startsWith('legacy/') ? [row.namespace] : []),
+                    ...(row.credential === 'none' ? [] : [row.credential.replaceAll('_', ' ')]),
+                    ...(row.lastCheck === 'never' ? [] : ['discovery ' + row.lastCheck]),
+                    ...(row.attachment === 'detached' ? [] : [row.attachment.replaceAll('_', ' ')]),
+                  ];
+                  const attachments = row.attachments.flatMap((att) => [
+                    att.scope + ' attachment revision ' + att.revision,
+                    ...(att.auto
+                      ? [
+                          'Auto ' +
+                            att.auto.state.replaceAll('_', ' ') +
+                            (line ? ' - ' : ' · ') +
+                            'revision ' +
+                            att.auto.version,
+                        ]
+                      : []),
+                  ]);
+                  const repair = row.needsCredentialRepair ? 'repair connection' : '';
+                  const revision =
+                    row.credentialRevision === undefined
                       ? ''
-                      : ' · ' +
-                        (row.attachmentScope ?? 'this project') +
-                        ' · Auto ' +
-                        (row.unattended === 'none' ? 'off' : row.unattended.replaceAll('_', ' '))) +
-                    (row.namespace.startsWith('legacy/') ? ` · ${row.namespace}` : '') +
-                    (row.credential === 'none' ? '' : ` · ${row.credential.replaceAll('_', ' ')}`) +
-                    (row.lastCheck === 'never' ? '' : ` · discovery ${row.lastCheck}`) +
-                    (row.attachment === 'detached'
-                      ? ''
-                      : ` · ${row.attachment.replaceAll('_', ' ')}`) +
-                    row.attachments
-                      .map(
-                        (att) =>
-                          '\n  ' +
-                          att.scope +
-                          ' attachment revision ' +
-                          att.revision +
-                          (att.auto
-                            ? '\n  Auto ' +
-                              att.auto.state.replaceAll('_', ' ') +
-                              ' · revision ' +
-                              att.auto.version
-                            : ''),
-                      )
-                      .join('') +
-                    (row.needsCredentialRepair ? ' · repair connection' : '') +
-                    (row.credentialRevision === undefined
-                      ? ''
-                      : `
-  Credential revision: ${row.credentialRevision}`),
-                )
+                      : 'Credential revision: ' + row.credentialRevision;
+                  const fields = [row.serverId, row.source, row.transport, row.state];
+                  if (line)
+                    return (
+                      line(fields).trimEnd() +
+                      shellDetails(io, [
+                        ...details,
+                        ...attachments,
+                        ...(repair ? [repair] : []),
+                        ...(revision ? [revision] : []),
+                      ])
+                    );
+                  return (
+                    [...fields, ...details].join(' · ') +
+                    attachments.map((value) => '\n  ' + value).join('') +
+                    (repair ? ' · ' + repair : '') +
+                    (revision ? '\n  ' + revision : '')
+                  );
+                })
                 .join('\n') +
                 (conflicted
                   ? '\nMCP registration collision. Use an operator row to disable or remove it. Duplicate names in one file need manual repair.'

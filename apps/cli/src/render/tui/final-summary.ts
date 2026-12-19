@@ -1,4 +1,4 @@
-import { runHeadline, runContinuation } from '../run-result.js';
+import { runHeadline, runContinuation, type RecordingNotice } from '../run-result.js';
 import { formatProducedMedia, NODE_STATUS_ROLE } from './format.js';
 import { plainFormInForce, statusCell, STATUS_WORD_WIDTH, wordOf } from './glyphs.js';
 import { formatDuration, shortId } from '../notation.js';
@@ -102,12 +102,20 @@ function summaryRows(parts: readonly string[], separator: string): string[] {
  * stdout after unmount so it survives in the terminal scrollback. Pure (no `ink`/React) so it is unit-tested
  * directly. Plain text by design — no ANSI — so it reads correctly under `--no-color` and in a captured log.
  */
-export function renderFinalSummary(state: RunViewState): string {
+export function renderFinalSummary(state: RunViewState, notice?: RecordingNotice): string {
   const summary = state.summary;
   const separator = plainFormInForce() ? ' | ' : ' · ';
   const lines: string[] = [];
 
-  const headline = runHeadline(summary, separator);
+  if (notice === 'taken-over') {
+    const rows = ['Run belongs to another process. This view is out of date.'];
+    if (state.runId !== undefined)
+      rows.push(...runContinuation(state.runId, undefined, [], plainFormInForce()));
+    return rows.join('\n') + '\n';
+  }
+  const headline =
+    runHeadline(summary, separator) +
+    (notice === 'unconfirmed' ? separator + 'recording unconfirmed' : '');
   const meta = [headline];
   if (summary?.durationMs !== undefined) {
     meta.push(formatDuration(summary.durationMs));
@@ -120,7 +128,7 @@ export function renderFinalSummary(state: RunViewState): string {
     lines.push(
       ...runContinuation(
         state.runId,
-        summary,
+        notice === 'unconfirmed' ? undefined : summary,
         [...state.pendingHumanGates, ...state.pendingBudgetNotices],
         plain,
       ),

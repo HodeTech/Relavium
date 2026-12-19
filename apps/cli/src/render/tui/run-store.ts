@@ -1,6 +1,7 @@
 import { UsageCoverageFold, type RunEvent } from '@relavium/shared';
 
 import { RunReceiptText } from '../receipt-text.js';
+import type { RecordingNotice } from '../run-result.js';
 import { renderFinalSummary } from './final-summary.js';
 import { withGlyphForm } from './glyphs.js';
 import { initialRunViewState, reduceRunEvent, type RunViewState } from './run-view-model.js';
@@ -40,7 +41,7 @@ export interface RunStoreController extends RunStore {
   /** Force a repaint (used on finalize to paint the last frame). */
   flush: () => void;
   /** The persistent plain-text final summary for after-unmount output. */
-  summaryText: () => string;
+  summaryText: (notice?: RecordingNotice) => string;
 }
 
 /**
@@ -181,6 +182,6 @@ export function createRunStore(
       if (dirty || changed || (animate && hasRunningNode())) flush();
     },
     flush,
-    summaryText: () => withGlyphForm(plain, () => renderFinalSummary(state)),
+    summaryText: (notice) => withGlyphForm(plain, () => renderFinalSummary(state, notice)),
   };
 }

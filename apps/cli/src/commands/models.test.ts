@@ -300,6 +300,29 @@ describe('modelsCommand — list', () => {
 });
 
 describe('modelsCommand — refresh', () => {
+  it('keeps key, route and unsupported guidance next to the affected account', async () => {
+    const { io, out } = captureIo({ TERM: 'xterm' });
+    const refresh = stubRefresh({
+      providers: [
+        ...REFRESHED.providers,
+        { provider: 'local', route: 'default', status: 'skipped-no-key' },
+        { provider: 'example', status: 'skipped-unsupported' },
+        { provider: 'gateway', status: 'failed', error: 'Offline' },
+      ],
+    });
+    const code = await modelsCommand(
+      { refresh: true },
+      deps({ ...io, stdinIsTty: true, stdoutIsTty: true }, stubCatalog({ value: [] }), refresh),
+    );
+    expect(code).toBe(0);
+    expect(out()).not.toContain('No provider key configured');
+    expect(out()).toMatch(
+      /anthropic\trefreshed.*\n {2}openai\tskipped.*\n {4}.*provider set-key.*stdin/u,
+    );
+    expect(out()).toMatch(/local \/ default\tskipped\tenvironment key.*\n {4}.*provider refresh/u);
+    expect(out()).toMatch(/example\tskipped.*\n {4}.*relavium models/u);
+    expect(out()).toMatch(/gateway\tfailed\tOffline\n {4}.*provider checks/u);
+  });
   it('prints the per-provider report and exits 0 (a per-provider skip is not a failure)', async () => {
     const { io, out } = captureIo();
     const rowsRef: { value: ModelCatalogListing[] } = { value: [] };

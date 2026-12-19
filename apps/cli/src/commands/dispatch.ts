@@ -1,4 +1,4 @@
-import { shellProgress } from '../process/shell-progress.js';
+import { shellProgress } from '../process/terminal-display.js';
 export { runTitleAccountant } from '../chat/title-accountant.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';

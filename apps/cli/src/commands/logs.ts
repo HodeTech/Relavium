@@ -1,6 +1,7 @@
 import { LogReceipt } from '../history/log-receipt.js';
 import { displayRunId, relaviumRunCommand } from '../render/run-command-text.js';
 import { interactiveReport } from '../process/terminal-display.js';
+import { shellPark } from '../render/run-result.js';
 import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
@@ -592,7 +593,7 @@ function writeHumanLog(
     io.writeOut('Failures and closing events only. Usage totals omitted.\n');
   const count = failedOnly ? `${shown.length} of ${total}` : total;
   io.writeOut(
-    `run ${sanitizeInline(run.id)} ${interactiveReport(io) ? '-' : '—'} ${sanitizeInline(runWord(run.status))} (${count})\n`,
+    `run ${sanitizeInline(run.id)} ${interactiveReport(io) ? '-' : '—'} ${sanitizeInline(interactiveReport(io) && run.status === 'paused' ? (shellPark(events)?.label ?? runWord(run.status)) : runWord(run.status))} (${count})\n`,
   );
   if (failedOnly && closedWithoutFailure(events)) io.writeOut(NO_FAILURE_LINE);
   for (const event of shown) writeHumanEvent(io, run.id, event, !failedOnly);

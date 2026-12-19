@@ -51,13 +51,14 @@ export async function refreshReviewedProviderModels(
   work?: EgressWorkOptions,
   assertAdmitting?: () => void,
   foreground = true,
+  beforeListing?: () => void,
 ) {
   signal.throwIfAborted();
   if (connection.operation !== 'discover')
     throw new ProviderRouteAdmissionError('operation_refused');
   if (connection.credentialSource === 'environment') {
     const result = await accountCheck(db, signal, foreground, () =>
-      discoverApprovedProviderModels(connection, signal, work),
+      discoverApprovedProviderModels(connection, signal, work, beforeListing),
     );
     assertAdmitting?.();
     connection.assertCurrent(signal);
@@ -91,7 +92,7 @@ export async function refreshReviewedProviderModels(
       start,
       waiters: 0,
       result: accountCheck(db, controller.signal, foreground, () =>
-        discoverApprovedProviderModels(connection, controller.signal, work),
+        discoverApprovedProviderModels(connection, controller.signal, work, beforeListing),
       ),
     };
     jobs.set(id, job);

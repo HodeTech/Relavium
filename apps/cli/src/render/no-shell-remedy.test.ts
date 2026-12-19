@@ -397,7 +397,7 @@ const ALLOWANCES: readonly Allowance[] = [
   },
   {
     file: 'commands/chat.ts',
-    includes: 'relavium chat - type a message',
+    includes: 'relavium chat — type a message',
     reason: 'the intro line of the plain stdin driver, not a remedy',
   },
   {

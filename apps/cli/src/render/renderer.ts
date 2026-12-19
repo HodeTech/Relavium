@@ -1,4 +1,4 @@
-import { runHeadline } from './run-result.js';
+import { runHeadline, type RecordingNotice } from './run-result.js';
 import { RUN_WORD } from './run-words.js';
 import {
   collectDurableMediaHandles,
@@ -47,7 +47,7 @@ export interface RunRenderer {
    * it retains its event subscription and resources through those barriers before calling finalize.
    * The line and NDJSON renderers need no teardown and omit it. Shared by 2.G / 2.M.
    */
-  finalize?: () => Promise<void> | void;
+  finalize?: (notice?: RecordingNotice) => Promise<void> | void;
 }
 
 /**

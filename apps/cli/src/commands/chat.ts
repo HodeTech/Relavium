@@ -340,6 +340,7 @@ import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { closeQuietly, warnTeardown } from '../process/close-quietly.js';
 import type { GlobalOptions } from '../process/options.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
+import { showPlainChatHint } from '../process/terminal-display.js';
 import { detectOutputMode, isCiEnv, isInteractiveTerminal } from '../process/output-mode.js';
 import { createAltScreenController, type AltScreenController } from '../render/alt-screen.js';
 import { displayRoots } from '../render/display-roots.js';
@@ -7910,15 +7911,15 @@ export async function drivePlain(ctx: ChatDriveContext): Promise<ChatDriveOutcom
             : ctx.subscribeInterrupt(onSigint);
         ctx.workOwner?.signal.addEventListener('abort', stopInput, { once: true });
         if (ctx.workOwner?.signal.aborted === true) stopInput();
-        io.writeOut(
-          `${ctx.intro ?? 'relavium chat - type a message, or /exit to end.'} Type /help for commands.\n`,
-        );
+        io.writeOut(`${ctx.intro ?? 'relavium chat — type a message, or /exit to end.'}\n`);
         ctx.workOwner?.assertAdmitting();
         ctx.startSession(); // subscription wired above ⇒ session:started is observed (fresh), or a no-op (resume)
         // A full output pipe must not hold cancellation/teardown hostage. The race observes late
         // delivery failures; the permanently disarmed activity predicate prevents a late sweep.
         if (isActive()) await Promise.race([ctx.onActivated?.(isActive), interrupted]);
         if (isActive()) {
+          // Required activation notices have precedence. Piped input must never queue a hint.
+          if (showPlainChatHint(io, ctx.global)) io.writeErr('Type /help for commands.\n');
           for await (const line of lines) {
             if (!isActive()) break;
             await ctx.processLine(line, line);

@@ -107,6 +107,23 @@ describe('withModelsDeps (2.5.G S5 — real-db wiring + lazy slug + close-on-fau
     return createProviderStore(client.db, { uuid: () => 'unused', now: () => 0 });
   }
 
+  it('announces both eligible destinations on a combined refresh without repeating account notices', async () => {
+    const { io, err } = captureIo({ TERM: 'xterm' });
+    const resolver = stubResolver(
+      { anthropic: [listing('a')], openai: [listing('b')] },
+      { anthropic: SECRET_KEY, openai: SECRET_KEY },
+    );
+    const code = await withModelsDeps(
+      context({ ...io, stdinIsTty: true, stdoutIsTty: true }, false),
+      { refresh: true },
+      testPorts(resolver),
+    );
+    expect(code).toBe(0);
+    expect(err().match(/models\.dev/gu)).toHaveLength(1);
+    expect(err().match(/connected providers/gu)).toHaveLength(1);
+    expect(err()).not.toContain(SECRET_KEY);
+  });
+
   it('leaves discovery-only IDs out of the list after an explicit account refresh', async () => {
     const { io, out } = captureIo();
     // A provider-list refresh registers the connected account and caches both observed IDs.

@@ -5547,12 +5547,24 @@ describe('drivePlain', () => {
   it('reads lines from the injected stdin, dispatches each, and stops on /exit', async () => {
     const stdin = new PassThrough();
     const { ctx, processed } = await plainCtx(stdin);
-    const done = drivePlain(ctx);
+    const { io, out, err } = captureIo();
+    const done = drivePlain({ ...ctx, io: { ...io, stdin, nativeStderr: new OwnedTtyOutput() } });
     stdin.write('hello\n');
     stdin.write('/exit\n');
     stdin.end();
     await done;
     expect(processed).toEqual(['hello', '/exit']);
+    expect(out()).toBe('relavium chat — type a message, or /exit to end.\n');
+    expect(err()).toBe('');
+    const input = new PassThrough();
+    const live = await plainCtx(input);
+    const hinted = drivePlain({
+      ...live.ctx,
+      io: { ...io, stdin: input, stdinIsTty: true, nativeStderr: new OwnedTtyOutput() },
+    });
+    input.end('/exit\n');
+    await hinted;
+    expect(err()).toBe('Type /help for commands.\n');
   });
 
   it.each([

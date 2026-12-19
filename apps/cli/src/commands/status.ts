@@ -1,4 +1,5 @@
 import { interactiveReport } from '../process/terminal-display.js';
+import { shellPark } from '../render/run-result.js';
 import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
@@ -99,6 +100,7 @@ const defaultReadTerminalOutbox = (homeDir: string): Promise<readonly RunEvent[]
   createFileTerminalOutbox(terminalOutboxPath(homeDir)).list();
 
 interface ActiveRunStatus {
+  readonly park?: ReturnType<typeof shellPark>;
   readonly nativeCredits: readonly NativeCreditSpending[];
   readonly run: RunRecord;
   readonly usage: ReturnType<typeof readRunUsageCoverage>;
@@ -228,6 +230,7 @@ function requireRun(reader: RunHistoryReader, runId: string): RunRecord {
 }
 
 interface RunGates {
+  readonly park?: ReturnType<typeof shellPark>;
   readonly pendingGates: readonly PendingGate[];
   readonly pendingBudgetGates: readonly PendingBudgetGate[];
   readonly dispatchHold?: DispatchHoldDisplay;
@@ -256,7 +259,7 @@ function gatesOf(
       const pending = finished
         ? { pendingGates: [], pendingBudgetGates: [] }
         : pendingParkDisplays(events);
-      return { ...pending, decidedGateNodes: decidedGateNodes(events) };
+      return { ...pending, park: shellPark(events), decidedGateNodes: decidedGateNodes(events) };
     },
   );
   return { ...read.value, gatesUnavailable: !finished && read.degraded };
@@ -334,7 +337,7 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
   // the gate message below is (the run path writes only validated ids, but the file is the trust boundary).
   const finished = TERMINAL_STATUSES.has(status.run.status);
   io.writeOut(
-    `run ${sanitizeInline(status.run.id)} ${separator} ${sanitizeInline(runWord(status.run.status))} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
+    `run ${sanitizeInline(status.run.id)} ${separator} ${sanitizeInline(interactiveReport(io) && !finished && status.park ? status.park.label : runWord(status.run.status))} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
   );
   if (status.usageUnavailable) {
     io.writeOut(
@@ -407,8 +410,11 @@ function renderSteps(io: CliIo, status: ActiveRunStatus, finished: boolean): voi
         ['Status', 18],
       ])
     : undefined;
-  const waiting = new Set(
-    [...status.pendingGates, ...status.pendingBudgetGates].map((gate) => gate.nodeId),
+  const waiting = new Map(
+    [...status.pendingGates, ...status.pendingBudgetGates].map((gate) => [
+      gate.nodeId,
+      status.park?.ids.has(gate.gateId) ? 'paused' : 'waiting',
+    ]),
   );
   for (const step of status.steps) {
     // A history.db value: text SQLite keeps as text but JavaScript reads as a number past 1 ('\u30002\f') must not
@@ -421,12 +427,7 @@ function renderSteps(io: CliIo, status: ActiveRunStatus, finished: boolean): voi
     if (row) {
       // A waiting branch can still have live siblings. Its stored
       // running step survives the aggregate pause and the answer.
-      const state =
-        shown === 'running' && waiting.has(step.nodeId)
-          ? status.run.status === 'paused'
-            ? 'paused'
-            : 'waiting'
-          : shown;
+      const state = shown === 'running' ? (waiting.get(step.nodeId) ?? shown) : shown;
       row([
         step.nodeId,
         step.nodeType === 'human_in_the_loop' ? 'Human gate' : step.nodeType,
@@ -450,6 +451,10 @@ function renderPendingGates(io: CliIo, status: ActiveRunStatus): void {
       `  ${glyph('paused')} pending budget gate ${gateId} at ${budgetIdentifier(gate.nodeId)} ${separator} ${budgetPromptLabel(gate.allowance)}\n`,
     );
     for (const detail of budgetPromptDetails(gate.allowance)) io.writeOut(`    ${detail}\n`);
+    if (style === 'describe' && !status.park?.ids.has(gate.gateId)) {
+      io.writeOut('    Pause not confirmed. Check status before deciding.\n');
+      continue;
+    }
     for (const hint of budgetResumeHints(status.run.id, gate.gateId, gate.allowance, style))
       io.writeOut(`    ${hint}\n`);
   }
@@ -467,6 +472,10 @@ function renderPendingGates(io: CliIo, status: ActiveRunStatus): void {
       `  ${glyph('paused')} pending gate ${sanitizeInline(gate.gateId)} (${gate.gateType}) at ${sanitizeInline(gate.nodeId)}${message}\n`,
     );
     // The command that continues it: a resumed run's final summary sends a gate it cannot classify here.
+    if (style === 'describe' && !status.park?.ids.has(gate.gateId)) {
+      io.writeOut('    Pause not confirmed. Check status before deciding.\n');
+      continue;
+    }
     for (const hint of humanGateResumeHints(status.run.id, gate.gateId, gate.gateType, style))
       io.writeOut(`    ${hint}\n`);
   }

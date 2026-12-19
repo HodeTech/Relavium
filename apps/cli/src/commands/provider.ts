@@ -1,7 +1,6 @@
 import { shellGuidance } from './shell-guidance.js';
-import { shellProgress } from '../process/shell-progress.js';
 import { shellTable } from '../render/shell-table.js';
-import { interactiveReport } from '../process/terminal-display.js';
+import { interactiveReport, shellProgress } from '../process/terminal-display.js';
 import { providerKind, BuiltInProviderIdSchema, type BuiltInProviderId } from '@relavium/llm';
 import type { ProviderRecord, ProviderStore } from '@relavium/db';
 import { isPrivateOrLocalHost, urlHasCredentials } from '@relavium/shared';

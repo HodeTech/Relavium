@@ -494,6 +494,9 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         return base;
       return {
         ...base,
+        ...(base.nodes[event.nodeId]?.nodeType === 'human_in_the_loop'
+          ? withNode(base, event.nodeId, { status: 'running' })
+          : {}),
         pendingHumanGates: [
           ...base.pendingHumanGates.filter(
             (gate) => gate.runId !== event.runId || gate.nodeId !== event.nodeId,
@@ -512,13 +515,25 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         ),
       };
 
-    case 'human_gate:resumed':
+    case 'human_gate:resumed': {
+      const pendingHumanGates = withoutResolvedGate(base.pendingHumanGates, event);
+      const pendingBudgetNotices = withoutResolvedGate(base.pendingBudgetNotices, event);
+      // The engine completes an answered human vertex without a
+      // node:completed event. A budget companion does not end its node.
+      const answered =
+        pendingHumanGates.length < base.pendingHumanGates.length &&
+        base.nodes[event.nodeId]?.nodeType === 'human_in_the_loop';
+      const current =
+        pendingBudgetNotices.length < base.pendingBudgetNotices.length ||
+        pendingHumanGates.length < base.pendingHumanGates.length;
       return {
-        ...base,
-        pendingBudgetNotices: withoutResolvedGate(base.pendingBudgetNotices, event),
-        pendingHumanGates: withoutResolvedGate(base.pendingHumanGates, event),
+        ...(current ? afterDecision(base) : base),
+        ...(answered ? withNode(base, event.nodeId, { status: 'completed' }) : {}),
+        pendingBudgetNotices,
+        pendingHumanGates,
         warnings: pushBounded(base.warnings, `gate resumed: ${event.decision}`, MAX_WARNINGS),
       };
+    }
 
     case 'budget:warning':
       return {
@@ -545,7 +560,12 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
       if (event.authorization.state === 'paused')
         return reduceBudgetNotice(base, event, event.authorization.allowance);
       return {
-        ...base,
+        ...(event.authorization.state === 'decided' &&
+        base.pendingBudgetNotices.some(
+          (gate) => budgetGateIdentity(gate) === budgetGateIdentity(event),
+        )
+          ? afterDecision(base)
+          : base),
         pendingBudgetNotices: base.pendingBudgetNotices.filter(
           (gate) => budgetGateIdentity(gate) !== budgetGateIdentity(event),
         ),
@@ -609,6 +629,13 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
       return unlatched;
     }
   }
+}
+
+function afterDecision(state: RunViewState) {
+  if (state.summary?.outcome !== 'paused' || state.summary.dispatchBlocked) return state;
+  const active = { ...state };
+  delete active.summary;
+  return active;
 }
 
 /** Drop the gate a `human_gate:resumed` resolved: by its id, or — a log that predates gate ids — by its run and node. */

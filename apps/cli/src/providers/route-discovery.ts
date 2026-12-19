@@ -87,7 +87,15 @@ export async function discoverApprovedProviderModels(
   connection: AdmittedProviderRoute,
   signal: AbortSignal,
   work?: FetchWorkOptions,
+  beforeListing?: () => void,
 ) {
+  if (
+    !signal.aborted &&
+    connection.operation === 'discover' &&
+    connection.discovery !== undefined &&
+    connection.discovery.enabled !== false
+  )
+    beforeListing?.();
   const limits = connection.limits;
   return discoverRouteModels({
     ...connection,

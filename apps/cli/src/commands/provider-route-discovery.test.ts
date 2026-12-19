@@ -300,7 +300,35 @@ allow_operations = ["bind", "discover"]
         code: 0,
         result: { model: 'Lab/Manual-Case' },
       });
+      async function checkProgress(id: string, approved: boolean) {
+        const captured = captureIo({
+          TERM: 'xterm',
+          RELAVIUM_PROVIDER_LOCAL_FIXTURE_API_KEY: ambient,
+        });
+        const code = await executeLazyCommand(
+          id,
+          { positionals: [provider], options },
+          {
+            io: { ...captured.io, stdinIsTty: true, stdoutIsTty: true },
+            global: {
+              cwd: workspace,
+              json: false,
+              color: false,
+              configPath: undefined,
+              verbosity: 'normal',
+            },
+          },
+        );
+        expect(code).toBe(approved ? 0 : 2);
+        expect(captured.err()).toBe(
+          approved
+            ? 'Checking available models with connected providers...\n'
+            : 'Review the route with relavium provider rebind.\n',
+        );
+        expect(captured.out()).not.toContain(ambient);
+      }
       expect(await run('provider.import', file)).toMatchObject({ code: 0 });
+      await checkProgress('provider.refresh', false);
       expect(await run('provider.refresh', provider, options)).toMatchObject({
         code: 2,
         result: { reason: 'route_not_approved' },
@@ -1480,6 +1508,8 @@ allow_operations = ["bind", "generate"]
       } finally {
         catalogDb.sqlite.close();
       }
+      await checkProgress('provider.test', true);
+      await checkProgress('provider.refresh', true);
       const beforeLifecycleChange = admitProviderRoute({
         provider,
         route: 'default',

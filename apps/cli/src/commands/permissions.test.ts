@@ -163,7 +163,7 @@ describe('relavium permissions list', () => {
         '  2. git  (2 arguments)  remembered 2026-11-19T12:00:00.000Z\n' +
         '  3. git  (0 arguments)  remembered 2026-11-19T12:00:00.000Z\n' +
         'They have no effect any more: no command runs unasked because of them. They are listed only so you can delete them.\n' +
-        'Use `relavium permissions revoke <number>` for this project. `relavium permissions revoke --all` removes legacy records for every project and tries to delete their verification key.\n',
+        'Revoke one with `relavium permissions revoke <number>`, or delete all of them with `relavium permissions revoke --all`.\n',
     );
   });
 
@@ -267,6 +267,10 @@ describe('relavium permissions list', () => {
     expect(permissionsListCommand(json.deps)).toBe(EXIT_CODES.success);
     expect(json.out()).toBe('');
     expect(json.err()).toContain('were not made with this installation');
+    expect(json.err()).toBe(run.err());
+    expect(
+      json.err().endsWith('`relavium permissions revoke --all` removes the file and the key.\n'),
+    ).toBe(true);
   });
 
   it('a locked keychain is a clean exit-2 refusal that says they have no effect, names the way out and leaks nothing', () => {
@@ -275,6 +279,17 @@ describe('relavium permissions list', () => {
     const failure = refusal(() => permissionsListCommand(deps().deps));
     expect(failure.exitCode).toBe(EXIT_CODES.invalidInvocation);
     expect(failure.message).toContain('keychain');
+    const json = refusal(() => permissionsListCommand(deps(project, true).deps));
+    expect(json.message).toBe(failure.message);
+    expect(json.message).toContain('to start over, which removes the file and clears the entry.');
+    const terminal = captureIo({ TERM: 'xterm' });
+    const interactive = refusal(() =>
+      permissionsListCommand({
+        ...deps().deps,
+        io: { ...terminal.io, stdinIsTty: true, stdoutIsTty: true },
+      }),
+    );
+    expect(interactive.message).toContain('every project');
     expect(failure.message).toContain('no effect');
     expect(failure.message).toContain('relavium permissions revoke --all');
   });

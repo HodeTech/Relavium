@@ -635,29 +635,52 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
       async (failed) => {
         await seedRun(db, { slug: 'demo', runId: 'f1', state: 'running' });
         const append = appender('f1', 3);
-        const usage = {
-          type: 'cost:updated',
+        const call = (ordinal: number) => ({
           nodeId: 'n1',
           model: 'offline',
-          inputTokens: 4,
-          outputTokens: 2,
-          costMicrocents: 123456,
-          cumulativeCostMicrocents: 123456,
-        };
-        await append(usage);
+          invocation: {
+            producerId: 'producer',
+            ordinal,
+            dispatchId: 'turn-' + String(ordinal),
+            round: 0,
+            chainAttempt: 1,
+          },
+        });
+        const settle = (ordinal: number) =>
+          append({
+            type: 'cost:attempt_settled',
+            ...call(ordinal),
+            attemptNumber: 1,
+            priced: true,
+            inputTokens: 4,
+            outputTokens: 2,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costMicrocents: 123456,
+            cumulativeCostMicrocents: ordinal * 123456,
+          });
+        await append({ type: 'cost:coverage_started', basis: 'complete' });
+        await append({ type: 'cost:usage_pending', ...call(1) });
+        await settle(1);
         const target = () => {
           const result = captureIo({ TERM: 'xterm' });
           return { ...result, io: { ...result.io, stdinIsTty: true, stdoutIsTty: true } };
         };
         const live = target();
         const { sleep, waits } = scriptedSleep([
-          () => append({ ...usage, nodeId: 'n2', cumulativeCostMicrocents: 246912 }),
-          () =>
-            append({
+          async () => {
+            if (!failed) expect(live.out().match(/cost:attempt_settled/gu)).toHaveLength(1);
+            await append({ type: 'cost:usage_pending', ...call(2) });
+            await settle(2);
+          },
+          async () => {
+            if (!failed) expect(live.out().match(/cost:attempt_settled/gu)).toHaveLength(2);
+            await append({
               ...COMPLETED,
               totalTokensUsed: { input: 8, output: 4 },
               totalCostMicrocents: 246912,
-            }),
+            });
+          },
         ]);
         const args = { runId: 'f1', failed };
         await expect(logsFollowCommand(args, deps(live.io, false, { sleep }))).resolves.toBe(
@@ -671,10 +694,11 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
           expect(out()).not.toContain('Not final');
           if (failed) {
             expect(out()).toContain('Usage totals omitted');
-            expect(out()).not.toMatch(/cost:updated|tokens|[$]/u);
+            expect(out()).not.toMatch(/cost:|tokens|[$]/u);
           } else {
             const last = out().trimEnd().split('\n').at(-1);
-            expect(last).toContain('12 ');
+            expect(last).toMatch(/ - 12 tokens - /u);
+            expect(last).not.toMatch(/unverified|pending|unknown|incomplete/u);
             expect(last).toContain('$0.00246912');
             expect(last).toEqual(later.out().trimEnd().split('\n').at(-1));
           }

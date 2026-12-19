@@ -1,4 +1,4 @@
-import type { HumanGatePausedEvent } from '@relavium/shared';
+import type { HumanGatePausedEvent, RunEvent } from '@relavium/shared';
 import {
   budgetIdentifier,
   budgetPromptLabel,
@@ -9,6 +9,8 @@ import { humanGateResumeHints } from '../gate/pending.js';
 import { displayRunId, relaviumRunCommand } from './run-command-text.js';
 import { RUN_WORD } from './run-words.js';
 import { sanitizeInline } from './sanitize.js';
+
+export type RecordingNotice = 'unconfirmed' | 'taken-over';
 
 interface End {
   readonly outcome: 'completed' | 'failed' | 'cancelled' | 'paused';
@@ -81,4 +83,33 @@ export function runContinuation(
   if (ids.length > shown)
     lines.push('    ' + String(ids.length - shown) + ' more gates. Inspect all with ' + status);
   return lines;
+}
+
+/** The persisted run row can say paused on the first gate even while
+ * siblings execute. Only the aggregate park lists actionable gates. */
+export function shellPark(events: readonly RunEvent[]) {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    if (!event) continue;
+    switch (event.type) {
+      case 'run:paused':
+        return { label: 'paused', ids: new Set(event.gateIds) };
+      case 'human_gate:paused':
+      case 'budget:paused':
+        return { label: 'gate open', ids: new Set<string>() };
+      case 'budget:authorization':
+        if (event.authorization.state === 'paused')
+          return { label: 'gate open', ids: new Set<string>() };
+        if (event.authorization.state === 'decided') return;
+        break;
+      case 'human_gate:resumed':
+      case 'run:dispatch_blocked':
+      case 'run:dispatch_released':
+      case 'run:cancelled':
+      case 'run:completed':
+      case 'run:failed':
+        return;
+    }
+  }
+  return undefined;
 }

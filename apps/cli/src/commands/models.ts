@@ -1,7 +1,6 @@
 import { shellGuidance } from './shell-guidance.js';
-import { showShellProgress } from '../process/shell-progress.js';
 import { shellTable } from '../render/shell-table.js';
-import { interactiveReport } from '../process/terminal-display.js';
+import { interactiveReport, showShellProgress } from '../process/terminal-display.js';
 import type { ModelCatalogListing } from '@relavium/db';
 
 import type {
@@ -121,7 +120,11 @@ async function runRefresh(
     wantProviders ? deps.refreshService.refresh() : Promise.resolve(undefined),
   ]);
 
-  assertProviderRefreshInvocable(report, catalogResult);
+  assertProviderRefreshInvocable(
+    report,
+    catalogResult,
+    !deps.global.json && interactiveReport(deps.io),
+  );
 
   if (deps.global.json) {
     writeRecordLines(deps.io, toRefreshRecords(report, catalogResult));
@@ -142,13 +145,18 @@ async function runRefresh(
 function assertProviderRefreshInvocable(
   report: RefreshReport | undefined,
   catalogResult: CatalogRefreshResult | undefined,
+  interactive: boolean,
 ): void {
   if (report === undefined) return;
   const connected = report.providers.filter((p) => p.status !== 'skipped-no-key');
   if (connected.length === 0 && catalogResult?.status !== 'refreshed') {
     throw new CliError(
       'invalid_invocation',
-      'no provider key configured — store one with `relavium provider set-key <name>`, or set RELAVIUM_<PROVIDER>_API_KEY.',
+      interactive
+        ? report.providers.some((p) => p.route !== undefined)
+          ? 'No account eligible for a saved refresh. ' + shellGuidance.route
+          : 'No provider key available. ' + shellGuidance.key
+        : 'no provider key configured — store one with `relavium provider set-key <name>`, or set RELAVIUM_<PROVIDER>_API_KEY.',
     );
   }
 }
@@ -403,15 +411,20 @@ function oneLine(text: string): string {
 
 function renderRefreshReport(io: CliIo, report: RefreshReport): void {
   io.writeOut('Model catalog refresh:\n');
+  const live = interactiveReport(io);
   for (const p of report.providers) {
     const connection = p.route === undefined ? p.provider : `${p.provider} / ${p.route}`;
-    io.writeOut(`  ${connection}\t${refreshDetail(p)}\n`);
-  }
-  if (interactiveReport(io)) {
-    const states = new Set(report.providers.map((p) => p.status));
-    if (states.has('skipped-no-key')) io.writeOut('  ' + shellGuidance.key + '\n');
-    if (states.has('skipped-unsupported')) io.writeOut('  ' + shellGuidance.unsupported + '\n');
-    if (states.has('failed')) io.writeOut('  ' + shellGuidance.connection + '\n');
+    const routeSkip = live && p.route !== undefined && p.status === 'skipped-no-key';
+    const detail = routeSkip
+      ? 'skipped\tenvironment key is for one invocation only'
+      : refreshDetail(p);
+    io.writeOut(`  ${live ? oneLine(connection) : connection}\t${detail}\n`);
+    if (!live) continue;
+    if (p.status === 'skipped-no-key')
+      io.writeOut('    ' + (routeSkip ? shellGuidance.route : shellGuidance.key) + '\n');
+    if (p.status === 'skipped-unsupported') io.writeOut('    ' + shellGuidance.unsupported + '\n');
+    if (p.status === 'failed' && p.reason === undefined)
+      io.writeOut('    ' + shellGuidance.connection + '\n');
   }
 }
 

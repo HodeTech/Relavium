@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { displayWidth } from '../render/tui/viewport.js';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -240,6 +241,13 @@ describe.skipIf(process.platform === 'win32')(
           expect(screen.err()).toBe('');
           expect(screen.out()).toContain('Server');
           expect(screen.out()).toContain('server-0');
+          expect(screen.out()).toContain('Auto off');
+          expect(
+            screen
+              .out()
+              .split('\n')
+              .every((line) => displayWidth(line) <= width),
+          ).toBe(true);
           expect(screen.out()).toContain('--offset 512');
           expect(screen.out()).not.toContain('https://fixture.invalid');
         }

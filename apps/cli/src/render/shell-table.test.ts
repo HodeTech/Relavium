@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { captureIo, OwnedTtyOutput } from '../test-support.js';
-import { shellProgress } from '../process/shell-progress.js';
+import { shellProgress } from '../process/terminal-display.js';
 import { displayWidth } from './tui/viewport.js';
 import { shellTable } from './shell-table.js';
 import { runContinuation, runHeadline } from './run-result.js';
@@ -41,7 +41,7 @@ describe('shell reports', () => {
       } else expect(out()).toContain('Allowance  ' + money);
     }
   });
-  it('only announces real work once on the interactive error stream', () => {
+  it('announces each destination once on the interactive error stream', () => {
     const policy = {
       cwd: '.',
       configPath: undefined,
@@ -66,8 +66,11 @@ describe('shell reports', () => {
     const progress = shellProgress(io, policy);
     progress('catalog');
     progress('accounts');
+    progress('accounts');
+    progress('catalog');
+    expect(err().match(/connected providers/gu)).toHaveLength(1);
     expect(err().match(/models\.dev/gu)).toHaveLength(1);
-    expect(err().trimEnd().split('\n')).toHaveLength(1);
+    expect(err().trimEnd().split('\n')).toHaveLength(2);
     expect(out()).toBe('');
   });
   it('only offers confirmed pending gates, with exact spend and no default decision', () => {

@@ -1,4 +1,12 @@
-import { createClient, runEvents, runMigrations, type Db, type DbClient } from '@relavium/db';
+import { logsCommand } from './logs.js';
+import {
+  createClient,
+  createRunHistoryStore,
+  runEvents,
+  runMigrations,
+  type Db,
+  type DbClient,
+} from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { EXIT_CODES } from '../process/exit-codes.js';
@@ -483,8 +491,34 @@ describe('statusCommand', () => {
       state: 'paused',
       gate: { gateId: 'gate-1', gateType: 'input', message: 'A — B · 予算' },
     });
-    const terminal = captureIo({ TERM: 'xterm', COLUMNS: '80', NO_COLOR: '1' });
-    await statusCommand(deps({ ...terminal.io, stdinIsTty: true, stdoutIsTty: true }));
+    const view = () => {
+      const terminal = captureIo({ TERM: 'xterm', COLUMNS: '80', NO_COLOR: '1' });
+      const io = { ...terminal.io, stdinIsTty: true, stdoutIsTty: true };
+      return { ...terminal, io };
+    };
+    const branch = view();
+    await statusCommand(deps(branch.io), { runId: 'park' });
+    expect(branch.out()).toContain('run park - gate open');
+    expect(branch.out()).toMatch(/Human gate +waiting/u);
+    expect(branch.out()).not.toContain('--input');
+    const log = view();
+    expect(logsCommand({ runId: 'park' }, deps(log.io))).toBe(0);
+    expect(log.out()).toContain('run park - gate open');
+    const store = createRunHistoryStore(db, {
+      uuid: () => 'park-five',
+      now: () => 0,
+      workflow: { slug: 'demo', name: 'demo', definitionJson: '{}' },
+    });
+    await store.persistEvent({
+      type: 'run:paused',
+      runId: 'park',
+      timestamp: '2026-10-11T00:00:00.000Z',
+      sequenceNumber: 5,
+      pendingGateCount: 1,
+      gateIds: ['gate-1'],
+    });
+    const terminal = view();
+    await statusCommand(deps(terminal.io));
     expect(terminal.out()).toContain('run park - paused');
     expect(terminal.out()).toMatch(/Human gate +paused/u);
     expect(terminal.out()).toContain('at g - "A — B · 予算"');

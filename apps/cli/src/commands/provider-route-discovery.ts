@@ -22,6 +22,7 @@ import {
   matchPublishedDiscovery,
   type RouteDiscovery,
 } from '../providers/route-discovery.js';
+import { shellProgress } from '../process/terminal-display.js';
 import { refreshReviewedProviderModels } from '../providers/reviewed-model-refresh.js';
 import { writeRecordLines } from '../render/records.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
@@ -170,9 +171,16 @@ export async function providerRouteDiscoveryCommand(
     const signal = owner?.signal ?? new AbortController().signal;
     const canPersist =
       action === 'provider refresh' && connection.credentialSource !== 'environment';
+    const progress = shellProgress(owned.io, owned.global);
+    const beforeListing = () => progress('accounts');
     const discover = async () => {
       if (!canPersist) {
-        const result = await discoverApprovedProviderModels(connection, signal, owner?.work);
+        const result = await discoverApprovedProviderModels(
+          connection,
+          signal,
+          owner?.work,
+          beforeListing,
+        );
         return { result, saved: false, superseded: false };
       }
       const resource = acquireCommandResource(owned.commandLifetime, (captureClose) => {
@@ -187,6 +195,8 @@ export async function providerRouteDiscoveryCommand(
           signal,
           owner?.work,
           () => owner?.assertAdmitting(),
+          true,
+          beforeListing,
         );
       } finally {
         if (owned.commandLifetime === undefined) resource.close();
