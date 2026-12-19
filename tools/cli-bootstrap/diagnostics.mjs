@@ -132,6 +132,54 @@ export async function verifyDiagnostics(entry) {
     renameSync(folder + '-moved', folder);
     assert.deepEqual(await cli(args), before);
     assert.deepEqual(readdirSync(folder), files);
+
+    // A returned failure never reaches the generic thrown-error path.
+    // Use only this temporary operator home and no working connection.
+    const database = join(home, '.relavium', 'history.db');
+    if (existsSync(database)) renameSync(database, database + '.fixture');
+    mkdirSync(database);
+    const cases = [
+      { args: ['--json', 'models', 'explain', 'example-ai/demo'], code: 1 },
+      { args: ['--json', 'provider', 'probe', 'example-ai', '--model', 'demo'], code: 2 },
+    ];
+    const controls = [];
+    for (const sample of cases) {
+      const result = await cli(sample.args);
+      assert.equal(result.code, sample.code);
+      assert.equal(JSON.parse(result.stdout).reason, 'registry_unavailable');
+      controls.push(result);
+    }
+    const { state: off } = await support.request({ kind: 'state' }, 'view');
+    const prepared = await support.request(
+      { kind: 'prepare', revision: off.revision, change: 'start', settings: off.settings },
+      'review',
+    );
+    const { state: again } = await support.request(
+      { kind: 'confirm', ticket: prepared.ticket },
+      'view',
+    );
+    const selection = { revision: again.revision, place: 0 };
+    for (const [i, sample] of cases.entries()) {
+      assert.deepEqual(await cli(sample.args), controls[i]);
+      const inventory = await support.request({ kind: 'collection', ...selection }, 'collection');
+      const created = inventory.logs.filter((item) => !logs.some((old) => old.id === item.id));
+      assert.equal(created.length, 1);
+      const item = created[0];
+      assert.ok(item.closed && !item.unconfirmed);
+      const details = await support.request(
+        { kind: 'incidents', ...selection, recording: item.id, offset: 0 },
+        'incidents',
+      );
+      assert.deepEqual(
+        details.lines.map((text) => JSON.parse(text).site),
+        ['storage_failed'],
+      );
+      logs.push(item);
+    }
+    await support.request(
+      { kind: 'stop', generation: again.active.generation, revision: again.active.revision },
+      'stopped',
+    );
   } finally {
     try {
       await support.end();
