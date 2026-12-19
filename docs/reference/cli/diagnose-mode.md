@@ -48,7 +48,7 @@ already dispatched may finish before Stop acquires that lock. A recorded
 timeout cannot prove that it did or did not finish. Stop seals intake
 here, tries the final local save and requests durable withdrawal for
 the reviewed generation. Only a confirmed withdrawal rules out further
-publication under that generation. A failed save and a failed withdrawal
+publication under that generation. A failed save, an unconfirmed recording end and a failed withdrawal
 are separate outcomes. Check the current state before acting again.
 
 ## Files and limits
@@ -70,11 +70,19 @@ Programs with the same privileges can still read or copy them.
 | Reports | Up to 64 independent `support-<random>.txt` files per managed folder, at most 24 KiB each. They stay until removed separately. |
 | Locations | Up to 48 remembered private destinations. Switching folders never migrates existing recordings. Review and remove old files in their original locations. |
 
-Before reducing retention, check how many closed recordings in this
-destination already meet the proposed age limit. A change in the affected
+Before reducing retention or returning to a remembered folder, check
+how many closed recordings there already meet the proposed age limit. A change in the affected
 set invalidates the review. A separate reservation must be acknowledged
 before the first batch can be saved. A retry of that batch after removal
-or eviction cannot create a replacement.
+or eviction cannot create a replacement. An acknowledged reservation
+can survive a writer restart before the first save. A reservation
+without rows can still expire or be evicted at the storage limit.
+
+A failure to verify consent stops intake in this CLI. A failed write to
+a verified destination can leave events pending for Retry write. Follow
+the state in Diagnostics. An open overview can show changes made by
+another command without enrolling this CLI. On a narrow Home the
+indicator may read `Diag partial` or `Diag incomplete`.
 
 Private control state, inventory, claims and staging files belong to the
 adapter. Do not rename, replace or edit them. The writer checks identity
