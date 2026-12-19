@@ -366,6 +366,13 @@ The newest 32 summaries per chat include removed ones. Older summaries
 can expire as new work finishes. A one-shot agent invocation without
 a saved chat or workflow has no selectable history entry.
 
+Match a workflow by its short ID in History and its start time in UTC.
+Review shows the complete UUID for a standard run. For earlier Activity,
+highlight the summary in `/activity` and match **History #** and the
+parent chat reference in Settings. A contradictory worker relationship
+holds that chat's worker summaries in place. Missing older summaries
+are allowed.
+
 Use the same selection, paging, full review and fresh confirmation
 as [Chat history](#chat-history). Title search is for chats only.
 Use `a` to switch lists or `d` from the receipt for recovery.
@@ -373,7 +380,9 @@ Restore never restarts an operation. The action frees no disk space.
 
 If an item says **In use**, finish or release it first. A live writer,
 missing terminal evidence, unsettled costs or effects, or an unverified
-summary can prevent a move. Close any other Relavium instance holding
+summary can prevent a move. If a selected run lacks settlement evidence,
+review stops and lists the affected references. The remaining selection
+is available for a fresh review. Nothing has moved. Close any other Relavium instance holding
 the database. Press `r` to reread, then review again. After a successful
 write with a refresh warning, check both lists before making any more
 changes. See [storage and recovery](../shared-core/database-schema.md#run-and-activity-removals).

@@ -18,9 +18,9 @@ Sizden girdi bekleniyorsa Home’a dönüp aşağı oka basın. Asıl projede **
 
 ## Çalıştırmaları kaldırın veya geri yükleyin
 
-Projenin klasöründe Home’dan `/settings maintenance` → **Workflow runs** açın. Tek kayıt için Enter’a basın. Birden fazla kayıt için Boşluk ile seçin. `n` daha eski, `b` daha yeni kayıtları gösterir. Sayfayı veya klasördeki uygun kayıtları seçmek için `a` tuşuna basın. İnceleme ekranında tüm sayfaları okuyun. Enter’a ve ardından Ctrl+Y’ye basın. Esc ile geri dönebilirsiniz.
+Projenin klasöründe Home’dan `/settings maintenance` → **Workflow runs** açın. Kısa çalıştırma kimliğini ve UTC başlangıç saatini History ile karşılaştırın. Tek kayıt için Enter’a basın. Birden fazla kayıt için Boşluk ile seçin. `n` daha eski, `b` daha yeni kayıtları gösterir. Sayfayı veya klasördeki uygun kayıtları seçmek için `a` tuşuna basın. İnceleme ekranında tüm sayfaları okuyun. Enter’a ve ardından Ctrl+Y’ye basın. Esc ile geri dönebilirsiniz.
 
-Kayıt ve sabitlemesi gizlenir. Çıktılar ve maliyetler diskte kalır. Geri yüklemek için sonuç ekranında `d` veya listede `a` → **Open Deleted workflow runs** seçin ve aynı inceleme adımlarını izleyin. İş akışı yeniden başlamaz. Devam eden, bekleyen veya maliyeti kesinleşmeyen kayıtlar korunur. `r` ile yenileyin. Sohbet içindeki [ajan ve iş akışı özetlerini](../agents/delegation.md) ayrı yönetin.
+Kayıt ve sabitlemesi gizlenir. Çıktılar ve maliyetler diskte kalır. Geri yüklemek için sonuç ekranında `d` veya listede `a` → **Open Deleted workflow runs** seçin ve aynı inceleme adımlarını izleyin. İş akışı yeniden başlamaz. Devam eden, bekleyen veya maliyeti kesinleşmeyen kayıtlar korunur. Maliyet kontrolü toplu işlemi durdurduysa hiçbir kayıt taşınmaz. Gösterilen referansları kontrol edip kalan seçimi yeniden inceleyin. `r` ile yenileyin. Sohbet içindeki [ajan ve iş akışı özetlerini](../agents/delegation.md) ayrı yönetin.
 
 ## Yeniden denemeye karar verin
 

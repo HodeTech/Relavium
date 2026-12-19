@@ -665,7 +665,10 @@ and publication protocol for two independent sets of members.
   `working_dir`, `operation_id` and positive `removed_at`. Use the same
   project index order with the summary ID as the tie breaker. The parent
   chat must be visible and settled in the same canonical folder. Page
-  through up to eight payloads at a time during review. Move only checked
+  through eight members per review batch plus one bounded lookahead.
+  Check retained worker lineage across both lists in windows of eight.
+  A missing parent is allowed. A contradictory retained link keeps that
+  chat's worker summaries in place. Move only checked
   summaries in one transaction. The two tables share the ID and
   `(session_id, kind, ref_id)` uniqueness rules through insert and update
   guards. Inserting new activity retains the newest 32 across both by

@@ -18,9 +18,9 @@ If a run needs your input, go back to Home and press Down. Select its **Attentio
 
 ## Remove or restore runs
 
-From Home in the project folder open `/settings maintenance` → **Workflow runs**. Press Enter for one run or Space to select across pages. Use `n` for older entries and `b` for newer ones. Press `a` to select a page or all eligible runs in this folder. Read every page of the review. Press Enter and then Ctrl+Y. Esc goes back.
+From Home in the project folder open `/settings maintenance` → **Workflow runs**. Match the short run ID and UTC start time against History. Press Enter for one run or Space to select across pages. Use `n` for older entries and `b` for newer ones. Press `a` to select a page or all eligible runs in this folder. Read every page of the review. Press Enter and then Ctrl+Y. Esc goes back.
 
-History hides the run and its pin. Outputs and costs stay on disk. Press `d` on the receipt or `a` → **Open Deleted workflow runs** in the list and repeat the review to restore. Nothing restarts. Active, paused or unsettled runs stay visible. Press `r` to refresh. Manage [summaries from a chat](../agents/delegation.md) separately.
+History hides the run and its pin. Outputs and costs stay on disk. Press `d` on the receipt or `a` → **Open Deleted workflow runs** in the list and repeat the review to restore. Nothing restarts. Active, paused or unsettled runs stay visible. If a cost check stops a group, no change was made. Check the listed references and review the remaining selection again. Press `r` to refresh. Manage [summaries from a chat](../agents/delegation.md) separately.
 
 ## Decide whether to retry
 
