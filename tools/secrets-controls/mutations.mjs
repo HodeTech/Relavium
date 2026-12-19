@@ -911,10 +911,10 @@ export const mutations = [
   control(
     'snapshot-import-warning',
     'apps/cli/src/commands/import.ts',
-    '  warnSnapshotLiterals(parsed.definition, {\n    writeErr: (text) => {\n      warnings.push(text);\n    },\n  });\n',
+    '  warnSnapshotLiterals(\n    parsed.definition,\n    {\n      writeErr: (text) => {\n        warnings.push(text);\n      },\n    },\n    (site) => notices.push(site),\n  );\n',
     '',
     ['apps/cli/src/commands/import.test.ts'],
-    12,
+    13,
     'warns value-free on imported metadata and defaults while preserving JSON stdout and the file',
     'SNAPSHOT_CAUSAL_IMPORT_CALLER',
   ),

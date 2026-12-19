@@ -156,6 +156,33 @@ export async function verifyDiagnostics(entry) {
     assert.equal((await cli(['provider', 'init', 'fake-ai', '--output', 'fake.toml'])).code, 0);
     const cases = [
       {
+        args: ['--json', 'provider', 'rebind', 'Bad Name'],
+        code: 2,
+        reason: 'invalid_definition',
+        site: 'validation_failed',
+      },
+      {
+        args: [
+          '--json',
+          'models',
+          'pricing',
+          'x',
+          '--provider',
+          'bad name',
+          '--clear',
+          '--dry-run',
+        ],
+        code: 2,
+        reason: 'invalid_route_pricing',
+        site: 'invocation_refused',
+      },
+      {
+        args: ['--json', 'mcp', 'list', '--offset', 'bad'],
+        code: 2,
+        reason: 'invalid_offset',
+        site: 'invocation_refused',
+      },
+      {
         args: ['--json', 'provider', 'validate', 'fake.toml'],
         code: 9,
         closedPipe: true,
