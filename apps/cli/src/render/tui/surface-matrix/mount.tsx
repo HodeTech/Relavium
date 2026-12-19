@@ -53,7 +53,7 @@ export interface MountOptions {
   readonly tamper?: ((chunk: string) => string) | undefined;
 }
 
-/** The ceiling of a poll: Ink flushes in well under a millisecond here, so this is a bound on a defect, not a delay anything waits out. */
+/** Upper bound on a defect. A positive predicate ends a poll on the first matching frame. */
 const MAX_FLUSHES = 400;
 
 type TreeNode = DOMElement['childNodes'][number];
@@ -127,9 +127,13 @@ export function mountInk(
     for (let i = 0; i < maxFlushes; i += 1) {
       if (predicate()) return true;
       await flush();
-      // A report may be waiting on a host macrotask with no Ink render
-      // scheduled yet. A microtask-only flush loop can starve that work.
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      // Ink buffers a bare Esc on a timer to distinguish it from a sequence.
+      // A fast host can burn through thousands of setImmediate turns before
+      // that timer fires. Yield to timers after the normal render round trip.
+      await new Promise<void>((resolve) => {
+        if (i < 4) setImmediate(resolve);
+        else setTimeout(resolve, 1);
+      });
     }
     return predicate();
   };

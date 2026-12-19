@@ -66,7 +66,13 @@ for (const renderer of ['inline', 'alt'] as const) {
           expect(submit).toHaveBeenCalledOnce();
           m.skip(1600);
           m.key('\x1b');
-          await m.until(() => !m.popups.getSnapshot().open, 5000);
+          expect(
+            await m.until(
+              () => !m.popups.getSnapshot().open && !m.text().includes('10,240 of 10,000'),
+              5000,
+            ),
+            m.text(),
+          ).toBe(true);
           expect(m.text()).toContain('retain my draft');
           expect(m.text()).toContain('First report');
           expect(m.store.getSnapshot().queue.items).toHaveLength(0);

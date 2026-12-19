@@ -672,7 +672,10 @@ describe('Skills popup on the real host', () => {
         await m.until(() => m.text().includes('17 of 17 tokens used'), 5000);
         expect(m.text()).toContain('17 of 17 tokens used');
         m.key('\x1b');
-        await m.until(() => !m.popups.getSnapshot().open && m.text().includes(line), 5000);
+        expect(
+          await m.until(() => !m.popups.getSnapshot().open && m.text().includes(line), 5000),
+          m.text(),
+        ).toBe(true);
         expect(attempted).toEqual([line]);
         expect(sent).toEqual([]);
         m.key('\u0012');

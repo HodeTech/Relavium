@@ -43,10 +43,13 @@ for (const renderer of ['inline', 'alt'] as const) {
           await m.until(() => m.text().includes('Chat token budget off'), 5000);
           expect(m.submitted).toEqual([]);
           m.key('\x1b');
-          await m.until(
-            () => !m.popups.getSnapshot().open && m.text().includes('keep this message'),
-            5000,
-          );
+          expect(
+            await m.until(
+              () => !m.popups.getSnapshot().open && m.text().includes('keep this message'),
+              5000,
+            ),
+            m.text(),
+          ).toBe(true);
           expect(m.submitted).toEqual([]);
           m.key('!');
           await m.settle();
@@ -90,7 +93,10 @@ for (const renderer of ['inline', 'alt'] as const) {
           await m.until(() => m.text().includes('10,240 of 10,000'), 5000);
           expect(delivered).toEqual([]);
           m.key('\x1b');
-          await m.until(() => !m.popups.getSnapshot().open && m.text().includes('hold me'), 5000);
+          expect(
+            await m.until(() => !m.popups.getSnapshot().open && m.text().includes('hold me'), 5000),
+            m.text(),
+          ).toBe(true);
           m.key('!');
           await m.settle();
           m.key('\r');
@@ -156,7 +162,10 @@ for (const renderer of ['inline', 'alt'] as const) {
               items: [{ text: 'first draft' }, { text: 'second draft' }],
             });
             m.key('\x1b');
-            await m.until(() => !m.popups.getSnapshot().open && m.text().includes('later'), 5000);
+            expect(
+              await m.until(() => !m.popups.getSnapshot().open && m.text().includes('later'), 5000),
+              m.text(),
+            ).toBe(true);
             expect(delivered).toEqual([]);
             const checkRecall = async (sent: boolean) => {
               m.key('\u0012');
@@ -202,7 +211,7 @@ for (const renderer of ['inline', 'alt'] as const) {
       try {
         await m.until(() => m.text().includes('10,240 of 10,000'), 5000);
         m.key('\x1b');
-        await m.settle();
+        expect(await m.until(() => !m.popups.getSnapshot().open), m.text()).toBe(true);
         m.key('ere');
         await m.until(() => m.text().includes('here'), 5000);
         expect(m.submitted).toEqual([]);
